@@ -27,9 +27,12 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
       - name: Go vet
-        run: go vet ./engine ./tools ./xrayplug ./svc ./procmatch ./cmd/mimox-core
+        run: go vet ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy ./wgcore ./wgbridge ./cmd/mimox-core
       - name: Go test
-        run: go test -count=1 ./engine ./tools ./xrayplug ./svc ./procmatch
+        run: go test -count=1 ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy ./wgcore ./wgbridge
+      - name: Go test (Windows proxifier)
+        if: runner.os == 'Windows'
+        run: go test -count=1 ./proxifier
 
   flutter:
     name: Flutter Analyze & Test
@@ -42,7 +45,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test
+      - run: flutter test --reporter expanded
 
   android-kotlin:
     name: Android Kotlin Compile
@@ -58,7 +61,10 @@ jobs:
         with:
           channel: stable
           cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
       - run: flutter pub get
       - name: Compile Android Kotlin
         working-directory: android
-        run: ./gradlew :app:compileDebugKotlin --no-daemon
+        run: gradle :app:compileDebugKotlin --no-daemon

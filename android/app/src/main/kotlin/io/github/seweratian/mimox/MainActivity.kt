@@ -56,6 +56,8 @@ class MainActivity : FlutterActivity() {
                 "state" to d.getString(CoreProtocol.KEY_STATE),
                 "error" to d.getString(CoreProtocol.KEY_ERROR),
                 "secret" to d.getString(CoreProtocol.KEY_SECRET),
+                "instanceId" to d.getString(CoreProtocol.KEY_INSTANCE_ID),
+                "generation" to d.getInt(CoreProtocol.KEY_GENERATION, 0),
             )
             stateSink?.success(lastState)
         }
@@ -145,6 +147,7 @@ class MainActivity : FlutterActivity() {
     private fun handleTileConnect(i: Intent?) {
         if (i?.action != CoreProtocol.ACTION_TILE_CONNECT) return
         i.action = Intent.ACTION_MAIN
+        if (CoreProtocol.isRestoreInProgress(this)) return
         if (!CoreProtocol.configFile(this).exists()) return
         if (lastState["state"] == CoreProtocol.State.RUNNING.name) return
         val start = Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST)
@@ -295,6 +298,11 @@ class MainActivity : FlutterActivity() {
             }
             "openNotificationSettings" -> result.success(openNotificationSettings())
             "exitUiKeepCore" -> result.success(exitUiKeepCore())
+            "setRestoreBarrier" -> {
+                val active = call.argument<Boolean>("active") == true
+                CoreProtocol.setRestoreBarrier(this, active)
+                result.success(null)
+            }
             "clearSnapshot" -> {
                 runCatching { CoreProtocol.configFile(this).delete() }
                 runCatching { CardNodes.file(this).delete() }
