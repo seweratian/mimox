@@ -65,6 +65,17 @@ class FakeMihomo {
   /// GET /proxies fails (the controller times out or errors).
   bool failGroups = false;
 
+  /// Delay test results by proxy name; any other proxy times out.
+  final delayMs = <String, int>{};
+
+  /// Answers the delay tests instead of [delayMs] (null: timeout); a test
+  /// holds one by not completing it yet.
+  Future<int?> Function(String name)? onDelay;
+
+  /// Every delay request as asked: the proxy or group, the test URL and the
+  /// timeout (ms).
+  final delayAsks = <({String name, String? url, String? timeout})>[];
+
   /// GET /proxies never answers (until [release]); /version still does.
   bool hangGroups = false;
   final _hung = Completer<void>();
@@ -153,6 +164,22 @@ class FakeMihomo {
           'GLOBAL': {'name': 'GLOBAL', 'type': 'Selector', 'all': _order, 'now': _order.firstOrNull},
         },
       }));
+    } else if (path.startsWith('/group/') && path.endsWith('/delay')) {
+      // Each member answered as by its own test; timeouts are left out.
+      final name = path.substring('/group/'.length, path.length - '/delay'.length);
+      delayAsks.add((name: name, url: req.uri.queryParameters['url'], timeout: req.uri.queryParameters['timeout']));
+      final out = <String, int>{};
+      for (final m in (_groups[name]?['all'] as List? ?? const [])) {
+        final d = onDelay == null ? delayMs['$m'] : await onDelay!('$m');
+        if (d != null) out['$m'] = d;
+      }
+      req.response.write(jsonEncode(out));
+    } else if (path.startsWith('/proxies/') && path.endsWith('/delay')) {
+      final name = path.substring('/proxies/'.length, path.length - '/delay'.length);
+      delayAsks.add((name: name, url: req.uri.queryParameters['url'], timeout: req.uri.queryParameters['timeout']));
+      final d = onDelay == null ? delayMs[name] : await onDelay!(name);
+      req.response.statusCode = d == null ? 504 : 200;
+      req.response.write(jsonEncode(d == null ? {'message': 'timeout'} : {'delay': d}));
     } else if (path.startsWith('/proxies/')) {
       final g = _groups[path.substring('/proxies/'.length)];
       if (g == null) {

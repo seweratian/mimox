@@ -6,6 +6,8 @@ import 'package:mimox/domain/generator.dart';
 import 'package:mimox/domain/member_ref.dart';
 import 'package:mimox/domain/share_link.dart';
 import 'package:mimox/domain/xray.dart';
+import '../support/desktop_core_binary.dart';
+import '../support/desktop_xray_binary.dart';
 
 void main() {
   test('VMess and VLESS HTTP header obfuscation round-trip losslessly across links, mihomo, and Xray', () async {
@@ -63,8 +65,7 @@ void main() {
     expect(vlReq['method'], 'GET');
 
     // 3. Validate both nodes against the REAL mihomo binary
-    final coreBin = File('build/core/mimox-core.exe');
-    if (coreBin.existsSync()) {
+    if (coreBinary.existsSync()) {
       final gen = generateConfig(GenInput(
         nodes: [
           GenNode(id: 1, spec: vm, displayName: 'VM-HTTP'),
@@ -83,13 +84,12 @@ void main() {
         if (src.existsSync()) src.copySync('${dir.path}/$asset');
       }
       final cfg = File('${dir.path}/config.yaml')..writeAsStringSync(gen.yaml!);
-      final r = await Process.run(coreBin.absolute.path, ['validate', '-home', dir.path, '-config', cfg.path]);
+      final r = await Process.run(coreBinary.absolute.path, ['validate', '-home', dir.path, '-config', cfg.path]);
       expect('${r.stdout}'.trim(), 'OK', reason: '${r.stdout}${r.stderr}');
     }
 
     // 4. Validate both nodes against the REAL Xray binary
-    final xrayBin = File('build/core/xray.exe');
-    if (xrayBin.existsSync()) {
+    if (xrayBinary.existsSync()) {
       final dir = await Directory.systemTemp.createTemp('mimox-http-obfs-xray-');
       addTearDown(() => dir.delete(recursive: true));
       final cfg = File('${dir.path}/xray.json')
@@ -97,7 +97,7 @@ void main() {
           (vmXray, const XrayEndpoint(21089, 'u', 'p')),
           (vlXray, const XrayEndpoint(21090, 'u', 'p')),
         ])));
-      final r = await Process.run(xrayBin.absolute.path, ['run', '-test', '-config', cfg.path]);
+      final r = await Process.run(xrayBinary.absolute.path, ['run', '-test', '-config', cfg.path]);
       expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
     }
   });

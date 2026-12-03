@@ -1,5 +1,8 @@
+import 'engine_capability.dart';
+import 'engine_issue_presenter.dart';
 import 'clash_profile.dart' show ClashProfile, convertRelayGroups;
 import 'member_ref.dart';
+import 'merge_patch.dart' show deepEquals;
 import 'openvpn.dart';
 import 'share_link.dart';
 import 'xray.dart';
@@ -9,7 +12,15 @@ import '../l10n/l10n.dart';
 /// A node as the generator sees it: the effective mihomo map (user patch
 /// already applied) plus its permanent id.
 class GenNode {
-  const GenNode({required this.id, required this.spec, required this.displayName, this.stale = false, this.xray});
+  const GenNode({
+    required this.id,
+    required this.spec,
+    required this.displayName,
+    this.stale = false,
+    this.xray,
+    this.unavailable,
+    this.configKey,
+  });
   final int id;
   final ProxyMap spec;
   final String displayName;
@@ -18,6 +29,29 @@ class GenNode {
   /// Set when the Xray plugin runs this node (SPEC §6.4): mihomo then gets a
   /// socks5 proxy of the same name that points at the plugin.
   final XrayOutbound? xray;
+
+  /// Set when no engine may run this node (M2-ENG-01): the config fails with
+  /// this reason instead of running the node somewhere the user did not
+  /// choose (mihomo for a node locked to Xray, a direct connection, ...).
+  final EngineIssue? unavailable;
+
+  /// The identity of the stored node this input was made from
+  /// (ProfileRepo's nodeConfigKey), carried to [GenResult.configKeyByNodeId].
+  final NodeConfigKey? configKey;
+}
+
+/// What a deployment runs for one node: the stored fields its proxy and its
+/// backend are generated from. Equal keys, the same proxy on the same
+/// backend. Made by ProfileRepo's nodeConfigKey.
+final class NodeConfigKey {
+  const NodeConfigKey(this._fields);
+  final Record _fields;
+
+  @override
+  bool operator ==(Object other) => other is NodeConfigKey && other._fields == _fields;
+
+  @override
+  int get hashCode => _fields.hashCode;
 }
 
 class GenGroup {
@@ -135,6 +169,12 @@ class GenResult {
   final nameByNodeId = <int, String>{};
   final nodeIdByName = <String, int>{};
 
+  /// Node id → [GenNode.configKey] of the input each proxy was written
+  /// from, for the nodes whose proxy runs as written: [finalizeConfig] drops
+  /// a node whose proxy an override changed, renamed or removed. A node
+  /// without a key is not trackable: nothing says what runs under its name.
+  final configKeyByNodeId = <int, NodeConfigKey>{};
+
   /// Additions whose target group no longer exists (SPEC §3.4 orphaned).
   final orphanedAdditionIds = <int>[];
 
@@ -148,8 +188,22 @@ class GenResult {
   /// Written into the YAML under [xrayPluginKey] by the managed layer.
   Map<String, Object?>? xrayPlugin;
 
-  /// Nodes that run on the Xray plugin.
+  /// Nodes the generator placed on the Xray plugin (each has its inbound
+  /// and outbound in [xrayPlugin]).
   final xrayNodeIds = <int>{};
+
+  /// Nodes whose proxy an override changed, renamed or removed
+  /// ([finalizeConfig]): what runs under their name is not what was
+  /// generated for them.
+  final rewrittenNodeIds = <int>{};
+
+  /// The nodes the final config, after the overrides, runs on the plugin:
+  /// placed there, and their SOCKS proxy to it still as generated. The
+  /// per-node backend a deployment records.
+  Set<int> get xrayRunIds => xrayNodeIds.difference(rewrittenNodeIds);
+
+  /// Why nodes could not be placed on any engine (each also in [errors]).
+  final engineIssues = <EngineIssue>[];
 
   bool get ok => errors.isEmpty && yaml != null;
 }
@@ -206,6 +260,12 @@ GenResult generateConfig(GenInput input, {Map<int, XrayEndpoint>? xrayEndpoints}
     taken.add(name);
     r.nameByNodeId[n.id] = name;
     r.nodeIdByName[name] = n.id;
+    if (n.configKey case final k?) r.configKeyByNodeId[n.id] = k;
+    if (n.unavailable case final issue?) {
+      r.errors.add(GenIssue(tr('托管层'), issue.explain(name)));
+      r.engineIssues.add(issue);
+      continue;
+    }
     final x = n.xray;
     if (x != null && hasDialerProxy(n.spec)) {
       // The plugin dials the server itself; a dialer-proxy set in mihomo would be skipped.
@@ -440,6 +500,16 @@ void finalizeConfig(GenResult r, Map<String, Object?> config, ManagedSettings m)
       r.errors.add(GenIssue(tr('覆写后检查'), e.message));
     }
   }
+  // A node keeps its identity only while its proxy runs as generated: one
+  // an override changed (server, type, dialer-proxy, ...), renamed or
+  // removed is no longer what the stored node describes. Rules, DNS and
+  // groups leave the proxies, and so the identities, alone.
+  final generated = _proxiesByName(r.config);
+  final overridden = _proxiesByName(config);
+  for (final MapEntry(key: id, value: name) in r.nameByNodeId.entries) {
+    if (overridden[name] == null || !deepEquals(generated[name], overridden[name])) r.rewrittenNodeIds.add(id);
+  }
+  r.configKeyByNodeId.removeWhere((id, _) => r.rewrittenNodeIds.contains(id));
   r.config = config;
   final groups = [for (final g in (config['proxy-groups'] as List? ?? const [])) if (g is Map) g];
   final proxies = [for (final p in (config['proxies'] as List? ?? const [])) if (p is Map) '${p['name']}'];
@@ -475,6 +545,10 @@ void finalizeConfig(GenResult r, Map<String, Object?> config, ManagedSettings m)
   }
   r.yaml = toYaml(managedLayer(config, m, xray: r.xrayPlugin));
 }
+
+Map<String, Map> _proxiesByName(Map<String, Object?> config) => {
+      for (final p in (config['proxies'] as List? ?? const [])) if (p is Map) '${p['name']}': p,
+    };
 
 /// F-SET-3 default sniffer: restores hostnames from HTTP/TLS and overrides
 /// stale/polluted destination IPs. QUIC (UDP 443) sniffing is omitted by

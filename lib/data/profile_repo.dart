@@ -9,6 +9,8 @@ import '../domain/catalog_ledger.dart';
 
 import '../domain/borrow.dart';
 import '../domain/clash_profile.dart';
+import '../domain/engine_capability.dart';
+import '../domain/engine_policy.dart';
 import '../domain/generator.dart' as gen;
 import '../domain/import_analyzer.dart';
 import '../domain/member_ref.dart';
@@ -177,7 +179,7 @@ class ProfileRepo {
   /// Identities predicted from one read snapshot, outside the write
   /// transaction: the same match as the transaction does, and the ids the
   /// inserts would get from the allocator.
-  Future<void> _shadowPreflight(_ShadowRun run, int profileId, List<ProxyMap> incoming) async {
+  Future<void> _shadowPreflight(_ShadowRun run, int profileId, List<NodeInput> incoming) async {
     try {
       await debugShadowStage?.call('preflight');
       run.preflight = await db.transaction(() async {
@@ -217,8 +219,10 @@ class ProfileRepo {
   }
 
   /// Matches [incoming] against the stored subscription nodes of
-  /// [profileId] (SPEC §3.5).
-  Future<UpdatePlan> _planRefresh(int profileId, List<ProxyMap> incoming) async {
+  /// [profileId] (SPEC §3.5), by the identities the nodes are stored with
+  /// ([NodeInput.fingerprint]): the shadow preflight and the write
+  /// transaction plan from the same inputs, and the write stores them.
+  Future<UpdatePlan> _planRefresh(int profileId, List<NodeInput> incoming) async {
     final oldRows = await (db.select(db.nodes)
           ..where((n) => n.ownerProfile.equals(profileId) & n.source.equals('subscription')))
         .get();
@@ -230,10 +234,16 @@ class ProfileRepo {
           type: o.type,
           upstreamName: o.upstreamName,
           upstreamId: o.upstreamId,
-          fp: NodeFingerprint(o.fpCore, o.fpFull),
+          // An Xray-only row is identified by its whole outbound. An older
+          // refresh stored its summary's fingerprint as fpFull and kept the
+          // outbound: recover the hash from it. A match writes it back.
+          fp: NodeFingerprint(o.fpCore, switch (o.mihomoSpec == null ? xrayOf(o) : null) {
+            final x? => xrayHash(x),
+            null => o.fpFull,
+          }),
           hasUserData: o.userPatch != null || o.remark != null || o.favorite || referenced.contains(o.id),
         ),
-    ], incoming);
+    ], [for (final n in incoming) n.spec], fingerprints: [for (final n in incoming) n.fingerprint]);
   }
 
   // ================================================================ library
@@ -464,6 +474,12 @@ class ProfileRepo {
     // Xray outbounds come with share links / sing-box / Xray JSON (SPEC §3.10).
     final incomingXray = clash == null ? linkXray : List<XrayOutbound?>.filled(incoming.length, null);
     final incomingXrayOnly = clash == null ? linkXrayOnly : List<bool>.filled(incoming.length, false);
+    // Each node as it will be stored: planned, matched and written with the
+    // same identity (an Xray-only node's full fingerprint is its outbound's).
+    final inputs = [
+      for (final (i, p) in incoming.indexed)
+        NodeInput(p, xray: incomingXray[i], xrayOnly: incomingXrayOnly[i], engine: incomingXrayOnly[i] ? engineAutoXray : engineAuto),
+    ];
     final ClashProfile? cp = clash; // final, so it stays promoted inside the closure
 
     // Stage an immutable raw copy before committing the DB so nodes and raw
@@ -475,7 +491,7 @@ class ProfileRepo {
     final tmpRaw = File('${rawFile.path}.tmp');
     await tmpRaw.writeAsString(res.body, flush: true);
     await tmpRaw.rename(rawFile.path);
-    if (shadow != null) await _shadowPreflight(shadow, profileId, incoming);
+    if (shadow != null) await _shadowPreflight(shadow, profileId, inputs);
 
     String? prevRawRel;
     try {
@@ -491,24 +507,30 @@ class ProfileRepo {
         }
         prevRawRel = p0.rawRelPath;
       // ---- nodes (SPEC §3.5)
-      final plan = await _planRefresh(profileId, incoming);
+      final plan = await _planRefresh(profileId, inputs);
 
       final idByName = <String, int>{};
+      // M2-ENG-01: a node now only Xray can run moves to Xray only when the
+      // user left the engine to MimoX; a manual choice stays, and engineRun
+      // says why it cannot run.
+      final matchedIds = [for (final m in plan.matched.values) m.$1];
+      final engineOf = {
+        for (final n in await (db.select(db.nodes)..where((n) => n.id.isIn(matchedIds))).get()) n.id: n.engine,
+      };
       for (final e in plan.matched.entries) {
-        final p = incoming[e.key];
-        final fp = fingerprint(p);
+        final ni = inputs[e.key];
+        final p = ni.spec;
+        final fp = ni.fingerprint;
         final id = e.value.$1;
-        final xo = incomingXrayOnly[e.key];
-        final ni = NodeInput(p, xray: incomingXray[e.key], xrayOnly: xo);
         await (db.update(db.nodes)..where((n) => n.id.equals(id))).write(NodesCompanion(
           type: Value(p['type'] as String),
           upstreamName: Value(p['name'] as String),
           fpFull: Value(fp.full),
           fpCore: Value(fp.core),
-          mihomoSpec: Value(xo ? null : jsonEncode(p)),
-          xrayOutbound: Value(incomingXray[e.key] == null ? null : jsonEncode(incomingXray[e.key])),
+          mihomoSpec: Value(ni.xrayOnly ? null : jsonEncode(p)),
+          xrayOutbound: Value(ni.xray == null ? null : jsonEncode(ni.xray)),
           caps: Value(ni.caps),
-          engine: xo ? const Value(engineAutoXray) : const Value.absent(),
+          engine: ni.xrayOnly && isAutoChoice(engineOf[id]!) ? const Value(engineAutoXray) : const Value.absent(),
           stale: const Value(false),
           needsReview: const Value(false),
           sortOrder: Value(e.key),
@@ -517,15 +539,9 @@ class ProfileRepo {
       }
       final insertedIds = <int, int>{};
       for (final i in plan.inserts) {
-        final p = incoming[i];
-        final xo = incomingXrayOnly[i];
         final id = await db.into(db.nodes).insert(
-            _nodeCompanion(
-              profileId,
-              'subscription',
-              NodeInput(p, xray: incomingXray[i], xrayOnly: xo, engine: xo ? engineAutoXray : engineAuto),
-            ).copyWith(sortOrder: Value(i)));
-        idByName[p['name'] as String] = id;
+            _nodeCompanion(profileId, 'subscription', inputs[i]).copyWith(sortOrder: Value(i)));
+        idByName[inputs[i].spec['name'] as String] = id;
         insertedIds[i] = id;
       }
       shadow?.actual = IdentityPlan.of(plan, insertedIds);
@@ -615,15 +631,20 @@ class ProfileRepo {
         rawRelPath: Value(rawRel),
       ));
 
-      // ---- SPEC §3.5: the new data must still produce a usable config
-      final candidate = gen.generateConfig(await buildGenInput(profileId));
+      // ---- SPEC §3.5: the new data must still produce a usable config.
+      // A content check (M2-ENG-01): the user's engine choices and whether
+      // the Xray plugin is installed decide the deployment, not the data.
+      final candidate = gen.generateConfig(await buildGenInput(profileId, engineChoice: false));
       if (!candidate.ok) {
         throw ProfileRejected([for (final e in candidate.errors) '$e']);
       }
       final v = validator;
       if (v != null) {
         final err = await v(candidate.yaml!);
-        if (err != null) throw ProfileRejected([tr('内核校验失败：{0}', [err])]);
+        // The core reports a missing plugin only after the config passed.
+        if (err != null && CoreFailure.parse(err)?.code != EngineIssueCode.pluginMissing) {
+          throw ProfileRejected([tr('内核校验失败：{0}', [err])]);
+        }
       }
       report.warnings.addAll(candidate.warnings.map((w) => '$w'));
       });
@@ -722,25 +743,52 @@ class ProfileRepo {
 
   // ================================================================ generation input
 
-  gen.GenNode _genNode(Node n) => gen.GenNode(
-        id: n.id,
-        spec: effectiveSpec(n),
-        displayName: n.remark ?? n.upstreamName,
-        stale: n.stale,
-        xray: xrayToRun(n),
-      );
+  /// [n] as the generator gets it: on mihomo, on the Xray plugin, or
+  /// refused with the reason (M2-ENG-01). [engineChoice] false places it
+  /// where it can run regardless of the user's choice: the content check of
+  /// a subscription refresh asks whether the new data is usable, and an
+  /// engine the user locked is a deployment question.
+  gen.GenNode _genNode(Node n, {required bool xrayPlugin, required bool engineChoice}) {
+    // Decoded once: the engine decision and the spec read the same values.
+    final c = capabilityOf(engineChoice ? n : n.copyWith(engine: engineAuto));
+    final run = decideEngine(c, xrayPlugin: xrayPlugin);
+    return gen.GenNode(
+      id: n.id,
+      spec: specFrom(n, c),
+      displayName: n.remark ?? n.upstreamName,
+      stale: n.stale,
+      xray: run is OnXray ? run.outbound : null,
+      unavailable: run is EngineBlocked ? run.issue : null,
+      configKey: nodeConfigKey(n),
+    );
+  }
 
-  /// The outbound the Xray plugin runs for [n], or null when mihomo runs it.
+  /// The outbound the Xray plugin runs for [n], or null when it does not.
   /// The user's edits to a subscription node apply to Xray too: its outbound
   /// is rebuilt from the edited spec when that fits Xray without loss;
   /// otherwise the subscription's outbound runs as it is.
-  XrayOutbound? xrayToRun(Node n) => runsOnXray(n) ? _xrayForEdits(n) : null;
+  XrayOutbound? xrayToRun(Node n) => switch (engineRun(n)) {
+        OnXray(:final outbound) => outbound,
+        _ => null,
+      };
 
-  /// Assembles layers ① ② ③ of SPEC §3.9 for a profile.
-  Future<gen.GenInput> buildGenInput(int profileId, {gen.ManagedSettings managed = const gen.ManagedSettings()}) async {
+  /// Assembles layers ① ② ③ of SPEC §3.9 for a profile. [xrayPlugin] false:
+  /// the core reported the plugin missing, so no node is placed on it
+  /// ([engineRun]); [engineChoice] see [_genNode]. Every member is passed
+  /// on, a record no backend can run included: [decideEngine] refuses it and
+  /// the generator names it, so it is neither deployed nor left out unseen.
+  Future<gen.GenInput> buildGenInput(int profileId,
+      {gen.ManagedSettings managed = const gen.ManagedSettings(),
+      bool xrayPlugin = true,
+      bool engineChoice = true}) async {
+    // One GenNode per node for this compile: the chain search, the node list
+    // and the borrowed / template groups share it.
+    final built = <int, gen.GenNode>{};
+    gen.GenNode genNode(Node n) =>
+        built[n.id] ??= _genNode(n, xrayPlugin: xrayPlugin, engineChoice: engineChoice);
     final p = await (db.select(db.profiles)..where((x) => x.id.equals(profileId))).getSingle();
     var own = await (db.select(db.nodes)
-          ..where((n) => n.ownerProfile.equals(profileId) & (n.mihomoSpec.isNotNull() | n.xrayOutbound.isNotNull()))
+          ..where((n) => n.ownerProfile.equals(profileId))
           ..orderBy([(n) => OrderingTerm.asc(n.sortOrder), (n) => OrderingTerm.asc(n.id)]))
         .get();
     final solo = p.kind == 'library' && p.soloNode != null ? own.where((n) => n.id == p.soloNode).toList() : const <Node>[];
@@ -755,7 +803,7 @@ class ProfileRepo {
       final pickIds = await libraryPickIds();
       final rows = pickIds.isEmpty
           ? const <Node>[]
-          : await (db.select(db.nodes)..where((n) => n.id.isIn(pickIds) & (n.mihomoSpec.isNotNull() | n.xrayOutbound.isNotNull()))).get();
+          : await (db.select(db.nodes)..where((n) => n.id.isIn(pickIds))).get();
       final byId = {for (final r in rows) r.id: r};
       own = [for (final id in pickIds) ?byId[id]];
     }
@@ -781,14 +829,14 @@ class ProfileRepo {
     ];
     final extra = extraIds.isEmpty
         ? <Node>[]
-        : await (db.select(db.nodes)..where((n) => n.id.isIn(extraIds) & (n.mihomoSpec.isNotNull() | n.xrayOutbound.isNotNull()))).get();
+        : await (db.select(db.nodes)..where((n) => n.id.isIn(extraIds))).get();
     // Chained nodes (`dialer-proxy`): also bring in any referenced node from
     // the database (library or another subscription) so solo nodes and cross-
     // profile chains resolve automatically without polluting proxy groups.
     final included = <Node>[...own, ...extra];
     final includedIds = {for (final n in included) n.id};
     final includedNames = {for (final n in included) n.remark ?? n.upstreamName};
-    var frontier = [for (final n in included) _genNode(n)];
+    var frontier = [for (final n in included) genNode(n)];
     List<Node>? allCandidateNodes;
     while (frontier.isNotEmpty) {
       final wanted = <String>[];
@@ -822,12 +870,12 @@ class ProfileRepo {
           includedIds.add(match.id);
           includedNames.add(match.remark ?? match.upstreamName);
           included.add(match);
-          next.add(_genNode(match));
+          next.add(genNode(match));
         }
       }
       frontier = next;
     }
-    final nodes = [for (final n in included) _genNode(n)];
+    final nodes = [for (final n in included) genNode(n)];
 
     final userRules = await (db.select(db.rules)
           ..where((r) => (r.profileId.equals(profileId) | r.profileId.isNull()) & r.source.equals('user') & r.enabled.equals(true))
@@ -846,7 +894,7 @@ class ProfileRepo {
       if (lender != null) {
         final skel = await lenderSkeleton(lender.id);
         final map = syncMap(skel, await borrowMap(profileId)).map;
-        final out = borrow(skel, [for (final n in own) _genNode(n)], map);
+        final out = borrow(skel, [for (final n in own) genNode(n)], map);
         return gen.GenInput(
           baseExtra: out.extra,
           nodes: nodes,
@@ -866,7 +914,7 @@ class ProfileRepo {
     if (ruleSource != null && ruleSource.startsWith('template:')) {
       final t = parseRuleTemplate(ruleSource);
       // Template groups only cover this profile's own nodes; additions are layered on top.
-      final tpl = buildTemplate(t, [for (final n in own) _genNode(n)]);
+      final tpl = buildTemplate(t, [for (final n in own) genNode(n)]);
       return gen.GenInput(
         nodes: nodes,
         groups: tpl.groups,
@@ -1084,11 +1132,10 @@ class ProfileRepo {
   Future<Node?> node(int id) => (db.select(db.nodes)..where((n) => n.id.equals(id))).getSingleOrNull();
 
   /// The node as mihomo will see it (user patch applied). For an Xray-only
-  /// node: a summary of its outbound (type, server, port), for display.
-  ProxyMap effectiveSpec(Node n) => n.mihomoSpec == null
-      ? xraySummary(xrayOf(n)!, name: n.upstreamName)
-      : mergePatch(Map<String, Object?>.from(jsonDecode(n.mihomoSpec!) as Map),
-          n.userPatch == null ? null : Map<String, Object?>.from(jsonDecode(n.userPatch!) as Map));
+  /// node: a summary of its outbound (type, server, port), for display. A
+  /// record stored with neither (before [NodeInput] refused it) shows its
+  /// stored name and type only; [decideEngine] refuses to run it.
+  ProxyMap effectiveSpec(Node n) => specFrom(n, capabilityOf(n));
 
   /// F-PRX-12: which engine runs the node ([engineAuto], 'mihomo', 'xray').
   /// A new or regenerated Xray outbound leaves the choice as it is.
@@ -1346,81 +1393,49 @@ NodeFingerprint _fingerprintOf(ProxyMap p) => fingerprint(p);
 XrayOutbound? xrayOf(Node n) =>
     n.xrayOutbound == null ? null : Map<String, Object?>.from(jsonDecode(n.xrayOutbound!) as Map);
 
-/// F-PRX-12 engine of a node (`nodes.engine`):
-/// - `auto` (default): MimoX picks. Xray when mihomo cannot run the node or
-///   the node uses a transport Xray runs better ([xrayPreferred]); else mihomo.
-/// - `auto:xray`: auto, and MimoX found that mihomo cannot reach the node
-///   while Xray can (AppState auto fallback).
-/// - `mihomo` / `xray`: the user chose.
-const engineAuto = 'auto', engineAutoXray = 'auto:xray';
-
-bool isAutoEngine(Node n) => n.engine.startsWith('auto');
+bool isAutoEngine(Node n) => isAutoChoice(n.engine);
 
 /// True when the Xray plugin runs this node (SPEC §6.4).
-bool runsOnXray(Node n) {
-  if (n.xrayOutbound == null) return false;
-  if (n.mihomoSpec == null) return true;
-  final byEngine = switch (n.engine) {
-    'xray' || engineAutoXray => true,
-    engineAuto => xrayPreferred(xrayOf(n)!),
-    _ => false,
-  };
-  return byEngine && _xrayForEdits(n) != null;
-}
+bool runsOnXray(Node n) => engineRun(n) is OnXray;
 
-/// Fields Xray has no counterpart for, so changing them keeps an outbound
-/// that carries more than mihomo's map can (xhttp extra, ...).
-const _xrayNeutralKeys = {'name', 'udp'};
+/// What the stored node [n] offers the backends ([decideEngine]'s input).
+NodeCapability capabilityOf(Node n) => NodeCapability(
+      id: n.id,
+      engine: n.engine,
+      mihomoSpec: n.mihomoSpec == null ? null : Map<String, Object?>.from(jsonDecode(n.mihomoSpec!) as Map),
+      userPatch: n.userPatch == null ? null : Map<String, Object?>.from(jsonDecode(n.userPatch!) as Map),
+      xray: xrayOf(n),
+    );
+
+/// [n]'s effective spec ([ProfileRepo.effectiveSpec]) from its decoded
+/// values [c] ([capabilityOf]), so a caller that decided the engine does not
+/// decode the node again.
+ProxyMap specFrom(Node n, NodeCapability c) => switch (c.mihomoSpec) {
+      final base? => mergePatch(base, c.userPatch),
+      null => switch (c.xray) {
+          final x? => xraySummary(x, name: n.upstreamName),
+          null => {'name': n.upstreamName, 'type': n.type},
+        },
+    };
+
+/// Where the stored node [n] runs ([decideEngine]).
+EngineRun engineRun(Node n, {bool xrayPlugin = true}) => decideEngine(capabilityOf(n), xrayPlugin: xrayPlugin);
 
 /// True when [n] currently has a valid Xray outbound (including after any user edits).
-bool canRunOnXray(Node n) => _xrayForEdits(n) != null;
-
-/// The Xray outbound that matches [edited] (the node's mihomo map after the
-/// user's change to [before]), or null when Xray cannot run it as edited —
-/// mihomo runs it then. Never the old outbound for a changed node: the plugin
-/// would run something other than what the user saved.
-XrayOutbound? xrayAfterEdit(ProxyMap before, ProxyMap edited, XrayOutbound stored) {
-  // A dialer-proxy chain only exists in mihomo.
-  if (hasDialerProxy(edited)) return null;
-  final changed = {
-    for (final k in {...before.keys, ...edited.keys})
-      if (canonicalJson(before[k]) != canonicalJson(edited[k])) k,
-  }..removeAll(_xrayNeutralKeys);
-  if (changed.isEmpty) return stored;
-  final rebuilt = xrayOutboundFromMihomo(edited);
-  if (rebuilt == null) return null;
-  // Preserve Xray-only REALITY parameters (`spiderX`, `mldsa65Verify`) that
-  // mihomo's map does not store, when the edited node keeps the same REALITY key.
-  final oldReality = (stored['streamSettings'] as Map?)?['realitySettings'] as Map?;
-  final newReality = (rebuilt['streamSettings'] as Map?)?['realitySettings'] as Map?;
-  if (oldReality != null &&
-      newReality != null &&
-      oldReality['publicKey'] == newReality['publicKey']) {
-    if (oldReality['spiderX'] != null && newReality['spiderX'] == null) {
-      newReality['spiderX'] = oldReality['spiderX'];
-    }
-    if (oldReality['mldsa65Verify'] != null && newReality['mldsa65Verify'] == null) {
-      newReality['mldsa65Verify'] = oldReality['mldsa65Verify'];
-    }
-  }
-  return rebuilt;
-}
-
-/// The outbound the plugin would run for [n] with the user's patch applied.
-XrayOutbound? _xrayForEdits(Node n) {
-  final stored = xrayOf(n);
-  if (stored == null || n.mihomoSpec == null) return stored;
-  final base = Map<String, Object?>.from(jsonDecode(n.mihomoSpec!) as Map);
-  if (n.userPatch == null) return hasDialerProxy(base) ? null : stored;
-  final edited = mergePatch(base, Map<String, Object?>.from(jsonDecode(n.userPatch!) as Map));
-  return xrayAfterEdit(base, edited, stored);
-}
+bool canRunOnXray(Node n) => xrayForEdits(capabilityOf(n)) != null;
 
 /// A node about to be stored: its mihomo map (a summary when [xrayOnly]),
 /// its Xray outbound, and where it came from.
+/// A node about to be stored. Every write of a node's specs goes through
+/// one (import, refresh, edits of its Xray outbound), so its invariant holds
+/// in the database: an Xray-only node has its Xray outbound, never neither.
 class NodeInput {
   NodeInput(this.spec, {this.xray, this.xrayOnly = false, this.raw, String? engine})
-      : engine = engine ?? engineAuto;
+      : engine = engine ?? engineAuto {
+    if (xrayOnly && xray == null) {
+      throw ArgumentError.value(spec['name'], 'xray', 'an Xray-only node needs its Xray outbound');
+    }
+  }
   final ProxyMap spec;
   final XrayOutbound? xray;
   final bool xrayOnly;
@@ -1430,7 +1445,7 @@ class NodeInput {
   late final NodeFingerprint fingerprint = () {
     final fp = _fingerprintOf(spec);
     // An Xray-only node is identified by its whole outbound.
-    return xrayOnly && xray != null ? NodeFingerprint(fp.core, xrayHash(xray!)) : fp;
+    return xrayOnly ? NodeFingerprint(fp.core, xrayHash(xray!)) : fp;
   }();
 
   int get caps =>
@@ -1463,3 +1478,11 @@ class _ShadowRun {
   RefreshShadow finish(OldRefreshOutcome old) => RefreshShadow(
       ticket: ticket, verdict: verdict, old: old, preflight: preflight, actual: actual, error: error);
 }
+
+/// What a deployment of node [n] runs: the stored fields its proxy and its
+/// backend are generated from (not its favourite, hidden or order flags).
+/// Equal keys, the same proxy on the same backend. Taken from the row the
+/// generator input is built from ([gen.GenNode.configKey]), so a deployment
+/// knows what it runs without reading the database again.
+gen.NodeConfigKey nodeConfigKey(Node n) =>
+    gen.NodeConfigKey((n.type, n.upstreamName, n.engine, n.mihomoSpec, n.xrayOutbound, n.userPatch));

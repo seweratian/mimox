@@ -1,16 +1,23 @@
 import '../data/db.dart';
 import '../data/profile_repo.dart';
+import '../domain/engine_policy.dart';
+import '../l10n/l10n.dart';
+import 'runtime_facts.dart' show Deployment, RecoveryResult;
 
 /// F-PRX-12 auto engine: of the nodes that just failed a test, the ones
 /// worth retrying on the Xray plugin — on the auto engine, currently run by
-/// mihomo, with an Xray outbound, and not tried within [retryAfter].
+/// mihomo, with an Xray outbound, and not tried within [retryAfter]. None
+/// while the core reports the plugin missing ([xrayPluginMissing]): an
+/// outbound alone does not make Xray able to run it (M2-ENG-01).
 Map<String, Node> xrayRetryCandidates(
   Iterable<String> failed,
   Map<String, Node> nodeByName,
   Map<int, DateTime> triedAt, {
   DateTime? now,
   Duration retryAfter = const Duration(minutes: 30),
+  bool xrayPluginMissing = false,
 }) {
+  if (xrayPluginMissing) return const {};
   final t = now ?? DateTime.now();
   return {
     for (final name in failed)
@@ -21,62 +28,180 @@ Map<String, Node> xrayRetryCandidates(
   };
 }
 
+/// What a [tryOnXray] trial found, by node name: the delays of the nodes
+/// it left on Xray, of the ones its deployment ran on mihomo after all (the
+/// plugin found missing, an override that replaced the plugin's proxy),
+/// and the nodes no confirmed deployment says anything about.
+typedef XrayTrial = ({Map<String, int> onXray, Map<String, int> onMihomo, Set<String> unknown});
+
 /// Moves [cands] to Xray ([engineAutoXray]), re-applies, tests them again,
 /// and moves the ones Xray does not reach back to [engineAuto] (one more
-/// re-apply only if any went back). Returns the delays of the nodes that
-/// stay on Xray, by name.
-Future<Map<String, int>> tryOnXray(
+/// re-apply only if any went back).
+///
+/// [reapply] answers null when the new deployment runs, why not when it
+/// failed and the one that ran before still runs ([reapplyResult]); it
+/// throws when what runs is unknown, and may throw after the new deployment
+/// was committed (attaching to it failed). So what runs is read from
+/// [serving], the applier's committed deployment (null: unknown), not from
+/// how [reapply] ended, and which nodes run on Xray from that deployment's
+/// own record ([Deployment.xrayNodeIds], after the overrides), not from
+/// what was asked: a node the trial deployment ran on mihomo was never
+/// moved, stays [engineAuto] and is no Xray result. What stays on Xray is
+/// decided by the last deployment confirmed after the tests (the trial, or
+/// the re-apply that moved others back); with none confirmed, nothing is
+/// claimed and the nodes are [XrayTrial.unknown]. The stored engines always end up matching what
+/// runs, or, when that is unknown, the user's choice ([engineAuto]) with
+/// every failure reported ([AutoEngineRollbackError],
+/// [AutoEngineUnknownState]).
+Future<XrayTrial> tryOnXray(
   Map<String, Node> cands, {
   required Future<void> Function(int id, String engine) setEngine,
-  required Future<bool> Function() reapply,
+  required Future<String?> Function() reapply,
+  required Deployment? Function() serving,
   required Future<int?> Function(String name) delay,
 }) async {
-  if (cands.isEmpty) return const {};
+  const none = (onXray: <String, int>{}, onMihomo: <String, int>{}, unknown: <String>{});
+  if (cands.isEmpty) return none;
   final switched = <Node>[];
+  // The deployments made here, by applied_configs row: one counts once the
+  // applier serves it, whatever failed after. A restored deployment keeps
+  // its row.
+  final before = serving()?.rowId;
+  final madeHere = <int>{};
+  var deployed = false;
+  Future<String?> deploy() async {
+    deployed = true;
+    try {
+      return await reapply();
+    } finally {
+      final row = serving()?.rowId;
+      if (row != null && row != before) madeHere.add(row);
+    }
+  }
+
   try {
     for (final n in cands.values) {
-      await setEngine(n.id, engineAutoXray);
+      // Counted before the write: one that threw may still have landed.
       switched.add(n);
+      await setEngine(n.id, engineAutoXray);
     }
-    if (!await reapply()) {
+    if (await deploy() != null) {
+      // The core still runs them on mihomo.
       for (final n in switched) {
         await setEngine(n.id, engineAuto);
       }
-      return const {};
+      return none;
     }
+    final trial = serving();
     final names = cands.keys.toList();
     final results = await Future.wait([for (final name in names) delay(name)]);
-    final ok = <String, int>{};
+    final onXray = <String, int>{}, onMihomo = <String, int>{}, kept = <String, int>{};
+    final unknown = <String>{};
     final reverted = <Node>[];
     for (final (i, name) in names.indexed) {
       final d = results[i];
-      if (d != null && d > 0) {
-        ok[name] = d;
+      final node = cands[name]!;
+      final reached = d != null && d > 0;
+      if (trial == null) {
+        // What the test ran on is unknown: the user's choice, nothing claimed.
+        await setEngine(node.id, engineAuto);
+        unknown.add(name);
+      } else if (!trial.xrayNodeIds.contains(node.id)) {
+        // Not on Xray in what runs: nothing moved, nothing to re-apply.
+        await setEngine(node.id, engineAuto);
+        if (reached) onMihomo[name] = d;
+      } else if (reached) {
+        kept[name] = d;
       } else {
-        final node = cands[name]!;
         await setEngine(node.id, engineAuto);
         reverted.add(node);
       }
     }
-    if (reverted.isNotEmpty) {
-      // If rollback reload fails, the core is still running those nodes on Xray;
-      // keep DB state consistent with the live core instead of diverging.
-      if (!await reapply()) {
-        for (final n in reverted) {
-          await setEngine(n.id, engineAutoXray);
-        }
+    if (reverted.isNotEmpty && await deploy() != null) {
+      // The trial deployment still runs: the stored engines say so.
+      for (final n in reverted) {
+        await setEngine(n.id, engineAutoXray);
       }
     }
-    return ok;
-  } catch (_) {
-    for (final n in switched) {
-      try {
-        await setEngine(n.id, engineAuto);
-      } catch (_) {}
+    // Read again after the tests and the re-apply: the last deployment
+    // confirmed decides. One that does not run a kept node on Xray has it
+    // on auto; with none confirmed nothing is claimed.
+    final last = serving();
+    for (final MapEntry(key: name, value: d) in kept.entries) {
+      final node = cands[name]!;
+      if (last != null && last.xrayNodeIds.contains(node.id)) {
+        onXray[name] = d;
+      } else {
+        await setEngine(node.id, engineAuto);
+        if (last == null) unknown.add(name);
+      }
     }
-    try {
-      await reapply();
-    } catch (_) {}
-    rethrow;
+    return (onXray: onXray, onMihomo: onMihomo, unknown: unknown);
+  } catch (e, st) {
+    // Back to the auto engine, and the core on that only when a deploy here
+    // may have changed what runs (the one from before is not known to
+    // serve). Then the stored engines follow the deployment that serves:
+    // one made here keeps on Xray what it runs there; any other, or an
+    // unknown one, has them on auto. Whatever fails here is reported with
+    // the first failure, never dropped.
+    final rollback = <Object>[];
+    Future<void> store(Node n, String engine) async {
+      try {
+        await setEngine(n.id, engine);
+      } catch (r) {
+        rollback.add(r);
+      }
+    }
+
+    for (final n in switched) {
+      await store(n, engineAuto);
+    }
+    if (deployed && (before == null || serving()?.rowId != before)) {
+      try {
+        if (await deploy() case final failure?) {
+          rollback.add(StateError(tr('改回自动后重新应用没有成功：{0}', [failure])));
+        }
+      } catch (r) {
+        rollback.add(r);
+      }
+    }
+    final now = serving();
+    final onXray = now != null && madeHere.contains(now.rowId) ? now.xrayNodeIds : const <int>{};
+    for (final n in switched) {
+      if (onXray.contains(n.id)) await store(n, engineAutoXray);
+    }
+    if (rollback.isEmpty) rethrow;
+    Error.throwWithStackTrace(AutoEngineRollbackError(e, rollback), st);
   }
+}
+
+/// [tryOnXray]'s `reapply` result for a re-apply that returned [ok] with
+/// [error] and left [recovery]: null applied; the error when it failed and
+/// the deployment that ran before still runs (the core was not touched, or
+/// it was put back). Throws [AutoEngineUnknownState] when it could not be
+/// put back.
+String? reapplyResult(bool ok, RecoveryResult? recovery, String? error) {
+  if (ok) return null;
+  if (recovery != null && !recovery.restored) throw AutoEngineUnknownState(error, recovery.error);
+  return error ?? tr('重新应用没有成功');
+}
+
+/// A re-apply failed and what the core runs now cannot be confirmed.
+class AutoEngineUnknownState implements Exception {
+  AutoEngineUnknownState(this.error, this.recoveryError);
+  final String? error;
+  final String? recoveryError;
+
+  @override
+  String toString() => tr('内核现在运行的配置无法确认：{0}；恢复原来的配置失败：{1}', [error ?? '', recoveryError ?? '']);
+}
+
+/// [tryOnXray] failed, and so did putting the nodes back (M2-ENG-01).
+class AutoEngineRollbackError implements Exception {
+  AutoEngineRollbackError(this.cause, this.rollback);
+  final Object cause;
+  final List<Object> rollback;
+
+  @override
+  String toString() => tr('自动换内核没有完成：{0}；改回时也出错：{1}', [cause, rollback.join('；')]);
 }

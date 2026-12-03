@@ -7,13 +7,15 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../app/app_state.dart';
 import '../app/providers.dart';
 import '../data/db.dart';
-import '../data/profile_repo.dart'
-    show xrayOf, runsOnXray, isAutoEngine, engineAuto, engineAutoXray;
+import '../data/profile_repo.dart' show xrayOf, isAutoEngine, engineRun;
+import '../domain/engine_issue_presenter.dart';
+import '../domain/engine_policy.dart' show engineAuto, engineAutoXray, EngineRun, OnMihomo, OnXray, EngineBlocked;
 import '../domain/share_link.dart';
 import '../domain/xray.dart';
 import '../domain/yaml_writer.dart';
 import 'common.dart';
 import 'node_form.dart';
+import 'theme.dart' show Mimo;
 import 'widgets.dart' show EngineTag;
 import '../l10n/l10n.dart';
 import 'adaptive.dart';
@@ -62,7 +64,9 @@ class _NodePageState extends ConsumerState<NodePage> {
     final spec = s.repo.effectiveSpec(n);
     final xray = xrayOf(n);
     final xrayOnly = n.mihomoSpec == null;
-    final onXray = runsOnXray(n);
+    // Where the node runs as things stand (M2-ENG-01): the user's choice,
+    // what each engine can run, and whether the core found the plugin.
+    final run = engineRun(n, xrayPlugin: !s.applier.xrayPluginMissing);
     final xrayLink = xrayOnly && xray != null
         ? xrayToLink(xray, name: n.remark ?? n.upstreamName)
         : null;
@@ -109,7 +113,8 @@ class _NodePageState extends ConsumerState<NodePage> {
             subtitle: Text(
               [
                 isLib ? tr('节点库') : tr('订阅节点'),
-                if (onXray) tr('由 Xray 运行'),
+                if (run is OnXray) tr('由 Xray 运行'),
+                if (run is EngineBlocked) tr('现在不能运行'),
                 if (n.stale) tr('已从订阅移除'),
                 if (n.userPatch != null) tr('有你的修改'),
               ].join(' · '),
@@ -144,7 +149,7 @@ class _NodePageState extends ConsumerState<NodePage> {
               await _load();
             },
           ),
-          ..._engine(context, s, n, xray, xrayOnly, isLib),
+          ..._engine(context, s, n, run, isLib),
           SectionTitle(tr('导出')),
           if (export.link != null) ...[
             ListTile(
@@ -279,13 +284,16 @@ class _NodePageState extends ConsumerState<NodePage> {
     );
   }
 
-  /// F-PRX-12: which engine runs the node.
+  /// F-PRX-12: where the node runs now ([run], the only source of that) and,
+  /// apart from it, the engine the user chose. A choice that cannot run
+  /// stays shown with its reason and can always be changed; nothing here
+  /// changes it by itself. Before the core has said whether the Xray plugin
+  /// is there, Xray is where the node is meant to run, not where it runs.
   List<Widget> _engine(
     BuildContext context,
     AppState s,
     Node n,
-    XrayOutbound? xray,
-    bool xrayOnly,
+    EngineRun run,
     bool isLib,
   ) {
     final t = Theme.of(context);
@@ -293,18 +301,10 @@ class _NodePageState extends ConsumerState<NodePage> {
       color: t.colorScheme.onSurfaceVariant,
       fontSize: 12,
     );
-    if (xrayOnly) {
-      return [
-        SectionTitle(tr('运行引擎')),
-        ListTile(
-          leading: const Icon(Icons.extension_outlined),
-          title: Text(tr('Xray 插件')),
-          subtitle: Text(tr('mihomo 不能运行这个节点，只能由 Xray 插件运行')),
-        ),
-      ];
-    }
-    if (xray == null) {
-      // A node from a Clash config may still fit an Xray outbound.
+    final auto = isAutoEngine(n);
+    if (n.xrayOutbound == null && run is OnMihomo) {
+      // Only mihomo can run it. A node from a Clash config may still fit an
+      // Xray outbound.
       final generated = isLib
           ? xrayOutboundFromMihomo(s.repo.effectiveSpec(n))
           : null;
@@ -322,55 +322,84 @@ class _NodePageState extends ConsumerState<NodePage> {
         ),
       ];
     }
-    final onXray = runsOnXray(n);
-    final auto = isAutoEngine(n);
-    final why = !auto
-        ? (onXray
-              ? tr('你选了 Xray：mihomo 把这个节点的流量交给本机的 Xray 进程。')
-              : tr('你选了 mihomo：不会自动换成 Xray。'))
-        : n.engine == engineAutoXray
-        ? tr('自动：mihomo 连不上这个节点，Xray 可以，所以改由 Xray 运行。')
-        : onXray
-        ? tr('自动：这个节点用 xhttp 传输，由 Xray 运行更可靠。')
-        : tr('自动：由 mihomo 运行（更省电）。测速或连接时 mihomo 连不上，会自动试 Xray。');
+    final status = switch (run) {
+      OnMihomo() => ListTile(
+        leading: const Icon(Icons.memory_rounded),
+        title: Text(tr('当前由 {0} 运行', ['mihomo'])),
+        trailing: const EngineTag(xray: false),
+      ),
+      OnXray() when s.applier.xrayPluginFound == null => ListTile(
+        leading: const Icon(Icons.memory_rounded),
+        title: Text(tr('计划由 {0} 运行', ['Xray'])),
+        subtitle: Text(tr('还没有确认本机有 Xray 插件：连接或应用配置时会检查')),
+        trailing: const EngineTag(xray: true),
+      ),
+      OnXray() => ListTile(
+        leading: const Icon(Icons.memory_rounded),
+        title: Text(tr('当前由 {0} 运行', ['Xray'])),
+        trailing: const EngineTag(xray: true),
+      ),
+      EngineBlocked(:final issue) => ListTile(
+        leading: Icon(Icons.block_rounded, color: Mimo.of(context).bad),
+        title: Text(tr('现在不能运行')),
+        subtitle: Text(issue.explain(n.remark ?? n.upstreamName)),
+      ),
+    };
+    // Why it runs where it does: by [run] first, so it never says another
+    // engine than the status (blocked: the status says why).
+    final why = switch (run) {
+      EngineBlocked() => null,
+      OnXray() when n.mihomoSpec == null => tr('mihomo 不能运行这个节点，只能由 Xray 插件运行'),
+      OnXray() when !auto => tr('你选了 Xray：mihomo 把这个节点的流量交给本机的 Xray 进程。'),
+      OnXray() when n.engine == engineAutoXray => tr('自动：mihomo 连不上这个节点，Xray 可以，所以改由 Xray 运行。'),
+      OnXray() => tr('自动：这个节点用 xhttp 传输，由 Xray 运行更可靠。'),
+      OnMihomo() when !auto => tr('你选了 mihomo：不会自动换成 Xray。'),
+      OnMihomo() when n.engine == engineAutoXray =>
+        tr('自动：之前因为 mihomo 连不上改由 Xray 运行；本机现在没有 Xray 插件，暂时由 mihomo 运行。'),
+      OnMihomo() when s.applier.xrayPluginMissing => tr('自动：本机没有 Xray 插件，由 mihomo 运行，不会自动试 Xray。'),
+      OnMihomo() => tr('自动：由 mihomo 运行（更省电）。测速或连接时 mihomo 连不上，会自动试 Xray。'),
+    };
+    // The choice: offered when there is one to make, or one to take back.
+    // An engine without the node's parameters is offered only to leave it.
+    final choose = !auto || (n.mihomoSpec != null && n.xrayOutbound != null);
     return [
       SectionTitle(tr('运行引擎')),
-      ListTile(
-        leading: const Icon(Icons.memory_rounded),
-        title: Text(tr('当前由 {0} 运行', [onXray ? 'Xray' : 'mihomo'])),
-        trailing: EngineTag(xray: onXray),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-        child: SegmentedButton<String>(
-          segments: [
-            ButtonSegment(
-              value: engineAuto,
-              label: Text(tr('自动')),
-              icon: const Icon(Icons.auto_mode_rounded),
-            ),
-            ButtonSegment(
-              value: 'mihomo',
-              label: const Text('mihomo'),
-              icon: const Icon(Icons.bolt_outlined),
-            ),
-            ButtonSegment(
-              value: 'xray',
-              label: const Text('Xray'),
-              icon: const Icon(Icons.extension_outlined),
-            ),
-          ],
-          selected: {auto ? engineAuto : n.engine},
-          onSelectionChanged: (v) async {
-            await s.setNodeEngine(n.id, v.first);
-            await _load();
-          },
+      status,
+      if (choose)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: SegmentedButton<String>(
+            segments: [
+              ButtonSegment(
+                value: engineAuto,
+                label: Text(tr('自动')),
+                icon: const Icon(Icons.auto_mode_rounded),
+              ),
+              ButtonSegment(
+                value: 'mihomo',
+                label: const Text('mihomo'),
+                icon: const Icon(Icons.bolt_outlined),
+                enabled: n.mihomoSpec != null || n.engine == 'mihomo',
+              ),
+              ButtonSegment(
+                value: 'xray',
+                label: const Text('Xray'),
+                icon: const Icon(Icons.extension_outlined),
+                enabled: n.xrayOutbound != null || n.engine == 'xray',
+              ),
+            ],
+            selected: {auto ? engineAuto : n.engine},
+            onSelectionChanged: (v) async {
+              await s.setNodeEngine(n.id, v.first);
+              await _load();
+            },
+          ),
         ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Text(why, style: muted),
-      ),
+      if (why != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Text(why, style: muted),
+        ),
     ];
   }
 }
