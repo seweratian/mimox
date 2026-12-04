@@ -53,35 +53,62 @@ class CaptureScope {
   String? _key;
   final _steps = <Map<String, Object?>>[];
 
+  /// What the whole host write is to leave the capture at (`off`, `tun`,
+  /// `proxify`): set by the first [aim]; null when it never said.
+  String? _target;
+
+  /// Why the write did not try to reach [_target] (a missing driver).
+  String? _missed;
+
   /// The scope of the host write running in this zone; null outside one,
   /// or when that write does not record its capture writes.
   static CaptureScope? get current => Zone.current[_captureScopeKey] as CaptureScope?;
 
-  /// Before each write to the service. A host write without a receipt of
-  /// its own gets one now, pending, on disk before the service is called:
-  /// a crash in between leaves it to the next host, which marks it
-  /// interrupted. Throws when it cannot be written; the write is then not
-  /// made.
-  Future<void> beforeWrite() async {
-    _key ??= await _host._pendingCaptureReceipt(_command, _generation);
+  /// What the whole host write is to leave the capture at. The first call
+  /// decides: a rollback later in the same write does not move the goal.
+  void aim(String target) => _target ??= target;
+
+  /// The write gives up on its target without asking the service, [why].
+  void miss(String why) => _missed ??= why;
+
+  /// Before each write to the service: [intent] (the command, why, what it
+  /// wants) and the target are on disk, in the receipt, before the service
+  /// is called. A host write without a receipt of its own gets one now,
+  /// pending: a crash in between leaves it to the next host, which marks it
+  /// interrupted with the step that was in flight. Throws when it cannot be
+  /// written; the write is then not made.
+  Future<void> beforeWrite(Map<String, Object?> intent) async {
+    _steps.add(Map.unmodifiable({...intent, 'target': ?_target, 'pending': true}));
+    try {
+      await _host._writeAhead(this);
+    } catch (_) {
+      _steps.removeLast();
+      rethrow;
+    }
   }
 
-  /// A write made, with its result and the capture read after it.
-  void note(Map<String, Object?> step) => _steps.add(Map.unmodifiable(step));
+  /// The write announced last ([beforeWrite]) was made: its result and the
+  /// capture read after it.
+  void note(Map<String, Object?> step) {
+    final sent = _steps.isNotEmpty && _steps.last['pending'] == true ? _steps.removeLast() : null;
+    _steps.add(Map.unmodifiable({...step, 'target': ?_target, 'sentAt': ?sent?['at']}));
+  }
 
   List<Map<String, Object?>>? get _recorded => _steps.isEmpty ? null : List.unmodifiable(_steps);
 
-  /// Why the capture writes did not do what the last one wanted: its error,
-  /// or a read-back after the host write that is not what it wanted.
+  /// Why the host write did not leave the capture where it was to: the
+  /// reason it gave up, the error of its last capture write, or a read-back
+  /// after it that is not its target (the last write's want without one).
   String? _failure(HostObservation after) {
-    if (_steps.isEmpty) return null;
-    final last = _steps.last;
-    final why = last['error'] ?? last['serviceError'];
-    if (why != null) return 'capture ${last['op']}: $why';
-    final want = last['want'];
-    if (want != null && after.capture != null && after.capture != want) {
-      return 'capture ${last['op']}: reads ${after.capture}, wanted $want';
-    }
+    if (_steps.isEmpty && _target == null) return null;
+    final last = _steps.lastOrNull;
+    final want = _target ?? last?['want'];
+    final reads = after.capture;
+    final off = want != null && reads != null && reads != want ? ' (reads $reads, wanted $want)' : '';
+    final why = last?['error'] ?? last?['serviceError'];
+    if (why != null) return 'capture ${last!['op']}: $why$off';
+    if (_missed case final why?) return 'capture to $want: $why$off';
+    if (off.isNotEmpty) return 'capture ${last?['op'] ?? 'to $want'}: reads $reads, wanted $want';
     return null;
   }
 }
@@ -122,6 +149,7 @@ class HostObservation {
     this.osProxyOwner,
     this.capture,
     this.captureEvidence,
+    this.captureUnsettled,
     this.systemProxyReason,
   });
 
@@ -146,6 +174,12 @@ class HostObservation {
   /// What [capture] was decided on: the decoded service reply, or why
   /// there was none (`TunService.decodeCapture`).
   final String? captureEvidence;
+
+  /// Why a capture write past its deadline may still act on the service
+  /// (its process may still send the command, or nothing has confirmed what
+  /// it did); null when none. While set, the session is not handed over.
+  final String? captureUnsettled;
+
   /// Why [systemProxy] is unknown, as the app states it (a restore that
   /// was not confirmed, a receipt that needs the user's decision); null
   /// otherwise. Evidence only: [verified] does not read it.
@@ -164,6 +198,7 @@ class HostObservation {
     'osProxyOwner': osProxyOwner,
     if (capture != null) 'capture': capture,
     if (captureEvidence != null) 'captureEvidence': captureEvidence,
+    if (captureUnsettled != null) 'captureUnsettled': captureUnsettled,
     if (systemProxyReason != null) 'systemProxyReason': systemProxyReason,
   };
 
@@ -175,6 +210,7 @@ class HostObservation {
           osProxyOwner: j['osProxyOwner'] as String?,
           capture: j['capture'] as String?,
           captureEvidence: j['captureEvidence'] as String?,
+          captureUnsettled: j['captureUnsettled'] as String?,
           systemProxyReason: j['systemProxyReason'] as String?,
         )
       : null;
@@ -1124,34 +1160,55 @@ class SessionHost {
       recordCapture ? CaptureScope._(this, command, generation ?? _generation) : null;
   var _captureReceipts = 0;
 
-  Future<String> _pendingCaptureReceipt(String command, int generation) async {
+  /// Writes the capture steps of [scope] so far, the one about to be made
+  /// last, into its receipt; a write without a receipt of its own gets one,
+  /// pending.
+  Future<void> _writeAhead(CaptureScope scope) async {
     // Not [accepting]: releases and the exit write while a hand-back or the
     // exit drains.
     if (gone) throw StateError('session host is gone');
+    if (scope._key case final key?) {
+      final r = _receipts[key];
+      if (r == null || r.status.settled) throw StateError('no open receipt for the capture write');
+      await _commit('capture', pending: {
+        key: r.settle(r.status, by: instanceId, at: _now, captureWrites: scope._recorded),
+      });
+      return;
+    }
     final r = Receipt(
       clientId: 'host:$instanceId',
-      requestId: '$command#${++_captureReceipts}',
+      requestId: '${scope._command}#${++_captureReceipts}',
       catalogEpoch: _epoch,
       digest: '',
-      command: command,
+      command: scope._command,
       payload: const {},
-      generation: generation,
+      generation: scope._generation,
       acceptedBy: instanceId,
       status: ReceiptStatus.accepted,
       acceptedAt: _now,
       before: _observed,
+      captureWrites: scope._recorded,
     );
     final key = _keyOf(r.clientId, r.requestId, r.catalogEpoch);
     _compact();
     await _commit('accept', pending: {key: r});
-    return key;
+    scope._key = key;
   }
 
   /// Settles the pending receipt of [scope], if it wrote one: failed with
   /// [error], or with what its capture writes did not do.
   Future<void> _settleCapture(CaptureScope? scope, HostObservation after, String? error) async {
-    final key = scope?._key;
-    if (scope == null || key == null || gone) return;
+    if (scope == null || gone) return;
+    // Gave up before any capture write: the receipt says why.
+    if (scope._key == null && scope._missed != null) {
+      try {
+        await _writeAhead(scope);
+      } catch (_) {
+        return; // not written: nothing to settle
+      }
+    }
+    final key = scope._key;
+    if (key == null) return;
     final why = error ?? scope._failure(after);
     await _finish(
       key,
@@ -1320,6 +1377,8 @@ class SessionHost {
         if (recordCapture && obs.capture == 'unknown') {
           throw StateError('the capture could not be read back: ${obs.captureEvidence}');
         }
+        // Whatever the switch says now: a write it made may still land.
+        if (obs.captureUnsettled case final late?) throw StateError('the capture is not settled: $late');
         if (_unsettled != 0) throw StateError('unsettled requests remain: $_unsettled');
         final rec = HandoffRecord(
           at: _now,

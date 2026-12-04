@@ -858,7 +858,7 @@ class AppState extends ChangeNotifier {
 
   late final processRules = ProcessRulesRepo(db);
   /// The MimoX service client; replaced by a fake in tests.
-  TunService tunService = const TunService();
+  TunService tunService = TunService();
 
   /// Tests: pretend the service is (not) supported on this OS.
   @visibleForTesting
@@ -913,8 +913,10 @@ class AppState extends ChangeNotifier {
     tunPortGroups = {for (final e in plan.groupPorts.entries) e.value: e.key};
     tunProblems = mapped.problems;
     final wantProxify = _svcEngine == 'proxify';
+    CaptureScope.current?.aim(wantProxify ? 'proxify' : 'tun');
     if (wantProxify && !await ndisProbe()) {
       lastError = tr('进程代理需要 Windows Packet Filter 驱动');
+      CaptureScope.current?.miss('the Windows Packet Filter driver is not installed');
       _captureProblem = (state: ResourceState.unavailable, reason: lastError!);
       _takeoverNeeds.add('ndis');
       notifyListeners();
@@ -989,9 +991,19 @@ class AppState extends ChangeNotifier {
   Future<bool> _stopTun({bool force = false, String role = 'release'}) async {
     if (demoMode) return true;
     if (!_tunSupported) return true;
-    if (!force && !(tunStatus.running || tunStatus.proxify)) return true;
+    // Recorded (M4-WIN-02): what runs is read from the service, after any
+    // late write has landed, not taken from the last reply the app kept.
+    final read = CaptureScope.current == null ? null : await _captureBefore();
+    if (read == 'off') return true;
+    if (read == 'unknown') {
+      lastError = tr('TUN 没有确认停止：{0}', [tr('读不到服务的状态')]);
+      _captureProblem = (state: ResourceState.unknown, reason: lastError!);
+      _notices.add(lastError!);
+      return false;
+    }
+    if (read == null && !force && !(tunStatus.running || tunStatus.proxify)) return true;
     try {
-      tunStatus = tunStatus.proxify
+      tunStatus = (read ?? (tunStatus.proxify ? 'proxify' : 'tun')) == 'proxify'
           ? await _captureWrite('proxify_stop', role, (b) => tunService.stopProxify(budget: b))
           : await _captureWrite('stop', role, (b) => tunService.stop(budget: b));
       return CaptureScope.current == null || _lastCaptureRead == 'off';
@@ -1011,6 +1023,13 @@ class AppState extends ChangeNotifier {
   /// The capture read after the last recorded capture write.
   String? _lastCaptureRead;
 
+  /// What the service captures before a recorded stop: read once the
+  /// processes of late writes have ended (at most [captureWriteBudget]).
+  Future<String> _captureBefore() async {
+    await tunService.lateWrites(captureWriteBudget);
+    return _lastCaptureRead = (await tunService.captureState()).state;
+  }
+
   /// The host write and the time a capture stop went through in it: a
   /// start in the same write records how long nothing captured.
   (CaptureScope, int)? _captureOff;
@@ -1024,8 +1043,9 @@ class AppState extends ChangeNotifier {
   Future<TunStatus> _captureWrite(String op, String role, Future<TunStatus> Function(Duration? budget) call) async {
     final scope = CaptureScope.current;
     if (scope == null) return call(null);
-    await scope.beforeWrite();
     final starts = op == 'start' || op == 'proxify';
+    final want = starts ? (op == 'proxify' ? 'proxify' : 'tun') : 'off';
+    await scope.beforeWrite({'op': op, 'role': role, 'want': want, 'at': DateTime.now().millisecondsSinceEpoch});
     Future<void> note({String? error, String? serviceError}) async {
       final read = await tunService.captureState();
       _lastCaptureRead = read.state;
@@ -1035,7 +1055,7 @@ class AppState extends ChangeNotifier {
         'op': op,
         'role': role,
         'at': at,
-        'want': starts ? (op == 'proxify' ? 'proxify' : 'tun') : 'off',
+        'want': want,
         'error': ?error,
         'serviceError': ?serviceError,
         'read': read.state,
@@ -1079,7 +1099,11 @@ class AppState extends ChangeNotifier {
         final (tun, proc) = (settings.desktopTun, settings.desktopProxify);
         _lastCaptureRead = null;
         change();
+        final scope = CaptureScope.current;
+        // Settled by where the whole switch is to leave the capture.
+        scope?.aim(switch (_svcEngine) { 'tun' => 'tun', 'proxify' => 'proxify', _ => 'off' });
         if (before != _svcEngine && !await _stopTun(role: 'switch')) {
+          scope?.miss('the old capture was not confirmed off');
           settings
             ..desktopTun = tun
             ..desktopProxify = proc;
@@ -2995,6 +3019,7 @@ class _HostExecutor implements SessionExecutor {
     // recorded: what the app may stop stays [AppState.tunStatus], from its
     // own writes.
     final capture = !s._tunSupported || demoMode ? null : await s.tunService.captureState();
+    final late = capture == null ? null : s.tunService.unsettledWrite;
     return HostObservation(
       core: f.core.name,
       deploymentId: d == null ? null : '${d.rowId}:${d.contentHash}',
@@ -3002,6 +3027,7 @@ class _HostExecutor implements SessionExecutor {
       osProxyOwner: s.sysProxyObserved?.owner.name,
       capture: capture?.state,
       captureEvidence: capture?.evidence,
+      captureUnsettled: late,
       systemProxyReason: f.systemProxy.uncertain ? f.systemProxy.reason : null,
     );
   }

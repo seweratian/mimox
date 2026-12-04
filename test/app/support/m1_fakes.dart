@@ -443,7 +443,7 @@ class FakeTun extends TunService {
 
   /// [status], read the way the host records it (no process is started).
   @override
-  Future<CaptureRead> captureState({Duration budget = const Duration(seconds: 5)}) async {
+  Future<CaptureRead> readCapture({required Duration budget}) async {
     try {
       final t = await status();
       return CaptureRead(t.proxify ? 'proxify' : (t.running ? 'tun' : 'off'), 'fake status');

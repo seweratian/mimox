@@ -278,6 +278,110 @@ void main() {
       expect(e, contains('bad request user=*** pass=***'));
       expect(e, isNot(contains(secret)));
     });
+
+    // Synthetic credentials with characters JSON escapes, as the service
+    // would quote them inside its reply.
+    const user = 'u-"syn"';
+    const pass = r'p\syn"7';
+    final quotedPass = jsonEncode(pass).substring(1, jsonEncode(pass).length - 1);
+    Future<Object?> startWith(_Proc p) async {
+      try {
+        return await _svc(p).start(corePort: 1, user: user, pass: pass, rules: const [], budget: _short);
+      } catch (e) {
+        return e;
+      }
+    }
+
+    test('a JSON reply whose error quotes the request: the error is kept, the credentials are not', () async {
+      final reply = jsonEncode({
+        'ok': false,
+        'running': false,
+        'error': 'bad tun {"user":"$user","pass":"$pass"}',
+        'detail': ['pass=$pass'],
+      });
+      expect(reply, contains(quotedPass), reason: 'the reply holds the password as JSON quotes it');
+      final t = await startWith(_Proc('$reply\n', 0));
+      expect(t, isA<TunStatus>());
+      final error = (t! as TunStatus).error!;
+      expect(error, startsWith('bad tun'));
+      expect(error, isNot(contains(pass)));
+      expect(error, isNot(contains(user)));
+    });
+
+    test('a reply that is not JSON quoting the request: a StateError without the credentials', () async {
+      final e = await startWith(_Proc('{"ok":false,"error":"pass=$quotedPass user=$user\n', 0));
+      expect(e, isA<StateError>().having((e) => e.message, 'message', startsWith('mimox-core svc start: not a reply')));
+      expect('$e', isNot(contains(quotedPass)));
+      expect('$e', isNot(contains(pass)));
+      expect('$e', isNot(contains(user)));
+    });
+  });
+
+  group('a write past its deadline keeps the capture unsettled (M4-WIN-02)', () {
+    /// A service whose processes are handed out in order.
+    TunService serving(List<(_Proc, Duration)> procs) {
+      var i = 0;
+      return TunService(
+        startProcess: (exe, args) {
+          final (p, after) = procs[i++];
+          return Future.delayed(after, () => p);
+        },
+      );
+    }
+
+    _Proc status() => _Proc('{"ok":true,"running":true,"version":5}\n', 0);
+
+    test('a write in time leaves nothing unsettled', () async {
+      final svc = serving([(_Proc('{"ok":true,"running":false}\n', 0), Duration.zero)]);
+      await svc.stop(budget: _short);
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    test('started after its deadline: unsettled while the late process may send, then until a status read', () async {
+      final late = _Proc('', null);
+      final svc = serving([(late, const Duration(milliseconds: 150)), (status(), Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      expect(svc.unsettledWrite, contains('still running'));
+      await until(() => late.reaped);
+      await Future<void>.delayed(Duration.zero);
+      expect(svc.unsettledWrite, contains('not been confirmed'), reason: 'it may have reached the service');
+      expect((await svc.captureState(budget: _short)).state, 'tun');
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    test('not ending even when killed: unsettled until it ends, and a read that started before does not '
+        'settle it', () async {
+      final stuck = _Proc('', null, endsOnKill: false);
+      final svc = serving([(stuck, Duration.zero), (status(), Duration.zero), (status(), Duration.zero)]);
+      final clock = Stopwatch()..start();
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 1)), reason: 'the caller has its timeout on time');
+      expect(svc.unsettledWrite, contains('still running'));
+      final reading = svc.captureState(budget: const Duration(seconds: 1));
+      stuck._end(0);
+      await reading;
+      expect(svc.unsettledWrite, isNotNull, reason: 'that read started while the write could still land');
+      await svc.captureState(budget: _short);
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    test('a status read past its deadline is not a write', () async {
+      final svc = serving([(_Proc('', null), Duration.zero)]);
+      expect((await svc.captureState(budget: _short)).state, 'unknown');
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    test('lateWrites waits for the late process, at most the time given', () async {
+      final stuck = _Proc('', null, endsOnKill: false);
+      final svc = serving([(stuck, Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      final clock = Stopwatch()..start();
+      await svc.lateWrites(_short);
+      expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
+      Timer(const Duration(milliseconds: 30), () => stuck._end(0));
+      await svc.lateWrites(const Duration(seconds: 5));
+      expect(svc.unsettledWrite, contains('not been confirmed'));
+    });
   });
 }
 

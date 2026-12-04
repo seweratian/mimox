@@ -129,6 +129,8 @@ void main() {
       f.state
         ..tunSupportedOverride = true
         ..tunStatus = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion);
+      // The service runs it too (a recorded stop reads the service first).
+      tun.current = f.state.tunStatus;
       tun.stopFails = true;
 
       await f.state.connect();
@@ -154,6 +156,8 @@ void main() {
       f.state
         ..tunSupportedOverride = true
         ..tunStatus = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion);
+      // The service runs it too (a recorded stop reads the service first).
+      tun.current = f.state.tunStatus;
       tun.stopFails = true;
 
       await f.state.disconnect();

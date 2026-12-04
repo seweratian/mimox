@@ -35,6 +35,10 @@ class _Svc extends FakeTun {
   Completer<void>? startGate;
   Completer<void>? stopGate;
 
+  /// The next start runs past its deadline: the caller has a timeout, and
+  /// its process lands the start when this completes.
+  Completer<void>? startLate;
+
   void _note(String op, Duration? budget) =>
       writes.add((op: op, writer: Zone.current[sessionWriterKey], budget: budget));
 
@@ -58,6 +62,15 @@ class _Svc extends FakeTun {
   }) async {
     _note(proxify ? 'proxify' : 'start', budget);
     await startGate?.future;
+    if (startLate case final late?) {
+      startLate = null;
+      noteLateWrite(
+        late.future.then((_) {
+          current = TunStatus(installed: true, running: !proxify, proxify: proxify, version: TunStatus.wantVersion);
+        }),
+      );
+      throw TimeoutException('injected: no answer within ${budget?.inMilliseconds} ms', budget);
+    }
     if (conflictOnce) {
       conflictOnce = false;
       // The service still runs the other capture and refuses this one.
@@ -87,6 +100,35 @@ class _Svc extends FakeTun {
     _note('proxify_stop', budget);
     return super.stop(budget: budget);
   }
+}
+
+/// One `mimox-core svc` run that prints [text] and exits with [code].
+class _Reply implements Process {
+  _Reply(this.text, this.code);
+  final String text;
+  final int code;
+  @override
+  Stream<List<int>> get stdout => Stream.value(utf8.encode('$text\n'));
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+  @override
+  Future<int> get exitCode => Future.value(code);
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
+  @override
+  IOSink get stdin => throw UnimplementedError();
+  @override
+  int get pid => 1;
+}
+
+/// The real client over fake `mimox-core svc` runs ([run] answers each
+/// request); the app's unbounded status refresh never starts a process.
+class _Wire extends TunService {
+  _Wire(Future<Process> Function(Map<String, Object?> req) run)
+    : super(startProcess: (exe, args) => run(Map<String, Object?>.from(jsonDecode(args[1]) as Map)));
+
+  @override
+  Future<TunStatus> status() async => const TunStatus(installed: true, version: TunStatus.wantVersion);
 }
 
 /// The app with the host on, the service, and the TUN chosen; M4-WIN-02 as
@@ -268,10 +310,43 @@ void main() {
     await until(() => svc.writes.isNotEmpty && svc.writes.last.op == 'stop');
     final pending = _last(f, 'internal:capture');
     expect(pending['status'], 'accepted', reason: 'a crash now leaves it for the next host to mark interrupted');
-    expect(pending.containsKey('captureWrites'), isFalse);
+    expect(
+      _steps(pending).single,
+      allOf(
+        containsPair('op', 'stop'),
+        containsPair('role', 'switch'),
+        containsPair('want', 'off'),
+        containsPair('target', 'proxify'),
+        containsPair('pending', true),
+      ),
+      reason: 'the step in flight and the goal of the switch are on disk before the service is called',
+    );
     gate.complete();
     await change;
     expect(_last(f, 'internal:capture')['status'], 'succeeded');
+  });
+
+  test('a command\'s capture write is on disk in its receipt, with the goal, before the service is called', () async {
+    final (f, svc) = await _open(capture: true);
+    final gate = svc.startGate = Completer<void>();
+    final c = f.state.connect();
+    await until(() => svc.writes.isNotEmpty);
+    final r = _last(f, 'connect');
+    expect(r['status'], isNot(anyOf('succeeded', 'failed')));
+    expect(
+      _steps(r).single,
+      allOf(
+        containsPair('op', 'start'),
+        containsPair('want', 'tun'),
+        containsPair('target', 'tun'),
+        containsPair('pending', true),
+      ),
+    );
+    gate.complete();
+    await c;
+    final done = _steps(_last(f, 'connect')).single;
+    expect(done.containsKey('pending'), isFalse);
+    expect(done['sentAt'], isA<int>());
   });
 
   test('the core exits: the emergency release of the capture has a receipt of its own', () async {
@@ -301,7 +376,7 @@ void main() {
     expect(f.state.lastError, contains('没有确认关闭'));
     final r = _last(f, 'internal:capture');
     expect(r['status'], 'failed');
-    expect(r['error'], 'capture stop: reads tun, wanted off');
+    expect(r['error'], 'capture to proxify: the old capture was not confirmed off (reads tun, wanted proxify)');
   });
 
   test('a capture switch whose stop fails is recorded as failed, not succeeded', () async {
@@ -335,6 +410,115 @@ void main() {
     expect(svc.writes.last.budget, isNull, reason: 'the next write goes by the switch as it is now');
     expect(_last(f, 'disconnect').containsKey('captureWrites'), isFalse);
   });
+
+  test('a start past its deadline: the caller has the timeout; the session stays with the host while the '
+      'late start may land, whatever the switch says, and is handed back after with what it did', () async {
+    final (f, svc) = await _open(capture: true);
+    final late = svc.startLate = Completer<void>();
+    final clock = Stopwatch()..start();
+    await f.state.connect();
+    expect(clock.elapsed, lessThan(const Duration(seconds: 5)), reason: 'the connect does not wait for the late start');
+    final r = _last(f, 'connect');
+    expect(r['status'], 'failed');
+    expect(_steps(r).single, allOf(containsPair('op', 'start'), containsPair('read', 'off')));
+    expect('${_steps(r).single['error']}', contains('TimeoutException'));
+
+    f.state.setSessionHostCapture(false);
+    final handoffs = f.state.sessionHost!.handoffs.length;
+    expect(await f.state.disableSessionHost(), isNull);
+    expect(f.state.sessionHost, isNotNull, reason: 'the late start may still land: the host keeps the session');
+    expect(f.state.lastError, contains('not settled'));
+    expect(f.state.sessionHost!.handoffs, hasLength(handoffs), reason: 'no handoff recorded');
+
+    late.complete(); // the late process starts the TUN after all
+    await until(() => svc.unsettledWrite != 'a capture write past its deadline is still running (1)');
+    final back = await f.state.disableSessionHost();
+    expect(back, isNotNull);
+    expect(back!.observed?.capture, 'tun', reason: 'the handoff says what the late start did');
+    expect(back.observed?.captureUnsettled, isNull);
+    expect(f.state.sessionHost, isNull);
+  });
+
+  test('the old TUN stops, then the process proxy driver is missing: the switch fails with the reason, '
+      'the capture reads off, the local proxy stays', () async {
+    final (f, svc) = await _open(capture: true);
+    await f.state.connect();
+    svc.writes.clear();
+    f.state.ndisProbe = () async => false;
+    await f.state.setDesktopCapture('proc');
+    expect(svc.writes.map((w) => w.op), ['stop']);
+    final r = _last(f, 'internal:capture');
+    expect(r['status'], 'failed');
+    expect(
+      r['error'],
+      'capture to proxify: the Windows Packet Filter driver is not installed (reads off, wanted proxify)',
+    );
+    expect((r['after']! as Map)['capture'], 'off');
+    expect(_steps(r).single, allOf(containsPair('op', 'stop'), containsPair('target', 'proxify')));
+    expect(f.core.isRunning, isTrue, reason: 'the local proxy keeps running');
+    expect(f.state.lastError, contains('Windows Packet Filter'));
+  });
+
+  test('the process proxy driver is missing and nothing ran before: the switch still has a failed receipt', () async {
+    final (f, svc) = await _open(capture: true, mode: 'none');
+    await f.state.connect();
+    svc.writes.clear();
+    f.state.ndisProbe = () async => false;
+    await f.state.setDesktopCapture('proc');
+    expect(svc.writes, isEmpty);
+    final r = _last(f, 'internal:capture');
+    expect(r['status'], 'failed');
+    expect(r['error'], contains('driver is not installed'));
+    expect((r['after']! as Map)['capture'], 'off');
+    expect(f.core.isRunning, isTrue);
+  });
+
+  test('the app\'s last reply says off but the old TUN still runs: the service is read first, and the TUN is '
+      'stopped before the process proxy starts', () async {
+    final (f, svc) = await _open(capture: true);
+    await f.state.connect();
+    svc.writes.clear();
+    f.state.tunStatus = const TunStatus(installed: true, version: TunStatus.wantVersion); // stale
+    expect(svc.current.running, isTrue);
+    await f.state.setDesktopCapture('proc');
+    expect(svc.writes.map((w) => w.op), ['stop', 'proxify']);
+    final r = _last(f, 'internal:capture');
+    expect(r['status'], 'succeeded');
+    expect(_steps(r).map((s) => (s['op'], s['read'])), [('stop', 'off'), ('proxify', 'proxify')]);
+  });
+
+  for (final (how, answer) in <(String, Future<Process> Function(Map tun))>[
+    (
+      'an error reply that quotes them',
+      (tun) async => _Reply(
+        jsonEncode({'ok': false, 'running': false, 'version': TunStatus.wantVersion, 'error': 'refused $tun'}),
+        0,
+      ),
+    ),
+    ('a reply that is not JSON', (tun) async => _Reply('{"ok":false,"error":"refused $tun', 0)),
+    ('a run that cannot start', (tun) async => throw ProcessException('mimox-core', ['svc', '$tun'], 'denied', 5)),
+  ]) {
+    test('the credentials given to the service, through $how, reach neither the app\'s error nor host.json', () async {
+      final (f, _) = await _open(capture: true);
+      final given = <String>[];
+      f.state.tunService = _Wire((req) async {
+        if (req['cmd'] != 'start') return _Reply('{"ok":true,"running":false,"version":${TunStatus.wantVersion}}', 0);
+        final tun = req['tun']! as Map;
+        given.addAll(['${tun['user']}', '${tun['pass']}']);
+        return answer(tun);
+      });
+      await f.state.connect();
+      expect(given, hasLength(2));
+      expect(given, everyElement(isNotEmpty));
+      final journal = File('${f.state.dataDir.path}/session/host.json').readAsStringSync();
+      expect(_last(f, 'connect')['status'], 'failed');
+      expect(f.state.lastError, isNotNull);
+      for (final secret in given) {
+        expect(f.state.lastError, isNot(contains(secret)));
+        expect(journal, isNot(contains(secret)));
+      }
+    });
+  }
 
   test('receipts keep their capture writes through the journal; older ones have none', () {
     final r = Receipt.fromJson({

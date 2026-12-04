@@ -155,10 +155,44 @@ class TunRule {
 /// installing it needs one administrator approval (UAC), which the user
 /// gives in Windows' own prompt.
 class TunService {
-  const TunService({this.startProcess = Process.start});
+  TunService({this.startProcess = Process.start});
 
   /// Starts `mimox-core` for [captureState]; replaced in tests.
   final Future<Process> Function(String exe, List<String> args) startProcess;
+
+  /// Capture writes past their deadline whose process may still be running,
+  /// each until it is reaped.
+  final _late = <Future<void>>{};
+
+  /// A write past its deadline ended without a status read since: the
+  /// service may have run it (it runs one request at a time, so a status
+  /// read after the process ended sees it).
+  var _unconfirmed = false;
+
+  /// Why a capture write past its deadline may still act on the service:
+  /// its process may still send the command, or no status read since it
+  /// ended has answered. Null when every write has settled. The session is
+  /// not handed over meanwhile (M4-WIN-02).
+  String? get unsettledWrite => _late.isNotEmpty
+      ? 'a capture write past its deadline is still running (${_late.length})'
+      : _unconfirmed
+          ? 'a capture write past its deadline has not been confirmed by a status read'
+          : null;
+
+  /// Waits, at most [within], for the processes of writes past their
+  /// deadline to end, so the capture read next sees what they did.
+  Future<void> lateWrites(Duration within) async {
+    if (_late.isEmpty) return;
+    await Future.wait(_late.toList()).timeout(within, onTimeout: () => const []);
+  }
+
+  /// A write past its deadline whose process ends with [reaped].
+  @visibleForTesting
+  void noteLateWrite(Future<void> reaped) {
+    _unconfirmed = true;
+    _late.add(reaped);
+    reaped.whenComplete(() => _late.remove(reaped)).ignore();
+  }
 
   static bool get supported => Platform.isWindows;
 
@@ -174,6 +208,7 @@ class TunService {
   /// ([_redact]).
   Future<Map<String, Object?>?> _call(Map<String, Object?> req, {Duration? budget}) async {
     final args = ['svc', jsonEncode(req)];
+    StateError failed(String what) => StateError(_redact('mimox-core svc ${req['cmd']}: $what', req));
     final int code;
     final String text;
     try {
@@ -181,40 +216,59 @@ class TunService {
         final r = await Process.run(DesktopCore.coreExe(), args, stdoutEncoding: utf8);
         (code, text) = (r.exitCode, '${r.stdout}');
       } else {
-        (code, text) = await _runWithin(args, budget);
+        (code, text) = await _runWithin(args, budget, write: req['cmd'] != 'status');
       }
     } on TimeoutException {
       rethrow;
     } catch (e) {
       // A ProcessException prints the command line, the request with it.
       final cause = e is _NotStarted ? e.cause : e;
-      final what = cause is ProcessException ? cause.message : '$cause';
-      throw StateError(_redact('mimox-core svc ${req['cmd']}: ${e is _NotStarted ? 'not started: ' : ''}$what', req));
+      throw failed('${e is _NotStarted ? 'not started: ' : ''}${cause is ProcessException ? cause.message : '$cause'}');
     }
     final out = text.trim().split('\n').last.trim();
     if (code == 3) return null; // not installed / not running
     if (!out.startsWith('{')) throw StateError(_redact(out.replaceFirst(RegExp(r'^ERROR '), ''), req));
-    return Map<String, Object?>.from(jsonDecode(out) as Map);
+    final Object? j;
+    try {
+      j = jsonDecode(out);
+    } on FormatException {
+      // Its message quotes the text.
+      throw failed('not a reply: $out');
+    }
+    if (j is! Map) throw failed('not a reply: $out');
+    // The service may quote what it was given in its errors.
+    return {for (final e in j.entries) '${e.key}': _redactValue(e.value, req)};
   }
 
   /// [text] without the credentials of [req] (the core's proxy user and
-  /// password the service is given).
+  /// password the service is given), as given or as JSON quotes them.
   static String _redact(String text, Map<String, Object?> req) {
     final tun = req['tun'];
     if (tun is! Map) return text;
     for (final k in ['pass', 'user']) {
       final v = tun[k];
-      if (v is String && v.isNotEmpty) text = text.replaceAll(v, '***');
+      if (v is! String || v.isEmpty) continue;
+      final quoted = jsonEncode(v);
+      text = text.replaceAll(v, '***').replaceAll(quoted.substring(1, quoted.length - 1), '***');
     }
     return text;
   }
+
+  static Object? _redactValue(Object? v, Map<String, Object?> req) => switch (v) {
+        String s => _redact(s, req),
+        List l => [for (final e in l) _redactValue(e, req)],
+        Map m => {for (final e in m.entries) '${e.key}': _redactValue(e.value, req)},
+        _ => v,
+      };
 
   /// Runs `mimox-core` with [args] under one deadline: starting it, its
   /// exit and reading its output share [budget]. A process still running at
   /// four fifths of it is killed and reaped within the rest; one that starts
   /// after that is killed and reaped when it does. Past the deadline it
   /// throws [TimeoutException]; a start that fails throws [_NotStarted].
-  Future<(int, String)> _runWithin(List<String> args, Duration budget) async {
+  /// A [write] past its deadline is noted ([noteLateWrite]) until a status
+  /// read after its process ended.
+  Future<(int, String)> _runWithin(List<String> args, Duration budget, {bool write = false}) async {
     final clock = Stopwatch()..start();
     final killAt = budget - budget ~/ 5;
     Duration until(Duration end) => end - clock.elapsed > Duration.zero ? end - clock.elapsed : Duration.zero;
@@ -224,10 +278,11 @@ class TunService {
     try {
       p = await starting.timeout(until(killAt));
     } on TimeoutException {
-      unawaited(starting.then((late) async {
+      final reaped = starting.then<void>((late) async {
         late.kill();
         await late.exitCode;
-      }, onError: (_) {}));
+      }, onError: (_) {});
+      if (write) noteLateWrite(reaped);
       throw TimeoutException('not started within ${budget.inMilliseconds} ms');
     } catch (e) {
       throw _NotStarted(e);
@@ -239,7 +294,9 @@ class TunService {
       return (code, await out.timeout(until(killAt)));
     } on TimeoutException {
       p.kill();
-      final reaped = await p.exitCode.then((_) => true).timeout(until(budget), onTimeout: () => false);
+      final exited = p.exitCode.then<void>((_) {});
+      final reaped = await exited.then((_) => true).timeout(until(budget), onTimeout: () => false);
+      if (write) noteLateWrite(exited);
       throw TimeoutException('no answer within ${budget.inMilliseconds} ms${reaped ? '' : '; not reaped'}');
     }
   }
@@ -275,7 +332,19 @@ class TunService {
   /// [budget]; a process still running at four fifths of it is killed and
   /// reaped within the rest. A start that ends after the budget kills the
   /// process it started.
+  ///
+  /// A known state read while no late write runs, started after the last
+  /// one ended, confirms what late writes did ([unsettledWrite]).
   Future<CaptureRead> captureState({Duration budget = const Duration(seconds: 5)}) async {
+    final clean = _late.isEmpty;
+    final read = await readCapture(budget: budget);
+    if (clean && _late.isEmpty && read.state != 'unknown') _unconfirmed = false;
+    return read;
+  }
+
+  /// One status read for [captureState]; replaced in tests.
+  @visibleForTesting
+  Future<CaptureRead> readCapture({required Duration budget}) async {
     try {
       final (code, out) = await _runWithin(['svc', jsonEncode({'cmd': 'status'})], budget);
       return decodeCapture(code, out);
