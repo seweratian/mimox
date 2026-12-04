@@ -65,8 +65,10 @@ class _Svc extends FakeTun {
     if (startLate case final late?) {
       startLate = null;
       noteLateWrite(
+        proxify ? 'proxify' : 'start',
         late.future.then((_) {
           current = TunStatus(installed: true, running: !proxify, proxify: proxify, version: TunStatus.wantVersion);
+          return (0, '{"ok":true,"running":${!proxify},"proxify":$proxify}');
         }),
       );
       throw TimeoutException('injected: no answer within ${budget?.inMilliseconds} ms', budget);
@@ -129,6 +131,85 @@ class _Wire extends TunService {
 
   @override
   Future<TunStatus> status() async => const TunStatus(installed: true, version: TunStatus.wantVersion);
+}
+
+/// A `mimox-core svc` run that answers when [done] completes.
+class _Pending implements Process {
+  _Pending(this.done);
+  final Future<(int, String)> done;
+  @override
+  Stream<List<int>> get stdout => Stream.fromFuture(done.then((r) => utf8.encode('${r.$2}\n')));
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+  @override
+  Future<int> get exitCode => done.then((r) => r.$1);
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => throw StateError('a write is not killed');
+  @override
+  IOSink get stdin => throw UnimplementedError();
+  @override
+  int get pid => 1;
+}
+
+/// A v5 service on its pipe, behind the real client: it runs the requests
+/// that reach it one at a time, in the order it takes them, and its
+/// replies carry no order. [hold] keeps the next request of a command
+/// between reaching the pipe and being run.
+class _Pipe {
+  String mode = 'off';
+
+  /// The commands in the order the service ran them.
+  final ran = <String>[];
+  String? _held;
+  Completer<void>? _run;
+  Completer<(int, String)>? _client;
+
+  String get _status => jsonEncode({
+    'ok': true,
+    'running': mode == 'tun',
+    if (mode == 'proxify') 'proxify': true,
+    'version': TunStatus.wantVersion,
+  });
+
+  void _apply(String cmd) {
+    ran.add(cmd);
+    mode = switch (cmd) {
+      'start' => 'tun',
+      'proxify' => 'proxify',
+      'stop' || 'proxify_stop' => 'off',
+      _ => mode,
+    };
+  }
+
+  /// The next [cmd] reaches the service and waits there until [runHeld].
+  void hold(String cmd) {
+    _held = cmd;
+    _run = Completer<void>();
+    _client = Completer<(int, String)>();
+  }
+
+  /// Its client gives up: the pipe broke after the request was written, no reply.
+  void clientExits() => _client!.complete((1, 'ERROR read pipe: the pipe has been ended'));
+
+  /// The service runs the held request now; a client still waiting prints the reply.
+  void runHeld() => _run!.complete();
+
+  Future<Process> answer(Map<String, Object?> req) async {
+    final cmd = '${req['cmd']}';
+    if (cmd == _held) {
+      _held = null;
+      final client = _client!;
+      _run!.future.then((_) {
+        _apply(cmd);
+        if (!client.isCompleted) client.complete((0, _status));
+      });
+      return _Pending(client.future);
+    }
+    if (cmd != 'status') _apply(cmd);
+    return _Reply(_status, 0);
+  }
+
+  TunService client() => _Wire(answer);
 }
 
 /// The app with the host on, the service, and the TUN chosen; M4-WIN-02 as
@@ -420,7 +501,11 @@ void main() {
     expect(clock.elapsed, lessThan(const Duration(seconds: 5)), reason: 'the connect does not wait for the late start');
     final r = _last(f, 'connect');
     expect(r['status'], 'failed');
-    expect(_steps(r).single, allOf(containsPair('op', 'start'), containsPair('read', 'off')));
+    expect(
+      _steps(r).single,
+      allOf(containsPair('op', 'start'), containsPair('sent', 'unknown'), containsPair('read', 'unknown')),
+      reason: 'a status read now could be overtaken by the start',
+    );
     expect('${_steps(r).single['error']}', contains('TimeoutException'));
 
     f.state.setSessionHostCapture(false);
@@ -430,8 +515,8 @@ void main() {
     expect(f.state.lastError, contains('not settled'));
     expect(f.state.sessionHost!.handoffs, hasLength(handoffs), reason: 'no handoff recorded');
 
-    late.complete(); // the late process starts the TUN after all
-    await until(() => svc.unsettledWrite != 'a capture write past its deadline is still running (1)');
+    late.complete(); // the late process starts the TUN after all, and prints its reply
+    await until(() => svc.unsettledWrite == null);
     final back = await f.state.disableSessionHost();
     expect(back, isNotNull);
     expect(back!.observed?.capture, 'tun', reason: 'the handoff says what the late start did');
@@ -519,6 +604,124 @@ void main() {
       }
     });
   }
+
+  group('over the real client and a v5 pipe, a stop past its deadline', () {
+    Future<(M1Fixture, _Pipe)> connected() async {
+      final (f, _) = await _open(capture: true);
+      final pipe = _Pipe();
+      f.state
+        ..tunService = pipe.client()
+        ..captureWriteBudget = const Duration(milliseconds: 300);
+      await f.state.connect();
+      expect(pipe.mode, 'tun');
+      return (f, pipe);
+    }
+
+    test('lands late: no switch starts the process proxy before it has its reply, and nothing stops the '
+        'process proxy after', () async {
+      final (f, pipe) = await connected();
+      pipe.hold('stop');
+      await f.state.setDesktopCapture('proc');
+      expect(f.state.settings.desktopTun, isTrue, reason: 'the stop is not confirmed: the choice stays');
+      final first = _steps(_last(f, 'internal:capture'));
+      expect(
+        first.single,
+        allOf(containsPair('op', 'stop'), containsPair('sent', 'unknown'), containsPair('read', 'unknown')),
+      );
+
+      final clock = Stopwatch()..start();
+      await f.state.setDesktopCapture('proc'); // again, while the stop is still in the pipe
+      expect(clock.elapsed, greaterThanOrEqualTo(f.state.captureWriteBudget), reason: 'it waits its budget');
+      expect(clock.elapsed, lessThan(const Duration(seconds: 3)), reason: 'then gives up');
+      expect(pipe.ran, ['start'], reason: 'no process proxy is asked for');
+      expect(f.state.settings.desktopTun, isTrue);
+      expect(f.state.lastError, contains('之前的捕获写入尚未确认'));
+      final second = _last(f, 'internal:capture');
+      expect(second['status'], 'failed');
+      expect(second['error'], contains('not confirmed off, no stop sent'));
+
+      pipe.runHeld(); // the old stop runs, and its client prints the reply
+      await until(() => f.state.tunService.unsettledWrite == null);
+      await f.state.setDesktopCapture('proc');
+      expect(pipe.ran, ['start', 'stop', 'proxify']);
+      expect(pipe.mode, 'proxify');
+      expect(f.state.settings.desktopProxify, isTrue);
+      expect(_last(f, 'internal:capture')['status'], 'succeeded');
+    });
+
+    test('its client exits without a reply and a status overtakes it: it stays unsettled, the switch and the '
+        'hand-back are refused, and the late stop finds nothing new to stop', () async {
+      final (f, pipe) = await connected();
+      pipe.hold('stop');
+      await f.state.setDesktopCapture('proc');
+      pipe.clientExits();
+      await until(() => !'${f.state.tunService.unsettledWrite}'.contains('still running'));
+      expect(f.state.tunService.unsettledWrite, contains('without a reply'));
+      expect(pipe.mode, 'tun', reason: 'a status now would answer tun, before the stop runs');
+
+      await f.state.setDesktopCapture('proc');
+      expect(pipe.ran, ['start']);
+      expect(f.state.settings.desktopTun, isTrue);
+      expect(await f.state.disableSessionHost(), isNull);
+      expect(f.state.lastError, contains('ended without a reply'));
+      expect(f.state.sessionHost, isNotNull);
+
+      pipe.runHeld(); // the service runs the stop only now
+      await until(() => pipe.ran.length == 2);
+      expect(pipe.ran, ['start', 'stop']);
+      expect(f.state.tunService.unsettledWrite, isNotNull, reason: 'only its own reply could have settled it');
+    });
+  });
+
+  test('quitting leaves a TUN this run never started, only read: no stop', () async {
+    final (f, svc) = await _open(capture: true, mode: 'none');
+    final h = f.state.sessionHost!;
+    await f.state.connect();
+    svc.current = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion);
+    f.state.tunStatus = svc.current;
+    svc.writes.clear();
+    await f.state.shutdown();
+    expect(svc.writes, isEmpty);
+    expect(svc.current.running, isTrue);
+    expect(h.handoffs.last.to, 'exit');
+    expect(h.handoffs.last.observed?.capture, 'tun');
+    expect(h.handoffs.last.error, isNull);
+  });
+
+  test('quitting releases the capture this run started though the app\'s last reply says off', () async {
+    final (f, svc) = await _open(capture: true);
+    final h = f.state.sessionHost!;
+    await f.state.connect();
+    f.state.tunStatus = const TunStatus(installed: true, version: TunStatus.wantVersion); // stale
+    svc.writes.clear();
+    await f.state.shutdown();
+    expect(svc.writes.map((w) => w.op), ['stop']);
+    expect(svc.current.running, isFalse);
+    expect(h.handoffs.last.observed?.capture, 'off');
+    expect(_last(f, 'exit')['status'], 'succeeded');
+  });
+
+  test('quitting with a capture of this run that cannot be read: the app ends on time without a stop, the '
+      'exit receipt and the handoff say why', () async {
+    final (f, svc) = await _open(capture: true);
+    final h = f.state.sessionHost!;
+    await f.state.connect();
+    svc
+      ..writes.clear()
+      ..readFails = true;
+    final clock = Stopwatch()..start();
+    await f.state.shutdown();
+    expect(clock.elapsed, lessThan(const Duration(seconds: 5)));
+    expect(svc.writes, isEmpty, reason: 'no stop is sent on a capture that cannot be read');
+    final exit = _last(f, 'exit');
+    expect(exit['status'], 'failed');
+    expect(exit['error'], allOf(contains('not confirmed off, no stop sent'), contains('injected: no answer')));
+    expect(_steps(exit), isEmpty);
+    expect(h.handoffs.last.to, 'exit');
+    expect(h.handoffs.last.observed?.capture, 'unknown');
+    expect(h.handoffs.last.error, exit['error']);
+    expect(h.handoffs.last.unsettled, 0);
+  });
 
   test('receipts keep their capture writes through the journal; older ones have none', () {
     final r = Receipt.fromJson({

@@ -441,6 +441,21 @@ class FakeTun extends TunService {
   @override
   Future<TunStatus> stopProxify({Duration? budget}) => stop(budget: budget);
 
+  /// The app's own start takes the capture (no process is started).
+  @override
+  Future<TunStatus> start({
+    required int corePort,
+    required String user,
+    required String pass,
+    required List<TunRule> rules,
+    String stack = 'mixed',
+    bool ipv6 = false,
+    bool proxify = false,
+    bool only = false,
+    Duration? budget,
+  }) async =>
+      current = TunStatus(installed: true, running: !proxify, proxify: proxify, version: TunStatus.wantVersion);
+
   /// [status], read the way the host records it (no process is started).
   @override
   Future<CaptureRead> readCapture({required Duration budget}) async {

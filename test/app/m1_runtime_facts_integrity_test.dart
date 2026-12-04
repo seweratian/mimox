@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mimox/app/runtime_facts.dart';
 import 'package:mimox/core_bridge/core_controller.dart';
-import 'package:mimox/core_bridge/tun_service.dart';
 
 import 'support/m1_fakes.dart';
 
@@ -126,14 +125,16 @@ void main() {
     test('core healthy, TUN not wanted but its stop fails → capture unknown, degraded', () async {
       final f = await open();
       final tun = f.state.tunService as FakeTun;
+      // The app started the TUN itself (a recorded release stops only that).
       f.state
         ..tunSupportedOverride = true
-        ..tunStatus = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion);
-      // The service runs it too (a recorded stop reads the service first).
-      tun.current = f.state.tunStatus;
+        ..settings.desktopTun = true;
+      await f.state.connect();
+      expect(tun.current.running, isTrue);
+      f.state.settings.desktopTun = false;
       tun.stopFails = true;
 
-      await f.state.connect();
+      await f.state.reapply();
 
       final facts = f.state.runtimeFacts;
       expect(facts.core, ResourceState.on);
@@ -151,13 +152,12 @@ void main() {
 
     test('TUN stop fails on disconnect → not idle', () async {
       final f = await open();
-      await f.state.connect();
       final tun = f.state.tunService as FakeTun;
       f.state
         ..tunSupportedOverride = true
-        ..tunStatus = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion);
-      // The service runs it too (a recorded stop reads the service first).
-      tun.current = f.state.tunStatus;
+        ..settings.desktopTun = true;
+      await f.state.connect();
+      expect(tun.current.running, isTrue, reason: 'the app started the TUN itself');
       tun.stopFails = true;
 
       await f.state.disconnect();

@@ -991,14 +991,22 @@ class AppState extends ChangeNotifier {
   Future<bool> _stopTun({bool force = false, String role = 'release'}) async {
     if (demoMode) return true;
     if (!_tunSupported) return true;
-    // Recorded (M4-WIN-02): what runs is read from the service, after any
-    // late write has landed, not taken from the last reply the app kept.
-    final read = CaptureScope.current == null ? null : await _captureBefore();
+    final scope = CaptureScope.current;
+    // Recorded (M4-WIN-02): a release stops only a capture this run holds
+    // ([_captureHeld]); what runs is then read from the service once earlier
+    // writes have settled, not taken from the last reply the app kept.
+    if (scope != null && role == 'release' && !force && !_captureHeld) return true;
+    final read = scope == null ? null : await _captureBefore();
     if (read == 'off') return true;
     if (read == 'unknown') {
-      lastError = tr('TUN 没有确认停止：{0}', [tr('读不到服务的状态')]);
+      final unsettled = tunService.unsettledWrite != null;
+      lastError = tr('TUN 没有确认停止：{0}', [unsettled ? tr('之前的捕获写入尚未确认') : tr('读不到服务的状态')]);
       _captureProblem = (state: ResourceState.unknown, reason: lastError!);
       _notices.add(lastError!);
+      // No stop is sent; the receipt says why (an exit still ends on time).
+      scope!
+        ..aim('off')
+        ..miss('the capture was not confirmed off, no stop sent: $_lastCaptureEvidence');
       return false;
     }
     if (read == null && !force && !(tunStatus.running || tunStatus.proxify)) return true;
@@ -1020,14 +1028,37 @@ class AppState extends ChangeNotifier {
   /// starting `mimox-core svc` to reaping it.
   Duration captureWriteBudget = const Duration(seconds: 20);
 
-  /// The capture read after the last recorded capture write.
-  String? _lastCaptureRead;
+  /// The capture read after the last recorded capture write, and what it
+  /// was decided on.
+  String? _lastCaptureRead, _lastCaptureEvidence;
 
-  /// What the service captures before a recorded stop: read once the
-  /// processes of late writes have ended (at most [captureWriteBudget]).
+  /// What the service captures before a recorded stop: read once earlier
+  /// writes past their deadline have settled (waiting at most
+  /// [captureWriteBudget]); unknown when one has not.
   Future<String> _captureBefore() async {
-    await tunService.lateWrites(captureWriteBudget);
-    return _lastCaptureRead = (await tunService.captureState()).state;
+    await tunService.settle(captureWriteBudget);
+    final read = await tunService.captureState();
+    _lastCaptureEvidence = read.evidence;
+    return _lastCaptureRead = read.state;
+  }
+
+  /// This run holds the service's capture: a start of its own (on either
+  /// path, so the old path's before the host took over too) went through
+  /// or may have landed, and no stop reply since said it is off. A recorded
+  /// release stops only such a capture, not one it merely reads.
+  var _captureHeld = false;
+
+  Future<TunStatus> _holding(bool starts, Future<TunStatus> write) async {
+    try {
+      final t = await write;
+      final on = t.running || t.proxify;
+      if (starts && on && t.error == null) _captureHeld = true;
+      if (!starts && !on) _captureHeld = false;
+      return t;
+    } catch (e) {
+      if (starts && e is! SvcNotSent) _captureHeld = true;
+      rethrow;
+    }
   }
 
   /// The host write and the time a capture stop went through in it: a
@@ -1042,13 +1073,14 @@ class AppState extends ChangeNotifier {
   /// it; otherwise it runs as before.
   Future<TunStatus> _captureWrite(String op, String role, Future<TunStatus> Function(Duration? budget) call) async {
     final scope = CaptureScope.current;
-    if (scope == null) return call(null);
     final starts = op == 'start' || op == 'proxify';
+    if (scope == null) return _holding(starts, call(null));
     final want = starts ? (op == 'proxify' ? 'proxify' : 'tun') : 'off';
     await scope.beforeWrite({'op': op, 'role': role, 'want': want, 'at': DateTime.now().millisecondsSinceEpoch});
-    Future<void> note({String? error, String? serviceError}) async {
+    Future<void> note({String? error, String? serviceError, Object? sent}) async {
       final read = await tunService.captureState();
       _lastCaptureRead = read.state;
+      _lastCaptureEvidence = read.evidence;
       final at = DateTime.now().millisecondsSinceEpoch;
       final off = _captureOff;
       scope.note({
@@ -1058,6 +1090,7 @@ class AppState extends ChangeNotifier {
         'want': want,
         'error': ?error,
         'serviceError': ?serviceError,
+        'sent': ?sent,
         'read': read.state,
         'readEvidence': read.evidence,
         if (starts && off != null && identical(off.$1, scope)) 'gapMs': at - off.$2,
@@ -1070,11 +1103,12 @@ class AppState extends ChangeNotifier {
     }
 
     try {
-      final t = await call(captureWriteBudget);
+      final t = await _holding(starts, call(captureWriteBudget));
       await note(serviceError: t.error);
       return t;
     } catch (e) {
-      await note(error: '$e');
+      // Certainly not sent, or past its deadline and maybe delivered.
+      await note(error: '$e', sent: e is SvcNotSent ? false : (e is TimeoutException ? 'unknown' : null));
       rethrow;
     }
   }
@@ -1107,7 +1141,9 @@ class AppState extends ChangeNotifier {
           settings
             ..desktopTun = tun
             ..desktopProxify = proc;
-          lastError = tr('原来的捕获没有确认关闭，没有切换：{0}', [_lastCaptureRead ?? 'unknown']);
+          lastError = tr('原来的捕获没有确认关闭，没有切换：{0}', [
+            tunService.unsettledWrite != null ? tr('之前的捕获写入尚未确认') : _lastCaptureRead ?? 'unknown',
+          ]);
           _captureProblem = (
             state: const {null, 'unknown'}.contains(_lastCaptureRead) ? ResourceState.unknown : ResourceState.unavailable,
             reason: lastError!,

@@ -160,38 +160,56 @@ class TunService {
   /// Starts `mimox-core` for [captureState]; replaced in tests.
   final Future<Process> Function(String exe, List<String> args) startProcess;
 
-  /// Capture writes past their deadline whose process may still be running,
-  /// each until it is reaped.
+  /// Writes past their deadline whose process still runs, each until it
+  /// ends and its output says what became of the request.
   final _late = <Future<void>>{};
 
-  /// A write past its deadline ended without a status read since: the
-  /// service may have run it (it runs one request at a time, so a status
-  /// read after the process ended sees it).
-  var _unconfirmed = false;
+  /// A write past its deadline ended without the service's reply after it
+  /// may have reached the service. A v5 reply carries no order: a status
+  /// read after the client ended may be answered before the service runs
+  /// the request it was sent, so only that request's own reply could have
+  /// settled it. Kept for the rest of this run.
+  String? _unanswered;
 
-  /// Why a capture write past its deadline may still act on the service:
-  /// its process may still send the command, or no status read since it
-  /// ended has answered. Null when every write has settled. The session is
-  /// not handed over meanwhile (M4-WIN-02).
-  String? get unsettledWrite => _late.isNotEmpty
-      ? 'a capture write past its deadline is still running (${_late.length})'
-      : _unconfirmed
-          ? 'a capture write past its deadline has not been confirmed by a status read'
-          : null;
+  /// Why an earlier write past its deadline may still act on the service
+  /// (its process still runs, or it ended without a reply); null when every
+  /// one is settled. The one judgment for a switch, a compensating retry,
+  /// a release and the hand-back ([settle]; M4-WIN-02).
+  String? get unsettledWrite =>
+      _late.isNotEmpty ? 'a capture write past its deadline is still running (${_late.length})' : _unanswered;
 
-  /// Waits, at most [within], for the processes of writes past their
-  /// deadline to end, so the capture read next sees what they did.
-  Future<void> lateWrites(Duration within) async {
-    if (_late.isEmpty) return;
-    await Future.wait(_late.toList()).timeout(within, onTimeout: () => const []);
+  /// Waits at most [within] for the writes past their deadline to end;
+  /// then [unsettledWrite].
+  Future<String?> settle(Duration within) async {
+    if (_late.isNotEmpty) await Future.wait(_late.toList()).timeout(within, onTimeout: () => const []);
+    return unsettledWrite;
   }
 
-  /// A write past its deadline whose process ends with [reaped].
+  /// A write ([cmd]) past its deadline, whose process [ended] with its exit
+  /// code and output (null: it never started). Settled by the service's
+  /// reply, or when it never reached the pipe (exit 3); anything else may
+  /// have been delivered.
   @visibleForTesting
-  void noteLateWrite(Future<void> reaped) {
-    _unconfirmed = true;
-    _late.add(reaped);
-    reaped.whenComplete(() => _late.remove(reaped)).ignore();
+  void noteLateWrite(String cmd, Future<(int, String)?> ended) {
+    void unanswered(String how) =>
+        _unanswered ??= 'mimox-core svc $cmd past its deadline ended $how: whether the service ran it is not known';
+    final settled = ended.then<void>((r) {
+      if (r == null) return;
+      final (code, out) = r;
+      if (code == 3) return;
+      if (code == 0 && _replied(out)) return;
+      unanswered('without a reply (exit $code)');
+    }, onError: (Object _) => unanswered('unread'));
+    _late.add(settled);
+    settled.whenComplete(() => _late.remove(settled)).ignore();
+  }
+
+  static bool _replied(String out) {
+    try {
+      return jsonDecode(out.trim().split('\n').last.trim()) is Map;
+    } catch (_) {
+      return false;
+    }
   }
 
   static bool get supported => Platform.isWindows;
@@ -204,26 +222,39 @@ class TunService {
   /// One `mimox-core svc` call. With [budget] (the host's capture writes,
   /// M4-WIN-02) the whole call has that deadline ([_runWithin]); past it
   /// the call throws [TimeoutException], and whether the service acted is
-  /// not known. What it throws never carries the request's credentials
-  /// ([_redact]).
+  /// not known. A write waits first, within [budget], for earlier writes
+  /// past their deadline to settle ([settle]); one that does not is not
+  /// sent ([SvcNotSent]). What it throws never carries the request's
+  /// credentials ([_redact]).
   Future<Map<String, Object?>?> _call(Map<String, Object?> req, {Duration? budget}) async {
+    final cmd = '${req['cmd']}';
     final args = ['svc', jsonEncode(req)];
-    StateError failed(String what) => StateError(_redact('mimox-core svc ${req['cmd']}: $what', req));
+    StateError failed(String what) => StateError(_redact('mimox-core svc $cmd: $what', req));
+    final writes = cmd != 'status' && cmd != 'conns';
+    var left = budget;
+    if (writes && unsettledWrite != null) {
+      final clock = Stopwatch()..start();
+      if (await settle(budget ?? _settleWait) case final why?) throw SvcNotSent('mimox-core svc $cmd: not sent: $why');
+      if (left != null && (left -= clock.elapsed) <= Duration.zero) {
+        throw SvcNotSent('mimox-core svc $cmd: not sent: no time left after the earlier write settled');
+      }
+    }
     final int code;
     final String text;
     try {
-      if (budget == null) {
+      if (left == null) {
         final r = await Process.run(DesktopCore.coreExe(), args, stdoutEncoding: utf8);
         (code, text) = (r.exitCode, '${r.stdout}');
       } else {
-        (code, text) = await _runWithin(args, budget, write: req['cmd'] != 'status');
+        (code, text) = await _runWithin(args, left, write: writes ? cmd : null);
       }
     } on TimeoutException {
       rethrow;
     } catch (e) {
-      // A ProcessException prints the command line, the request with it.
+      // Not started. A ProcessException prints the command line, the
+      // request with it.
       final cause = e is _NotStarted ? e.cause : e;
-      throw failed('${e is _NotStarted ? 'not started: ' : ''}${cause is ProcessException ? cause.message : '$cause'}');
+      throw SvcNotSent(failed('not started: ${cause is ProcessException ? cause.message : '$cause'}').message);
     }
     final out = text.trim().split('\n').last.trim();
     if (code == 3) return null; // not installed / not running
@@ -261,42 +292,53 @@ class TunService {
         _ => v,
       };
 
+  /// How long a write without a budget waits for earlier late writes.
+  static const _settleWait = Duration(seconds: 20);
+
   /// Runs `mimox-core` with [args] under one deadline: starting it, its
-  /// exit and reading its output share [budget]. A process still running at
-  /// four fifths of it is killed and reaped within the rest; one that starts
-  /// after that is killed and reaped when it does. Past the deadline it
-  /// throws [TimeoutException]; a start that fails throws [_NotStarted].
-  /// A [write] past its deadline is noted ([noteLateWrite]) until a status
-  /// read after its process ended.
-  Future<(int, String)> _runWithin(List<String> args, Duration budget, {bool write = false}) async {
+  /// exit and reading its output share [budget]; past it, it throws
+  /// [TimeoutException], and a start that fails throws [_NotStarted]. A read
+  /// still running at four fifths of the budget is killed and reaped within
+  /// the rest, one that starts after that when it does. A [write] (its
+  /// command) is not killed: it may already have reached the service, and
+  /// its own reply is what can settle it ([noteLateWrite]); the client ends
+  /// by itself (its pipe has a deadline).
+  Future<(int, String)> _runWithin(List<String> args, Duration budget, {String? write}) async {
     final clock = Stopwatch()..start();
-    final killAt = budget - budget ~/ 5;
+    final end = write != null ? budget : budget - budget ~/ 5;
     Duration until(Duration end) => end - clock.elapsed > Duration.zero ? end - clock.elapsed : Duration.zero;
+    Future<(int, String)> output(Process p) {
+      unawaited(p.stderr.drain<void>().catchError((_) {}));
+      return (p.exitCode, p.stdout.transform(const Utf8Decoder(allowMalformed: true)).join()).wait;
+    }
 
     final starting = startProcess(DesktopCore.coreExe(), args);
     final Process p;
     try {
-      p = await starting.timeout(until(killAt));
+      p = await starting.timeout(until(end));
     } on TimeoutException {
-      final reaped = starting.then<void>((late) async {
-        late.kill();
-        await late.exitCode;
-      }, onError: (_) {});
-      if (write) noteLateWrite(reaped);
+      if (write != null) {
+        noteLateWrite(write, starting.then<(int, String)?>(output, onError: (Object _) => null));
+      } else {
+        starting.then<void>((late) async {
+          late.kill();
+          await late.exitCode;
+        }, onError: (_) {}).ignore();
+      }
       throw TimeoutException('not started within ${budget.inMilliseconds} ms');
     } catch (e) {
       throw _NotStarted(e);
     }
-    final out = p.stdout.transform(const Utf8Decoder(allowMalformed: true)).join();
-    unawaited(p.stderr.drain<void>().catchError((_) {}));
+    final ended = output(p);
     try {
-      final code = await p.exitCode.timeout(until(killAt));
-      return (code, await out.timeout(until(killAt)));
+      return await ended.timeout(until(end));
     } on TimeoutException {
+      if (write != null) {
+        noteLateWrite(write, ended);
+        throw TimeoutException('no answer within ${budget.inMilliseconds} ms');
+      }
       p.kill();
-      final exited = p.exitCode.then<void>((_) {});
-      final reaped = await exited.then((_) => true).timeout(until(budget), onTimeout: () => false);
-      if (write) noteLateWrite(exited);
+      final reaped = await p.exitCode.then((_) => true).timeout(until(budget), onTimeout: () => false);
       throw TimeoutException('no answer within ${budget.inMilliseconds} ms${reaped ? '' : '; not reaped'}');
     }
   }
@@ -333,13 +375,12 @@ class TunService {
   /// reaped within the rest. A start that ends after the budget kills the
   /// process it started.
   ///
-  /// A known state read while no late write runs, started after the last
-  /// one ended, confirms what late writes did ([unsettledWrite]).
+  /// While an earlier write is not settled ([unsettledWrite]) the service
+  /// is not asked: what it answers may be overtaken by that write, so the
+  /// capture is unknown.
   Future<CaptureRead> captureState({Duration budget = const Duration(seconds: 5)}) async {
-    final clean = _late.isEmpty;
-    final read = await readCapture(budget: budget);
-    if (clean && _late.isEmpty && read.state != 'unknown') _unconfirmed = false;
-    return read;
+    if (unsettledWrite case final why?) return CaptureRead.unknown('not read: $why');
+    return readCapture(budget: budget);
   }
 
   /// One status read for [captureState]; replaced in tests.
@@ -622,6 +663,13 @@ class TunService {
         if (p is Map) (name: '${p['name']}', path: (p['path'] as String?)?.isEmpty ?? true ? null : p['path'] as String),
     ];
   }
+}
+
+/// A service call that certainly did not reach the service: `mimox-core`
+/// did not start, or an earlier write past its deadline is not settled
+/// ([TunService.settle]).
+class SvcNotSent extends StateError {
+  SvcNotSent(super.message);
 }
 
 /// `mimox-core` did not start ([TunService._runWithin]).

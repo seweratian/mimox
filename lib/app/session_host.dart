@@ -363,7 +363,8 @@ class HandoffRecord {
   /// Requests that had no result when the owner changed.
   final int unsettled;
 
-  /// The resources could not be re-read.
+  /// The resources could not be re-read, or (to `exit`) the exit's
+  /// release of the capture was not confirmed.
   final String? error;
 
   /// The old path can take over again: the journal is a file of its own and
@@ -1196,19 +1197,20 @@ class SessionHost {
   }
 
   /// Settles the pending receipt of [scope], if it wrote one: failed with
-  /// [error], or with what its capture writes did not do.
-  Future<void> _settleCapture(CaptureScope? scope, HostObservation after, String? error) async {
-    if (scope == null || gone) return;
+  /// [error], or with what its capture writes did not do. Returns why it
+  /// failed.
+  Future<String?> _settleCapture(CaptureScope? scope, HostObservation after, String? error) async {
+    if (scope == null || gone) return null;
     // Gave up before any capture write: the receipt says why.
     if (scope._key == null && scope._missed != null) {
       try {
         await _writeAhead(scope);
       } catch (_) {
-        return; // not written: nothing to settle
+        return null; // not written: nothing to settle
       }
     }
     final key = scope._key;
-    if (key == null) return;
+    if (key == null) return null;
     final why = error ?? scope._failure(after);
     await _finish(
       key,
@@ -1221,6 +1223,7 @@ class SessionHost {
         captureWrites: scope._recorded,
       ),
     );
+    return why;
   }
 
   /// A write the app makes on its own (the system proxy switch, a reload,
@@ -1439,11 +1442,17 @@ class SessionHost {
       rethrow;
     } finally {
       if (last != null && !gone) {
+        // Releases the exit set off (its core stopping) end first.
+        await Future.wait(_releases.toList());
         final (obs, err) = await _readBack('exit');
-        // Settled before the handoff, which counts what is unsettled.
+        // Settled before the handoff, which counts what is unsettled; a
+        // release it could not confirm is the handoff's error too.
+        String? released;
         try {
-          await _settleCapture(scope, obs, failed ?? err);
-        } catch (_) {}
+          released = await _settleCapture(scope, obs, failed ?? err);
+        } catch (e) {
+          released = 'the exit receipt was not written: $e';
+        }
         final rec = HandoffRecord(
           at: _now,
           from: 'host:$instanceId',
@@ -1451,7 +1460,7 @@ class SessionHost {
           generation: _generation,
           observed: obs,
           unsettled: _unsettled,
-          error: err,
+          error: err ?? released,
         );
         try {
           await _commit('handoff', handoff: rec);
