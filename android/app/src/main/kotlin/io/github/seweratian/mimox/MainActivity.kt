@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -31,12 +32,17 @@ import java.util.concurrent.Executors
  * Flutter <-> core bridge for the UI process (SPEC §6.1).
  *
  * MethodChannel "mimox/core": start / stop / controller / listApps
- * EventChannel  "mimox/core/state": {state, error, secret}
+ * EventChannel  "mimox/core/state": {state, error, secret, link, session facts}
+ *
+ * Every frame says how it was got through the binding ("link"): "bound" (a
+ * push of the service), "disconnected" (the `:core` process died) or
+ * "unbound" (nothing pushed yet). A bound frame without the session facts
+ * is a service that does not send them, not a disconnection (M4-AND-01).
  */
 class MainActivity : FlutterActivity() {
 
     private var stateSink: EventChannel.EventSink? = null
-    private var lastState: Map<String, Any?> = mapOf("state" to CoreProtocol.State.IDLE.name)
+    private var lastState: Map<String, Any?> = mapOf("state" to CoreProtocol.State.IDLE.name, "link" to "unbound")
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
@@ -56,8 +62,13 @@ class MainActivity : FlutterActivity() {
                 "state" to d.getString(CoreProtocol.KEY_STATE),
                 "error" to d.getString(CoreProtocol.KEY_ERROR),
                 "secret" to d.getString(CoreProtocol.KEY_SECRET),
+                "link" to "bound",
+                "instance" to d.getString(CoreProtocol.KEY_INSTANCE),
+                "generation" to d.getInt(CoreProtocol.KEY_GENERATION, -1).takeIf { it >= 0 },
+                "auth" to d.getString(CoreProtocol.KEY_AUTH),
+                "coreRun" to d.getInt(CoreProtocol.KEY_CORE_RUN, -2).takeIf { it >= -1 },
             )
-            stateSink?.success(lastState)
+            sendState("push")
         }
         true
     })
@@ -76,9 +87,28 @@ class MainActivity : FlutterActivity() {
             // The :core process died; fail in-flight requests, report idle and rebind when it comes back.
             service = null
             failPending("core process exited")
-            lastState = mapOf("state" to CoreProtocol.State.IDLE.name, "error" to "core process exited")
-            stateSink?.success(lastState)
+            lastState = mapOf(
+                "state" to CoreProtocol.State.IDLE.name,
+                "error" to "core process exited",
+                "link" to "disconnected",
+            )
+            sendState("disconnected")
         }
+    }
+
+    /**
+     * Sends [lastState] to Dart. Its session facts (never the secret) go to
+     * logcat under [SESSION_TAG], so a device check can follow a UI that
+     * re-attaches (M4-AND-01).
+     */
+    private fun sendState(why: String) {
+        val f = lastState
+        Log.i(
+            SESSION_TAG,
+            "$why link=${f["link"]} state=${f["state"]} instance=${f["instance"]} " +
+                "generation=${f["generation"]} auth=${f["auth"]} coreRun=${f["coreRun"]}",
+        )
+        stateSink?.success(f)
     }
 
     private fun failPending(reason: String) {
@@ -181,7 +211,7 @@ class MainActivity : FlutterActivity() {
         EventChannel(messenger, "mimox/core/state").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 stateSink = events
-                events?.success(lastState)
+                sendState("listen")
             }
 
             override fun onCancel(arguments: Any?) {
@@ -240,6 +270,8 @@ class MainActivity : FlutterActivity() {
     private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "start" -> start(call, result)
+            // M4-AND-01: the last frame of the current binding, read only.
+            "inspect" -> result.success(lastState)
             "stop" -> {
                 startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_STOP))
                 result.success(null)
@@ -699,6 +731,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private const val SESSION_TAG = "MimoXSession"
         private const val REQ_VPN = 1001
         private const val REQ_NOTIFY = 1002
     }
