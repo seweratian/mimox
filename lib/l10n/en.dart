@@ -923,6 +923,8 @@ const en = <String, String>{
   'TUN：{0}': 'TUN: {0}',
   'MimoX · 已连接 · {0}': 'MimoX · connected · {0}',
   'MimoX · 未连接': 'MimoX · not connected',
+  'MimoX · 正在退出': 'MimoX · quitting',
+  '正在退出…': 'Quitting…',
   '显示 MimoX': 'Show MimoX',
   '断开': 'Disconnect',
   '退出': 'Quit',
@@ -1463,6 +1465,26 @@ const en = <String, String>{
   '节点「{0}」锁定由 {1} 运行，但 {1} 不能运行它': 'Node "{0}" is locked to {1}, but {1} cannot run it',
   '配置需要 Xray 插件，但本机没有安装': 'The config needs the Xray plugin, which is not installed',
   '节点「{0}」需要 Xray 插件运行，但本机没有安装': 'Node "{0}" needs the Xray plugin, which is not installed',
+  '本机 Xray 插件版本（{0}）不兼容，无法运行 Xray 配置':
+      'The installed Xray plugin version ({0}) is incompatible and cannot run Xray configs',
+  '节点「{0}」需要兼容版本的 Xray 插件，但本机版本（{1}）不兼容':
+      'Node "{0}" needs a compatible Xray plugin, but the installed version ({1}) is incompatible',
+  '无法识别 Xray 插件版本，已按兼容模式运行；如遇节点异常请更新 Xray 插件':
+      'Could not identify the Xray plugin version; continuing in compatibility mode. Update the Xray plugin if nodes fail',
+  'Xray 插件版本（{0}）不兼容，自动节点已回退到 mihomo 运行':
+      'Xray plugin version ({0}) is incompatible; auto-engine nodes fell back to mihomo',
+  '自动：Xray 插件版本（{0}）不兼容，由 mihomo 运行，不会自动试 Xray。':
+      'Auto: Xray plugin version ({0}) is incompatible, running on mihomo without trying Xray.',
+  '更新带兼容 Xray 插件的版本，或把节点改为 mihomo 运行':
+      'Update to a build with a compatible Xray plugin, or switch the node to mihomo',
+  '更新带兼容 Xray 插件的版本：只有 Xray 能运行这个节点':
+      'Update to a build with a compatible Xray plugin: only Xray can run this node',
+  '更新带兼容 Xray 插件的版本': 'Update to a build with a compatible Xray plugin',
+  '更新带兼容 Xray 插件的版本以确保完全支持': 'Update to a build with a compatible Xray plugin for full support',
+  '本机代理端口 {0} 无法监听（可能被其他程序占用）':
+      'Cannot listen on local proxy port {0} (another program may be using it)',
+  '在设置里更换代理端口，或关闭占用该端口的程序后重试':
+      'Choose a different proxy port in Settings, or close the program using it and try again',
   'Xray 插件的本机端口 {0} 无法监听（可能被其他程序占用）':
       'The Xray plugin cannot listen on local port {0} (another program may be using it)',
   '节点「{0}」的 Xray 本机端口 {1} 无法监听（可能被其他程序占用）':
@@ -1513,4 +1535,21 @@ const en = <String, String>{
   '停止内核失败：{0}': 'Stopping the core failed: {0}',
   '清理：{0}': 'Cleanup: {0}',
   '{0} 秒内没有完成': 'Not finished within {0} seconds',
+  '另一个 MimoX 窗口正在管理连接，这个窗口不会改动连接：{0}':
+      'Another MimoX window manages the connection; this window does not change it: {0}',
+  '单一宿主没有启用：{0}': 'The session host was not enabled: {0}',
+  '命令没有被接受：{0}': 'The command was not accepted: {0}',
+  '命令没有执行：{0}': 'The command did not run: {0}',
+  '资料已经恢复，恢复前点下的这个操作没有执行': 'The profile data were restored; this action, made before the restore, did not run',
+  '单一宿主没有交回，仍由它管理连接：{0}': 'The session host did not hand the session back and still manages the connection: {0}',
+  '正在恢复资料，这个操作没有执行': 'The profile data are being restored; this action was not run',
+  '资料没有恢复：新的资料世代没有写入会话日志：{0}': 'The data were not restored: the new data epoch could not be written to the session journal: {0}',
+  '实验': 'Experimental',
+  '单一会话宿主（M3）': 'Single session host (M3)',
+  '另一个 MimoX 窗口正在管理连接': 'Another MimoX window manages the connection',
+  '；上次交接 {0} → {1}，第 {2} 代，部署 {3}，{4}': '; last handoff {0} → {1}, generation {2}, deployment {3}, {4}',
+  '资源已核对': 'resources verified',
+  '资源未能全部核对': 'not all resources verified',
+  '关闭：连接由原有路径管理': 'Off: the connection is managed by the existing path',
+  '由宿主 {0} 管理，第 {1} 代': 'Managed by host {0}, generation {1}',
 };
