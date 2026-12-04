@@ -68,6 +68,8 @@ class HostObservation {
     this.deploymentId,
     required this.systemProxy,
     this.osProxyOwner,
+    this.capture,
+    this.captureEvidence,
     this.systemProxyReason,
   });
 
@@ -82,6 +84,16 @@ class HostObservation {
   /// null when it was not read (not supported).
   final String? osProxyOwner;
 
+  /// The MimoX service's device capture as its status reports it (M4-WIN-01):
+  /// `off`, `tun`, `proxify`, or `unknown` when the service did not answer;
+  /// null where there is no service. The v5 service cannot say whose
+  /// deployment it captures for, so this is the state only, and it does not
+  /// decide [verified] yet.
+  final String? capture;
+
+  /// What [capture] was decided on: the decoded service reply, or why
+  /// there was none (`TunService.decodeCapture`).
+  final String? captureEvidence;
   /// Why [systemProxy] is unknown, as the app states it (a restore that
   /// was not confirmed, a receipt that needs the user's decision); null
   /// otherwise. Evidence only: [verified] does not read it.
@@ -98,6 +110,8 @@ class HostObservation {
     'deploymentId': deploymentId,
     'systemProxy': systemProxy,
     'osProxyOwner': osProxyOwner,
+    if (capture != null) 'capture': capture,
+    if (captureEvidence != null) 'captureEvidence': captureEvidence,
     if (systemProxyReason != null) 'systemProxyReason': systemProxyReason,
   };
 
@@ -107,12 +121,16 @@ class HostObservation {
           deploymentId: j['deploymentId'] as String?,
           systemProxy: '${j['systemProxy']}',
           osProxyOwner: j['osProxyOwner'] as String?,
+          capture: j['capture'] as String?,
+          captureEvidence: j['captureEvidence'] as String?,
           systemProxyReason: j['systemProxyReason'] as String?,
         )
       : null;
 
   @override
-  String toString() => 'core=$core deployment=$deploymentId systemProxy=$systemProxy os=$osProxyOwner';
+  String toString() =>
+      'core=$core deployment=$deploymentId systemProxy=$systemProxy os=$osProxyOwner'
+      '${capture == null ? '' : ' capture=$capture'}';
 }
 
 /// The host's record of one accepted request.

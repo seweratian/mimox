@@ -1,12 +1,25 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../app/updater.dart' show compareVersions;
 import '../app/version.dart';
 import '../l10n/l10n.dart';
 import 'desktop_core.dart';
+
+/// The service's device capture as the session host read it back
+/// (M4-WIN-01): `off`, `tun`, `proxify` or `unknown`, and what that was
+/// decided on (the decoded reply, or why there was none).
+class CaptureRead {
+  const CaptureRead(this.state, this.evidence);
+  const CaptureRead.unknown(this.evidence) : state = 'unknown';
+  final String state;
+  final String evidence;
+}
 
 /// What `mimox-svc` reports (core/svc Response).
 class TunStatus {
@@ -142,7 +155,10 @@ class TunRule {
 /// installing it needs one administrator approval (UAC), which the user
 /// gives in Windows' own prompt.
 class TunService {
-  const TunService();
+  const TunService({this.startProcess = Process.start});
+
+  /// Starts `mimox-core` for [captureState]; replaced in tests.
+  final Future<Process> Function(String exe, List<String> args) startProcess;
 
   static bool get supported => Platform.isWindows;
 
@@ -177,6 +193,83 @@ class TunService {
         );
 
   Future<TunStatus> status() async => _status(await _call({'cmd': 'status'}));
+
+  /// The device capture as the service reports it, for the session host's
+  /// read-back (M4-WIN-01), with the evidence it was decided on. Only a
+  /// status reply, or a reply that the service's pipe does not exist, says
+  /// off; anything else that is not a status (a timeout, a refused pipe, a
+  /// core too old to tell those apart, an error, a reply that is not a
+  /// status) is unknown. Never written anywhere else: whether the app stops
+  /// a capture still goes by [TunStatus] of its own writes.
+  ///
+  /// Starting `mimox-core svc`, its exit and reading its output share
+  /// [budget]; a process still running at four fifths of it is killed and
+  /// reaped within the rest. A start that ends after the budget kills the
+  /// process it started.
+  Future<CaptureRead> captureState({Duration budget = const Duration(seconds: 5)}) async {
+    final clock = Stopwatch()..start();
+    final killAt = budget - budget ~/ 5;
+    Duration until(Duration end) => end - clock.elapsed > Duration.zero ? end - clock.elapsed : Duration.zero;
+
+    final starting = startProcess(DesktopCore.coreExe(), ['svc', jsonEncode({'cmd': 'status'})]);
+    final Process p;
+    try {
+      p = await starting.timeout(until(killAt));
+    } on TimeoutException {
+      // Started after all: it is not waited for here, only ended and reaped.
+      unawaited(starting.then((late) async {
+        late.kill();
+        await late.exitCode;
+      }, onError: (_) {}));
+      return CaptureRead.unknown('not started within ${budget.inMilliseconds} ms');
+    } catch (e) {
+      return CaptureRead.unknown(_short('not started: $e'));
+    }
+    final out = p.stdout.transform(const Utf8Decoder(allowMalformed: true)).join();
+    unawaited(p.stderr.drain<void>().catchError((_) {}));
+    try {
+      final code = await p.exitCode.timeout(until(killAt));
+      return decodeCapture(code, await out.timeout(until(killAt)));
+    } on TimeoutException {
+      p.kill();
+      final reaped = await p.exitCode.then((_) => true).timeout(until(budget), onTimeout: () => false);
+      return CaptureRead.unknown('no answer within ${budget.inMilliseconds} ms${reaped ? '' : '; not reaped'}');
+    } catch (e) {
+      return CaptureRead.unknown(_short('$e'));
+    }
+  }
+
+  /// The decoding boundary of `mimox-core svc` status: the exit [code] and
+  /// the last line it printed, as a capture and its evidence.
+  @visibleForTesting
+  static CaptureRead decodeCapture(int code, String output) {
+    final line = output.trim().split('\n').last.trim();
+    final Object? j;
+    try {
+      j = jsonDecode(line);
+    } catch (_) {
+      return CaptureRead.unknown(_short('exit $code, not a reply: $line'));
+    }
+    if (j is! Map) return CaptureRead.unknown(_short('exit $code, not a reply: $line'));
+    if (code == 3) {
+      return j['absent'] == true
+          ? const CaptureRead('off', 'exit 3: the service pipe does not exist')
+          : CaptureRead.unknown(_short('exit 3: ${j['error'] ?? 'unreachable, reason not given'}'));
+    }
+    if (code != 0) return CaptureRead.unknown(_short('exit $code: ${j['error'] ?? line}'));
+    final running = j['running'];
+    // The service leaves proxify out when it is off (older ones never send
+    // it); sent, it must be a bool like running.
+    final proxify = j.containsKey('proxify') ? j['proxify'] : false;
+    if (running is! bool || proxify is! bool) return CaptureRead.unknown(_short('exit 0, not a status: $line'));
+    final state = proxify ? 'proxify' : (running ? 'tun' : 'off');
+    return CaptureRead(state, 'status: running=$running proxify=$proxify version=${j['version']}');
+  }
+
+  static String _short(String s) {
+    final one = s.replaceAll(RegExp(r'\s+'), ' ');
+    return one.length <= 160 ? one : '${one.substring(0, 157)}...';
+  }
 
   /// Connections through the TUN with the program that made each (service
   /// version 3; older ones return none).

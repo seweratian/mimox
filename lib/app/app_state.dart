@@ -2886,11 +2886,17 @@ class _HostExecutor implements SessionExecutor {
     await s._sysProxySerial(s._observeSystemProxyNow);
     final f = s.runtimeFacts;
     final d = f.serving;
+    // The service's capture, read now; none where there is no service. Only
+    // recorded: what the app may stop stays [AppState.tunStatus], from its
+    // own writes.
+    final capture = !s._tunSupported || demoMode ? null : await s.tunService.captureState();
     return HostObservation(
       core: f.core.name,
       deploymentId: d == null ? null : '${d.rowId}:${d.contentHash}',
       systemProxy: f.systemProxy.observed.name,
       osProxyOwner: s.sysProxyObserved?.owner.name,
+      capture: capture?.state,
+      captureEvidence: capture?.evidence,
       systemProxyReason: f.systemProxy.uncertain ? f.systemProxy.reason : null,
     );
   }
