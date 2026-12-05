@@ -31,6 +31,9 @@ class _Svc extends FakeTun {
   /// A stop answers but the capture keeps running.
   bool stopIgnored = false;
 
+  /// Starts are refused before they reach the service (a denied pipe).
+  bool startNotSent = false;
+
   /// Hold the next start or stop until completed.
   Completer<void>? startGate;
   Completer<void>? stopGate;
@@ -59,9 +62,12 @@ class _Svc extends FakeTun {
     bool proxify = false,
     bool only = false,
     Duration? budget,
+    bool Function()? wanted,
   }) async {
     _note(proxify ? 'proxify' : 'start', budget);
     await startGate?.future;
+    if (wanted != null && !wanted()) throw SvcNotSent('mimox-core svc start: not sent: no longer wanted');
+    if (startNotSent) throw SvcNotSent('mimox-core svc start: not sent: Access is denied.');
     if (startLate case final late?) {
       startLate = null;
       noteLateWrite(
@@ -126,8 +132,11 @@ class _Reply implements Process {
 /// The real client over fake `mimox-core svc` runs ([run] answers each
 /// request); the app's unbounded status refresh never starts a process.
 class _Wire extends TunService {
-  _Wire(Future<Process> Function(Map<String, Object?> req) run)
-    : super(startProcess: (exe, args) => run(Map<String, Object?>.from(jsonDecode(args[1]) as Map)));
+  _Wire(Future<Process> Function(Map<String, Object?> req) run, {Future<DateTime?> Function()? serviceStarted})
+    : super(
+        startProcess: (exe, args) => run(Map<String, Object?>.from(jsonDecode(args[1]) as Map)),
+        serviceStarted: serviceStarted ?? () async => null,
+      );
 
   @override
   Future<TunStatus> status() async => const TunStatus(installed: true, version: TunStatus.wantVersion);
@@ -194,8 +203,23 @@ class _Pipe {
   /// The service runs the held request now; a client still waiting prints the reply.
   void runHeld() => _run!.complete();
 
+  /// The held request has reached the service and waits there.
+  bool get holding => _held == null && _run != null && !_run!.isCompleted;
+
+  /// Its client's pipe breaks as soon as the held request is written.
+  bool breaks = false;
+
+  /// The pipe refuses this user (exit 3, not absent): nothing reaches the service.
+  bool denied = false;
+
+  /// When the service's process started (the default: long before any write).
+  DateTime started = DateTime.utc(2000);
+
   Future<Process> answer(Map<String, Object?> req) async {
     final cmd = '${req['cmd']}';
+    if (denied && cmd != 'status') {
+      return _Reply('{"ok":false,"error":"open the service pipe: Access is denied."}', 3);
+    }
     if (cmd == _held) {
       _held = null;
       final client = _client!;
@@ -203,13 +227,14 @@ class _Pipe {
         _apply(cmd);
         if (!client.isCompleted) client.complete((0, _status));
       });
+      if (breaks) clientExits();
       return _Pending(client.future);
     }
     if (cmd != 'status') _apply(cmd);
     return _Reply(_status, 0);
   }
 
-  TunService client() => _Wire(answer);
+  TunService client() => _Wire(answer, serviceStarted: () async => started);
 }
 
 /// The app with the host on, the service, and the TUN chosen; M4-WIN-02 as
@@ -230,6 +255,9 @@ Future<(M1Fixture, _Svc)> _open({required bool capture, String mode = 'tun'}) as
   await f.state.setActive(f.ids['A']!);
   return (f, svc);
 }
+
+Map<String, Object?> _journal(Directory dir) =>
+    jsonDecode(File('${dir.path}/session/host.json').readAsStringSync()) as Map<String, Object?>;
 
 /// The receipts as written to disk.
 List<Map<String, Object?>> _receipts(M1Fixture f) {
@@ -606,12 +634,12 @@ void main() {
   }
 
   group('over the real client and a v5 pipe, a stop past its deadline', () {
-    Future<(M1Fixture, _Pipe)> connected() async {
+    Future<(M1Fixture, _Pipe)> connected({Duration budget = const Duration(milliseconds: 300)}) async {
       final (f, _) = await _open(capture: true);
       final pipe = _Pipe();
       f.state
         ..tunService = pipe.client()
-        ..captureWriteBudget = const Duration(milliseconds: 300);
+        ..captureWriteBudget = budget;
       await f.state.connect();
       expect(pipe.mode, 'tun');
       return (f, pipe);
@@ -671,6 +699,124 @@ void main() {
       expect(pipe.ran, ['start', 'stop']);
       expect(f.state.tunService.unsettledWrite, isNotNull, reason: 'only its own reply could have settled it');
     });
+
+    test('its pipe breaks within the budget: judged as past it, the step may have been delivered, and a '
+        'status that overtakes it settles nothing', () async {
+      final (f, pipe) = await connected(budget: const Duration(seconds: 2));
+      pipe
+        ..hold('stop')
+        ..breaks = true;
+      final clock = Stopwatch()..start();
+      await f.state.setDesktopCapture('proc');
+      expect(clock.elapsed, lessThan(const Duration(seconds: 2)), reason: 'the client ended within its budget');
+      expect(f.state.tunService.unsettledWrite, contains('without a reply (exit 1)'));
+      final step = _steps(_last(f, 'internal:capture')).single;
+      expect(step, allOf(containsPair('op', 'stop'), containsPair('sent', 'unknown'), containsPair('read', 'unknown')));
+      expect(f.state.settings.desktopTun, isTrue);
+      expect(pipe.mode, 'tun', reason: 'a status now would answer tun');
+      await f.state.setDesktopCapture('proc');
+      expect(pipe.ran, ['start'], reason: 'no process proxy over a stop that may still run');
+      expect(await f.state.disableSessionHost(), isNull);
+      pipe.runHeld();
+      await until(() => pipe.ran.length == 2);
+      expect(f.state.tunService.unsettledWrite, isNotNull);
+    });
+
+    test('the app is opened again on the same data: the unsettled stop is carried from the journal and still '
+        'refuses the switch and the hand-back, until a service process that started after it settles it; the '
+        'journal records that', () async {
+      final (f, pipe) = await connected();
+      pipe.hold('stop');
+      await f.state.setDesktopCapture('proc');
+      pipe.clientExits();
+      await until(() => !'${f.state.tunService.unsettledWrite}'.contains('still running'));
+      await f.state.sessionHost!.refresh();
+      final dir = f.state.dataDir;
+      expect(_journal(dir)['captureHold'], containsPair('why', contains('without a reply')));
+      f.state.dispose();
+      await f.state.closed;
+
+      final again = _Pipe()..mode = 'tun';
+      final g = await openM1(sessionHostSupported: true, dataDir: dir, tun: again.client());
+      g.state
+        ..tunSupportedOverride = true
+        ..captureWriteBudget = const Duration(milliseconds: 300)
+        ..ndisProbe = () async => true;
+      g.state.settings
+        ..desktopTun = true
+        ..desktopProxify = false;
+      g.state.setSessionHostCapture(true);
+      if (g.state.sessionHost == null) expect(await g.state.enableSessionHost(), isTrue);
+      expect(g.state.tunService.unsettledWrite, allOf(contains('from an earlier run'), contains('without a reply')));
+      await g.state.setDesktopCapture('proc');
+      expect(again.ran, isEmpty, reason: 'nothing is sent over the carried stop');
+      expect(g.state.settings.desktopTun, isTrue);
+      expect(await g.state.disableSessionHost(), isNull);
+      expect(_journal(dir)['captureHold'], isNotNull);
+
+      again.started = DateTime.now().add(const Duration(minutes: 5)); // the service was restarted since
+      await g.state.sessionHost!.refresh();
+      expect(g.state.tunService.unsettledWrite, isNull);
+      final j = _journal(dir);
+      expect(j.containsKey('captureHold'), isFalse);
+      final released = (j['captureReleases']! as List).last as Map;
+      expect(released['by'], contains('the service process started at'));
+      expect((released['was']! as Map)['why'], contains('from an earlier run'));
+      await g.state.setDesktopCapture('proc');
+      expect(again.ran, ['stop'], reason: 'the switch goes ahead (not connected: nothing starts)');
+      expect(g.state.settings.desktopProxify, isTrue);
+    });
+
+    test('a reload\'s start in flight when the core exits: the emergency stop goes after it, and the capture '
+        'ends off', () async {
+      final (f, pipe) = await connected(budget: const Duration(seconds: 3));
+      pipe.hold('start');
+      final reload = f.state.reapply();
+      await until(() => pipe.holding);
+      await f.core.stop(); // the core dies under the reload
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(pipe.ran, ['start'], reason: 'the emergency stop waits for the start in flight');
+      pipe.runHeld();
+      await reload;
+      await until(() => _receipts(f).any((r) => r['command'] == 'emergency:coreExited' && r['status'] != 'accepted'));
+      expect(pipe.ran, ['start', 'start', 'stop']);
+      expect(pipe.mode, 'off');
+    });
+
+    test('killed with a stop in flight: the next run carries it from the receipt on disk', () async {
+      final (f, pipe) = await connected(budget: const Duration(seconds: 3));
+      final h = f.state.sessionHost!;
+      pipe.hold('stop');
+      f.state.setDesktopCapture('proc').ignore();
+      await until(() => pipe.holding);
+      await h.abandon(); // the process is killed
+      await h.lock.drop();
+      final again = _Pipe()..mode = 'tun';
+      final g = await openM1(sessionHostSupported: true, dataDir: f.state.dataDir, tun: again.client());
+      g.state.tunSupportedOverride = true;
+      g.state.setSessionHostCapture(true);
+      if (g.state.sessionHost == null) expect(await g.state.enableSessionHost(), isTrue);
+      expect(g.state.tunService.unsettledWrite, contains('capture stop was in flight when the host'));
+      expect(_last(g, 'internal:capture')['status'], 'interrupted');
+      expect(_journal(g.state.dataDir)['captureHold'], isNotNull);
+      pipe.runHeld();
+    });
+
+    test('a stop refused at the pipe (access denied) was not sent: the capture stays held, and released once '
+        'the pipe lets it through', () async {
+      final (f, pipe) = await connected();
+      pipe.denied = true;
+      await f.state.disconnect();
+      expect(pipe.mode, 'tun');
+      expect(f.state.tunService.unsettledWrite, isNull, reason: 'a refused pipe reached nothing');
+      final step = _steps(_last(f, 'disconnect')).single;
+      expect(step, allOf(containsPair('op', 'stop'), containsPair('sent', false)));
+      expect('${step['error']}', contains('Access is denied'));
+      pipe.denied = false;
+      await f.state.shutdown();
+      expect(pipe.ran, ['start', 'stop']);
+      expect(pipe.mode, 'off');
+    });
   });
 
   test('quitting leaves a TUN this run never started, only read: no stop', () async {
@@ -686,6 +832,35 @@ void main() {
     expect(h.handoffs.last.to, 'exit');
     expect(h.handoffs.last.observed?.capture, 'tun');
     expect(h.handoffs.last.error, isNull);
+  });
+
+  test('a start that certainly was not sent holds nothing: a TUN that runs at exit is left alone', () async {
+    final (f, svc) = await _open(capture: true);
+    // A TUN another writer started runs all along.
+    svc
+      ..current = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion)
+      ..startNotSent = true;
+    await f.state.connect();
+    expect(_steps(_last(f, 'connect')).single, allOf(containsPair('sent', false), containsPair('read', 'tun')));
+    svc.writes.clear();
+    await f.state.shutdown();
+    expect(svc.writes, isEmpty);
+    expect(svc.current.running, isTrue);
+  });
+
+  test('a recorded read that says off ends what this run held: a TUN started elsewhere later stays', () async {
+    final (f, svc) = await _open(capture: true);
+    await f.state.connect();
+    svc
+      ..current =
+          const TunStatus(installed: true, version: TunStatus.wantVersion) // the service stopped it
+      ..writes.clear();
+    await f.state.disconnect();
+    expect(svc.writes, isEmpty, reason: 'read off: nothing to stop');
+    svc.current = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion);
+    await f.state.shutdown();
+    expect(svc.writes, isEmpty);
+    expect(svc.current.running, isTrue);
   });
 
   test('quitting releases the capture this run started though the app\'s last reply says off', () async {
@@ -719,8 +894,43 @@ void main() {
     expect(_steps(exit), isEmpty);
     expect(h.handoffs.last.to, 'exit');
     expect(h.handoffs.last.observed?.capture, 'unknown');
-    expect(h.handoffs.last.error, exit['error']);
+    expect(h.handoffs.last.error, 'release not confirmed: ${exit['error']}');
+    expect(h.handoffs.last.verified, isFalse);
     expect(h.handoffs.last.unsettled, 0);
+  });
+
+  test('quitting with a capture of this run that cannot be read, and its receipt cannot be written: the '
+      'handoff still says the release was not confirmed, and why the receipt is missing', () async {
+    final (f, svc) = await _open(capture: true);
+    final h = f.state.sessionHost!;
+    await f.state.connect();
+    svc.readFails = true;
+    var failed = false;
+    // Every receipt the exit would add (its own, the core exit's) fails.
+    h.journalFault = (p) async {
+      if (p == 'accept') {
+        failed = true;
+        throw const FileSystemException('injected: disk full');
+      }
+    };
+    await f.state.shutdown();
+    expect(failed, isTrue);
+    expect(_receipts(f).where((r) => r['command'] == 'exit'), isEmpty, reason: 'the receipt did not reach the disk');
+    final last = h.handoffs.last;
+    expect(last.to, 'exit');
+    expect(
+      last.error,
+      allOf(
+        contains('release not confirmed: capture to off: the capture was not confirmed off, no stop sent'),
+        contains('the capture receipt was not written'),
+        contains('injected: disk full'),
+      ),
+    );
+    expect(last.verified, isFalse);
+    expect(
+      _journal(f.state.dataDir)['handoffs'],
+      isA<List>().having((l) => (l.last as Map)['error'], 'error', last.error),
+    );
   });
 
   test('receipts keep their capture writes through the journal; older ones have none', () {

@@ -453,8 +453,11 @@ class FakeTun extends TunService {
     bool proxify = false,
     bool only = false,
     Duration? budget,
-  }) async =>
-      current = TunStatus(installed: true, running: !proxify, proxify: proxify, version: TunStatus.wantVersion);
+    bool Function()? wanted,
+  }) async {
+    if (wanted != null && !wanted()) throw SvcNotSent('mimox-core svc start: not sent: no longer wanted');
+    return current = TunStatus(installed: true, running: !proxify, proxify: proxify, version: TunStatus.wantVersion);
+  }
 
   /// [status], read the way the host records it (no process is started).
   @override
@@ -483,6 +486,8 @@ Future<M1Fixture> openM1({
   Map<String, Object> prefs = const {},
   ScriptedCore Function(FakeMihomo)? makeCore,
   bool? sessionHostSupported,
+  Directory? dataDir,
+  TunService? tun,
 }) async {
   // The test binding answers every HTTP request with 400 otherwise.
   HttpOverrides.global = null;
@@ -494,12 +499,15 @@ Future<M1Fixture> openM1({
   final proxyPort = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   proxyPort.listen((s) => s.destroy());
   addTearDown(proxyPort.close);
-  final dir = await Directory.systemTemp.createTemp('mimox-m1-');
-  addTearDown(() async {
-    try {
-      await dir.delete(recursive: true);
-    } catch (_) {}
-  });
+  // The same folder again: a new run of the app on the data it left.
+  final dir = dataDir ?? await Directory.systemTemp.createTemp('mimox-m1-');
+  if (dataDir == null) {
+    addTearDown(() async {
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+    });
+  }
   SharedPreferences.setMockInitialValues({'update.onConnect': false, 'desktop.sysProxy': false, ...prefs});
   final core = (makeCore ?? ScriptedCore.new)(mihomo);
   final state = await AppState.openForTest(
@@ -508,8 +516,8 @@ Future<M1Fixture> openM1({
     prefs: await SharedPreferences.getInstance(),
     dataDir: dir,
     sessionHostSupported: sessionHostSupported,
+    tunService: tun ?? FakeTun(),
   );
-  state.tunService = FakeTun();
   state.settings.mixedPort = proxyPort.port;
   // The host's last write and the session lock end before the folder goes.
   addTearDown(() {

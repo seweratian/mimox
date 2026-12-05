@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 
@@ -155,53 +156,118 @@ class TunRule {
 /// installing it needs one administrator approval (UAC), which the user
 /// gives in Windows' own prompt.
 class TunService {
-  TunService({this.startProcess = Process.start});
+  TunService({this.startProcess = Process.start, this.serviceStarted = _serviceStarted});
 
   /// Starts `mimox-core` for [captureState]; replaced in tests.
   final Future<Process> Function(String exe, List<String> args) startProcess;
 
-  /// Writes past their deadline whose process still runs, each until it
-  /// ends and its output says what became of the request.
+  /// When the service's process started; a service that is not running
+  /// counts as started now, null when it cannot be told. Replaced in tests.
+  final Future<DateTime?> Function() serviceStarted;
+
+  /// Every capture write with a budget so far has ended, its process too:
+  /// the next one is sent after it ([_write]).
+  Future<void> _ended = Future<void>.value();
+
+  /// Writes past their deadline whose process still runs.
   final _late = <Future<void>>{};
 
-  /// A write past its deadline ended without the service's reply after it
-  /// may have reached the service. A v5 reply carries no order: a status
-  /// read after the client ended may be answered before the service runs
-  /// the request it was sent, so only that request's own reply could have
-  /// settled it. Kept for the rest of this run.
+  /// Why a write may have reached the service and has no reply that says
+  /// what it did ([_judge]), and the last moment (ms since the epoch) a
+  /// client of it could still reach the service. A v5 reply carries no
+  /// order: a status read, a broken pipe or a restart of the app does not
+  /// settle it; a service process started after that moment does
+  /// ([_release]).
   String? _unanswered;
+  var _until = 0;
 
-  /// Why an earlier write past its deadline may still act on the service
-  /// (its process still runs, or it ended without a reply); null when every
-  /// one is settled. The one judgment for a switch, a compensating retry,
-  /// a release and the hand-back ([settle]; M4-WIN-02).
+  /// How the last unanswered write was settled.
+  String? settledBy;
+
+  /// How long a client may still reach the service after it was started:
+  /// its pipe dial (3 s) and call (30 s) deadlines, with a margin.
+  static const _clientLife = Duration(seconds: 60);
+
+  static int get _nowMs => DateTime.now().millisecondsSinceEpoch;
+
+  /// Why an earlier write may still act on the service (its process still
+  /// runs, or it ended without a reply); null when every one is settled.
+  /// The one judgment for a switch, a compensating retry, a release and the
+  /// hand-back ([settle]; M4-WIN-02).
   String? get unsettledWrite =>
       _late.isNotEmpty ? 'a capture write past its deadline is still running (${_late.length})' : _unanswered;
 
-  /// Waits at most [within] for the writes past their deadline to end;
-  /// then [unsettledWrite].
-  Future<String?> settle(Duration within) async {
-    if (_late.isNotEmpty) await Future.wait(_late.toList()).timeout(within, onTimeout: () => const []);
-    return unsettledWrite;
+  /// What the session host keeps of [unsettledWrite] in its journal, so a
+  /// new run of the app carries it ([carry]).
+  Map<String, Object?>? get hold => unsettledWrite == null ? null : {'why': unsettledWrite, 'until': _until};
+
+  /// An unsettled write the last run of the app left ([hold]).
+  void carry(Map<String, Object?> hold) {
+    _unanswered ??= 'from an earlier run: ${hold['why']}';
+    _until = max(_until, (hold['until'] as int?) ?? _nowMs + _clientLife.inMilliseconds);
   }
 
-  /// A write ([cmd]) past its deadline, whose process [ended] with its exit
-  /// code and output (null: it never started). Settled by the service's
-  /// reply, or when it never reached the pipe (exit 3); anything else may
-  /// have been delivered.
-  @visibleForTesting
-  void noteLateWrite(String cmd, Future<(int, String)?> ended) {
-    void unanswered(String how) =>
-        _unanswered ??= 'mimox-core svc $cmd past its deadline ended $how: whether the service ran it is not known';
-    final settled = ended.then<void>((r) {
+  /// Waits at most [within] for the capture writes sent so far to end;
+  /// then [unsettledWrite], or why they did not end.
+  Future<String?> settle(Duration within) => _settleAfter(_ended, within);
+
+  Future<String?> _settleAfter(Future<void> before, Duration within) async {
+    var ended = true;
+    await before.then<void>((_) {}).timeout(within, onTimeout: () => ended = false);
+    if (_late.isEmpty && _unanswered != null) await _release();
+    return unsettledWrite ?? (ended ? null : 'an earlier capture write has not ended within ${within.inMilliseconds} ms');
+  }
+
+  /// Settles an unanswered write when the service's process started after
+  /// any client of it could reach it: the request ran in the process that
+  /// ended, or never.
+  Future<void> _release() async {
+    final started = await serviceStarted();
+    if (started == null || started.millisecondsSinceEpoch <= _until || _unanswered == null) return;
+    settledBy =
+        'the service process started at ${started.toUtc().toIso8601String()}, after the last moment a client '
+        'of the write could reach it: $_unanswered';
+    _unanswered = null;
+  }
+
+  /// The one judgment of a capture write's own outcome, in its deadline or
+  /// after it ([ended]: its exit code and output; null: it did not start).
+  /// It did not start, or did not reach the pipe (exit 3): not sent. Exit 0
+  /// with the service's reply: the original request's receipt. Anything
+  /// else may have been delivered without a reply.
+  void _judge(String cmd, Future<(int, String)?> ended, Completer<void> own) {
+    void unanswered(String how) {
+      _unanswered ??= 'mimox-core svc $cmd ended $how: whether the service ran it is not known';
+      _until = max(_until, _nowMs);
+    }
+
+    ended.then<void>((r) {
       if (r == null) return;
       final (code, out) = r;
-      if (code == 3) return;
-      if (code == 0 && _replied(out)) return;
+      if (code == 3 || (code == 0 && _replied(out))) return;
       unanswered('without a reply (exit $code)');
-    }, onError: (Object _) => unanswered('unread'));
-    _late.add(settled);
-    settled.whenComplete(() => _late.remove(settled)).ignore();
+    }, onError: (Object _) => unanswered('with its output unread')).whenComplete(() {
+      // No longer running, before whatever waits for it goes on.
+      _late.remove(own.future);
+      own.complete();
+    });
+  }
+
+  /// [own] ran past its deadline, sent at [sentAt].
+  void _overdue(Completer<void> own, int sentAt) {
+    if (own.isCompleted) return;
+    _until = max(_until, sentAt + _clientLife.inMilliseconds);
+    _late.add(own.future);
+  }
+
+  /// A write ([cmd]) past its deadline whose process [ended] as given.
+  @visibleForTesting
+  void noteLateWrite(String cmd, Future<(int, String)?> ended) {
+    final own = Completer<void>();
+    final before = _ended;
+    _ended = Future.wait([before, own.future]);
+    _judge(cmd, ended, own);
+    _overdue(own, _nowMs);
   }
 
   static bool _replied(String out) {
@@ -209,6 +275,24 @@ class TunService {
       return jsonDecode(out.trim().split('\n').last.trim()) is Map;
     } catch (_) {
       return false;
+    }
+  }
+
+  static Future<DateTime?> _serviceStarted() async {
+    try {
+      final r = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r"$s = Get-CimInstance Win32_Service -Filter 'Name=''MimoXSvc'''; "
+            r"if (-not $s) { 'absent' } elseif ($s.ProcessId -eq 0) { 'stopped' } "
+            r"else { (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s.ProcessId)).CreationDate.ToUniversalTime().ToString('o') }",
+      ]).timeout(const Duration(seconds: 15));
+      final out = '${r.stdout}'.trim();
+      if (out == 'absent' || out == 'stopped') return DateTime.now();
+      return DateTime.tryParse(out);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -220,35 +304,34 @@ class TunService {
   }
 
   /// One `mimox-core svc` call. With [budget] (the host's capture writes,
-  /// M4-WIN-02) the whole call has that deadline ([_runWithin]); past it
-  /// the call throws [TimeoutException], and whether the service acted is
-  /// not known. A write waits first, within [budget], for earlier writes
-  /// past their deadline to settle ([settle]); one that does not is not
-  /// sent ([SvcNotSent]). What it throws never carries the request's
+  /// M4-WIN-02) the whole call has that deadline; past it the call throws
+  /// [TimeoutException], and whether the service acted is not known. Such
+  /// a write goes after every earlier one has ended ([_write]); one that
+  /// cannot is not sent ([SvcNotSent]), nor one [wanted] no longer wants
+  /// when its turn comes. What it throws never carries the request's
   /// credentials ([_redact]).
-  Future<Map<String, Object?>?> _call(Map<String, Object?> req, {Duration? budget}) async {
+  Future<Map<String, Object?>?> _call(Map<String, Object?> req, {Duration? budget, bool Function()? wanted}) async {
     final cmd = '${req['cmd']}';
     final args = ['svc', jsonEncode(req)];
     StateError failed(String what) => StateError(_redact('mimox-core svc $cmd: $what', req));
     final writes = cmd != 'status' && cmd != 'conns';
-    var left = budget;
-    if (writes && unsettledWrite != null) {
-      final clock = Stopwatch()..start();
-      if (await settle(budget ?? _settleWait) case final why?) throw SvcNotSent('mimox-core svc $cmd: not sent: $why');
-      if (left != null && (left -= clock.elapsed) <= Duration.zero) {
-        throw SvcNotSent('mimox-core svc $cmd: not sent: no time left after the earlier write settled');
-      }
+    if (writes && budget == null && unsettledWrite != null) {
+      if (await settle(_settleWait) case final why?) throw SvcNotSent('mimox-core svc $cmd: not sent: $why');
     }
     final int code;
     final String text;
     try {
-      if (left == null) {
+      if (budget == null) {
         final r = await Process.run(DesktopCore.coreExe(), args, stdoutEncoding: utf8);
         (code, text) = (r.exitCode, '${r.stdout}');
+      } else if (writes) {
+        (code, text) = await _write(cmd, args, budget, wanted);
       } else {
-        (code, text) = await _runWithin(args, left, write: writes ? cmd : null);
+        (code, text) = await _runWithin(args, budget);
       }
     } on TimeoutException {
+      rethrow;
+    } on SvcNotSent {
       rethrow;
     } catch (e) {
       // Not started. A ProcessException prints the command line, the
@@ -257,7 +340,13 @@ class TunService {
       throw SvcNotSent(failed('not started: ${cause is ProcessException ? cause.message : '$cause'}').message);
     }
     final out = text.trim().split('\n').last.trim();
-    if (code == 3) return null; // not installed / not running
+    if (code == 3) {
+      // Not installed / not running. A pipe that is there but refused (a
+      // denied access, busy) says nothing of the capture: a write with a
+      // budget was then not sent.
+      if (budget != null && writes && !_absent(out)) throw SvcNotSent(failed('not sent: $out').message);
+      return null;
+    }
     if (!out.startsWith('{')) throw StateError(_redact(out.replaceFirst(RegExp(r'^ERROR '), ''), req));
     final Object? j;
     try {
@@ -269,6 +358,15 @@ class TunService {
     if (j is! Map) throw failed('not a reply: $out');
     // The service may quote what it was given in its errors.
     return {for (final e in j.entries) '${e.key}': _redactValue(e.value, req)};
+  }
+
+  static bool _absent(String line) {
+    try {
+      final j = jsonDecode(line);
+      return j is Map && j['absent'] == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// [text] without the credentials of [req] (the core's proxy user and
@@ -295,48 +393,80 @@ class TunService {
   /// How long a write without a budget waits for earlier late writes.
   static const _settleWait = Duration(seconds: 20);
 
-  /// Runs `mimox-core` with [args] under one deadline: starting it, its
-  /// exit and reading its output share [budget]; past it, it throws
-  /// [TimeoutException], and a start that fails throws [_NotStarted]. A read
-  /// still running at four fifths of the budget is killed and reaped within
-  /// the rest, one that starts after that when it does. A [write] (its
-  /// command) is not killed: it may already have reached the service, and
-  /// its own reply is what can settle it ([noteLateWrite]); the client ends
-  /// by itself (its pipe has a deadline).
-  Future<(int, String)> _runWithin(List<String> args, Duration budget, {String? write}) async {
+  static Future<(int, String)> _output(Process p) {
+    unawaited(p.stderr.drain<void>().catchError((_) {}));
+    return (p.exitCode, p.stdout.transform(const Utf8Decoder(allowMalformed: true)).join()).wait;
+  }
+
+  /// One capture write with a [budget]: sent once every earlier one has
+  /// ended (waiting within the budget) and none is unsettled, while
+  /// [wanted] still wants it; then `mimox-core svc` runs with the rest of
+  /// the budget. Its process is not killed: it may already have reached
+  /// the service, and its own outcome, in time or after, is judged once
+  /// ([_judge]); the client ends by itself (its pipe has a deadline).
+  Future<(int, String)> _write(String cmd, List<String> args, Duration budget, bool Function()? wanted) async {
     final clock = Stopwatch()..start();
-    final end = write != null ? budget : budget - budget ~/ 5;
-    Duration until(Duration end) => end - clock.elapsed > Duration.zero ? end - clock.elapsed : Duration.zero;
-    Future<(int, String)> output(Process p) {
-      unawaited(p.stderr.drain<void>().catchError((_) {}));
-      return (p.exitCode, p.stdout.transform(const Utf8Decoder(allowMalformed: true)).join()).wait;
+    final before = _ended;
+    final own = Completer<void>();
+    _ended = Future.wait([before, own.future]);
+    var sent = false;
+    try {
+      if (await _settleAfter(before, budget) case final why?) throw SvcNotSent('mimox-core svc $cmd: not sent: $why');
+      if (wanted != null && !wanted()) throw SvcNotSent('mimox-core svc $cmd: not sent: no longer wanted');
+      final left = budget - clock.elapsed;
+      if (left <= Duration.zero) throw SvcNotSent('mimox-core svc $cmd: not sent: no time left');
+      final sentAt = _nowMs;
+      final starting = startProcess(DesktopCore.coreExe(), args);
+      final ended = starting.then<(int, String)?>(_output, onError: (Object _) => null);
+      sent = true;
+      _judge(cmd, ended, own);
+      try {
+        await starting.timeout(left);
+      } on TimeoutException {
+        _overdue(own, sentAt);
+        throw TimeoutException('not started within ${budget.inMilliseconds} ms');
+      } catch (e) {
+        throw _NotStarted(e);
+      }
+      final rest = budget - clock.elapsed;
+      try {
+        return (await ended.timeout(rest > Duration.zero ? rest : Duration.zero))!;
+      } on TimeoutException {
+        _overdue(own, sentAt);
+        throw TimeoutException('no answer within ${budget.inMilliseconds} ms');
+      }
+    } finally {
+      if (!sent) own.complete();
     }
+  }
+
+  /// Runs `mimox-core` with [args] (a read) under one deadline: starting
+  /// it, its exit and reading its output share [budget]; past it, it throws
+  /// [TimeoutException], and a start that fails throws [_NotStarted]. A
+  /// process still running at four fifths of the budget is killed and
+  /// reaped within the rest, one that starts after that when it does.
+  Future<(int, String)> _runWithin(List<String> args, Duration budget) async {
+    final clock = Stopwatch()..start();
+    final end = budget - budget ~/ 5;
+    Duration until(Duration end) => end - clock.elapsed > Duration.zero ? end - clock.elapsed : Duration.zero;
 
     final starting = startProcess(DesktopCore.coreExe(), args);
     final Process p;
     try {
       p = await starting.timeout(until(end));
     } on TimeoutException {
-      if (write != null) {
-        noteLateWrite(write, starting.then<(int, String)?>(output, onError: (Object _) => null));
-      } else {
-        starting.then<void>((late) async {
-          late.kill();
-          await late.exitCode;
-        }, onError: (_) {}).ignore();
-      }
+      starting.then<void>((late) async {
+        late.kill();
+        await late.exitCode;
+      }, onError: (_) {}).ignore();
       throw TimeoutException('not started within ${budget.inMilliseconds} ms');
     } catch (e) {
       throw _NotStarted(e);
     }
-    final ended = output(p);
+    final ended = _output(p);
     try {
       return await ended.timeout(until(end));
     } on TimeoutException {
-      if (write != null) {
-        noteLateWrite(write, ended);
-        throw TimeoutException('no answer within ${budget.inMilliseconds} ms');
-      }
       p.kill();
       final reaped = await p.exitCode.then((_) => true).timeout(until(budget), onTimeout: () => false);
       throw TimeoutException('no answer within ${budget.inMilliseconds} ms${reaped ? '' : '; not reaped'}');
@@ -379,6 +509,7 @@ class TunService {
   /// is not asked: what it answers may be overtaken by that write, so the
   /// capture is unknown.
   Future<CaptureRead> captureState({Duration budget = const Duration(seconds: 5)}) async {
+    if (_late.isEmpty && _unanswered != null) await _release();
     if (unsettledWrite case final why?) return CaptureRead.unknown('not read: $why');
     return readCapture(budget: budget);
   }
@@ -448,8 +579,9 @@ class TunService {
     bool proxify = false,
     bool only = false,
     Duration? budget,
+    bool Function()? wanted,
   }) async =>
-      _status(await _call(budget: budget, {
+      _status(await _call(budget: budget, wanted: wanted, {
         // M6a: the same parameters run the process proxy without TUN.
         'cmd': proxify ? 'proxify' : 'start',
         'tun': {

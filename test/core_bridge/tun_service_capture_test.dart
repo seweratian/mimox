@@ -421,6 +421,72 @@ void main() {
       expect(started, 2);
     });
 
+    test('its pipe breaks within the budget: the same judgment as past it, unsettled', () async {
+      final svc = serving([(_Proc('ERROR read pipe: the pipe has been ended\n', 1), Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<StateError>()));
+      await until(() => svc.unsettledWrite != null);
+      expect(svc.unsettledWrite, contains('without a reply (exit 1)'));
+      expect((await svc.captureState(budget: _short)).state, 'unknown');
+      expect(started, 1, reason: 'not asked: a status may overtake the stop');
+      await expectLater(svc.stop(budget: _short), throwsA(isA<SvcNotSent>()));
+    });
+
+    test('a pipe that refuses (exit 3, not absent): not sent, nothing unsettled; an absent pipe is not '
+        'installed', () async {
+      final svc = serving([
+        (_Proc('{"ok":false,"error":"Access is denied."}\n', 3), Duration.zero),
+        (_Proc('{"ok":false,"error":"service not running","absent":true}\n', 3), Duration.zero),
+      ]);
+      await expectLater(
+        svc.stop(budget: _short),
+        throwsA(isA<SvcNotSent>().having((e) => e.message, 'message', contains('Access is denied'))),
+      );
+      expect(svc.unsettledWrite, isNull);
+      expect((await svc.stop(budget: _short)).installed, isFalse);
+    });
+
+    test('carried from an earlier run: unsettled until a service process started after its last moment', () async {
+      var serviceStart = DateTime.fromMillisecondsSinceEpoch(1000);
+      final svc = TunService(startProcess: (exe, args) async => status(), serviceStarted: () async => serviceStart);
+      svc.carry({'why': 'mimox-core svc stop ended without a reply (exit 1)', 'until': 5000});
+      expect(svc.hold, {
+        'why': 'from an earlier run: mimox-core svc stop ended without a reply (exit 1)',
+        'until': 5000,
+      });
+      expect((await svc.captureState(budget: _short)).state, 'unknown', reason: 'that service process is older');
+      serviceStart = DateTime.fromMillisecondsSinceEpoch(5001);
+      expect((await svc.captureState(budget: _short)).state, 'tun');
+      expect(svc.unsettledWrite, isNull);
+      expect(svc.hold, isNull);
+      expect(svc.settledBy, contains('the service process started at'));
+    });
+
+    test('a write waits for the one in flight, in order, and one no longer wanted at its turn is not sent', () async {
+      final first = _Proc('{"ok":true,"running":true}\n', 0, exitAfter: const Duration(milliseconds: 50));
+      final svc = serving([(first, Duration.zero), (_Proc('{"ok":true,"running":false}\n', 0), Duration.zero)]);
+      final a = svc.start(corePort: 1, user: 'mu', pass: 'mp', rules: const [], budget: const Duration(seconds: 1));
+      var wanted = true;
+      final b = svc.start(
+        corePort: 1,
+        user: 'mu',
+        pass: 'mp',
+        rules: const [],
+        budget: const Duration(seconds: 1),
+        wanted: () => wanted,
+      );
+      final c = svc.stop(budget: const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(started, 1, reason: 'the others wait for the first to end');
+      wanted = false; // the core exited meanwhile
+      expect((await a).running, isTrue);
+      await expectLater(
+        b,
+        throwsA(isA<SvcNotSent>().having((e) => e.message, 'message', contains('no longer wanted'))),
+      );
+      expect((await c).running, isFalse);
+      expect(started, 2);
+    });
+
     test('settle waits at most the time given', () async {
       final late = _Proc('', null);
       final svc = serving([(late, Duration.zero)]);

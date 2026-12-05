@@ -96,6 +96,11 @@ class CaptureScope {
 
   List<Map<String, Object?>>? get _recorded => _steps.isEmpty ? null : List.unmodifiable(_steps);
 
+  /// Why the host write did not leave the capture where it was to, with
+  /// [error] first; null when it made no capture write and had no target.
+  String? _outcome(HostObservation after, String? error) =>
+      _steps.isEmpty && _target == null ? null : error ?? _failure(after);
+
   /// Why the host write did not leave the capture where it was to: the
   /// reason it gave up, the error of its last capture write, or a read-back
   /// after it that is not its target (the last write's want without one).
@@ -150,6 +155,8 @@ class HostObservation {
     this.capture,
     this.captureEvidence,
     this.captureUnsettled,
+    this.captureUntil,
+    this.captureSettledBy,
     this.systemProxyReason,
   });
 
@@ -180,6 +187,16 @@ class HostObservation {
   /// it did); null when none. While set, the session is not handed over.
   final String? captureUnsettled;
 
+  /// With [captureUnsettled]: the last moment (ms since the epoch) a client
+  /// of that write could still reach the service. The host keeps both in
+  /// its journal, and a new run of the app carries them.
+  final int? captureUntil;
+
+  /// How the last unsettled capture write was settled (its own reply, or
+  /// the service process that started after it); recorded when the journal
+  /// drops [captureUnsettled].
+  final String? captureSettledBy;
+
   /// Why [systemProxy] is unknown, as the app states it (a restore that
   /// was not confirmed, a receipt that needs the user's decision); null
   /// otherwise. Evidence only: [verified] does not read it.
@@ -199,6 +216,8 @@ class HostObservation {
     if (capture != null) 'capture': capture,
     if (captureEvidence != null) 'captureEvidence': captureEvidence,
     if (captureUnsettled != null) 'captureUnsettled': captureUnsettled,
+    if (captureUntil != null) 'captureUntil': captureUntil,
+    if (captureSettledBy != null) 'captureSettledBy': captureSettledBy,
     if (systemProxyReason != null) 'systemProxyReason': systemProxyReason,
   };
 
@@ -211,6 +230,8 @@ class HostObservation {
           capture: j['capture'] as String?,
           captureEvidence: j['captureEvidence'] as String?,
           captureUnsettled: j['captureUnsettled'] as String?,
+          captureUntil: j['captureUntil'] as int?,
+          captureSettledBy: j['captureSettledBy'] as String?,
           systemProxyReason: j['systemProxyReason'] as String?,
         )
       : null;
@@ -577,6 +598,10 @@ abstract interface class SessionExecutor {
 
   /// Reads the resources back (the OS system proxy included).
   Future<HostObservation> observe();
+
+  /// A capture write an earlier run left unsettled, as its journal keeps
+  /// it (`why`, `until`): given before the first read-back.
+  void carryCapture(Map<String, Object?> hold);
 }
 
 enum _State { serving, draining, gone }
@@ -685,6 +710,12 @@ class SessionHost {
   final _tombstones = <String, int>{};
   final _handoffs = <HandoffRecord>[];
   HostObservation? _observed;
+
+  /// The unsettled capture write the journal keeps (`why`, `until`), and
+  /// when such writes were settled, and by what (M4-WIN-02).
+  Map<String, Object?>? _captureHold;
+  final _captureReleases = <Map<String, Object?>>[];
+  static const _maxCaptureReleases = 16;
   String? _currentKey;
 
   /// A journal write that had to go through did not: the host takes no new
@@ -723,6 +754,7 @@ class SessionHost {
     final h = SessionHost._(dir, lock, exec, clock ?? DateTime.now, _newId(), retention);
     try {
       await h._load();
+      h._carryCapture();
       await h._recover(from);
     } catch (_) {
       h._stop();
@@ -770,6 +802,10 @@ class SessionHost {
       for (final h in (j['handoffs'] as List)) {
         _handoffs.add(HandoffRecord.fromJson(h as Map));
       }
+      if (j['captureHold'] case final Map hold) _captureHold = Map<String, Object?>.from(hold);
+      for (final r in (j['captureReleases'] as List? ?? const [])) {
+        _captureReleases.add(Map<String, Object?>.from(r as Map));
+      }
     } on HostJournalError {
       rethrow;
     } catch (e) {
@@ -790,7 +826,36 @@ class SessionHost {
     'handoffs': [
       for (final h in [..._handoffs, ?handoff]) h.toJson(),
     ],
+    'captureHold': ?_captureHold,
+    if (_captureReleases.isNotEmpty) 'captureReleases': _captureReleases,
   };
+
+  /// What the journal keeps of [o]'s unsettled capture write: a new one is
+  /// written; one dropped only on a known capture read, with how it was
+  /// settled. A journal that cannot be written stops new writes
+  /// ([journalError]) until a later write goes through.
+  Future<void> _keepCaptureHold(HostObservation o) async {
+    final was = _captureHold;
+    final Map<String, Object?>? now = o.captureUnsettled == null
+        ? null
+        : {'why': o.captureUnsettled, 'until': o.captureUntil};
+    if (now == null) {
+      if (was == null || const {null, 'unknown'}.contains(o.capture)) return;
+      _captureReleases.add({'at': _now, 'was': was, 'by': o.captureSettledBy ?? o.captureEvidence});
+      while (_captureReleases.length > _maxCaptureReleases) {
+        _captureReleases.removeAt(0);
+      }
+    } else if (was != null && was['why'] == now['why'] && was['until'] == now['until']) {
+      return;
+    }
+    _captureHold = now;
+    _emit('captureHold', label: now == null ? 'settled' : '${now['why']}');
+    try {
+      await _commit('captureHold');
+    } catch (e) {
+      journalError = '$e';
+    }
+  }
 
   Future<void> _saveTail = Future<void>.value();
 
@@ -978,6 +1043,7 @@ class SessionHost {
     if (!gone) {
       _observed = o;
       _emit('observed', label: err);
+      if (err == null) await _keepCaptureHold(o);
     }
     return (o, err);
   }
@@ -1197,21 +1263,21 @@ class SessionHost {
   }
 
   /// Settles the pending receipt of [scope], if it wrote one: failed with
-  /// [error], or with what its capture writes did not do. Returns why it
-  /// failed.
+  /// [error], or with what its capture writes did not do. Returns why the
+  /// receipt could not be written (then also [journalError]), or null.
   Future<String?> _settleCapture(CaptureScope? scope, HostObservation after, String? error) async {
     if (scope == null || gone) return null;
     // Gave up before any capture write: the receipt says why.
     if (scope._key == null && scope._missed != null) {
       try {
         await _writeAhead(scope);
-      } catch (_) {
-        return null; // not written: nothing to settle
+      } catch (e) {
+        return journalError = 'the capture receipt was not written: $e';
       }
     }
     final key = scope._key;
     if (key == null) return null;
-    final why = error ?? scope._failure(after);
+    final why = scope._outcome(after, error);
     await _finish(
       key,
       _receipts[key]!.settle(
@@ -1223,7 +1289,8 @@ class SessionHost {
         captureWrites: scope._recorded,
       ),
     );
-    return why;
+    // Kept back for the next journal write when this one failed.
+    return _unrecorded.containsKey(key) ? 'the capture receipt was not written: $journalError' : null;
   }
 
   /// A write the app makes on its own (the system proxy switch, a reload,
@@ -1296,6 +1363,20 @@ class SessionHost {
   }
 
   // ------------------------------------------------------------ ownership
+
+  /// What an earlier run left of its capture writes goes to the app before
+  /// anything is read back: the write its journal kept unsettled, and one
+  /// in flight (on disk, pending) when it ended, which may have reached the
+  /// service.
+  void _carryCapture() {
+    if (_captureHold case final hold?) _exec.carryCapture(hold);
+    for (final r in _receipts.values) {
+      if (r.status.settled) continue;
+      final step = r.captureWrites?.lastOrNull;
+      if (step == null || step['pending'] != true) continue;
+      _exec.carryCapture({'why': 'capture ${step['op']} was in flight when the host ${r.acceptedBy} ended'});
+    }
+  }
 
   /// Requests an earlier instance accepted and did not finish are not run
   /// again: they become interrupted, and the resources are read back.
@@ -1445,14 +1526,12 @@ class SessionHost {
         // Releases the exit set off (its core stopping) end first.
         await Future.wait(_releases.toList());
         final (obs, err) = await _readBack('exit');
-        // Settled before the handoff, which counts what is unsettled; a
-        // release it could not confirm is the handoff's error too.
-        String? released;
-        try {
-          released = await _settleCapture(scope, obs, failed ?? err);
-        } catch (e) {
-          released = 'the exit receipt was not written: $e';
-        }
+        // Whether the release was confirmed is decided first; then its
+        // receipt is written, before the handoff, which counts what is
+        // unsettled. Both failures are the handoff's error.
+        final unconfirmed = scope?._outcome(obs, failed);
+        final unwritten = await _settleCapture(scope, obs, failed ?? err);
+        final why = [?err, if (unconfirmed != null) 'release not confirmed: $unconfirmed', ?unwritten];
         final rec = HandoffRecord(
           at: _now,
           from: 'host:$instanceId',
@@ -1460,7 +1539,7 @@ class SessionHost {
           generation: _generation,
           observed: obs,
           unsettled: _unsettled,
-          error: err ?? released,
+          error: why.isEmpty ? null : why.join('; '),
         );
         try {
           await _commit('handoff', handoff: rec);

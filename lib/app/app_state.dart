@@ -75,10 +75,14 @@ class AppState extends ChangeNotifier {
     required SharedPreferences prefs,
     required Directory dataDir,
     bool? sessionHostSupported,
+    TunService? tunService,
   }) async {
     final repo = ProfileRepo(db, dataDir, validator: core.validate);
     final settings = AppSettings(prefs);
     final s = AppState._(db, repo, core, ConfigApplier(repo, core, dataDir), settings, dataDir);
+    // The service the host may read (and carry an earlier run's write to)
+    // when startup opens it.
+    if (tunService != null) s.tunService = tunService;
     // `--dart-define=MIMOX_M3_HOST=true` runs a suite with the session host
     // owning the session (M3-WIN-01), as the switch in settings would.
     if (const bool.fromEnvironment('MIMOX_M3_HOST')) {
@@ -937,6 +941,9 @@ class AppState extends ChangeNotifier {
             ipv6: ipv6,
             proxify: wantProxify,
             budget: budget,
+            // Recorded: checked when its turn comes after the writes before
+            // it; a release that ran meanwhile (the core exited) is not undone.
+            wanted: budget == null ? null : () => core.isRunning,
           ),
         );
     try {
@@ -1036,16 +1043,26 @@ class AppState extends ChangeNotifier {
   /// writes past their deadline have settled (waiting at most
   /// [captureWriteBudget]); unknown when one has not.
   Future<String> _captureBefore() async {
-    await tunService.settle(captureWriteBudget);
-    final read = await tunService.captureState();
+    final unsettled = await tunService.settle(captureWriteBudget);
+    final read = unsettled == null ? await tunService.captureState() : CaptureRead.unknown('not read: $unsettled');
+    return _lastCapture(read);
+  }
+
+  /// Keeps [read] as the last recorded capture read; one that says off
+  /// ends what this run held.
+  String _lastCapture(CaptureRead read) {
+    if (read.state == 'off') _captureHeld = false;
     _lastCaptureEvidence = read.evidence;
     return _lastCaptureRead = read.state;
   }
 
   /// This run holds the service's capture: a start of its own (on either
   /// path, so the old path's before the host took over too) went through
-  /// or may have landed, and no stop reply since said it is off. A recorded
-  /// release stops only such a capture, not one it merely reads.
+  /// or may have been delivered, and neither a stop reply nor a recorded
+  /// read since said it is off. A start that certainly was not sent, or a
+  /// stop refused before it reached the service (a denied pipe), changes
+  /// nothing. A recorded release (disconnect, exit, the core exiting)
+  /// stops only such a capture, not one it merely reads.
   var _captureHeld = false;
 
   Future<TunStatus> _holding(bool starts, Future<TunStatus> write) async {
@@ -1079,8 +1096,7 @@ class AppState extends ChangeNotifier {
     await scope.beforeWrite({'op': op, 'role': role, 'want': want, 'at': DateTime.now().millisecondsSinceEpoch});
     Future<void> note({String? error, String? serviceError, Object? sent}) async {
       final read = await tunService.captureState();
-      _lastCaptureRead = read.state;
-      _lastCaptureEvidence = read.evidence;
+      _lastCapture(read);
       final at = DateTime.now().millisecondsSinceEpoch;
       final off = _captureOff;
       scope.note({
@@ -1107,8 +1123,9 @@ class AppState extends ChangeNotifier {
       await note(serviceError: t.error);
       return t;
     } catch (e) {
-      // Certainly not sent, or past its deadline and maybe delivered.
-      await note(error: '$e', sent: e is SvcNotSent ? false : (e is TimeoutException ? 'unknown' : null));
+      // Certainly not sent, or maybe delivered without a reply that says
+      // what it did (past its deadline, a broken pipe, an unreadable reply).
+      await note(error: '$e', sent: e is SvcNotSent ? false : 'unknown');
       rethrow;
     }
   }
@@ -3046,6 +3063,11 @@ class _HostExecutor implements SessionExecutor {
   }
 
   @override
+  void carryCapture(Map<String, Object?> hold) {
+    if (s._tunSupported && !demoMode) s.tunService.carry(hold);
+  }
+
+  @override
   Future<HostObservation> observe() async {
     // The OS is read again, after the writes of the step before.
     await s._sysProxySerial(s._observeSystemProxyNow);
@@ -3055,7 +3077,7 @@ class _HostExecutor implements SessionExecutor {
     // recorded: what the app may stop stays [AppState.tunStatus], from its
     // own writes.
     final capture = !s._tunSupported || demoMode ? null : await s.tunService.captureState();
-    final late = capture == null ? null : s.tunService.unsettledWrite;
+    final hold = capture == null ? null : s.tunService.hold;
     return HostObservation(
       core: f.core.name,
       deploymentId: d == null ? null : '${d.rowId}:${d.contentHash}',
@@ -3063,7 +3085,9 @@ class _HostExecutor implements SessionExecutor {
       osProxyOwner: s.sysProxyObserved?.owner.name,
       capture: capture?.state,
       captureEvidence: capture?.evidence,
-      captureUnsettled: late,
+      captureUnsettled: hold?['why'] as String?,
+      captureUntil: hold?['until'] as int?,
+      captureSettledBy: capture == null ? null : s.tunService.settledBy,
       systemProxyReason: f.systemProxy.uncertain ? f.systemProxy.reason : null,
     );
   }
