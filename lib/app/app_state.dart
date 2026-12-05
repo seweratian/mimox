@@ -76,6 +76,7 @@ class AppState extends ChangeNotifier {
     required Directory dataDir,
     bool? sessionHostSupported,
     TunService? tunService,
+    bool? tunSupported,
   }) async {
     final repo = ProfileRepo(db, dataDir, validator: core.validate);
     final settings = AppSettings(prefs);
@@ -83,6 +84,7 @@ class AppState extends ChangeNotifier {
     // The service the host may read (and carry an earlier run's write to)
     // when startup opens it.
     if (tunService != null) s.tunService = tunService;
+    s.tunSupportedOverride = tunSupported;
     // `--dart-define=MIMOX_M3_HOST=true` runs a suite with the session host
     // owning the session (M3-WIN-01), as the switch in settings would.
     if (const bool.fromEnvironment('MIMOX_M3_HOST')) {

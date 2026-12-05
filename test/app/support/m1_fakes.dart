@@ -517,6 +517,8 @@ Future<M1Fixture> openM1({
     dataDir: dir,
     sessionHostSupported: sessionHostSupported,
     tunService: tun ?? FakeTun(),
+    // A service given is one this platform has, from startup on.
+    tunSupported: tun == null ? null : true,
   );
   state.settings.mixedPort = proxyPort.port;
   // The host's last write and the session lock end before the folder goes.
