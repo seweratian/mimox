@@ -22,6 +22,9 @@ import 'support/m1_fakes.dart';
 
 /// Runs commands as told; each run is recorded.
 class _Exec implements SessionExecutor {
+  @override
+  void carryCapture(Map<String, Object?> hold) {}
+
   final runs = <String>[];
   final profiles = {1, 2};
   var core = 'off';
