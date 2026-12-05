@@ -433,13 +433,14 @@ class FakeTun extends TunService {
   @override
   Future<TunStatus> status() async => current;
   @override
-  Future<TunStatus> stop({Duration? budget}) async {
+  Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) async {
+    if (wanted != null && !wanted()) throw SvcNotSent('mimox-core svc stop: not sent: no longer wanted');
     if (stopFails) throw const SocketException('service did not answer');
     return current = const TunStatus(installed: true, version: TunStatus.wantVersion);
   }
 
   @override
-  Future<TunStatus> stopProxify({Duration? budget}) => stop(budget: budget);
+  Future<TunStatus> stopProxify({Duration? budget, bool Function()? wanted}) => stop(budget: budget, wanted: wanted);
 
   /// The app's own start takes the capture (no process is started).
   @override

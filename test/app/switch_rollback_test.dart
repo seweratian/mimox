@@ -147,10 +147,10 @@ class _FakeTun extends TunService {
   Future<TunStatus> status() async =>
       const TunStatus(installed: true, version: TunStatus.wantVersion);
   @override
-  Future<TunStatus> stop({Duration? budget}) async =>
+  Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) async =>
       const TunStatus(installed: true, version: TunStatus.wantVersion);
   @override
-  Future<TunStatus> stopProxify({Duration? budget}) async =>
+  Future<TunStatus> stopProxify({Duration? budget, bool Function()? wanted}) async =>
       const TunStatus(installed: true, version: TunStatus.wantVersion);
 
   /// Read as the host reads it: nothing captured (no process is started).

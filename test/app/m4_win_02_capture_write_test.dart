@@ -95,18 +95,18 @@ class _Svc extends FakeTun {
   }
 
   @override
-  Future<TunStatus> stop({Duration? budget}) async {
+  Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) async {
     _note('stop', budget);
     await stopGate?.future;
     if (stopHangs) throw TimeoutException('injected: no answer', budget);
     if (stopIgnored) return current;
-    return super.stop(budget: budget);
+    return super.stop(budget: budget, wanted: wanted);
   }
 
   @override
-  Future<TunStatus> stopProxify({Duration? budget}) async {
+  Future<TunStatus> stopProxify({Duration? budget, bool Function()? wanted}) async {
     _note('proxify_stop', budget);
-    return super.stop(budget: budget);
+    return super.stop(budget: budget, wanted: wanted);
   }
 }
 
@@ -891,6 +891,85 @@ void main() {
       expect(_journal(g.state.dataDir)['captureHold'], isNotNull);
       pipe.runHeld();
     });
+
+    test('a disconnect\'s stop held at its write-ahead while the core exits: the emergency release reads off '
+        'and ends the hold, a TUN of another writer appears, and once the write-ahead goes on the stop is not '
+        'sent; its step says so', () async {
+      final (f, pipe) = await connected();
+      final h = f.state.sessionHost!;
+      final entered = Completer<void>(), resume = Completer<void>();
+      h.journalFault = (p) async {
+        if (p != 'capture' || entered.isCompleted) return;
+        entered.complete();
+        await resume.future; // the disconnect's stop is on its way to disk
+      };
+      final disconnecting = f.state.disconnect();
+      await entered.future;
+      pipe.mode = 'off'; // the service stopped it meanwhile
+      await f.core.stop();
+      await until(() => !f.state.captureHeld); // the emergency release read off and ended the hold
+      pipe.mode = 'tun'; // another writer's TUN
+      resume.complete();
+      await disconnecting;
+      expect(pipe.ran, ['start'], reason: 'no stop reached the service');
+      expect(pipe.mode, 'tun');
+      final step = _steps(_last(f, 'disconnect')).single;
+      expect(step, allOf(containsPair('op', 'stop'), containsPair('sent', false)));
+      expect('${step['error']}', contains('not sent: no longer wanted'));
+      expect(f.state.lastError ?? '', isNot(contains('TUN 没有确认停止')), reason: 'nothing of this run was left to stop');
+      expect(_receipts(f).where((r) => r['command'] == 'emergency:coreExited'), isEmpty, reason: 'it wrote nothing');
+    });
+
+    for (final sent in [true, false]) {
+      test('the core exits while the first start is ${sent ? 'in the pipe' : 'not yet started'}: the app handles '
+          'the exit first, then the start\'s outcome decides; ${sent ? 'it went through, so the release stops it '
+                    'once, with a receipt' : 'it was never sent, so a TUN another writer runs stays'}', () async {
+        final (f, _) = await _open(capture: true);
+        var settles = 0;
+        final pipe = _Pipe();
+        final late = Completer<Process>();
+        if (sent) {
+          pipe.hold('start');
+        } else {
+          pipe
+            ..mode =
+                'tun' // another writer's TUN runs all along
+            ..startLate = late;
+        }
+        f.state
+          ..tunService = pipe.client(settling: () => settles++)
+          ..captureWriteBudget = const Duration(seconds: 3);
+        final connecting = f.state.connect();
+        await until(() => sent ? pipe.holding : pipe.startLate == null);
+        final before = settles;
+        await f.core.stop();
+        await until(() => settles > before); // the emergency release waits for the start out
+        expect(pipe.ran, isEmpty);
+        if (sent) {
+          pipe.runHeld();
+        } else {
+          late.completeError(const ProcessException('mimox-core', [], 'injected: not started', 2));
+        }
+        await connecting;
+        await until(() => _receipts(f).any((r) => r['command'] == 'emergency:coreExited' && r['status'] != 'accepted'));
+        final start = _steps(_last(f, 'connect')).first;
+        expect(start, allOf(containsPair('op', 'start'), sent ? isNot(contains('sent')) : containsPair('sent', false)));
+        if (sent) {
+          expect(pipe.ran, ['start', 'stop']);
+          expect(pipe.mode, 'off');
+          final r = _last(f, 'emergency:coreExited');
+          expect(r['status'], 'succeeded');
+          expect(
+            _steps(r).single,
+            allOf(containsPair('op', 'stop'), containsPair('role', 'release'), containsPair('read', 'off')),
+          );
+        } else {
+          expect(pipe.ran, isEmpty);
+          expect(pipe.mode, 'tun');
+          expect(_receipts(f).where((r) => r['command'] == 'emergency:coreExited'), isEmpty);
+        }
+      });
+    }
 
     test('a stop refused at the pipe (access denied) was not sent: the capture stays held, and released once '
         'the pipe lets it through', () async {

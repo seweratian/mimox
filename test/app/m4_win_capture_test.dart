@@ -25,9 +25,9 @@ class _Svc extends FakeTun {
   var stops = 0;
 
   @override
-  Future<TunStatus> stop({Duration? budget}) {
+  Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) {
     stops++;
-    return super.stop(budget: budget);
+    return super.stop(budget: budget, wanted: wanted);
   }
 }
 

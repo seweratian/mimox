@@ -648,10 +648,11 @@ class TunService {
         },
       }));
 
-  Future<TunStatus> stop({Duration? budget}) async => _status(await _call({'cmd': 'stop'}, budget: budget));
+  Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) async =>
+      _status(await _call({'cmd': 'stop'}, budget: budget, wanted: wanted));
 
-  Future<TunStatus> stopProxify({Duration? budget}) async =>
-      _status(await _call({'cmd': 'proxify_stop'}, budget: budget));
+  Future<TunStatus> stopProxify({Duration? budget, bool Function()? wanted}) async =>
+      _status(await _call({'cmd': 'proxify_stop'}, budget: budget, wanted: wanted));
 
   /// Runs `mimox-svc install` elevated: Windows shows its UAC prompt and the
   /// user approves it. Returns an error text, or null when installed.
