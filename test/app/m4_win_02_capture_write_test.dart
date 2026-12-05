@@ -1008,7 +1008,8 @@ void main() {
     svc.current = const TunStatus(installed: true, version: TunStatus.wantVersion); // the service stopped it
     await f.state.refreshTunStatus();
     svc
-      ..current = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion) // whose?
+      ..current =
+          const TunStatus(installed: true, running: true, version: TunStatus.wantVersion) // whose?
       ..writes.clear();
     await f.core.stop();
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -1026,6 +1027,14 @@ void main() {
     File('${dir.path}/session/host.json').writeAsStringSync(old);
     final hold = (jsonDecode(old) as Map)['captureHold'] as Map;
     expect(hold.keys, unorderedEquals(['why', 'until']));
+    expect(
+      [
+        for (final r in (jsonDecode(old) as Map)['receipts'] as List)
+          HostObservation.fromJson((r as Map)['after'])?.captureUnsettled,
+      ].nonNulls,
+      contains('a capture write past its deadline is still running (1)'),
+      reason: 'its older observations still say what was unsettled',
+    );
 
     final pipe = _Pipe()..mode = 'tun';
     pipe.service = DateTime.fromMillisecondsSinceEpoch(hold['until'] as int).add(const Duration(minutes: 5));
@@ -1046,13 +1055,6 @@ void main() {
     expect(pipe.ran, isEmpty, reason: 'nothing is sent over the carried stop');
     expect(g.state.settings.desktopTun, isTrue);
     expect(await g.state.disableSessionHost(), isNull);
-    final interrupted =
-        (jsonDecode(File('${dir.path}/session/host.json').readAsStringSync()) as Map)['receipts'] as List;
-    expect(
-      interrupted.map((r) => HostObservation.fromJson((r as Map)['after'])?.captureUnsettled).nonNulls,
-      contains('a capture write past its deadline is still running (1)'),
-      reason: 'the older observations still say what was unsettled',
-    );
   });
 
   test('quitting leaves a TUN this run never started, only read: no stop', () async {
