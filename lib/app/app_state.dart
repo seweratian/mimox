@@ -257,8 +257,13 @@ class AppState extends ChangeNotifier {
         }
         // Recorded (M4-WIN-02): what this run holds, also when the cached
         // reply says off; otherwise the cached reply, as before.
+        // It stops only what this core's run held: a capture a later run
+        // started (a reconnect while it waits) is not its own.
+        final run = _coreRun++;
         final held = (_host?.recordCapture ?? false) && (_captureHeld || _startsOut > 0);
-        if (tunStatus.running || tunStatus.proxify || held) unawaited(_releaseNow('coreExited', _stopTun));
+        if (tunStatus.running || tunStatus.proxify || held) {
+          unawaited(_releaseNow('coreExited', () => _stopTun(heldBy: run)));
+        }
       }
     }
     notifyListeners();
@@ -1000,7 +1005,10 @@ class AppState extends ChangeNotifier {
   /// Stops the service's capture. True when there was nothing to stop, or
   /// the stop went through (recorded, M4-WIN-02: and the capture then read
   /// off); false when it may still run.
-  Future<bool> _stopTun({bool force = false, String role = 'release'}) async {
+  ///
+  /// [heldBy]: only a capture a start for that core run (or an earlier one)
+  /// holds ([_coreRun]); a release after the core exited.
+  Future<bool> _stopTun({bool force = false, String role = 'release', int? heldBy}) async {
     if (demoMode) return true;
     if (!_tunSupported) return true;
     final scope = CaptureScope.current;
@@ -1009,14 +1017,15 @@ class AppState extends ChangeNotifier {
     // writes have settled, not taken from the last reply the app kept.
     // A start still out may yet hold one.
     final releases = scope != null && role == 'release' && !force;
-    if (releases && !_captureHeld && _startsOut == 0) return true;
+    bool holds() => _captureHeld && (heldBy == null || _heldFor <= heldBy);
+    if (releases && !holds() && _startsOut == 0) return true;
     final read = scope == null ? null : await _captureBefore();
     // The wait may have shown a start this run made was never sent, or that
     // one went through: whether it holds is decided again here, and once
     // more when the stop's turn comes to be sent ([wanted]): a release that
     // ran meanwhile may have ended the hold.
-    if (releases && !_captureHeld) return true;
-    final wanted = releases ? () => _captureHeld : null;
+    if (releases && !holds()) return true;
+    final wanted = releases ? holds : null;
     if (read == 'off') return true;
     if (read == 'unknown') {
       final unsettled = tunService.unsettledWrite != null;
@@ -1036,8 +1045,12 @@ class AppState extends ChangeNotifier {
           : await _captureWrite('stop', role, (b) => tunService.stop(budget: b, wanted: wanted));
       return CaptureScope.current == null || _lastCaptureRead == 'off';
     } catch (e) {
-      // Nothing of this run to stop any more; the receipt says it was not sent.
-      if (e is SvcNotSent && releases && !_captureHeld) return true;
+      // Nothing of this run to stop any more: the step says it was not sent,
+      // and the write is not judged by a capture it does not own.
+      if (e is SvcNotSent && releases && !holds()) {
+        scope.letGo();
+        return true;
+      }
       // The service did not confirm the stop: the capture may still be on.
       lastError = tr('TUN 没有确认停止：{0}', ['$e']);
       _captureProblem = (state: ResourceState.unknown, reason: lastError!);
@@ -1091,16 +1104,24 @@ class AppState extends ChangeNotifier {
   /// Bumped by each change of [_captureHeld].
   var _holdMark = 0;
 
+  /// Counts the core's runs, bumped as one ends; [_heldFor]: the run whose
+  /// start made [_captureHeld] true.
+  var _coreRun = 0, _heldFor = 0;
+
   /// Starts whose effect on [_captureHeld] is not decided yet ([_holding]),
   /// and the end of every such decision so far (for a start past its
   /// deadline: once its process ended).
   var _startsOut = 0;
   Future<void> _decided = Future<void>.value();
 
-  void _hold(bool held) {
+  void _hold(bool held, [int? run]) {
     _captureHeld = held;
+    if (run != null) _heldFor = run;
     _holdMark++;
   }
+
+  /// A start's reply says it took the capture.
+  static bool _takes(TunStatus t) => (t.running || t.proxify) && t.error == null;
 
   Future<TunStatus> _holding(bool starts, Future<TunStatus> write) async {
     if (!starts) {
@@ -1108,6 +1129,7 @@ class AppState extends ChangeNotifier {
       if (!t.running && !t.proxify) _hold(false);
       return t;
     }
+    final run = _coreRun;
     _startsOut++;
     final decided = Completer<void>();
     _decided = Future.wait([_decided, decided.future]);
@@ -1118,7 +1140,7 @@ class AppState extends ChangeNotifier {
 
     try {
       final t = await write;
-      if ((t.running || t.proxify) && t.error == null) _hold(true);
+      if (_takes(t)) _hold(true, run);
       done();
       return t;
     } catch (e) {
@@ -1126,12 +1148,16 @@ class AppState extends ChangeNotifier {
         done();
         rethrow;
       }
-      final before = _captureHeld;
-      _hold(true);
+      final (before, by) = (_captureHeld, _heldFor);
+      _hold(true, run);
       final mark = _holdMark;
       if (e is SvcLate) {
-        e.reached.then<void>((reached) {
-          if (!reached && _holdMark == mark) _hold(before);
+        // Its own outcome, once its process ended: never sent, or a reply that
+        // says it did not take the capture, gives back what it lent; no reply
+        // keeps it (maybe delivered).
+        e.reached.then<void>((reached) async {
+          final t = reached ? await e.reply : null;
+          if ((!reached || (t != null && !_takes(t))) && _holdMark == mark) _hold(before, by);
         }, onError: (Object _) {}).whenComplete(done);
       } else {
         done();

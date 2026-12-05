@@ -71,6 +71,11 @@ class CaptureScope {
   /// The write gives up on its target without asking the service, [why].
   void miss(String why) => _missed ??= why;
 
+  /// The write found nothing of its own to stop (its last step says why it
+  /// was not sent): the capture it reads is not its outcome.
+  void letGo() => _letGo = true;
+  var _letGo = false;
+
   /// Before each write to the service: [intent] (the command, why, what it
   /// wants) and the target are on disk, in the receipt, before the service
   /// is called. A host write without a receipt of its own gets one now,
@@ -104,8 +109,9 @@ class CaptureScope {
   /// Why the host write did not leave the capture where it was to: the
   /// reason it gave up, the error of its last capture write, or a read-back
   /// after it that is not its target (the last write's want without one).
+  /// None once it let go ([letGo]): what it reads is not its own.
   String? _failure(HostObservation after) {
-    if (_steps.isEmpty && _target == null) return null;
+    if ((_steps.isEmpty && _target == null) || _letGo) return null;
     final last = _steps.lastOrNull;
     final want = _target ?? last?['want'];
     final reads = after.capture;

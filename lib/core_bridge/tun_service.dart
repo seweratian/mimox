@@ -462,11 +462,18 @@ class TunService {
       final ended = starting.then<(int, String)?>(_output, onError: (Object _) => null);
       sent = true;
       final reached = _judge(cmd, ended, own, sentAt);
+      // The original request's reply, when its client printed one.
+      final reply = ended.then<TunStatus?>(
+        (r) => r == null || r.$1 != 0 || !_replied(r.$2)
+            ? null
+            : _status(Map<String, Object?>.from(jsonDecode(r.$2.trim().split('\n').last.trim()) as Map)),
+        onError: (Object _) => null,
+      );
       try {
         await starting.timeout(left);
       } on TimeoutException {
         _overdue(own, sentAt);
-        throw SvcLate('not started within ${budget.inMilliseconds} ms', reached);
+        throw SvcLate('not started within ${budget.inMilliseconds} ms', reached, reply);
       } catch (e) {
         throw _NotStarted(e);
       }
@@ -476,7 +483,7 @@ class TunService {
         r = await ended.timeout(rest > Duration.zero ? rest : Duration.zero);
       } on TimeoutException {
         _overdue(own, sentAt);
-        throw SvcLate('no answer within ${budget.inMilliseconds} ms', reached);
+        throw SvcLate('no answer within ${budget.inMilliseconds} ms', reached, reply);
       } catch (e) {
         throw StateError('output not read: $e');
       }
@@ -859,10 +866,12 @@ class SvcNotSent extends StateError {
 
 /// A capture write past its budget ([TunService._write]): [reached] says,
 /// once its process ended, whether it reached the service's pipe (false:
-/// it never started, or its dial failed).
+/// it never started, or its dial failed); [reply], the service's reply to
+/// it when its client printed one (null: none).
 class SvcLate extends TimeoutException {
-  SvcLate(String super.message, this.reached);
+  SvcLate(String super.message, this.reached, this.reply);
   final Future<bool> reached;
+  final Future<TunStatus?> reply;
 }
 
 /// What settles a write that may have reached the service without a reply

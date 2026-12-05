@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mimox/app/session_host.dart';
+import 'package:mimox/app/version.dart';
 import 'package:mimox/core_bridge/tun_service.dart';
 
 import 'support/m1_fakes.dart';
@@ -206,17 +207,36 @@ class _Pipe {
     'running': mode == 'tun',
     if (mode == 'proxify') 'proxify': true,
     'version': TunStatus.wantVersion,
+    'build': appVersion,
   });
 
-  void _apply(String cmd) {
+  /// Runs [cmd] as v5 does; its reply. A start while the other capture
+  /// runs is refused (exit 0, `ok: false`), and nothing changes.
+  String _apply(String cmd) {
     ran.add(cmd);
+    if ((cmd == 'start' && mode == 'proxify') || (cmd == 'proxify' && mode == 'tun')) {
+      return jsonEncode({
+        'ok': false,
+        'error': cmd == 'start'
+            ? 'start: the process proxy is running (stop it first)'
+            : 'proxify: the TUN is running (the process proxy is for when it is off)',
+        'running': mode == 'tun',
+        if (mode == 'proxify') 'proxify': true,
+        'version': TunStatus.wantVersion,
+      });
+    }
     mode = switch (cmd) {
       'start' => 'tun',
       'proxify' => 'proxify',
       'stop' || 'proxify_stop' => 'off',
       _ => mode,
     };
+    return _status;
   }
+
+  /// The next status read waits for this; [statusWaiting] while it does.
+  Completer<void>? statusGate;
+  bool statusWaiting = false;
 
   /// The next [cmd] reaches the service and waits there until [runHeld].
   void hold(String cmd) {
@@ -254,6 +274,17 @@ class _Pipe {
 
   Future<Process> answer(Map<String, Object?> req) async {
     final cmd = '${req['cmd']}';
+    if (cmd == 'status' && statusGate != null) {
+      final gate = statusGate!.future;
+      statusGate = null;
+      statusWaiting = true;
+      return _Pending(
+        gate.then((_) {
+          statusWaiting = false;
+          return (0, _status);
+        }),
+      );
+    }
     if (cmd == 'start' && startLate != null) {
       final late = startLate!.future;
       startLate = null;
@@ -270,14 +301,13 @@ class _Pipe {
       _held = null;
       final client = _client!;
       _run!.future.then((_) {
-        _apply(cmd);
-        if (!client.isCompleted) client.complete((0, _status));
+        final reply = _apply(cmd);
+        if (!client.isCompleted) client.complete((0, reply));
       });
       if (breaks) clientExits();
       return _Pending(client.future);
     }
-    if (cmd != 'status') _apply(cmd);
-    return _Reply(_status, 0);
+    return _Reply(cmd == 'status' ? _status : _apply(cmd), 0);
   }
 
   TunService client({void Function()? settling}) =>
@@ -918,6 +948,10 @@ void main() {
       expect('${step['error']}', contains('not sent: no longer wanted'));
       expect(f.state.lastError ?? '', isNot(contains('TUN 没有确认停止')), reason: 'nothing of this run was left to stop');
       expect(_receipts(f).where((r) => r['command'] == 'emergency:coreExited'), isEmpty, reason: 'it wrote nothing');
+      final r = _last(f, 'disconnect');
+      expect(r['status'], 'succeeded', reason: 'the session disconnected; the TUN that runs is not its own');
+      expect(r['error'], isNull);
+      expect((r['after']! as Map)['core'], 'off');
     });
 
     for (final sent in [true, false]) {
@@ -970,6 +1004,74 @@ void main() {
         }
       });
     }
+
+    test('an emergency release for the core that exited, paused at its read while the same client reconnects '
+        'and starts a new capture: it stops only what that core\'s run held, so [start, start] and the new '
+        'capture runs', () async {
+      final (f, pipe) = await connected();
+      final gate = Completer<void>();
+      pipe.statusGate = gate;
+      await f.core.stop();
+      await until(() => pipe.statusWaiting); // the old release reads what runs before its stop
+      await f.state.connect();
+      expect(pipe.ran, ['start', 'start']);
+      gate.complete();
+      await until(() => !pipe.statusWaiting);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(pipe.ran, ['start', 'start'], reason: 'the old release sent nothing');
+      expect(pipe.mode, 'tun');
+      expect(_receipts(f).where((r) => r['command'] == 'emergency:coreExited'), isEmpty, reason: 'it wrote nothing');
+      expect(f.state.captureHeld, isTrue);
+    });
+
+    test('the same, with the new start still in the pipe as the old release goes on: its stop waits in the '
+        'queue, then is not sent; its step says so and the release has nothing of its own to report', () async {
+      final (f, pipe) = await connected(budget: const Duration(seconds: 3));
+      final gate = Completer<void>();
+      pipe.statusGate = gate;
+      await f.core.stop();
+      await until(() => pipe.statusWaiting);
+      pipe.hold('start');
+      final connecting = f.state.connect();
+      await until(() => pipe.holding); // the new start reached the service
+      gate.complete(); // the old release reads tun, held by the run that ended, and queues its stop
+      await until(() => _receipts(f).any((r) => r['command'] == 'emergency:coreExited'));
+      pipe.runHeld();
+      await connecting;
+      await until(() => _receipts(f).any((r) => r['command'] == 'emergency:coreExited' && r['status'] != 'accepted'));
+      expect(pipe.ran, ['start', 'start']);
+      expect(pipe.mode, 'tun');
+      final r = _last(f, 'emergency:coreExited');
+      expect(_steps(r).single, allOf(containsPair('op', 'stop'), containsPair('sent', false)));
+      expect('${_steps(r).single['error']}', contains('not sent: no longer wanted'));
+      expect(r['status'], 'succeeded');
+      expect(f.state.captureHeld, isTrue);
+    });
+
+    test('the first TUN start reaches the pipe, the core exits, the call times out, then v5 refuses the start '
+        'because another writer\'s process proxy runs: the hold it lent is given back, [start] only, and the '
+        'process proxy stays', () async {
+      final (f, _) = await _open(capture: true);
+      final pipe = _Pipe()..mode = 'proxify'; // another writer's process proxy
+      pipe.hold('start');
+      f.state
+        ..tunService = pipe.client()
+        ..captureWriteBudget = const Duration(milliseconds: 300);
+      final connecting = f.state.connect();
+      await until(() => pipe.holding);
+      f.state.captureWriteBudget = const Duration(seconds: 3); // the release waits for the start
+      await f.core.stop();
+      await connecting; // the start ran past its deadline
+      expect(_steps(_last(f, 'connect')).first, allOf(containsPair('op', 'start'), containsPair('sent', 'unknown')));
+      expect(f.state.captureHeld, isTrue, reason: 'lent until its outcome is known');
+      pipe.runHeld(); // v5 replies: the process proxy is running
+      await until(() => !f.state.captureHeld);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(pipe.ran, ['start']);
+      expect(pipe.mode, 'proxify');
+      expect(f.state.tunService.unsettledWrite, isNull, reason: 'its reply settled it');
+      expect(_receipts(f).where((r) => r['command'] == 'emergency:coreExited'), isEmpty, reason: 'it wrote nothing');
+    });
 
     test('a stop refused at the pipe (access denied) was not sent: the capture stays held, and released once '
         'the pipe lets it through', () async {
