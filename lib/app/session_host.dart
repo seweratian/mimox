@@ -154,8 +154,7 @@ class HostObservation {
     this.osProxyOwner,
     this.capture,
     this.captureEvidence,
-    this.captureUnsettled,
-    this.captureUntil,
+    this.captureHold,
     this.captureSettledBy,
     this.systemProxyReason,
   });
@@ -182,15 +181,15 @@ class HostObservation {
   /// there was none (`TunService.decodeCapture`).
   final String? captureEvidence;
 
-  /// Why a capture write past its deadline may still act on the service
-  /// (its process may still send the command, or nothing has confirmed what
-  /// it did); null when none. While set, the session is not handed over.
-  final String? captureUnsettled;
+  /// A capture write that may still act on the service (its process may
+  /// still send the command, or nothing has confirmed what it did), as the
+  /// adapter keeps it (`TunService.hold`: why, and the times that decide
+  /// what evidence settles it); null when none. The host keeps it in its
+  /// journal as given, and a new run of the app carries it.
+  final Map<String, Object?>? captureHold;
 
-  /// With [captureUnsettled]: the last moment (ms since the epoch) a client
-  /// of that write could still reach the service. The host keeps both in
-  /// its journal, and a new run of the app carries them.
-  final int? captureUntil;
+  /// Why [captureHold] is held. While set, the session is not handed over.
+  String? get captureUnsettled => captureHold?['why'] as String?;
 
   /// How the last unsettled capture write was settled (its own reply, or
   /// the service process that started after it); recorded when the journal
@@ -215,8 +214,7 @@ class HostObservation {
     'osProxyOwner': osProxyOwner,
     if (capture != null) 'capture': capture,
     if (captureEvidence != null) 'captureEvidence': captureEvidence,
-    if (captureUnsettled != null) 'captureUnsettled': captureUnsettled,
-    if (captureUntil != null) 'captureUntil': captureUntil,
+    'captureHold': ?captureHold,
     if (captureSettledBy != null) 'captureSettledBy': captureSettledBy,
     if (systemProxyReason != null) 'systemProxyReason': systemProxyReason,
   };
@@ -229,8 +227,7 @@ class HostObservation {
           osProxyOwner: j['osProxyOwner'] as String?,
           capture: j['capture'] as String?,
           captureEvidence: j['captureEvidence'] as String?,
-          captureUnsettled: j['captureUnsettled'] as String?,
-          captureUntil: j['captureUntil'] as int?,
+          captureHold: j['captureHold'] is Map ? Map<String, Object?>.from(j['captureHold'] as Map) : null,
           captureSettledBy: j['captureSettledBy'] as String?,
           systemProxyReason: j['systemProxyReason'] as String?,
         )
@@ -836,16 +833,14 @@ class SessionHost {
   /// ([journalError]) until a later write goes through.
   Future<void> _keepCaptureHold(HostObservation o) async {
     final was = _captureHold;
-    final Map<String, Object?>? now = o.captureUnsettled == null
-        ? null
-        : {'why': o.captureUnsettled, 'until': o.captureUntil};
+    final now = o.captureHold;
     if (now == null) {
       if (was == null || const {null, 'unknown'}.contains(o.capture)) return;
       _captureReleases.add({'at': _now, 'was': was, 'by': o.captureSettledBy ?? o.captureEvidence});
       while (_captureReleases.length > _maxCaptureReleases) {
         _captureReleases.removeAt(0);
       }
-    } else if (was != null && was['why'] == now['why'] && was['until'] == now['until']) {
+    } else if (was != null && mapEquals(was, now)) {
       return;
     }
     _captureHold = now;
@@ -1374,7 +1369,11 @@ class SessionHost {
       if (r.status.settled) continue;
       final step = r.captureWrites?.lastOrNull;
       if (step == null || step['pending'] != true) continue;
-      _exec.carryCapture({'why': 'capture ${step['op']} was in flight when the host ${r.acceptedBy} ended'});
+      // Sent at most at its intent; whether its client ended is not known.
+      _exec.carryCapture({
+        'why': 'capture ${step['op']} was in flight when the host ${r.acceptedBy} ended',
+        'since': step['at'],
+      });
     }
   }
 

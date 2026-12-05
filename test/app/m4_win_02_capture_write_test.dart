@@ -132,14 +132,30 @@ class _Reply implements Process {
 /// The real client over fake `mimox-core svc` runs ([run] answers each
 /// request); the app's unbounded status refresh never starts a process.
 class _Wire extends TunService {
-  _Wire(Future<Process> Function(Map<String, Object?> req) run, {Future<DateTime?> Function()? serviceStarted})
+  _Wire(Future<Process> Function(Map<String, Object?> req) run, {Future<SvcEvidence?> Function()? evidence})
     : super(
         startProcess: (exe, args) => run(Map<String, Object?>.from(jsonDecode(args[1]) as Map)),
-        serviceStarted: serviceStarted ?? () async => null,
+        evidence: evidence ?? () async => null,
       );
 
   @override
   Future<TunStatus> status() async => const TunStatus(installed: true, version: TunStatus.wantVersion);
+}
+
+/// A `mimox-core svc` run that exits and whose output cannot be read.
+class _Unread implements Process {
+  @override
+  Stream<List<int>> get stdout => Stream.error(const FileSystemException('injected: the pipe read failed'));
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+  @override
+  Future<int> get exitCode => Future.value(0);
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
+  @override
+  IOSink get stdin => throw UnimplementedError();
+  @override
+  int get pid => 1;
 }
 
 /// A `mimox-core svc` run that answers when [done] completes.
@@ -212,13 +228,31 @@ class _Pipe {
   /// The pipe refuses this user (exit 3, not absent): nothing reaches the service.
   bool denied = false;
 
-  /// When the service's process started (the default: long before any write).
-  DateTime started = DateTime.utc(2000);
+  /// The service runs each write, and its client's output cannot be read.
+  bool unread = false;
+
+  /// When the service's process was created and Windows last started (the
+  /// default: long before any write); [cimFails]: neither can be read.
+  DateTime service = DateTime.utc(2000), boot = DateTime.utc(2000);
+  bool cimFails = false;
+
+  /// The next start's `mimox-core` starts when this completes (an error:
+  /// it never started).
+  Completer<Process>? startLate;
 
   Future<Process> answer(Map<String, Object?> req) async {
     final cmd = '${req['cmd']}';
+    if (cmd == 'start' && startLate != null) {
+      final late = startLate!.future;
+      startLate = null;
+      return late;
+    }
     if (denied && cmd != 'status') {
       return _Reply('{"ok":false,"error":"open the service pipe: Access is denied."}', 3);
+    }
+    if (unread && cmd != 'status') {
+      _apply(cmd);
+      return _Unread();
     }
     if (cmd == _held) {
       _held = null;
@@ -234,7 +268,7 @@ class _Pipe {
     return _Reply(_status, 0);
   }
 
-  TunService client() => _Wire(answer, serviceStarted: () async => started);
+  TunService client() => _Wire(answer, evidence: () async => cimFails ? null : (service: service, boot: boot));
 }
 
 /// The app with the host on, the service, and the TUN chosen; M4-WIN-02 as
@@ -722,22 +756,9 @@ void main() {
       expect(f.state.tunService.unsettledWrite, isNotNull);
     });
 
-    test('the app is opened again on the same data: the unsettled stop is carried from the journal and still '
-        'refuses the switch and the hand-back, until a service process that started after it settles it; the '
-        'journal records that', () async {
-      final (f, pipe) = await connected();
-      pipe.hold('stop');
-      await f.state.setDesktopCapture('proc');
-      pipe.clientExits();
-      await until(() => !'${f.state.tunService.unsettledWrite}'.contains('still running'));
-      await f.state.sessionHost!.refresh();
-      final dir = f.state.dataDir;
-      expect(_journal(dir)['captureHold'], containsPair('why', contains('without a reply')));
-      f.state.dispose();
-      await f.state.closed;
-
-      final again = _Pipe()..mode = 'tun';
-      final g = await openM1(sessionHostSupported: true, dataDir: dir, tun: again.client());
+    /// The app opened again on [dir], over [pipe].
+    Future<M1Fixture> reopen(Directory dir, _Pipe pipe) async {
+      final g = await openM1(sessionHostSupported: true, dataDir: dir, tun: pipe.client());
       g.state
         ..tunSupportedOverride = true
         ..captureWriteBudget = const Duration(milliseconds: 300)
@@ -747,6 +768,25 @@ void main() {
         ..desktopProxify = false;
       g.state.setSessionHostCapture(true);
       if (g.state.sessionHost == null) expect(await g.state.enableSessionHost(), isTrue);
+      return g;
+    }
+
+    test('the app is opened again on the same data after its client ended: the unsettled stop is carried '
+        'from the journal, refuses the switch and the hand-back, stays while the evidence cannot be read, and '
+        'is settled by a service process created after the client ended; the journal records that', () async {
+      final (f, pipe) = await connected();
+      pipe.hold('stop');
+      await f.state.setDesktopCapture('proc');
+      pipe.clientExits();
+      await until(() => !'${f.state.tunService.unsettledWrite}'.contains('still running'));
+      await f.state.sessionHost!.refresh();
+      final dir = f.state.dataDir;
+      expect(_journal(dir)['captureHold'], allOf(containsPair('why', contains('without a reply')), contains('until')));
+      f.state.dispose();
+      await f.state.closed;
+
+      final again = _Pipe()..mode = 'tun';
+      final g = await reopen(dir, again);
       expect(g.state.tunService.unsettledWrite, allOf(contains('from an earlier run'), contains('without a reply')));
       await g.state.setDesktopCapture('proc');
       expect(again.ran, isEmpty, reason: 'nothing is sent over the carried stop');
@@ -754,17 +794,54 @@ void main() {
       expect(await g.state.disableSessionHost(), isNull);
       expect(_journal(dir)['captureHold'], isNotNull);
 
-      again.started = DateTime.now().add(const Duration(minutes: 5)); // the service was restarted since
+      again
+        ..service = DateTime.now()
+            .add(const Duration(minutes: 5)) // the service was restarted since
+        ..cimFails = true; // but that cannot be read
+      await g.state.sessionHost!.refresh();
+      expect(g.state.tunService.unsettledWrite, isNotNull, reason: 'unread evidence is unknown');
+      expect(_journal(dir)['captureHold'], isNotNull);
+
+      again.cimFails = false;
       await g.state.sessionHost!.refresh();
       expect(g.state.tunService.unsettledWrite, isNull);
       final j = _journal(dir);
       expect(j.containsKey('captureHold'), isFalse);
       final released = (j['captureReleases']! as List).last as Map;
-      expect(released['by'], contains('the service process started at'));
+      expect(released['by'], contains('the service process was created at'));
       expect((released['was']! as Map)['why'], contains('from an earlier run'));
       await g.state.setDesktopCapture('proc');
       expect(again.ran, ['stop'], reason: 'the switch goes ahead (not connected: nothing starts)');
       expect(g.state.settings.desktopProxify, isTrue);
+    });
+
+    test('the app is opened again while the old client is still paused in the pipe: no service process '
+        'created later settles it, however long after, since that client may still reach it; a Windows start '
+        'after the stop was sent does', () async {
+      final (f, pipe) = await connected();
+      pipe.hold('stop');
+      await f.state.setDesktopCapture('proc');
+      await f.state.sessionHost!.refresh();
+      final dir = f.state.dataDir;
+      expect(_journal(dir)['captureHold'], allOf(contains('since'), isNot(contains('until'))));
+      f.state.dispose();
+      await f.state.closed;
+
+      final again = _Pipe()..mode = 'tun';
+      final g = await reopen(dir, again);
+      again.service = DateTime.now().add(const Duration(minutes: 5)); // well past the old 60 s presumption
+      await g.state.sessionHost!.refresh();
+      expect(g.state.tunService.unsettledWrite, contains('from an earlier run'));
+      await g.state.setDesktopCapture('proc');
+      expect(again.ran, isEmpty);
+      expect(await g.state.disableSessionHost(), isNull);
+
+      pipe.runHeld(); // the old client can indeed still deliver its stop
+      again.boot = DateTime.now().add(const Duration(minutes: 5));
+      await g.state.sessionHost!.refresh();
+      expect(g.state.tunService.unsettledWrite, isNull);
+      final released = (_journal(dir)['captureReleases']! as List).last as Map;
+      expect(released['by'], contains('Windows started at'));
     });
 
     test('a reload\'s start in flight when the core exits: the emergency stop goes after it, and the capture '
@@ -817,6 +894,62 @@ void main() {
       expect(pipe.ran, ['start', 'stop']);
       expect(pipe.mode, 'off');
     });
+
+    test('a start past its deadline whose mimox-core later proves never to have started gives back the hold it '
+        'lent: a TUN another writer runs is not stopped at exit', () async {
+      final (f, _) = await _open(capture: true);
+      final pipe = _Pipe()..mode = 'tun'; // another writer's TUN runs all along
+      final late = Completer<Process>();
+      pipe.startLate = late;
+      f.state
+        ..tunService = pipe.client()
+        ..captureWriteBudget = const Duration(milliseconds: 300);
+      await f.state.connect();
+      expect(_steps(_last(f, 'connect')).first, allOf(containsPair('op', 'start'), containsPair('sent', 'unknown')));
+      late.completeError(const ProcessException('mimox-core', [], 'injected: not started', 2));
+      await until(() => f.state.tunService.unsettledWrite == null);
+      expect(f.state.tunService.unsettledWrite, isNull, reason: 'certainly not sent');
+      await f.state.shutdown();
+      expect(pipe.ran, isEmpty, reason: 'nothing of this run to stop');
+      expect(pipe.mode, 'tun');
+    });
+
+    test('a start past its deadline that proves never sent, after a start that went through: the hold that '
+        'start confirmed stands, and the exit stops the TUN', () async {
+      final (f, pipe) = await connected();
+      final late = Completer<Process>();
+      pipe.startLate = late;
+      await f.state.reapply();
+      late.completeError(const ProcessException('mimox-core', [], 'injected: not started', 2));
+      await until(() => f.state.tunService.unsettledWrite == null);
+      await f.state.shutdown();
+      expect(pipe.ran, ['start', 'stop']);
+      expect(pipe.mode, 'off');
+    });
+
+    test('a stop whose output cannot be read once it started: the step may have been delivered, not "not sent", '
+        'and it stays unsettled', () async {
+      final (f, pipe) = await connected();
+      pipe.unread = true;
+      await f.state.disconnect();
+      final step = _steps(_last(f, 'disconnect')).single;
+      expect(step, allOf(containsPair('op', 'stop'), containsPair('sent', 'unknown')));
+      expect('${step['error']}', contains('no reply read'));
+      expect(f.state.tunService.unsettledWrite, contains('with its output unread'));
+    });
+  });
+
+  test('the core exits while the app\'s last reply says off but this run holds the TUN: the emergency release '
+      'stops it', () async {
+    final (f, svc) = await _open(capture: true);
+    await f.state.connect();
+    f.state.tunStatus = const TunStatus(installed: true, version: TunStatus.wantVersion); // stale
+    svc.writes.clear();
+    await f.core.stop();
+    await until(() => _receipts(f).any((r) => r['command'] == 'emergency:coreExited' && r['status'] != 'accepted'));
+    expect(svc.writes.map((w) => w.op), ['stop']);
+    expect(svc.current.running, isFalse);
+    expect(_last(f, 'emergency:coreExited')['status'], 'succeeded');
   });
 
   test('quitting leaves a TUN this run never started, only read: no stop', () async {

@@ -255,7 +255,8 @@ class AppState extends ChangeNotifier {
         if (_sysProxyTouched || _sysProxyUnsure != null) {
           unawaited(_releaseNow('coreExited', () => _syncSystemProxy(release: true)));
         }
-        if (tunStatus.running || tunStatus.proxify) unawaited(_releaseNow('coreExited', _stopTun));
+        // What this run holds, also when the cached reply says off.
+        if (tunStatus.running || tunStatus.proxify || _captureHeld) unawaited(_releaseNow('coreExited', _stopTun));
       }
     }
     notifyListeners();
@@ -1018,7 +1019,7 @@ class AppState extends ChangeNotifier {
         ..miss('the capture was not confirmed off, no stop sent: $_lastCaptureEvidence');
       return false;
     }
-    if (read == null && !force && !(tunStatus.running || tunStatus.proxify)) return true;
+    if (read == null && !force && !(tunStatus.running || tunStatus.proxify || _captureHeld)) return true;
     try {
       tunStatus = (read ?? (tunStatus.proxify ? 'proxify' : 'tun')) == 'proxify'
           ? await _captureWrite('proxify_stop', role, (b) => tunService.stopProxify(budget: b))
@@ -1053,7 +1054,7 @@ class AppState extends ChangeNotifier {
   /// Keeps [read] as the last recorded capture read; one that says off
   /// ends what this run held.
   String _lastCapture(CaptureRead read) {
-    if (read.state == 'off') _captureHeld = false;
+    if (read.state == 'off') _hold(false);
     _lastCaptureEvidence = read.evidence;
     return _lastCaptureRead = read.state;
   }
@@ -1063,19 +1064,39 @@ class AppState extends ChangeNotifier {
   /// or may have been delivered, and neither a stop reply nor a recorded
   /// read since said it is off. A start that certainly was not sent, or a
   /// stop refused before it reached the service (a denied pipe), changes
-  /// nothing. A recorded release (disconnect, exit, the core exiting)
-  /// stops only such a capture, not one it merely reads.
+  /// nothing. A start past its deadline holds until its process is found
+  /// never to have reached the service ([SvcLate.reached]); then what was
+  /// held before it stands, unless something changed it since. A release
+  /// (disconnect, exit, the core exiting) stops only such a capture, not
+  /// one it merely reads, also when the cached reply says off.
   var _captureHeld = false;
+
+  /// Bumped by each change of [_captureHeld].
+  var _holdMark = 0;
+
+  void _hold(bool held) {
+    _captureHeld = held;
+    _holdMark++;
+  }
 
   Future<TunStatus> _holding(bool starts, Future<TunStatus> write) async {
     try {
       final t = await write;
       final on = t.running || t.proxify;
-      if (starts && on && t.error == null) _captureHeld = true;
-      if (!starts && !on) _captureHeld = false;
+      if (starts && on && t.error == null) _hold(true);
+      if (!starts && !on) _hold(false);
       return t;
     } catch (e) {
-      if (starts && e is! SvcNotSent) _captureHeld = true;
+      if (starts && e is! SvcNotSent) {
+        final before = _captureHeld;
+        _hold(true);
+        final mark = _holdMark;
+        if (e is SvcLate) {
+          e.reached.then((reached) {
+            if (!reached && _holdMark == mark) _hold(before);
+          }).ignore();
+        }
+      }
       rethrow;
     }
   }
@@ -3087,8 +3108,7 @@ class _HostExecutor implements SessionExecutor {
       osProxyOwner: s.sysProxyObserved?.owner.name,
       capture: capture?.state,
       captureEvidence: capture?.evidence,
-      captureUnsettled: hold?['why'] as String?,
-      captureUntil: hold?['until'] as int?,
+      captureHold: hold,
       captureSettledBy: capture == null ? null : s.tunService.settledBy,
       systemProxyReason: f.systemProxy.uncertain ? f.systemProxy.reason : null,
     );

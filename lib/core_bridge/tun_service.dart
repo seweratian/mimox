@@ -156,14 +156,15 @@ class TunRule {
 /// installing it needs one administrator approval (UAC), which the user
 /// gives in Windows' own prompt.
 class TunService {
-  TunService({this.startProcess = Process.start, this.serviceStarted = _serviceStarted});
+  TunService({this.startProcess = Process.start, this.evidence = _evidence});
 
   /// Starts `mimox-core` for [captureState]; replaced in tests.
   final Future<Process> Function(String exe, List<String> args) startProcess;
 
-  /// When the service's process started; a service that is not running
-  /// counts as started now, null when it cannot be told. Replaced in tests.
-  final Future<DateTime?> Function() serviceStarted;
+  /// When the service's process was created (a service that is not running
+  /// counts as created now; null when it cannot be told) and when Windows
+  /// last started; null when neither can be read. Replaced in tests.
+  final Future<SvcEvidence?> Function() evidence;
 
   /// Every capture write with a budget so far has ended, its process too:
   /// the next one is sent after it ([_write]).
@@ -173,20 +174,20 @@ class TunService {
   final _late = <Future<void>>{};
 
   /// Why a write may have reached the service and has no reply that says
-  /// what it did ([_judge]), and the last moment (ms since the epoch) a
-  /// client of it could still reach the service. A v5 reply carries no
-  /// order: a status read, a broken pipe or a restart of the app does not
-  /// settle it; a service process started after that moment does
-  /// ([_release]).
+  /// what it did ([_judge]); when the last such write was sent ([_since],
+  /// ms since the epoch) and when the last of their clients was seen to end
+  /// ([_until]), unless one of them was not ([_open]: it ran past this run
+  /// of the app). A v5 reply carries no order and a client's end is not
+  /// presumed from its deadlines: a status read, a broken pipe or a restart
+  /// of the app does not settle it; a Windows start after [_since], or a
+  /// service process created after [_until], does ([_release]).
   String? _unanswered;
+  var _since = 0;
   var _until = 0;
+  var _open = false;
 
   /// How the last unanswered write was settled.
   String? settledBy;
-
-  /// How long a client may still reach the service after it was started:
-  /// its pipe dial (3 s) and call (30 s) deadlines, with a margin.
-  static const _clientLife = Duration(seconds: 60);
 
   static int get _nowMs => DateTime.now().millisecondsSinceEpoch;
 
@@ -198,55 +199,85 @@ class TunService {
       _late.isNotEmpty ? 'a capture write past its deadline is still running (${_late.length})' : _unanswered;
 
   /// What the session host keeps of [unsettledWrite] in its journal, so a
-  /// new run of the app carries it ([carry]).
-  Map<String, Object?>? get hold => unsettledWrite == null ? null : {'why': unsettledWrite, 'until': _until};
+  /// new run of the app carries it ([carry]); `until` only when every client
+  /// was seen to end.
+  Map<String, Object?>? get hold => unsettledWrite == null
+      ? null
+      : {'why': unsettledWrite, 'since': _since, if (_late.isEmpty && !_open) 'until': _until};
 
   /// An unsettled write the last run of the app left ([hold]).
   void carry(Map<String, Object?> hold) {
     _unanswered ??= 'from an earlier run: ${hold['why']}';
-    _until = max(_until, (hold['until'] as int?) ?? _nowMs + _clientLife.inMilliseconds);
+    _since = max(_since, (hold['since'] as int?) ?? _nowMs);
+    if (hold['until'] case final int until) {
+      _until = max(_until, until);
+    } else {
+      _open = true;
+    }
   }
 
-  /// Waits at most [within] for the capture writes sent so far to end;
-  /// then [unsettledWrite], or why they did not end.
+  /// Waits at most [within] for the capture writes sent so far to end, and
+  /// for the evidence that settles them; then [unsettledWrite], or why they
+  /// did not end.
   Future<String?> settle(Duration within) => _settleAfter(_ended, within);
 
   Future<String?> _settleAfter(Future<void> before, Duration within) async {
+    final clock = Stopwatch()..start();
     var ended = true;
     await before.then<void>((_) {}).timeout(within, onTimeout: () => ended = false);
-    if (_late.isEmpty && _unanswered != null) await _release();
+    await _release(within - clock.elapsed);
     return unsettledWrite ?? (ended ? null : 'an earlier capture write has not ended within ${within.inMilliseconds} ms');
   }
 
-  /// Settles an unanswered write when the service's process started after
-  /// any client of it could reach it: the request ran in the process that
-  /// ended, or never.
-  Future<void> _release() async {
-    final started = await serviceStarted();
-    if (started == null || started.millisecondsSinceEpoch <= _until || _unanswered == null) return;
-    settledBy =
-        'the service process started at ${started.toUtc().toIso8601String()}, after the last moment a client '
-        'of the write could reach it: $_unanswered';
+  /// Settles an unanswered write, within [within], on evidence that it can
+  /// no longer act: Windows started after it was sent, or every client of
+  /// it was seen to end and the service's process was created after that
+  /// (the request ran in a process that ended, or never). Evidence that
+  /// cannot be read in time leaves it unsettled.
+  Future<void> _release(Duration within) async {
+    if (_late.isNotEmpty || _unanswered == null || within <= Duration.zero) return;
+    final SvcEvidence? e;
+    try {
+      e = await evidence().timeout(within);
+    } catch (_) {
+      return;
+    }
+    String at(DateTime t) => t.toUtc().toIso8601String();
+    if (e?.boot case final boot? when boot.millisecondsSinceEpoch > _since) {
+      settledBy = 'Windows started at ${at(boot)}, after the write was sent: $_unanswered';
+    } else if (e?.service case final service? when !_open && service.millisecondsSinceEpoch > _until) {
+      settledBy = 'the service process was created at ${at(service)}, after the client of the write ended: $_unanswered';
+    } else {
+      return;
+    }
     _unanswered = null;
+    _since = _until = 0;
+    _open = false;
   }
 
   /// The one judgment of a capture write's own outcome, in its deadline or
-  /// after it ([ended]: its exit code and output; null: it did not start).
-  /// It did not start, or did not reach the pipe (exit 3): not sent. Exit 0
-  /// with the service's reply: the original request's receipt. Anything
-  /// else may have been delivered without a reply.
-  void _judge(String cmd, Future<(int, String)?> ended, Completer<void> own) {
+  /// after it ([ended]: its exit code and output; null: it did not start),
+  /// sent at [sentAt]. It did not start, or did not reach the pipe (exit 3):
+  /// not sent. Exit 0 with the service's reply: the original request's
+  /// receipt. Anything else may have been delivered without a reply. Whether
+  /// it reached the pipe, once it ended.
+  Future<bool> _judge(String cmd, Future<(int, String)?> ended, Completer<void> own, int sentAt) {
     void unanswered(String how) {
       _unanswered ??= 'mimox-core svc $cmd ended $how: whether the service ran it is not known';
+      _since = max(_since, sentAt);
       _until = max(_until, _nowMs);
     }
 
-    ended.then<void>((r) {
-      if (r == null) return;
+    return ended.then<bool>((r) {
+      if (r == null) return false;
       final (code, out) = r;
-      if (code == 3 || (code == 0 && _replied(out))) return;
-      unanswered('without a reply (exit $code)');
-    }, onError: (Object _) => unanswered('with its output unread')).whenComplete(() {
+      if (code == 3) return false;
+      if (code != 0 || !_replied(out)) unanswered('without a reply (exit $code)');
+      return true;
+    }, onError: (Object _) {
+      unanswered('with its output unread');
+      return true;
+    }).whenComplete(() {
       // No longer running, before whatever waits for it goes on.
       _late.remove(own.future);
       own.complete();
@@ -256,7 +287,7 @@ class TunService {
   /// [own] ran past its deadline, sent at [sentAt].
   void _overdue(Completer<void> own, int sentAt) {
     if (own.isCompleted) return;
-    _until = max(_until, sentAt + _clientLife.inMilliseconds);
+    _since = max(_since, sentAt);
     _late.add(own.future);
   }
 
@@ -266,8 +297,9 @@ class TunService {
     final own = Completer<void>();
     final before = _ended;
     _ended = Future.wait([before, own.future]);
-    _judge(cmd, ended, own);
-    _overdue(own, _nowMs);
+    final sentAt = _nowMs;
+    _judge(cmd, ended, own, sentAt).ignore();
+    _overdue(own, sentAt);
   }
 
   static bool _replied(String out) {
@@ -278,19 +310,22 @@ class TunService {
     }
   }
 
-  static Future<DateTime?> _serviceStarted() async {
+  static Future<SvcEvidence?> _evidence() async {
     try {
       final r = await Process.run('powershell', [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        r"$s = Get-CimInstance Win32_Service -Filter 'Name=''MimoXSvc'''; "
-            r"if (-not $s) { 'absent' } elseif ($s.ProcessId -eq 0) { 'stopped' } "
-            r"else { (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s.ProcessId)).CreationDate.ToUniversalTime().ToString('o') }",
+        r"$ErrorActionPreference = 'Stop'; "
+            r"$b = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o'); "
+            r"$s = Get-CimInstance Win32_Service -Filter 'Name=''MimoXSvc'''; "
+            r"if (-not $s -or $s.ProcessId -eq 0) { 'none ' + $b } "
+            r"else { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s.ProcessId); "
+            r"if ($p) { $p.CreationDate.ToUniversalTime().ToString('o') + ' ' + $b } else { 'unknown ' + $b } }",
       ]).timeout(const Duration(seconds: 15));
-      final out = '${r.stdout}'.trim();
-      if (out == 'absent' || out == 'stopped') return DateTime.now();
-      return DateTime.tryParse(out);
+      final out = '${r.stdout}'.trim().split(RegExp(r'\s+'));
+      if (r.exitCode != 0 || out.length != 2) return null;
+      return (service: out[0] == 'none' ? DateTime.now() : DateTime.tryParse(out[0]), boot: DateTime.tryParse(out[1]));
     } catch (_) {
       return null;
     }
@@ -334,10 +369,12 @@ class TunService {
     } on SvcNotSent {
       rethrow;
     } catch (e) {
-      // Not started. A ProcessException prints the command line, the
-      // request with it.
-      final cause = e is _NotStarted ? e.cause : e;
-      throw SvcNotSent(failed('not started: ${cause is ProcessException ? cause.message : '$cause'}').message);
+      // A ProcessException prints the command line, the request with it.
+      String what(Object e) => e is ProcessException ? e.message : '$e';
+      if (e is _NotStarted) throw SvcNotSent(failed('not started: ${what(e.cause)}').message);
+      if (budget == null && e is ProcessException) throw SvcNotSent(failed('not started: ${what(e)}').message);
+      // Started: it may have been delivered, its output is not read.
+      throw failed('no reply read: ${what(e)}');
     }
     final out = text.trim().split('\n').last.trim();
     if (code == 3) {
@@ -404,6 +441,8 @@ class TunService {
   /// the budget. Its process is not killed: it may already have reached
   /// the service, and its own outcome, in time or after, is judged once
   /// ([_judge]); the client ends by itself (its pipe has a deadline).
+  /// Past the budget it throws [SvcLate]; started, with its output unread,
+  /// a [StateError] (it may have been delivered).
   Future<(int, String)> _write(String cmd, List<String> args, Duration budget, bool Function()? wanted) async {
     final clock = Stopwatch()..start();
     final before = _ended;
@@ -419,22 +458,27 @@ class TunService {
       final starting = startProcess(DesktopCore.coreExe(), args);
       final ended = starting.then<(int, String)?>(_output, onError: (Object _) => null);
       sent = true;
-      _judge(cmd, ended, own);
+      final reached = _judge(cmd, ended, own, sentAt);
       try {
         await starting.timeout(left);
       } on TimeoutException {
         _overdue(own, sentAt);
-        throw TimeoutException('not started within ${budget.inMilliseconds} ms');
+        throw SvcLate('not started within ${budget.inMilliseconds} ms', reached);
       } catch (e) {
         throw _NotStarted(e);
       }
       final rest = budget - clock.elapsed;
+      final (int, String)? r;
       try {
-        return (await ended.timeout(rest > Duration.zero ? rest : Duration.zero))!;
+        r = await ended.timeout(rest > Duration.zero ? rest : Duration.zero);
       } on TimeoutException {
         _overdue(own, sentAt);
-        throw TimeoutException('no answer within ${budget.inMilliseconds} ms');
+        throw SvcLate('no answer within ${budget.inMilliseconds} ms', reached);
+      } catch (e) {
+        throw StateError('output not read: $e');
       }
+      // Started, so its output was read or failed ([_output]).
+      return r ?? (throw StateError('output not read'));
     } finally {
       if (!sent) own.complete();
     }
@@ -509,9 +553,14 @@ class TunService {
   /// is not asked: what it answers may be overtaken by that write, so the
   /// capture is unknown.
   Future<CaptureRead> captureState({Duration budget = const Duration(seconds: 5)}) async {
-    if (_late.isEmpty && _unanswered != null) await _release();
+    if (unsettledWrite == null) return readCapture(budget: budget);
+    // The evidence and the read share the budget.
+    final clock = Stopwatch()..start();
+    await _release(budget);
     if (unsettledWrite case final why?) return CaptureRead.unknown('not read: $why');
-    return readCapture(budget: budget);
+    final left = budget - clock.elapsed;
+    if (left <= Duration.zero) return CaptureRead.unknown('not read: no time left within ${budget.inMilliseconds} ms');
+    return readCapture(budget: left);
   }
 
   /// One status read for [captureState]; replaced in tests.
@@ -803,6 +852,18 @@ class TunService {
 class SvcNotSent extends StateError {
   SvcNotSent(super.message);
 }
+
+/// A capture write past its budget ([TunService._write]): [reached] says,
+/// once its process ended, whether it reached the service's pipe (false:
+/// it never started, or its dial failed).
+class SvcLate extends TimeoutException {
+  SvcLate(String super.message, this.reached);
+  final Future<bool> reached;
+}
+
+/// What settles a write that may have reached the service without a reply
+/// ([TunService.evidence]).
+typedef SvcEvidence = ({DateTime? service, DateTime? boot});
 
 /// `mimox-core` did not start ([TunService._runWithin]).
 class _NotStarted implements Exception {

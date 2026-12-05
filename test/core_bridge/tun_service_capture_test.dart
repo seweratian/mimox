@@ -323,9 +323,10 @@ void main() {
   group('a write past its deadline is settled only by its own reply (M4-WIN-02)', () {
     /// A service whose processes are handed out in order; [started] counts them.
     var started = 0;
-    TunService serving(List<(_Proc, Duration)> procs) {
+    TunService serving(List<(_Proc, Duration)> procs, {Future<SvcEvidence?> Function()? evidence}) {
       started = 0;
       return TunService(
+        evidence: evidence ?? () async => null,
         startProcess: (exe, args) {
           final (p, after) = procs[started++];
           return Future.delayed(after, () => p);
@@ -445,20 +446,102 @@ void main() {
       expect((await svc.stop(budget: _short)).installed, isFalse);
     });
 
-    test('carried from an earlier run: unsettled until a service process started after its last moment', () async {
-      var serviceStart = DateTime.fromMillisecondsSinceEpoch(1000);
-      final svc = TunService(startProcess: (exe, args) async => status(), serviceStarted: () async => serviceStart);
-      svc.carry({'why': 'mimox-core svc stop ended without a reply (exit 1)', 'until': 5000});
-      expect(svc.hold, {
-        'why': 'from an earlier run: mimox-core svc stop ended without a reply (exit 1)',
-        'until': 5000,
+    group('settled only on evidence that it can no longer act', () {
+      const why = 'mimox-core svc stop ended without a reply (exit 1)';
+      SvcEvidence? seen;
+      TunService carried(Map<String, Object?> hold) =>
+          serving([for (var i = 0; i < 4; i++) (status(), Duration.zero)], evidence: () async => seen)..carry(hold);
+      DateTime ms(int t) => DateTime.fromMillisecondsSinceEpoch(t);
+
+      setUp(() => seen = null);
+
+      test('its client was seen to end: a service process created after that settles it', () async {
+        final svc = carried({'why': why, 'since': 4000, 'until': 5000});
+        expect(svc.hold, {'why': 'from an earlier run: $why', 'since': 4000, 'until': 5000});
+        seen = (service: ms(5000), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'unknown', reason: 'that process is not newer');
+        seen = (service: ms(5001), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'tun');
+        expect(svc.hold, isNull);
+        expect(svc.settledBy, contains('the service process was created at'));
       });
-      expect((await svc.captureState(budget: _short)).state, 'unknown', reason: 'that service process is older');
-      serviceStart = DateTime.fromMillisecondsSinceEpoch(5001);
-      expect((await svc.captureState(budget: _short)).state, 'tun');
-      expect(svc.unsettledWrite, isNull);
-      expect(svc.hold, isNull);
-      expect(svc.settledBy, contains('the service process started at'));
+
+      test('its client may still run (paused past any presumed deadline): no service process created later '
+          'settles it, a Windows start after it was sent does', () async {
+        final svc = carried({'why': why, 'since': 4000});
+        expect(svc.hold, {'why': 'from an earlier run: $why', 'since': 4000});
+        seen = (service: DateTime.now().add(const Duration(days: 1)), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'unknown');
+        expect(svc.unsettledWrite, isNotNull, reason: 'the old client may still reach the new process');
+        seen = (service: null, boot: ms(4001));
+        expect((await svc.captureState(budget: _short)).state, 'tun');
+        expect(svc.settledBy, contains('Windows started at'));
+      });
+
+      for (final (how, fails) in [
+        ('cannot be read', () async => null),
+        ('throws', () async => throw StateError('injected: RPC server unavailable')),
+      ]) {
+        test('evidence that $how leaves it unsettled', () async {
+          final svc = serving([(status(), Duration.zero)], evidence: fails)
+            ..carry({'why': why, 'since': 4000, 'until': 5000});
+          expect((await svc.captureState(budget: _short)).state, 'unknown');
+          expect(await svc.settle(_short), contains(why));
+          expect(started, 0);
+        });
+      }
+
+      test('evidence that does not answer: the read and the settle keep to the time given', () async {
+        final svc = serving([(status(), Duration.zero)], evidence: () => Completer<SvcEvidence?>().future)
+          ..carry({'why': why, 'since': 4000, 'until': 5000});
+        final clock = Stopwatch()..start();
+        expect((await svc.captureState(budget: _short)).state, 'unknown');
+        expect(await svc.settle(_short), contains(why));
+        expect(clock.elapsed, lessThan(const Duration(milliseconds: 600)));
+      });
+
+      test('in this run: until is kept only once the client was seen to end', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final before = DateTime.now().millisecondsSinceEpoch;
+        await expectLater(svc.stop(budget: _short), throwsA(isA<SvcLate>()));
+        expect(svc.hold, allOf(containsPair('since', greaterThanOrEqualTo(before)), isNot(contains('until'))));
+        late._end(1);
+        await until(() => !'${svc.unsettledWrite}'.contains('still running'));
+        expect(svc.hold, containsPair('until', greaterThanOrEqualTo(svc.hold!['since']! as int)));
+      });
+    });
+
+    test('a write whose output cannot be read once it started: maybe delivered, not "not sent"', () async {
+      final p = _Proc('', null);
+      p._out.addError(const FileSystemException('injected: the pipe read failed'));
+      p._end(0);
+      final svc = serving([(p, Duration.zero)]);
+      await expectLater(
+        svc.stop(budget: _short),
+        throwsA(
+          allOf(
+            isA<StateError>().having((e) => e.message, 'message', contains('no reply read')),
+            isNot(isA<SvcNotSent>()),
+          ),
+        ),
+      );
+      expect(svc.unsettledWrite, contains('with its output unread'));
+    });
+
+    test('a write past its deadline says, once its process ended, whether it reached the pipe', () async {
+      final never = TunService(
+        evidence: () async => null,
+        startProcess: (exe, args) =>
+            Future.delayed(const Duration(milliseconds: 150), () => throw ProcessException(exe, args, 'denied', 5)),
+      );
+      final e1 = await never.stop(budget: _short).then<Object?>((_) => null, onError: (Object e) => e);
+      expect(await (e1! as SvcLate).reached, isFalse);
+      final late = _Proc('', null);
+      final svc = serving([(late, Duration.zero)]);
+      final e2 = await svc.stop(budget: _short).then<Object?>((_) => null, onError: (Object e) => e);
+      late._end(1);
+      expect(await (e2! as SvcLate).reached, isTrue);
     });
 
     test('a write waits for the one in flight, in order, and one no longer wanted at its turn is not sent', () async {
