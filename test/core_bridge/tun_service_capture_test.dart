@@ -456,14 +456,24 @@ void main() {
       setUp(() => seen = null);
 
       test('its client was seen to end: a service process created after that settles it', () async {
-        final svc = carried({'why': why, 'since': 4000, 'until': 5000});
-        expect(svc.hold, {'why': 'from an earlier run: $why', 'since': 4000, 'until': 5000});
+        final svc = carried({'why': why, 'since': 4000, 'ended': 5000});
+        expect(svc.hold, {'why': 'from an earlier run: $why', 'since': 4000, 'ended': 5000});
         seen = (service: ms(5000), boot: ms(1000));
         expect((await svc.captureState(budget: _short)).state, 'unknown', reason: 'that process is not newer');
         seen = (service: ms(5001), boot: ms(1000));
         expect((await svc.captureState(budget: _short)).state, 'tun');
         expect(svc.hold, isNull);
         expect(svc.settledBy, contains('the service process was created at'));
+      });
+
+      test('an older journal\'s hold ({why, until}, until a presumed deadline): its client may still run, so '
+          'a service process created after that until does not settle it; it was sent before now', () async {
+        final svc = carried({'why': why, 'until': 5000});
+        seen = (service: DateTime.now().add(const Duration(days: 1)), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'unknown');
+        expect(svc.hold, allOf(containsPair('since', greaterThan(5000)), isNot(contains('ended'))));
+        seen = (service: null, boot: DateTime.now().subtract(const Duration(seconds: 1)));
+        expect((await svc.captureState(budget: _short)).state, 'unknown', reason: 'Windows started before it');
       });
 
       test('its client may still run (paused past any presumed deadline): no service process created later '
@@ -484,7 +494,7 @@ void main() {
       ]) {
         test('evidence that $how leaves it unsettled', () async {
           final svc = serving([(status(), Duration.zero)], evidence: fails)
-            ..carry({'why': why, 'since': 4000, 'until': 5000});
+            ..carry({'why': why, 'since': 4000, 'ended': 5000});
           expect((await svc.captureState(budget: _short)).state, 'unknown');
           expect(await svc.settle(_short), contains(why));
           expect(started, 0);
@@ -493,7 +503,7 @@ void main() {
 
       test('evidence that does not answer: the read and the settle keep to the time given', () async {
         final svc = serving([(status(), Duration.zero)], evidence: () => Completer<SvcEvidence?>().future)
-          ..carry({'why': why, 'since': 4000, 'until': 5000});
+          ..carry({'why': why, 'since': 4000, 'ended': 5000});
         final clock = Stopwatch()..start();
         expect((await svc.captureState(budget: _short)).state, 'unknown');
         expect(await svc.settle(_short), contains(why));
@@ -505,10 +515,10 @@ void main() {
         final svc = serving([(late, Duration.zero)]);
         final before = DateTime.now().millisecondsSinceEpoch;
         await expectLater(svc.stop(budget: _short), throwsA(isA<SvcLate>()));
-        expect(svc.hold, allOf(containsPair('since', greaterThanOrEqualTo(before)), isNot(contains('until'))));
+        expect(svc.hold, allOf(containsPair('since', greaterThanOrEqualTo(before)), isNot(contains('ended'))));
         late._end(1);
         await until(() => !'${svc.unsettledWrite}'.contains('still running'));
-        expect(svc.hold, containsPair('until', greaterThanOrEqualTo(svc.hold!['since']! as int)));
+        expect(svc.hold, containsPair('ended', greaterThanOrEqualTo(svc.hold!['since']! as int)));
       });
     });
 

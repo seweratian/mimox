@@ -227,7 +227,12 @@ class HostObservation {
           osProxyOwner: j['osProxyOwner'] as String?,
           capture: j['capture'] as String?,
           captureEvidence: j['captureEvidence'] as String?,
-          captureHold: j['captureHold'] is Map ? Map<String, Object?>.from(j['captureHold'] as Map) : null,
+          captureHold: switch (j) {
+            {'captureHold': final Map hold} => Map<String, Object?>.from(hold),
+            // Before 2026-12-05 (01a85c3): the reason alone, its until a presumption.
+            {'captureUnsettled': final String why} => {'why': why},
+            _ => null,
+          },
           captureSettledBy: j['captureSettledBy'] as String?,
           systemProxyReason: j['systemProxyReason'] as String?,
         )

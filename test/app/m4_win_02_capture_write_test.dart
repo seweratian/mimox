@@ -132,11 +132,23 @@ class _Reply implements Process {
 /// The real client over fake `mimox-core svc` runs ([run] answers each
 /// request); the app's unbounded status refresh never starts a process.
 class _Wire extends TunService {
-  _Wire(Future<Process> Function(Map<String, Object?> req) run, {Future<SvcEvidence?> Function()? evidence})
-    : super(
-        startProcess: (exe, args) => run(Map<String, Object?>.from(jsonDecode(args[1]) as Map)),
-        evidence: evidence ?? () async => null,
-      );
+  _Wire(
+    Future<Process> Function(Map<String, Object?> req) run, {
+    Future<SvcEvidence?> Function()? evidence,
+    this.settling,
+  }) : super(
+         startProcess: (exe, args) => run(Map<String, Object?>.from(jsonDecode(args[1]) as Map)),
+         evidence: evidence ?? () async => null,
+       );
+
+  /// Called as a settle starts waiting.
+  final void Function()? settling;
+
+  @override
+  Future<String?> settle(Duration within) {
+    settling?.call();
+    return super.settle(within);
+  }
 
   @override
   Future<TunStatus> status() async => const TunStatus(installed: true, version: TunStatus.wantVersion);
@@ -268,7 +280,8 @@ class _Pipe {
     return _Reply(_status, 0);
   }
 
-  TunService client() => _Wire(answer, evidence: () async => cimFails ? null : (service: service, boot: boot));
+  TunService client({void Function()? settling}) =>
+      _Wire(answer, settling: settling, evidence: () async => cimFails ? null : (service: service, boot: boot));
 }
 
 /// The app with the host on, the service, and the TUN chosen; M4-WIN-02 as
@@ -781,7 +794,7 @@ void main() {
       await until(() => !'${f.state.tunService.unsettledWrite}'.contains('still running'));
       await f.state.sessionHost!.refresh();
       final dir = f.state.dataDir;
-      expect(_journal(dir)['captureHold'], allOf(containsPair('why', contains('without a reply')), contains('until')));
+      expect(_journal(dir)['captureHold'], allOf(containsPair('why', contains('without a reply')), contains('ended')));
       f.state.dispose();
       await f.state.closed;
 
@@ -823,7 +836,7 @@ void main() {
       await f.state.setDesktopCapture('proc');
       await f.state.sessionHost!.refresh();
       final dir = f.state.dataDir;
-      expect(_journal(dir)['captureHold'], allOf(contains('since'), isNot(contains('until'))));
+      expect(_journal(dir)['captureHold'], allOf(contains('since'), isNot(contains('ended'))));
       f.state.dispose();
       await f.state.closed;
 
@@ -914,6 +927,27 @@ void main() {
       expect(pipe.mode, 'tun');
     });
 
+    test('quitting while a start past its deadline is still out: the exit waits for it, it then proves never '
+        'sent, and no stop is sent; a TUN another writer runs stays', () async {
+      final (f, _) = await _open(capture: true);
+      final waiting = Completer<void>();
+      final pipe = _Pipe()..mode = 'tun'; // another writer's TUN runs all along
+      final late = Completer<Process>();
+      pipe.startLate = late;
+      f.state
+        ..tunService = pipe.client(settling: () => waiting.isCompleted ? null : waiting.complete())
+        ..captureWriteBudget = const Duration(milliseconds: 300);
+      await f.state.connect(); // the start runs past its deadline
+      expect(f.state.tunService.unsettledWrite, contains('still running'));
+      f.state.captureWriteBudget = const Duration(seconds: 3); // the exit waits long enough
+      final quitting = f.state.shutdown();
+      await waiting.future; // the exit's release waits for the start in flight
+      late.completeError(const ProcessException('mimox-core', [], 'injected: not started', 2));
+      await quitting;
+      expect(pipe.ran, isEmpty, reason: 'nothing this run holds');
+      expect(pipe.mode, 'tun');
+    });
+
     test('a start past its deadline that proves never sent, after a start that went through: the hold that '
         'start confirmed stands, and the exit stops the TUN', () async {
       final (f, pipe) = await connected();
@@ -950,6 +984,75 @@ void main() {
     expect(svc.writes.map((w) => w.op), ['stop']);
     expect(svc.current.running, isFalse);
     expect(_last(f, 'emergency:coreExited')['status'], 'succeeded');
+  });
+
+  test('off (the default): a capture this run started, stopped by the service and refreshed off, then a TUN of '
+      'unknown origin: the exit sends no stop, as before', () async {
+    final (f, svc) = await _open(capture: false);
+    await f.state.connect();
+    svc.current = const TunStatus(installed: true, version: TunStatus.wantVersion); // the service stopped it
+    await f.state.refreshTunStatus();
+    expect(f.state.tunStatus.running, isFalse);
+    svc
+      ..current =
+          const TunStatus(installed: true, running: true, version: TunStatus.wantVersion) // whose?
+      ..writes.clear();
+    await f.state.shutdown();
+    expect(svc.writes, isEmpty);
+    expect(svc.current.running, isTrue);
+  });
+
+  test('off (the default): the same, then the core exits: no emergency stop, as before', () async {
+    final (f, svc) = await _open(capture: false);
+    await f.state.connect();
+    svc.current = const TunStatus(installed: true, version: TunStatus.wantVersion); // the service stopped it
+    await f.state.refreshTunStatus();
+    svc
+      ..current = const TunStatus(installed: true, running: true, version: TunStatus.wantVersion) // whose?
+      ..writes.clear();
+    await f.core.stop();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(svc.writes, isEmpty);
+    expect(svc.current.running, isTrue);
+  });
+
+  test('upgrading over the host.json 01a85c3 wrote with a stop still in the pipe: the hold stays unconfirmed, a '
+      'service process created after its presumed until settles nothing, the switch and the hand-back stay '
+      'refused', () async {
+    final dir = Directory.systemTemp.createTempSync('m4w02-upgrade');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Directory('${dir.path}/session').createSync();
+    final old = File('test/app/fixtures/m4_win_02_host_01a85c3.json').readAsStringSync();
+    File('${dir.path}/session/host.json').writeAsStringSync(old);
+    final hold = (jsonDecode(old) as Map)['captureHold'] as Map;
+    expect(hold.keys, unorderedEquals(['why', 'until']));
+
+    final pipe = _Pipe()..mode = 'tun';
+    pipe.service = DateTime.fromMillisecondsSinceEpoch(hold['until'] as int).add(const Duration(minutes: 5));
+    final g = await openM1(sessionHostSupported: true, dataDir: dir, tun: pipe.client());
+    g.state
+      ..tunSupportedOverride = true
+      ..captureWriteBudget = const Duration(milliseconds: 300)
+      ..ndisProbe = () async => true;
+    g.state.settings
+      ..desktopTun = true
+      ..desktopProxify = false;
+    g.state.setSessionHostCapture(true);
+    if (g.state.sessionHost == null) expect(await g.state.enableSessionHost(), isTrue);
+    await g.state.sessionHost!.refresh();
+    expect(g.state.tunService.unsettledWrite, allOf(contains('from an earlier run'), contains('still running')));
+    expect(_journal(dir)['captureHold'], allOf(contains('since'), isNot(contains('ended'))));
+    await g.state.setDesktopCapture('proc');
+    expect(pipe.ran, isEmpty, reason: 'nothing is sent over the carried stop');
+    expect(g.state.settings.desktopTun, isTrue);
+    expect(await g.state.disableSessionHost(), isNull);
+    final interrupted =
+        (jsonDecode(File('${dir.path}/session/host.json').readAsStringSync()) as Map)['receipts'] as List;
+    expect(
+      interrupted.map((r) => HostObservation.fromJson((r as Map)['after'])?.captureUnsettled).nonNulls,
+      contains('a capture write past its deadline is still running (1)'),
+      reason: 'the older observations still say what was unsettled',
+    );
   });
 
   test('quitting leaves a TUN this run never started, only read: no stop', () async {

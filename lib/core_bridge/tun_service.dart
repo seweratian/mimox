@@ -199,18 +199,21 @@ class TunService {
       _late.isNotEmpty ? 'a capture write past its deadline is still running (${_late.length})' : _unanswered;
 
   /// What the session host keeps of [unsettledWrite] in its journal, so a
-  /// new run of the app carries it ([carry]); `until` only when every client
-  /// was seen to end.
+  /// new run of the app carries it ([carry]): `since`, and `ended` ([_until])
+  /// only when every client was seen to end.
   Map<String, Object?>? get hold => unsettledWrite == null
       ? null
-      : {'why': unsettledWrite, 'since': _since, if (_late.isEmpty && !_open) 'until': _until};
+      : {'why': unsettledWrite, 'since': _since, if (_late.isEmpty && !_open) 'ended': _until};
 
-  /// An unsettled write the last run of the app left ([hold]).
+  /// An unsettled write the last run of the app left ([hold]). Only `ended`
+  /// says its clients ended; without it (an older journal's `until` was a
+  /// presumed deadline, not seen) one may still reach the service. Without
+  /// `since` it was sent before now.
   void carry(Map<String, Object?> hold) {
     _unanswered ??= 'from an earlier run: ${hold['why']}';
     _since = max(_since, (hold['since'] as int?) ?? _nowMs);
-    if (hold['until'] case final int until) {
-      _until = max(_until, until);
+    if (hold['ended'] case final int ended) {
+      _until = max(_until, ended);
     } else {
       _open = true;
     }
