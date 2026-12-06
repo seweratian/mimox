@@ -6,4 +6,8 @@ import 'settings.dart';
 /// Opened in main() and injected with `overrideWith` (SPEC §8: Riverpod).
 final appStateProvider = ChangeNotifierProvider<AppState>((ref) => throw UnimplementedError('override in main'));
 
-final settingsProvider = ChangeNotifierProvider<AppSettings>((ref) => ref.watch(appStateProvider).settings);
+/// Observes the settings owned by AppState.
+final settingsProvider = ChangeNotifierProvider<AppSettings>(
+  (ref) => ref.watch(appStateProvider.notifier).settings,
+  disposeNotifier: false,
+);

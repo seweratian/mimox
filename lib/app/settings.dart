@@ -19,6 +19,12 @@ class AppSettings extends ChangeNotifier {
   AppSettings(this._p);
   final SharedPreferences _p;
 
+  @override
+  void notifyListeners() {
+    // A preference write can finish after the owning AppState is disposed.
+    if (hasListeners) super.notifyListeners();
+  }
+
   /// For other stores that keep a few values of their own (updates).
   SharedPreferences get prefs => _p;
 

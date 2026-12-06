@@ -105,6 +105,7 @@ class AppState extends ChangeNotifier {
   final ProfileRepo repo;
   final CoreController core;
   final ConfigApplier applier;
+  /// Lives and is disposed with this AppState.
   final AppSettings settings;
   final Directory dataDir;
 
@@ -3126,6 +3127,7 @@ class AppState extends ChangeNotifier {
     _takeoverNeeds.close();
     core.dispose();
     db.close();
+    settings.dispose();
     super.dispose();
   }
 }
