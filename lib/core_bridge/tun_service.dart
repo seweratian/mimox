@@ -414,16 +414,15 @@ class TunService {
     StateError failed(String what) => StateError(_redact('mimox-core svc $cmd: $what', req));
     final out = text.trim().split('\n').last.trim();
     if (!out.startsWith('{')) throw StateError(_redact(out.replaceFirst(RegExp(r'^ERROR '), ''), req));
-    final Object? j;
+    final Map<String, Object?> reply;
     try {
-      j = jsonDecode(out);
+      reply = jsonDecode(out) as Map<String, Object?>;
     } on FormatException {
       // Its message quotes the text.
       throw failed('not a reply: $out');
     }
-    if (j is! Map) throw failed('not a reply: $out');
     // The service may quote what it was given in its errors.
-    return {for (final e in j.entries) '${e.key}': _redactValue(e.value, req)};
+    return {for (final e in reply.entries) e.key: _redactValue(e.value, req)};
   }
 
   static bool _absent(String line) {
@@ -452,7 +451,7 @@ class TunService {
   static Object? _redactValue(Object? v, Map<String, Object?> req) => switch (v) {
         String s => _redact(s, req),
         List l => [for (final e in l) _redactValue(e, req)],
-        Map m => {for (final e in m.entries) '${e.key}': _redactValue(e.value, req)},
+        Map<String, Object?> m => {for (final e in m.entries) e.key: _redactValue(e.value, req)},
         _ => v,
       };
 
@@ -571,15 +570,16 @@ class TunService {
     };
     T? field<T>(String k) => !j.containsKey(k) ? null : (j[k] is T ? j[k] as T : bad('$k is ${kind(j[k])}'));
     T need<T>(String k) => field<T>(k) ?? bad('$k is missing');
-    int? count(Object? v, String what) => switch (v) {
-      null => null,
+    int count(Object? v, String what) => switch (v) {
       num n when n == n.truncateToDouble() && n >= 0 && n <= _maxCount => n.toInt(),
       _ => bad('$what is not a count'),
     };
     final ok = need<bool>('ok');
     final running = need<bool>('running');
-    final rules = count(field<num>('rules'), 'rules');
-    final stats = {for (final e in (field<Map>('stats') ?? const {}).entries) '${e.key}': count(e.value, 'a stats value')!};
+    final rules = count(field<num>('rules') ?? 0, 'rules');
+    final stats = {
+      for (final e in (field<Map>('stats') ?? const {}).entries) '${e.key}': count(e.value, 'a stats value'),
+    };
     return TunStatus(
       installed: true,
       running: running,
@@ -588,7 +588,7 @@ class TunService {
       version: int.tryParse('${j['version'] ?? 0}') ?? 0,
       build: field<String>('build'),
       stats: stats,
-      rules: rules ?? 0,
+      rules: rules,
       error: ok ? null : field<String>('error'),
       stopped: field<String>('stopped'),
       engine: field<String>('engine'),
