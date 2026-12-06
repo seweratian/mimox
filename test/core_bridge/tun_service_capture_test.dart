@@ -217,6 +217,450 @@ void main() {
       expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
     });
   });
+
+  group('capture writes with a budget (M4-WIN-02)', () {
+    test('answered in time: the reply, as without a budget', () async {
+      final p = _Proc('{"ok":true,"running":false,"version":"7"}\n', 0);
+      final t = await _svc(p).stop(budget: _short);
+      expect(t.running, isFalse);
+      expect(p.killed, 0);
+    });
+
+    test('not answered in time: the call throws; the process is left to its own reply, not killed', () async {
+      final p = _Proc('', null);
+      final svc = _svc(p);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      expect(p.killed, 0, reason: 'it may already have reached the service');
+      expect(svc.unsettledWrite, contains('still running'));
+    });
+
+    test('one deadline for the whole call: a slow start and a slow exit together run out', () async {
+      final p = _Proc('{"ok":true}', 0, exitAfter: const Duration(milliseconds: 120));
+      final clock = Stopwatch()..start();
+      await expectLater(
+        _svc(p, startAfter: const Duration(milliseconds: 50)).stop(budget: _short),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(clock.elapsed, lessThan(const Duration(milliseconds: 300)));
+    });
+
+    test('a write that starts after the deadline runs to its reply, which settles it', () async {
+      final p = _Proc('{"ok":true,"running":false}\n', 0);
+      final svc = _svc(p, startAfter: const Duration(milliseconds: 150));
+      await expectLater(
+        svc.stop(budget: _short),
+        throwsA(isA<TimeoutException>().having((e) => e.message, 'message', 'not started within 100 ms')),
+      );
+      await until(() => svc.unsettledWrite == null);
+      expect(p.killed, 0);
+      expect(p.reaped, isTrue);
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    const secret = 's3cr3t-pass';
+    Future<Object?> startError(TunService svc) async {
+      try {
+        await svc.start(corePort: 1, user: 'mimox-u1', pass: secret, rules: const [], budget: _short);
+      } catch (e) {
+        return e;
+      }
+      return null;
+    }
+
+    test('a start that cannot run: the error names the command, not the credentials', () async {
+      final svc = TunService(startProcess: (exe, args) async => throw ProcessException(exe, args, 'access denied', 5));
+      final e = '${await startError(svc)}';
+      expect(e, contains('mimox-core svc start: not started: access denied'));
+      expect(e, isNot(contains(secret)));
+      expect(e, isNot(contains('mimox-u1')));
+    });
+
+    test('a service error that echoes the request: the credentials are removed', () async {
+      final p = _Proc('ERROR bad request user=mimox-u1 pass=$secret', 1);
+      final e = '${await startError(_svc(p))}';
+      expect(e, contains('bad request user=*** pass=***'));
+      expect(e, isNot(contains(secret)));
+    });
+
+    // Synthetic credentials with characters JSON escapes, as the service
+    // would quote them inside its reply.
+    const user = 'u-"syn"';
+    const pass = r'p\syn"7';
+    final quotedPass = jsonEncode(pass).substring(1, jsonEncode(pass).length - 1);
+    Future<Object?> startWith(_Proc p) async {
+      try {
+        return await _svc(p).start(corePort: 1, user: user, pass: pass, rules: const [], budget: _short);
+      } catch (e) {
+        return e;
+      }
+    }
+
+    test('a JSON reply whose error quotes the request: the error is kept, the credentials are not', () async {
+      final reply = jsonEncode({
+        'ok': false,
+        'running': false,
+        'error': 'bad tun {"user":"$user","pass":"$pass"}',
+        'detail': ['pass=$pass'],
+      });
+      expect(reply, contains(quotedPass), reason: 'the reply holds the password as JSON quotes it');
+      final t = await startWith(_Proc('$reply\n', 0));
+      expect(t, isA<TunStatus>());
+      final error = (t! as TunStatus).error!;
+      expect(error, startsWith('bad tun'));
+      expect(error, isNot(contains(pass)));
+      expect(error, isNot(contains(user)));
+    });
+
+    test('a reply that is not JSON quoting the request: a StateError without the credentials', () async {
+      final e = await startWith(_Proc('{"ok":false,"error":"pass=$quotedPass user=$user\n', 0));
+      expect(e, isA<StateError>().having((e) => e.message, 'message', startsWith('mimox-core svc start: not a reply')));
+      expect('$e', isNot(contains(quotedPass)));
+      expect('$e', isNot(contains(pass)));
+      expect('$e', isNot(contains(user)));
+    });
+  });
+
+  group('a write past its deadline is settled only by its own reply (M4-WIN-02)', () {
+    /// A service whose processes are handed out in order; [started] counts them.
+    var started = 0;
+    TunService serving(List<(_Proc, Duration)> procs, {Future<SvcEvidence?> Function()? evidence}) {
+      started = 0;
+      return TunService(
+        evidence: evidence ?? () async => null,
+        startProcess: (exe, args) {
+          final (p, after) = procs[started++];
+          return Future.delayed(after, () => p);
+        },
+      );
+    }
+
+    _Proc status() => _Proc('{"ok":true,"running":true,"version":5}\n', 0);
+
+    test('a write in time leaves nothing unsettled', () async {
+      final svc = serving([(_Proc('{"ok":true,"running":false}\n', 0), Duration.zero)]);
+      await svc.stop(budget: _short);
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    test('the client ends without a reply after the deadline: a status read does not settle it, since the '
+        'service may still run the request it was sent', () async {
+      final late = _Proc('', null);
+      final svc = serving([(late, Duration.zero), (status(), Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      expect(svc.unsettledWrite, contains('still running'));
+      late._end(1); // the pipe broke after the request was written
+      await until(() => !'${svc.unsettledWrite}'.contains('still running'));
+      expect(svc.unsettledWrite, contains('ended without a reply (exit 1)'));
+      final read = await svc.captureState(budget: _short);
+      expect(read.state, 'unknown', reason: 'a status answered now may be overtaken by that stop');
+      expect(read.evidence, startsWith('not read: '));
+      expect(started, 1, reason: 'the service is not asked');
+      expect(svc.unsettledWrite, isNotNull);
+    });
+
+    test('the client ends with the service\'s reply after the deadline: settled', () async {
+      final late = _Proc('{"ok":true,"running":false}\n', null);
+      final svc = serving([(late, Duration.zero), (status(), Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      late._end(0);
+      await until(() => svc.unsettledWrite == null);
+      expect(svc.unsettledWrite, isNull);
+      expect((await svc.captureState(budget: _short)).state, 'tun');
+    });
+
+    for (final (how, proc, after) in [
+      (
+        'never reached the pipe (exit 3)',
+        _Proc('{"ok":false,"error":"pipe busy"}\n', 3),
+        const Duration(milliseconds: 150),
+      ),
+      ('ended without a reply line at exit 0', _Proc('', 0), const Duration(milliseconds: 150)),
+    ]) {
+      test('a late write that $how', () async {
+        final svc = serving([(proc, after)]);
+        await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+        await until(() => !'${svc.unsettledWrite}'.contains('still running'));
+        if (how.startsWith('never')) {
+          expect(svc.unsettledWrite, isNull, reason: 'certainly not sent');
+        } else {
+          expect(svc.unsettledWrite, contains('without a reply'), reason: 'maybe delivered');
+        }
+      });
+    }
+
+    test('a late start that fails: certainly not sent, settled', () async {
+      final svc = TunService(
+        startProcess: (exe, args) =>
+            Future.delayed(const Duration(milliseconds: 150), () => throw ProcessException(exe, args, 'denied', 5)),
+      );
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      await until(() => svc.unsettledWrite == null);
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    test('a status read past its deadline is not a write', () async {
+      final svc = serving([(_Proc('', null), Duration.zero)]);
+      expect((await svc.captureState(budget: _short)).state, 'unknown');
+      expect(svc.unsettledWrite, isNull);
+    });
+
+    test('the next write waits within its budget, and is not sent while the earlier one is unsettled', () async {
+      final late = _Proc('', null);
+      final svc = serving([(late, Duration.zero), (_Proc('{"ok":true,"proxify":true}\n', 0), Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      final clock = Stopwatch()..start();
+      await expectLater(
+        svc.start(corePort: 1, user: 'u', pass: 'p', rules: const [], proxify: true, budget: _short),
+        throwsA(isA<SvcNotSent>().having((e) => e.message, 'message', contains('not sent: a capture write past'))),
+      );
+      expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
+      expect(started, 1, reason: 'the process proxy is not asked for');
+      Timer(const Duration(milliseconds: 30), () => late._end(0));
+      late._out.add(utf8.encode('{"ok":true,"running":false}\n'));
+      final t = await svc.start(corePort: 1, user: 'u', pass: 'p', rules: const [], proxify: true, budget: _short);
+      expect(t.proxify, isTrue, reason: 'sent once the earlier stop\'s own reply settled it');
+      expect(started, 2);
+    });
+
+    test('its pipe breaks within the budget: the same judgment as past it, unsettled', () async {
+      final svc = serving([(_Proc('ERROR read pipe: the pipe has been ended\n', 1), Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<StateError>()));
+      await until(() => svc.unsettledWrite != null);
+      expect(svc.unsettledWrite, contains('without a reply (exit 1)'));
+      expect((await svc.captureState(budget: _short)).state, 'unknown');
+      expect(started, 1, reason: 'not asked: a status may overtake the stop');
+      await expectLater(svc.stop(budget: _short), throwsA(isA<SvcNotSent>()));
+    });
+
+    test('a pipe that refuses (exit 3, not absent): not sent, nothing unsettled; an absent pipe is not '
+        'installed', () async {
+      final svc = serving([
+        (_Proc('{"ok":false,"error":"Access is denied."}\n', 3), Duration.zero),
+        (_Proc('{"ok":false,"error":"service not running","absent":true}\n', 3), Duration.zero),
+      ]);
+      await expectLater(
+        svc.stop(budget: _short),
+        throwsA(isA<SvcNotSent>().having((e) => e.message, 'message', contains('Access is denied'))),
+      );
+      expect(svc.unsettledWrite, isNull);
+      expect((await svc.stop(budget: _short)).installed, isFalse);
+    });
+
+    group('settled only on evidence that it can no longer act', () {
+      const why = 'mimox-core svc stop ended without a reply (exit 1)';
+      SvcEvidence? seen;
+      TunService carried(Map<String, Object?> hold) =>
+          serving([for (var i = 0; i < 4; i++) (status(), Duration.zero)], evidence: () async => seen)..carry(hold);
+      DateTime ms(int t) => DateTime.fromMillisecondsSinceEpoch(t);
+
+      setUp(() => seen = null);
+
+      test('its client was seen to end: a service process created after that settles it', () async {
+        final svc = carried({'why': why, 'since': 4000, 'ended': 5000});
+        expect(svc.hold, {'why': 'from an earlier run: $why', 'since': 4000, 'ended': 5000});
+        seen = (service: ms(5000), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'unknown', reason: 'that process is not newer');
+        seen = (service: ms(5001), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'tun');
+        expect(svc.hold, isNull);
+        expect(svc.settledBy, contains('the service process was created at'));
+      });
+
+      test('an older journal\'s hold ({why, until}, until a presumed deadline): its client may still run, so '
+          'a service process created after that until does not settle it; it was sent before now', () async {
+        final svc = carried({'why': why, 'until': 5000});
+        seen = (service: DateTime.now().add(const Duration(days: 1)), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'unknown');
+        expect(svc.hold, allOf(containsPair('since', greaterThan(5000)), isNot(contains('ended'))));
+        seen = (service: null, boot: DateTime.now().subtract(const Duration(seconds: 1)));
+        expect((await svc.captureState(budget: _short)).state, 'unknown', reason: 'Windows started before it');
+      });
+
+      test('its client may still run (paused past any presumed deadline): no service process created later '
+          'settles it, a Windows start after it was sent does', () async {
+        final svc = carried({'why': why, 'since': 4000});
+        expect(svc.hold, {'why': 'from an earlier run: $why', 'since': 4000});
+        seen = (service: DateTime.now().add(const Duration(days: 1)), boot: ms(1000));
+        expect((await svc.captureState(budget: _short)).state, 'unknown');
+        expect(svc.unsettledWrite, isNotNull, reason: 'the old client may still reach the new process');
+        seen = (service: null, boot: ms(4001));
+        expect((await svc.captureState(budget: _short)).state, 'tun');
+        expect(svc.settledBy, contains('Windows started at'));
+      });
+
+      for (final (how, fails) in [
+        ('cannot be read', () async => null),
+        ('throws', () async => throw StateError('injected: RPC server unavailable')),
+      ]) {
+        test('evidence that $how leaves it unsettled', () async {
+          final svc = serving([(status(), Duration.zero)], evidence: fails)
+            ..carry({'why': why, 'since': 4000, 'ended': 5000});
+          expect((await svc.captureState(budget: _short)).state, 'unknown');
+          expect(await svc.settle(_short), contains(why));
+          expect(started, 0);
+        });
+      }
+
+      test('evidence that does not answer: the read and the settle keep to the time given', () async {
+        final svc = serving([(status(), Duration.zero)], evidence: () => Completer<SvcEvidence?>().future)
+          ..carry({'why': why, 'since': 4000, 'ended': 5000});
+        final clock = Stopwatch()..start();
+        expect((await svc.captureState(budget: _short)).state, 'unknown');
+        expect(await svc.settle(_short), contains(why));
+        expect(clock.elapsed, lessThan(const Duration(milliseconds: 600)));
+      });
+
+      test('in this run: until is kept only once the client was seen to end', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final before = DateTime.now().millisecondsSinceEpoch;
+        await expectLater(svc.stop(budget: _short), throwsA(isA<SvcLate>()));
+        expect(svc.hold, allOf(containsPair('since', greaterThanOrEqualTo(before)), isNot(contains('ended'))));
+        late._end(1);
+        await until(() => !'${svc.unsettledWrite}'.contains('still running'));
+        expect(svc.hold, containsPair('ended', greaterThanOrEqualTo(svc.hold!['since']! as int)));
+      });
+    });
+
+    test('a write whose output cannot be read once it started: maybe delivered, not "not sent"', () async {
+      final p = _Proc('', null);
+      p._out.addError(const FileSystemException('injected: the pipe read failed'));
+      p._end(0);
+      final svc = serving([(p, Duration.zero)]);
+      await expectLater(
+        svc.stop(budget: _short),
+        throwsA(
+          allOf(
+            isA<StateError>().having((e) => e.message, 'message', contains('no reply read')),
+            isNot(isA<SvcNotSent>()),
+          ),
+        ),
+      );
+      expect(svc.unsettledWrite, contains('with its output unread'));
+    });
+
+    test('a write past its deadline says, once its process ended, whether it reached the pipe', () async {
+      final never = TunService(
+        evidence: () async => null,
+        startProcess: (exe, args) =>
+            Future.delayed(const Duration(milliseconds: 150), () => throw ProcessException(exe, args, 'denied', 5)),
+      );
+      final e1 = await never.stop(budget: _short).then<Object?>((_) => null, onError: (Object e) => e);
+      expect((await (e1! as SvcLate).outcome).reached, isFalse);
+      final late = _Proc('', null);
+      final svc = serving([(late, Duration.zero)]);
+      final e2 = await svc.stop(budget: _short).then<Object?>((_) => null, onError: (Object e) => e);
+      late._end(1);
+      expect(await (e2! as SvcLate).outcome, (reached: true, reply: null));
+    });
+
+    group('one decoding for a reply in the deadline and after it', () {
+      const user = 'mu-6f1c', pass = 'mp-9d2e';
+      // v5 refusing a TUN start while the process proxy runs: a reply, a refusal.
+      const refused =
+          '{"ok":false,"error":"start: the process proxy is running (stop it first)","running":false,"proxify":true,"version":5}';
+      // A JSON reply whose fields are of the wrong type, one quoting the credentials.
+      const wrong = '{"ok":true,"running":"user $user pass $pass","version":5}';
+      Future<Object?> startOn(TunService svc) => svc
+          .start(corePort: 1, user: user, pass: pass, rules: const [], budget: _short)
+          .then<Object?>((t) => t, onError: (Object e) => e);
+
+      test('in the deadline, a refusal: the status with its error, settled', () async {
+        final svc = serving([(_Proc('$refused\n', 0), Duration.zero)]);
+        final t = await startOn(svc);
+        expect(t, isA<TunStatus>().having((t) => t.error, 'error', contains('the process proxy is running')));
+        expect((t! as TunStatus).proxify, isTrue);
+        expect(svc.unsettledWrite, isNull);
+      });
+
+      test('in the deadline, fields of the wrong type: an error that names the field, without the credentials; '
+          'maybe delivered, unsettled', () async {
+        final svc = serving([(_Proc('$wrong\n', 0), Duration.zero)]);
+        final e = await startOn(svc);
+        expect(e, allOf(isA<StateError>(), isNot(isA<SvcNotSent>())));
+        final message = (e! as StateError).message;
+        expect(message, allOf(contains('mimox-core svc start: not a status: running is'), contains('***')));
+        expect(message, allOf(isNot(contains(pass)), isNot(contains(user))));
+        await until(() => svc.unsettledWrite != null);
+        expect(svc.unsettledWrite, contains('with a reply that is not a status'));
+        expect(svc.unsettledWrite, allOf(isNot(contains(pass)), isNot(contains(user))));
+      });
+
+      test('after the deadline, a refusal: the outcome has the status with its error, settled', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final e = await startOn(svc);
+        late
+          .._out.add(utf8.encode('$refused\n'))
+          .._end(0);
+        final o = await (e! as SvcLate).outcome;
+        expect(o.reached, isTrue);
+        expect(o.reply?.error, contains('the process proxy is running'));
+        await until(() => svc.unsettledWrite == null);
+        expect(svc.unsettledWrite, isNull, reason: 'the reply settled it');
+      });
+
+      test('after the deadline, fields of the wrong type: no reply in the outcome (unknown), unsettled with why, '
+          'without the credentials, and no error left unhandled', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final e = await startOn(svc);
+        late
+          .._out.add(utf8.encode('$wrong\n'))
+          .._end(0);
+        expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
+        await until(() => !'${svc.unsettledWrite}'.contains('still running'));
+        expect(svc.unsettledWrite, allOf(contains('with a reply that is not a status'), contains('running is')));
+        expect(svc.unsettledWrite, allOf(isNot(contains(pass)), isNot(contains(user))));
+      });
+
+      test('after the deadline, output that is not JSON: unknown, unsettled with why', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final e = await startOn(svc);
+        late
+          .._out.add(utf8.encode('{"ok":true,\n'))
+          .._end(0);
+        expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
+        expect(svc.unsettledWrite, contains('with a reply that is not a status'));
+      });
+    });
+
+    test('a write waits for the one in flight, in order, and one no longer wanted at its turn is not sent', () async {
+      final first = _Proc('{"ok":true,"running":true}\n', 0, exitAfter: const Duration(milliseconds: 50));
+      final svc = serving([(first, Duration.zero), (_Proc('{"ok":true,"running":false}\n', 0), Duration.zero)]);
+      final a = svc.start(corePort: 1, user: 'mu', pass: 'mp', rules: const [], budget: const Duration(seconds: 1));
+      var wanted = true;
+      final b = svc.start(
+        corePort: 1,
+        user: 'mu',
+        pass: 'mp',
+        rules: const [],
+        budget: const Duration(seconds: 1),
+        wanted: () => wanted,
+      );
+      final c = svc.stop(budget: const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(started, 1, reason: 'the others wait for the first to end');
+      wanted = false; // the core exited meanwhile
+      expect((await a).running, isTrue);
+      await expectLater(
+        b,
+        throwsA(isA<SvcNotSent>().having((e) => e.message, 'message', contains('no longer wanted'))),
+      );
+      expect((await c).running, isFalse);
+      expect(started, 2);
+    });
+
+    test('settle waits at most the time given', () async {
+      final late = _Proc('', null);
+      final svc = serving([(late, Duration.zero)]);
+      await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
+      final clock = Stopwatch()..start();
+      expect(await svc.settle(_short), contains('still running'));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+  });
 }
 
 Future<void> until(bool Function() ok) async {
