@@ -667,6 +667,7 @@ void main() {
         'rules 1.5': ('"rules":1.5', 'rules is not a count'),
         'rules 2^53+2': ('"rules":9007199254740994', 'rules is not a count'),
         'rules as text': ('"rules":"3"', 'rules is text'),
+        'stats null': ('"stats":{"$user":null}', 'a stats value is not a count'),
         'stats 1e309': ('"stats":{"$user":1e309}', 'a stats value is not a count'),
         'stats as text': ('"stats":{"$user":"$pass"}', 'a stats value is not a count'),
       };
@@ -705,20 +706,33 @@ void main() {
         await until(() => svc.unsettledWrite != null);
       });
 
-      test('the largest count, 2^53, in rules and stats: a status', () async {
-        final svc = serving([
-          (
-            _Proc('{"ok":true,"running":true,"rules":9007199254740992,"stats":{"tcp":9007199254740992,"udp":0}}\n', 0),
-            Duration.zero,
-          ),
-        ]);
-        final t = await startOn(svc);
-        expect(
-          t,
-          isA<TunStatus>().having((t) => t.rules, 'rules', 1 << 53).having((t) => t.stats['tcp'], 'tcp', 1 << 53),
-        );
-        expect(svc.unsettledWrite, isNull);
-      });
+      for (final (name, rulesField, rules) in [
+        ('rules at 2^53', '"rules":9007199254740992,', 1 << 53),
+        ('rules omitted', '', 0),
+      ]) {
+        final reply = '{"ok":true,"running":true,$rulesField"stats":{"tcp":9007199254740992,"udp":0}}\n';
+        final status = isA<TunStatus>().having((t) => t.rules, 'rules', rules).having((t) => t.stats, 'stats', {
+          'tcp': 1 << 53,
+          'udp': 0,
+        });
+        test('$name with valid stats, in the deadline: a status', () async {
+          final svc = serving([(_Proc(reply, 0), Duration.zero)]);
+          expect(await startOn(svc), status);
+          expect(svc.unsettledWrite, isNull);
+        });
+        test('$name with valid stats, after the deadline: a status that settles the write', () async {
+          final late = _Proc('', null);
+          final svc = serving([(late, Duration.zero)]);
+          final e = await startOn(svc);
+          late
+            .._out.add(utf8.encode(reply))
+            .._end(0);
+          final outcome = await (e! as SvcLate).outcome;
+          expect(outcome.reached, isTrue);
+          expect(outcome.reply, status);
+          expect(svc.unsettledWrite, isNull);
+        });
+      }
     });
 
     test('a write waits for the one in flight, in order, and one no longer wanted at its turn is not sent', () async {
