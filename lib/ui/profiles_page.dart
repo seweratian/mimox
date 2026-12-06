@@ -417,16 +417,34 @@ class _ImportDialState extends State<_ImportDial>
   /// its entries above the scrim.
   final _portal = OverlayPortalController();
   final _anchor = GlobalKey();
+  bool _portalSyncScheduled = false;
+
+  void _schedulePortalSync() {
+    if (_portalSyncScheduled) return;
+    _portalSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _portalSyncScheduled = false;
+      if (!mounted) return;
+      if (widget.open) {
+        if (!_portal.isShowing) setState(_portal.show);
+      } else if (_c.status == AnimationStatus.dismissed && _portal.isShowing) {
+        setState(_portal.hide);
+      }
+    });
+  }
 
   @override
   void initState() {
     super.initState();
     _c.addStatusListener((st) {
-      if (st == AnimationStatus.dismissed && _portal.isShowing && mounted) {
+      if (st == AnimationStatus.dismissed &&
+          !widget.open &&
+          _portal.isShowing &&
+          mounted) {
         setState(_portal.hide);
       }
     });
-    if (widget.open) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(_portal.show) : null);
+    if (widget.open) _schedulePortalSync();
   }
 
   @override
@@ -434,10 +452,13 @@ class _ImportDialState extends State<_ImportDial>
     super.didUpdateWidget(old);
     if (widget.open != old.open) {
       if (widget.open) {
-        _portal.show();
+        _schedulePortalSync();
         _c.forward();
       } else {
         _c.reverse();
+        if (_c.status == AnimationStatus.dismissed && _portal.isShowing) {
+          _schedulePortalSync();
+        }
       }
     }
   }
@@ -475,7 +496,7 @@ class _ImportDialState extends State<_ImportDial>
     return LayoutBuilder(
       builder: (context, c) => OverlayPortal(
         controller: _portal,
-        overlayChildBuilder: (_) => _overlay(context, m, items, c.maxHeight),
+        overlayChildBuilder: (overlayContext) => _overlay(overlayContext, m, items, c.maxHeight),
         child: Opacity(
           opacity: _portal.isShowing ? 0 : 1,
           child: KeyedSubtree(key: _anchor, child: _button()),
@@ -508,9 +529,9 @@ class _ImportDialState extends State<_ImportDial>
   Widget _overlay(BuildContext context, Mimo m, List<(ImportStart, IconData, String)> items, double height) {
     return AnimatedBuilder(
       animation: _c,
-      builder: (_, _) {
+      builder: (context, _) {
         final box = _anchor.currentContext?.findRenderObject() as RenderBox?;
-        final ov = Overlay.of(context).context.findRenderObject() as RenderBox?;
+        final ov = Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
         if (box == null || ov == null || !box.attached || !box.hasSize) return const SizedBox.shrink();
         final br = box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: ov);
         return Stack(children: [
