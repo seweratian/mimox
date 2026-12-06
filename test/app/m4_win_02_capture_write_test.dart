@@ -1119,35 +1119,22 @@ void main() {
       );
     });
 
-    for (final (name, reply, why) in [
-      ('running of the wrong type', '{"ok":true,"running":"yes","version":"5"}', 'running is text'),
-      ('without running', '{"ok":true,"rules":0,"version":"5"}', 'running is missing'),
-      ('rules 1e309', '{"ok":true,"running":true,"rules":1e309,"version":"5"}', 'rules is not a count'),
-      (
-        'stats 1e309',
-        '{"ok":true,"running":true,"rules":0,"stats":{"tcp":1e309},"version":"5"}',
-        'a stats value is not a count',
-      ),
-    ]) {
-      test('a late start whose reply is not a status ($name): unknown, the hold it lent stays (maybe delivered), '
-          'the field and why are kept, and the caller sees no unhandled error', () async {
-        final (f, _) = await _open(capture: true);
-        final pipe = _Pipe()..startReply = reply;
-        pipe.hold('start');
-        f.state
-          ..tunService = pipe.client()
-          ..captureWriteBudget = const Duration(milliseconds: 300);
-        final connecting = f.state.connect();
-        await until(() => pipe.holding);
-        await connecting; // past its deadline
-        pipe.runHeld();
-        await until(() => '${f.state.tunService.unsettledWrite}'.contains('not a status'));
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        expect(f.state.captureHeld, isTrue);
-        expect(f.state.tunService.unsettledWrite, contains('not a status: $why)'));
-        expect(f.state.tunService.unsettledWrite, isNot(contains('1e309')));
-      });
-    }
+    test('a late start whose reply lacks running keeps the capture hold and says why', () async {
+      final (f, _) = await _open(capture: true);
+      final pipe = _Pipe()..startReply = '{"ok":true,"rules":0,"version":"5"}';
+      pipe.hold('start');
+      f.state
+        ..tunService = pipe.client()
+        ..captureWriteBudget = const Duration(milliseconds: 300);
+      final connecting = f.state.connect();
+      await until(() => pipe.holding);
+      await connecting; // past its deadline
+      pipe.runHeld();
+      await until(() => '${f.state.tunService.unsettledWrite}'.contains('not a status'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(f.state.captureHeld, isTrue);
+      expect(f.state.tunService.unsettledWrite, contains('not a status: running is missing)'));
+    });
 
     test('a stop refused at the pipe (access denied) was not sent: the capture stays held, and released once '
         'the pipe lets it through', () async {

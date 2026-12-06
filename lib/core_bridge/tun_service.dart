@@ -414,16 +414,15 @@ class TunService {
     StateError failed(String what) => StateError(_redact('mimox-core svc $cmd: $what', req));
     final out = text.trim().split('\n').last.trim();
     if (!out.startsWith('{')) throw StateError(_redact(out.replaceFirst(RegExp(r'^ERROR '), ''), req));
-    final Object? j;
+    final Map<String, Object?> reply;
     try {
-      j = jsonDecode(out);
+      reply = jsonDecode(out) as Map<String, Object?>;
     } on FormatException {
       // Its message quotes the text.
       throw failed('not a reply: $out');
     }
-    if (j is! Map) throw failed('not a reply: $out');
     // The service may quote what it was given in its errors.
-    return {for (final e in j.entries) '${e.key}': _redactValue(e.value, req)};
+    return {for (final e in reply.entries) e.key: _redactValue(e.value, req)};
   }
 
   static bool _absent(String line) {
@@ -452,7 +451,7 @@ class TunService {
   static Object? _redactValue(Object? v, Map<String, Object?> req) => switch (v) {
         String s => _redact(s, req),
         List l => [for (final e in l) _redactValue(e, req)],
-        Map m => {for (final e in m.entries) '${e.key}': _redactValue(e.value, req)},
+        Map<String, Object?> m => {for (final e in m.entries) e.key: _redactValue(e.value, req)},
         _ => v,
       };
 
