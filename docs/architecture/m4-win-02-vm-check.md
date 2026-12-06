@@ -24,10 +24,29 @@ Get-FileHash -Algorithm SHA256 .\mimox.exe, .\data\app.so, .\mimox-core.exe, .\m
 ## 准备
 
 - 解压到一个新目录，从该目录运行。先退出平时安装的 MimoX：两者共用数据目录、会话锁和服务。
-- 在「进程代理与 TUN → 服务」里安装或更新 MimoX 服务（Windows 会弹一次管理员授权），确认服务构建号为 1.0.15。
+- 在「进程代理与 TUN → 服务」里安装候选包里的 MimoX 服务（Windows 会弹一次管理员授权）。构建号不能区分新旧：旧候选包（`8489122`）与本候选包的服务都报 1.0.15，应用可能认为已是最新而不提示更新。所以用干净 VM，或先在「进程代理与 TUN → 服务」里**卸载服务**，再从本候选包**安装服务**；然后按下面的「同版本服务核对」确认 Windows 实际加载的是本候选包的服务文件。
 - 进程代理步骤需要 Windows Packet Filter 驱动（PowerShell 里运行 `sc.exe query ndisrd` 能查到；`sc` 在 PowerShell 里是 `Set-Content` 的别名，必须写 `sc.exe`）。第 6 步需要**没有**这个驱动的状态：用另一台设备，或在本步前卸载驱动并重启，做完再装回。
 - 在「高级设置 → 实验」里打开「单一会话宿主（M3）」，除第 10 步按步骤关闭外全程保持打开。「捕获写入归宿主（M4）」在第 1 步保持**关闭**，第 2 步起打开。
 - 准备一个能用的配置；记下应用的混合端口（下文写作 `<port>`）。
+
+### 同版本服务核对
+
+在**管理员** PowerShell 里运行（只读）：
+
+```powershell
+$svc = Get-CimInstance Win32_Service -Filter "Name='MimoXSvc'"
+$svc | Select-Object Name, State, StartMode, ProcessId, PathName | Format-List
+# 服务配置指向的文件
+$exe = ($svc.PathName -replace '^"([^"]+)".*$', '$1') -replace '^(\S+\.exe).*$', '$1'
+(Get-FileHash -Algorithm SHA256 $exe).Hash
+# 正在运行的服务进程实际加载的文件
+$run = (Get-CimInstance Win32_Process -Filter "ProcessId=$($svc.ProcessId)").ExecutablePath
+$run; (Get-FileHash -Algorithm SHA256 $run).Hash
+# 回读里的构建号
+.\mimox-core.exe svc --% {\"cmd\":\"status\"}
+```
+
+期望：`State` 为 `Running`；`PathName` 与运行进程的路径都是 `C:\Program Files\MimoX\mimox-svc.exe`；两个哈希都等于候选表里 `mimox-svc.exe` 的 `465E8918F8313FD5607852F9D8F7653E17DDE567925589BF39FEF17DB45AE5F8`；回读的 `build` 为 `1.0.15`。哈希不符（例如仍是旧候选的 `DAFDBEF6B42EA11D…`）就停下，先卸载重装，不开始后面的步骤。
 
 ### 只读回读命令
 
@@ -83,6 +102,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" -x http://127.0.0.1:<port> https://www.gs
 ## 需要带回的结果
 
 - 设备上四个文件的哈希（上面的核对命令）。
+- 「同版本服务核对」的完整输出（服务路径、两个哈希、回读的 `build`），以及 VM 是否干净或是否经过卸载重装。
 - 每一步的服务回读输出、回执摘要（上面的命令）、首页截图（如有「部分生效」面板一并截图）。
 - 第 8、9、10 步后的 `handoffs` 末条。
 
