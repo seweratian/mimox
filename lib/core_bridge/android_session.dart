@@ -3,8 +3,11 @@
 // attachment"). Read only: nothing here starts, stops or reloads anything,
 // and nothing consumes it yet; later M4-AND cards decide by it.
 
-/// The VPN consent as the service last read it.
-enum VpnAuthorization { granted, notGranted, revoked, unknown }
+/// The VPN consent as the service saw it: granted while a core it started
+/// runs on the TUN it established, revoked since its last start, otherwise
+/// unknown (the service does not ask the system: that would take the VPN
+/// from another app).
+enum VpnAuthorization { granted, revoked, unknown }
 
 /// How a frame came through the UI's binding to the service (MainActivity).
 enum AndroidLink {
@@ -60,7 +63,6 @@ class AndroidSessionFacts {
       generation: generation is int && generation >= 0 ? generation : null,
       authorization: switch (m['auth']) {
         'granted' => VpnAuthorization.granted,
-        'not_granted' => VpnAuthorization.notGranted,
         'revoked' => VpnAuthorization.revoked,
         _ => VpnAuthorization.unknown,
       },

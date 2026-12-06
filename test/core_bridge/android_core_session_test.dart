@@ -150,4 +150,63 @@ void main() {
     await a.push(_bound('a', 2, coreRun: 2));
     expect(core.session.facts.instance, 'a', reason: 'the object was not forgotten');
   });
+
+  // The frames CoreVpnService pushes through a start, a stop and a revoke:
+  // generation is runSeq (bumped by start and stop), coreRun follows its
+  // worker, and auth is revoked since the last start, granted while a core it
+  // started runs, otherwise absent (it never asks VpnService.prepare).
+  Map<String, Object?> svc(String instance, int generation, String state, {int coreRun = -1, bool revoked = false}) => {
+    'state': state,
+    'error': null,
+    'secret': 's',
+    'link': 'bound',
+    'instance': instance,
+    'generation': generation,
+    if (revoked || coreRun >= 0) 'auth': revoked ? 'revoked' : 'granted',
+    'coreRun': coreRun,
+  };
+
+  test('start, stop, revoke, then :core exits and the UI attaches to a new object: the facts at each step, '
+      'the late push of the dead object dropped, and granted never without a core of this object', () async {
+    final a = _Activity()..last = svc('i1', 0, 'IDLE');
+    final core = AndroidCore();
+    final seen = <AndroidSessionFacts>[];
+    final w = core.watchSession().listen(seen.add);
+    addTearDown(w.cancel);
+    await pumpEventQueue();
+    String at(AndroidSessionFacts f) =>
+        '${f.link.name} ${f.instance} g${f.generation} run${f.coreRun} ${f.authorization.name} now=${f.coreRunsNow}';
+
+    await a.push(svc('i1', 1, 'STARTING')); // start: runSeq 1, no core yet
+    await a.push(svc('i1', 1, 'RUNNING', coreRun: 1));
+    await a.push(svc('i1', 2, 'STOPPING', coreRun: 1)); // stop: runSeq 2, the worker has not stopped it yet
+    await a.push(svc('i1', 2, 'IDLE'));
+    await a.push(svc('i1', 3, 'STARTING'));
+    await a.push(svc('i1', 3, 'RUNNING', coreRun: 3));
+    await a.push(svc('i1', 4, 'STOPPING', coreRun: 3, revoked: true)); // onRevoke: stop
+    await a.push(svc('i1', 4, 'ERROR', revoked: true));
+    await a.push(_disconnected); // :core exits
+    await a.push(svc('i1', 4, 'ERROR', revoked: true)); // a late push of the dead object
+    await a.push(svc('i2', 0, 'IDLE')); // the new object the UI attaches to
+
+    expect(seen.map(at), [
+      'bound i1 g0 run-1 unknown now=false', // the last frame, as it listens
+      'bound i1 g1 run-1 unknown now=false',
+      'bound i1 g1 run1 granted now=true',
+      'bound i1 g2 run1 granted now=false',
+      'bound i1 g2 run-1 unknown now=false',
+      'bound i1 g3 run-1 unknown now=false',
+      'bound i1 g3 run3 granted now=true',
+      'bound i1 g4 run3 revoked now=false',
+      'bound i1 g4 run-1 revoked now=false',
+      'disconnected null gnull runnull unknown now=null',
+      // the dead object's late push: dropped
+      'bound i2 g0 run-1 unknown now=false',
+    ]);
+    expect(
+      core.session.facts.authorization,
+      VpnAuthorization.unknown,
+      reason: 'a new object without a core does not know',
+    );
+  });
 }

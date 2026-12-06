@@ -40,7 +40,10 @@ void main() {
     });
 
     test('authorization values', () {
-      expect(_f('a', 1, auth: 'not_granted').authorization, VpnAuthorization.notGranted);
+      expect(_f('a', 1, auth: 'granted').authorization, VpnAuthorization.granted);
+      // The service no longer asks the system (prepare would take the VPN
+      // from another app): a value it does not send is unknown.
+      expect(_f('a', 1, auth: 'not_granted').authorization, VpnAuthorization.unknown);
       expect(_f('a', 1, auth: 'revoked').authorization, VpnAuthorization.revoked);
       expect(_f('a', 1, auth: null).authorization, VpnAuthorization.unknown);
       expect(_f('a', 1, auth: 'something new').authorization, VpnAuthorization.unknown);

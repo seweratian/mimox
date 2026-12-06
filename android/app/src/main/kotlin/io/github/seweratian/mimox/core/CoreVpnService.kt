@@ -671,10 +671,17 @@ class CoreVpnService : VpnService() {
         }
     }
 
-    /** The VPN consent as the system reports it now; null when it could not be read. */
+    /**
+     * The VPN consent as this service object saw it: revoked since the last
+     * start; granted while a core it started runs on the TUN it established;
+     * otherwise null (unknown). Never asked of the system here: for an app
+     * the user consented to before, VpnService.prepare makes it the prepared
+     * VPN again, taking the VPN from another app (M4-AND-01 reads only).
+     */
     private fun authorization(): String? = when {
         revoked -> "revoked"
-        else -> runCatching { if (VpnService.prepare(this) == null) "granted" else "not_granted" }.getOrNull()
+        coreRun >= 0 -> "granted"
+        else -> null
     }
 
     // --- foreground notification ---
