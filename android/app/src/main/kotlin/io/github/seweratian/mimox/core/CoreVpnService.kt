@@ -925,24 +925,20 @@ class CoreVpnService : VpnService() {
     }
 
     /**
-     * After a disconnect (native or media card): Connect uses the last profile
-     * and options (ACTION_START_LAST); without the VPN consent it opens MimoX
-     * to ask for it and connect (ACTION_TILE_CONNECT).
+     * After a disconnect (native or media card): passive notification
+     * rendering and refresh read state only and never call
+     * VpnService.prepare() (which would silently take VPN consent back from
+     * another active VPN app). Tapping Connect routes to MainActivity's
+     * existing ACTION_TILE_CONNECT entry, which requests VPN consent if needed
+     * and starts CoreVpnService when the user explicitly taps Connect.
      */
     private fun buildIdleNotification(error: String?): Notification {
-        val connect = if (VpnService.prepare(this) == null && CoreProtocol.configFile(this).exists()) {
-            PendingIntent.getForegroundService(
-                this, 2, Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        } else {
-            PendingIntent.getActivity(
-                this, 3,
-                Intent(this, MainActivity::class.java).setAction(CoreProtocol.ACTION_TILE_CONNECT)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        }
+        val connect = PendingIntent.getActivity(
+            this, 3,
+            Intent(this, MainActivity::class.java).setAction(CoreProtocol.ACTION_TILE_CONNECT)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val title = getString(R.string.core_off_title)
         val text = error ?: getString(R.string.core_off_text)
         return if (cardMode == CoreProtocol.CARD_MODE_MEDIA) {

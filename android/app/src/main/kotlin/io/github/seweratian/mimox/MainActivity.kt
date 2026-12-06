@@ -176,7 +176,8 @@ class MainActivity : FlutterActivity() {
         if (i?.action != CoreProtocol.ACTION_TILE_CONNECT) return
         i.action = Intent.ACTION_MAIN
         if (!CoreProtocol.configFile(this).exists()) return
-        if (lastState["state"] == CoreProtocol.State.RUNNING.name) return
+        val cur = lastState["state"]
+        if (cur == CoreProtocol.State.RUNNING.name || cur == CoreProtocol.State.STARTING.name) return
         val start = Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST)
         val consent = VpnService.prepare(this)
         if (consent == null) {
