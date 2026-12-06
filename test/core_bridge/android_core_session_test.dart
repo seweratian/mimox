@@ -209,4 +209,42 @@ void main() {
       reason: 'a new object without a core does not know',
     );
   });
+
+  test('a paused Watch gets the facts of each frame when it resumes: [1, 2, 3], not the latest three times', () async {
+    final a = _Activity()..last = _bound('a', 1);
+    final core = AndroidCore();
+    final seen = <int?>[];
+    final w = core.watchSession().listen((f) => seen.add(f.generation));
+    addTearDown(w.cancel);
+    await pumpEventQueue();
+    expect(seen, [1]);
+    w.pause();
+    await a.push(_bound('a', 2));
+    await a.push(_bound('a', 3));
+    expect(seen, [1], reason: 'paused');
+    w.resume();
+    await pumpEventQueue();
+    expect(seen, [1, 2, 3]);
+  });
+
+  test('paused across a disconnect, the late frame of the dead object and the new object: each delivered frame '
+      'with its own facts, the late one dropped', () async {
+    final a = _Activity()..last = _bound('a', 1, coreRun: 1);
+    final core = AndroidCore();
+    final seen = <String>[];
+    final w = core.watchSession().listen(
+      (f) => seen.add('${f.link.name} ${f.instance} g${f.generation} ${f.authorization.name}'),
+    );
+    addTearDown(w.cancel);
+    await pumpEventQueue();
+    w.pause();
+    await a.push(_bound('a', 2, coreRun: 2));
+    await a.push(_disconnected);
+    await a.push(_bound('a', 2, coreRun: 2)); // the dead object's late frame
+    await a.push(_bound('b', 0, auth: 'none'));
+    w.resume();
+    await pumpEventQueue();
+    expect(seen, ['bound a g1 granted', 'bound a g2 granted', 'disconnected null gnull unknown', 'bound b g0 unknown']);
+    expect(core.session.facts.instance, 'b');
+  });
 }

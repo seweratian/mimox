@@ -48,7 +48,7 @@ class CoreVpnService : VpnService() {
     private val clients = mutableListOf<Messenger>()
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
         when (msg.what) {
-            CoreProtocol.MSG_REGISTER -> msg.replyTo?.let { clients += it; pushState(it) }
+            CoreProtocol.MSG_REGISTER -> msg.replyTo?.let { clients += it; pushState(it, stateFrame()) }
             CoreProtocol.MSG_UNREGISTER -> msg.replyTo?.let { clients -= it }
             CoreProtocol.MSG_VALIDATE, CoreProtocol.MSG_RELOAD, CoreProtocol.MSG_CALL -> handleRequest(msg)
         }
@@ -651,37 +651,35 @@ class CoreVpnService : VpnService() {
         // Both quick settings tiles reflect the new state.
         refreshTiles(this)
         if (s == State.IDLE || s == State.STARTING || s == State.RUNNING) lastError = null
-        clients.toList().forEach { pushState(it) }
-    }
-
-    private fun pushState(client: Messenger) {
-        val data = Bundle().apply {
-            putString(CoreProtocol.KEY_STATE, state.name)
-            putString(CoreProtocol.KEY_ERROR, lastError)
-            putString(CoreProtocol.KEY_SECRET, secret)
-            putString(CoreProtocol.KEY_INSTANCE, instanceId)
-            putInt(CoreProtocol.KEY_GENERATION, runSeq)
-            putInt(CoreProtocol.KEY_CORE_RUN, coreRun)
-            authorization()?.let { putString(CoreProtocol.KEY_AUTH, it) }
-        }
-        try {
-            client.send(Message.obtain(null, CoreProtocol.MSG_STATE).apply { this.data = data })
-        } catch (e: RemoteException) {
-            clients -= client
-        }
+        // One frame for every client: the same facts, read once.
+        val frame = stateFrame()
+        clients.toList().forEach { pushState(it, frame) }
     }
 
     /**
-     * The VPN consent as this service object saw it: revoked since the last
-     * start; granted while a core it started runs on the TUN it established;
-     * otherwise null (unknown). Never asked of the system here: for an app
-     * the user consented to before, VpnService.prepare makes it the prepared
-     * VPN again, taking the VPN from another app (M4-AND-01 reads only).
+     * The state frame now. [coreRun] is written on [worker]: it is read once
+     * here, and the frame's core_run and auth both come from that read
+     * ([SessionFrame.of]).
      */
-    private fun authorization(): String? = when {
-        revoked -> "revoked"
-        coreRun >= 0 -> "granted"
-        else -> null
+    private fun stateFrame(): Bundle {
+        val f = SessionFrame.of(instanceId, runSeq, coreRun, revoked)
+        return Bundle().apply {
+            putString(CoreProtocol.KEY_STATE, state.name)
+            putString(CoreProtocol.KEY_ERROR, lastError)
+            putString(CoreProtocol.KEY_SECRET, secret)
+            putString(CoreProtocol.KEY_INSTANCE, f.instance)
+            putInt(CoreProtocol.KEY_GENERATION, f.generation)
+            putInt(CoreProtocol.KEY_CORE_RUN, f.coreRun)
+            f.auth?.let { putString(CoreProtocol.KEY_AUTH, it) }
+        }
+    }
+
+    private fun pushState(client: Messenger, frame: Bundle) {
+        try {
+            client.send(Message.obtain(null, CoreProtocol.MSG_STATE).apply { this.data = Bundle(frame) })
+        } catch (e: RemoteException) {
+            clients -= client
+        }
     }
 
     // --- foreground notification ---
