@@ -546,12 +546,84 @@ void main() {
             Future.delayed(const Duration(milliseconds: 150), () => throw ProcessException(exe, args, 'denied', 5)),
       );
       final e1 = await never.stop(budget: _short).then<Object?>((_) => null, onError: (Object e) => e);
-      expect(await (e1! as SvcLate).reached, isFalse);
+      expect((await (e1! as SvcLate).outcome).reached, isFalse);
       final late = _Proc('', null);
       final svc = serving([(late, Duration.zero)]);
       final e2 = await svc.stop(budget: _short).then<Object?>((_) => null, onError: (Object e) => e);
       late._end(1);
-      expect(await (e2! as SvcLate).reached, isTrue);
+      expect(await (e2! as SvcLate).outcome, (reached: true, reply: null));
+    });
+
+    group('one decoding for a reply in the deadline and after it', () {
+      const user = 'mu-6f1c', pass = 'mp-9d2e';
+      // v5 refusing a TUN start while the process proxy runs: a reply, a refusal.
+      const refused =
+          '{"ok":false,"error":"start: the process proxy is running (stop it first)","running":false,"proxify":true,"version":5}';
+      // A JSON reply whose fields are of the wrong type, one quoting the credentials.
+      const wrong = '{"ok":true,"running":"user $user pass $pass","version":5}';
+      Future<Object?> startOn(TunService svc) => svc
+          .start(corePort: 1, user: user, pass: pass, rules: const [], budget: _short)
+          .then<Object?>((t) => t, onError: (Object e) => e);
+
+      test('in the deadline, a refusal: the status with its error, settled', () async {
+        final svc = serving([(_Proc('$refused\n', 0), Duration.zero)]);
+        final t = await startOn(svc);
+        expect(t, isA<TunStatus>().having((t) => t.error, 'error', contains('the process proxy is running')));
+        expect((t! as TunStatus).proxify, isTrue);
+        expect(svc.unsettledWrite, isNull);
+      });
+
+      test('in the deadline, fields of the wrong type: an error that names the field, without the credentials; '
+          'maybe delivered, unsettled', () async {
+        final svc = serving([(_Proc('$wrong\n', 0), Duration.zero)]);
+        final e = await startOn(svc);
+        expect(e, allOf(isA<StateError>(), isNot(isA<SvcNotSent>())));
+        final message = (e! as StateError).message;
+        expect(message, allOf(contains('mimox-core svc start: not a status: running is'), contains('***')));
+        expect(message, allOf(isNot(contains(pass)), isNot(contains(user))));
+        await until(() => svc.unsettledWrite != null);
+        expect(svc.unsettledWrite, contains('with a reply that is not a status'));
+        expect(svc.unsettledWrite, allOf(isNot(contains(pass)), isNot(contains(user))));
+      });
+
+      test('after the deadline, a refusal: the outcome has the status with its error, settled', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final e = await startOn(svc);
+        late
+          .._out.add(utf8.encode('$refused\n'))
+          .._end(0);
+        final o = await (e! as SvcLate).outcome;
+        expect(o.reached, isTrue);
+        expect(o.reply?.error, contains('the process proxy is running'));
+        await until(() => svc.unsettledWrite == null);
+        expect(svc.unsettledWrite, isNull, reason: 'the reply settled it');
+      });
+
+      test('after the deadline, fields of the wrong type: no reply in the outcome (unknown), unsettled with why, '
+          'without the credentials, and no error left unhandled', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final e = await startOn(svc);
+        late
+          .._out.add(utf8.encode('$wrong\n'))
+          .._end(0);
+        expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
+        await until(() => !'${svc.unsettledWrite}'.contains('still running'));
+        expect(svc.unsettledWrite, allOf(contains('with a reply that is not a status'), contains('running is')));
+        expect(svc.unsettledWrite, allOf(isNot(contains(pass)), isNot(contains(user))));
+      });
+
+      test('after the deadline, output that is not JSON: unknown, unsettled with why', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final e = await startOn(svc);
+        late
+          .._out.add(utf8.encode('{"ok":true,\n'))
+          .._end(0);
+        expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
+        expect(svc.unsettledWrite, contains('with a reply that is not a status'));
+      });
     });
 
     test('a write waits for the one in flight, in order, and one no longer wanted at its turn is not sent', () async {

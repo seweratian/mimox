@@ -234,9 +234,13 @@ class _Pipe {
     return _status;
   }
 
-  /// The next status read waits for this; [statusWaiting] while it does.
+  /// The next status read is answered as it reaches the service, and its
+  /// client prints that reply once this completes; [statusWaiting] until.
   Completer<void>? statusGate;
   bool statusWaiting = false;
+
+  /// A start's reply has a field of the wrong type.
+  bool malformedStart = false;
 
   /// The next [cmd] reaches the service and waits there until [runHeld].
   void hold(String cmd) {
@@ -276,12 +280,13 @@ class _Pipe {
     final cmd = '${req['cmd']}';
     if (cmd == 'status' && statusGate != null) {
       final gate = statusGate!.future;
+      final sampled = _status;
       statusGate = null;
       statusWaiting = true;
       return _Pending(
         gate.then((_) {
           statusWaiting = false;
-          return (0, _status);
+          return (0, sampled);
         }),
       );
     }
@@ -302,7 +307,9 @@ class _Pipe {
       final client = _client!;
       _run!.future.then((_) {
         final reply = _apply(cmd);
-        if (!client.isCompleted) client.complete((0, reply));
+        if (!client.isCompleted) {
+          client.complete((0, malformedStart && cmd == 'start' ? '{"ok":true,"running":"yes","version":5}' : reply));
+        }
       });
       if (breaks) clientExits();
       return _Pending(client.future);
@@ -1071,6 +1078,63 @@ void main() {
       expect(pipe.mode, 'proxify');
       expect(f.state.tunService.unsettledWrite, isNull, reason: 'its reply settled it');
       expect(_receipts(f).where((r) => r['command'] == 'emergency:coreExited'), isEmpty, reason: 'it wrote nothing');
+    });
+
+    test('an old release samples off and its reply is held; the same client reconnects and its new TUN starts; '
+        'then the old off arrives: the new hold stays, and a disconnect sends exactly one stop, the service reads '
+        'off, and the receipt says so', () async {
+      final (f, pipe) = await connected();
+      final gate = Completer<void>();
+      pipe
+        ..mode =
+            'off' // the service stopped it
+        ..statusGate = gate;
+      await f.core.stop();
+      await until(() => pipe.statusWaiting); // the old release's read sampled off; its reply is held
+      await f.state.connect();
+      expect(pipe.ran, ['start', 'start']);
+      expect(pipe.mode, 'tun');
+      expect(f.state.captureHeld, isTrue);
+      gate.complete(); // the old off arrives
+      await until(() => !pipe.statusWaiting);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(f.state.captureHeld, isTrue, reason: 'a read sampled before the new start does not speak for it');
+      expect(_receipts(f).where((r) => r['command'] == 'emergency:coreExited'), isEmpty, reason: 'it wrote nothing');
+
+      await f.state.disconnect();
+      expect(pipe.ran, ['start', 'start', 'stop']);
+      expect(pipe.mode, 'off');
+      final r = _last(f, 'disconnect');
+      expect(r['status'], 'succeeded');
+      expect(r['error'], isNull);
+      expect((r['after']! as Map)['capture'], 'off');
+      expect(
+        _steps(r).single,
+        allOf(
+          containsPair('op', 'stop'),
+          containsPair('role', 'release'),
+          containsPair('read', 'off'),
+          isNot(contains('sent')),
+        ),
+      );
+    });
+
+    test('a late start whose reply is not a status: unknown, the hold it lent stays (maybe delivered), and the '
+        'caller sees no unhandled error', () async {
+      final (f, _) = await _open(capture: true);
+      final pipe = _Pipe()..malformedStart = true;
+      pipe.hold('start');
+      f.state
+        ..tunService = pipe.client()
+        ..captureWriteBudget = const Duration(milliseconds: 300);
+      final connecting = f.state.connect();
+      await until(() => pipe.holding);
+      await connecting; // past its deadline
+      pipe.runHeld();
+      await until(() => '${f.state.tunService.unsettledWrite}'.contains('not a status'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(f.state.captureHeld, isTrue);
+      expect(f.state.tunService.unsettledWrite, contains('running is'));
     });
 
     test('a stop refused at the pipe (access denied) was not sent: the capture stays held, and released once '

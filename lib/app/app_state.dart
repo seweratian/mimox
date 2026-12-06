@@ -1074,14 +1074,17 @@ class AppState extends ChangeNotifier {
     final unsettled = await tunService.settle(captureWriteBudget);
     // Once the writes ended, every start among them has decided what it holds.
     if (unsettled == null) await _decided;
+    final mark = _holdMark;
     final read = unsettled == null ? await tunService.captureState() : CaptureRead.unknown('not read: $unsettled');
-    return _lastCapture(read);
+    return _lastCapture(read, mark);
   }
 
   /// Keeps [read] as the last recorded capture read; one that says off
-  /// ends what this run held.
-  String _lastCapture(CaptureRead read) {
-    if (read.state == 'off') _hold(false);
+  /// ends what this run held, when the hold is still the one it was taken
+  /// for ([mark]: [_holdMark] as the read began): a read sampled before a
+  /// later start does not speak for the capture that start took.
+  String _lastCapture(CaptureRead read, int mark) {
+    if (read.state == 'off' && _holdMark == mark) _hold(false);
     _lastCaptureEvidence = read.evidence;
     return _lastCaptureRead = read.state;
   }
@@ -1155,10 +1158,10 @@ class AppState extends ChangeNotifier {
         // Its own outcome, once its process ended: never sent, or a reply that
         // says it did not take the capture, gives back what it lent; no reply
         // keeps it (maybe delivered).
-        e.reached.then<void>((reached) async {
-          final t = reached ? await e.reply : null;
-          if ((!reached || (t != null && !_takes(t))) && _holdMark == mark) _hold(before, by);
-        }, onError: (Object _) {}).whenComplete(done);
+        e.outcome.then<void>((o) {
+          final t = o.reply;
+          if ((!o.reached || (t != null && !_takes(t))) && _holdMark == mark) _hold(before, by);
+        }).whenComplete(done);
       } else {
         done();
       }
@@ -1183,8 +1186,9 @@ class AppState extends ChangeNotifier {
     final want = starts ? (op == 'proxify' ? 'proxify' : 'tun') : 'off';
     await scope.beforeWrite({'op': op, 'role': role, 'want': want, 'at': DateTime.now().millisecondsSinceEpoch});
     Future<void> note({String? error, String? serviceError, Object? sent}) async {
+      final mark = _holdMark;
       final read = await tunService.captureState();
-      _lastCapture(read);
+      _lastCapture(read, mark);
       final at = DateTime.now().millisecondsSinceEpoch;
       final off = _captureOff;
       scope.note({
