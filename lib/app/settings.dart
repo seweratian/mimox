@@ -19,6 +19,12 @@ class AppSettings extends ChangeNotifier {
   AppSettings(this._p);
   final SharedPreferences _p;
 
+  @override
+  void notifyListeners() {
+    // A preference write can finish after the owning AppState is disposed.
+    if (hasListeners) super.notifyListeners();
+  }
+
   /// For other stores that keep a few values of their own (updates).
   SharedPreferences get prefs => _p;
 
@@ -161,6 +167,11 @@ class AppSettings extends ChangeNotifier {
   // ---- desktop system proxy (F-RUN-3): set while connected, restored on disconnect / exit
   bool get systemProxy => _get('desktop.sysProxy', true);
   set systemProxy(bool v) => _set('desktop.sysProxy', v);
+
+  /// M3-WIN-01: connect, switch, reload and disconnect go through the single
+  /// session host. Off by default until it is verified on Windows.
+  bool get sessionHost => _get('session.host', false);
+  set sessionHost(bool v) => _set('session.host', v);
 
   /// Desktop TUN through mimox-svc (M5, SPEC §6.5.6): all programs, plus
   /// per-program rules (§6.5.7). Off by default.
