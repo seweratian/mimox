@@ -22,8 +22,8 @@ Get-FileHash -Algorithm SHA256 .\mimox.exe, .\mimox-core.exe, .\mimox-svc.exe | 
 
 - 解压到一个新目录，从该目录运行。先退出平时安装的 MimoX：两者共用数据目录、会话锁和服务。
 - 在「进程代理与 TUN → 服务」里安装或更新 MimoX 服务（Windows 会弹一次管理员授权），确认服务构建号为 1.0.15。
-- 进程代理步骤需要 Windows Packet Filter 驱动（`sc query ndisrd` 能查到）。第 6 步需要**没有**这个驱动的状态：用另一台设备，或在本步前卸载驱动并重启，做完再装回。
-- 在「高级设置 → 实验」里先打开「单一会话宿主（M3）」，再打开「捕获写入归宿主（M4）」。第 1 步除外。
+- 进程代理步骤需要 Windows Packet Filter 驱动（PowerShell 里运行 `sc.exe query ndisrd` 能查到；`sc` 在 PowerShell 里是 `Set-Content` 的别名，必须写 `sc.exe`）。第 6 步需要**没有**这个驱动的状态：用另一台设备，或在本步前卸载驱动并重启，做完再装回。
+- 在「高级设置 → 实验」里打开「单一会话宿主（M3）」，除第 10 步按步骤关闭外全程保持打开。「捕获写入归宿主（M4）」在第 1 步保持**关闭**，第 2 步起打开。
 - 准备一个能用的配置；记下应用的混合端口（下文写作 `<port>`）。
 
 ### 只读回读命令
@@ -59,7 +59,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" -x http://127.0.0.1:<port> https://www.gs
 
 | # | 操作 | 期望（界面 + 服务回读 + 回执） |
 | --- | --- | --- |
-| 1 | 「捕获写入归宿主（M4）」**关闭**，选 TUN，连接、断开 | 与上一版本相同；服务回读连接后 `running: true`、断开后 `running: false`；回执里没有 `captureWrites` |
+| 1 | 「单一会话宿主（M3）」**打开**、「捕获写入归宿主（M4）」**关闭**，选 TUN，连接、断开 | 捕获写入走旧路径，与 M3 宿主下的上一版本相同；服务回读连接后 `running: true`、断开后 `running: false`；`connect`／`disconnect` 回执 `succeeded`，但都没有 `captureWrites` |
 | 2 | 打开 M4，选 TUN，连接 | 首页显示 TUN 已启用；服务回读 `running: true`；`connect` 回执 `succeeded`，一步 `start`／`apply`、`read: tun` |
 | 3 | 连接状态下把 TUN 切到进程代理 | 切换成功；服务回读 `proxify: true`、`running: false`；`internal:capture` 回执 `succeeded`，依次为 `stop`／`switch`、`read: off` 和 `proxify`／`apply`、`read: proxify`，后一步带 `gapMs` |
 | 4 | 再从进程代理切回 TUN | 服务回读 `running: true`、无 `proxify`；回执依次为 `proxify_stop`／`switch`、`read: off` 和 `start`／`apply`、`read: tun` |
