@@ -145,6 +145,22 @@ void main() {
         expect(r.state, c['capture']);
         if (r.state == 'unknown') expect(r.evidence, startsWith('exit 0, not a'));
       });
+      test('${c['name']}, as the reply to a write in its deadline: '
+          '${c['capture'] == 'unknown' ? 'not a status, unsettled' : 'a status'}', () async {
+        final svc = _svc(_Proc('${c['reply']}\n', 0));
+        final t = await svc.stop(budget: _short).then<Object?>((t) => t, onError: (Object e) => e);
+        if (c['capture'] == 'unknown') {
+          expect(t, allOf(isA<StateError>(), isNot(isA<SvcNotSent>())));
+          // A line that is not an object is quoted as the client's error.
+          if ('${c['reply']}'.startsWith('{')) {
+            expect((t! as StateError).message, startsWith('mimox-core svc stop: not a'));
+          }
+          await until(() => svc.unsettledWrite != null);
+        } else {
+          expect(t, isA<TunStatus>().having((t) => t.running, 'running', c['capture'] == 'tun'));
+          expect(svc.unsettledWrite, isNull);
+        }
+      });
     }
   });
 
@@ -406,7 +422,10 @@ void main() {
 
     test('the next write waits within its budget, and is not sent while the earlier one is unsettled', () async {
       final late = _Proc('', null);
-      final svc = serving([(late, Duration.zero), (_Proc('{"ok":true,"proxify":true}\n', 0), Duration.zero)]);
+      final svc = serving([
+        (late, Duration.zero),
+        (_Proc('{"ok":true,"running":false,"proxify":true}\n', 0), Duration.zero),
+      ]);
       await expectLater(svc.stop(budget: _short), throwsA(isA<TimeoutException>()));
       final clock = Stopwatch()..start();
       await expectLater(
@@ -579,8 +598,11 @@ void main() {
         final e = await startOn(svc);
         expect(e, allOf(isA<StateError>(), isNot(isA<SvcNotSent>())));
         final message = (e! as StateError).message;
-        expect(message, allOf(contains('mimox-core svc start: not a status: running is'), contains('***')));
-        expect(message, allOf(isNot(contains(pass)), isNot(contains(user))));
+        expect(
+          message,
+          'mimox-core svc start: not a status: running is text',
+          reason: 'the field and why, not its value',
+        );
         await until(() => svc.unsettledWrite != null);
         expect(svc.unsettledWrite, contains('with a reply that is not a status'));
         expect(svc.unsettledWrite, allOf(isNot(contains(pass)), isNot(contains(user))));
@@ -610,7 +632,7 @@ void main() {
           .._end(0);
         expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
         await until(() => !'${svc.unsettledWrite}'.contains('still running'));
-        expect(svc.unsettledWrite, allOf(contains('with a reply that is not a status'), contains('running is')));
+        expect(svc.unsettledWrite, allOf(contains('with a reply that is not a status'), contains('running is text')));
         expect(svc.unsettledWrite, allOf(isNot(contains(pass)), isNot(contains(user))));
       });
 
@@ -623,6 +645,79 @@ void main() {
           .._end(0);
         expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
         expect(svc.unsettledWrite, contains('with a reply that is not a status'));
+      });
+
+      test('after the deadline, a reply without running: unknown, unsettled with the field, no error left '
+          'unhandled', () async {
+        final late = _Proc('', null);
+        final svc = serving([(late, Duration.zero)]);
+        final e = await startOn(svc);
+        late
+          .._out.add(utf8.encode('{"ok":true,"rules":0,"version":"5"}\n'))
+          .._end(0);
+        expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
+        expect(svc.unsettledWrite, contains('(mimox-core svc start: not a status: running is missing)'));
+      });
+
+      // Counts out of range: 1e309 decodes as infinity, which has no int.
+      // The stats key is the service's own: why never quotes it.
+      final counts = {
+        'rules 1e309': ('"rules":1e309', 'rules is not a count'),
+        'rules -1': ('"rules":-1', 'rules is not a count'),
+        'rules 1.5': ('"rules":1.5', 'rules is not a count'),
+        'rules 2^53+2': ('"rules":9007199254740994', 'rules is not a count'),
+        'rules as text': ('"rules":"3"', 'rules is text'),
+        'stats 1e309': ('"stats":{"$user":1e309}', 'a stats value is not a count'),
+        'stats as text': ('"stats":{"$user":"$pass"}', 'a stats value is not a count'),
+      };
+      for (final MapEntry(key: name, value: (field, why)) in counts.entries) {
+        final reply = '{"ok":true,"running":true,$field,"version":"5"}';
+        test('$name, in the deadline: an error with the field and why, unsettled', () async {
+          final svc = serving([(_Proc('$reply\n', 0), Duration.zero)]);
+          final e = await startOn(svc);
+          expect(e, allOf(isA<StateError>(), isNot(isA<SvcNotSent>())));
+          expect((e! as StateError).message, 'mimox-core svc start: not a status: $why');
+          await until(() => svc.unsettledWrite != null);
+          expect(
+            svc.unsettledWrite,
+            contains('with a reply that is not a status (mimox-core svc start: not a status: $why)'),
+          );
+          expect(svc.unsettledWrite, allOf(isNot(contains(user)), isNot(contains(pass))));
+        });
+        test('$name, after the deadline: unknown, unsettled with the field and why, no error left unhandled', () async {
+          final late = _Proc('', null);
+          final svc = serving([(late, Duration.zero)]);
+          final e = await startOn(svc);
+          late
+            .._out.add(utf8.encode('$reply\n'))
+            .._end(0);
+          expect(await (e! as SvcLate).outcome, (reached: true, reply: null));
+          expect(svc.unsettledWrite, contains('(mimox-core svc start: not a status: $why)'));
+          expect(svc.unsettledWrite, allOf(isNot(contains(user)), isNot(contains(pass))));
+        });
+      }
+
+      test('in the deadline, a reply without ok: an error that names it, unsettled', () async {
+        final svc = serving([(_Proc('{"running":false,"version":"5"}\n', 0), Duration.zero)]);
+        final e = await startOn(svc);
+        expect(e, allOf(isA<StateError>(), isNot(isA<SvcNotSent>())));
+        expect((e! as StateError).message, 'mimox-core svc start: not a status: ok is missing');
+        await until(() => svc.unsettledWrite != null);
+      });
+
+      test('the largest count, 2^53, in rules and stats: a status', () async {
+        final svc = serving([
+          (
+            _Proc('{"ok":true,"running":true,"rules":9007199254740992,"stats":{"tcp":9007199254740992,"udp":0}}\n', 0),
+            Duration.zero,
+          ),
+        ]);
+        final t = await startOn(svc);
+        expect(
+          t,
+          isA<TunStatus>().having((t) => t.rules, 'rules', 1 << 53).having((t) => t.stats['tcp'], 'tcp', 1 << 53),
+        );
+        expect(svc.unsettledWrite, isNull);
       });
     });
 
