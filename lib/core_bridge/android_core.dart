@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import 'android_session.dart';
 import 'core_controller.dart';
 import 'mihomo_api.dart';
 
@@ -10,8 +11,20 @@ class AndroidCore extends CoreController {
   static const _method = MethodChannel('mimox/core');
   static const _events = EventChannel('mimox/core/state');
 
-  late final Stream<CoreStatus> _status = _events.receiveBroadcastStream().map((e) {
-    final m = Map<String, dynamic>.from(e as Map);
+  /// The frames of the binding, each taken into [session] once, however
+  /// many listen, with the facts [session] had right after taking it (null:
+  /// stale, dropped). The facts are an immutable snapshot taken as the frame
+  /// arrives, so a listener that is paused still gets the facts of each.
+  late final Stream<({Map<String, dynamic> frame, AndroidSessionFacts? taken})> _frames = _events
+      .receiveBroadcastStream()
+      .map((e) {
+        final m = Map<String, dynamic>.from(e as Map);
+        return (frame: m, taken: session.accept(AndroidSessionFacts.fromPush(m)) ? session.facts : null);
+      })
+      .asBroadcastStream();
+
+  late final Stream<CoreStatus> _status = _frames.map((f) {
+    final m = f.frame;
     final state = switch (m['state']) {
       'STARTING' => CoreState.starting,
       'RUNNING' => CoreState.running,
@@ -24,6 +37,21 @@ class AndroidCore extends CoreController {
   }).asBroadcastStream();
 
   bool _running = false;
+
+  /// The `:core` service's session facts from the frames of the binding
+  /// (M4-AND-01, read only; nothing decides by them yet).
+  final session = AndroidSessionView();
+
+  /// Inspect: the last frame of the current binding, taken into [session].
+  Future<AndroidSessionFacts> inspectSession() async {
+    final m = await _method.invokeMapMethod<String, Object?>('inspect');
+    if (m != null) session.accept(AndroidSessionFacts.fromPush(m));
+    return session.facts;
+  }
+
+  /// Watch: the facts after each frame of the binding that was not stale,
+  /// as they were when it arrived.
+  Stream<AndroidSessionFacts> watchSession() => _frames.map((f) => f.taken).where((f) => f != null).cast();
 
   @override
   Stream<CoreStatus> get status => _status;
