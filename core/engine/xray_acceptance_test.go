@@ -423,10 +423,18 @@ rules:
 %s: %s
 `, mixed, inPort, s.Name, xrayplug.Key, plugJSON)
 
-			if err := Validate(home, []byte(cfg)); err != nil {
+			if err := ValidateWithXray(home, bin, []byte(cfg)); err != nil {
 				t.Fatalf("validate: %v", err)
 			}
-			if err := Start(Options{HomeDir: home, ControllerAddr: ctl, Secret: "s", XrayBin: bin}, []byte(cfg)); err != nil {
+			// The first sample starts the engine; the next ones reload it, as
+			// mimox-svc does (Start is a cold start only).
+			apply := func() error { return Reload([]byte(cfg)) }
+			if !Running() {
+				apply = func() error {
+					return Start(Options{HomeDir: home, ControllerAddr: ctl, Secret: "s", XrayBin: bin}, []byte(cfg))
+				}
+			}
+			if err := apply(); err != nil {
 				t.Fatalf("start: %v", err)
 			}
 			waitListen(t, mixed)

@@ -70,44 +70,41 @@ var ErrNotRunning = errors.New("engine is not running")
 // VpnService interface instead of hot-reloading.
 var ErrTunRestartRequired = errors.New("tun configuration changed: vpn restart required")
 
-// Start parses configYAML, applies the managed layer and starts mihomo.
-// Calling Start while running acts like Reload with new options.
+// ErrAlreadyRunning is returned by Start while the engine runs: a running
+// engine takes a new config through Reload, or is stopped first.
+var ErrAlreadyRunning = errors.New("engine is already running")
+
+// Start parses configYAML, applies the managed layer and starts mihomo. It
+// is a cold start only: while running it returns ErrAlreadyRunning before
+// changing anything (C.Path, the Xray plugin, WireGuard, mihomo). Every
+// caller stops first or reloads: Android's VpnService stops the core before
+// it starts it on a new TUN, mimox-svc reloads a running TUN, the desktop
+// CLI starts once.
 func Start(opts Options, configYAML []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
 
+	if running {
+		return ErrAlreadyRunning
+	}
 	if opts.HomeDir == "" {
 		return errors.New("home dir is required")
 	}
 	if err := os.MkdirAll(opts.HomeDir, 0o700); err != nil {
 		return fmt.Errorf("create home dir: %w", err)
 	}
-	prevHome := C.Path.HomeDir()
-	prevCfg := C.Path.Config()
 	C.SetHomeDir(opts.HomeDir)
 	C.SetConfig(filepath.Join(opts.HomeDir, "config.yaml"))
 
 	cfg, err := parse(configYAML)
 	if err != nil {
-		if running {
-			C.SetHomeDir(prevHome)
-			C.SetConfig(prevCfg)
-		}
 		return err
 	}
 	sel, err := extractSelections(configYAML)
 	if err != nil {
-		if running {
-			C.SetHomeDir(prevHome)
-			C.SetConfig(prevCfg)
-		}
 		return err
 	}
 	if err := applyXray(opts, configYAML); err != nil {
-		if running {
-			C.SetHomeDir(prevHome)
-			C.SetConfig(prevCfg)
-		}
 		return err
 	}
 	wgs := installWireGuardDualStack(cfg, configYAML)
@@ -123,7 +120,8 @@ func Start(opts Options, configYAML []byte) error {
 	return nil
 }
 
-// Reload re-applies a new config with the options of the last Start.
+// Reload re-applies a new config with the options of the last Start: the
+// only way a running engine takes a new config.
 func Reload(configYAML []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -139,19 +137,21 @@ func Reload(configYAML []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := applyXray(current, configYAML); err != nil {
-		return err
-	}
 	applyManaged(cfg, current)
 	// On Android VpnService (TunFd > 0), changing any TUN field causes mihomo's
 	// ReCreateTun to close the existing TunFd and try to reopen that same closed
 	// fd. Reject IPv6 TUN topology mismatches explicitly so callers rebuild the
-	// VpnService instead of silently drifting out of sync (SPEC §6.1).
+	// VpnService instead of silently drifting out of sync (SPEC §6.1). This is
+	// checked before anything runs differently: a rejected reload leaves the
+	// Xray plugin, mihomo and WireGuard as they were (runtime contract).
 	if current.TunFd > 0 {
 		if tunIPv6Changed(currentTun.Inet6Address, cfg.General.Tun.Inet6Address) {
 			return ErrTunRestartRequired
 		}
 		cfg.General.Tun = currentTun
+	}
+	if err := applyXray(current, configYAML); err != nil {
+		return err
 	}
 	wgs := installWireGuardDualStack(cfg, configYAML)
 	applySelections(cfg, sel)
@@ -171,9 +171,50 @@ func applyXray(opts Options, configYAML []byte) error {
 		return fmt.Errorf("xray plugin: %w", err)
 	}
 	if err := xrayplug.Default.Apply(opts.XrayBin, x); err != nil {
-		return fmt.Errorf("xray plugin: %w", err)
+		return coded(fmt.Errorf("xray plugin: %w", err))
 	}
 	return nil
+}
+
+// Failure codes the app turns into a diagnosis (lib/domain/engine_capability.dart).
+// They are stable: a code keeps its meaning across versions.
+const (
+	CodePluginMissing   = "plugin_missing"
+	CodePortUnavailable = "local_port_unavailable"
+	CodeOutboundInvalid = "outbound_invalid"
+)
+
+// CodedError carries a failure code across the desktop CLI and the Android
+// JNI, which pass errors on as text: its text starts with "[code] ", or
+// "[code resource] " when it is about one local resource (an address).
+type CodedError struct {
+	Code     string
+	Resource string
+	Err      error
+}
+
+func (e *CodedError) Error() string {
+	head := e.Code
+	if e.Resource != "" {
+		head += " " + e.Resource
+	}
+	return "[" + head + "] " + e.Err.Error()
+}
+
+func (e *CodedError) Unwrap() error { return e.Err }
+
+// coded gives err the code of the first known failure it carries, if any.
+func coded(err error) error {
+	var port *xrayplug.PortUnavailableError
+	switch {
+	case errors.Is(err, xrayplug.ErrNoBinary):
+		return &CodedError{Code: CodePluginMissing, Err: err}
+	case errors.As(err, &port):
+		return &CodedError{Code: CodePortUnavailable, Resource: port.Addr, Err: err}
+	case errors.Is(err, xrayplug.ErrOutboundInvalid):
+		return &CodedError{Code: CodeOutboundInvalid, Resource: xrayplug.RejectedOutbound(err), Err: err}
+	}
+	return err
 }
 
 // Stop shuts down every listener (TUN included) and the controller.
@@ -211,7 +252,9 @@ func Validate(homeDir string, configYAML []byte) error {
 
 // ValidateWithXray is like Validate, but explicitly specifies the Xray binary
 // path (needed on Android where libxray.so lives in nativeLibraryDir rather
-// than next to os.Executable()).
+// than next to os.Executable()). Every static check runs first; the plugin is
+// looked for last, so [CodePluginMissing] means the config itself passed and
+// only the plugin is missing.
 func ValidateWithXray(homeDir, xrayBin string, configYAML []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -226,6 +269,9 @@ func ValidateWithXray(homeDir, xrayBin string, configYAML []byte) error {
 	if _, err := parse(configYAML); err != nil {
 		return err
 	}
+	if _, err := extractSelections(configYAML); err != nil {
+		return err
+	}
 	x, err := xrayplug.Extract(configYAML)
 	if err != nil {
 		return fmt.Errorf("xray plugin: %w", err)
@@ -234,10 +280,7 @@ func ValidateWithXray(homeDir, xrayBin string, configYAML []byte) error {
 		xrayBin = defaultXrayBin()
 	}
 	if err := xrayplug.ValidateWithBinary(xrayBin, x); err != nil {
-		return fmt.Errorf("xray plugin: %w", err)
-	}
-	if _, err := extractSelections(configYAML); err != nil {
-		return err
+		return coded(fmt.Errorf("xray plugin: %w", err))
 	}
 	return nil
 }

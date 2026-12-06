@@ -12,6 +12,7 @@
 library;
 
 import '../core_bridge/core_controller.dart' show SysProxyObservation;
+import '../domain/generator.dart' show NodeConfigKey;
 
 /// `off | starting | on | stopping | unavailable | unknown` (runtime contract §3).
 enum ResourceState { off, starting, on, stopping, unavailable, unknown }
@@ -24,14 +25,20 @@ enum SessionOutcome { active, degraded, recovering, idle }
 /// "前态与回收"). [yaml] is the exact text the core accepted, so a restore
 /// never regenerates it or reads a different database row.
 class Deployment {
-  const Deployment({
+  /// The maps are copied, unmodifiable: what the generator's result holds
+  /// later does not change what this deployment runs.
+  Deployment({
     required this.rowId,
     required this.profileId,
     required this.contentHash,
     required this.yaml,
-    this.nameByNodeId = const {},
+    Map<int, String> nameByNodeId = const {},
+    Map<int, NodeConfigKey> configKeyByNodeId = const {},
+    Set<int> xrayNodeIds = const {},
     this.mixedPort,
-  });
+  })  : nameByNodeId = Map.unmodifiable(nameByNodeId),
+        configKeyByNodeId = Map.unmodifiable(configKeyByNodeId),
+        xrayNodeIds = Set.unmodifiable(xrayNodeIds);
 
   /// `applied_configs.id` of the row recorded for this load.
   final int rowId;
@@ -42,6 +49,26 @@ class Deployment {
   /// Node id → generated proxy name in [yaml], to compare the stored
   /// choices (by node id) with what the core selects (by name).
   final Map<int, String> nameByNodeId;
+
+  /// Node id → identity of the stored node its proxy in [yaml] was
+  /// generated from (ProfileRepo nodeConfigKey), for the nodes whose proxy
+  /// runs as generated (GenResult.configKeyByNodeId, after the overrides):
+  /// what this deployment runs, whatever the rows say later. A node without
+  /// a key is not trackable.
+  final Map<int, NodeConfigKey> configKeyByNodeId;
+
+  /// The nodes [yaml] runs on the Xray plugin, after the overrides
+  /// (GenResult.xrayRunIds): the backend each node actually got, whatever
+  /// its stored engine asked for or the generator placed.
+  final Set<int> xrayNodeIds;
+
+  /// The node [name] stands for in [yaml]; null for a group or a built-in.
+  int? nodeIdOf(String name) {
+    for (final e in nameByNodeId.entries) {
+      if (e.value == name) return e.key;
+    }
+    return null;
+  }
 
   /// The app's proxy port this deployment listens on and was checked on
   /// (desktop; null on Android, which serves through the VPN). A restore of
@@ -172,6 +199,11 @@ class DeployAttempt {
   /// apart), set when the shadow comparison finishes; null before, or
   /// with the comparison off.
   String? planId;
+
+  /// Completes once [planId] is settled for this attempt (at once with the
+  /// comparison off). The applier's shadowSettled is about the latest
+  /// build, which may finish before this attempt's evidence is written.
+  Future<void> planSettled = Future<void>.value();
 }
 
 /// What happened when a failed switch tried to put the previous deployment back.
