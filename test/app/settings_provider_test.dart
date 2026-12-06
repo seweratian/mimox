@@ -9,21 +9,26 @@ void main() {
 
   Future<(M1Fixture, ProviderContainer)> openProviders() async {
     final fixture = await openM1();
-    final container = ProviderContainer.test(overrides: [appStateProvider.overrideWith((ref) => fixture.state)]);
+    final container = ProviderContainer.test(
+      overrides: [appStateProvider.overrideWith((ref) => fixture.state)],
+    );
     return (fixture, container);
   }
 
-  test('keeps the original settings subscription after a profile switch', () async {
-    final (fixture, container) = await openProviders();
-    await fixture.state.setActive(fixture.ids['A']!);
-    final subscription = container.listen(settingsProvider, (_, _) {});
-    final settings = subscription.read();
+  test(
+    'keeps the original settings subscription after a profile switch',
+    () async {
+      final (fixture, container) = await openProviders();
+      await fixture.state.setActive(fixture.ids['A']!);
+      final subscription = container.listen(settingsProvider, (_, _) {});
+      final settings = subscription.read();
 
-    await fixture.state.setActive(fixture.ids['B']!);
-    expect(fixture.state.active?.id, fixture.ids['B']);
-    expect(subscription.read(), same(settings));
-    expect(settings, same(fixture.state.settings));
-  });
+      await fixture.state.setActive(fixture.ids['B']!);
+      expect(fixture.state.active?.id, fixture.ids['B']);
+      expect(subscription.read(), same(settings));
+      expect(settings, same(fixture.state.settings));
+    },
+  );
 
   test('notifies existing subscribers when a setting changes', () async {
     final (fixture, container) = await openProviders();
@@ -39,15 +44,18 @@ void main() {
     expect(seen, ['fake-ip']);
   });
 
-  test('disposes settings with AppState even without a settings subscription', () async {
-    final (fixture, container) = await openProviders();
-    final settings = container.read(appStateProvider).settings;
-    expect(settings, same(fixture.state.settings));
-    final write = settings.setAdvanced('dns.enhanced-mode', 'fake-ip');
+  test(
+    'disposes settings with AppState even without a settings subscription',
+    () async {
+      final (fixture, container) = await openProviders();
+      final settings = container.read(appStateProvider).settings;
+      expect(settings, same(fixture.state.settings));
+      final write = settings.setAdvanced('dns.enhanced-mode', 'fake-ip');
 
-    container.dispose();
+      container.dispose();
 
-    await write;
-    expect(() => settings.addListener(() {}), throwsFlutterError);
-  });
+      await write;
+      expect(() => settings.addListener(() {}), throwsFlutterError);
+    },
+  );
 }
