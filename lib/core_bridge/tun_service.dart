@@ -259,20 +259,14 @@ class TunService {
   }
 
   /// The one judgment of a capture write's own outcome, in its deadline or
-  /// after it ([ended]: its exit code and output; null: it did not start),
-  /// sent at [sentAt]. It did not start, or did not reach the pipe (exit 3):
-  /// not sent. Exit 0 with a reply [decode] reads as a status (one the
-  /// caller in time reads the same way, [_call]): the original request's
+  /// after it ([read]: its exit code and output decoded once, [_read]; null:
+  /// it did not start), sent at [sentAt]. It did not start, or did not reach
+  /// the pipe (exit 3): not sent. Exit 0 with a reply that is a status (the
+  /// caller in time gets the same one, [_command]): the original request's
   /// receipt, a refusal too. Anything else (no reply, one that is not a
   /// status) may have been delivered: unanswered, with why. Its outcome,
   /// once it ended; it never fails.
-  Future<SvcOutcome> _judge(
-    String cmd,
-    Future<(int, String)?> ended,
-    Completer<void> own,
-    int sentAt,
-    TunStatus Function(String out) decode,
-  ) {
+  Future<SvcOutcome> _judge(String cmd, Future<_Reply?> read, Completer<void> own, int sentAt) {
     SvcOutcome unanswered(String how) {
       _unanswered ??= 'mimox-core svc $cmd ended $how: whether the service ran it is not known';
       _since = max(_since, sentAt);
@@ -280,16 +274,11 @@ class TunService {
       return (reached: true, reply: null);
     }
 
-    return ended.then<SvcOutcome>((r) {
-      if (r == null) return (reached: false, reply: null);
-      final (code, out) = r;
-      if (code == 3) return (reached: false, reply: null);
-      if (code != 0 || out.trim().isEmpty) return unanswered('without a reply (exit $code)');
-      try {
-        return (reached: true, reply: decode(out));
-      } on StateError catch (e) {
-        return unanswered('with a reply that is not a status (${_short(e.message)})');
-      }
+    return read.then<SvcOutcome>((r) {
+      if (r == null || r.code == 3) return (reached: false, reply: null);
+      if (r.reply case final t? when r.code == 0) return (reached: true, reply: t);
+      if (r.code != 0 || r.out.trim().isEmpty) return unanswered('without a reply (exit ${r.code})');
+      return unanswered('with a reply that is not a status (${_short(r.why ?? 'none given')})');
     }, onError: (Object _) => unanswered('with its output unread')).whenComplete(() {
       // No longer running, before whatever waits for it goes on.
       _late.remove(own.future);
@@ -311,7 +300,7 @@ class TunService {
     final before = _ended;
     _ended = Future.wait([before, own.future]);
     final sentAt = _nowMs;
-    _judge(cmd, ended, own, sentAt, (out) => _status(_decode(cmd, out, const {}), cmd: cmd)).ignore();
+    _judge(cmd, ended.then((r) => r == null ? null : _read(cmd, r, const {})), own, sentAt).ignore();
     _overdue(own, sentAt);
   }
 
@@ -343,32 +332,50 @@ class TunService {
     return '$dir${Platform.pathSeparator}mimox-svc.exe';
   }
 
-  /// One `mimox-core svc` call. With [budget] (the host's capture writes,
-  /// M4-WIN-02) the whole call has that deadline; past it the call throws
-  /// [TimeoutException], and whether the service acted is not known. Such
-  /// a write goes after every earlier one has ended ([_write]); one that
-  /// cannot is not sent ([SvcNotSent]), nor one [wanted] no longer wants
-  /// when its turn comes. What it throws never carries the request's
-  /// credentials ([_redact]).
-  Future<Map<String, Object?>?> _call(Map<String, Object?> req, {Duration? budget, bool Function()? wanted}) async {
+  /// One `mimox-core svc` call without a deadline: its JSON reply (null: the
+  /// service is not there). A write waits for earlier late ones to settle
+  /// first. What it throws never carries the request's credentials
+  /// ([_redact]).
+  Future<Map<String, Object?>?> _call(Map<String, Object?> req) async {
     final cmd = '${req['cmd']}';
-    final args = ['svc', jsonEncode(req)];
-    StateError failed(String what) => StateError(_redact('mimox-core svc $cmd: $what', req));
-    final writes = cmd != 'status' && cmd != 'conns';
-    if (writes && budget == null && unsettledWrite != null) {
+    if (cmd != 'status' && cmd != 'conns' && unsettledWrite != null) {
       if (await settle(_settleWait) case final why?) throw SvcNotSent('mimox-core svc $cmd: not sent: $why');
     }
-    final int code;
-    final String text;
+    final (code, out) = await _run(req, () async {
+      final r = await Process.run(DesktopCore.coreExe(), ['svc', jsonEncode(req)], stdoutEncoding: utf8);
+      return (r.exitCode, '${r.stdout}');
+    });
+    return code == 3 ? null : _decode(cmd, out, req);
+  }
+
+  /// A capture write [req]. With [budget] (the host's capture writes,
+  /// M4-WIN-02) the whole call has that deadline; past it the call throws
+  /// [SvcLate], and whether the service acted is not known. Such a write
+  /// goes after every earlier one has ended ([_write]); one that cannot is
+  /// not sent ([SvcNotSent]), nor one [wanted] no longer wants when its turn
+  /// comes. Its reply is the one [_judge] judges: a status, or a
+  /// [StateError] that says why not.
+  Future<TunStatus> _command(Map<String, Object?> req, {Duration? budget, bool Function()? wanted}) async {
+    final cmd = '${req['cmd']}';
+    if (budget == null) return _status(await _call(req), cmd: cmd);
+    final r = await _run(req, () => _write(cmd, ['svc', jsonEncode(req)], budget, wanted, req));
+    if (r.code == 3) {
+      // Not installed / not running. A pipe that is there but refused (a
+      // denied access, busy) says nothing of the capture: not sent.
+      final out = r.out.trim().split('\n').last.trim();
+      if (!_absent(out)) throw SvcNotSent(_redact('mimox-core svc $cmd: not sent: $out', req));
+      return TunStatus.notInstalled;
+    }
+    if (r.reply case final t? when r.code == 0) return t;
+    throw StateError(r.out.trim().isEmpty || r.why == null ? 'mimox-core svc $cmd: no reply (exit ${r.code})' : r.why!);
+  }
+
+  /// Runs [run] for [req], its failures said without [req]'s credentials.
+  Future<T> _run<T>(Map<String, Object?> req, Future<T> Function() run) async {
+    final cmd = '${req['cmd']}';
+    StateError failed(String what) => StateError(_redact('mimox-core svc $cmd: $what', req));
     try {
-      if (budget == null) {
-        final r = await Process.run(DesktopCore.coreExe(), args, stdoutEncoding: utf8);
-        (code, text) = (r.exitCode, '${r.stdout}');
-      } else if (writes) {
-        (code, text) = await _write(cmd, args, budget, wanted, (out) => _status(_decode(cmd, out, req), cmd: cmd));
-      } else {
-        (code, text) = await _runWithin(args, budget);
-      }
+      return await run();
     } on TimeoutException {
       rethrow;
     } on SvcNotSent {
@@ -377,19 +384,26 @@ class TunService {
       // A ProcessException prints the command line, the request with it.
       String what(Object e) => e is ProcessException ? e.message : '$e';
       if (e is _NotStarted) throw SvcNotSent(failed('not started: ${what(e.cause)}').message);
-      if (budget == null && e is ProcessException) throw SvcNotSent(failed('not started: ${what(e)}').message);
+      // Process.run did not start it.
+      if (e is ProcessException) throw SvcNotSent(failed('not started: ${what(e)}').message);
       // Started: it may have been delivered, its output is not read.
       throw failed('no reply read: ${what(e)}');
     }
-    if (code == 3) {
-      // Not installed / not running. A pipe that is there but refused (a
-      // denied access, busy) says nothing of the capture: a write with a
-      // budget was then not sent.
-      final out = text.trim().split('\n').last.trim();
-      if (budget != null && writes && !_absent(out)) throw SvcNotSent(failed('not sent: $out').message);
-      return null;
+  }
+
+  /// What a capture write [cmd] ended with ([r]: its exit code and output),
+  /// decoded once: the status it printed, or why that is not one (never
+  /// failing, never with [req]'s credentials).
+  static _Reply _read(String cmd, (int, String) r, Map<String, Object?> req) {
+    final (code, out) = r;
+    if (code == 3) return (code: code, out: out, reply: null, why: null);
+    try {
+      return (code: code, out: out, reply: _status(_decode(cmd, out, req), cmd: cmd), why: null);
+    } catch (e) {
+      // Whatever it is: the judgment never fails.
+      final why = e is StateError ? e.message : 'mimox-core svc $cmd: not a status (${e.runtimeType})';
+      return (code: code, out: out, reply: null, why: why);
     }
-    return _decode(cmd, text, req);
   }
 
   /// The one decoding of what `mimox-core svc` printed for [req] (not exit
@@ -458,12 +472,12 @@ class TunService {
   /// ([_judge]); the client ends by itself (its pipe has a deadline).
   /// Past the budget it throws [SvcLate]; started, with its output unread,
   /// a [StateError] (it may have been delivered).
-  Future<(int, String)> _write(
+  Future<_Reply> _write(
     String cmd,
     List<String> args,
     Duration budget,
     bool Function()? wanted,
-    TunStatus Function(String out) decode,
+    Map<String, Object?> req,
   ) async {
     final clock = Stopwatch()..start();
     final before = _ended;
@@ -478,8 +492,10 @@ class TunService {
       final sentAt = _nowMs;
       final starting = startProcess(DesktopCore.coreExe(), args);
       final ended = starting.then<(int, String)?>(_output, onError: (Object _) => null);
+      // Decoded once: the caller in time and the judgment read the same.
+      final read = ended.then((r) => r == null ? null : _read(cmd, r, req));
       sent = true;
-      final outcome = _judge(cmd, ended, own, sentAt, decode);
+      final outcome = _judge(cmd, read, own, sentAt);
       try {
         await starting.timeout(left);
       } on TimeoutException {
@@ -489,9 +505,9 @@ class TunService {
         throw _NotStarted(e);
       }
       final rest = budget - clock.elapsed;
-      final (int, String)? r;
+      final _Reply? r;
       try {
-        r = await ended.timeout(rest > Duration.zero ? rest : Duration.zero);
+        r = await read.timeout(rest > Duration.zero ? rest : Duration.zero);
       } on TimeoutException {
         _overdue(own, sentAt);
         throw SvcLate('no answer within ${budget.inMilliseconds} ms', outcome);
@@ -543,31 +559,46 @@ class TunService {
   /// not one, [_decode]), not a value read as its default.
   static TunStatus _status(Map<String, Object?>? j, {String cmd = 'status'}) {
     if (j == null) return TunStatus.notInstalled;
-    T? field<T>(String k) => switch (j[k]) {
-      null => null,
-      final T v => v,
-      final v => throw StateError(_short('mimox-core svc $cmd: not a status: $k is ${jsonEncode(v)}')),
+    // Why names the field, never its value or a key the service chose.
+    Never bad(String why) => throw StateError('mimox-core svc $cmd: not a status: $why');
+    String kind(Object? v) => switch (v) {
+      null => 'null',
+      bool _ => 'a bool',
+      num _ => 'a number',
+      String _ => 'text',
+      List _ => 'a list',
+      _ => 'an object',
     };
-    final stats = <String, int>{};
-    for (final e in (field<Map>('stats') ?? const {}).entries) {
-      if (e.value is! num) throw StateError(_short('mimox-core svc $cmd: not a status: stats.${e.key} is ${jsonEncode(e.value)}'));
-      stats['${e.key}'] = (e.value as num).toInt();
-    }
+    T? field<T>(String k) => !j.containsKey(k) ? null : (j[k] is T ? j[k] as T : bad('$k is ${kind(j[k])}'));
+    T need<T>(String k) => field<T>(k) ?? bad('$k is missing');
+    int? count(Object? v, String what) => switch (v) {
+      null => null,
+      num n when n == n.truncateToDouble() && n >= 0 && n <= _maxCount => n.toInt(),
+      _ => bad('$what is not a count'),
+    };
+    final ok = need<bool>('ok');
+    final running = need<bool>('running');
+    final rules = count(field<num>('rules'), 'rules');
+    final stats = {for (final e in (field<Map>('stats') ?? const {}).entries) '${e.key}': count(e.value, 'a stats value')!};
     return TunStatus(
       installed: true,
-      running: field<bool>('running') ?? false,
+      running: running,
       proxify: field<bool>('proxify') ?? false,
       only: field<bool>('only') ?? false,
       version: int.tryParse('${j['version'] ?? 0}') ?? 0,
       build: field<String>('build'),
       stats: stats,
-      rules: field<num>('rules')?.toInt() ?? 0,
-      error: field<bool>('ok') ?? false ? null : field<String>('error'),
+      rules: rules ?? 0,
+      error: ok ? null : field<String>('error'),
       stopped: field<String>('stopped'),
       engine: field<String>('engine'),
       ndis: field<bool>('ndis') ?? false,
     );
   }
+
+  /// The largest count a status carries: a whole number JSON and a double
+  /// both hold exactly. Infinity (1e309 decodes as it) is past it.
+  static const _maxCount = 1 << 53;
 
   Future<TunStatus> status() async => _status(await _call({'cmd': 'status'}));
 
@@ -665,7 +696,7 @@ class TunService {
     Duration? budget,
     bool Function()? wanted,
   }) async =>
-      _status(cmd: proxify ? 'proxify' : 'start', await _call(budget: budget, wanted: wanted, {
+      _command(budget: budget, wanted: wanted, {
         // M6a: the same parameters run the process proxy without TUN.
         'cmd': proxify ? 'proxify' : 'start',
         'tun': {
@@ -678,13 +709,13 @@ class TunService {
           if (only) 'only': true,
           if (proxify) 'engine': 'ndis',
         },
-      }));
+      });
 
   Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) async =>
-      _status(await _call({'cmd': 'stop'}, budget: budget, wanted: wanted), cmd: 'stop');
+      _command({'cmd': 'stop'}, budget: budget, wanted: wanted);
 
   Future<TunStatus> stopProxify({Duration? budget, bool Function()? wanted}) async =>
-      _status(await _call({'cmd': 'proxify_stop'}, budget: budget, wanted: wanted), cmd: 'proxify_stop');
+      _command({'cmd': 'proxify_stop'}, budget: budget, wanted: wanted);
 
   /// Runs `mimox-svc install` elevated: Windows shows its UAC prompt and the
   /// user approves it. Returns an error text, or null when installed.
@@ -894,6 +925,10 @@ class SvcNotSent extends StateError {
 /// the service's reply to it as a status (null: none, or one that is not
 /// a status: unknown).
 typedef SvcOutcome = ({bool reached, TunStatus? reply});
+
+/// What one `mimox-core svc` call ended with ([TunService._read]): its exit
+/// [code] and output, and the status it printed or why it is not one.
+typedef _Reply = ({int code, String out, TunStatus? reply, String? why});
 
 /// A capture write past its budget ([TunService._write]): its [outcome],
 /// once its process ended; it never fails.

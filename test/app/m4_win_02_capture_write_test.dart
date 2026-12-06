@@ -239,8 +239,8 @@ class _Pipe {
   Completer<void>? statusGate;
   bool statusWaiting = false;
 
-  /// A start's reply has a field of the wrong type.
-  bool malformedStart = false;
+  /// What a start is answered with instead of the status (null: the status).
+  String? startReply;
 
   /// The next [cmd] reaches the service and waits there until [runHeld].
   void hold(String cmd) {
@@ -308,7 +308,7 @@ class _Pipe {
       _run!.future.then((_) {
         final reply = _apply(cmd);
         if (!client.isCompleted) {
-          client.complete((0, malformedStart && cmd == 'start' ? '{"ok":true,"running":"yes","version":5}' : reply));
+          client.complete((0, cmd == 'start' ? startReply ?? reply : reply));
         }
       });
       if (breaks) clientExits();
@@ -1119,23 +1119,35 @@ void main() {
       );
     });
 
-    test('a late start whose reply is not a status: unknown, the hold it lent stays (maybe delivered), and the '
-        'caller sees no unhandled error', () async {
-      final (f, _) = await _open(capture: true);
-      final pipe = _Pipe()..malformedStart = true;
-      pipe.hold('start');
-      f.state
-        ..tunService = pipe.client()
-        ..captureWriteBudget = const Duration(milliseconds: 300);
-      final connecting = f.state.connect();
-      await until(() => pipe.holding);
-      await connecting; // past its deadline
-      pipe.runHeld();
-      await until(() => '${f.state.tunService.unsettledWrite}'.contains('not a status'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      expect(f.state.captureHeld, isTrue);
-      expect(f.state.tunService.unsettledWrite, contains('running is'));
-    });
+    for (final (name, reply, why) in [
+      ('running of the wrong type', '{"ok":true,"running":"yes","version":"5"}', 'running is text'),
+      ('without running', '{"ok":true,"rules":0,"version":"5"}', 'running is missing'),
+      ('rules 1e309', '{"ok":true,"running":true,"rules":1e309,"version":"5"}', 'rules is not a count'),
+      (
+        'stats 1e309',
+        '{"ok":true,"running":true,"rules":0,"stats":{"tcp":1e309},"version":"5"}',
+        'a stats value is not a count',
+      ),
+    ]) {
+      test('a late start whose reply is not a status ($name): unknown, the hold it lent stays (maybe delivered), '
+          'the field and why are kept, and the caller sees no unhandled error', () async {
+        final (f, _) = await _open(capture: true);
+        final pipe = _Pipe()..startReply = reply;
+        pipe.hold('start');
+        f.state
+          ..tunService = pipe.client()
+          ..captureWriteBudget = const Duration(milliseconds: 300);
+        final connecting = f.state.connect();
+        await until(() => pipe.holding);
+        await connecting; // past its deadline
+        pipe.runHeld();
+        await until(() => '${f.state.tunService.unsettledWrite}'.contains('not a status'));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(f.state.captureHeld, isTrue);
+        expect(f.state.tunService.unsettledWrite, contains('not a status: $why)'));
+        expect(f.state.tunService.unsettledWrite, isNot(contains('1e309')));
+      });
+    }
 
     test('a stop refused at the pipe (access denied) was not sent: the capture stays held, and released once '
         'the pipe lets it through', () async {
