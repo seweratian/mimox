@@ -147,11 +147,15 @@ class _FakeTun extends TunService {
   Future<TunStatus> status() async =>
       const TunStatus(installed: true, version: TunStatus.wantVersion);
   @override
-  Future<TunStatus> stop() async =>
+  Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) async =>
       const TunStatus(installed: true, version: TunStatus.wantVersion);
   @override
-  Future<TunStatus> stopProxify() async =>
+  Future<TunStatus> stopProxify({Duration? budget, bool Function()? wanted}) async =>
       const TunStatus(installed: true, version: TunStatus.wantVersion);
+
+  /// Read as the host reads it: nothing captured (no process is started).
+  @override
+  Future<CaptureRead> readCapture({required Duration budget}) async => const CaptureRead('off', 'fake status');
 }
 
 Future<HttpServer> _mockMihomo() async {

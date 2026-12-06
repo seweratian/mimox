@@ -433,13 +433,43 @@ class FakeTun extends TunService {
   @override
   Future<TunStatus> status() async => current;
   @override
-  Future<TunStatus> stop() async {
+  Future<TunStatus> stop({Duration? budget, bool Function()? wanted}) async {
+    if (wanted != null && !wanted()) throw SvcNotSent('mimox-core svc stop: not sent: no longer wanted');
     if (stopFails) throw const SocketException('service did not answer');
     return current = const TunStatus(installed: true, version: TunStatus.wantVersion);
   }
 
   @override
-  Future<TunStatus> stopProxify() => stop();
+  Future<TunStatus> stopProxify({Duration? budget, bool Function()? wanted}) => stop(budget: budget, wanted: wanted);
+
+  /// The app's own start takes the capture (no process is started).
+  @override
+  Future<TunStatus> start({
+    required int corePort,
+    required String user,
+    required String pass,
+    required List<TunRule> rules,
+    String stack = 'mixed',
+    bool ipv6 = false,
+    bool proxify = false,
+    bool only = false,
+    Duration? budget,
+    bool Function()? wanted,
+  }) async {
+    if (wanted != null && !wanted()) throw SvcNotSent('mimox-core svc start: not sent: no longer wanted');
+    return current = TunStatus(installed: true, running: !proxify, proxify: proxify, version: TunStatus.wantVersion);
+  }
+
+  /// [status], read the way the host records it (no process is started).
+  @override
+  Future<CaptureRead> readCapture({required Duration budget}) async {
+    try {
+      final t = await status();
+      return CaptureRead(t.proxify ? 'proxify' : (t.running ? 'tun' : 'off'), 'fake status');
+    } catch (e) {
+      return CaptureRead.unknown('fake: $e');
+    }
+  }
 }
 
 class M1Fixture {
@@ -457,6 +487,8 @@ Future<M1Fixture> openM1({
   Map<String, Object> prefs = const {},
   ScriptedCore Function(FakeMihomo)? makeCore,
   bool? sessionHostSupported,
+  Directory? dataDir,
+  TunService? tun,
 }) async {
   // The test binding answers every HTTP request with 400 otherwise.
   HttpOverrides.global = null;
@@ -468,12 +500,15 @@ Future<M1Fixture> openM1({
   final proxyPort = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   proxyPort.listen((s) => s.destroy());
   addTearDown(proxyPort.close);
-  final dir = await Directory.systemTemp.createTemp('mimox-m1-');
-  addTearDown(() async {
-    try {
-      await dir.delete(recursive: true);
-    } catch (_) {}
-  });
+  // The same folder again: a new run of the app on the data it left.
+  final dir = dataDir ?? await Directory.systemTemp.createTemp('mimox-m1-');
+  if (dataDir == null) {
+    addTearDown(() async {
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+    });
+  }
   SharedPreferences.setMockInitialValues({'update.onConnect': false, 'desktop.sysProxy': false, ...prefs});
   final core = (makeCore ?? ScriptedCore.new)(mihomo);
   final state = await AppState.openForTest(
@@ -482,8 +517,10 @@ Future<M1Fixture> openM1({
     prefs: await SharedPreferences.getInstance(),
     dataDir: dir,
     sessionHostSupported: sessionHostSupported,
+    tunService: tun ?? FakeTun(),
+    // A service given is one this platform has, from startup on.
+    tunSupported: tun == null ? null : true,
   );
-  state.tunService = FakeTun();
   state.settings.mixedPort = proxyPort.port;
   // The host's last write and the session lock end before the folder goes.
   addTearDown(() {
