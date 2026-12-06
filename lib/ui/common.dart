@@ -85,32 +85,66 @@ Future<String?> promptText(
   String? hint,
   String? ok,
   bool obscure = false,
-}) async {
-  ok ??= tr('保存');
-  final ctl = TextEditingController(text: initial);
-  try {
-    return await showDialog<String>(
+}) =>
+    showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          obscureText: obscure,
-          decoration: InputDecoration(hintText: hint),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('取消'))),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, ctl.text),
-            child: Text(ok!),
-          ),
-        ],
+      builder: (_) => _PromptTextDialog(
+        title: title,
+        initial: initial,
+        hint: hint,
+        ok: ok ?? tr('保存'),
+        obscure: obscure,
       ),
     );
-  } finally {
-    ctl.dispose();
+
+class _PromptTextDialog extends StatefulWidget {
+  const _PromptTextDialog({
+    required this.title,
+    required this.ok,
+    this.initial,
+    this.hint,
+    this.obscure = false,
+  });
+
+  final String title;
+  final String? initial;
+  final String? hint;
+  final String ok;
+  final bool obscure;
+
+  @override
+  State<_PromptTextDialog> createState() => _PromptTextDialogState();
+}
+
+class _PromptTextDialogState extends State<_PromptTextDialog> {
+  late final _ctl = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
   }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        content: TextField(
+          controller: _ctl,
+          autofocus: true,
+          obscureText: widget.obscure,
+          decoration: InputDecoration(hintText: widget.hint),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, _ctl.text),
+            child: Text(widget.ok),
+          ),
+        ],
+      );
 }
 
 Future<T?> push<T>(BuildContext context, Widget page) =>
