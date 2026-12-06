@@ -177,3 +177,7 @@ jobs:
       - name: Compile Android Kotlin
         working-directory: android
         run: ./gradlew :app:compileDebugKotlin --no-daemon
+      # Plain Kotlin under android/app/src/test (no device).
+      - name: Android JVM unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon

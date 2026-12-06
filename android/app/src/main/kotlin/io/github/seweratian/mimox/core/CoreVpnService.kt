@@ -48,7 +48,7 @@ class CoreVpnService : VpnService() {
     private val clients = mutableListOf<Messenger>()
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
         when (msg.what) {
-            CoreProtocol.MSG_REGISTER -> msg.replyTo?.let { clients += it; pushState(it) }
+            CoreProtocol.MSG_REGISTER -> msg.replyTo?.let { clients += it; pushState(it, stateFrame()) }
             CoreProtocol.MSG_UNREGISTER -> msg.replyTo?.let { clients -= it }
             CoreProtocol.MSG_VALIDATE, CoreProtocol.MSG_RELOAD, CoreProtocol.MSG_CALL -> handleRequest(msg)
         }
@@ -103,6 +103,13 @@ class CoreVpnService : VpnService() {
     private var mtu = MTU
     private var state = State.IDLE
     private var runSeq = 0
+
+    /** Session facts (M4-AND-01). This service object, for the UI to tell a restart. */
+    private val instanceId = randomSecret().take(16)
+    /** The system revoked the VPN since the last start. */
+    private var revoked = false
+    /** The [runSeq] whose core runs; -1 when none. Set on [worker]. */
+    @Volatile private var coreRun = -1
     private var lastError: String? = null
     private var secret: String = ""
 
@@ -305,13 +312,16 @@ class CoreVpnService : VpnService() {
         activeNode = null
         ticks = 0
         notifiedRunning = false
+        revoked = false
         setState(State.STARTING)
         worker.execute {
             if (coreRunning) {
                 NativeCore.nativeStop()
                 coreRunning = false
+                coreRun = -1
             }
             val err = runCatching { startCore(o) }.getOrElse { it.message ?: it.toString() }
+            if (err == null) coreRun = seq
             main.post {
                 if (seq != runSeq) return@post
                 if (err == null) {
@@ -472,6 +482,7 @@ class CoreVpnService : VpnService() {
             if (coreRunning) {
                 NativeCore.nativeStop()
                 coreRunning = false
+                coreRun = -1
             }
             main.post {
                 if (seq != runSeq) return@post
@@ -499,6 +510,7 @@ class CoreVpnService : VpnService() {
 
     /** SPEC F-RUN-10: the user revoked the VPN or another VPN took over. */
     override fun onRevoke() {
+        revoked = true
         stop("VPN was revoked by the system or another VPN app")
     }
 
@@ -639,17 +651,32 @@ class CoreVpnService : VpnService() {
         // Both quick settings tiles reflect the new state.
         refreshTiles(this)
         if (s == State.IDLE || s == State.STARTING || s == State.RUNNING) lastError = null
-        clients.toList().forEach { pushState(it) }
+        // One frame for every client: the same facts, read once.
+        val frame = stateFrame()
+        clients.toList().forEach { pushState(it, frame) }
     }
 
-    private fun pushState(client: Messenger) {
-        val data = Bundle().apply {
+    /**
+     * The state frame now. [coreRun] is written on [worker]: it is read once
+     * here, and the frame's core_run and auth both come from that read
+     * ([SessionFrame.of]).
+     */
+    private fun stateFrame(): Bundle {
+        val f = SessionFrame.of(instanceId, runSeq, coreRun, revoked)
+        return Bundle().apply {
             putString(CoreProtocol.KEY_STATE, state.name)
             putString(CoreProtocol.KEY_ERROR, lastError)
             putString(CoreProtocol.KEY_SECRET, secret)
+            putString(CoreProtocol.KEY_INSTANCE, f.instance)
+            putInt(CoreProtocol.KEY_GENERATION, f.generation)
+            putInt(CoreProtocol.KEY_CORE_RUN, f.coreRun)
+            f.auth?.let { putString(CoreProtocol.KEY_AUTH, it) }
         }
+    }
+
+    private fun pushState(client: Messenger, frame: Bundle) {
         try {
-            client.send(Message.obtain(null, CoreProtocol.MSG_STATE).apply { this.data = data })
+            client.send(Message.obtain(null, CoreProtocol.MSG_STATE).apply { this.data = Bundle(frame) })
         } catch (e: RemoteException) {
             clients -= client
         }
