@@ -16,15 +16,27 @@ import '../domain/member_ref.dart';
 import '../domain/overrides.dart';
 import '../domain/yaml_writer.dart';
 import '../l10n/l10n.dart';
+import 'runtime_facts.dart';
 import 'xray_ports.dart';
 
 class ApplyOutcome {
   ApplyOutcome.ok(this.gen, this.warnings, {this.scriptLogs = const {}})
       : ok = true,
         layer = null,
-        error = null;
-  ApplyOutcome.fail(this.layer, this.error, {this.gen, this.warnings = const [], this.scriptLogs = const {}})
+        error = null,
+        recovery = null,
+        cleanupError = null;
+  ApplyOutcome.fail(this.layer, this.error,
+      {this.gen, this.warnings = const [], this.scriptLogs = const {}, this.recovery, this.cleanupError})
       : ok = false;
+
+  /// A failed cold start whose core could not be confirmed stopped: why
+  /// (next to [error], the start's own failure).
+  final String? cleanupError;
+
+  /// Set when a hot reload failed and the previous deployment had to be put
+  /// back (runtime contract R1): whether that worked, and why not.
+  final RecoveryResult? recovery;
 
   /// console.log output of script overrides, by override id.
   final Map<int, List<String>> scriptLogs;
@@ -40,13 +52,34 @@ class ApplyOutcome {
 
 /// Turns a profile into a running config as one transaction (SPEC §3.9):
 /// candidate → static check → core check → apply → health check → commit,
-/// otherwise roll back to the last config that ran successfully.
+/// otherwise put back the deployment that was serving before (M1-WIN-01).
 class ConfigApplier {
   ConfigApplier(this.repo, this.core, this.dataDir);
+
+  /// The whole selection restore after a rollback, every request included
+  /// (tests shorten it).
+  Duration selectionRestoreDeadline = const Duration(seconds: 5);
 
   final ProfileRepo repo;
   final CoreController core;
   final Directory dataDir;
+
+  /// The deployment this applier loaded and saw healthy, while the core
+  /// still runs it. Null when the core is off, when it was started outside
+  /// this applier (tile, boot, UI restart), or when a restore failed: then
+  /// what the core serves is not proven (runtime contract §3 "unknown").
+  Deployment? get serving => _serving;
+  Deployment? _serving;
+
+  /// The core stopped or this process lost track of it.
+  void forgetServing() => _serving = null;
+
+  /// The last deployment attempt (also a dry run) and its evidence.
+  DeployAttempt? lastAttempt;
+
+  /// Number of attempts started; [DeployAttempt.seq] of the last one.
+  int get attemptSeq => _attemptSeq;
+  int _attemptSeq = 0;
 
   /// Loopback endpoints of the Xray nodes (SPEC §6.4).
   final xrayPorts = XrayPorts();
@@ -89,64 +122,139 @@ class ConfigApplier {
           status: 'candidate',
         ));
 
-    // ⑨ apply
+    // ⑨ apply. The previous deployment and the core's current selections
+    // are captured before the core is touched: a failed switch comes back
+    // to exactly this (R1), with the user's latest choices (P1-02).
     final wasRunning = core.isRunning;
-    String? err;
-    if (wasRunning) {
-      err = await core.reload(yaml);
-    } else if (startRequest != null) {
-      err = await _startAndWait(startRequest(yaml));
-    } else {
+    final previous = wasRunning ? _serving : null;
+    final attempt = DeployAttempt(
+      seq: ++_attemptSeq,
+      rowId: rowId,
+      profileId: profileId,
+      previous: previous,
+      previousLive: previous == null ? const LiveNotApplicable() : await _captureLive(),
+    );
+    lastAttempt = attempt;
+    if (!wasRunning && startRequest == null) {
       // dry run: validated but not applied
       await _setStatus(rowId, 'validated');
       return ApplyOutcome.ok(gen, warnings, scriptLogs: logs);
     }
-
-    // ⑩ health check
-    MihomoApi? api;
-    if (err == null) {
-      final ep = await core.endpoint();
-      if (ep == null) {
-        err = tr('控制端点不可用');
-      } else {
-        api = MihomoApi(ep);
-        // Desktop: the app's own proxy port too (Android serves through the VPN).
-        final port = Platform.isAndroid ? null : managed.mixedPort;
-        if (!await _healthy(api, mixedPort: port)) err = tr('内核启动后 5 秒内没有响应');
+    // Fail closed (P1-03): a deployment is serving but its selections
+    // cannot be read, so a failed switch could not be rolled back exactly.
+    // Stop before the core is touched.
+    final capture = attempt.previousLive;
+    if (capture is LiveUnavailable) {
+      final why = tr('无法读取正在运行的策略组选择，切换已取消，内核没有改动：{0}', [capture.reason]);
+      try {
+        await _setStatus(rowId, 'failed', error: why);
+      } catch (_) {
+        // The row stays 'candidate' (never served); the outcome reports it.
       }
+      return ApplyOutcome.fail(tr('应用'), why, gen: gen, warnings: warnings, scriptLogs: logs);
+    }
+    final hash = sha256.convert(utf8.encode(yaml)).toString();
+    String? err;
+    MihomoApi? api;
+    // From here any exception is a failure of this attempt with a possible
+    // side effect in the core: it is compensated, never thrown past.
+    attempt.phase = DeployPhase.coreChanging;
+    // Desktop: the app's own proxy port too (Android serves through the VPN).
+    final port = Platform.isAndroid ? null : managed.mixedPort;
+    try {
+      err = wasRunning ? await core.reload(yaml) : await _startAndWait(startRequest!(yaml));
+      if (err == null) {
+        attempt.phase = DeployPhase.loaded;
+        // ⑩ health check
+        final ep = await core.endpoint();
+        if (ep == null) {
+          err = tr('控制端点不可用');
+        } else {
+          api = MihomoApi(ep);
+          if (await _healthy(api, mixedPort: port)) {
+            attempt.phase = DeployPhase.healthy;
+          } else {
+            err = tr('内核启动后 5 秒内没有响应');
+          }
+        }
+      }
+    } catch (e) {
+      err = '$e';
     }
 
-    // ⑪ commit or roll back
+    // ⑪ commit, or compensate and roll back
+    if (err == null) {
+      final deployment = Deployment(
+        rowId: rowId,
+        profileId: profileId,
+        contentHash: hash,
+        yaml: yaml,
+        nameByNodeId: Map.of(gen.nameByNodeId),
+        mixedPort: port,
+      );
+      try {
+        await db.transaction(() async {
+          await (db.update(db.appliedConfigs)
+                ..where((c) => c.profileId.equals(profileId) & c.status.isIn(['active', 'last_good'])))
+              .write(const AppliedConfigsCompanion(status: Value('superseded')));
+          await _setStatus(rowId, 'last_good');
+        });
+        _serving = deployment;
+        attempt.deployment = deployment;
+        attempt.phase = DeployPhase.committed;
+      } catch (e) {
+        // The core serves the new config but it could not be recorded:
+        // the record and the core must not disagree (P1-01).
+        err = tr('记录配置失败：{0}', ['$e']);
+      }
+    }
     if (err != null) {
       api?.close();
       if (gen.xrayPlugin != null) xrayPorts.reset();
-      await _setStatus(rowId, 'failed', error: err);
-      if (wasRunning) {
-        await _rollback(profileId);
-      } else if (core.isRunning) {
-        // Cold start failed health check: never leave an unhealthy core running
-        // or silently load an unrelated profile's last_good (SPEC §3.9 ⑪).
-        await core.stop();
+      if (wasRunning && previous != null) {
+        // Whatever the core runs now is unproven until the restore is
+        // checked. The candidate's 'failed' is recorded in the same
+        // transaction as the restored deployment.
+        _serving = null;
+        attempt.recovery = await _restoreFor(attempt, previous, 'failed', err);
+        return ApplyOutcome.fail(tr('应用'), err,
+            gen: gen, warnings: warnings, scriptLogs: logs, recovery: attempt.recovery);
       }
-      return ApplyOutcome.fail(tr('应用'), err, gen: gen, warnings: warnings, scriptLogs: logs);
+      try {
+        await _setStatus(rowId, 'failed', error: err);
+      } catch (_) {
+        // The history row stays 'candidate' (never 'last_good'): nothing
+        // claims it served; the outcome reports the failure.
+      }
+      if (wasRunning) {
+        _serving = null;
+        attempt.recovery = const RecoveryResult.noEvidence();
+      } else {
+        // Cold start failed: never leave the new core running or load any
+        // stored config instead (SPEC §3.9 ⑪, R1 "冷连无前态"). Stopped is
+        // recorded only once the core is.
+        _serving = null;
+        attempt.cleanupError = await _stopAfterFailedStart();
+        attempt.phase = attempt.cleanupError == null ? DeployPhase.stopped : DeployPhase.stopUnconfirmed;
+      }
+      return ApplyOutcome.fail(tr('应用'), err,
+          gen: gen,
+          warnings: warnings,
+          scriptLogs: logs,
+          recovery: attempt.recovery,
+          cleanupError: attempt.cleanupError);
     }
-    await db.transaction(() async {
-      await (db.update(db.appliedConfigs)
-            ..where((c) => c.profileId.equals(profileId) & c.status.isIn(['active', 'last_good'])))
-          .write(const AppliedConfigsCompanion(status: Value('superseded')));
-      await _setStatus(rowId, 'last_good');
-    });
     // The new config is already live and committed above (with x-mimox-select
     // applied inside the core). Synchronizing remaining selections via REST is
     // best-effort and retried once so a transient API error cannot throw past
     // the commit point and desync UI/DB from the running core.
     try {
-      for (var attempt = 0; attempt < 2; attempt++) {
+      for (var i = 0; i < 2; i++) {
         try {
           await restoreSelections(api!, profileId, gen);
           break;
         } catch (e) {
-          if (attempt == 0) {
+          if (i == 0) {
             await Future<void>.delayed(const Duration(milliseconds: 200));
             continue;
           }
@@ -213,35 +321,312 @@ class ConfigApplier {
       (db.update(db.appliedConfigs)..where((c) => c.id.equals(id)))
           .write(AppliedConfigsCompanion(status: Value(status), error: Value(error)));
 
-  /// Re-applies the last config that ran successfully (if the core is still up).
-  Future<void> _rollback(int profileId) async {
-    if (!core.isRunning) return;
-    final last = await (db.select(db.appliedConfigs)
-          ..where((c) => c.status.equals('last_good'))
-          ..orderBy([(c) => OrderingTerm.desc(c.createdAt)])
-          ..limit(1))
-        .getSingleOrNull();
-    if (last == null) return;
-    final f = File('${dataDir.path}/${last.relPath}');
-    if (await f.exists()) await core.reload(await f.readAsString());
+  /// The serving core's selections right now; why not when they cannot
+  /// be read.
+  Future<LiveCapture> _captureLive() async {
+    MihomoApi? api;
+    try {
+      final ep = await core.endpoint();
+      if (ep == null) return LiveUnavailable(tr('控制端点不可用'));
+      api = MihomoApi(ep);
+      final groups = await api.groups().timeout(const Duration(seconds: 3));
+      return LiveCaptured(LiveSelections(
+        now: {for (final g in groups) if (g.isSelect && g.now != null) g.name: g.now!},
+        fixed: {for (final g in groups) if (g.isAuto) g.name: g.fixed},
+      ));
+    } catch (e) {
+      return LiveUnavailable('$e');
+    } finally {
+      api?.close();
+    }
+  }
+
+  /// Rolls back an attempt that was committed but then failed in its caller
+  /// (attaching the UI, the system proxy, the TUN): the previous deployment
+  /// and its selections come back and the history records the rollback.
+  Future<RecoveryResult> rollBack(DeployAttempt attempt) async {
+    final previous = attempt.previous;
+    if (previous == null) {
+      attempt.recovery = const RecoveryResult.noEvidence();
+      return attempt.recovery!;
+    }
+    _serving = null;
+    attempt.recovery = await _restoreFor(attempt, previous, 'rolled_back', null);
+    return attempt.recovery!;
+  }
+
+  Future<RecoveryResult> _restoreFor(
+      DeployAttempt attempt, Deployment previous, String failedStatus, String? failedError) async {
+    attempt
+      ..phase = DeployPhase.rollingBack
+      ..failedRowStatus = failedStatus
+      ..failedRowError = failedError;
+    final r = await restore(previous,
+        live: attempt.previousLive,
+        failedRowId: attempt.rowId,
+        failedStatus: failedStatus,
+        failedError: failedError);
+    attempt.phase = r.restored ? DeployPhase.rolledBack : DeployPhase.rollbackFailed;
+    if (!r.restored && failedStatus == 'failed') {
+      // Nothing was restored, so there is nothing to record with it; the
+      // candidate that never served is still marked failed. A committed
+      // row keeps its status: what the core runs is unknown.
+      try {
+        await _setStatus(attempt.rowId, 'failed', error: failedError);
+      } catch (_) {
+        // Stays 'candidate', never 'last_good'; the outcome reports the failure.
+      }
+    }
+    return r;
+  }
+
+  /// Retries the history record of a restore whose core part succeeded
+  /// but whose database update failed ([RecoveryResult.recordError]).
+  /// Only while the restored deployment is still the one serving.
+  Future<RecoveryResult?> retryRecord(DeployAttempt attempt) async {
+    final r = attempt.recovery;
+    final target = r?.target;
+    if (r == null || target == null || !r.restored || r.recordError == null) return r;
+    if (_serving?.rowId != target.rowId) return r;
+    final err = await _recordRestore(target, attempt.rowId, attempt.failedRowStatus, attempt.failedRowError);
+    return attempt.recovery = r.withRecord(err);
+  }
+
+  /// Records [target] as serving again and the failed candidate's outcome
+  /// in one transaction: either every row changes or none does. Returns
+  /// why it failed; never throws.
+  Future<String?> _recordRestore(Deployment target, int? failedRowId, String? failedStatus, String? failedError) async {
+    try {
+      await db.transaction(() async {
+        if (failedRowId != null && failedStatus != null) {
+          await _setStatus(failedRowId, failedStatus, error: failedError);
+        }
+        // No other row of the target's profile may also claim to serve.
+        await (db.update(db.appliedConfigs)
+              ..where((c) =>
+                  c.profileId.equals(target.profileId) &
+                  c.id.equals(target.rowId).not() &
+                  c.status.isIn(['active', 'last_good'])))
+            .write(const AppliedConfigsCompanion(status: Value('superseded')));
+        // Only a row not already recording it is written.
+        await (db.update(db.appliedConfigs)
+              ..where((c) => c.id.equals(target.rowId) & c.status.isNotIn(['last_good'])))
+            .write(const AppliedConfigsCompanion(status: Value('last_good')));
+      });
+      return null;
+    } catch (e) {
+      return tr('记录恢复结果失败：{0}', ['$e']);
+    }
+  }
+
+  /// Puts [target] — a deployment that was serving — back into the running
+  /// core and checks it with the same health check as any apply, then puts
+  /// back the selections of [live] (the user's latest choices; the stored
+  /// ones when null) and verifies them against the core and the database.
+  /// Never substitutes another stored config (runtime contract §4: "用数据库
+  /// 「最近一个成功配置」替代实际前态" is forbidden).
+  ///
+  /// The database is brought in line in one transaction ([failedRowId]
+  /// recorded as [failedStatus], [target] as last_good). When that fails
+  /// the core restore still stands and is reported as such, with
+  /// [RecoveryResult.recordError]: restored but not complete.
+  Future<RecoveryResult> restore(Deployment target,
+      {LiveCapture live = const LiveNotApplicable(),
+      int? failedRowId,
+      String? failedStatus,
+      String? failedError}) async {
+    if (!core.isRunning) {
+      _serving = null;
+      return RecoveryResult.failed(target, tr('内核已经停止'));
+    }
+    String? err;
+    MihomoApi? api;
+    try {
+      err = await core.reload(target.yaml);
+      if (err == null) {
+        final ep = await core.endpoint();
+        if (ep == null) {
+          err = tr('控制端点不可用');
+        } else {
+          api = MihomoApi(ep);
+          // On the port [target] listens on, not on the current settings'.
+          if (!await _healthy(api, mixedPort: target.mixedPort)) err = tr('内核启动后 5 秒内没有响应');
+        }
+      }
+    } catch (e) {
+      err = '$e';
+    }
+    if (err != null) {
+      api?.close();
+      _serving = null;
+      return RecoveryResult.failed(target, err);
+    }
+    _serving = target;
+    List<String> issues;
+    try {
+      // One deadline for every request of the selection restore: past it
+      // the requests are closed (finally) and the result is unverified, so
+      // a hung controller cannot hold the guard and block a disconnect.
+      issues = await _restoreLiveSelections(api!, target, live).timeout(selectionRestoreDeadline,
+          onTimeout: () => [
+                tr('策略组选择无法核实：{0}', [tr('{0} 秒内没有完成', ['${selectionRestoreDeadline.inSeconds}'])])
+              ]);
+    } catch (e) {
+      issues = [tr('策略组选择无法核实：{0}', ['$e'])];
+    } finally {
+      api!.close();
+    }
+    final recordError = await _recordRestore(target, failedRowId, failedStatus, failedError);
+    return RecoveryResult.restored(target, selectionIssues: issues, recordError: recordError);
+  }
+
+  /// Selects [live] (or the stored choices) in the restored core, then
+  /// reads the groups back. Returns one "group：reason" per selection that
+  /// is not verified (P2-01).
+  ///
+  /// Every captured group is checked: a captured group that is missing,
+  /// changed type, lost the member, refused the selection or reads back
+  /// differently is an issue. Stored choices are history: one that does
+  /// not fit the restored config (no such group or member) is skipped,
+  /// but a valid one that disagrees with the core is an issue.
+  Future<List<String>> _restoreLiveSelections(MihomoApi api, Deployment target, LiveCapture live) async {
+    final stored = await _storedNames(target);
+    final captured = live is LiveCaptured ? live.selections : null;
+    final issues = <String, String>{};
+    // Without a capture the stored choices are put back; when a capture
+    // was needed but failed that is never a verified restore.
+    final unavailable = live is LiveUnavailable
+        ? tr('切换前的策略组选择没有读到，无法确认恢复的是当时的选择：{0}', [live.reason])
+        : null;
+    final strict = captured != null;
+    final wantNow = captured?.now ?? stored;
+    final wantFixed = captured?.fixed ?? const <String, String?>{};
+    final rejected = <String, String>{};
+
+    var groups = {for (final g in await api.groups()) g.name: g};
+    // Whether group [name] can take [member] as a [select] / auto pin; the
+    // reason when it cannot (null: go ahead).
+    String? unfit(String name, String? member, {required bool select}) {
+      final g = groups[name];
+      if (g == null) return tr('策略组不存在');
+      if (select ? !g.isSelect : !g.isAuto) return tr('策略组类型已变为 {0}', [g.type]);
+      if (member != null && !g.members.contains(member)) return tr('成员 {0} 不存在', [member]);
+      return null;
+    }
+
+    for (final e in wantNow.entries) {
+      final why = unfit(e.key, e.value, select: true);
+      if (why != null) {
+        if (strict) issues[e.key] = why;
+        continue;
+      }
+      if (groups[e.key]!.now == e.value) continue;
+      try {
+        await api.select(e.key, e.value);
+      } on MihomoApiException catch (err) {
+        rejected[e.key] = '$err';
+      }
+    }
+    for (final e in wantFixed.entries) {
+      final why = unfit(e.key, e.value, select: false);
+      if (why != null) {
+        issues[e.key] = why;
+        continue;
+      }
+      if (groups[e.key]!.fixed == e.value) continue;
+      try {
+        if (e.value == null) {
+          await api.unfix(e.key);
+        } else {
+          await api.select(e.key, e.value!);
+        }
+      } on MihomoApiException catch (err) {
+        rejected[e.key] = '$err';
+      }
+    }
+
+    // Read back what the core selects now.
+    groups = {for (final g in await api.groups()) g.name: g};
+    String shown(String? v) => v ?? tr('自动');
+    for (final e in wantNow.entries) {
+      if (issues.containsKey(e.key)) continue;
+      final g = groups[e.key];
+      if (g == null || !g.isSelect) {
+        if (strict) issues[e.key] = g == null ? tr('策略组不存在') : tr('策略组类型已变为 {0}', [g.type]);
+        continue;
+      }
+      if (g.now != e.value) {
+        issues[e.key] = rejected[e.key] != null
+            ? tr('选择被拒绝：{0}', [rejected[e.key]])
+            : tr('选择后实际为 {0}，应为 {1}', [shown(g.now), e.value]);
+      }
+    }
+    for (final e in wantFixed.entries) {
+      if (issues.containsKey(e.key)) continue;
+      final g = groups[e.key];
+      if (g == null || !g.isAuto) {
+        issues[e.key] = g == null ? tr('策略组不存在') : tr('策略组类型已变为 {0}', [g.type]);
+        continue;
+      }
+      if (g.fixed != e.value) {
+        issues[e.key] = tr('固定节点没有恢复：实际为 {0}，应为 {1}', [shown(g.fixed), shown(e.value)]) +
+            (rejected[e.key] != null ? '（${rejected[e.key]}）' : '');
+      }
+    }
+    // Valid stored choices must agree with what the core now selects.
+    for (final e in stored.entries) {
+      final g = groups[e.key];
+      if (g == null || issues.containsKey(e.key) || !g.members.contains(e.value)) continue;
+      if (!g.isSelect && !g.isAuto) continue;
+      final actual = g.isAuto ? g.fixed : g.now;
+      if (actual != e.value) {
+        issues[e.key] = tr('与保存的选择不一致：内核为 {0}，保存的是 {1}', [shown(actual), e.value]);
+      }
+    }
+    return [?unavailable, for (final e in issues.entries) '${e.key}：${e.value}'];
+  }
+
+  /// The stored choices of [target]'s profile as group → member name in
+  /// [target.yaml] (choices whose node is not in it are left out).
+  Future<Map<String, String>> _storedNames(Deployment target) async {
+    final out = <String, String>{};
+    for (final e in (await repo.selections(target.profileId)).entries) {
+      final name = switch (e.value) {
+        NodeRef(:final nodeId) => target.nameByNodeId[nodeId],
+        GroupRef(:final name) => name,
+        BuiltinRef(:final name) => name,
+      };
+      if (name != null) out[e.key] = name;
+    }
+    return out;
   }
 
   Future<String?> _startAndWait(StartRequest req) async {
     final done = Completer<String?>();
-    late final StreamSubscription<CoreStatus> sub;
-    sub = core.status.listen((s) {
+    final sub = core.status.listen((s) {
       if (done.isCompleted) return;
       if (s.state == CoreState.running) done.complete(null);
       if (s.state == CoreState.error) done.complete(s.error ?? tr('内核启动失败'));
     });
-    final granted = await core.start(req);
-    if (!granted) {
+    try {
+      if (!await core.start(req)) return tr('没有获得 VPN 权限');
+      return await done.future.timeout(const Duration(seconds: 20), onTimeout: () => tr('内核启动超时'));
+    } finally {
       await sub.cancel();
-      return tr('没有获得 VPN 权限');
     }
-    final r = await done.future.timeout(const Duration(seconds: 20), onTimeout: () => tr('内核启动超时'));
-    await sub.cancel();
-    return r;
+  }
+
+  /// Stops whatever a failed cold start may have brought up: always, since
+  /// a start given up on (timed out, refused late) can still be coming up
+  /// while [CoreController.isRunning] is false. Null once the core is
+  /// confirmed off; otherwise why it is not.
+  Future<String?> _stopAfterFailedStart() async {
+    try {
+      await core.stop();
+    } catch (e) {
+      return tr('停止内核失败：{0}', ['$e']);
+    }
+    return core.isRunning || core.exitUnconfirmed ? tr('内核没有确认退出') : null;
   }
 
   /// Within 5 s overall (each request too: a connected request waiting for
