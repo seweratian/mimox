@@ -6,16 +6,19 @@
 
 | 项 | 值 |
 | --- | --- |
-| 源码 | `refactor/m4-win-01` 合并提交 `8489122a619964ca7bb7dc986957fbcc14213d16`（PR #13 复审通过的 `d2f2074`） |
-| 包 | 构建机上的 `build\mimox-m4-win-02-acc-8489122.zip`（76,224,430 字节，SHA-256 前 16 位 `C833E1394E59A85F`） |
-| `mimox.exe` | SHA-256 前 16 位 `CE80277AB18BF263` |
-| `mimox-core.exe` | SHA-256 前 16 位 `69FEF6BF5DF24A01`，mihomo v1.19.34 |
-| `mimox-svc.exe` | SHA-256 前 16 位 `DAFDBEF6B42EA11D`，服务构建号 1.0.15 |
+| 源码 | `refactor/m4-win-02-followup` 的 `035910226440d8fe867d48ede25814aa01d71ea5`（PR #14：合并提交 `8489122` 之上的 P2 收尾 `b34db6c` 与本清单）。之后只改文档的提交不影响这个构建 |
+| 包 | [草稿预发布 `m4-win-02-acc-0359102`](https://github.com/seweratian/mimox/releases/tag/untagged-25fc7c510d3fe2e57d9c) 的 `mimox-m4-win-02-acc-0359102.zip`，76,233,149 字节，SHA-256 `DAD0B62F48CD7BA4E7CDC670FEF3F803BE3CEFF4C524ABD0F0C980D389A37A2D`（草稿只有仓库协作者能下载） |
+| 应用 `mimox.exe` | `CE80277AB18BF26368FDC6B46E6D1F0B9F7463B856687457D859D2E88B42B97F`（Flutter 启动器，与上一候选相同） |
+| 应用 `data\app.so` | `D97F46B4F7AD679FCCFDCA72D4B5F91049398D4838D022A4E14942C718AAF2A0`（Dart 代码） |
+| 内核 `mimox-core.exe` | `8E160E11183E0421429F787741B6A02A1862DDA1C7F4C30490034448B8BE4B5F`，mihomo v1.19.34 |
+| 服务 `mimox-svc.exe` | `465E8918F8313FD5607852F9D8F7653E17DDE567925589BF39FEF17DB45AE5F8`，服务构建号 1.0.15 |
+
+上一候选（合并提交 `8489122`，不含 P2 收尾）已作废。
 
 开始前在设备上核对哈希：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\mimox.exe, .\mimox-core.exe, .\mimox-svc.exe | ForEach-Object { '{0}  {1}' -f $_.Hash.Substring(0,16), (Split-Path $_.Path -Leaf) }
+Get-FileHash -Algorithm SHA256 .\mimox.exe, .\data\app.so, .\mimox-core.exe, .\mimox-svc.exe | ForEach-Object { '{0}  {1}' -f $_.Hash, (Split-Path $_.Path -Leaf) }
 ```
 
 ## 准备
@@ -79,7 +82,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" -x http://127.0.0.1:<port> https://www.gs
 
 ## 需要带回的结果
 
-- 设备上的三个文件哈希。
+- 设备上四个文件的哈希（上面的核对命令）。
 - 每一步的服务回读输出、回执摘要（上面的命令）、首页截图（如有「部分生效」面板一并截图）。
 - 第 8、9、10 步后的 `handoffs` 末条。
 
