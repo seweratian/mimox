@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import '../domain/catalog_ledger.dart';
 
 import '../domain/borrow.dart';
 import '../domain/clash_profile.dart';
@@ -13,6 +17,7 @@ import '../domain/node_identity.dart';
 import '../domain/rule_template.dart';
 import '../domain/share_link.dart';
 import '../domain/xray.dart';
+import 'catalog_revision.dart';
 import 'db.dart';
 import 'subscription_fetcher.dart';
 import '../domain/subscription_headers.dart' show subscriptionNameFromUrl;
@@ -72,6 +77,164 @@ class ProfileRepo {
   /// Invalidates any in-flight subscription refreshes so stale responses
   /// cannot overwrite newly restored profiles.
   void invalidateInFlight() => _generation++;
+
+  // ================================================================ M2-CAT-01 shadow
+
+  /// M2-CAT-01: every refresh takes a ticket and is judged by the new
+  /// commit rule next to the existing transaction ([refreshShadows]). The
+  /// existing transaction still decides what is written; turning this off
+  /// is the slice's rollback.
+  bool shadowCatalog = true;
+  final _ledger = CatalogLedger();
+  final _shadows = <RefreshShadow>[];
+  int _unobserved = 0;
+
+  /// The latest refreshes as the new rule saw them (newest last, at most 50).
+  List<RefreshShadow> get refreshShadows => UnmodifiableListView(_shadows);
+
+  /// Refreshes the shadow could not observe (their snapshot or ticket
+  /// stage failed).
+  int get unobservedRefreshes => _unobserved;
+
+  /// The newest activated refresh of [source] (0: none).
+  @visibleForTesting
+  int latestRefresh(int source) => _ledger.latest(source);
+
+  /// The source key of a request with these settings, in this process.
+  @visibleForTesting
+  String requestKey({
+    required String kind,
+    required String? url,
+    required String userAgent,
+    required bool useProxyUpdate,
+    required String? viaProxy,
+  }) =>
+      _ledger.sourceKey(
+          kind: kind, url: url, userAgent: userAgent, useProxyUpdate: useProxyUpdate, viaProxy: viaProxy);
+
+  /// Called at each shadow stage: 'snapshot' (before the snapshot read;
+  /// tests wait there to order concurrent refreshes), 'ticket', 'preflight'
+  /// and 'judge'. Whatever it throws must never reach the refresh.
+  @visibleForTesting
+  FutureOr<void> Function(String stage)? debugShadowStage;
+
+  /// The proxy a refresh of [p] goes through: [currentProxy] (the app's
+  /// proxy now; null, or returning null: direct) when the profile updates
+  /// through the proxy, otherwise none. The request, its ticket and the
+  /// judgement all use this one rule.
+  static String? _viaProxyOf(Profile p, String? Function()? currentProxy) =>
+      p.useProxyUpdate ? currentProxy?.call() : null;
+
+  String _sourceKey(Profile p, String? viaProxy) => _ledger.sourceKey(
+      kind: p.kind,
+      url: p.url,
+      userAgent: p.userAgent ?? uaClashMeta,
+      useProxyUpdate: p.useProxyUpdate,
+      viaProxy: viaProxy);
+
+  /// Reads [profileId] once for one refresh or apply: the request is made
+  /// from this row and [viaProxy] (the proxy target, read in the same
+  /// step), and the shadow ticket is activated from the same two in the
+  /// same read transaction, with the catalog revision. [epoch] is the
+  /// generation captured when the refresh was accepted. The run is null
+  /// when the shadow is off or a shadow stage failed; the profile and the
+  /// proxy target are read either way.
+  Future<({Profile? profile, String? viaProxy, _ShadowRun? run})> _snapshot(
+      int profileId, int epoch, String? Function()? currentProxy) async {
+    // Reserved before anything asynchronous: the order refreshes were
+    // accepted in, whatever order their snapshots finish in. A reservation
+    // that is never activated supersedes nothing.
+    var seq = shadowCatalog ? _ledger.reserve(profileId) : null;
+    // Each shadow stage catches everything it throws: it is the boundary
+    // between the observation and the production refresh, which must never
+    // fail or change because of it.
+    if (seq != null) {
+      try {
+        await debugShadowStage?.call('snapshot');
+      } catch (_) {
+        seq = null;
+        _unobserved++;
+      }
+    }
+    final reserved = seq;
+    return db.transaction(() async {
+      final p = await (db.select(db.profiles)..where((x) => x.id.equals(profileId))).getSingleOrNull();
+      if (p == null) return (profile: null, viaProxy: null, run: null);
+      final via = _viaProxyOf(p, currentProxy);
+      if (reserved == null) return (profile: p, viaProxy: via, run: null);
+      try {
+        await debugShadowStage?.call('ticket');
+        final ticket = _ledger.activate(profileId, reserved,
+            epoch: epoch, sourceKey: _sourceKey(p, via), revision: await catalogRevision(db));
+        return (profile: p, viaProxy: via, run: _ShadowRun(ticket, currentProxy));
+      } catch (_) {
+        _unobserved++;
+        return (profile: p, viaProxy: via, run: null);
+      }
+    });
+  }
+
+  /// Identities predicted from one read snapshot, outside the write
+  /// transaction: the same match as the transaction does, and the ids the
+  /// inserts would get from the allocator.
+  Future<void> _shadowPreflight(_ShadowRun run, int profileId, List<ProxyMap> incoming) async {
+    try {
+      await debugShadowStage?.call('preflight');
+      run.preflight = await db.transaction(() async {
+        final plan = await _planRefresh(profileId, incoming);
+        var next = await nextNodeId(db);
+        return IdentityPlan.of(plan, {for (final i in plan.inserts) i: next++});
+      });
+    } catch (e) {
+      run.error ??= 'preflight: ${e.runtimeType}'; // the type only: a message may quote request data
+    }
+  }
+
+  /// The new rule, judged inside the write transaction where the existing
+  /// checks run (reads only).
+  Future<void> _shadowJudge(_ShadowRun run, int profileId) async {
+    try {
+      await debugShadowStage?.call('judge');
+      final p = await (db.select(db.profiles)..where((x) => x.id.equals(profileId))).getSingleOrNull();
+      run.verdict = _ledger.judge(run.ticket,
+          epoch: _generation,
+          sourceKey: p == null ? null : _sourceKey(p, _viaProxyOf(p, run.currentProxy)),
+          revision: await catalogRevision(db));
+    } catch (e) {
+      run.error ??= 'judge: ${e.runtimeType}';
+    }
+  }
+
+  void _recordShadow(_ShadowRun run, Object? error) {
+    _shadows.add(run.finish(switch (error) {
+      null => OldRefreshOutcome.committed,
+      StaleRefreshException() => OldRefreshOutcome.stale,
+      ProfileRejected() => OldRefreshOutcome.rejected,
+      FetchException() => OldRefreshOutcome.fetchFailed,
+      _ => OldRefreshOutcome.failed,
+    }));
+    if (_shadows.length > 50) _shadows.removeAt(0);
+  }
+
+  /// Matches [incoming] against the stored subscription nodes of
+  /// [profileId] (SPEC §3.5).
+  Future<UpdatePlan> _planRefresh(int profileId, List<ProxyMap> incoming) async {
+    final oldRows = await (db.select(db.nodes)
+          ..where((n) => n.ownerProfile.equals(profileId) & n.source.equals('subscription')))
+        .get();
+    final referenced = await _referencedNodeIds();
+    return planUpdate([
+      for (final o in oldRows)
+        StoredNode(
+          id: o.id,
+          type: o.type,
+          upstreamName: o.upstreamName,
+          upstreamId: o.upstreamId,
+          fp: NodeFingerprint(o.fpCore, o.fpFull),
+          hasUserData: o.userPatch != null || o.remark != null || o.favorite || referenced.contains(o.id),
+        ),
+    ], incoming);
+  }
 
   // ================================================================ library
 
@@ -169,17 +332,29 @@ class ProfileRepo {
 
   /// Downloads and applies a subscription. On any failure the old data is
   /// kept and the (redacted) error is stored in `last_error`.
-  Future<UpdateReport> refreshSubscription(int profileId, {String? viaProxy}) async {
+  /// [currentProxy] gives the app's proxy ("host:port") as it is now, or
+  /// null while there is none; a profile that updates through the proxy
+  /// is downloaded through it.
+  Future<UpdateReport> refreshSubscription(int profileId, {String? Function()? currentProxy}) async {
     final gen = _generation;
-    final p = await (db.select(db.profiles)..where((x) => x.id.equals(profileId))).getSingle();
+    final snap = await _snapshot(profileId, gen, currentProxy);
+    final p = snap.profile ?? (throw StateError('No profile $profileId'));
+    final run = snap.run;
     final expectedUrl = p.url;
     try {
-      final res = await fetchSubscription(Uri.parse(expectedUrl!),
-          userAgent: p.userAgent ?? uaClashMeta, viaProxy: p.useProxyUpdate ? viaProxy : null);
-      if (_generation != gen) throw const StaleRefreshException();
-      final report = await applySubscriptionContent(
+      final FetchResult res;
+      try {
+        res = await fetchSubscription(Uri.parse(expectedUrl!),
+            userAgent: p.userAgent ?? uaClashMeta, viaProxy: snap.viaProxy);
+        if (_generation != gen) throw const StaleRefreshException();
+      } catch (e) {
+        if (run != null) _recordShadow(run, e); // ended before the apply
+        rethrow;
+      }
+      final report = await _applyObserved(
         profileId,
         res,
+        run,
         expectedGeneration: gen,
         expectedUrl: expectedUrl,
       );
@@ -207,6 +382,39 @@ class ProfileRepo {
     FetchResult res, {
     int? expectedGeneration,
     String? expectedUrl,
+  }) async =>
+      // M2-CAT-01: a direct apply (a local YAML edit, an import) takes its
+      // own ticket here, with no proxy target: nothing is downloaded. A
+      // refresh brings the one it took when it started.
+      _applyObserved(
+          profileId, res, shadowCatalog ? (await _snapshot(profileId, expectedGeneration ?? _generation, null)).run : null,
+          expectedGeneration: expectedGeneration, expectedUrl: expectedUrl);
+
+  /// [applySubscriptionContent], recording what the shadow [run] observed.
+  Future<UpdateReport> _applyObserved(
+    int profileId,
+    FetchResult res,
+    _ShadowRun? run, {
+    int? expectedGeneration,
+    String? expectedUrl,
+  }) async {
+    try {
+      final report = await _applySubscriptionContent(profileId, res,
+          expectedGeneration: expectedGeneration, expectedUrl: expectedUrl, shadow: run);
+      if (run != null) _recordShadow(run, null);
+      return report;
+    } catch (e) {
+      if (run != null) _recordShadow(run, e);
+      rethrow;
+    }
+  }
+
+  Future<UpdateReport> _applySubscriptionContent(
+    int profileId,
+    FetchResult res, {
+    int? expectedGeneration,
+    String? expectedUrl,
+    _ShadowRun? shadow,
   }) async {
     final items = analyzeImport(res.body);
     ClashProfile? clash;
@@ -267,10 +475,12 @@ class ProfileRepo {
     final tmpRaw = File('${rawFile.path}.tmp');
     await tmpRaw.writeAsString(res.body, flush: true);
     await tmpRaw.rename(rawFile.path);
+    if (shadow != null) await _shadowPreflight(shadow, profileId, incoming);
 
     String? prevRawRel;
     try {
       await db.transaction(() async {
+        if (shadow != null) await _shadowJudge(shadow, profileId);
         if (expectedGeneration != null && _generation != expectedGeneration) {
           throw const StaleRefreshException();
         }
@@ -281,21 +491,7 @@ class ProfileRepo {
         }
         prevRawRel = p0.rawRelPath;
       // ---- nodes (SPEC §3.5)
-      final oldRows = await (db.select(db.nodes)
-            ..where((n) => n.ownerProfile.equals(profileId) & n.source.equals('subscription')))
-          .get();
-      final referenced = await _referencedNodeIds();
-      final plan = planUpdate([
-        for (final o in oldRows)
-          StoredNode(
-            id: o.id,
-            type: o.type,
-            upstreamName: o.upstreamName,
-            upstreamId: o.upstreamId,
-            fp: NodeFingerprint(o.fpCore, o.fpFull),
-            hasUserData: o.userPatch != null || o.remark != null || o.favorite || referenced.contains(o.id),
-          ),
-      ], incoming);
+      final plan = await _planRefresh(profileId, incoming);
 
       final idByName = <String, int>{};
       for (final e in plan.matched.entries) {
@@ -319,6 +515,7 @@ class ProfileRepo {
         ));
         idByName[p['name'] as String] = id;
       }
+      final insertedIds = <int, int>{};
       for (final i in plan.inserts) {
         final p = incoming[i];
         final xo = incomingXrayOnly[i];
@@ -329,7 +526,9 @@ class ProfileRepo {
               NodeInput(p, xray: incomingXray[i], xrayOnly: xo, engine: xo ? engineAutoXray : engineAuto),
             ).copyWith(sortOrder: Value(i)));
         idByName[p['name'] as String] = id;
+        insertedIds[i] = id;
       }
+      shadow?.actual = IdentityPlan.of(plan, insertedIds);
       if (plan.deletes.isNotEmpty) {
         await (db.delete(db.nodes)..where((n) => n.id.isIn(plan.deletes))).go();
       }
@@ -1247,4 +1446,20 @@ abstract final class NodeCaps {
   static const runMihomo = 4;
   static const runXray = 8;
   static const exportLink = 16;
+}
+
+/// M2-CAT-01: what the shadow observed during one refresh, filled in as the
+/// refresh goes (observation only).
+class _ShadowRun {
+  _ShadowRun(this.ticket, this.currentProxy);
+  final RefreshTicket ticket;
+
+  /// Where the judgement reads the proxy target again.
+  final String? Function()? currentProxy;
+  RefreshVerdict? verdict;
+  IdentityPlan? preflight, actual;
+  String? error;
+
+  RefreshShadow finish(OldRefreshOutcome old) => RefreshShadow(
+      ticket: ticket, verdict: verdict, old: old, preflight: preflight, actual: actual, error: error);
 }
