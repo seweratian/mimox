@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "managed": {
+        "advanced": {},
+        "allowLan": false,
+        "dns": null,
+        "dnsForce": false,
+        "ipv6": true,
+        "lanPassword": null,
+        "lanUser": null,
+        "mixedPort": 7890,
+        "mode": "rule",
+        "sniffer": false,
+        "tunMtu": 1500,
+        "tunStack": "gvisor"
+      },
+      "name": "mixed native and Xray",
+      "profileId": "1",
+      "scripts": [],
+      "xrayPlugin": true
+    },
+    {
+      "managed": {
+        "advanced": {},
+        "allowLan": false,
+        "dns": null,
+        "dnsForce": false,
+        "ipv6": true,
+        "lanPassword": null,
+        "lanUser": null,
+        "mixedPort": 7890,
+        "mode": "rule",
+        "sniffer": false,
+        "tunMtu": 1500,
+        "tunStack": "gvisor"
+      },
+      "name": "Xray plugin missing",
+      "profileId": "1",
+      "scripts": [],
+      "xrayPlugin": false
+    },
+    {
+      "managed": {
+        "advanced": {},
+        "allowLan": false,
+        "dns": null,
+        "dnsForce": false,
+        "ipv6": true,
+        "lanPassword": null,
+        "lanUser": null,
+        "mixedPort": 7890,
+        "mode": "rule",
+        "sniffer": false,
+        "tunMtu": 1500,
+        "tunStack": "gvisor"
+      },
+      "name": "mihomo lock cannot run Xray-only",
+      "profileId": "2",
+      "scripts": [],
+      "xrayPlugin": true
+    }
+  ]
+}

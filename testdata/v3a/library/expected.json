@@ -1,0 +1,821 @@
+{
+  "cases": [
+    {
+      "bindings": {
+        "managed.mixed-port": 7890
+      },
+      "config": {
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": 7890,
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "Picked own",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          },
+          {
+            "name": "Picked subscription",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "节点选择",
+            "proxies": [
+              "自动选择",
+              "故障转移",
+              "Picked own",
+              "Picked subscription",
+              "DIRECT"
+            ],
+            "type": "select"
+          },
+          {
+            "interval": 300,
+            "lazy": true,
+            "name": "自动选择",
+            "proxies": [
+              "Picked subscription"
+            ],
+            "tolerance": 50,
+            "type": "url-test",
+            "url": "https://www.gstatic.com/generate_204"
+          },
+          {
+            "interval": 300,
+            "name": "故障转移",
+            "proxies": [
+              "Picked subscription"
+            ],
+            "type": "fallback",
+            "url": "https://www.gstatic.com/generate_204"
+          }
+        ],
+        "rules": [
+          "MATCH,节点选择"
+        ],
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        }
+      },
+      "engineIssues": [],
+      "error": null,
+      "fixedSelections": {},
+      "frozenInput": {
+        "additions": [],
+        "appendRules": [],
+        "baseExtra": {},
+        "groups": [
+          {
+            "members": [
+              {
+                "group": "自动选择"
+              },
+              {
+                "group": "故障转移"
+              },
+              {
+                "node": 2
+              },
+              {
+                "node": 1
+              },
+              {
+                "builtin": "DIRECT"
+              }
+            ],
+            "name": "节点选择",
+            "spec": {
+              "type": "select"
+            }
+          },
+          {
+            "members": [
+              {
+                "node": 1
+              }
+            ],
+            "name": "自动选择",
+            "spec": {
+              "interval": 300,
+              "lazy": true,
+              "tolerance": 50,
+              "type": "url-test",
+              "url": "https://www.gstatic.com/generate_204"
+            }
+          },
+          {
+            "members": [
+              {
+                "node": 1
+              }
+            ],
+            "name": "故障转移",
+            "spec": {
+              "interval": 300,
+              "type": "fallback",
+              "url": "https://www.gstatic.com/generate_204"
+            }
+          }
+        ],
+        "managed": {
+          "advanced": {},
+          "allowLan": false,
+          "dns": null,
+          "dnsForce": false,
+          "ipv6": true,
+          "lanPassword": null,
+          "lanUser": null,
+          "mixedPort": 7890,
+          "mode": "rule",
+          "sniffer": false,
+          "tunMtu": 1500,
+          "tunStack": "gvisor"
+        },
+        "nodes": [
+          {
+            "displayName": "Picked own",
+            "id": 2,
+            "spec": {
+              "name": "Picked own",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http"
+            },
+            "stale": true,
+            "unavailable": null,
+            "xray": null
+          },
+          {
+            "displayName": "Picked subscription",
+            "id": 1,
+            "spec": {
+              "name": "Picked subscription",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": null
+          }
+        ],
+        "notes": [],
+        "prependRules": [],
+        "proxyProviders": {},
+        "ruleProviders": {},
+        "rules": [
+          "MATCH,节点选择"
+        ]
+      },
+      "groups": [
+        "节点选择",
+        "自动选择",
+        "故障转移"
+      ],
+      "layer": null,
+      "name": "ordered library picks",
+      "nodes": [
+        "Picked own",
+        "Picked subscription"
+      ],
+      "plan": {
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": {
+          "x-mimox-slot": "managed.mixed-port"
+        },
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "Picked own",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          },
+          {
+            "name": "Picked subscription",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "节点选择",
+            "proxies": [
+              "自动选择",
+              "故障转移",
+              "Picked own",
+              "Picked subscription",
+              "DIRECT"
+            ],
+            "type": "select"
+          },
+          {
+            "interval": 300,
+            "lazy": true,
+            "name": "自动选择",
+            "proxies": [
+              "Picked subscription"
+            ],
+            "tolerance": 50,
+            "type": "url-test",
+            "url": "https://www.gstatic.com/generate_204"
+          },
+          {
+            "interval": 300,
+            "name": "故障转移",
+            "proxies": [
+              "Picked subscription"
+            ],
+            "type": "fallback",
+            "url": "https://www.gstatic.com/generate_204"
+          }
+        ],
+        "rules": [
+          "MATCH,节点选择"
+        ],
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        }
+      },
+      "planId": "f2006e15fd813dd3ac5d1063c3f288a3e8fd270927579f4df29a6cd1efecf193",
+      "processProblems": {},
+      "rules": [
+        "MATCH,节点选择"
+      ],
+      "selections": {},
+      "unbound": [],
+      "warnings": []
+    },
+    {
+      "bindings": {
+        "managed.mixed-port": 7890
+      },
+      "config": {
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": 7890,
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "Solo own",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "节点选择",
+            "proxies": [
+              "自动选择",
+              "故障转移",
+              "Solo own",
+              "DIRECT"
+            ],
+            "type": "select"
+          },
+          {
+            "interval": 300,
+            "lazy": true,
+            "name": "自动选择",
+            "proxies": [
+              "Solo own"
+            ],
+            "tolerance": 50,
+            "type": "url-test",
+            "url": "https://www.gstatic.com/generate_204"
+          },
+          {
+            "interval": 300,
+            "name": "故障转移",
+            "proxies": [
+              "Solo own"
+            ],
+            "type": "fallback",
+            "url": "https://www.gstatic.com/generate_204"
+          }
+        ],
+        "rules": [
+          "GEOSITE,private,DIRECT",
+          "GEOIP,private,DIRECT,no-resolve",
+          "DOMAIN-SUFFIX,google.cn,节点选择",
+          "DOMAIN-SUFFIX,g.cn,节点选择",
+          "GEOSITE,google,节点选择",
+          "GEOSITE,geolocation-!cn,节点选择",
+          "GEOSITE,cn,DIRECT",
+          "GEOIP,cn,DIRECT",
+          "MATCH,节点选择"
+        ],
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        }
+      },
+      "engineIssues": [],
+      "error": null,
+      "fixedSelections": {},
+      "frozenInput": {
+        "additions": [],
+        "appendRules": [],
+        "baseExtra": {},
+        "groups": [
+          {
+            "members": [
+              {
+                "group": "自动选择"
+              },
+              {
+                "group": "故障转移"
+              },
+              {
+                "node": 4
+              },
+              {
+                "builtin": "DIRECT"
+              }
+            ],
+            "name": "节点选择",
+            "spec": {
+              "type": "select"
+            }
+          },
+          {
+            "members": [
+              {
+                "node": 4
+              }
+            ],
+            "name": "自动选择",
+            "spec": {
+              "interval": 300,
+              "lazy": true,
+              "tolerance": 50,
+              "type": "url-test",
+              "url": "https://www.gstatic.com/generate_204"
+            }
+          },
+          {
+            "members": [
+              {
+                "node": 4
+              }
+            ],
+            "name": "故障转移",
+            "spec": {
+              "interval": 300,
+              "type": "fallback",
+              "url": "https://www.gstatic.com/generate_204"
+            }
+          }
+        ],
+        "managed": {
+          "advanced": {},
+          "allowLan": false,
+          "dns": null,
+          "dnsForce": false,
+          "ipv6": true,
+          "lanPassword": null,
+          "lanUser": null,
+          "mixedPort": 7890,
+          "mode": "rule",
+          "sniffer": false,
+          "tunMtu": 1500,
+          "tunStack": "gvisor"
+        },
+        "nodes": [
+          {
+            "displayName": "Solo own",
+            "id": 4,
+            "spec": {
+              "name": "Solo own",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": null
+          }
+        ],
+        "notes": [],
+        "prependRules": [],
+        "proxyProviders": {},
+        "ruleProviders": {},
+        "rules": [
+          "GEOSITE,private,DIRECT",
+          "GEOIP,private,DIRECT,no-resolve",
+          "DOMAIN-SUFFIX,google.cn,节点选择",
+          "DOMAIN-SUFFIX,g.cn,节点选择",
+          "GEOSITE,google,节点选择",
+          "GEOSITE,geolocation-!cn,节点选择",
+          "GEOSITE,cn,DIRECT",
+          "GEOIP,cn,DIRECT",
+          "MATCH,节点选择"
+        ]
+      },
+      "groups": [
+        "节点选择",
+        "自动选择",
+        "故障转移"
+      ],
+      "layer": null,
+      "name": "solo ignores picks and borrow",
+      "nodes": [
+        "Solo own"
+      ],
+      "plan": {
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": {
+          "x-mimox-slot": "managed.mixed-port"
+        },
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "Solo own",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "节点选择",
+            "proxies": [
+              "自动选择",
+              "故障转移",
+              "Solo own",
+              "DIRECT"
+            ],
+            "type": "select"
+          },
+          {
+            "interval": 300,
+            "lazy": true,
+            "name": "自动选择",
+            "proxies": [
+              "Solo own"
+            ],
+            "tolerance": 50,
+            "type": "url-test",
+            "url": "https://www.gstatic.com/generate_204"
+          },
+          {
+            "interval": 300,
+            "name": "故障转移",
+            "proxies": [
+              "Solo own"
+            ],
+            "type": "fallback",
+            "url": "https://www.gstatic.com/generate_204"
+          }
+        ],
+        "rules": [
+          "GEOSITE,private,DIRECT",
+          "GEOIP,private,DIRECT,no-resolve",
+          "DOMAIN-SUFFIX,google.cn,节点选择",
+          "DOMAIN-SUFFIX,g.cn,节点选择",
+          "GEOSITE,google,节点选择",
+          "GEOSITE,geolocation-!cn,节点选择",
+          "GEOSITE,cn,DIRECT",
+          "GEOIP,cn,DIRECT",
+          "MATCH,节点选择"
+        ],
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        }
+      },
+      "planId": "6bc62d2f9a61393d97e8bbbc800b4226746a09bc0b51f27154f53e835b00f36b",
+      "processProblems": {},
+      "rules": [
+        "GEOSITE,private,DIRECT",
+        "GEOIP,private,DIRECT,no-resolve",
+        "DOMAIN-SUFFIX,google.cn,节点选择",
+        "DOMAIN-SUFFIX,g.cn,节点选择",
+        "GEOSITE,google,节点选择",
+        "GEOSITE,geolocation-!cn,节点选择",
+        "GEOSITE,cn,DIRECT",
+        "GEOIP,cn,DIRECT",
+        "MATCH,节点选择"
+      ],
+      "selections": {},
+      "unbound": [],
+      "warnings": []
+    }
+  ]
+}

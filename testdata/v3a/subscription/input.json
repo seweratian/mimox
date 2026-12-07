@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {
+      "managed": {
+        "advanced": {},
+        "allowLan": false,
+        "dns": null,
+        "dnsForce": false,
+        "ipv6": true,
+        "lanPassword": null,
+        "lanUser": null,
+        "mixedPort": 7890,
+        "mode": "rule",
+        "sniffer": true,
+        "tunMtu": 1500,
+        "tunStack": "gvisor"
+      },
+      "name": "ordered subscription",
+      "profileId": "1",
+      "scripts": [],
+      "xrayPlugin": true
+    }
+  ]
+}

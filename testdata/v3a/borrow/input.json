@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {
+      "managed": {
+        "advanced": {},
+        "allowLan": false,
+        "dns": null,
+        "dnsForce": false,
+        "ipv6": true,
+        "lanPassword": null,
+        "lanUser": null,
+        "mixedPort": 7890,
+        "mode": "rule",
+        "sniffer": false,
+        "tunMtu": 1500,
+        "tunStack": "gvisor"
+      },
+      "name": "four borrow modes",
+      "profileId": "2",
+      "scripts": [],
+      "xrayPlugin": true
+    }
+  ]
+}

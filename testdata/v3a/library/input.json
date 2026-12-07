@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "managed": {
+        "advanced": {},
+        "allowLan": false,
+        "dns": null,
+        "dnsForce": false,
+        "ipv6": true,
+        "lanPassword": null,
+        "lanUser": null,
+        "mixedPort": 7890,
+        "mode": "rule",
+        "sniffer": false,
+        "tunMtu": 1500,
+        "tunStack": "gvisor"
+      },
+      "name": "ordered library picks",
+      "profileId": "2",
+      "scripts": [],
+      "xrayPlugin": true
+    },
+    {
+      "managed": {
+        "advanced": {},
+        "allowLan": false,
+        "dns": null,
+        "dnsForce": false,
+        "ipv6": true,
+        "lanPassword": null,
+        "lanUser": null,
+        "mixedPort": 7890,
+        "mode": "rule",
+        "sniffer": false,
+        "tunMtu": 1500,
+        "tunStack": "gvisor"
+      },
+      "name": "solo ignores picks and borrow",
+      "profileId": "3",
+      "scripts": [],
+      "xrayPlugin": true
+    }
+  ]
+}
