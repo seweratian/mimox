@@ -9,6 +9,11 @@
 /// from another app).
 enum VpnAuthorization { granted, revoked, unknown }
 
+/// Observed state of one Android runtime resource (M4-AND-02 stop read-back):
+/// VPN interface, foreground service, or native core. Absent/malformed values
+/// map to [unknown], never a default.
+enum AndroidResourceState { stopped, running, unknown }
+
 /// How a frame came through the UI's binding to the service (MainActivity).
 enum AndroidLink {
   /// A push of the service.
@@ -31,6 +36,9 @@ class AndroidSessionFacts {
     this.generation,
     this.authorization = VpnAuthorization.unknown,
     this.coreRun,
+    this.vpnInterface = AndroidResourceState.unknown,
+    this.foregroundService = AndroidResourceState.unknown,
+    this.coreResource = AndroidResourceState.unknown,
   });
 
   final AndroidLink link;
@@ -46,7 +54,18 @@ class AndroidSessionFacts {
   /// The generation whose core runs; -1 when none; null when unknown.
   final int? coreRun;
 
+  /// M4-AND-02 stop/revoke read-back for the three runtime resources.
+  final AndroidResourceState vpnInterface;
+  final AndroidResourceState foregroundService;
+  final AndroidResourceState coreResource;
+
   static const unknown = AndroidSessionFacts();
+
+  static AndroidResourceState _resourceState(Object? v) => switch (v) {
+        'stopped' => AndroidResourceState.stopped,
+        'running' => AndroidResourceState.running,
+        _ => AndroidResourceState.unknown,
+      };
 
   /// The facts of the frame [m] (see MainActivity.kt).
   factory AndroidSessionFacts.fromPush(Map<String, Object?> m) {
@@ -67,11 +86,20 @@ class AndroidSessionFacts {
         _ => VpnAuthorization.unknown,
       },
       coreRun: coreRun is int && coreRun >= -1 ? coreRun : null,
+      vpnInterface: _resourceState(m['vpnState']),
+      foregroundService: _resourceState(m['fgState']),
+      coreResource: _resourceState(m['coreState']),
     );
   }
 
   /// Whether the core is known to run, and for this generation.
   bool? get coreRunsNow => generation == null || coreRun == null ? null : coreRun == generation;
+
+  /// True only when all three runtime resources are explicitly read back as stopped.
+  bool get allResourcesStopped =>
+      vpnInterface == AndroidResourceState.stopped &&
+      foregroundService == AndroidResourceState.stopped &&
+      coreResource == AndroidResourceState.stopped;
 }
 
 /// The latest facts. A push of a service object that was replaced or whose

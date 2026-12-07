@@ -67,6 +67,9 @@ class MainActivity : FlutterActivity() {
                 "generation" to d.getInt(CoreProtocol.KEY_GENERATION, -1).takeIf { it >= 0 },
                 "auth" to d.getString(CoreProtocol.KEY_AUTH),
                 "coreRun" to d.getInt(CoreProtocol.KEY_CORE_RUN, -2).takeIf { it >= -1 },
+                "vpnState" to d.getString(CoreProtocol.KEY_VPN_STATE),
+                "fgState" to d.getString(CoreProtocol.KEY_FG_STATE),
+                "coreState" to d.getString(CoreProtocol.KEY_CORE_STATE),
             )
             sendState("push")
         }
@@ -137,7 +140,8 @@ class MainActivity : FlutterActivity() {
         Log.i(
             SESSION_TAG,
             "$why link=${f["link"]} state=${f["state"]} instance=${f["instance"]} " +
-                "generation=${f["generation"]} auth=${f["auth"]} coreRun=${f["coreRun"]}",
+                "generation=${f["generation"]} auth=${f["auth"]} coreRun=${f["coreRun"]} " +
+                "vpn=${f["vpnState"]} fg=${f["fgState"]} core=${f["coreState"]}",
         )
         stateSink?.success(f)
     }

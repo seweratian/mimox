@@ -62,6 +62,24 @@ class CoreVpnService : VpnService() {
         val replyTo = msg.replyTo ?: return
         val callIn = msg.data.getString(CoreProtocol.KEY_IN)
         val callOut = msg.data.getString(CoreProtocol.KEY_OUT)
+        val reqSeq = runSeq
+        if (what == CoreProtocol.MSG_RELOAD &&
+            (state != State.RUNNING || !VpnLifecycleGuard.canApplyReload(reqSeq, runSeq, revoked, coreRunning))
+        ) {
+            if (callIn != null) runCatching { java.io.File(callIn).delete() }
+            val err = if (revoked) "VPN was revoked" else "core is not running"
+            runCatching {
+                replyTo.send(
+                    Message.obtain(null, what + CoreProtocol.REPLY_OFFSET).apply {
+                        data = Bundle().apply {
+                            putInt(CoreProtocol.KEY_REQ_ID, reqId)
+                            putString(CoreProtocol.KEY_ERROR, err)
+                        }
+                    },
+                )
+            }
+            return
+        }
         worker.execute {
             val candidate = if (callIn != null && what != CoreProtocol.MSG_CALL) java.io.File(callIn) else CoreProtocol.candidateFile(this)
             val error = try {
@@ -75,11 +93,20 @@ class CoreVpnService : VpnService() {
                                 candidate.absolutePath,
                                 xrayBinary(),
                             )
-                        else -> if (!coreRunning) {
-                            "core is not running"
+                        else -> if (!VpnLifecycleGuard.canApplyReload(reqSeq, runSeq, revoked, coreRunning)) {
+                            if (revoked) "VPN was revoked" else "core is not running"
                         } else {
-                            NativeCore.nativeReload(candidate.absolutePath)
-                                ?: run { candidate.copyTo(CoreProtocol.configFile(this), overwrite = true); null }
+                            val reloadErr = NativeCore.nativeReload(candidate.absolutePath)
+                            if (reloadErr != null) {
+                                reloadErr
+                            } else if (!VpnLifecycleGuard.canApplyReload(reqSeq, runSeq, revoked, coreRunning)) {
+                                // Superseded or revoked while nativeReload ran: do not persist candidate
+                                // or report a live reload success.
+                                if (revoked) "VPN was revoked" else "core is not running"
+                            } else {
+                                candidate.copyTo(CoreProtocol.configFile(this), overwrite = true)
+                                null
+                            }
                         }
                     }
                 }.getOrElse { it.message ?: it.toString() }
@@ -102,14 +129,18 @@ class CoreVpnService : VpnService() {
 
     private var mtu = MTU
     private var state = State.IDLE
-    private var runSeq = 0
+    @Volatile private var runSeq = 0
 
     /** Session facts (M4-AND-01). This service object, for the UI to tell a restart. */
     private val instanceId = randomSecret().take(16)
     /** The system revoked the VPN since the last start. */
-    private var revoked = false
+    @Volatile private var revoked = false
     /** The [runSeq] whose core runs; -1 when none. Set on [worker]. */
     @Volatile private var coreRun = -1
+    /** Observed states of the three runtime resources for stop/revoke read-back (M4-AND-02). */
+    @Volatile private var vpnInterfaceState = ResourceStopState.STOPPED
+    @Volatile private var foregroundServiceState = ResourceStopState.STOPPED
+    @Volatile private var coreResourceState = ResourceStopState.STOPPED
     private var lastError: String? = null
     private var secret: String = ""
 
@@ -213,7 +244,7 @@ class CoreVpnService : VpnService() {
                         showingNotification = false
                         session?.isActive = false
                         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        leaveForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     } else if (showingNotification) {
                         ensureChannels()
@@ -230,7 +261,7 @@ class CoreVpnService : VpnService() {
                 getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
                 if (state == State.IDLE || state == State.ERROR) {
                     session?.isActive = false
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    leaveForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             }
@@ -246,7 +277,7 @@ class CoreVpnService : VpnService() {
                     showingNotification = false
                     getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
                     session?.isActive = false
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    leaveForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             }
@@ -304,6 +335,30 @@ class CoreVpnService : VpnService() {
         }
     }
 
+    /** Stops the Go core (and closes its TUN device) on [worker], updating resource read-back. */
+    private fun stopCoreOnWorker() {
+        if (!coreRunning) {
+            coreRun = -1
+            coreResourceState = ResourceStopState.STOPPED
+            if (vpnInterfaceState == ResourceStopState.RUNNING) {
+                vpnInterfaceState = ResourceStopState.STOPPED
+            }
+            return
+        }
+        val stoppedOk = runCatching { NativeCore.nativeStop() }.isSuccess
+        if (stoppedOk) {
+            coreRunning = false
+            coreRun = -1
+            coreResourceState = ResourceStopState.STOPPED
+            vpnInterfaceState = ResourceStopState.STOPPED
+        } else {
+            coreRunning = false
+            coreRun = -1
+            coreResourceState = ResourceStopState.UNKNOWN
+            vpnInterfaceState = ResourceStopState.UNKNOWN
+        }
+    }
+
     /** Starting while running is a full restart: per-app changes need a new TUN. */
     private fun start(o: Options) {
         val seq = ++runSeq
@@ -315,15 +370,23 @@ class CoreVpnService : VpnService() {
         revoked = false
         setState(State.STARTING)
         worker.execute {
+            if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@execute
             if (coreRunning) {
-                NativeCore.nativeStop()
-                coreRunning = false
-                coreRun = -1
+                stopCoreOnWorker()
             }
-            val err = runCatching { startCore(o) }.getOrElse { it.message ?: it.toString() }
-            if (err == null) coreRun = seq
+            if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@execute
+            val err = runCatching { startCore(o, seq) }.getOrElse { it.message ?: it.toString() }
+            if (err == ABORTED_BY_NEWER_OP) return@execute
+            if (err == null) {
+                if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) {
+                    // Revoked or superseded while nativeStart completed: tear down immediately.
+                    stopCoreOnWorker()
+                    return@execute
+                }
+                coreRun = seq
+            }
             main.post {
-                if (seq != runSeq) return@post
+                if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@post
                 if (err == null) {
                     setState(State.RUNNING)
                     registerNetworkCallback()
@@ -339,8 +402,9 @@ class CoreVpnService : VpnService() {
 
     @Volatile private var coreRunning = false
 
-    /** Runs on [worker]. Returns null on success or an error message. */
-    private fun startCore(o: Options): String? {
+    /** Runs on [worker]. Returns null on success, [ABORTED_BY_NEWER_OP] if superseded/revoked, or an error message. */
+    private fun startCore(o: Options, seq: Int): String? {
+        if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return ABORTED_BY_NEWER_OP
         val mode = o.mode
         val apps = o.apps
         val config = CoreProtocol.configFile(this)
@@ -405,9 +469,20 @@ class CoreVpnService : VpnService() {
             return "none of the apps in the allow list is installed any more: choose the apps again"
         }
 
+        if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return ABORTED_BY_NEWER_OP
         val pfd: ParcelFileDescriptor = builder.establish()
             ?: return "VPN permission was revoked or another VPN is always-on"
+        if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) {
+            // Revoked or superseded right as establish() returned: release the TUN PFD immediately.
+            vpnInterfaceState = if (runCatching { pfd.close() }.isSuccess) {
+                ResourceStopState.STOPPED
+            } else {
+                ResourceStopState.UNKNOWN
+            }
+            return ABORTED_BY_NEWER_OP
+        }
         val fd = pfd.detachFd() // Go owns it from here on
+        vpnInterfaceState = ResourceStopState.RUNNING
 
         secret = randomSecret()
         activeSecret = secret
@@ -424,10 +499,21 @@ class CoreVpnService : VpnService() {
         )
         if (err != null) {
             // Start failed before mihomo took the fd: close it ourselves.
-            runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
+            vpnInterfaceState = if (runCatching { ParcelFileDescriptor.adoptFd(fd).close() }.isSuccess) {
+                ResourceStopState.STOPPED
+            } else {
+                ResourceStopState.UNKNOWN
+            }
+            coreResourceState = ResourceStopState.STOPPED
             return err
         }
         coreRunning = true
+        coreResourceState = ResourceStopState.RUNNING
+        if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) {
+            // Revoked or superseded while nativeStart ran: stop core & TUN immediately on worker.
+            stopCoreOnWorker()
+            return ABORTED_BY_NEWER_OP
+        }
         return null
     }
 
@@ -467,9 +553,8 @@ class CoreVpnService : VpnService() {
         false // uninstalled since the list was saved; skipped
     }
 
-    private fun stop(error: String?) {
-        if (state == State.STOPPING) return
-        if (state == State.IDLE && error == null) return
+    private fun stop(error: String?, isRevoke: Boolean = false) {
+        if (!VpnLifecycleGuard.shouldAcceptStop(state, error, isRevoke)) return
         val seq = ++runSeq
         cardNode = null
         activeNode = null
@@ -479,31 +564,29 @@ class CoreVpnService : VpnService() {
         main.removeCallbacks(trafficTick)
         unregisterNetworkCallback()
         worker.execute {
-            if (coreRunning) {
-                NativeCore.nativeStop()
-                coreRunning = false
-                coreRun = -1
-            }
+            stopCoreOnWorker()
             main.post {
                 if (seq != runSeq) return@post
-                lastError = error
-                setState(if (error == null) State.IDLE else State.ERROR)
                 if (cardMode != CoreProtocol.CARD_MODE_PLAIN) {
-                    // Both native control card and media card stay on screen
-                    // with a 1-tap Connect action until the user taps 隐藏.
+                    // Both native control card and media card stay visible with
+                    // a 1-tap Connect action until the user taps 隐藏, while the
+                    // foreground service itself stops cleanly (STOP_FOREGROUND_DETACH).
                     if (cardMode != CoreProtocol.CARD_MODE_MEDIA) session?.isActive = false
                     showingNotification = true
                     ensureChannels()
                     runCatching {
                         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildIdleNotification(error))
                     }
+                    leaveForeground(STOP_FOREGROUND_DETACH)
                 } else {
                     // The plain notification goes with the connection.
                     showingNotification = false
                     session?.isActive = false
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    leaveForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
+                lastError = error
+                setState(if (error == null) State.IDLE else State.ERROR)
             }
         }
     }
@@ -511,7 +594,7 @@ class CoreVpnService : VpnService() {
     /** SPEC F-RUN-10: the user revoked the VPN or another VPN took over. */
     override fun onRevoke() {
         revoked = true
-        stop("VPN was revoked by the system or another VPN app")
+        stop("VPN was revoked by the system or another VPN app", isRevoke = true)
     }
 
     override fun onDestroy() {
@@ -522,8 +605,11 @@ class CoreVpnService : VpnService() {
         session = null
         main.removeCallbacks(trafficTick)
         unregisterNetworkCallback()
+        if (foregroundServiceState == ResourceStopState.RUNNING) {
+            leaveForeground(STOP_FOREGROUND_REMOVE)
+        }
         if (coreRunning) {
-            worker.execute { NativeCore.nativeStop(); coreRunning = false }
+            worker.execute { stopCoreOnWorker() }
         }
         worker.shutdown()
         super.onDestroy()
@@ -663,6 +749,7 @@ class CoreVpnService : VpnService() {
      */
     private fun stateFrame(): Bundle {
         val f = SessionFrame.of(instanceId, runSeq, coreRun, revoked)
+        val rb = StopReadback(vpnInterfaceState, foregroundServiceState, coreResourceState)
         return Bundle().apply {
             putString(CoreProtocol.KEY_STATE, state.name)
             putString(CoreProtocol.KEY_ERROR, lastError)
@@ -671,6 +758,9 @@ class CoreVpnService : VpnService() {
             putInt(CoreProtocol.KEY_GENERATION, f.generation)
             putInt(CoreProtocol.KEY_CORE_RUN, f.coreRun)
             f.auth?.let { putString(CoreProtocol.KEY_AUTH, it) }
+            putString(CoreProtocol.KEY_VPN_STATE, rb.vpnInterface.wire)
+            putString(CoreProtocol.KEY_FG_STATE, rb.foregroundService.wire)
+            putString(CoreProtocol.KEY_CORE_STATE, rb.core.wire)
         }
     }
 
@@ -697,6 +787,15 @@ class CoreVpnService : VpnService() {
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, n)
+        }
+        foregroundServiceState = ResourceStopState.RUNNING
+    }
+
+    private fun leaveForeground(flags: Int) {
+        foregroundServiceState = if (runCatching { stopForeground(flags) }.isSuccess) {
+            ResourceStopState.STOPPED
+        } else {
+            ResourceStopState.UNKNOWN
         }
     }
 
@@ -994,6 +1093,7 @@ class CoreVpnService : VpnService() {
         )
 
         private const val TAG = "MimoXCore"
+        private const val ABORTED_BY_NEWER_OP = "__ABORTED_BY_NEWER_OP__"
         private const val NOTIFICATION_ID = 1
         private const val MTU = 1500
         // Must match engine.androidTunPrefix in core/engine/engine.go.

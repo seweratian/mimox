@@ -59,6 +59,11 @@ object CoreProtocol {
     const val KEY_AUTH = "auth"             // "granted" (its core runs) | "revoked" (since the last start); absent: unknown
     const val KEY_CORE_RUN = "core_run"     // Int: the generation whose core runs; -1 when none
 
+    // Resource stop read-back (M4-AND-02): "stopped" | "running" | "unknown"; absent: unknown.
+    const val KEY_VPN_STATE = "vpn_state"
+    const val KEY_FG_STATE = "fg_state"
+    const val KEY_CORE_STATE = "core_state"
+
     enum class State { IDLE, STARTING, RUNNING, STOPPING, ERROR }
 
     /** Per-app routing (SPEC §6.1). Allowed/disallowed must never be mixed. */
