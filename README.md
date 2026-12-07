@@ -118,7 +118,7 @@ build\windows\x64\runner\Release\mimox.exe --demo --tour <输出目录>
 python tools/make_demo_gif.py <输出目录> docs/images/resize.gif
 ```
 
-架构与开发入口：[架构设计书](docs/ARCHITECTURE.md) · [工程与代码规范](docs/architecture/coding-standards.md) · [实施路线与验收用例](docs/architecture/implementation.md)。产品行为见[功能规格](docs/SPEC.md)，历史进度见[里程碑文档](docs/)。
+架构与开发入口：[五平台架构设计书](docs/ARCHITECTURE.md) · [原版内核集成](docs/architecture/upstream-engines.md) · [OpenWrt 独立版设计](docs/architecture/openwrt.md) · [工程与代码规范](docs/architecture/coding-standards.md)。设计书区分目标能力与已发布平台，Windows／Android 既有工单见[实施记录](docs/architecture/implementation.md)。
 
 ## 发布（应用内更新读取的内容）
 
