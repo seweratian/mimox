@@ -1,3 +1,7 @@
+// LEGACY TRANSITION (FROZEN FOR V3):
+// This Dart-side transition path is frozen and scheduled for removal in V3-D.
+// Do not add new features here or depend on it from the V3 Go control plane.
+//
 // M3-WIN-01: the single user-mode session host for the Windows ordinary
 // proxy (docs/architecture/runtime-contract.md §1, §2, §4). While it owns
 // the session, connect, reload, switch, disconnect and every other write of
