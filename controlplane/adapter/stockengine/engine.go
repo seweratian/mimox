@@ -1,0 +1,406 @@
+// Package stockengine supervises stock mihomo and Xray through their published
+// command-line interfaces, private configuration files and loopback protocols.
+package stockengine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+const readyTime = 12 * time.Second
+
+// Adapter owns each current pair of stock engine children, if any.
+type Adapter struct {
+	mihomo, xray      string
+	home, deployments string
+
+	// life serializes side effects, and state protects only publication of the
+	// immutable run handle. Observe releases state before reading processes.
+	life    sync.Mutex
+	state   sync.RWMutex
+	current *run
+}
+
+type run struct {
+	deploy        session.Deployment
+	primary, side *child
+	endpoints     []socksEndpoint
+}
+
+var _ session.EngineAdapter = (*Adapter)(nil)
+
+// New creates an adapter rooted in the service's private data directory.
+func New(dataDir, mihomoBin, xrayBin string) (*Adapter, error) {
+	if dataDir == "" {
+		return nil, errors.New("engine data directory is required")
+	}
+	root, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if mihomoBin == "" {
+		mihomoBin = "mihomo"
+	}
+	if xrayBin == "" {
+		xrayBin = "xray"
+	}
+	return &Adapter{
+		mihomo: mihomoBin, xray: xrayBin,
+		home: filepath.Join(root, "mihomo"), deployments: filepath.Join(root, "session", "deployments"),
+	}, nil
+}
+
+func executable(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(path)
+}
+
+// Prepare writes a private candidate and tests both configurations while the
+// previous deployment can continue to serve requests.
+func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ session.Deployment, err error) {
+	mihomo, err := executable(a.mihomo)
+	if err != nil {
+		return session.Deployment{}, fmt.Errorf("stock mihomo unavailable: %w", err)
+	}
+	res, err := render(ctx, candidate)
+	if err != nil {
+		return session.Deployment{}, err
+	}
+	defer func() { err = errors.Join(err, res.close()) }()
+
+	if err := os.MkdirAll(a.home, 0700); err != nil {
+		return session.Deployment{}, err
+	}
+	if err := os.MkdirAll(a.deployments, 0700); err != nil {
+		return session.Deployment{}, err
+	}
+	id, err := randomToken(16)
+	if err != nil {
+		return session.Deployment{}, err
+	}
+	path := filepath.Join(a.deployments, id)
+	if err := os.Mkdir(path, 0700); err != nil {
+		return session.Deployment{}, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(path))
+		}
+	}()
+	d := session.Deployment{
+		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(path, "mihomo.yaml"),
+		WorkDir: a.home, MixedPort: res.mixed, ControllerAddr: res.controller, ControllerSecret: res.secret,
+		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), ConfigSHA256: artifactDigest(res.mihomo),
+	}
+	if err := localhost.WritePrivate(d.ConfigPath, res.mihomo); err != nil {
+		return session.Deployment{}, err
+	}
+	if len(res.xray) > 0 {
+		xray, err := executable(a.xray)
+		if err != nil {
+			return session.Deployment{}, fmt.Errorf("stock Xray unavailable: %w", err)
+		}
+		d.XrayPath = filepath.Join(path, "xray.json")
+		d.XraySHA256 = artifactDigest(res.xray)
+		if err := localhost.WritePrivate(d.XrayPath, res.xray); err != nil {
+			return session.Deployment{}, err
+		}
+		if err := check(ctx, "Xray", xray, d.WorkDir, "run", "-test", "-c", d.XrayPath); err != nil {
+			return session.Deployment{}, err
+		}
+	}
+	if err := check(ctx, "mihomo", mihomo, d.WorkDir, "-t", "-d", d.WorkDir, "-f", d.ConfigPath); err != nil {
+		return session.Deployment{}, err
+	}
+	if err := res.close(); err != nil {
+		return session.Deployment{}, err
+	}
+	return d, nil
+}
+
+func artifactDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func readArtifact(path, digest string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if artifactDigest(data) != digest {
+		return nil, errors.New("previously prepared engine configuration changed")
+	}
+	return data, nil
+}
+
+func (a *Adapter) endpoints(d session.Deployment) ([]socksEndpoint, error) {
+	_, idErr := hex.DecodeString(d.ID)
+	_, secretErr := hex.DecodeString(d.ControllerSecret)
+	host, port, addrErr := net.SplitHostPort(d.ControllerAddr)
+	controllerPort, portErr := strconv.Atoi(port)
+	if len(d.ID) != 32 || idErr != nil || len(d.ControllerSecret) != 64 || secretErr != nil ||
+		d.WorkDir != a.home || host != loopback || addrErr != nil || portErr != nil ||
+		d.MixedPort < 1 || d.MixedPort > 65535 || controllerPort < 1 || controllerPort > 65535 ||
+		controllerPort == d.MixedPort {
+		return nil, errors.New("invalid owned deployment")
+	}
+	root := filepath.Join(a.deployments, d.ID)
+	if d.ConfigPath != filepath.Join(root, "mihomo.yaml") {
+		return nil, errors.New("mihomo artifact is outside this deployment")
+	}
+	if _, err := readArtifact(d.ConfigPath, d.ConfigSHA256); err != nil {
+		return nil, fmt.Errorf("verify mihomo artifact: %w", err)
+	}
+	if d.XrayPath == "" {
+		return nil, nil
+	}
+	if d.XrayPath != filepath.Join(root, "xray.json") {
+		return nil, errors.New("Xray artifact is outside this deployment")
+	}
+	data, err := readArtifact(d.XrayPath, d.XraySHA256)
+	if err != nil {
+		return nil, fmt.Errorf("verify Xray artifact: %w", err)
+	}
+	endpoints, err := readSocksEndpoints(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.port == d.MixedPort || endpoint.port == controllerPort {
+			return nil, errors.New("deployment listener bindings collide")
+		}
+	}
+	return endpoints, nil
+}
+
+func (a *Adapter) active() *run {
+	a.state.RLock()
+	defer a.state.RUnlock()
+	return a.current
+}
+
+func (a *Adapter) publish(r *run) {
+	a.state.Lock()
+	defer a.state.Unlock()
+	a.current = r
+}
+
+// Activate starts the verified configuration from its recorded snapshot.
+// Xray is authenticated before mihomo starts. A failed partial start is reaped.
+func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error) {
+	a.life.Lock()
+	defer a.life.Unlock()
+	if a.active() != nil {
+		return errors.New("stop the owned deployment before activating another")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	endpoints, err := a.endpoints(d)
+	if err != nil {
+		return err
+	}
+	if err := portsFree(ctx, d, endpoints); err != nil {
+		return err
+	}
+	mihomo, err := executable(a.mihomo)
+	if err != nil {
+		return fmt.Errorf("stock mihomo unavailable: %w", err)
+	}
+	r := &run{deploy: d, endpoints: endpoints}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, stopRun(context.WithoutCancel(ctx), r))
+			if r.primary.running() || r.side.running() {
+				a.publish(r)
+			}
+		}
+	}()
+	if d.XrayPath != "" {
+		xray, err := executable(a.xray)
+		if err != nil {
+			return fmt.Errorf("stock Xray unavailable: %w", err)
+		}
+		r.side, err = launch(xray, d.WorkDir, "run", "-c", d.XrayPath)
+		if err != nil {
+			return fmt.Errorf("start Xray: %w", err)
+		}
+		if err := waitReady(ctx, "Xray", r.side, func(ctx context.Context) error {
+			return probeOwnedXray(ctx, r)
+		}); err != nil {
+			return err
+		}
+	}
+	r.primary, err = launch(mihomo, d.WorkDir, "-d", d.WorkDir, "-f", d.ConfigPath)
+	if err != nil {
+		return fmt.Errorf("start mihomo: %w", err)
+	}
+	if err := waitReady(ctx, "mihomo", r.primary, func(ctx context.Context) error {
+		_, err := probeOwnedMihomo(ctx, r)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, group := range slices.Sorted(maps.Keys(d.Selections)) {
+		if err := selectProxy(ctx, d, group, d.Selections[group]); err != nil {
+			return fmt.Errorf("restore captured selection: %w", err)
+		}
+	}
+	if _, err := observeRun(ctx, r); err != nil {
+		return err
+	}
+	a.publish(r)
+	return nil
+}
+
+func launch(bin, dir string, args ...string) (*child, error) {
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = dir
+	cmd.Env = engineEnvironment()
+	return startChild(cmd)
+}
+
+func waitReady(parent context.Context, engine string, proc *child, probe func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(parent, readyTime)
+	defer cancel()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	var detail error
+	for proc.running() {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(fmt.Errorf("%s readiness: %w", engine, err), detail)
+		}
+		detail = probe(ctx)
+		if detail == nil && proc.running() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		case <-proc.done:
+		}
+	}
+	return errors.Join(fmt.Errorf("%s exited before readiness", engine), proc.waitErr, detail)
+}
+
+func probeOwnedXray(ctx context.Context, r *run) error {
+	if len(r.endpoints) == 0 {
+		return nil
+	}
+	ports := make([]int, 0, len(r.endpoints))
+	for _, endpoint := range r.endpoints {
+		ports = append(ports, endpoint.port)
+	}
+	if err := ownsTCP(r.side.cmd.Process, ports); err != nil {
+		return fmt.Errorf("verify Xray listener ownership: %w", err)
+	}
+	for _, endpoint := range r.endpoints {
+		if err := probeSOCKS(ctx, endpoint); err != nil {
+			return fmt.Errorf("authenticate Xray SOCKS inbound: %w", err)
+		}
+	}
+	return nil
+}
+
+func probeOwnedMihomo(ctx context.Context, r *run) (map[string]string, error) {
+	_, raw, err := net.SplitHostPort(r.deploy.ControllerAddr)
+	if err != nil {
+		return nil, err
+	}
+	controller, err := strconv.Atoi(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := ownsTCP(r.primary.cmd.Process, []int{r.deploy.MixedPort, controller}); err != nil {
+		return nil, fmt.Errorf("verify mihomo listener ownership: %w", err)
+	}
+	return observeMihomo(ctx, r.deploy)
+}
+
+func requirePorts(found map[int]bool, ports []int) error {
+	for _, port := range ports {
+		if !found[port] {
+			return fmt.Errorf("owned child has no TCP listener on port %d", port)
+		}
+	}
+	return nil
+}
+
+func observeRun(ctx context.Context, r *run) (session.Observation, error) {
+	if r == nil || !r.primary.running() && !r.side.running() {
+		return session.Observation{}, nil
+	}
+	observation := session.Observation{Running: true, DeploymentID: r.deploy.ID}
+	if !r.primary.running() || (r.deploy.XrayPath != "" && !r.side.running()) {
+		return observation, errors.New("an owned engine exited")
+	}
+	if err := probeOwnedXray(ctx, r); err != nil {
+		return observation, err
+	}
+	choices, err := probeOwnedMihomo(ctx, r)
+	if err != nil {
+		return observation, err
+	}
+	if !r.primary.running() || (r.deploy.XrayPath != "" && !r.side.running()) {
+		return observation, errors.New("an owned engine exited during readback")
+	}
+	observation.Selections = choices
+	return observation, nil
+}
+
+// Observe reads back the running owned deployment through its private control endpoints.
+func (a *Adapter) Observe(ctx context.Context) (session.Observation, error) {
+	return observeRun(ctx, a.active())
+}
+
+// Select changes one group and confirms its actual choice through the controller.
+func (a *Adapter) Select(ctx context.Context, group, member string) error {
+	a.life.Lock()
+	defer a.life.Unlock()
+	r := a.active()
+	if r == nil || !r.primary.running() {
+		return errors.New("no owned mihomo is running")
+	}
+	if _, err := probeOwnedMihomo(ctx, r); err != nil {
+		return err
+	}
+	return selectProxy(ctx, r.deploy, group, member)
+}
+
+func stopRun(ctx context.Context, r *run) error {
+	if r == nil {
+		return nil
+	}
+	return errors.Join(r.primary.stop(ctx), r.side.stop(ctx))
+}
+
+// Stop terminates and reaps the owned children, in reverse dependency order.
+func (a *Adapter) Stop(ctx context.Context) error {
+	a.life.Lock()
+	defer a.life.Unlock()
+	r := a.active()
+	err := stopRun(ctx, r)
+	if r == nil || !r.primary.running() && !r.side.running() {
+		a.publish(nil)
+	}
+	return err
+}

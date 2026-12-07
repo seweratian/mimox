@@ -1,0 +1,347 @@
+// Command mimoxctl connects to the private local daemon.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/api"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+const (
+	maxSource   = api.MaxSourceBytes
+	maxBackup   = api.MaxArchiveBytes
+	maxResponse = 32 << 20
+)
+
+const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
+
+  profile import FILE_OR_URL
+  profile list
+  profile refresh PROFILE_ID
+  compile preview PROFILE_ID
+  session start PROFILE_ID
+  session switch PROFILE_ID
+  session select GROUP MEMBER
+  session stop
+  session inspect
+  backup export FILE [--passphrase VALUE]
+  backup import FILE [--passphrase VALUE]
+`
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "mimoxctl:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("mimoxctl", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dataDir := flags.String("data-dir", "", "data directory of the local daemon")
+	flags.Usage = func() { fmt.Fprint(stderr, commands) }
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() < 2 {
+		flags.Usage()
+		return errors.New("a command and subcommand are required")
+	}
+	if *dataDir == "" {
+		var err error
+		*dataDir, err = localhost.DefaultDataDir()
+		if err != nil {
+			return err
+		}
+	}
+	ctl, err := localhost.Connect(*dataDir)
+	if err != nil {
+		return err
+	}
+	defer ctl.Close()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	command := flags.Args()
+	return (cli{client: ctl, out: stdout}).execute(ctx, command[0], command[1], command[2:])
+}
+
+type cli struct {
+	client *localhost.Client
+	out    io.Writer
+}
+
+func (c cli) execute(ctx context.Context, group, action string, args []string) error {
+	switch group + "/" + action {
+	case "profile/list":
+		if len(args) != 0 {
+			return errors.New("usage: profile list")
+		}
+		return c.show(ctx, http.MethodGet, "/v1/profiles", nil)
+	case "profile/import":
+		if len(args) != 1 {
+			return errors.New("usage: profile import FILE_OR_URL")
+		}
+		input, err := importRequest(args[0])
+		if err != nil {
+			return err
+		}
+		return c.show(ctx, http.MethodPost, "/v1/profiles/import", input)
+	case "profile/refresh", "compile/preview":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: %s %s PROFILE_ID", group, action)
+		}
+		id, err := profileID(args[0])
+		if err != nil {
+			return err
+		}
+		path := "/v1/profiles/refresh"
+		if group == "compile" {
+			path = "/v1/compile/preview"
+		}
+		return c.show(ctx, http.MethodPost, path, api.ProfileRequest{ProfileID: id})
+	case "session/inspect":
+		if len(args) != 0 {
+			return errors.New("usage: session inspect")
+		}
+		return c.show(ctx, http.MethodGet, "/v1/session/inspect", nil)
+	case "session/start", "session/switch":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: session %s PROFILE_ID", action)
+		}
+		id, err := profileID(args[0])
+		if err != nil {
+			return err
+		}
+		return c.submit(ctx, action, session.Payload{ProfileID: id})
+	case "session/select":
+		if len(args) != 2 {
+			return errors.New("usage: session select GROUP MEMBER")
+		}
+		return c.submit(ctx, action, session.Payload{Group: args[0], Member: args[1]})
+	case "session/stop":
+		if len(args) != 0 {
+			return errors.New("usage: session stop")
+		}
+		return c.submit(ctx, action, session.Payload{})
+	case "backup/export", "backup/import":
+		path, pass, err := backupArgs(args)
+		if err != nil {
+			return err
+		}
+		if action == "import" {
+			data, err := readFile(path, maxBackup)
+			if err != nil {
+				return err
+			}
+			return c.show(ctx, http.MethodPost, "/v1/backup/import", api.BackupImportRequest{Data: data, Passphrase: pass})
+		}
+		data, err := c.request(ctx, http.MethodPost, "/v1/backup/export", api.BackupExportRequest{Passphrase: pass}, maxBackup)
+		if err != nil {
+			return err
+		}
+		if err := localhost.WritePrivate(path, data); err != nil {
+			return err
+		}
+		out, err := json.Marshal(struct {
+			Path string `json:"path"`
+		}{path})
+		if err != nil {
+			return err
+		}
+		return c.print(out)
+	default:
+		return fmt.Errorf("unknown command %q", group+" "+action)
+	}
+}
+
+func importRequest(value string) (api.ImportRequest, error) {
+	if u, err := url.Parse(value); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+		if u.Hostname() == "" {
+			return api.ImportRequest{}, errors.New("subscription URL requires a host")
+		}
+		return api.ImportRequest{URL: value}, nil
+	}
+	body, err := readFile(value, maxSource)
+	if err != nil {
+		return api.ImportRequest{}, err
+	}
+	base := filepath.Base(value)
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	if name == "" {
+		name = base
+	}
+	return api.ImportRequest{Name: name, Content: body}, nil
+}
+
+func profileID(raw string) (api.ID, error) {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != raw {
+		return 0, errors.New("profile ID must be a positive decimal integer")
+	}
+	return api.ID(n), nil
+}
+
+func backupArgs(args []string) (path, pass string, err error) {
+	if len(args) == 0 {
+		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE]")
+	}
+	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&pass, "passphrase", "", "backup passphrase")
+	if err := flags.Parse(args[1:]); err != nil {
+		return "", "", errors.New("invalid backup options")
+	}
+	if flags.NArg() != 0 || strings.HasPrefix(args[0], "-") {
+		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE]")
+	}
+	return args[0], pass, nil
+}
+
+func readFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.Join(errors.New("input must be a regular file"), f.Close())
+	}
+	data, err := readLimit(f, limit)
+	return data, errors.Join(err, f.Close())
+}
+
+func readLimit(src io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(src, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("message size exceeds limit")
+	}
+	return data, nil
+}
+
+func (c cli) submit(ctx context.Context, action string, payload session.Payload) error {
+	data, err := c.request(ctx, http.MethodGet, "/v1/session/inspect", nil, maxResponse)
+	if err != nil {
+		return err
+	}
+	var snap session.Snapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return fmt.Errorf("read session snapshot: %w", err)
+	}
+	var clientID, requestID [16]byte
+	if _, err := rand.Read(clientID[:]); err != nil {
+		return err
+	}
+	if _, err := rand.Read(requestID[:]); err != nil {
+		return err
+	}
+	request := session.Request{ClientID: hex.EncodeToString(clientID[:]), RequestID: hex.EncodeToString(requestID[:]),
+		CatalogEpoch: snap.CatalogEpoch, ExpectedGeneration: snap.Generation, Command: action, Payload: payload}
+	data, err = c.request(ctx, http.MethodPost, "/v1/session/submit", request, maxResponse)
+	if err != nil {
+		return err
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var receipt session.Receipt
+		if err := json.Unmarshal(data, &receipt); err != nil {
+			return fmt.Errorf("read session receipt: %w", err)
+		}
+		if receipt.RequestID != request.RequestID || receipt.ClientID != request.ClientID {
+			return errors.New("daemon returned a receipt for another request")
+		}
+		switch receipt.Status {
+		case session.Accepted:
+		case session.Succeeded, session.Failed:
+			if err := c.print(data); err != nil {
+				return err
+			}
+			if receipt.Failure != nil {
+				return fmt.Errorf("%s: %s", receipt.Failure.Code, receipt.Failure.Message)
+			}
+			if receipt.Status == session.Failed {
+				return errors.New("daemon reported a failed session command")
+			}
+			return nil
+		default:
+			return errors.New("daemon returned an unknown receipt status")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+		data, err = c.request(ctx, http.MethodPost, "/v1/session/result",
+			api.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch}, maxResponse)
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (c cli) show(ctx context.Context, method, path string, payload any) error {
+	body, err := c.request(ctx, method, path, payload, maxResponse)
+	if err != nil {
+		return err
+	}
+	return c.print(body)
+}
+
+func (c cli) print(body []byte) error {
+	if !json.Valid(body) {
+		return errors.New("daemon returned invalid JSON")
+	}
+	_, err := c.out.Write(append(bytes.TrimSpace(body), '\n'))
+	return err
+}
+
+func (c cli) request(ctx context.Context, method, path string, payload any, limit int64) ([]byte, error) {
+	response, err := c.client.Do(ctx, method, path, payload)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		limit = 16 << 10
+	}
+	data, err := readLimit(response.Body, limit)
+	if err = errors.Join(err, response.Body.Close()); err != nil {
+		return nil, err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		var failure api.Error
+		if json.Unmarshal(data, &failure) == nil && failure.Code != "" && failure.Message != "" {
+			return nil, fmt.Errorf("%s: %s", failure.Code, failure.Message)
+		}
+		return nil, fmt.Errorf("daemon returned HTTP %d", response.StatusCode)
+	}
+	return data, nil
+}

@@ -1,0 +1,195 @@
+// Package api exposes the versioned local MimoX product interface.
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+const (
+	// Version identifies the currently supported product protocol.
+	Version = "v1"
+	maxJSON = 1 << 20
+	// MaxSourceBytes limits an imported subscription payload.
+	MaxSourceBytes = 32 << 20
+	// MaxArchiveBytes limits an uploaded ZIP or sealed archive.
+	MaxArchiveBytes = (256 + 8) << 20
+)
+
+// ID is a signed 64-bit identifier encoded as a decimal JSON string.
+type ID = session.Counter
+
+// Error is the stable non-success envelope returned by the local API.
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Error implements error.
+func (e Error) Error() string { return e.Code + ": " + e.Message }
+
+// Server serves the local API on a listener owned by the daemon.
+type Server struct {
+	store        *catalog.Store
+	coordinator  *session.Coordinator
+	settings     *Settings
+	token        [32]byte
+	requireToken bool
+	gate         chan struct{}
+	routes       map[string]route
+}
+
+type route struct {
+	method string
+	serve  http.HandlerFunc
+}
+
+// New builds a local v1 server. A non-empty token is mandatory on every
+// request when supplied. An empty token is intended for a private Unix socket.
+func New(store *catalog.Store, coordinator *session.Coordinator, settings *Settings, token string) *Server {
+	s := &Server{store: store, coordinator: coordinator, settings: settings, token: sha256.Sum256([]byte(token)),
+		requireToken: token != "", gate: make(chan struct{}, 1)}
+	s.routes = map[string]route{
+		"/v1/hello":            {http.MethodGet, s.hello},
+		"/v1/profiles":         {http.MethodGet, s.profiles},
+		"/v1/profiles/import":  {http.MethodPost, s.importProfile},
+		"/v1/profiles/refresh": {http.MethodPost, s.refreshProfile},
+		"/v1/compile/preview":  {http.MethodPost, s.preview},
+		"/v1/session/inspect":  {http.MethodGet, s.inspect},
+		"/v1/session/submit":   {http.MethodPost, s.submit},
+		"/v1/session/result":   {http.MethodPost, s.result},
+		"/v1/session/watch":    {http.MethodGet, s.watch},
+		"/v1/backup/export":    {http.MethodPost, s.exportBackup},
+		"/v1/backup/import":    {http.MethodPost, s.importBackup},
+	}
+	return s
+}
+
+// ServeHTTP enforces a local credential and dispatches the versioned request.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if s.requireToken {
+		value, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		token := sha256.Sum256([]byte(value))
+		if !ok || subtle.ConstantTimeCompare(token[:], s.token[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			fail(w, http.StatusUnauthorized, "Unauthorized", "local authentication required")
+			return
+		}
+	}
+	route, ok := s.routes[r.URL.Path]
+	if !ok {
+		fail(w, http.StatusNotFound, "NotFound", "unknown API route or version")
+		return
+	}
+	if r.Method != route.method {
+		w.Header().Set("Allow", route.method)
+		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
+		return
+	}
+	if r.Method == http.MethodPost && r.Header.Get("Content-Type") != "" {
+		mimeType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mimeType != "application/json" {
+			fail(w, http.StatusUnsupportedMediaType, "InvalidRequest", "request must be JSON")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	route.serve(w, r.WithContext(ctx))
+}
+
+func (s *Server) acquire(ctx context.Context) error {
+	select {
+	case s.gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (s *Server) release() { <-s.gate }
+
+func (s *Server) hello(w http.ResponseWriter, _ *http.Request) {
+	respond(w, http.StatusOK, struct {
+		Version         string   `json:"version"`
+		Operations      []string `json:"operations"`
+		MaxSourceBytes  int      `json:"maxSourceBytes"`
+		MaxArchiveBytes int      `json:"maxArchiveBytes"`
+	}{Version, []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
+		"session.inspect", "session.watch", "session.result", "backup.export", "backup.import"}, MaxSourceBytes, MaxArchiveBytes})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any, max int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, max)
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	if err := dec.Decode(dst); err != nil {
+		var size *http.MaxBytesError
+		if errors.As(err, &size) {
+			fail(w, http.StatusRequestEntityTooLarge, "TooLarge", "request exceeds size limit")
+		} else {
+			fail(w, http.StatusBadRequest, "InvalidRequest", "invalid JSON request")
+		}
+		return false
+	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		var size *http.MaxBytesError
+		if errors.As(err, &size) {
+			fail(w, http.StatusRequestEntityTooLarge, "TooLarge", "request exceeds size limit")
+		} else {
+			fail(w, http.StatusBadRequest, "InvalidRequest", "request must contain one JSON object")
+		}
+		return false
+	}
+	return true
+}
+
+func respond(w http.ResponseWriter, status int, v any) {
+	bytes, err := json.Marshal(v)
+	if err != nil {
+		status = http.StatusInternalServerError
+		bytes = []byte(`{"code":"Internal","message":"could not encode response"}`)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	// A redirected or disconnected client can retrieve durable session results.
+	_, _ = w.Write(append(bytes, '\n'))
+}
+
+func fail(w http.ResponseWriter, status int, code, message string) {
+	respond(w, status, Error{Code: code, Message: message})
+}
+
+func transportError(w http.ResponseWriter, err error) {
+	var protocol *session.ProtocolError
+	if errors.As(err, &protocol) {
+		status := http.StatusConflict
+		switch protocol.Code {
+		case "NotFound":
+			status = http.StatusNotFound
+		case "InvalidRequest":
+			status = http.StatusBadRequest
+		case "Draining":
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, protocol.Code, protocol.Message)
+		return
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		fail(w, http.StatusRequestTimeout, "RequestTimeout", "request ended before the result was available")
+		return
+	}
+	fail(w, http.StatusInternalServerError, "Internal", "operation did not complete")
+}
