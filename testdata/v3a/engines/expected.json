@@ -1,0 +1,705 @@
+{
+  "cases": [
+    {
+      "bindings": {
+        "managed.mixed-port": 7890,
+        "xray.2.pass": "check",
+        "xray.2.port": 20000,
+        "xray.2.user": "check"
+      },
+      "config": {
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": 7890,
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "Native",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          },
+          {
+            "name": "Xray-only",
+            "password": "check",
+            "port": 20000,
+            "server": "127.0.0.1",
+            "type": "socks5",
+            "udp": true,
+            "username": "check"
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "Main",
+            "proxies": [
+              "Native",
+              "Xray-only"
+            ],
+            "type": "select"
+          }
+        ],
+        "rules": [
+          "MATCH,Main"
+        ],
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        },
+        "x-mimox-xray": {
+          "inbounds": [
+            {
+              "listen": "127.0.0.1",
+              "port": 20000,
+              "protocol": "socks",
+              "settings": {
+                "accounts": [
+                  {
+                    "pass": "check",
+                    "user": "check"
+                  }
+                ],
+                "auth": "password",
+                "ip": "127.0.0.1",
+                "udp": true
+              },
+              "tag": "in-1"
+            }
+          ],
+          "log": {
+            "loglevel": "warning"
+          },
+          "outbounds": [
+            {
+              "protocol": "vless",
+              "settings": {
+                "vnext": [
+                  {
+                    "address": "xray.invalid",
+                    "port": 443,
+                    "users": [
+                      {
+                        "encryption": "none",
+                        "id": "00000000-0000-0000-0000-000000000001"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "streamSettings": {
+                "network": "xhttp",
+                "security": "none"
+              },
+              "tag": "out-1"
+            }
+          ],
+          "routing": {
+            "rules": [
+              {
+                "inboundTag": [
+                  "in-1"
+                ],
+                "outboundTag": "out-1",
+                "type": "field"
+              }
+            ]
+          }
+        }
+      },
+      "engineIssues": [],
+      "error": null,
+      "fixedSelections": {},
+      "frozenInput": {
+        "additions": [],
+        "appendRules": [],
+        "baseExtra": {},
+        "groups": [
+          {
+            "members": [
+              {
+                "node": 1
+              },
+              {
+                "node": 2
+              }
+            ],
+            "name": "Main",
+            "spec": {
+              "type": "select"
+            }
+          }
+        ],
+        "managed": {
+          "advanced": {},
+          "allowLan": false,
+          "dns": null,
+          "dnsForce": false,
+          "ipv6": true,
+          "lanPassword": null,
+          "lanUser": null,
+          "mixedPort": 7890,
+          "mode": "rule",
+          "sniffer": false,
+          "tunMtu": 1500,
+          "tunStack": "gvisor"
+        },
+        "nodes": [
+          {
+            "displayName": "Native",
+            "id": 1,
+            "spec": {
+              "name": "Native",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": null
+          },
+          {
+            "displayName": "Xray-only",
+            "id": 2,
+            "spec": {
+              "name": "Xray-only",
+              "port": 443,
+              "server": "xray.invalid",
+              "type": "vless",
+              "uuid": "00000000-0000-0000-0000-000000000001"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": {
+              "protocol": "vless",
+              "settings": {
+                "vnext": [
+                  {
+                    "address": "xray.invalid",
+                    "port": 443,
+                    "users": [
+                      {
+                        "encryption": "none",
+                        "id": "00000000-0000-0000-0000-000000000001"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "streamSettings": {
+                "network": "xhttp",
+                "security": "none"
+              }
+            }
+          }
+        ],
+        "notes": [],
+        "prependRules": [],
+        "proxyProviders": {},
+        "ruleProviders": {},
+        "rules": [
+          "MATCH,Main"
+        ]
+      },
+      "groups": [
+        "Main"
+      ],
+      "layer": null,
+      "name": "mixed native and Xray",
+      "nodes": [
+        "Native",
+        "Xray-only"
+      ],
+      "plan": {
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": {
+          "x-mimox-slot": "managed.mixed-port"
+        },
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "Native",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          },
+          {
+            "name": "Xray-only",
+            "password": {
+              "x-mimox-slot": "xray.2.pass"
+            },
+            "port": {
+              "x-mimox-slot": "xray.2.port"
+            },
+            "server": "127.0.0.1",
+            "type": "socks5",
+            "udp": true,
+            "username": {
+              "x-mimox-slot": "xray.2.user"
+            }
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "Main",
+            "proxies": [
+              "Native",
+              "Xray-only"
+            ],
+            "type": "select"
+          }
+        ],
+        "rules": [
+          "MATCH,Main"
+        ],
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        },
+        "x-mimox-xray": {
+          "inbounds": [
+            {
+              "listen": "127.0.0.1",
+              "port": {
+                "x-mimox-slot": "xray.2.port"
+              },
+              "protocol": "socks",
+              "settings": {
+                "accounts": [
+                  {
+                    "pass": {
+                      "x-mimox-slot": "xray.2.pass"
+                    },
+                    "user": {
+                      "x-mimox-slot": "xray.2.user"
+                    }
+                  }
+                ],
+                "auth": "password",
+                "ip": "127.0.0.1",
+                "udp": true
+              },
+              "tag": "in-1"
+            }
+          ],
+          "log": {
+            "loglevel": "warning"
+          },
+          "outbounds": [
+            {
+              "protocol": "vless",
+              "settings": {
+                "vnext": [
+                  {
+                    "address": "xray.invalid",
+                    "port": 443,
+                    "users": [
+                      {
+                        "encryption": "none",
+                        "id": "00000000-0000-0000-0000-000000000001"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "streamSettings": {
+                "network": "xhttp",
+                "security": "none"
+              },
+              "tag": "out-1"
+            }
+          ],
+          "routing": {
+            "rules": [
+              {
+                "inboundTag": [
+                  "in-1"
+                ],
+                "outboundTag": "out-1",
+                "type": "field"
+              }
+            ]
+          }
+        }
+      },
+      "planId": "2e88c6b6e57c571b4ad31b8a88be86195ac463de86677142f2f1c36ea6f32139",
+      "processProblems": {},
+      "rules": [
+        "MATCH,Main"
+      ],
+      "selections": {},
+      "unbound": [],
+      "warnings": []
+    },
+    {
+      "bindings": null,
+      "config": null,
+      "engineIssues": [
+        {
+          "backend": "xray",
+          "code": "plugin_missing",
+          "field": null,
+          "nodeId": "2",
+          "resource": null,
+          "stage": "preflight",
+          "usable": []
+        }
+      ],
+      "error": "节点「Xray-only」需要 Xray 插件运行，但本机没有安装\n后端：Xray　阶段：启动前检查\n建议：安装带 Xray 插件的版本：只有 Xray 能运行这个节点",
+      "fixedSelections": {},
+      "frozenInput": {
+        "additions": [],
+        "appendRules": [],
+        "baseExtra": {},
+        "groups": [
+          {
+            "members": [
+              {
+                "node": 1
+              },
+              {
+                "node": 2
+              }
+            ],
+            "name": "Main",
+            "spec": {
+              "type": "select"
+            }
+          }
+        ],
+        "managed": {
+          "advanced": {},
+          "allowLan": false,
+          "dns": null,
+          "dnsForce": false,
+          "ipv6": true,
+          "lanPassword": null,
+          "lanUser": null,
+          "mixedPort": 7890,
+          "mode": "rule",
+          "sniffer": false,
+          "tunMtu": 1500,
+          "tunStack": "gvisor"
+        },
+        "nodes": [
+          {
+            "displayName": "Native",
+            "id": 1,
+            "spec": {
+              "name": "Native",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": null
+          },
+          {
+            "displayName": "Xray-only",
+            "id": 2,
+            "spec": {
+              "name": "Xray-only",
+              "port": 443,
+              "server": "xray.invalid",
+              "type": "vless",
+              "uuid": "00000000-0000-0000-0000-000000000001"
+            },
+            "stale": false,
+            "unavailable": {
+              "backend": "xray",
+              "code": "plugin_missing",
+              "field": null,
+              "nodeId": 2,
+              "resource": null,
+              "stage": "preflight",
+              "usable": []
+            },
+            "xray": null
+          }
+        ],
+        "notes": [],
+        "prependRules": [],
+        "proxyProviders": {},
+        "ruleProviders": {},
+        "rules": [
+          "MATCH,Main"
+        ]
+      },
+      "groups": [],
+      "layer": "静态检查",
+      "name": "Xray plugin missing",
+      "nodes": [],
+      "plan": null,
+      "planId": null,
+      "processProblems": {},
+      "rules": [],
+      "selections": {},
+      "unbound": [],
+      "warnings": []
+    },
+    {
+      "bindings": null,
+      "config": null,
+      "engineIssues": [
+        {
+          "backend": "mihomo",
+          "code": "engine_unsupported",
+          "field": null,
+          "nodeId": "4",
+          "resource": null,
+          "stage": "static",
+          "usable": [
+            "xray"
+          ]
+        }
+      ],
+      "error": "节点「Xray-only」锁定由 mihomo 运行，但 mihomo 不能运行它\n后端：mihomo　阶段：检查节点\n建议：把节点改为 Xray 或自动运行",
+      "fixedSelections": {},
+      "frozenInput": {
+        "additions": [],
+        "appendRules": [],
+        "baseExtra": {},
+        "groups": [
+          {
+            "members": [
+              {
+                "node": 3
+              },
+              {
+                "node": 4
+              }
+            ],
+            "name": "Main",
+            "spec": {
+              "type": "select"
+            }
+          }
+        ],
+        "managed": {
+          "advanced": {},
+          "allowLan": false,
+          "dns": null,
+          "dnsForce": false,
+          "ipv6": true,
+          "lanPassword": null,
+          "lanUser": null,
+          "mixedPort": 7890,
+          "mode": "rule",
+          "sniffer": false,
+          "tunMtu": 1500,
+          "tunStack": "gvisor"
+        },
+        "nodes": [
+          {
+            "displayName": "Native",
+            "id": 3,
+            "spec": {
+              "name": "Native",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": null
+          },
+          {
+            "displayName": "Xray-only",
+            "id": 4,
+            "spec": {
+              "name": "Xray-only",
+              "port": 443,
+              "server": "xray.invalid",
+              "type": "vless",
+              "uuid": "00000000-0000-0000-0000-000000000001"
+            },
+            "stale": false,
+            "unavailable": {
+              "backend": "mihomo",
+              "code": "engine_unsupported",
+              "field": null,
+              "nodeId": 4,
+              "resource": null,
+              "stage": "static",
+              "usable": [
+                "xray"
+              ]
+            },
+            "xray": null
+          }
+        ],
+        "notes": [],
+        "prependRules": [],
+        "proxyProviders": {},
+        "ruleProviders": {},
+        "rules": [
+          "MATCH,Main"
+        ]
+      },
+      "groups": [],
+      "layer": "静态检查",
+      "name": "mihomo lock cannot run Xray-only",
+      "nodes": [],
+      "plan": null,
+      "planId": null,
+      "processProblems": {},
+      "rules": [],
+      "selections": {},
+      "unbound": [],
+      "warnings": []
+    }
+  ]
+}

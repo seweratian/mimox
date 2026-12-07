@@ -1,0 +1,512 @@
+{
+  "cases": [
+    {
+      "bindings": {
+        "managed.mixed-port": 7890
+      },
+      "config": {
+        "DNS-placeholder": false,
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": 7890,
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "duplicate",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http",
+            "udp": false,
+            "x-inline": "retained"
+          },
+          {
+            "name": "duplicate ②",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "Main",
+            "proxies": [
+              "duplicate ②",
+              "duplicate",
+              "Fallback"
+            ],
+            "type": "select"
+          },
+          {
+            "name": "Fallback",
+            "proxies": [
+              "DIRECT"
+            ],
+            "type": "select"
+          }
+        ],
+        "proxy-providers": {
+          "native": {
+            "path": "./synthetic/native.yaml",
+            "type": "file"
+          }
+        },
+        "rule-providers": {
+          "local": {
+            "behavior": "classical",
+            "path": "./synthetic/local.yaml",
+            "type": "file"
+          }
+        },
+        "rules": [
+          "DOMAIN,first.invalid,DIRECT",
+          "RULE-SET,local,Main",
+          "DOMAIN,last.invalid,REJECT",
+          "MATCH,Main"
+        ],
+        "sniffer": {
+          "enable": true,
+          "override-destination": true,
+          "parse-pure-ip": true,
+          "skip-domain": [
+            "Mijia Cloud",
+            "+.push.apple.com"
+          ],
+          "sniff": {
+            "HTTP": {
+              "override-destination": true,
+              "ports": [
+                80,
+                "8080-8880"
+              ]
+            },
+            "TLS": {
+              "override-destination": true,
+              "ports": [
+                443,
+                8443
+              ]
+            }
+          }
+        },
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        },
+        "x-mimox-select": {
+          "Fallback": "DIRECT",
+          "Main": "duplicate ②"
+        },
+        "x-upstream": {
+          "future-option": [
+            "a<&",
+            {
+              "x-mimox-slot": "literal",
+              "雪": true
+            }
+          ]
+        }
+      },
+      "engineIssues": [],
+      "error": null,
+      "fixedSelections": {
+        "Main": "duplicate ②"
+      },
+      "frozenInput": {
+        "additions": [
+          {
+            "groupName": "Main",
+            "head": true,
+            "id": 1,
+            "member": {
+              "node": 1
+            }
+          }
+        ],
+        "appendRules": [
+          "DOMAIN,last.invalid,REJECT"
+        ],
+        "baseExtra": {
+          "DNS-placeholder": false,
+          "mixed-port": 12345,
+          "x-upstream": {
+            "future-option": [
+              "a<&",
+              {
+                "x-mimox-slot": "literal",
+                "雪": true
+              }
+            ]
+          }
+        },
+        "groups": [
+          {
+            "members": [
+              {
+                "node": 9007199254740993
+              },
+              {
+                "group": "Fallback"
+              }
+            ],
+            "name": "Main",
+            "spec": {
+              "type": "select"
+            }
+          },
+          {
+            "members": [
+              {
+                "builtin": "DIRECT"
+              }
+            ],
+            "name": "Fallback",
+            "spec": {
+              "type": "select"
+            }
+          }
+        ],
+        "managed": {
+          "advanced": {},
+          "allowLan": false,
+          "dns": null,
+          "dnsForce": false,
+          "ipv6": true,
+          "lanPassword": null,
+          "lanUser": null,
+          "mixedPort": 7890,
+          "mode": "rule",
+          "sniffer": true,
+          "tunMtu": 1500,
+          "tunStack": "gvisor"
+        },
+        "nodes": [
+          {
+            "displayName": " duplicate ",
+            "id": 9007199254740993,
+            "spec": {
+              "name": "original",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http",
+              "udp": false,
+              "x-inline": "retained"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": null
+          },
+          {
+            "displayName": "duplicate",
+            "id": 1,
+            "spec": {
+              "name": "duplicate",
+              "port": 8080,
+              "server": "node.invalid",
+              "type": "http"
+            },
+            "stale": false,
+            "unavailable": null,
+            "xray": null
+          }
+        ],
+        "notes": [],
+        "prependRules": [
+          "DOMAIN,first.invalid,DIRECT"
+        ],
+        "proxyProviders": {
+          "native": {
+            "path": "./synthetic/native.yaml",
+            "type": "file"
+          }
+        },
+        "ruleProviders": {
+          "local": {
+            "behavior": "classical",
+            "path": "./synthetic/local.yaml",
+            "type": "file"
+          }
+        },
+        "rules": [
+          "RULE-SET,local,Main",
+          "MATCH,Main"
+        ]
+      },
+      "groups": [
+        "Main",
+        "Fallback"
+      ],
+      "layer": null,
+      "name": "ordered subscription",
+      "nodes": [
+        "duplicate",
+        "duplicate ②"
+      ],
+      "plan": {
+        "DNS-placeholder": false,
+        "allow-lan": false,
+        "dns": {
+          "default-nameserver": [
+            "223.5.5.5",
+            "119.29.29.29",
+            "system"
+          ],
+          "direct-nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "enable": true,
+          "enhanced-mode": "fake-ip",
+          "fake-ip-filter": [
+            "DOMAIN-SUFFIX,google.cn,fake-ip",
+            "DOMAIN-SUFFIX,g.cn,fake-ip",
+            "DOMAIN-SUFFIX,googleapis.cn,fake-ip",
+            "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip",
+            "GEOSITE,google,fake-ip",
+            "GEOSITE,private,real-ip",
+            "GEOSITE,cn,real-ip",
+            "DOMAIN-SUFFIX,lan,real-ip",
+            "DOMAIN-SUFFIX,local,real-ip",
+            "DOMAIN-SUFFIX,localdomain,real-ip",
+            "DOMAIN-SUFFIX,msftconnecttest.com,real-ip",
+            "DOMAIN-SUFFIX,msftncsi.com,real-ip",
+            "DOMAIN-WILDCARD,time.*.com,real-ip",
+            "DOMAIN-WILDCARD,ntp.*.com,real-ip",
+            "DOMAIN-SUFFIX,pool.ntp.org,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*,real-ip",
+            "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
+            "DOMAIN,localhost.ptlogin2.qq.com,real-ip",
+            "MATCH,fake-ip"
+          ],
+          "fake-ip-filter-mode": "rule",
+          "fake-ip-range": "198.18.0.1/16",
+          "fallback": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ],
+          "fallback-filter": {
+            "domain": [
+              "+.google.com",
+              "+.google.cn",
+              "+.g.cn",
+              "+.googleapis.com",
+              "+.googleapis.cn",
+              "+.xn--ngstr-lra8j.com",
+              "+.gvt1.com"
+            ],
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": [
+              "240.0.0.0/4",
+              "0.0.0.0/32",
+              "203.208.32.0/19"
+            ]
+          },
+          "ipv6": true,
+          "nameserver": [
+            "https://223.5.5.5/dns-query",
+            "https://doh.pub/dns-query"
+          ],
+          "proxy-server-nameserver": [
+            "system"
+          ],
+          "respect-rules": true
+        },
+        "ipv6": true,
+        "mixed-port": {
+          "x-mimox-slot": "managed.mixed-port"
+        },
+        "mode": "rule",
+        "profile": {
+          "store-fake-ip": true,
+          "store-selected": true
+        },
+        "proxies": [
+          {
+            "name": "duplicate",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http",
+            "udp": false,
+            "x-inline": "retained"
+          },
+          {
+            "name": "duplicate ②",
+            "port": 8080,
+            "server": "node.invalid",
+            "type": "http"
+          }
+        ],
+        "proxy-groups": [
+          {
+            "name": "Main",
+            "proxies": [
+              "duplicate ②",
+              "duplicate",
+              "Fallback"
+            ],
+            "type": "select"
+          },
+          {
+            "name": "Fallback",
+            "proxies": [
+              "DIRECT"
+            ],
+            "type": "select"
+          }
+        ],
+        "proxy-providers": {
+          "native": {
+            "path": "./synthetic/native.yaml",
+            "type": "file"
+          }
+        },
+        "rule-providers": {
+          "local": {
+            "behavior": "classical",
+            "path": "./synthetic/local.yaml",
+            "type": "file"
+          }
+        },
+        "rules": [
+          "DOMAIN,first.invalid,DIRECT",
+          "RULE-SET,local,Main",
+          "DOMAIN,last.invalid,REJECT",
+          "MATCH,Main"
+        ],
+        "sniffer": {
+          "enable": true,
+          "override-destination": true,
+          "parse-pure-ip": true,
+          "skip-domain": [
+            "Mijia Cloud",
+            "+.push.apple.com"
+          ],
+          "sniff": {
+            "HTTP": {
+              "override-destination": true,
+              "ports": [
+                80,
+                "8080-8880"
+              ]
+            },
+            "TLS": {
+              "override-destination": true,
+              "ports": [
+                443,
+                8443
+              ]
+            }
+          }
+        },
+        "tun": {
+          "dns-hijack": [
+            "any:53",
+            "tcp://any:53"
+          ],
+          "enable": false,
+          "mtu": 1500,
+          "stack": "gvisor"
+        },
+        "x-upstream": {
+          "future-option": [
+            "a<&",
+            {
+              "x-mimox-slot~": "literal",
+              "雪": true
+            }
+          ]
+        }
+      },
+      "planId": "fdd02d94a77207937ac2bf1d4ea21930d596ceed5922eb2c3a8db616c6eb3b5c",
+      "processProblems": {},
+      "rules": [
+        "DOMAIN,first.invalid,DIRECT",
+        "RULE-SET,local,Main",
+        "DOMAIN,last.invalid,REJECT",
+        "MATCH,Main"
+      ],
+      "selections": {
+        "Fallback": "DIRECT",
+        "Main": "duplicate ②"
+      },
+      "unbound": [],
+      "warnings": []
+    }
+  ]
+}
