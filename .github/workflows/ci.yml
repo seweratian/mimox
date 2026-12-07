@@ -45,8 +45,6 @@ jobs:
     env:
       CGO_ENABLED: '0'
       MIMOX_REQUIRE_STOCK: '1'
-      MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
-      MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -55,6 +53,9 @@ jobs:
           cache-dependency-path: controlplane/go.sum
       - name: Build clean pinned upstream binaries
         shell: bash
+        env:
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
+          MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
         run: |
           set -euo pipefail
           stock_build() {
@@ -74,6 +75,9 @@ jobs:
       - name: Run real local daemon and stock engines
         working-directory: controlplane
         shell: bash
+        env:
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
+          MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
         run: |
           set -euo pipefail
           go test -count=1 -v -run '^TestStockEnginesE2E$' ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
