@@ -1,0 +1,293 @@
+{
+  "body": "c3M6Ly9ZV1Z6TFRFeU9DMW5ZMjA2YzJWamNtVjBAc3MuaW52YWxpZDo4Mzg4I1NTCnZtZXNzOi8vZXlKd2N5STZJbFpOSWl3aVlXUmtJam9pZG0wdWFXNTJZV3hwWkNJc0luQnZjblFpT2lJME5ETWlMQ0pwWkNJNkluWnRMV1pwZUhSMWNtVWlMQ0p1WlhRaU9pSjNjeUlzSW1odmMzUWlPaUpsWkdkbExtbHVkbUZzYVdRaUxDSndZWFJvSWpvaUwzWWlMQ0owYkhNaU9pSjBiSE1pZlE9PQp2bGVzczovL3ZsLWZpeHR1cmVAdmwuaW52YWxpZDo0NDM_dHlwZT1ncnBjJnNlY3VyaXR5PXJlYWxpdHkmcGJrPWZpeHR1cmUta2V5JnNpZD0wMSZzZXJ2aWNlTmFtZT1mcm9udCNWTAp0cm9qYW46Ly9zZWMlMkJyZXRAdHIuaW52YWxpZDo0NDM_dHlwZT13cyZob3N0PWV4YW1wbGUuaW52YWxpZCZwYXRoPSUyRndzI1RSCmh5c3RlcmlhMjovL2h5LWZpeHR1cmVAaHkuaW52YWxpZDo0NDMsNTAwMDAtNTAwMDI_dXA9NSZvYmZzPXNhbGFtYW5kZXImb2Jmcy1wYXNzd29yZD1maXh0dXJlI0hZCnR1aWM6Ly90dS1pZDp0dS1wYXNzQHR1LmludmFsaWQ6NDQzP2Rpc2FibGVfc25pPTEmYWxwbj1oMyNUVQp2bGVzczovL3hyLWZpeHR1cmVAeHIuaW52YWxpZDo0NDM_dHlwZT1rY3AjWHJheSUyMG9ubHk=",
+  "nodes": [
+    {
+      "caps": 31,
+      "core": "fff13ca71d5b1d44416ead83f09713b57b4d294c3801163985ecf1c5defcbf0a",
+      "full": "092d50095bd251f180c393f464bf57a99b5766211a4d6b023ec2ac51e6d5b658",
+      "name": "SS",
+      "spec": {
+        "cipher": "aes-128-gcm",
+        "name": "SS",
+        "password": "secret",
+        "port": 8388,
+        "server": "ss.invalid",
+        "type": "ss",
+        "udp": true
+      },
+      "type": "ss",
+      "xray": {
+        "protocol": "shadowsocks",
+        "settings": {
+          "servers": [
+            {
+              "address": "ss.invalid",
+              "method": "aes-128-gcm",
+              "password": "secret",
+              "port": 8388
+            }
+          ]
+        }
+      }
+    },
+    {
+      "caps": 31,
+      "core": "4f4259cd09c2093a626feef6bff5435eeb121a78f778ef1b275405c9564cfa76",
+      "full": "e18af8e9a796f8e42b7a09c13292da6fc44ba1a59cc6a94be171a54f20e89fcb",
+      "name": "VM",
+      "spec": {
+        "alterId": 0,
+        "cipher": "auto",
+        "client-fingerprint": "chrome",
+        "name": "VM",
+        "network": "ws",
+        "port": 443,
+        "server": "vm.invalid",
+        "tls": true,
+        "type": "vmess",
+        "udp": true,
+        "uuid": "vm-fixture",
+        "ws-opts": {
+          "headers": {
+            "Host": "edge.invalid"
+          },
+          "path": "/v"
+        }
+      },
+      "type": "vmess",
+      "xray": {
+        "protocol": "vmess",
+        "settings": {
+          "vnext": [
+            {
+              "address": "vm.invalid",
+              "port": 443,
+              "users": [
+                {
+                  "id": "vm-fixture",
+                  "security": "auto"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "ws",
+          "security": "tls",
+          "tlsSettings": {},
+          "wsSettings": {
+            "host": "edge.invalid",
+            "path": "/v"
+          }
+        }
+      }
+    },
+    {
+      "caps": 31,
+      "core": "e1adbe702b8454bddcbda1ecc11621756783dcfcb6a66655e383998af5c3cd1c",
+      "full": "680275120b8018365be894ad5461544a64119063120df189d143174965c86a1e",
+      "name": "VL",
+      "spec": {
+        "client-fingerprint": "chrome",
+        "grpc-opts": {
+          "grpc-service-name": "front"
+        },
+        "name": "VL",
+        "network": "grpc",
+        "port": 443,
+        "reality-opts": {
+          "public-key": "fixture-key",
+          "short-id": "01"
+        },
+        "server": "vl.invalid",
+        "tls": true,
+        "type": "vless",
+        "udp": true,
+        "uuid": "vl-fixture"
+      },
+      "type": "vless",
+      "xray": {
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "vl.invalid",
+              "port": 443,
+              "users": [
+                {
+                  "encryption": "none",
+                  "id": "vl-fixture"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "grpcSettings": {
+            "serviceName": "front"
+          },
+          "network": "grpc",
+          "realitySettings": {
+            "fingerprint": "chrome",
+            "publicKey": "fixture-key",
+            "shortId": "01"
+          },
+          "security": "reality"
+        }
+      }
+    },
+    {
+      "caps": 31,
+      "core": "59d30be5ab0079298f18e7dd7c2fef017a8646240d00a938ce1b23c752d88732",
+      "full": "a317e746c576b00f4523fd8e7b1ec4675b675c4842f264fa3fe1d930c6ef96e0",
+      "name": "TR",
+      "spec": {
+        "client-fingerprint": "chrome",
+        "name": "TR",
+        "network": "ws",
+        "password": "sec+ret",
+        "port": 443,
+        "server": "tr.invalid",
+        "type": "trojan",
+        "udp": true,
+        "ws-opts": {
+          "headers": {
+            "Host": "example.invalid"
+          },
+          "path": "/ws"
+        }
+      },
+      "type": "trojan",
+      "xray": {
+        "protocol": "trojan",
+        "settings": {
+          "servers": [
+            {
+              "address": "tr.invalid",
+              "password": "sec+ret",
+              "port": 443
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "ws",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "tr.invalid"
+          },
+          "wsSettings": {
+            "host": "example.invalid",
+            "path": "/ws"
+          }
+        }
+      }
+    },
+    {
+      "caps": 31,
+      "core": "b4023100f3161e7e9bba28fb38e5293bfd2745eeed7fc3fe8162f5c1f7a8c83c",
+      "full": "09932ba1d312633921d8d6690312ec4554f9889fc6c1a6f56a5f5dd3ae6522ab",
+      "name": "HY",
+      "spec": {
+        "name": "HY",
+        "obfs": "salamander",
+        "obfs-password": "fixture",
+        "password": "hy-fixture",
+        "port": 443,
+        "ports": "443,50000-50002",
+        "server": "hy.invalid",
+        "type": "hysteria2",
+        "up": "5"
+      },
+      "type": "hysteria2",
+      "xray": {
+        "protocol": "hysteria",
+        "settings": {
+          "address": "hy.invalid",
+          "port": 443,
+          "version": 2
+        },
+        "streamSettings": {
+          "finalmask": {
+            "quicParams": {
+              "brutalUp": "5 mbps",
+              "udpHop": {
+                "ports": "443,50000-50002"
+              }
+            },
+            "udp": [
+              {
+                "settings": {
+                  "password": "fixture"
+                },
+                "type": "salamander"
+              }
+            ]
+          },
+          "hysteriaSettings": {
+            "auth": "hy-fixture",
+            "version": 2
+          },
+          "network": "hysteria",
+          "security": "tls",
+          "tlsSettings": {
+            "alpn": [
+              "h3"
+            ],
+            "serverName": "hy.invalid"
+          }
+        }
+      }
+    },
+    {
+      "caps": 23,
+      "core": "5bfe860264ee9363b030596bbc595e4610ec47ba747f99304ae02846696bc92f",
+      "full": "d49cb161ce8ba8a86dd51a27a3e907cb88314f5a8db123249f09ea8d2279f5c8",
+      "name": "TU",
+      "spec": {
+        "alpn": [
+          "h3"
+        ],
+        "disable-sni": true,
+        "name": "TU",
+        "password": "tu-pass",
+        "port": 443,
+        "server": "tu.invalid",
+        "type": "tuic",
+        "udp": true,
+        "uuid": "tu-id"
+      },
+      "type": "tuic",
+      "xray": null
+    },
+    {
+      "caps": 9,
+      "core": "984e53f45c648e8fc5bf0f83c64dce818eccc4f45974154d9d8c3b6c2d764a64",
+      "full": "2df4021909703c22352b66ac2b17c5ff2fd6d378caacad76f04d4b9ccdbffb4b",
+      "name": "Xray only",
+      "spec": null,
+      "type": "vless",
+      "xray": {
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "xr.invalid",
+              "port": 443,
+              "users": [
+                {
+                  "encryption": "none",
+                  "id": "xr-fixture"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "kcpSettings": {},
+          "network": "kcp",
+          "security": "none"
+        }
+      }
+    }
+  ]
+}

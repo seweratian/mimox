@@ -1,0 +1,11 @@
+proxies:
+  - {name: Renamed, type: ss, server: a.invalid, port: 443, cipher: aes-128-gcm, password: A}
+  - {name: Same, type: ss, server: b2.invalid, port: 443, cipher: aes-128-gcm, password: B}
+  - {name: Core New, type: vless, server: c.invalid, port: 443, uuid: C, network: ws, ws-opts: {path: /new}}
+  - {name: Candidate A, type: vless, server: d.invalid, port: 443, uuid: D, network: ws, ws-opts: {path: /three}}
+  - {name: Candidate B, type: vless, server: d.invalid, port: 443, uuid: D, network: ws, ws-opts: {path: /four}}
+proxy-groups:
+  - {name: Main, type: select, proxies: [Renamed, Same, Core New, Candidate A, Candidate B, DIRECT]}
+  - {name: Retired, type: select, proxies: [DIRECT, REJECT]}
+rules: ["MATCH,Main"]
+x-fixture-extension: {kept: true}

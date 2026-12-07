@@ -31,7 +31,7 @@ func TestDartGoldens(t *testing.T) {
 	}
 	count := 0
 	for _, dir := range dirs {
-		if !dir.IsDir() {
+		if !dir.IsDir() || dir.Name() == "data02" {
 			continue
 		}
 		count++

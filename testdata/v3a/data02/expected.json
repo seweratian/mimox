@@ -1,0 +1,239 @@
+{
+  "borrowMap": [
+    {
+      "groupName": "Main",
+      "memberIds": null,
+      "mode": "all_nodes",
+      "profileId": "3",
+      "sourceProfileId": "2",
+      "userSet": false
+    },
+    {
+      "groupName": "Retired",
+      "memberIds": null,
+      "mode": "follow_main",
+      "profileId": "3",
+      "sourceProfileId": "2",
+      "userSet": false
+    }
+  ],
+  "borrowerProfileId": "3",
+  "compiles": [
+    {
+      "planId": "8aab1e5cd38bb229d9f05c49b0101db89d4f0d14fa5dd84a548068d7c97ef35c",
+      "profileId": "2",
+      "selections": {
+        "Main": "Fixed display"
+      }
+    },
+    {
+      "planId": "c15e005024ce34242adc565803e846b0cb4184a9157aa56ef8c69e02d0043658",
+      "profileId": "3",
+      "selections": {}
+    },
+    {
+      "planId": "a312facacda1b3b05d97249538ea519fa0083f5c49488fd21372ef5e0b2ea42d",
+      "profileId": "1",
+      "selections": {}
+    }
+  ],
+  "identity": {
+    "deleted": [
+      "6"
+    ],
+    "inserted": {
+      "3": "9",
+      "4": "10"
+    },
+    "matched": {
+      "0": "2",
+      "1": "3",
+      "2": "4"
+    },
+    "needsReview": [
+      "5"
+    ],
+    "stale": [
+      "5",
+      "7"
+    ]
+  },
+  "nodes": [
+    {
+      "engine": "auto",
+      "fpCore": "132a698147a0be784ca70b20490dc99813b78943871a570c3980dc59471a18ec",
+      "fpFull": "83560f48668e9c641be98b0ef39147e16cb3fef0120b3d472518044bd185e1c0",
+      "id": "1",
+      "needsReview": false,
+      "ownerProfile": "1",
+      "remark": null,
+      "sortOrder": 0,
+      "stale": false,
+      "type": "ss",
+      "upstreamName": "Renamed",
+      "userPatch": null
+    },
+    {
+      "engine": "mihomo",
+      "fpCore": "132a698147a0be784ca70b20490dc99813b78943871a570c3980dc59471a18ec",
+      "fpFull": "83560f48668e9c641be98b0ef39147e16cb3fef0120b3d472518044bd185e1c0",
+      "id": "2",
+      "needsReview": false,
+      "ownerProfile": "2",
+      "remark": "Fixed display",
+      "sortOrder": 0,
+      "stale": false,
+      "type": "ss",
+      "upstreamName": "Renamed",
+      "userPatch": {
+        "udp": true
+      }
+    },
+    {
+      "engine": "auto",
+      "fpCore": "97fec43469ebaf96ecfd7ab2eac364883cb63166c5ebea457318ec9bfb64c2c6",
+      "fpFull": "ced03bd78edd2782dd6e5e3ec1ebe7c8b14caff59b4aa7cd7529afd9ff830e16",
+      "id": "3",
+      "needsReview": false,
+      "ownerProfile": "2",
+      "remark": null,
+      "sortOrder": 1,
+      "stale": false,
+      "type": "ss",
+      "upstreamName": "Same",
+      "userPatch": null
+    },
+    {
+      "engine": "auto",
+      "fpCore": "7dcd6e30a95a7d0fc1a6398c3f581aa5de716eca51d0fb2d6400b721eab9fde8",
+      "fpFull": "deecf5106da0eb711704193fa40420d01127475d3b7f8d30e701e045b6cd85d8",
+      "id": "4",
+      "needsReview": false,
+      "ownerProfile": "2",
+      "remark": null,
+      "sortOrder": 2,
+      "stale": false,
+      "type": "vless",
+      "upstreamName": "Core New",
+      "userPatch": null
+    },
+    {
+      "engine": "auto",
+      "fpCore": "465101689084dca70fb143a2768384daddd8ed5421ac336110203bd283026620",
+      "fpFull": "527fded51b32bf664b3c4ebe16d68d133224b5c34ce3dcdc0620c94a401d50d0",
+      "id": "5",
+      "needsReview": true,
+      "ownerProfile": "2",
+      "remark": "Review this node",
+      "sortOrder": 3,
+      "stale": true,
+      "type": "vless",
+      "upstreamName": "Ambiguous A",
+      "userPatch": null
+    },
+    {
+      "engine": "auto",
+      "fpCore": "338b615df5e2454c177609e4e6bf2a3ccccc3083719b897a88a92bbcd8b5de06",
+      "fpFull": "079da0ca7b7113c456a0995738b872eb7573060954518568e19c9754c39fcdea",
+      "id": "7",
+      "needsReview": false,
+      "ownerProfile": "2",
+      "remark": null,
+      "sortOrder": 5,
+      "stale": true,
+      "type": "ss",
+      "upstreamName": "Withdrawn",
+      "userPatch": null
+    },
+    {
+      "engine": "auto",
+      "fpCore": "79763a919d9730c7da360795fcd0d7ffcbc09e38e844773081f3776640d251ed",
+      "fpFull": "4416f30f3a502f5bde20374c2aed8686ed89e03a2dfce8d5bc1dea8ea0263d38",
+      "id": "8",
+      "needsReview": false,
+      "ownerProfile": "3",
+      "remark": null,
+      "sortOrder": 0,
+      "stale": false,
+      "type": "ss",
+      "upstreamName": "Borrower",
+      "userPatch": null
+    },
+    {
+      "engine": "auto",
+      "fpCore": "465101689084dca70fb143a2768384daddd8ed5421ac336110203bd283026620",
+      "fpFull": "d4c327ab1c791322e47f7d3eca1bb7157a39fe7290f50ebbc4f11c80c6aa031d",
+      "id": "9",
+      "needsReview": false,
+      "ownerProfile": "2",
+      "remark": null,
+      "sortOrder": 3,
+      "stale": false,
+      "type": "vless",
+      "upstreamName": "Candidate A",
+      "userPatch": null
+    },
+    {
+      "engine": "auto",
+      "fpCore": "465101689084dca70fb143a2768384daddd8ed5421ac336110203bd283026620",
+      "fpFull": "38651962aef96a68b06b48b28712ff203acb5da1c282bb33fc034aad525b2aef",
+      "id": "10",
+      "needsReview": false,
+      "ownerProfile": "2",
+      "remark": null,
+      "sortOrder": 4,
+      "stale": false,
+      "type": "vless",
+      "upstreamName": "Candidate B",
+      "userPatch": null
+    }
+  ],
+  "phaseOne": {
+    "id": "2",
+    "incoming": {
+      "name": "Provider renamed",
+      "password": "different",
+      "port": 444,
+      "server": "different.invalid",
+      "type": "ss",
+      "x-id": "upstream-fixture"
+    },
+    "old": {
+      "core": "132a698147a0be784ca70b20490dc99813b78943871a570c3980dc59471a18ec",
+      "full": "83560f48668e9c641be98b0ef39147e16cb3fef0120b3d472518044bd185e1c0",
+      "id": "2",
+      "name": "Old",
+      "type": "ss",
+      "upstreamId": "upstream-fixture"
+    },
+    "step": "upstreamId"
+  },
+  "profileId": "2",
+  "report": {
+    "deleted": 1,
+    "duplicates": 0,
+    "inserted": 2,
+    "matched": 3,
+    "needsReview": 1,
+    "stale": 2
+  },
+  "revisionBefore": "42f8ccc2ddfb9b7513195fa49f0038b2aea74a7e9c1be56cccc9147c4fde2b10",
+  "selections": [
+    {
+      "fixed": true,
+      "groupName": "Main",
+      "member": {
+        "node": 2
+      },
+      "profileId": "2"
+    },
+    {
+      "fixed": true,
+      "groupName": "Retired",
+      "member": {
+        "node": 7
+      },
+      "profileId": "2"
+    }
+  ]
+}
