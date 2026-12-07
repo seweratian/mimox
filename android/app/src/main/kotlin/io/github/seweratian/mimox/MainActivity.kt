@@ -72,28 +72,59 @@ class MainActivity : FlutterActivity() {
         }
         true
     })
+    private class BindWaiter(
+        val onReady: (Messenger) -> Unit,
+        val onFailed: (String) -> Unit,
+        val timeout: Runnable,
+    )
+
     private var service: Messenger? = null
     private var coreBound = false
     private var inForeground = false
+    private val waitingBind = mutableListOf<BindWaiter>()
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = Messenger(binder)
+            val svc = Messenger(binder)
+            service = svc
             runCatching {
-                service?.send(Message.obtain(null, CoreProtocol.MSG_REGISTER).apply { replyTo = incoming })
+                svc.send(Message.obtain(null, CoreProtocol.MSG_REGISTER).apply { replyTo = incoming })
+            }
+            val waiters = waitingBind.toList()
+            waitingBind.clear()
+            for (w in waiters) {
+                main.removeCallbacks(w.timeout)
+                w.onReady(svc)
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            // The :core process died; fail in-flight requests, report idle and rebind when it comes back.
-            service = null
-            failPending("core process exited")
-            lastState = mapOf(
-                "state" to CoreProtocol.State.IDLE.name,
-                "error" to "core process exited",
-                "link" to "disconnected",
-            )
-            sendState("disconnected")
+            // The :core process died; fail in-flight requests, release the dead
+            // binding so Android does not pin a START_NOT_STICKY ServiceRecord
+            // with app=null, and truthfully report disconnected.
+            handleCoreBindingLost("core process exited")
         }
+
+        override fun onBindingDied(name: ComponentName?) {
+            handleCoreBindingLost("core process exited")
+        }
+
+        override fun onNullBinding(name: ComponentName?) {
+            handleCoreBindingLost("core service not bound yet")
+        }
+    }
+
+    private fun handleCoreBindingLost(reason: String) {
+        if (service == null && !coreBound && pending.isEmpty() && waitingBind.isEmpty()) return
+        service = null
+        releaseBinding()
+        failPending(reason)
+        failWaitingBind(reason)
+        lastState = mapOf(
+            "state" to CoreProtocol.State.IDLE.name,
+            "error" to reason,
+            "link" to "disconnected",
+        )
+        sendState("disconnected")
     }
 
     /**
@@ -181,6 +212,7 @@ class MainActivity : FlutterActivity() {
         val start = Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST)
         val consent = VpnService.prepare(this)
         if (consent == null) {
+            bindCore()
             runCatching { startForegroundService(start) }
         } else {
             pendingResult?.let { runCatching { it.success(false) } }
@@ -222,9 +254,18 @@ class MainActivity : FlutterActivity() {
         bindCore()
     }
 
-    private fun bindCore() {
+    private fun bindCore(): Boolean {
+        if (coreBound) return true
         val intent = Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_BIND_STATE)
-        coreBound = bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        coreBound = runCatching { bindService(intent, connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+        return coreBound
+    }
+
+    private fun releaseBinding() {
+        if (coreBound) {
+            coreBound = false
+            runCatching { unbindService(connection) }
+        }
     }
 
     private fun unbindCore() {
@@ -232,10 +273,42 @@ class MainActivity : FlutterActivity() {
             service?.send(Message.obtain(null, CoreProtocol.MSG_UNREGISTER).apply { replyTo = incoming })
         }
         service = null
-        if (coreBound) {
-            coreBound = false
-            runCatching { unbindService(connection) }
+        releaseBinding()
+    }
+
+    private fun failWaitingBind(reason: String) {
+        val waiters = waitingBind.toList()
+        waitingBind.clear()
+        for (w in waiters) {
+            main.removeCallbacks(w.timeout)
+            w.onFailed(reason)
         }
+    }
+
+    /**
+     * Delivers the bound `:core` Messenger, rebinding on demand if `:core`
+     * exited earlier (reusing [bindCore] and [CoreProtocol.MSG_REGISTER]).
+     */
+    private fun withCoreService(onReady: (Messenger) -> Unit, onFailed: (String) -> Unit) {
+        val svc = service
+        if (svc != null) {
+            onReady(svc)
+            return
+        }
+        if (!bindCore()) {
+            onFailed("core service not bound yet")
+            return
+        }
+        lateinit var waiter: BindWaiter
+        val timeout = Runnable {
+            if (waitingBind.remove(waiter)) {
+                if (waitingBind.isEmpty() && service == null) releaseBinding()
+                onFailed("core service not bound yet")
+            }
+        }
+        waiter = BindWaiter(onReady, onFailed, timeout)
+        waitingBind.add(waiter)
+        main.postDelayed(timeout, BIND_TIMEOUT_MS)
     }
 
     /**
@@ -260,6 +333,7 @@ class MainActivity : FlutterActivity() {
         appChannel = null
         dartLinkReady = false
         failPending("activity destroyed")
+        failWaitingBind("activity destroyed")
         pendingResult?.let { runCatching { it.success(false) } }
         pendingResult = null
         pendingStart = null
@@ -593,29 +667,33 @@ class MainActivity : FlutterActivity() {
     }.getOrNull()
 
     private fun coreRequest(what: Int, call: MethodCall, result: MethodChannel.Result) {
-        val svc = service
         val config = call.argument<String>("config")
-        if (svc == null || config == null) {
-            result.success(if (svc == null) "core service not bound yet" else "config is empty")
+        if (config == null) {
+            result.success("config is empty")
             return
         }
-        val id = nextReqId++
-        val reqFile = java.io.File(CoreProtocol.runDir(this), "req-$id.yaml")
-        reqFile.writeText(config)
-        pending[id] = result
-        val msg = Message.obtain(null, what).apply {
-            data = android.os.Bundle().apply {
-                putInt(CoreProtocol.KEY_REQ_ID, id)
-                putString(CoreProtocol.KEY_IN, reqFile.absolutePath)
-            }
-            replyTo = incoming
-        }
-        try {
-            svc.send(msg)
-        } catch (e: android.os.RemoteException) {
-            reqFile.delete()
-            pending.remove(id)?.success("core process is not reachable")
-        }
+        withCoreService(
+            onReady = { svc ->
+                val id = nextReqId++
+                val reqFile = java.io.File(CoreProtocol.runDir(this), "req-$id.yaml")
+                reqFile.writeText(config)
+                pending[id] = result
+                val msg = Message.obtain(null, what).apply {
+                    data = android.os.Bundle().apply {
+                        putInt(CoreProtocol.KEY_REQ_ID, id)
+                        putString(CoreProtocol.KEY_IN, reqFile.absolutePath)
+                    }
+                    replyTo = incoming
+                }
+                try {
+                    svc.send(msg)
+                } catch (e: android.os.RemoteException) {
+                    reqFile.delete()
+                    pending.remove(id)?.success("core process is not reachable")
+                }
+            },
+            onFailed = { reason -> result.success(reason) },
+        )
     }
 
     /**
@@ -623,39 +701,43 @@ class MainActivity : FlutterActivity() {
      * through files because they can exceed the binder transaction limit.
      */
     private fun toolsCall(call: MethodCall, result: MethodChannel.Result) {
-        val svc = service
         val request = call.argument<String>("request")
-        if (svc == null || request == null) {
-            result.error("core", if (svc == null) "core service not bound yet" else "request is empty", null)
+        if (request == null) {
+            result.error("core", "request is empty", null)
             return
         }
-        val id = nextReqId++
-        val inFile = java.io.File(CoreProtocol.runDir(this), "call-$id.in.json")
-        val outFile = java.io.File(CoreProtocol.runDir(this), "call-$id.out.json")
-        inFile.writeText(request)
-        pending[id] = object : MethodChannel.Result {
-            override fun success(error: Any?) {
-                val text = if (error == null) runCatching { outFile.readText() }.getOrNull() else null
-                inFile.delete()
-                outFile.delete()
-                if (text != null) result.success(text) else result.error("core", (error as? String) ?: "no response", null)
-            }
-            override fun error(code: String, message: String?, details: Any?) = result.error(code, message, details)
-            override fun notImplemented() = result.notImplemented()
-        }
-        val msg = Message.obtain(null, CoreProtocol.MSG_CALL).apply {
-            data = android.os.Bundle().apply {
-                putInt(CoreProtocol.KEY_REQ_ID, id)
-                putString(CoreProtocol.KEY_IN, inFile.absolutePath)
-                putString(CoreProtocol.KEY_OUT, outFile.absolutePath)
-            }
-            replyTo = incoming
-        }
-        try {
-            svc.send(msg)
-        } catch (e: android.os.RemoteException) {
-            pending.remove(id)?.success("core process is not reachable")
-        }
+        withCoreService(
+            onReady = { svc ->
+                val id = nextReqId++
+                val inFile = java.io.File(CoreProtocol.runDir(this), "call-$id.in.json")
+                val outFile = java.io.File(CoreProtocol.runDir(this), "call-$id.out.json")
+                inFile.writeText(request)
+                pending[id] = object : MethodChannel.Result {
+                    override fun success(error: Any?) {
+                        val text = if (error == null) runCatching { outFile.readText() }.getOrNull() else null
+                        inFile.delete()
+                        outFile.delete()
+                        if (text != null) result.success(text) else result.error("core", (error as? String) ?: "no response", null)
+                    }
+                    override fun error(code: String, message: String?, details: Any?) = result.error(code, message, details)
+                    override fun notImplemented() = result.notImplemented()
+                }
+                val msg = Message.obtain(null, CoreProtocol.MSG_CALL).apply {
+                    data = android.os.Bundle().apply {
+                        putInt(CoreProtocol.KEY_REQ_ID, id)
+                        putString(CoreProtocol.KEY_IN, inFile.absolutePath)
+                        putString(CoreProtocol.KEY_OUT, outFile.absolutePath)
+                    }
+                    replyTo = incoming
+                }
+                try {
+                    svc.send(msg)
+                } catch (e: android.os.RemoteException) {
+                    pending.remove(id)?.success("core process is not reachable")
+                }
+            },
+            onFailed = { reason -> result.error("core", reason, null) },
+        )
     }
 
     /** args: config (YAML string), appMode (ALL|DENY|ALLOW), apps (List<String>) */
@@ -681,6 +763,7 @@ class MainActivity : FlutterActivity() {
         requestNotificationPermission()
         val consent = VpnService.prepare(this)
         if (consent == null) {
+            bindCore()
             val ok = runCatching { startForegroundService(intent) }.isSuccess
             result.success(ok)
         } else {
@@ -702,6 +785,7 @@ class MainActivity : FlutterActivity() {
         pendingStart = null
         pendingResult = null
         if (resultCode == RESULT_OK && intent != null) {
+            bindCore()
             val ok = runCatching { startForegroundService(intent) }.isSuccess
             result?.success(ok)
         } else {
@@ -733,6 +817,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val SESSION_TAG = "MimoXSession"
+        private const val BIND_TIMEOUT_MS = 5_000L
         private const val REQ_VPN = 1001
         private const val REQ_NOTIFY = 1002
     }
