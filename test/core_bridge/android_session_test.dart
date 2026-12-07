@@ -50,10 +50,53 @@ void main() {
     });
 
     test('malformed values are unknown', () {
-      final f = AndroidSessionFacts.fromPush({'instance': '', 'generation': -3, 'coreRun': 'x'});
+      final f = AndroidSessionFacts.fromPush({
+        'instance': '',
+        'generation': -3,
+        'coreRun': 'x',
+        'vpnState': 'weird',
+        'fgState': 123,
+        'coreState': null,
+      });
       expect(f.instance, isNull);
       expect(f.generation, isNull);
       expect(f.coreRun, isNull);
+      expect(f.vpnInterface, AndroidResourceState.unknown);
+      expect(f.foregroundService, AndroidResourceState.unknown);
+      expect(f.coreResource, AndroidResourceState.unknown);
+      expect(f.allResourcesStopped, isFalse);
+    });
+
+    test('M4-AND-02 stop read-back parses vpn/fg/core states and requires all three stopped', () {
+      final stopped = AndroidSessionFacts.fromPush({
+        'state': 'ERROR',
+        'link': 'bound',
+        'instance': 'i1',
+        'generation': 2,
+        'auth': 'revoked',
+        'coreRun': -1,
+        'vpnState': 'stopped',
+        'fgState': 'stopped',
+        'coreState': 'stopped',
+      });
+      expect(stopped.vpnInterface, AndroidResourceState.stopped);
+      expect(stopped.foregroundService, AndroidResourceState.stopped);
+      expect(stopped.coreResource, AndroidResourceState.stopped);
+      expect(stopped.allResourcesStopped, isTrue);
+
+      final partial = AndroidSessionFacts.fromPush({
+        'state': 'ERROR',
+        'link': 'bound',
+        'instance': 'i1',
+        'generation': 2,
+        'auth': 'revoked',
+        'coreRun': -1,
+        'vpnState': 'stopped',
+        'fgState': 'unknown',
+        'coreState': 'stopped',
+      });
+      expect(partial.foregroundService, AndroidResourceState.unknown);
+      expect(partial.allResourcesStopped, isFalse);
     });
   });
 
