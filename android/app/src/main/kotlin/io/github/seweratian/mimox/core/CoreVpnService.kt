@@ -41,19 +41,30 @@ import java.util.concurrent.Executors
  */
 class CoreVpnService : VpnService() {
 
-    private val main = Handler(Looper.getMainLooper())
-    // All native calls are serialised on one thread; they can block.
-    private val worker = Executors.newSingleThreadExecutor()
-
     private val clients = mutableListOf<Messenger>()
-    private val messenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
+    // Single main-thread Handler owning generation (runSeq), session state, and clients.
+    private val main: Handler = Handler(Looper.getMainLooper()) { msg ->
         when (msg.what) {
-            CoreProtocol.MSG_REGISTER -> msg.replyTo?.let { clients += it; pushState(it, stateFrame()) }
+            CoreProtocol.MSG_REGISTER -> msg.replyTo?.let {
+                if (it !in clients) clients += it
+                pushState(it, stateFrame())
+            }
             CoreProtocol.MSG_UNREGISTER -> msg.replyTo?.let { clients -= it }
             CoreProtocol.MSG_VALIDATE, CoreProtocol.MSG_RELOAD, CoreProtocol.MSG_CALL -> handleRequest(msg)
         }
         true
-    })
+    }
+    private val messenger = Messenger(main)
+    // All native calls are serialised on one thread; they can block.
+    private val worker = Executors.newSingleThreadExecutor()
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            main.post(block)
+        }
+    }
 
     /** Validate / reload run on [worker] (they can block); the reply goes to msg.replyTo. */
     private fun handleRequest(msg: Message) {
@@ -63,11 +74,10 @@ class CoreVpnService : VpnService() {
         val callIn = msg.data.getString(CoreProtocol.KEY_IN)
         val callOut = msg.data.getString(CoreProtocol.KEY_OUT)
         val reqSeq = runSeq
-        if (what == CoreProtocol.MSG_RELOAD &&
-            (state != State.RUNNING || !VpnLifecycleGuard.canApplyReload(reqSeq, runSeq, revoked, coreRunning))
-        ) {
+        if (what == CoreProtocol.MSG_RELOAD && (state != State.RUNNING || revoked || !coreRunning)) {
             if (callIn != null) runCatching { java.io.File(callIn).delete() }
             val err = if (revoked) "VPN was revoked" else "core is not running"
+            Log.i(TAG, "reload rejected on main reqId=$reqId seq=$reqSeq: $err")
             runCatching {
                 replyTo.send(
                     Message.obtain(null, what + CoreProtocol.REPLY_OFFSET).apply {
@@ -94,15 +104,20 @@ class CoreVpnService : VpnService() {
                                 xrayBinary(),
                             )
                         else -> if (!VpnLifecycleGuard.canApplyReload(reqSeq, runSeq, revoked, coreRunning)) {
-                            if (revoked) "VPN was revoked" else "core is not running"
+                            val err = if (revoked) "VPN was revoked" else "core is not running"
+                            Log.i(TAG, "reload rejected before nativeReload reqId=$reqId seq=$reqSeq: $err")
+                            err
                         } else {
+                            Log.i(TAG, "reload begin reqId=$reqId seq=$reqSeq")
                             val reloadErr = NativeCore.nativeReload(candidate.absolutePath)
                             if (reloadErr != null) {
                                 reloadErr
                             } else if (!VpnLifecycleGuard.canApplyReload(reqSeq, runSeq, revoked, coreRunning)) {
                                 // Superseded or revoked while nativeReload ran: do not persist candidate
                                 // or report a live reload success.
-                                if (revoked) "VPN was revoked" else "core is not running"
+                                val err = if (revoked) "VPN was revoked" else "core is not running"
+                                Log.i(TAG, "reload aborted after nativeReload reqId=$reqId seq=$reqSeq: $err")
+                                err
                             } else {
                                 candidate.copyTo(CoreProtocol.configFile(this), overwrite = true)
                                 null
@@ -157,7 +172,7 @@ class CoreVpnService : VpnService() {
 
     private val trafficTick = object : Runnable {
         override fun run() {
-            if (state != State.RUNNING) return
+            if (state != State.RUNNING || revoked) return
             val seq = runSeq
             val readNode = ticks++ % 5 == 0
             val mode = cardMode
@@ -169,7 +184,7 @@ class CoreVpnService : VpnService() {
                         val c = CardNodes.load(this@CoreVpnService)
                         val nextNode = if (c == null) null else (CardNodes.now(this@CoreVpnService, secret, c.group) ?: cardNode)
                         main.post {
-                            if (seq != runSeq || state != State.RUNNING) return@post
+                            if (seq != runSeq || revoked || state != State.RUNNING) return@post
                             val changed = nextNode != cardNode || !notifiedRunning
                             cardNode = nextNode
                             activeNode = nextNode
@@ -193,7 +208,7 @@ class CoreVpnService : VpnService() {
                     }
                     val t = runCatching { NativeCore.nativeTraffic() }.getOrNull() ?: return@execute
                     main.post {
-                        if (seq == runSeq && state == State.RUNNING) {
+                        if (seq == runSeq && !revoked && state == State.RUNNING) {
                             notifiedRunning = true
                             updateNotification(t[0], t[1])
                             if (nextNode != prevNode) refreshTiles(this@CoreVpnService)
@@ -373,18 +388,10 @@ class CoreVpnService : VpnService() {
             if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@execute
             if (coreRunning) {
                 stopCoreOnWorker()
+                if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@execute
             }
-            if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@execute
             val err = runCatching { startCore(o, seq) }.getOrElse { it.message ?: it.toString() }
             if (err == ABORTED_BY_NEWER_OP) return@execute
-            if (err == null) {
-                if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) {
-                    // Revoked or superseded while nativeStart completed: tear down immediately.
-                    stopCoreOnWorker()
-                    return@execute
-                }
-                coreRun = seq
-            }
             main.post {
                 if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@post
                 if (err == null) {
@@ -404,7 +411,6 @@ class CoreVpnService : VpnService() {
 
     /** Runs on [worker]. Returns null on success, [ABORTED_BY_NEWER_OP] if superseded/revoked, or an error message. */
     private fun startCore(o: Options, seq: Int): String? {
-        if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return ABORTED_BY_NEWER_OP
         val mode = o.mode
         val apps = o.apps
         val config = CoreProtocol.configFile(this)
@@ -514,6 +520,7 @@ class CoreVpnService : VpnService() {
             stopCoreOnWorker()
             return ABORTED_BY_NEWER_OP
         }
+        coreRun = seq
         return null
     }
 
@@ -593,17 +600,25 @@ class CoreVpnService : VpnService() {
 
     /** SPEC F-RUN-10: the user revoked the VPN or another VPN took over. */
     override fun onRevoke() {
+        // onRevoke() arrives on a Binder thread: mark revoked immediately so
+        // in-flight worker tasks (start/reload) fail before committing, then
+        // serialize generation, session state, and client updates on [main].
         revoked = true
-        stop("VPN was revoked by the system or another VPN app", isRevoke = true)
+        runOnMain {
+            revoked = true
+            stop("VPN was revoked by the system or another VPN app", isRevoke = true)
+        }
     }
 
     override fun onDestroy() {
+        ++runSeq
         showingNotification = false
         activeSecret = ""
         activeNode = null
+        clients.clear()
         session?.release()
         session = null
-        main.removeCallbacks(trafficTick)
+        main.removeCallbacksAndMessages(null)
         unregisterNetworkCallback()
         if (foregroundServiceState == ResourceStopState.RUNNING) {
             leaveForeground(STOP_FOREGROUND_REMOVE)
@@ -826,7 +841,7 @@ class CoreVpnService : VpnService() {
             override fun onStop() = stop(null)
             override fun onSkipToNext() = stepNode(1)
             override fun onSkipToPrevious() = stepNode(-1)
-        })
+        }, main)
         session = s
     }).also { it.isActive = true }
 
@@ -856,7 +871,7 @@ class CoreVpnService : VpnService() {
     }
 
     private fun stepNode(delta: Int) {
-        if (state != State.RUNNING) return
+        if (state != State.RUNNING || revoked) return
         val seq = runSeq
         worker.execute {
             val n = CardNodes.step(this, secret, delta)
@@ -865,7 +880,7 @@ class CoreVpnService : VpnService() {
                 activeNode = n
             }
             main.post {
-                if (seq == runSeq && state == State.RUNNING) {
+                if (seq == runSeq && !revoked && state == State.RUNNING) {
                     notifiedRunning = true
                     updateNotification(lastUp, lastDown)
                     refreshTiles(this)
