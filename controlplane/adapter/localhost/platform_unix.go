@@ -26,6 +26,33 @@ func privateDirectory(dir string) error {
 	return nil
 }
 
+func ensurePrivateDirectory(dir string) error {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("check private directory: %w", err)
+	}
+	defer unix.Close(fd)
+	var info unix.Stat_t
+	if err := unix.Fstat(fd, &info); err != nil {
+		return fmt.Errorf("check private directory: %w", err)
+	}
+	if info.Mode&unix.S_IFMT != unix.S_IFDIR || info.Uid != uint32(os.Geteuid()) || info.Mode&07000 != 0 {
+		return errors.New("data and socket directories must be owned by the current user and have mode 0700")
+	}
+	if info.Mode&0077 != 0 {
+		if err := unix.Fchmod(fd, 0700); err != nil {
+			return fmt.Errorf("tighten private directory permissions: %w", err)
+		}
+		if err := unix.Fstat(fd, &info); err != nil {
+			return fmt.Errorf("check private directory: %w", err)
+		}
+		if info.Mode&0077 != 0 {
+			return errors.New("data and socket directories must be owned by the current user and have mode 0700")
+		}
+	}
+	return nil
+}
+
 func lockFile(path string) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {

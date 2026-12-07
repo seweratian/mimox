@@ -55,7 +55,7 @@ func Acquire(dir string) (*Owner, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	if err := privateDirectory(dir); err != nil {
+	if err := ensurePrivateDirectory(dir); err != nil {
 		return nil, err
 	}
 	lock, err := lockFile(filepath.Join(dir, "daemon.lock"))

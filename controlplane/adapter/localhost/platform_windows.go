@@ -23,6 +23,8 @@ func privateDirectory(dir string) error {
 	return nil
 }
 
+func ensurePrivateDirectory(dir string) error { return privateDirectory(dir) }
+
 func lockFile(path string) (*os.File, error) {
 	f, err := openPrivate(path, windows.OPEN_ALWAYS, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
 	if err != nil {
