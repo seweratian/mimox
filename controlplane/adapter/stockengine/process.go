@@ -1,0 +1,141 @@
+package stockengine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const (
+	stopGrace = 2 * time.Second
+	reapTime  = 5 * time.Second
+)
+
+type child struct {
+	cmd     *exec.Cmd
+	done    chan struct{}
+	waitErr error
+}
+
+func startChild(cmd *exec.Cmd) (*child, error) {
+	c := &child{cmd: cmd, done: make(chan struct{})}
+	started := make(chan error, 1)
+	go func() {
+		// On Linux the death signal follows the thread that created the child.
+		// Keep the creating thread alive until Wait has reaped the child.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(c.done)
+
+		configureChild(cmd)
+		if err := cmd.Start(); err != nil {
+			started <- fmt.Errorf("start engine child: %w", err)
+			return
+		}
+		release, err := attachChild(cmd.Process)
+		if err != nil {
+			killErr := forceStop(cmd.Process)
+			waitErr := cmd.Wait()
+			started <- errors.Join(fmt.Errorf("own engine child: %w", err), killErr, waitErr)
+			return
+		}
+		started <- nil
+		c.waitErr = errors.Join(cmd.Wait(), release())
+	}()
+	if err := <-started; err != nil {
+		<-c.done
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *child) running() bool {
+	if c == nil {
+		return false
+	}
+	select {
+	case <-c.done:
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *child) stop(ctx context.Context) error {
+	if !c.running() {
+		return nil
+	}
+	softErr := gracefulStop(c.cmd.Process)
+	if softErr == nil {
+		timer := time.NewTimer(stopGrace)
+		defer timer.Stop()
+		select {
+		case <-c.done:
+			return nil
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+	}
+	killErr := forceStop(c.cmd.Process)
+	// Even after the caller cancels, finish reaping our child. The remaining
+	// deadline is independent of the cancelled request's context.
+	timer := time.NewTimer(reapTime)
+	defer timer.Stop()
+	select {
+	case <-c.done:
+		return nil
+	case <-timer.C:
+		if errors.Is(killErr, os.ErrProcessDone) {
+			killErr = nil
+		}
+		return errors.Join(errors.New("engine did not exit after termination"), softErr, killErr)
+	}
+}
+
+func check(ctx context.Context, engine, command, workDir string, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd := exec.Command(command, args...)
+	cmd.Dir = workDir
+	cmd.Env = engineEnvironment()
+	c, err := startChild(cmd)
+	if err != nil {
+		return fmt.Errorf("%s configuration check: %w", engine, err)
+	}
+	select {
+	case <-c.done:
+		if c.waitErr != nil {
+			return fmt.Errorf("%s configuration check: %w", engine, c.waitErr)
+		}
+		return nil
+	case <-ctx.Done():
+		return errors.Join(fmt.Errorf("%s configuration check: %w", engine, ctx.Err()), c.stop(ctx))
+	}
+}
+
+// Stock mihomo accepts controller, configuration and post-start script
+// overrides from CLASH_* variables. The daemon must use the same rendered
+// artifact and bindings for preflight and activation.
+func engineEnvironment() []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		name = strings.ToUpper(name)
+		if strings.HasPrefix(name, "CLASH_") || strings.HasPrefix(name, "XRAY_CONFIG_") ||
+			name == "XRAY_LOCATION_CONFIG" || name == "XRAY.LOCATION.CONFIG" ||
+			name == "XRAY_LOCATION_CONFDIR" || name == "XRAY.LOCATION.CONFDIR" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}

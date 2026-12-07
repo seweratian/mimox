@@ -1,0 +1,235 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/compiler"
+)
+
+// ImportRequest supplies exactly one URL or a local file's contents.
+type ImportRequest struct {
+	Name    string `json:"name,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Content []byte `json:"content,omitempty"`
+}
+
+// ProfileRequest references an existing source.
+type ProfileRequest struct {
+	ProfileID ID `json:"profileId"`
+}
+
+// Profile is the public listing and import receipt for a source.
+type Profile struct {
+	ID   ID     `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+func profileView(p catalog.Profile) Profile {
+	return Profile{ID: ID(p.ID), Name: p.Name, Kind: p.Kind}
+}
+
+func (s *Server) profiles(w http.ResponseWriter, r *http.Request) {
+	if err := s.acquire(r.Context()); err != nil {
+		transportError(w, err)
+		return
+	}
+	defer s.release()
+	rows, err := s.store.Profiles(r.Context())
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	out := make([]Profile, 0, len(rows))
+	for _, p := range rows {
+		out = append(out, profileView(p))
+	}
+	respond(w, http.StatusOK, out)
+}
+
+func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
+	var input ImportRequest
+	if !readJSON(w, r, &input, int64(base64JSONLimit(MaxSourceBytes))) {
+		return
+	}
+	input.URL = strings.TrimSpace(input.URL)
+	input.Name = strings.TrimSpace(input.Name)
+	if (input.URL == "") == (len(input.Content) == 0) || len(input.URL) > 16384 || len(input.Name) > 512 {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "provide exactly one source URL or a local file")
+		return
+	}
+	if len(input.Content) > MaxSourceBytes {
+		fail(w, http.StatusRequestEntityTooLarge, "TooLarge", "subscription exceeds size limit")
+		return
+	}
+	ctx := r.Context()
+	source := catalog.ProfileSettings{Kind: "local_yaml", Name: input.Name}
+	downloaded := catalog.FetchResult{Body: input.Content}
+	if input.URL != "" {
+		source.Kind, source.URL, source.AutoUpdate = "subscription", &input.URL, true
+		var err error
+		downloaded, err = (catalog.HTTPFetcher{}).Fetch(ctx, catalog.FetchRequest{URL: input.URL, UserAgent: "clash.meta"})
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				transportError(w, err)
+				return
+			}
+			fail(w, http.StatusBadGateway, "FetchFailed", "could not download subscription")
+			return
+		}
+	} else if source.Name == "" {
+		source.Name = "Local YAML"
+	}
+	if err := s.acquire(ctx); err != nil {
+		transportError(w, err)
+		return
+	}
+	defer s.release()
+	id, err := s.store.CreateProfile(ctx, source)
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	_, err = s.store.ApplySubscriptionContent(ctx, id, downloaded, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	if err != nil {
+		// A disconnected client must still leave a failed import unpublished.
+		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if clearErr := s.store.DeleteProfile(rollback, id); clearErr != nil {
+			fail(w, http.StatusInternalServerError, "ImportCleanupFailed", "could not remove failed import")
+			return
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			transportError(w, err)
+			return
+		}
+		fail(w, http.StatusUnprocessableEntity, "SourceRejected", "subscription or local YAML is unusable")
+		return
+	}
+	snap, err := s.store.Snapshot(ctx, id)
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	respond(w, http.StatusCreated, profileView(snap.Profile))
+}
+
+type refreshView struct {
+	ProfileID ID  `json:"profileId"`
+	Matched   int `json:"matched"`
+	Inserted  int `json:"inserted"`
+	Stale     int `json:"stale"`
+	Deleted   int `json:"deleted"`
+	Warnings  int `json:"warningCount"`
+}
+
+func (s *Server) refreshProfile(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProfile(w, r)
+	if !ok {
+		return
+	}
+	refreshed, err := s.store.RefreshSubscription(r.Context(), int64(id), nil, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	if err != nil {
+		switch {
+		case errors.Is(err, catalog.ErrStaleEpoch):
+			fail(w, http.StatusConflict, "StaleEpoch", "catalog was restored")
+		case errors.Is(err, catalog.ErrSuperseded):
+			fail(w, http.StatusConflict, "Superseded", "a newer request was accepted")
+		case errors.Is(err, catalog.ErrSourceChanged):
+			fail(w, http.StatusConflict, "SourceChanged", "subscription changed during refresh")
+		case errors.Is(err, catalog.ErrRevisionConflict):
+			fail(w, http.StatusConflict, "RevisionConflict", "catalog changed during refresh")
+		case errors.Is(err, sql.ErrNoRows):
+			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")
+		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+			transportError(w, err)
+		default:
+			fail(w, http.StatusUnprocessableEntity, "RefreshFailed", "subscription download, parsing or validation failed")
+		}
+		return
+	}
+	respond(w, http.StatusOK, refreshView{id, len(refreshed.Matched), len(refreshed.Inserted), len(refreshed.Stale), len(refreshed.Deletes), len(refreshed.Warnings)})
+}
+
+func readProfile(w http.ResponseWriter, r *http.Request) (ID, bool) {
+	var input ProfileRequest
+	if !readJSON(w, r, &input, maxJSON) {
+		return 0, false
+	}
+	if input.ProfileID <= 0 {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "profileId must be a positive decimal string")
+		return 0, false
+	}
+	return input.ProfileID, true
+}
+
+type previewNode struct {
+	ID   *ID    `json:"id,omitempty"`
+	Name string `json:"name"`
+}
+
+type previewView struct {
+	ProfileID    ID                `json:"profileId"`
+	CatalogEpoch ID                `json:"catalogEpoch"`
+	PlanID       string            `json:"planId"`
+	Nodes        []previewNode     `json:"nodes"`
+	Groups       []string          `json:"groups"`
+	RuleCount    int               `json:"ruleCount"`
+	Selections   map[string]string `json:"selections"`
+	XrayRequired bool              `json:"xrayRequired"`
+}
+
+func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProfile(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if err := s.acquire(ctx); err != nil {
+		transportError(w, err)
+		return
+	}
+	defer s.release()
+	epoch, err := s.store.Epoch(ctx)
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	result, err := s.settings.compile(ctx, s.store, int64(id))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")
+			return
+		}
+		transportError(w, err)
+		return
+	}
+	if result.Error != nil || result.PlanID == nil {
+		code := "CompileRejected"
+		if len(result.EngineIssues) > 0 {
+			code = result.EngineIssues[0].Code
+		}
+		fail(w, http.StatusUnprocessableEntity, code, "profile could not produce a usable plan")
+		return
+	}
+	nodes := make([]previewNode, 0, len(result.Nodes))
+	for _, name := range result.Nodes {
+		n := previewNode{Name: name}
+		if id, ok := result.NodeIDByName[name]; ok {
+			wire := ID(id)
+			n.ID = &wire
+		}
+		nodes = append(nodes, n)
+	}
+	respond(w, http.StatusOK, previewView{id, ID(epoch), *result.PlanID, nodes, result.Groups, len(result.Rules), result.Selections, len(result.XrayRunIDs) > 0})
+}
+
+func base64JSONLimit(payload int) int {
+	return ((payload+2)/3)*4 + maxJSON
+}

@@ -77,20 +77,57 @@ func Export(ctx context.Context, store *catalog.Store, opts Options) ([]byte, er
 	return Seal(data, opts.Passphrase)
 }
 
-// Restore validates and replaces portable catalog rows and source files. The
-// caller receives the settings and decides how to apply those preferences.
-func Restore(ctx context.Context, store *catalog.Store, data []byte, opts Options) (_ map[string]any, err error) {
-	c, err := readBackup(data, opts.Passphrase)
+// PreparedRestore holds a ZIP v1 archive after authentication and format checks.
+// It has no live catalog or engine side effects until Apply.
+type PreparedRestore struct{ contents backupContents }
+
+// PrepareRestore verifies the archive and its portable references before
+// the caller stops its session or writes preferences.
+func PrepareRestore(data []byte, passphrase string) (*PreparedRestore, error) {
+	contents, err := readBackup(data, passphrase)
 	if err != nil {
 		return nil, err
 	}
+	if err := validateNodeReferences(contents); err != nil {
+		return nil, err
+	}
+	return &PreparedRestore{contents: contents}, nil
+}
+
+// Settings returns a copy of the portable preferences.
+func (p *PreparedRestore) Settings() map[string]any {
+	// The shallow copy is sufficient for inspecting a backup. The values
+	// remain archive-owned and are never mutated during Apply.
+	return maps.Clone(p.contents.settings)
+}
+
+// Restore validates and replaces portable catalog rows and source files. The
+// caller receives the settings and decides how to apply those preferences.
+func Restore(ctx context.Context, store *catalog.Store, data []byte, opts Options) (map[string]any, error) {
+	prepared, err := PrepareRestore(data, opts.Passphrase)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.Apply(ctx, store, opts)
+}
+
+// Apply replaces portable catalog rows and files using the prepared archive.
+// A non-nil settings map with an error means SQLite committed but post-commit
+// cleanup failed.
+func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts Options) (_ map[string]any, err error) {
 	if err := lockArchive(ctx); err != nil {
 		return nil, err
 	}
 	defer unlockArchive()
-	if err := validateNodeReferences(c); err != nil {
-		return nil, err
+	c := p.contents
+	c.tables = maps.Clone(c.tables)
+	// Restore rewrites raw-path pointers for the destination without
+	// changing the original archive or subsequent restore attempts.
+	profiles := make([]map[string]any, len(c.tables["profiles"]))
+	for i, row := range c.tables["profiles"] {
+		profiles[i] = maps.Clone(row)
 	}
+	c.tables["profiles"] = profiles
 	files, err := stageRestore(ctx, store.DataDir(), opts.MihomoHome, &c)
 	if err != nil {
 		return nil, err
@@ -110,7 +147,7 @@ func Restore(ctx context.Context, store *catalog.Store, data []byte, opts Option
 		return nil, err
 	}
 	committed = true
-	return c.settings, nil
+	return p.Settings(), nil
 }
 
 func dumpRows(ctx context.Context, tx *sql.Tx, table string) ([]map[string]any, error) {

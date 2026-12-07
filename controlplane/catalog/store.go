@@ -185,3 +185,15 @@ func BumpEpoch(ctx context.Context, tx *sql.Tx) error {
 func (s *Store) InvalidateInFlight(ctx context.Context) error {
 	return s.Write(ctx, func(tx *sql.Tx) error { return BumpEpoch(ctx, tx) })
 }
+
+// Epoch returns the persisted catalog generation fenced by restores.
+func (s *Store) Epoch(ctx context.Context) (int64, error) {
+	var epoch int64
+	err := s.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT catalog_epoch FROM mimox_control_meta WHERE singleton=1").Scan(&epoch)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("read catalog epoch: %w", err)
+	}
+	return epoch, nil
+}

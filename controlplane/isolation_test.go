@@ -51,7 +51,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			t.Errorf("control plane transitively imports %q", path)
 		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/statefile", "adapter/stockengine", "api", "cmd/mimoxd", "cmd/mimoxctl"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
@@ -98,18 +98,36 @@ func withinPackage(path, prefix string) bool {
 
 func allowedDirectImport(source, imported string) bool {
 	layer, _, _ := strings.Cut(source, "/")
+	outer := layer == "adapter" || layer == "api" || layer == "cmd"
 	if layer == "archive" && withinPackage(imported, "golang.org/x/crypto") {
 		return true
 	}
-	if withinPackage(imported, controlplaneModule) {
-		dependency, _, _ := strings.Cut(strings.TrimPrefix(imported, controlplaneModule+"/"), "/")
-		return layer != "catalog" && layer != "policy" && layer != "archive" ||
-			dependency == "catalog" || (layer == "policy" && dependency == "policy")
-	}
-	if slices.Contains([]string{"modernc.org/sqlite", "go.yaml.in/yaml/v3"}, imported) {
+	if layer == "adapter" && (withinPackage(imported, "golang.org/x/sys/windows") || withinPackage(imported, "golang.org/x/sys/unix")) {
 		return true
 	}
+	if withinPackage(imported, controlplaneModule) {
+		dep, _, _ := strings.Cut(strings.TrimPrefix(imported, controlplaneModule+"/"), "/")
+		switch layer {
+		case "catalog", "session":
+			return dep == layer
+		case "archive", "policy":
+			return dep == layer || dep == "catalog"
+		case "compiler":
+			return dep == "catalog" || dep == "policy" || dep == "compiler"
+		default:
+			return outer || layer == "isolation_test.go"
+		}
+	}
+	if slices.Contains([]string{"modernc.org/sqlite", "go.yaml.in/yaml/v3"}, imported) {
+		return layer != "session"
+	}
 	domain, _, _ := strings.Cut(imported, "/")
+	if imported == "os/exec" || imported == "os/signal" || imported == "syscall" {
+		return outer || layer == "isolation_test.go"
+	}
+	if layer == "session" && (domain == "os" || domain == "net" || imported == "path/filepath") {
+		return false
+	}
 	return !strings.Contains(domain, ".") &&
 		!slices.Contains([]string{"C", "syscall", "plugin"}, domain) &&
 		imported != "runtime/cgo"

@@ -38,6 +38,54 @@ jobs:
           CGO_ENABLED: '1'
         run: go test -race -count=1 ./...
 
+  v3-b-e2e:
+    name: V3-B stock engine end-to-end (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '0'
+      MIMOX_REQUIRE_STOCK: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
+      - name: Build clean pinned upstream binaries
+        shell: bash
+        env:
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
+          MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
+        run: |
+          set -euo pipefail
+          stock_build() {
+            local repo="$1" tag="$2" commit="$3" entry="$4" output="$5"
+            local source
+            source=$(mktemp -d "$RUNNER_TEMP/upstream.XXXXXX")
+            git clone --quiet --depth 1 --branch "$tag" "$repo" "$source"
+            test "$(git -C "$source" rev-parse HEAD)" = "$commit"
+            test -z "$(git -C "$source" status --porcelain)"
+            (cd "$source" && go build -mod=readonly -trimpath -o "$output" "$entry")
+            test -z "$(git -C "$source" status --porcelain)"
+            go version -m "$output"
+            sha256sum "$output"
+          }
+          stock_build https://github.com/MetaCubeX/mihomo.git v1.19.34 0455d0d28c4526937380505153e65a843d8612e8 . "$MIMOX_MIHOMO_BIN"
+          stock_build https://github.com/XTLS/Xray-core.git v1.260327.0 d2758a023cd7f4174a5a5fa4ff66e487d4342ba0 ./main "$MIMOX_XRAY_BIN"
+      - name: Run real local daemon and stock engines
+        working-directory: controlplane
+        shell: bash
+        env:
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
+          MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
+        run: |
+          set -euo pipefail
+          go test -count=1 -v -run '^TestStockEnginesE2E$' ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
+          grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/v3-b-e2e.txt"; then
+            exit 1
+          fi
+
   go-core:
     name: Go Core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

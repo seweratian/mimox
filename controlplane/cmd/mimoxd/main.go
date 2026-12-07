@@ -1,0 +1,127 @@
+// Command mimoxd runs the private MimoX control plane in the foreground.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/adapter/statefile"
+	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
+	"github.com/seweratian/mimox/controlplane/api"
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, os.Args[1:], os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "mimoxd:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, stderr io.Writer) (err error) {
+	flags := flag.NewFlagSet("mimoxd", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dataDir := flags.String("data-dir", "", "private data directory (default: user config directory)")
+	mihomoBin := flags.String("mihomo-bin", "mihomo", "stock mihomo executable")
+	xrayBin := flags.String("xray-bin", "xray", "stock Xray executable used as needed")
+	listen := flags.String("listen", "", "private endpoint (unix:/absolute/path or 127.0.0.1:0)")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected daemon arguments")
+	}
+	if *dataDir == "" {
+		*dataDir, err = localhost.DefaultDataDir()
+		if err != nil {
+			return err
+		}
+	}
+	owner, err := localhost.Acquire(*dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, owner.Close()) }()
+	dir := owner.Dir()
+
+	store, err := catalog.OpenStore(ctx, filepath.Join(dir, "catalog.db"), dir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+
+	settings, err := api.OpenSettings(dir)
+	if err != nil {
+		return err
+	}
+	engine, err := stockengine.New(dir, *mihomoBin, *xrayBin)
+	if err != nil {
+		return err
+	}
+	coordinator, err := session.Open(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), engine, store.Epoch,
+		func(ctx context.Context, id int64) (session.Candidate, error) {
+			return settings.Plan(ctx, store, id)
+		})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		quit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err = errors.Join(err, coordinator.Shutdown(quit))
+	}()
+
+	listener, token, err := owner.Listen(*listen)
+	if err != nil {
+		return err
+	}
+	requestCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+	server := &http.Server{
+		Handler:           api.New(store, coordinator, settings, token),
+		BaseContext:       func(net.Listener) context.Context { return requestCtx },
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       45 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		err := server.Serve(listener)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serveDone <- err
+	}()
+	fmt.Fprintln(stderr, "mimoxd listening on", listener.Addr())
+	select {
+	case err = <-serveDone:
+	case <-ctx.Done():
+	}
+	// Cancel blocked downloads and stop accepting new work before releasing
+	// the coordinator and its engine processes.
+	cancelRequests()
+	drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if stopErr := server.Shutdown(drain); stopErr != nil {
+		err = errors.Join(err, stopErr, server.Close())
+	}
+	return err
+}
