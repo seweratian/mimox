@@ -51,7 +51,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			t.Errorf("control plane transitively imports %q", path)
 		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
@@ -97,10 +97,13 @@ func withinPackage(path, prefix string) bool {
 }
 
 func allowedDirectImport(source, imported string) bool {
+	layer, _, _ := strings.Cut(source, "/")
+	if layer == "archive" && withinPackage(imported, "golang.org/x/crypto") {
+		return true
+	}
 	if withinPackage(imported, controlplaneModule) {
-		layer, _, _ := strings.Cut(source, "/")
 		dependency, _, _ := strings.Cut(strings.TrimPrefix(imported, controlplaneModule+"/"), "/")
-		return layer != "catalog" && layer != "policy" ||
+		return layer != "catalog" && layer != "policy" && layer != "archive" ||
 			dependency == "catalog" || (layer == "policy" && dependency == "policy")
 	}
 	if slices.Contains([]string{"modernc.org/sqlite", "go.yaml.in/yaml/v3"}, imported) {

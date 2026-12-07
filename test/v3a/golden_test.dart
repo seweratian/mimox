@@ -49,8 +49,14 @@ void main() {
         // Compare the SQLite schema and rows, regardless of SQLite's page layout.
         final copy = await stored.copy('${temp.path}/stored.db');
         expect(await _dbContents(copy), await _dbContents(file));
-        expect(input.readAsStringSync(), _pretty({'cases': inputs}));
-        expect(output.readAsStringSync(), _pretty({'cases': outputs}));
+        expect(
+          input.readAsStringSync().replaceAll('\r\n', '\n'),
+          _pretty({'cases': inputs}),
+        );
+        expect(
+          output.readAsStringSync().replaceAll('\r\n', '\n'),
+          _pretty({'cases': outputs}),
+        );
       }
     });
   }

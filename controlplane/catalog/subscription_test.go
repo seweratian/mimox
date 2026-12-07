@@ -1,0 +1,111 @@
+package catalog
+
+import (
+	"encoding/base64"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseClashSubscription(t *testing.T) {
+	raw := `proxies:
+  - {name: First, type: vless, server: one.invalid, port: 00443, uuid: fixture, x-id: upstream-1}
+  - {name: Last, type: ss, server: two.invalid, port: 443, cipher: aes-128-gcm, password: secret}
+proxy-groups:
+  - {name: Relay, type: relay, proxies: [First, Last]}
+  - {name: Main, type: select, proxies: [Relay, DIRECT]}
+rules: [MATCH]
+rule-providers:
+  zebra: {type: http, path: ./zebra.yml}
+  alpha: {type: file, path: ./alpha.yml}
+  ignored: false
+proxy-providers:
+  External: {type: file, path: ./external.yml}
+x-source-extension:
+  date: 2026-12-07
+  nested: [on, YES, "yes", null, 4.0]
+`
+	got, err := ParseSubscription([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Format != "clash_yaml" || len(got.Nodes) != 3 || len(got.Groups) != 2 {
+		t.Fatalf("unexpected source layers: %#v", got)
+	}
+	first, relay := got.Nodes[0], got.Nodes[2]
+	if first.Spec["port"] != int64(443) || first.UpstreamID == nil || *first.UpstreamID != "upstream-1" || first.Caps != 23 || first.XrayOutbound != nil {
+		t.Fatalf("wrong YAML proxy: %#v", first)
+	}
+	if relay.Name != "Relay » Last" || relay.Spec["dialer-proxy"] != "First" || !reflect.DeepEqual(got.Groups[0].Members, []string{"Relay » Last"}) || got.Groups[0].Spec["type"] != "select" {
+		t.Fatalf("wrong relay projection: %#v %#v", relay, got.Groups[0])
+	}
+	extension := got.BaseExtra["x-source-extension"].(Config)
+	if extension["date"] != "2026-12-07" || !reflect.DeepEqual(extension["nested"], []any{"on", "YES", "yes", nil, float64(4)}) {
+		t.Fatalf("upstream extension was parsed with different scalar semantics: %#v", extension)
+	}
+	if !reflect.DeepEqual(got.RuleProviderOrder, []string{"zebra", "alpha"}) || got.ProxyProviders["External"]["path"] != "./external.yml" {
+		t.Fatalf("wrong provider ordering: %#v %#v", got.RuleProviderOrder, got.ProxyProviders)
+	}
+}
+
+func TestParseLinkSubscription(t *testing.T) {
+	vmess := base64.RawStdEncoding.EncodeToString([]byte(`{"ps":"VM","add":"vm.invalid","port":"443","id":"vm-fixture","net":"ws","host":"edge.invalid","path":"/v","tls":"tls"}`))
+	raw := strings.Join([]string{
+		"# ignored",
+		"ss://YWVzLTEyOC1nY206c2VjcmV0@ss.invalid:8388#SS",
+		"vmess://" + vmess,
+		"vless://vl-fixture@vl.invalid:443?type=grpc&security=reality&pbk=fixture-key&sid=01&serviceName=front#VL",
+		"trojan://sec%2Bret@tr.invalid:443?type=ws&host=example.invalid&path=%2Fws#TR",
+		"hysteria2://hy-fixture@hy.invalid:443,50000-50002?up=5&obfs=salamander&obfs-password=fixture#HY",
+		"tuic://tu-id:tu-pass@tu.invalid:443?disable_sni=1&alpn=h3#TU",
+		"vless://xr-fixture@xr.invalid:443?type=kcp#Xray%20only",
+		"vless://secret-without-port@invalid",
+	}, "\n")
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(raw))
+	got, err := ParseSubscription([]byte(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Format != "base64_links" || len(got.Nodes) != 7 || len(got.Warnings) != 1 {
+		t.Fatalf("wrong list classification: %#v", got)
+	}
+	for i, want := range []string{"ss", "vmess", "vless", "trojan", "hysteria2", "tuic", "vless"} {
+		if got.Nodes[i].Type != want {
+			t.Errorf("proxy %d type=%s, want %s", i, got.Nodes[i].Type, want)
+		}
+	}
+	ss, vm, vl, tr, hy, tu, x := got.Nodes[0], got.Nodes[1], got.Nodes[2], got.Nodes[3], got.Nodes[4], got.Nodes[5], got.Nodes[6]
+	if ss.Caps != 31 || ss.Spec["cipher"] != "aes-128-gcm" || ss.SourceRaw != nil {
+		t.Errorf("wrong ss projection: %#v", ss)
+	}
+	if vm.Spec["client-fingerprint"] != "chrome" || vm.XrayOutbound["streamSettings"].(Config)["tlsSettings"].(Config)["fingerprint"] != nil {
+		t.Errorf("vmess native and Xray TLS defaults must remain distinct: %#v", vm)
+	}
+	if vl.XrayOutbound["streamSettings"].(Config)["realitySettings"].(Config)["publicKey"] != "fixture-key" {
+		t.Errorf("missing Reality fields: %#v", vl)
+	}
+	if tr.Spec["password"] != "sec+ret" || tr.Spec["tls"] != nil || tr.XrayOutbound["protocol"] != "trojan" {
+		t.Errorf("wrong trojan projection: %#v", tr)
+	}
+	if hy.Spec["ports"] != "443,50000-50002" || hy.XrayOutbound["protocol"] != "hysteria" {
+		t.Errorf("wrong Hysteria port hopping: %#v", hy)
+	}
+	if tu.Caps != 23 || tu.XrayOutbound != nil || tu.Spec["disable-sni"] != true {
+		t.Errorf("wrong TUIC projection: %#v", tu)
+	}
+	if x.Spec != nil || x.Caps != 9 || x.Name != "Xray only" || x.Summary["uuid"] != "xr-fixture" {
+		t.Errorf("wrong Xray-only projection: %#v", x)
+	}
+}
+
+func TestParseSubscriptionRejectsUnavailableContent(t *testing.T) {
+	for _, body := range []string{
+		"",
+		"vless://credential-must-not-leak@fixture.invalid",
+		"proxies:\n  - {name: node, type: ss}\n  - {name: node, type: ss}",
+	} {
+		if _, err := ParseSubscription([]byte(body)); err == nil || strings.Contains(err.Error(), "credential-must-not-leak") {
+			t.Fatalf("expected redacted rejection, got %v", err)
+		}
+	}
+}

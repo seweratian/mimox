@@ -91,13 +91,6 @@ func mergePatch(target, patch catalog.Config) catalog.Config {
 	return out
 }
 
-func firstMap(value any) catalog.Config {
-	if l := listValue(value); len(l) > 0 {
-		return mapValue(l[0])
-	}
-	return nil
-}
-
 // EffectiveSpec returns the user's patched mihomo map or an Xray-only summary.
 func EffectiveSpec(n catalog.Node) catalog.Config {
 	if n.MihomoSpec != nil {
@@ -107,67 +100,7 @@ func EffectiveSpec(n catalog.Node) catalog.Config {
 		return catalog.Config{"name": n.UpstreamName, "type": n.Type}
 	}
 
-	outbound := n.XrayOutbound
-	protocol := textValue(outbound["protocol"])
-	if outbound["protocol"] == nil {
-		protocol = "?"
-	}
-	switch protocol {
-	case "shadowsocks":
-		protocol = "ss"
-	case "socks":
-		protocol = "socks5"
-	case "hysteria":
-		protocol = "hysteria2"
-	}
-	settings := mapValue(outbound["settings"])
-	server := settings
-	for _, key := range []string{"vnext", "servers", "peers"} {
-		if item := firstMap(settings[key]); item != nil {
-			server = item
-			break
-		}
-	}
-	user := firstMap(server["users"])
-	if user == nil {
-		user = server
-	}
-	host, port := server["address"], server["port"]
-	if ep := textValue(server["endpoint"]); ep != "" {
-		epHost, epPort := splitEndpoint(ep)
-		if host == nil {
-			host = epHost
-		}
-		if port == nil && epPort != nil {
-			port = *epPort
-		}
-	}
-	out := catalog.Config{"name": n.UpstreamName, "type": protocol, "server": host, "port": port}
-	for _, key := range []struct{ in, out string }{{"id", "uuid"}, {"password", "password"}, {"pass", "password"}, {"user", "username"}} {
-		if value := user[key.in]; value != nil {
-			out[key.out] = value
-		}
-	}
-	return out
-}
-
-func splitEndpoint(s string) (string, *int64) {
-	var host, port string
-	if close := strings.IndexByte(s, ']'); strings.HasPrefix(s, "[") && close > 1 {
-		host = s[1:close]
-		port = strings.TrimPrefix(s[close+1:], ":")
-		if !strings.HasPrefix(s[close+1:], ":") {
-			port = ""
-		}
-	} else if colon := strings.IndexByte(s, ':'); colon > 0 && colon == strings.LastIndexByte(s, ':') {
-		host, port = s[:colon], s[colon+1:]
-	} else {
-		host = s
-	}
-	if i, err := parseInt(port); err == nil {
-		return host, &i
-	}
-	return host, nil
+	return catalog.XraySummary(n.XrayOutbound, n.UpstreamName)
 }
 
 func changedXrayFields(before, after catalog.Config) []string {
