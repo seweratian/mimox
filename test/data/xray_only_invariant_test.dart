@@ -23,7 +23,7 @@ void main() {
   setUp(() async {
     final dir = await Directory.systemTemp.createTemp('mimox-xray-only-');
     db = AppDb(NativeDatabase.memory());
-    repo = ProfileRepo(db, dir);
+    repo = ProfileRepo(db, dir)..shadowCatalog = true;
     addTearDown(() async {
       await db.close();
       if (dir.existsSync()) await dir.delete(recursive: true);

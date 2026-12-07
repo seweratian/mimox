@@ -85,7 +85,7 @@ rules:
 String trojan(String name, String server, {String password = 'p'}) =>
     '{name: $name, type: trojan, server: $server, port: 443, password: $password}';
 
-Future<(AppDb, ProfileRepo)> openRepo() async {
+Future<(AppDb, ProfileRepo)> openRepo({bool enableShadow = true}) async {
   HttpOverrides.global = null;
   final dir = await Directory.systemTemp.createTemp('mimox-m2cat-');
   addTearDown(() async {
@@ -95,7 +95,9 @@ Future<(AppDb, ProfileRepo)> openRepo() async {
   });
   final db = AppDb(NativeDatabase.memory());
   addTearDown(db.close);
-  return (db, ProfileRepo(db, dir));
+  final repo = ProfileRepo(db, dir);
+  if (enableShadow) repo.shadowCatalog = true;
+  return (db, repo);
 }
 
 Future<Profile> profile(AppDb db, int id) =>
@@ -568,9 +570,8 @@ void main() {
       },
     );
 
-    test('the shadow off: no tickets, no records, the same writes', () async {
-      final (_, repo) = await openRepo();
-      repo.shadowCatalog = false;
+    test('ordinary refresh skips shadow recording and still writes the subscription', () async {
+      final (_, repo) = await openRepo(enableShadow: false);
       final server = await SubServer.start();
       final id = await repo.createSubscription(url: server.url, name: 'S');
       final r = repo.refreshSubscription(id);
@@ -583,7 +584,7 @@ void main() {
       expect(repo.refreshShadows, isEmpty);
       expect(repo.latestRefresh(id), 0);
       expect((await repo.nodesOf(id)).map((n) => n.upstreamName), ['A2']);
-    });
+    }, skip: const bool.fromEnvironment('MIMOX_M2_SHADOW'));
 
     test('a failed download and refused content are told apart; neither was compared', () async {
       final (_, repo) = await openRepo();
@@ -752,6 +753,7 @@ void main() {
     test('from the app: a background and a manual refresh both go through the running proxy', () async {
       final server = await SubServer.start();
       final f = await openM1();
+      f.state.repo.shadowCatalog = true;
       await f.state.setActive(f.ids['A']!);
       await f.state.connect();
       expect(f.state.running, isTrue);
@@ -788,6 +790,7 @@ void main() {
   test('DATA-01 from the app: a background and a manual refresh of one subscription', () async {
     final server = await SubServer.start();
     final f = await openM1();
+    f.state.repo.shadowCatalog = true;
     f.state.settings.autoUpdate = true;
     final repo = f.state.repo;
     final id = await repo.createSubscription(url: server.url, name: 'S');

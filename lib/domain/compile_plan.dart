@@ -262,15 +262,8 @@ class FrozenCompile {
     final i = plain(genInputToJson(input)) as Map<String, Object?>
       ..remove('managed');
     final m = plain(managedToJson(managed)) as Map<String, Object?>;
-    return FrozenCompile._build(i, m, _overridesToJson(overrides), profileName);
+    return FrozenCompile._(i, m, _overridesToJson(overrides), profileName);
   }
-
-  factory FrozenCompile._build(
-    Map<String, Object?> i,
-    Map<String, Object?> m,
-    List<Map<String, Object?>> o,
-    String profileName,
-  ) => FrozenCompile._(i, m, o, profileName);
 
   final Map<String, Object?> _input;
   final Map<String, Object?> _managed;
@@ -290,7 +283,7 @@ class FrozenCompile {
   FrozenCompile withOverrides(
     List<OverrideItem> overrides,
     String profileName,
-  ) => FrozenCompile._build(
+  ) => FrozenCompile._(
     _input,
     _managed,
     _overridesToJson(overrides),
@@ -298,7 +291,7 @@ class FrozenCompile {
   );
 
   /// The same input with other managed settings (other runtime bindings).
-  FrozenCompile withManaged(ManagedSettings managed) => FrozenCompile._build(
+  FrozenCompile withManaged(ManagedSettings managed) => FrozenCompile._(
     _input,
     plain(managedToJson(managed)) as Map<String, Object?>,
     _overrides,
