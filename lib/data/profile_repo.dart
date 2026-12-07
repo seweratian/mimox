@@ -82,12 +82,10 @@ class ProfileRepo {
 
   // ================================================================ M2-CAT-01 shadow
 
-  /// M2-CAT-01: every refresh takes a ticket and is judged by the new
-  /// commit rule next to the existing transaction ([refreshShadows]). The
-  /// existing transaction still decides what is written; turning this off
-  /// is the slice's rollback.
-  bool shadowCatalog = true;
-  final _ledger = CatalogLedger();
+  /// M2-CAT-01 comparison for verification builds. The existing refresh
+  /// transaction still decides what is written.
+  bool shadowCatalog = const bool.fromEnvironment('MIMOX_M2_SHADOW');
+  late final _ledger = CatalogLedger();
   final _shadows = <RefreshShadow>[];
   int _unobserved = 0;
 
@@ -159,7 +157,7 @@ class ProfileRepo {
       }
     }
     final reserved = seq;
-    return db.transaction(() async {
+    Future<({Profile? profile, String? viaProxy, _ShadowRun? run})> readSource() async {
       final p = await (db.select(db.profiles)..where((x) => x.id.equals(profileId))).getSingleOrNull();
       if (p == null) return (profile: null, viaProxy: null, run: null);
       final via = _viaProxyOf(p, currentProxy);
@@ -173,7 +171,11 @@ class ProfileRepo {
         _unobserved++;
         return (profile: p, viaProxy: via, run: null);
       }
-    });
+    }
+
+    // Only the shadow ticket needs a read transaction spanning the source
+    // row and the catalog revision.
+    return reserved == null ? readSource() : db.transaction(readSource);
   }
 
   /// Identities predicted from one read snapshot, outside the write

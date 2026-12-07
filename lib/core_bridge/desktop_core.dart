@@ -107,7 +107,6 @@ class DesktopCore extends CoreController {
 
       final ready = Completer<String>();
       final stdoutDone = Completer<void>();
-      final stderrTail = <String>[];
       proc.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(
         (line) {
           if (!ready.isCompleted) {
@@ -129,10 +128,8 @@ class DesktopCore extends CoreController {
           if (!stdoutDone.isCompleted) stdoutDone.complete();
         },
       );
-      proc.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-        stderrTail.add(line);
-        if (stderrTail.length > 20) stderrTail.removeAt(0);
-      });
+      // Drain the pipe so the child can keep writing diagnostics.
+      unawaited(proc.stderr.drain<void>().catchError((_) {}));
       var started = false;
       // The one place the handle is let go: the process is seen to exit.
       unawaited(proc.exitCode.then((code) async {
@@ -257,19 +254,18 @@ class DesktopCore extends CoreController {
 
   @override
   Future<String?> validate(String configYaml) async {
-    final dir = await _dataDir();
     final f = await _candidate(configYaml);
     try {
       final r = await Process.run(
         _coreExe(),
-        ['validate', '-home', '${dir.path}${Platform.pathSeparator}mihomo', '-config', f.path],
+        ['validate', '-home', '${f.parent.path}${Platform.pathSeparator}mihomo', '-config', f.path],
         stdoutEncoding: utf8,
       );
       final out = '${r.stdout}'.trim();
       return out == 'OK' ? null : out.replaceFirst(RegExp(r'^ERROR '), '');
     } finally {
       try {
-        if (await f.exists()) await f.delete();
+        await f.delete();
       } catch (_) {}
     }
   }
@@ -293,12 +289,12 @@ class DesktopCore extends CoreController {
         return 'core did not answer the reload';
       });
       if (err == null) {
-        await f.copy('${(await _dataDir()).path}${Platform.pathSeparator}config.yaml');
+        await f.copy('${f.parent.path}${Platform.pathSeparator}config.yaml');
       }
       return err;
     } finally {
       try {
-        if (await f.exists()) await f.delete();
+        await f.delete();
       } catch (_) {}
     }
   }

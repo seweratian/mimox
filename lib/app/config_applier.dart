@@ -175,11 +175,9 @@ class ConfigApplier {
       ? EngineIssueCode.pluginIncompatible
       : EngineIssueCode.pluginMissing;
 
-  /// M2-PLAN-01: every build also compiles a frozen copy of its input,
-  /// replaying the scripts' recorded output, and compares the plans
-  /// ([lastShadow]). Turning it off is the slice's rollback; the old path
-  /// deploys either way.
-  bool shadowPlans = true;
+  /// M2-PLAN-01 comparison for verification builds. Deployment uses the
+  /// live generator and its script results in either mode.
+  bool shadowPlans = const bool.fromEnvironment('MIMOX_M2_SHADOW');
 
   /// The comparison of the last build that compared, once it finished
   /// (null while it runs, or with [shadowPlans] off).
@@ -297,6 +295,7 @@ class ConfigApplier {
     }
 
     // record the candidate
+    final hash = sha256.convert(utf8.encode(yaml)).toString();
     final rel = 'applied/${DateTime.now().millisecondsSinceEpoch}.yaml';
     final file = File('${dataDir.path}/$rel');
     await file.parent.create(recursive: true);
@@ -304,7 +303,7 @@ class ConfigApplier {
     final rowId = await db.into(db.appliedConfigs).insert(AppliedConfigsCompanion.insert(
           profileId: profileId,
           createdAt: DateTime.now().millisecondsSinceEpoch,
-          contentHash: sha256.convert(utf8.encode(yaml)).toString(),
+          contentHash: hash,
           relPath: rel,
           status: 'candidate',
         ));
@@ -345,7 +344,6 @@ class ConfigApplier {
       }
       return ApplyOutcome.fail(tr('应用'), why, gen: gen, warnings: warnings, scriptLogs: logs);
     }
-    final hash = sha256.convert(utf8.encode(yaml)).toString();
     String? err;
     MihomoApi? api;
     // From here any exception is a failure of this attempt with a possible
@@ -546,9 +544,9 @@ class ConfigApplier {
     }
     // The language generation runs in, read in the same synchronous step as
     // generateConfig below (no await in between): the shadow generates in it.
-    final english = L10n.english;
-    final tape = ScriptTape();
-    Future<(ApplyOutcome, Map<int, XrayEndpoint>)> done(ApplyOutcome out) async {
+    final english = shadowing && L10n.english;
+    late final tape = ScriptTape();
+    (ApplyOutcome, Map<int, XrayEndpoint>) done(ApplyOutcome out) {
       if (!compare) return (out, bindings);
       final seq = ++_shadowSeq;
       lastShadow = null;
@@ -630,21 +628,23 @@ class ConfigApplier {
 
     // The script runs exactly once either way; a failure while recording
     // only leaves the shadow without its output.
-    final recorded = tape.record(runScript);
-    Future<ScriptOutcome> recording(String js, Map<String, Object?> cfg, String name) {
-      try {
-        shadowFault?.call('record');
-      } catch (e) {
-        shadowBroken ??= e;
-        return runScript(js, cfg, name);
-      }
-      return recorded(js, cfg, name);
+    var script = runScript;
+    if (frozen != null) {
+      final recorded = tape.record(runScript);
+      script = (js, cfg, name) {
+        try {
+          shadowFault?.call('record');
+        } catch (e) {
+          shadowBroken ??= e;
+          return runScript(js, cfg, name);
+        }
+        return recorded(js, cfg, name);
+      };
     }
 
     OverrideResult res;
     try {
-      res = await applyOverrides(gen.config, items,
-          profileName: profile.name, script: frozen == null ? runScript : recording);
+      res = await applyOverrides(gen.config, items, profileName: profile.name, script: script);
     } on OverrideError catch (e) {
       return done(ApplyOutcome.fail(tr('覆写'), '$e', gen: gen, warnings: warnings));
     }

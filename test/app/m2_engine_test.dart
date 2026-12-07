@@ -241,6 +241,7 @@ void main() {
     });
 
     test('a script override runs once: the plugin is asked about before it', () async {
+      applier.shadowPlans = true;
       final [x] = await library([dual(vlessXhttp)]);
       final script = await repo.saveOverride(
         name: 'count',
@@ -552,6 +553,8 @@ void main() {
   // run (GenNode.unavailable), so the shadow compile refuses it where and
   // as the production path does, from the real ConfigApplier entry.
   group('the shadow refuses an unavailable node like production', () {
+    setUp(() => applier.shadowPlans = true);
+
     Future<void> refusedAlike(int node, EngineIssueCode code) async {
       await serveA();
       final out = await applier.apply(lib, managed: f.state.settings.managed);

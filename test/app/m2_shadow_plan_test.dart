@@ -1,4 +1,4 @@
-// M2-PLAN-01: every build, driven from the real entries (connect → apply,
+// M2-PLAN-01: when enabled, a build from the real entries (connect → apply,
 // the override editor's preview), also compiles a frozen copy of its input
 // and compares the semantic plans. Scripts run once; the shadow replays
 // their recorded output. Turning the comparison off changes nothing that
@@ -97,13 +97,22 @@ class ScriptCore extends ScriptedCore {
   }
 }
 
+Future<M1Fixture> _openWithShadow({
+  Map<String, String Function(String)> profiles = const {},
+  ScriptedCore Function(FakeMihomo)? makeCore,
+}) async {
+  final f = await openM1(profiles: profiles, makeCore: makeCore);
+  f.state.applier.shadowPlans = true;
+  return f;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
     'connect: the deployed plan is the shadow plan; bindings proven apart',
     () async {
-      final f = await openM1();
+      final f = await _openWithShadow();
       await f.state.setActive(f.ids['A']!);
       await f.state.connect();
 
@@ -176,7 +185,7 @@ void main() {
   test(
     'the override editor preview is compared too, with the unsaved overrides',
     () async {
-      final f = await openM1();
+      final f = await _openWithShadow();
       await f.state.setActive(f.ids['A']!);
       final out = await f.state.preview(
         overrides: const [
@@ -201,15 +210,14 @@ void main() {
   );
 
   test(
-    'shadow comparison off: nothing compared, the same deployment',
+    'ordinary connection skips shadow comparison without changing the deployment',
     () async {
-      final on = await openM1();
+      final on = await _openWithShadow();
       await on.state.setActive(on.ids['A']!);
       await on.state.connect();
       await on.state.applier.shadowSettled;
 
       final off = await openM1();
-      off.state.applier.shadowPlans = false;
       await off.state.setActive(off.ids['A']!);
       await off.state.connect();
 
@@ -225,11 +233,12 @@ void main() {
       expect(on.state.applier.lastAttempt?.planId, isNotNull);
       expect(await appliedRows(off), await appliedRows(on));
     },
+    skip: const bool.fromEnvironment('MIMOX_M2_SHADOW'),
   );
 
   group('P2-04: more real entries', () {
     test('a profile with an Xray node: Xray endpoints bound, rebound and proven apart', () async {
-      final f = await openM1(
+      final f = await _openWithShadow(
         profiles: const {'A': simpleProfile, 'C': simpleProfile},
       );
       await makeXray(f, 'C');
@@ -255,7 +264,7 @@ void main() {
     });
 
     test('round 4, P1-03: a comparison that ends after the deployment: the plan id of that attempt, once settled', () async {
-      final f = await openM1(
+      final f = await _openWithShadow(
         profiles: const {'A': simpleProfile, 'C': simpleProfile},
       );
       await makeXray(f, 'C');
@@ -283,7 +292,7 @@ void main() {
     test(
       'a visual override from the store: compared, and what it removed is gone',
       () async {
-        final f = await openM1(profiles: const {'A': richProfile});
+        final f = await _openWithShadow(profiles: const {'A': richProfile});
         await f.state.repo.saveOverride(
           name: 'drop',
           kind: OverrideKind.visual,
@@ -299,7 +308,7 @@ void main() {
     );
 
     test('a script override with an Xray node: the compatible path, managed bindings still proven', () async {
-      final f = await openM1(
+      final f = await _openWithShadow(
         profiles: const {'A': simpleProfile, 'C': simpleProfile},
         makeCore: ScriptCore.new,
       );
@@ -321,7 +330,7 @@ void main() {
     test(
       'attach to a running core and the offline groups build without comparing',
       () async {
-        final f = await openM1(makeCore: AttachCore.new);
+        final f = await _openWithShadow(makeCore: AttachCore.new);
         var jobs = 0;
         f.state.applier.runShadow = (job) {
           jobs++;
@@ -354,7 +363,7 @@ void main() {
     'fault injection: a failing comparison never changes the deployment',
     () {
       Future<(M1Fixture, ScriptCore)> open() async {
-        final f = await openM1(makeCore: ScriptCore.new);
+        final f = await _openWithShadow(makeCore: ScriptCore.new);
         await f.state.repo.saveOverride(
           name: 'clock',
           kind: OverrideKind.script,
@@ -422,7 +431,7 @@ void main() {
   test(
     'English UI: a failing preview compares alike on the other isolate',
     () async {
-      final f = await openM1();
+      final f = await _openWithShadow();
       addTearDown(() => L10n.english = false);
       L10n.english = true;
       await f.state.setActive(f.ids['A']!);
