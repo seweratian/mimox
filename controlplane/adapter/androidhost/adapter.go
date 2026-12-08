@@ -31,6 +31,7 @@ type Controller interface {
 	CloseConnection(context.Context, string) error
 	CloseAllConnections(context.Context) error
 	TrafficSample(context.Context) (session.TrafficSnapshot, error)
+	SetMode(context.Context, string) error
 }
 
 // releaseTimeout bounds a release that must run even after its caller gave up.
@@ -409,4 +410,17 @@ func (a *Adapter) Traffic(ctx context.Context, id string) (session.TrafficSnapsh
 	}
 	snap.DeploymentID = id
 	return snap, err
+}
+
+// SetMode implements the API's ModeSetter.
+func (a *Adapter) SetMode(ctx context.Context, id, mode string) error {
+	d, err := a.runtime(id)
+	if err != nil {
+		return err
+	}
+	err = a.controller(d.ControllerAddr, d.ControllerSecret).SetMode(ctx, mode)
+	if a.active() != d {
+		return session.ErrDeploymentChanged
+	}
+	return err
 }

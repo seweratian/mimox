@@ -71,6 +71,7 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		"/v1/session/delay":       {http.MethodPost, s.delay},
 		"/v1/session/connections": {"", s.connections},
 		"/v1/session/traffic":     {http.MethodGet, s.traffic},
+		"/v1/session/mode":        {http.MethodPost, s.sessionMode},
 		"/v1/backup/export":       {http.MethodPost, s.exportBackup},
 		"/v1/backup/import":       {http.MethodPost, s.importBackup},
 		"/v1/migration/legacy":    {http.MethodPost, s.migrateLegacy},
@@ -142,7 +143,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		MaxArchiveBytes int                  `json:"maxArchiveBytes"`
 		Capabilities    session.Capabilities `json:"capabilities"`
 	}{Version, []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
-		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
+		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
 		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}, MaxSourceBytes, MaxArchiveBytes, capabilities})
 }
 

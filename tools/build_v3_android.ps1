@@ -1,11 +1,13 @@
-# Builds libmimox_controlplane.so and packages an opt-in Android V3 debug APK
-# (--dart-define=MIMOX_V3_DAEMON=true, -PmimoxV3ControlPlane=true).
+# Builds libmimox_controlplane.so and packages the Android V3 debug APK.
+# V3 is the default app entry, so no --dart-define is needed; the build passes
+# -PmimoxV3ControlPlane=true so a missing control plane library fails loudly.
+# Emergency fallback to the old app: flutter build apk --dart-define=MIMOX_V3_DAEMON=false
 #
 # Usage:
 #   pwsh tools/build_v3_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-Version dev] [-SkipApk]
 #
-# Default Gradle builds without -PmimoxV3ControlPlane=true never require
-# build/v3/android/jniLibs and leave the legacy production APK untouched.
+# Gradle packages build/v3/android/jniLibs automatically when it exists; plain
+# builds without it (CI's compileDebugKotlin / testDebugUnitTest) still pass.
 [CmdletBinding()]
 param(
     [ValidateSet('arm64-v8a', 'armeabi-v7a', 'x86_64')]
@@ -68,13 +70,13 @@ if ($SkipApk) {
     exit 0
 }
 
-# 3. Package opt-in V3 debug APK via Gradle property mimoxV3ControlPlane=true.
+# 3. Package the V3 debug APK; mimoxV3ControlPlane=true makes the libraries mandatory.
 $savedGradleProp = [Environment]::GetEnvironmentVariable('ORG_GRADLE_PROJECT_mimoxV3ControlPlane')
 Push-Location -LiteralPath $root
 try {
     $env:ORG_GRADLE_PROJECT_mimoxV3ControlPlane = 'true'
-    Write-Host "==> Packaging V3 debug APK (--dart-define=MIMOX_V3_DAEMON=true, -PmimoxV3ControlPlane=true)"
-    & flutter build apk --debug --dart-define=MIMOX_V3_DAEMON=true
+    Write-Host "==> Packaging V3 debug APK (default V3 entry, -PmimoxV3ControlPlane=true)"
+    & flutter build apk --debug
     if ($LASTEXITCODE -ne 0) {
         throw "flutter build apk failed with exit code $LASTEXITCODE"
     }

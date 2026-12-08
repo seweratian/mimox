@@ -44,7 +44,7 @@ func (s *Server) runtimeActive(w http.ResponseWriter, r *http.Request) (session.
 		transportError(w, err)
 		return session.Snapshot{}, false
 	}
-	if snap.Active == nil || snap.Operation != nil || snap.Status != session.Active && !(snap.Status == session.Degraded && snap.Resources.Core.Observed == session.ResourceOn) {
+	if !runtimeLive(snap) {
 		respond(w, http.StatusConflict, struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -53,6 +53,12 @@ func (s *Server) runtimeActive(w http.ResponseWriter, r *http.Request) (session.
 		return session.Snapshot{}, false
 	}
 	return snap, true
+}
+
+// runtimeLive reports whether snap has a settled deployment whose core runs.
+func runtimeLive(snap session.Snapshot) bool {
+	return snap.Active != nil && snap.Operation == nil &&
+		(snap.Status == session.Active || snap.Status == session.Degraded && snap.Resources.Core.Observed == session.ResourceOn)
 }
 
 func (s *Server) runtimeResult(w http.ResponseWriter, old session.Snapshot, err error) bool {

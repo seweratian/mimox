@@ -3,7 +3,10 @@
 # mimoxd (and its engines) there when run from the repository root:
 #
 #   powershell -File tools\build_v3_desktop.ps1 [-Mihomo <mihomo.exe>] [-Xray <xray.exe>]
-#   flutter run -d windows --dart-define=MIMOX_V3_DAEMON=true
+#   flutter run -d windows
+#
+# V3 is the default entry. Emergency fallback to the old app:
+#   flutter run -d windows --dart-define=MIMOX_V3_DAEMON=false
 #
 # -Mihomo / -Xray copy unmodified upstream release binaries into build\v3.
 param(
@@ -41,4 +44,4 @@ if ($missing) {
     '. Pass -Mihomo / -Xray with upstream release binaries, or set MIMOX_MIHOMO_BIN / MIMOX_XRAY_BIN.')
   exit 1
 }
-Write-Host 'Run: flutter run -d windows --dart-define=MIMOX_V3_DAEMON=true'
+Write-Host 'Run: flutter run -d windows   (old app: --dart-define=MIMOX_V3_DAEMON=false)'

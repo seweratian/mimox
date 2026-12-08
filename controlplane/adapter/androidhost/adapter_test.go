@@ -111,6 +111,9 @@ type fakeController struct {
 	selections map[string]string
 	selects    int
 	sockets    []string
+	mode       string
+	// onSetMode runs inside SetMode, before it returns, to race a switch.
+	onSetMode func()
 }
 
 func (c *fakeController) Selections(context.Context) (map[string]string, error) {
@@ -148,6 +151,17 @@ func (c *fakeController) CloseConnection(context.Context, string) error {
 }
 
 func (c *fakeController) CloseAllConnections(context.Context) error {
+	return nil
+}
+
+func (c *fakeController) SetMode(_ context.Context, mode string) error {
+	c.mu.Lock()
+	c.mode = mode
+	hook := c.onSetMode
+	c.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return nil
 }
 
@@ -320,6 +334,30 @@ func TestStartSelectAndStopThroughTheSession(t *testing.T) {
 	}
 	if snap := h.inspect(); snap.Status != session.Idle || !h.host.allOff() || snap.Resources.SystemProxy.Observed != session.ResourceOff {
 		t.Fatalf("after stop = %+v", snap)
+	}
+}
+
+func TestSetModeIsLiveAndBoundToTheDeployment(t *testing.T) {
+	h := newHarness(t)
+	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	if r.Status != session.Succeeded || r.Active == nil {
+		t.Fatalf("start = %+v", r)
+	}
+	id := r.Active.ID
+	starts, stops := h.host.counts()
+	if err := h.a.SetMode(t.Context(), id, "global"); err != nil || h.ctl.mode != "global" {
+		t.Fatalf("SetMode = %v, mode %q", err, h.ctl.mode)
+	}
+	if s2, st2 := h.host.counts(); s2 != starts || st2 != stops {
+		t.Fatalf("SetMode reloaded the host: starts %d→%d, stops %d→%d", starts, s2, stops, st2)
+	}
+	if err := h.a.SetMode(t.Context(), "stale", "rule"); !errors.Is(err, session.ErrDeploymentChanged) {
+		t.Fatalf("stale SetMode = %v", err)
+	}
+	// A stop that lands while the mode request is in flight wins.
+	h.ctl.onSetMode = func() { h.submit("stop", session.Payload{}) }
+	if err := h.a.SetMode(t.Context(), id, "direct"); !errors.Is(err, session.ErrDeploymentChanged) {
+		t.Fatalf("SetMode raced by stop = %v, want ErrDeploymentChanged", err)
 	}
 }
 
@@ -671,6 +709,21 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 		closedID = strings.TrimPrefix(r.URL.Path, "/connections/")
 		w.WriteHeader(http.StatusNoContent)
 	})
+	var mode string
+	mux.HandleFunc("/configs", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodPatch {
+			var body struct{ Mode string }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mode = body.Mode
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"mode": mode})
+	})
 	mux.HandleFunc("/traffic", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -697,6 +750,9 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 	}
 	if err := a.CloseAllConnections(t.Context(), d.ID); err != nil || !closedAll {
 		t.Fatalf("CloseAllConnections: err=%v closedAll=%v", err, closedAll)
+	}
+	if err := a.SetMode(t.Context(), d.ID, "global"); err != nil || mode != "global" {
+		t.Fatalf("SetMode: err=%v mode=%q", err, mode)
 	}
 	tr, err := a.Traffic(t.Context(), d.ID)
 	if err != nil || tr.DeploymentID != d.ID || tr.Up != 12 || tr.Down != 34 {

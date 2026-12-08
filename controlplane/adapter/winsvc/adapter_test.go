@@ -317,3 +317,40 @@ func TestValidateIntentRejectsUnsafeInputs(t *testing.T) {
 		t.Fatalf("classify unsupported = %q", code)
 	}
 }
+
+func TestFailedSwitchKeepsTheReceiptOfTheModeStillRunning(t *testing.T) {
+	svc := newFakeService()
+	a := newTestAdapter(t, svc)
+	intent := session.PrivilegedIntent{Mode: session.PrivilegedTun}
+	depA, depB := testDeployment("dep-a"), testDeployment("dep-b")
+	if _, err := a.Apply(t.Context(), depA, intent); err != nil {
+		t.Fatal(err)
+	}
+
+	// The service refuses B and keeps running A.
+	svc.mu.Lock()
+	svc.failCmd = map[string]string{"start": "core B unreachable"}
+	svc.mu.Unlock()
+	if _, err := a.Apply(t.Context(), depB, intent); err == nil {
+		t.Fatal("failed switch reported success")
+	}
+	receipt, err := a.loadReceipt()
+	if err != nil || receipt == nil || receipt.DeploymentID != "dep-a" || receipt.Target != "tun:dep-a" {
+		t.Fatalf("receipt after failed switch = %+v, %v", receipt, err)
+	}
+	if fact, err := a.Observe(t.Context(), &depA, &intent); err != nil || fact.Observed != session.ResourceOn ||
+		fact.Owner != session.OwnerMimoX || fact.Target != "tun:dep-a" {
+		t.Fatalf("restored A = %+v, %v", fact, err)
+	}
+
+	// If the refused start also stopped the service, nothing is owned.
+	svc.mu.Lock()
+	svc.running = false
+	svc.mu.Unlock()
+	if _, err := a.Apply(t.Context(), depB, intent); err == nil {
+		t.Fatal("failed start reported success")
+	}
+	if receipt, err := a.loadReceipt(); err != nil || receipt != nil {
+		t.Fatalf("receipt with the service off = %+v, %v", receipt, err)
+	}
+}

@@ -93,6 +93,19 @@ func (c Controller) Delay(ctx context.Context, name, target string, timeout time
 	return response.Delay, nil
 }
 
+// SetMode switches the tunnel mode of deploymentID in place.
+func (a *Adapter) SetMode(ctx context.Context, deploymentID, mode string) error {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return err
+	}
+	err = tcpController(r.deploy).SetMode(ctx, mode)
+	if a.active() != r || !r.primary.running() {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
 // Connections returns the live connection table for deploymentID.
 func (a *Adapter) Connections(ctx context.Context, deploymentID string) (session.ConnectionsSnapshot, error) {
 	r, err := a.runtimeRun(deploymentID)

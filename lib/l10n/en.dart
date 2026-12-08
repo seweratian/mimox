@@ -1617,7 +1617,8 @@ const en = <String, String>{
   '已恢复': 'Restored',
   '混合端口': 'Mixed port',
   '代理模式': 'Proxy mode',
-  '设置在下次连接或切换时生效': 'Settings take effect at the next connect or switch',
+  '代理模式立即生效，其他设置在下次连接或切换时生效':
+      'The proxy mode applies at once; other settings take effect at the next connect or switch',
   '口令（可选，加密为 .mimoxbak）': 'Passphrase (optional, encrypts as .mimoxbak)',
   '守护进程协议 {0}': 'Daemon protocol {0}',
   'Android VPN 模式下自动接管系统流量': 'Traffic is captured automatically via Android VPN',
@@ -1676,4 +1677,11 @@ const en = <String, String>{
       'Read-only import; legacy data will not be modified or deleted. Disconnect first if currently active.',
   '正在探测旧版数据库...': 'Detecting legacy database...',
   '旧版数据库路径（mimox.sqlite / mimox.db）': 'Legacy database path (mimox.sqlite / mimox.db)',
+  '检测到旧版 MimoX 数据': 'Found data from the old MimoX',
+  '支持只读一键迁移，不会改动旧数据':
+      'Migrate it read-only in one step; the old data is left untouched',
+  '去迁移': 'Migrate',
+  '名称：{0}': 'Name: {0}',
+  '确认后才会下载并保存这个订阅':
+      'The subscription is downloaded and saved only after you confirm',
 };

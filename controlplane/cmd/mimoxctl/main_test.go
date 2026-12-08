@@ -10,6 +10,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/api"
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -204,6 +205,7 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 	var closedOne string
 	var closedAll bool
 	var gotMig api.LegacyMigrationRequest
+	var gotMode wire.ModeRequest
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -229,6 +231,12 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/session/traffic":
 			_ = json.NewEncoder(w).Encode(session.TrafficSnapshot{DeploymentID: "d1", Up: 512, Down: 1024})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/session/mode":
+			if err := json.NewDecoder(r.Body).Decode(&gotMode); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(wire.ModeResponse{Mode: gotMode.Mode, AppliedLive: true, DeploymentID: "d1"})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/migration/legacy":
 			if err := json.NewDecoder(r.Body).Decode(&gotMig); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -292,8 +300,22 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 		t.Fatalf("migrate output = %q", out.String())
 	}
 
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "mode", "global"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte(`"appliedLive":true`)) {
+		t.Fatalf("mode output = %q", out.String())
+	}
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "mode"}, &out, &bytes.Buffer{}); err == nil {
+		t.Fatal("session mode without a mode succeeded")
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
+	if gotMode.Mode != "global" {
+		t.Fatalf("mode request = %+v", gotMode)
+	}
 	if closedOne != "c-42" || !closedAll || gotMig.DBPath != "/tmp/mimox.sqlite" || gotMig.LegacyDataDir != "/tmp/data" {
 		t.Fatalf("unexpected recorded calls: closedOne=%q closedAll=%v mig=%+v", closedOne, closedAll, gotMig)
 	}

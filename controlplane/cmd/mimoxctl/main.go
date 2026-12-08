@@ -50,6 +50,7 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   session sysproxy repair --action restore|keep
   session privileged set off|tun|tun_only|proxify
   session select GROUP MEMBER
+  session mode rule|global|direct
   session stop
   session inspect [--json]
   session proxies
@@ -180,6 +181,11 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return c.show(ctx, http.MethodGet, "/v1/session/inspect", nil)
 		}
 		return errors.New("usage: session inspect [--json]")
+	case "session/mode":
+		if len(args) != 1 {
+			return errors.New("usage: session mode rule|global|direct")
+		}
+		return c.show(ctx, http.MethodPost, "/v1/session/mode", wire.ModeRequest{Mode: args[0]})
 	case "session/proxies":
 		if len(args) != 0 {
 			return errors.New("usage: session proxies")

@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -110,6 +112,11 @@ func (c LineClient) Call(ctx context.Context, req Request) (Response, error) {
 	var closeOnce sync.Once
 	closeConn := func() { closeOnce.Do(func() { _ = conn.Close() }) }
 	defer closeConn()
+	if deadline, ok := ctx.Deadline(); ok {
+		if d, ok := conn.(interface{ SetDeadline(time.Time) error }); ok {
+			_ = d.SetDeadline(deadline)
+		}
+	}
 
 	done := make(chan struct{})
 	defer close(done)
@@ -129,12 +136,18 @@ func (c LineClient) Call(ctx context.Context, req Request) (Response, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return Response{}, ctxErr
 		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return Response{}, context.DeadlineExceeded
+		}
 		return Response{}, fmt.Errorf("write mimox-svc request: %w", err)
 	}
 	line, err := bufio.NewReader(io.LimitReader(conn, maxReplyBytes+1)).ReadBytes('\n')
 	if err != nil && len(line) == 0 {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return Response{}, ctxErr
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return Response{}, context.DeadlineExceeded
 		}
 		return Response{}, fmt.Errorf("read mimox-svc reply: %w", err)
 	}
