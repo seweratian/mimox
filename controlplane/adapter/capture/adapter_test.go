@@ -1,0 +1,247 @@
+package capture
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+type memoryStore struct {
+	mu sync.Mutex
+	values Snapshot
+	failWrite string
+	readCount int
+	beforeRead func(int,*memoryStore)
+	writes []string
+}
+
+func newMemoryStore() *memoryStore {
+	return &memoryStore{values:Snapshot{
+		"ProxyEnable":DWORD(0),
+		"ProxyServer":SZ(""),
+		"ProxyOverride":SZ("custom-bypass"),
+		"AutoConfigURL":SZ("https://pac.example/config.pac"),
+	}}
+}
+
+func (s *memoryStore) Read()(Snapshot,error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readCount++
+	if s.beforeRead!=nil { s.beforeRead(s.readCount,s) }
+	return cloneSnapshot(s.values),nil
+}
+func (s *memoryStore) Write(field string,value Value)error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failWrite==field { return errors.New("injected write failure") }
+	value.Data=append([]byte(nil),value.Data...)
+	s.values[field]=value
+	s.writes=append(s.writes,field)
+	return nil
+}
+func (s *memoryStore) Notify(){}
+func (s *memoryStore) set(field string,value Value) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value.Data=append([]byte(nil),value.Data...)
+	s.values[field]=value
+}
+func (s *memoryStore) snapshot()Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneSnapshot(s.values)
+}
+func (s *memoryStore) writeLog()[]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil),s.writes...)
+}
+
+func testAdapter(t *testing.T,store Store)*Adapter {
+	t.Helper()
+	a,err:=NewWithStore(t.TempDir(),store,true)
+	if err!=nil { t.Fatal(err) }
+	return a
+}
+func testDeployment(port int)session.Deployment {
+	return session.Deployment{ID:"test",MixedPort:port}
+}
+
+func TestCapturePreservesOriginalPACAndBypassAcrossPortChanges(t *testing.T) {
+	store:=newMemoryStore()
+	original:=store.snapshot()
+	a:=testAdapter(t,store)
+	first,err:=a.Apply(t.Context(),testDeployment(7890))
+	if err!=nil||!ActiveEndpoint(first)||first.Target!="127.0.0.1:7890" {
+		t.Fatalf("first apply = %+v, %v",first,err)
+	}
+	saved,err:=receiptOriginal(a.receiptPath)
+	if err!=nil||!snapshotsEqual(saved,original) {
+		t.Fatalf("original receipt = %+v, %v",saved,err)
+	}
+	second,err:=a.Apply(t.Context(),testDeployment(7891))
+	if err!=nil||!ActiveEndpoint(second)||second.Target!="127.0.0.1:7891" {
+		t.Fatalf("port update = %+v, %v",second,err)
+	}
+	saved,err=receiptOriginal(a.receiptPath)
+	if err!=nil||!snapshotsEqual(saved,original) {
+		t.Fatalf("port update replaced earliest original: %+v, %v",saved,err)
+	}
+	released,err:=a.Release(t.Context())
+	if err!=nil||released.Owner!=session.OwnerExternal||released.Observed!=session.ResourceOn {
+		t.Fatalf("release = %+v, %v",released,err)
+	}
+	if current:=store.snapshot();!snapshotsEqual(current,original) {
+		t.Fatalf("original PAC and bypass not restored: %+v",current)
+	}
+	if receiptExists(a.receiptPath) { t.Fatal("receipt remains after verified release") }
+}
+
+func TestApplyWriteFailureRollsBackOnlyValuesWrittenByMimoX(t *testing.T) {
+	store:=newMemoryStore()
+	original:=store.snapshot()
+	store.failWrite="ProxyOverride"
+	a:=testAdapter(t,store)
+	_,err:=a.Apply(t.Context(),testDeployment(7890))
+	if err==nil { t.Fatal("expected injected write failure") }
+	if current:=store.snapshot();!snapshotsEqual(current,original) {
+		t.Fatalf("partial apply was not rolled back: %+v",current)
+	}
+	if receiptExists(a.receiptPath) { t.Fatal("settled failed apply left a receipt") }
+}
+
+func TestApplyDetectsExternalWriteBeforeFieldAndPreservesIt(t *testing.T) {
+	store:=newMemoryStore()
+	original:=store.snapshot()
+	store.beforeRead=func(n int,s *memoryStore){
+		if n==4 { s.values["ProxyOverride"]=SZ("external-bypass") }
+	}
+	a:=testAdapter(t,store)
+	_,err:=a.Apply(t.Context(),testDeployment(7890))
+	if !errors.Is(err,ErrConflict) { t.Fatalf("apply error = %v, want conflict",err) }
+	current:=store.snapshot()
+	if current["ProxyOverride"].stringValue()!="external-bypass" {
+		t.Fatal("external value was overwritten")
+	}
+	if !current["ProxyEnable"].Equal(original["ProxyEnable"])||!current["ProxyServer"].Equal(original["ProxyServer"]) {
+		t.Fatal("previously written MimoX fields were not rolled back")
+	}
+	if receiptExists(a.receiptPath) { t.Fatal("receipt remains after complete rollback") }
+}
+
+func TestCompleteExternalTakeoverDropsReceiptWithoutWriting(t *testing.T) {
+	store:=newMemoryStore()
+	a:=testAdapter(t,store)
+	if _,err:=a.Apply(t.Context(),testDeployment(7890));err!=nil { t.Fatal(err) }
+	for _,field:=range Fields { store.set(field,SZ("external-"+field)) }
+	before:=store.snapshot()
+	beforeWrites:=len(store.writeLog())
+	fact,err:=a.Release(t.Context())
+	if err!=nil||fact.Owner!=session.OwnerExternal { t.Fatalf("release = %+v, %v",fact,err) }
+	if !snapshotsEqual(before,store.snapshot())||len(store.writeLog())!=beforeWrites {
+		t.Fatal("complete external takeover was overwritten")
+	}
+	if receiptExists(a.receiptPath) { t.Fatal("receipt was not cleared after external takeover") }
+}
+
+func TestMixedOwnershipRefusesReleaseAndExplicitRepairWorks(t *testing.T) {
+	store:=newMemoryStore()
+	original:=store.snapshot()
+	a:=testAdapter(t,store)
+	if _,err:=a.Apply(t.Context(),testDeployment(7890));err!=nil { t.Fatal(err) }
+	store.set("ProxyOverride",SZ("external-bypass"))
+	before:=store.snapshot()
+	beforeWrites:=len(store.writeLog())
+	fact,err:=a.Release(t.Context())
+	if !errors.Is(err,ErrConflict)||fact.Owner!=session.OwnerMixed {
+		t.Fatalf("mixed release = %+v, %v",fact,err)
+	}
+	if !snapshotsEqual(before,store.snapshot())||len(store.writeLog())!=beforeWrites {
+		t.Fatal("mixed ownership release wrote registry values")
+	}
+	restored,err:=a.Repair(t.Context(),"restoreOriginal")
+	if err!=nil||restored.Owner!=session.OwnerExternal||!snapshotsEqual(store.snapshot(),original) {
+		t.Fatalf("restoreOriginal = %+v, %v",restored,err)
+	}
+	if receiptExists(a.receiptPath) { t.Fatal("restoreOriginal left receipt") }
+}
+
+func TestKeepCurrentDropsReceiptAndLeavesExternalValues(t *testing.T) {
+	store:=newMemoryStore()
+	a:=testAdapter(t,store)
+	if _,err:=a.Apply(t.Context(),testDeployment(7890));err!=nil { t.Fatal(err) }
+	store.set("ProxyOverride",SZ("managed-by-other-app"))
+	before:=store.snapshot()
+	fact,err:=a.Repair(t.Context(),"keepCurrent")
+	if err!=nil||fact.Owner!=session.OwnerExternal||!snapshotsEqual(before,store.snapshot()) {
+		t.Fatalf("keepCurrent = %+v, %v",fact,err)
+	}
+	if receiptExists(a.receiptPath) { t.Fatal("keepCurrent left receipt") }
+}
+
+func TestInvalidReceiptIsNeverDeletedOrActedOn(t *testing.T) {
+	store:=newMemoryStore()
+	a:=testAdapter(t,store)
+	if err:=osWriteFile(a.receiptPath,[]byte("{broken"),0600);err!=nil { t.Fatal(err) }
+	before:=store.snapshot()
+	beforeWrites:=len(store.writeLog())
+	_,err:=a.Release(t.Context())
+	if !errors.Is(err,ErrInvalidReceipt) { t.Fatalf("release error = %v",err) }
+	if !snapshotsEqual(before,store.snapshot())||len(store.writeLog())!=beforeWrites||!receiptExists(a.receiptPath) {
+		t.Fatal("invalid receipt was modified or registry was written")
+	}
+}
+
+func TestObserveReportsTargetMismatch(t *testing.T) {
+	store:=newMemoryStore()
+	a:=testAdapter(t,store)
+	if _,err:=a.Apply(t.Context(),testDeployment(7890));err!=nil { t.Fatal(err) }
+	fact,err:=a.Observe(t.Context(),&session.Deployment{MixedPort:7891},true)
+	if err!=nil||fact.Reason==nil||fact.Reason.Code!="TargetMismatch" {
+		t.Fatalf("observe = %+v, %v",fact,err)
+	}
+}
+
+func TestUnsupportedPlatformIsExplicit(t *testing.T) {
+	a,err:=NewWithStore(t.TempDir(),nil,false)
+	if err!=nil { t.Fatal(err) }
+	if a.Capabilities().SystemProxySupported { t.Fatal("unsupported platform advertises capture") }
+	fact,err:=a.Apply(t.Context(),testDeployment(7890))
+	if !errors.Is(err,ErrUnsupported)||fact.Observed!=session.ResourceUnavailable {
+		t.Fatalf("unsupported apply = %+v, %v",fact,err)
+	}
+}
+
+func TestReceiptLockSerializesConcurrentWriters(t *testing.T) {
+	path:=t.TempDir()+"/session/sysproxy-receipt.json"
+	unlock,err:=lock(t.Context(),path)
+	if err!=nil { t.Fatal(err) }
+	ctx,cancel:=context.WithTimeout(t.Context(),30*time.Millisecond)
+	defer cancel()
+	if _,err:=lock(ctx,path);!errors.Is(err,context.DeadlineExceeded) {
+		t.Fatalf("second lock error = %v",err)
+	}
+	if err:=unlock();err!=nil { t.Fatal(err) }
+	unlock2,err:=lock(t.Context(),path)
+	if err!=nil { t.Fatal(err) }
+	if err:=unlock2();err!=nil { t.Fatal(err) }
+}
+
+func TestSnapshotEqualityIncludesRawTypeAndPresence(t *testing.T) {
+	left:=Snapshot{"ProxyEnable":DWORD(1),"ProxyServer":SZ("x"),"ProxyOverride":{},"AutoConfigURL":{}}
+	right:=cloneSnapshot(left)
+	if !snapshotsEqual(left,right) { t.Fatal("equal snapshots differ") }
+	right["ProxyOverride"]=Value{Present:true,Type:TypeSZ,Data:[]byte{}}
+	if snapshotsEqual(left,right) { t.Fatal("value presence was ignored") }
+	if reflect.DeepEqual(left,right) { t.Fatal("test fixture did not differ") }
+}
+
+func osWriteFile(path string,data []byte,mode uint32)error {
+	return writeReceiptFile(path,data,mode)
+}
