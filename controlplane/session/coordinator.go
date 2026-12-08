@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -53,6 +54,8 @@ type Coordinator struct {
 
 	gate              chan struct{}
 	running, stopNext *operation
+	reconcileWanted   bool
+	reconciling       chan struct{}
 	draining          bool
 	closing           chan struct{}
 	closeErr          error
@@ -208,51 +211,123 @@ func (c *Coordinator) Inspect(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	c.recheckIdle(ctx, Counter(epoch))
-	c.recheckCapture(ctx, Counter(epoch))
+	c.recheck(ctx, Counter(epoch))
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.snapshotLocked(Counter(epoch)), nil
 }
 
-func (c *Coordinator) recheckIdle(ctx context.Context, epoch Counter) {
+// Reconcile observes the engine and capture outside of a client command and
+// commits any drift immediately (such as an Android VPN revocation). If a
+// command is currently executing, a follow-up reconcile runs when it finishes.
+func (c *Coordinator) Reconcile(ctx context.Context) error {
+	epoch, err := c.epoch(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.enter(ctx); err != nil {
+		return err
+	}
+	busy := c.running != nil || c.draining
+	if c.running != nil && !c.draining {
+		c.reconcileWanted = true
+	}
+	c.leave()
+	if busy {
+		return nil
+	}
+	c.recheck(ctx, Counter(epoch))
+	return nil
+}
+
+func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 	// Start the observation under the same gate ordering, but leave before I/O.
 	if err := c.enter(ctx); err != nil {
 		return
 	}
 	initial := c.readState()
-	check := c.running == nil && !c.draining && initial.Active != nil
+	idle := c.running == nil && !c.draining
 	c.leave()
-	if !check {
+	if !idle {
 		return
 	}
-	obs, err := c.driver.Observe(ctx)
-	if err == nil && obs.Running && obs.DeploymentID == initial.Active.ID {
-		return
+
+	var (
+		obs       Observation
+		engineErr error
+		coreLost  bool
+	)
+	effectiveDep := copyDeployment(initial.Active)
+	if initial.Active != nil {
+		obs, engineErr = c.driver.Observe(ctx)
+		if engineErr != nil || !obs.Running || obs.DeploymentID != initial.Active.ID {
+			coreLost = true
+			if engineErr == nil && !obs.Running {
+				effectiveDep = nil
+			}
+		}
 	}
-	if en := c.enter(ctx); en != nil {
+
+	requested := initial.Resources.SystemProxy.Requested
+	var (
+		fact       ResourceFact
+		captureErr error
+	)
+	if c.capture != nil {
+		fact, captureErr = c.capture.Observe(ctx, effectiveDep, requested)
+		if captureErr != nil && fact.Reason == nil {
+			fact.Reason = &ResourceReason{Code: "ObserveFailed", Stage: "observe", Message: "system proxy state could not be verified"}
+			fact.Observed, fact.Owner = ResourceUnknown, OwnerUnknown
+		}
+		fact.Requested = requested
+	}
+
+	if err := c.enter(ctx); err != nil {
 		return
 	}
 	defer c.leave()
-	now := c.readState()
-	if c.running != nil || c.draining || now.Generation != initial.Generation ||
-		now.Active == nil || now.Active.ID != initial.Active.ID || now.Status == Degraded {
+	current := c.readState()
+	if c.running != nil || c.draining || current.Generation != initial.Generation ||
+		(current.Active == nil) != (initial.Active == nil) ||
+		(current.Active != nil && current.Active.ID != initial.Active.ID) ||
+		current.Resources.SystemProxy.Requested != requested {
 		return
 	}
-	now.Status = Degraded
-	now.Fault = makeFault("ObservationFailed", "inspect", errors.Join(err, errors.New("active deployment no longer observable")))
-	switch {
-	case err != nil || obs.Running:
-		now.Resources.Core = coreUnknown("inspect", errors.Join(err, errors.New("active deployment is not confirmed")))
-	case !obs.Running:
-		now.Active = nil
-		now.Resources.Core = coreOff()
+
+	next := current
+	if coreLost && next.Active != nil {
+		next.Status = Degraded
+		next.Fault = makeFault("ObservationFailed", "inspect", errors.Join(engineErr, errors.New("active deployment no longer observable")))
+		switch {
+		case engineErr != nil || obs.Running:
+			next.Resources.Core = coreUnknown("inspect", errors.Join(engineErr, errors.New("active deployment is not confirmed")))
+		case !obs.Running:
+			next.Active = nil
+			next.Resources.Core = coreOff()
+		}
 	}
-	if err := c.save(ctx, now); err != nil {
+	if c.capture != nil {
+		next.Capabilities = c.capture.Capabilities()
+		next.Resources.SystemProxy = fact
+		unsupported := fact.Reason != nil && fact.Reason.Code == "Unsupported"
+		bad := !c.proxySettled(fact, captureErr, requested, next.Active) || fact.Reason != nil && !unsupported
+		if bad && next.Status != Recovering {
+			next.Status = Degraded
+			if next.Fault == nil || fact.Reason != nil || captureErr != nil {
+				next.Fault = captureFailure(fact, captureErr, "observe")
+			}
+		}
+	}
+	if reflect.DeepEqual(current.Resources, next.Resources) && current.Status == next.Status &&
+		reflect.DeepEqual(current.Fault, next.Fault) && current.Capabilities == next.Capabilities &&
+		(current.Active == nil) == (next.Active == nil) {
+		return
+	}
+	if err := c.save(ctx, next); err != nil {
 		c.setJournalFault(err)
 		return
 	}
-	c.publish(now, epoch, nil)
+	c.publish(next, epoch, nil)
 }
 
 // Submit durably admits a command, then schedules its engine work. Replays

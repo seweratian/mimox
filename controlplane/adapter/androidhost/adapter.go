@@ -50,6 +50,17 @@ type Adapter struct {
 	current *session.Deployment
 	// revocation describes the last revocation and whether it was released.
 	revocation string
+	// reconcile actively converges the session coordinator on system events.
+	reconcile func(context.Context) error
+}
+
+// SetReconciler binds a callback (such as session.Coordinator.Reconcile) that
+// OnRevoked invokes after releasing the host stack so a running session
+// converges immediately without waiting for a client Inspect call.
+func (a *Adapter) SetReconciler(fn func(context.Context) error) {
+	a.mu.Lock()
+	a.reconcile = fn
+	a.mu.Unlock()
 }
 
 // New binds the adapter to the app's private data directory.
@@ -247,14 +258,21 @@ func (a *Adapter) recordRelease(what string, err error) {
 
 // OnRevoked is the system's revocation event. It bypasses the session's
 // command order: later starts are refused at once and the stack is released.
+// If a reconciler is bound, it actively converges the session immediately.
 // It returns the release result, which is also kept for Observe.
 func (a *Adapter) OnRevoked(ctx context.Context) error {
 	a.mu.Lock()
 	a.revoked = true
 	a.epoch++
+	reconcile := a.reconcile
 	a.mu.Unlock()
 	err := a.release(ctx)
 	a.recordRelease("the running VPN", err)
+	if reconcile != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+		defer cancel()
+		_ = reconcile(rctx)
+	}
 	return err
 }
 

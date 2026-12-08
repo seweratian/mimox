@@ -4,6 +4,7 @@
 // the control plane the app's :core process serves.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:file_picker/file_picker.dart';
@@ -14,6 +15,7 @@ import '../ui/theme.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_daemon_process.dart';
+import 'v3_host_bridge.dart';
 
 /// Connects to (or starts) mimoxd for [dataDir] and shows the workbench.
 class V3DesktopApp extends StatefulWidget {
@@ -21,6 +23,7 @@ class V3DesktopApp extends StatefulWidget {
     super.key,
     required this.dataDir,
     this.attachOnly = false,
+    this.hostBridge,
   });
 
   final String dataDir;
@@ -28,6 +31,10 @@ class V3DesktopApp extends StatefulWidget {
   /// Only attach to a control plane another process serves (Android, where
   /// an app cannot start one as a child process).
   final bool attachOnly;
+
+  /// Optional platform bridge override (defaults to `MethodChannelV3HostBridge`
+  /// when running in attach-only mode on Android; null on desktop).
+  final V3HostBridge? hostBridge;
 
   @override
   State<V3DesktopApp> createState() => _V3DesktopAppState();
@@ -53,13 +60,27 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     unawaited(_connect());
   }
 
+  V3HostBridge? get _hostBridge =>
+      widget.hostBridge ??
+      (widget.attachOnly && Platform.isAndroid
+          ? const MethodChannelV3HostBridge()
+          : null);
+
   Future<void> _connect() async {
     setState(() => _error = null);
     try {
+      final bridge = _hostBridge;
+      if (widget.attachOnly) {
+        await bridge?.ensureControlPlane();
+      }
       final daemon = widget.attachOnly
           ? await V3DaemonProcess.attach(widget.dataDir)
           : await V3DaemonProcess.attachOrLaunch(widget.dataDir);
-      final controller = V3Controller(daemon.client);
+      final controller = V3Controller(
+        daemon.client,
+        hostBridge: bridge,
+        forceSystemProxy: widget.attachOnly && bridge != null,
+      );
       if (!mounted) {
         controller.dispose();
         await daemon.shutdown();
@@ -391,12 +412,15 @@ class _OverviewPage extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               title: Text(tr('设置为系统代理')),
               subtitle: Text(
-                supported
+                c.forceSystemProxy
+                    ? tr('Android VPN 模式下自动接管系统流量')
+                    : supported
                     ? tr('连接后让浏览器等程序经由 MimoX')
                     : tr('这个平台暂不支持由 MimoX 设置系统代理'),
               ),
               value: proxy.requested,
-              onChanged: !supported || active == null || c.busy
+              onChanged:
+                  c.forceSystemProxy || !supported || active == null || c.busy
                   ? null
                   : c.setSystemProxy,
             ),
@@ -467,7 +491,7 @@ class _ConnectControlsState extends State<_ConnectControls> {
                 DropdownMenuItem(value: p.id, child: Text(p.name)),
             ],
           ),
-        if (!live && supported)
+        if (!live && supported && !c.forceSystemProxy)
           FilterChip(
             label: Text(tr('同时设为系统代理')),
             selected: _withProxy,
@@ -481,7 +505,9 @@ class _ConnectControlsState extends State<_ConnectControls> {
               ? null
               : () => c.connect(
                   target,
-                  systemProxy: !live && _withProxy ? true : null,
+                  systemProxy: c.forceSystemProxy
+                      ? true
+                      : (!live && _withProxy ? true : null),
                 ),
         ),
         if (live || s.status != 'Idle')
