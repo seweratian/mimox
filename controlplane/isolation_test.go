@@ -22,7 +22,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 	// The transitive graph includes SQLite's legitimate platform internals.
 	// Reject upstream engines and old repository code throughout the graph,
 	// then check direct imports (including inactive build-tagged files).
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-json=ImportPath", "./...")
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-json=ImportPath,Deps", "./...")
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -34,7 +34,10 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 	own := make(map[string]bool)
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for {
-		var pkg struct{ ImportPath string }
+		var pkg struct {
+			ImportPath string
+			Deps       []string
+		}
 		err := dec.Decode(&pkg)
 		if errors.Is(err, io.EOF) {
 			break
@@ -47,11 +50,18 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			own[path] = true
 		}
 		if (withinPackage(path, "github.com/seweratian/mimox") && !withinPackage(path, controlplaneModule)) ||
-			withinPackage(path, "github.com/metacubex/mihomo") || withinPackage(path, "github.com/xtls/xray-core") {
+			withinPackage(path, "github.com/metacubex/mihomo") || withinPackage(path, "github.com/xtls/xray-core") ||
+			withinPackage(path, "github.com/dop251/goja_nodejs") {
 			t.Errorf("control plane transitively imports %q", path)
 		}
+		for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session"} {
+			if withinPackage(path, controlplaneModule+"/"+layer) &&
+				slices.ContainsFunc(pkg.Deps, func(dep string) bool { return withinPackage(dep, "github.com/dop251/goja") }) {
+				t.Errorf("business package %q transitively imports goja", path)
+			}
+		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/statefile", "adapter/stockengine", "api", "cmd/mimoxd", "cmd/mimoxctl"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/statefile", "adapter/stockengine", "api", "cmd/mimoxd", "cmd/mimoxctl"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
@@ -97,6 +107,12 @@ func withinPackage(path, prefix string) bool {
 }
 
 func allowedDirectImport(source, imported string) bool {
+	if withinPackage(imported, "github.com/dop251/goja") {
+		return strings.HasPrefix(source, "adapter/scriptjs/")
+	}
+	if withinPackage(imported, "github.com/dop251/goja_nodejs") {
+		return false
+	}
 	layer, _, _ := strings.Cut(source, "/")
 	outer := layer == "adapter" || layer == "api" || layer == "cmd"
 	if layer == "archive" && withinPackage(imported, "golang.org/x/crypto") {

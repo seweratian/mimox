@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/adapter/scriptjs"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -190,7 +191,7 @@ func (s *Settings) compile(ctx context.Context, store *catalog.Store, profileID 
 		return compiler.Result{}, err
 	}
 	m := s.snapshot().managed
-	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m})
+	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run})
 }
 
 // Plan freezes the current catalog and settings for a session deployment.

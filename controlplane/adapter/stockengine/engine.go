@@ -321,17 +321,24 @@ func probeOwnedXray(ctx context.Context, r *run) error {
 	return nil
 }
 
-func probeOwnedMihomo(ctx context.Context, r *run) (map[string]string, error) {
+func verifyMihomoListeners(r *run) error {
 	_, raw, err := net.SplitHostPort(r.deploy.ControllerAddr)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	controller, err := strconv.Atoi(raw)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := ownsTCP(r.primary.cmd.Process, []int{r.deploy.MixedPort, controller}); err != nil {
-		return nil, fmt.Errorf("verify mihomo listener ownership: %w", err)
+		return fmt.Errorf("verify mihomo listener ownership: %w", err)
+	}
+	return nil
+}
+
+func probeOwnedMihomo(ctx context.Context, r *run) (map[string]string, error) {
+	if err := verifyMihomoListeners(r); err != nil {
+		return nil, err
 	}
 	return observeMihomo(ctx, r.deploy)
 }

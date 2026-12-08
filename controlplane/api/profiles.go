@@ -134,9 +134,11 @@ func (s *Server) refreshProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	refreshed, err := s.store.RefreshSubscription(r.Context(), int64(id), nil, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	refreshed, err := s.Refresh(r.Context(), int64(id), nil)
 	if err != nil {
 		switch {
+		case errors.Is(err, catalog.ErrRefreshProxyUnavailable):
+			fail(w, http.StatusConflict, "RefreshProxyUnavailable", "the subscription requires an active update proxy")
 		case errors.Is(err, catalog.ErrStaleEpoch):
 			fail(w, http.StatusConflict, "StaleEpoch", "catalog was restored")
 		case errors.Is(err, catalog.ErrSuperseded):
