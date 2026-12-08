@@ -1,0 +1,778 @@
+// Thin client for the local mimoxd /v1 protocol (V3-D1b).
+//
+// This file only speaks the protocol: it never compiles, stores or decides.
+// Every 64-bit value (IDs, catalogEpoch, generation, eventSeq) stays a
+// decimal String end to end, exactly as the daemon sends it.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+/// A rejected request: the daemon's `{code, message}` envelope, or a
+/// transport failure ([code] `Transport`).
+class V3ApiException implements Exception {
+  V3ApiException(this.status, this.code, this.message, {this.sessionStatus});
+
+  /// HTTP status; 0 when the request never got an answer.
+  final int status;
+  final String code;
+  final String message;
+
+  /// `SessionInactive` also reports the session status that refused it.
+  final String? sessionStatus;
+
+  bool get unauthorized => code == 'Unauthorized';
+  bool get staleGeneration => code == 'StaleGeneration';
+  bool get sessionInactive => code == 'SessionInactive';
+  bool get runtimeChanged => code == 'RuntimeChanged';
+  bool get profileInUse => code == 'ProfileInUse';
+
+  @override
+  String toString() => '$code: $message';
+}
+
+final _decimal = RegExp(r'^(0|[1-9][0-9]{0,18})$');
+
+/// Reads a 64-bit protocol value; it must be a nonnegative decimal string.
+String _counter(Object? raw, String field) {
+  if (raw is String && _decimal.hasMatch(raw)) return raw;
+  throw FormatException('$field must be a decimal string', raw);
+}
+
+String? _optCounter(Object? raw, String field) =>
+    raw == null ? null : _counter(raw, field);
+
+Map<String, dynamic> _object(Object? raw, String what) {
+  if (raw is Map<String, dynamic>) return raw;
+  throw FormatException('$what must be a JSON object', raw);
+}
+
+List<dynamic> _list(Object? raw) => raw is List ? raw : const [];
+
+String _string(Object? raw) => raw is String ? raw : '';
+
+/// Where the daemon listens, as published in `<dataDir>/daemon.json`.
+class V3Endpoint {
+  V3Endpoint._(this.network, this.address, this.token);
+
+  /// `tcp` (loopback, with a bearer token) or `unix` (socket path, no token).
+  final String network;
+  final String address;
+  final String token;
+
+  static const fileName = 'daemon.json';
+
+  /// The same checks as the Go client: only a loopback TCP address with a
+  /// 32-byte hex token, or an absolute Unix socket path without one.
+  factory V3Endpoint.parse(String text) {
+    final e = _object(jsonDecode(text), 'daemon discovery');
+    final network = _string(e['network']);
+    final address = _string(e['address']);
+    final token = _string(e['token']);
+    switch (network) {
+      case 'tcp':
+        final split = address.lastIndexOf(':');
+        final host = split > 0
+            ? address.substring(0, split).replaceAll(RegExp(r'^\[|\]$'), '')
+            : '';
+        final ip = InternetAddress.tryParse(host);
+        if (ip == null ||
+            !ip.isLoopback ||
+            !RegExp(r'^[0-9a-f]{64}$').hasMatch(token)) {
+          throw const FormatException('invalid loopback address or token');
+        }
+      case 'unix':
+        if (!address.startsWith('/') || token.isNotEmpty) {
+          throw const FormatException('invalid Unix socket discovery');
+        }
+      default:
+        throw const FormatException('invalid daemon discovery network');
+    }
+    return V3Endpoint._(network, address, token);
+  }
+
+  /// Reads the discovery file, or null when no daemon has published one.
+  static Future<V3Endpoint?> read(String dataDir) async {
+    final file = File('$dataDir${Platform.pathSeparator}$fileName');
+    if (!await file.exists()) return null;
+    final text = await file.readAsString();
+    if (text.length > 4096) throw const FormatException('discovery too large');
+    return V3Endpoint.parse(text);
+  }
+}
+
+class V3Hello {
+  V3Hello.fromJson(Map<String, dynamic> j)
+    : version = _string(j['version']),
+      operations = _list(j['operations']).whereType<String>().toList(),
+      maxSourceBytes = (j['maxSourceBytes'] as num?)?.toInt() ?? 0,
+      capabilities = V3Capabilities.fromJson(j['capabilities']);
+
+  final String version;
+  final List<String> operations;
+  final int maxSourceBytes;
+  final V3Capabilities capabilities;
+}
+
+class V3Capabilities {
+  const V3Capabilities({this.systemProxySupported = false});
+  V3Capabilities.fromJson(Object? raw)
+    : systemProxySupported = raw is Map && raw['systemProxySupported'] == true;
+
+  final bool systemProxySupported;
+}
+
+class V3Profile {
+  const V3Profile({required this.id, required this.name, required this.kind});
+  V3Profile.fromJson(Map<String, dynamic> j)
+    : id = _counter(j['id'], 'id'),
+      name = _string(j['name']),
+      kind = _string(j['kind']);
+
+  final String id;
+  final String name;
+
+  /// `subscription` or `local_yaml`.
+  final String kind;
+}
+
+class V3Node {
+  V3Node.fromJson(Map<String, dynamic> j)
+    : id = _counter(j['id'], 'node id'),
+      name = _string(j['name']),
+      type = _string(j['type']),
+      engine = _string(j['engine']),
+      stale = j['stale'] == true,
+      hidden = j['hidden'] == true;
+
+  final String id;
+  final String name;
+  final String type;
+  final String engine;
+  final bool stale;
+  final bool hidden;
+}
+
+/// The parts of `/v1/profiles/detail` the workbench shows.
+class V3ProfileDetail {
+  V3ProfileDetail.fromJson(Map<String, dynamic> j)
+    : profile = V3Profile.fromJson(_object(j['profile'], 'profile')),
+      urlOrigin = _string(_object(j['profile'], 'profile')['urlOrigin']),
+      autoUpdate = _object(j['profile'], 'profile')['autoUpdate'] == true,
+      lastUpdatedAt = _optCounter(
+        _object(j['profile'], 'profile')['lastUpdatedAt'],
+        'lastUpdatedAt',
+      ),
+      lastError = _string(_object(j['profile'], 'profile')['lastError']),
+      nodes = [
+        for (final n in _list(j['nodes'])) V3Node.fromJson(_object(n, 'node')),
+      ],
+      groups = [
+        for (final g in _list(j['groups']))
+          _string(_object(g, 'group')['name']),
+      ];
+
+  final V3Profile profile;
+  final String urlOrigin;
+  final bool autoUpdate;
+
+  /// Unix milliseconds as a decimal string.
+  final String? lastUpdatedAt;
+  final String lastError;
+  final List<V3Node> nodes;
+  final List<String> groups;
+}
+
+class V3Preview {
+  V3Preview.fromJson(Map<String, dynamic> j)
+    : profileId = _counter(j['profileId'], 'profileId'),
+      catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
+      planId = _string(j['planId']),
+      nodeCount = _list(j['nodes']).length,
+      groups = _list(j['groups']).whereType<String>().toList(),
+      ruleCount = (j['ruleCount'] as num?)?.toInt() ?? 0,
+      xrayRequired = j['xrayRequired'] == true;
+
+  final String profileId;
+  final String catalogEpoch;
+  final String planId;
+  final int nodeCount;
+  final List<String> groups;
+  final int ruleCount;
+  final bool xrayRequired;
+}
+
+class V3RefreshResult {
+  V3RefreshResult.fromJson(Map<String, dynamic> j)
+    : matched = (j['matched'] as num?)?.toInt() ?? 0,
+      inserted = (j['inserted'] as num?)?.toInt() ?? 0,
+      stale = (j['stale'] as num?)?.toInt() ?? 0,
+      deleted = (j['deleted'] as num?)?.toInt() ?? 0,
+      warnings = (j['warningCount'] as num?)?.toInt() ?? 0;
+
+  final int matched, inserted, stale, deleted, warnings;
+}
+
+class V3Fault {
+  V3Fault.fromJson(Map<String, dynamic> j)
+    : code = _string(j['code']),
+      stage = _string(j['stage']),
+      message = _string(j['message']);
+
+  final String code;
+  final String stage;
+  final String message;
+
+  static V3Fault? maybe(Object? raw) =>
+      raw is Map<String, dynamic> ? V3Fault.fromJson(raw) : null;
+}
+
+/// Resource states: off | starting | on | stopping | unavailable | unknown.
+/// Owners: none | mimox | external | mixed | unknown.
+class V3Resource {
+  const V3Resource({
+    this.requested = false,
+    this.observed = 'off',
+    this.owner = 'none',
+    this.target = '',
+    this.reason,
+  });
+
+  V3Resource.fromJson(Object? raw)
+    : requested = raw is Map && raw['requested'] == true,
+      observed = raw is Map ? _string(raw['observed']) : 'unknown',
+      owner = raw is Map ? _string(raw['owner']) : 'unknown',
+      target = raw is Map ? _string(raw['target']) : '',
+      reason = raw is Map && raw['reason'] is Map<String, dynamic>
+          ? V3Fault.fromJson(raw['reason'] as Map<String, dynamic>)
+          : null;
+
+  final bool requested;
+  final String observed;
+  final String owner;
+  final String target;
+  final V3Fault? reason;
+
+  /// Another program's values are mixed with MimoX's, or ownership is
+  /// unproven: only an explicit repair settles it.
+  bool get needsRepair => owner == 'mixed' || owner == 'unknown';
+}
+
+class V3Deployment {
+  V3Deployment.fromJson(Map<String, dynamic> j)
+    : id = _string(j['deploymentId']),
+      planId = _string(j['planId']),
+      profileId = _counter(j['profileId'], 'profileId'),
+      mixedPort = (j['mixedPort'] as num?)?.toInt() ?? 0,
+      xrayActive = j['xrayActive'] == true,
+      selections = {
+        for (final e
+            in (j['selections'] as Map<String, dynamic>? ?? const {}).entries)
+          if (e.value is String) e.key: e.value as String,
+      };
+
+  final String id;
+  final String planId;
+  final String profileId;
+  final int mixedPort;
+  final bool xrayActive;
+  final Map<String, String> selections;
+}
+
+class V3Receipt {
+  V3Receipt.fromJson(Map<String, dynamic> j)
+    : clientId = _string(j['clientId']),
+      requestId = _string(j['requestId']),
+      command = _string(j['command']),
+      status = _string(j['status']),
+      generation = _counter(j['generation'], 'generation'),
+      catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
+      failure = V3Fault.maybe(j['failure']),
+      recoveryFailure = V3Fault.maybe(j['recoveryFailure']),
+      active = j['active'] is Map<String, dynamic>
+          ? V3Deployment.fromJson(j['active'] as Map<String, dynamic>)
+          : null,
+      systemProxy = V3Resource.fromJson(
+        (j['resources'] as Map?)?['systemProxy'],
+      );
+
+  final String clientId;
+  final String requestId;
+  final String command;
+
+  /// Accepted, Succeeded or Failed.
+  final String status;
+  final String generation;
+  final String catalogEpoch;
+  final V3Fault? failure;
+  final V3Fault? recoveryFailure;
+  final V3Deployment? active;
+  final V3Resource systemProxy;
+
+  bool get accepted => status == 'Accepted';
+  bool get succeeded => status == 'Succeeded';
+}
+
+class V3Snapshot {
+  V3Snapshot.fromJson(Map<String, dynamic> j)
+    : instanceId = _string(j['instanceId']),
+      eventSeq = _counter(j['eventSeq'], 'eventSeq'),
+      generation = _counter(j['generation'], 'generation'),
+      catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
+      status = _string(j['status']),
+      active = j['active'] is Map<String, dynamic>
+          ? V3Deployment.fromJson(j['active'] as Map<String, dynamic>)
+          : null,
+      operation = j['operation'] is Map<String, dynamic>
+          ? V3Receipt.fromJson(j['operation'] as Map<String, dynamic>)
+          : null,
+      fault = V3Fault.maybe(j['fault']),
+      pendingApply = j['pendingApply'] == true,
+      capabilities = V3Capabilities.fromJson(j['capabilities']),
+      core = V3Resource.fromJson((j['resources'] as Map?)?['core']),
+      systemProxy = V3Resource.fromJson(
+        (j['resources'] as Map?)?['systemProxy'],
+      );
+
+  final String instanceId;
+  final String eventSeq;
+  final String generation;
+  final String catalogEpoch;
+
+  /// Idle, Active, Degraded or Recovering.
+  final String status;
+  final V3Deployment? active;
+  final V3Receipt? operation;
+  final V3Fault? fault;
+
+  /// A subscription refresh is waiting to be applied to the live deployment.
+  final bool pendingApply;
+  final V3Capabilities capabilities;
+  final V3Resource core;
+  final V3Resource systemProxy;
+
+  /// The local proxy is serving, even if the system proxy is degraded.
+  bool get serving =>
+      active != null &&
+      operation == null &&
+      (status == 'Active' || status == 'Degraded' && core.observed == 'on');
+}
+
+class V3ProxyGroup {
+  V3ProxyGroup.fromJson(Map<String, dynamic> j)
+    : name = _string(j['name']),
+      type = _string(j['type']),
+      current = _string(j['current']),
+      options = _list(j['options']).whereType<String>().toList(),
+      fixed = _string(j['fixed']);
+
+  final String name;
+  final String type;
+  final String current;
+  final List<String> options;
+  final String fixed;
+
+  /// Only selector groups take a manual choice.
+  bool get selectable => type.toLowerCase() == 'selector';
+}
+
+/// Session command payload. [profileId] is a decimal string.
+class V3Payload {
+  const V3Payload({
+    this.profileId,
+    this.group,
+    this.member,
+    this.systemProxy,
+    this.action,
+  });
+
+  final String? profileId;
+  final String? group;
+  final String? member;
+  final bool? systemProxy;
+
+  /// `restoreOriginal` or `keepCurrent` for repairSystemProxy.
+  final String? action;
+
+  Map<String, dynamic> toJson() => {
+    'profileId': ?profileId,
+    'group': ?group,
+    'member': ?member,
+    'systemProxy': ?systemProxy,
+    'action': ?action,
+  };
+}
+
+/// Everything the controller needs from the daemon. [V3Client] is the real
+/// implementation; widget tests supply an in-memory one.
+abstract interface class V3Api {
+  Future<V3Hello> hello();
+  Future<List<V3Profile>> profiles();
+  Future<V3ProfileDetail> profileDetail(String profileId);
+  Future<V3Profile> importProfile({
+    String? url,
+    List<int>? content,
+    String? name,
+  });
+  Future<V3RefreshResult> refreshProfile(String profileId);
+  Future<void> updateProfile(String profileId, Map<String, Object?> fields);
+  Future<void> deleteProfile(String profileId);
+  Future<V3Preview> preview(String profileId);
+  Future<V3Snapshot> inspect();
+
+  /// Submits a command against the latest generation and waits for its
+  /// durable terminal receipt.
+  Future<V3Receipt> submit(String command, [V3Payload payload]);
+  Future<List<V3Snapshot>> watch(String instanceId, String after);
+  Future<List<V3ProxyGroup>> proxies();
+  Future<int> delay(String name, {String url, int timeoutMs});
+  Future<Map<String, dynamic>> settings();
+  Future<Map<String, dynamic>> updateSettings(Map<String, Object?> patch);
+  Future<Uint8List> exportBackup({String passphrase});
+
+  /// Restores an archive; returns the new catalog epoch.
+  Future<String> importBackup(List<int> data, {String passphrase});
+  void close();
+}
+
+/// HTTP client for one discovered daemon.
+class V3Client implements V3Api {
+  V3Client(
+    this.endpoint, {
+    Duration pollInterval = const Duration(milliseconds: 100),
+  }) : _poll = pollInterval,
+       _clientId = 'mimox-desktop-${_randomHex(8)}' {
+    _http
+      ..findProxy = ((_) => 'DIRECT')
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..idleTimeout = const Duration(seconds: 15);
+    if (endpoint.network == 'unix') {
+      final socket = InternetAddress(
+        endpoint.address,
+        type: InternetAddressType.unix,
+      );
+      _http.connectionFactory = (_, _, _) => Socket.startConnect(socket, 0);
+    }
+  }
+
+  /// Connects to the daemon published in [dataDir], or null if none is.
+  static Future<V3Client?> discover(String dataDir) async {
+    final endpoint = await V3Endpoint.read(dataDir);
+    return endpoint == null ? null : V3Client(endpoint);
+  }
+
+  final V3Endpoint endpoint;
+  final Duration _poll;
+  final String _clientId;
+  final _http = HttpClient();
+
+  static const delayUrl = 'https://www.gstatic.com/generate_204';
+  static const _maxResponse = 300 << 20;
+  static const _commandLimit = Duration(minutes: 3);
+
+  static String _randomHex(int bytes) {
+    final r = Random.secure();
+    return List.generate(
+      bytes,
+      (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final host = endpoint.network == 'unix' ? 'mimox.local' : endpoint.address;
+    return Uri.parse('http://$host$path').replace(queryParameters: query);
+  }
+
+  Future<(int, List<int>)> _send(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String>? query,
+  }) async {
+    try {
+      final request = await _http.openUrl(method, _uri(path, query));
+      request.followRedirects = false;
+      if (endpoint.token.isNotEmpty) {
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer ${endpoint.token}',
+        );
+      }
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.add(utf8.encode(jsonEncode(body)));
+      }
+      final response = await request.close();
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response) {
+        bytes.add(chunk);
+        if (bytes.length > _maxResponse) {
+          throw V3ApiException(0, 'TooLarge', 'response exceeds size limit');
+        }
+      }
+      return (response.statusCode, bytes.takeBytes());
+    } on SocketException catch (e) {
+      throw V3ApiException(0, 'Transport', e.message);
+    } on HttpException catch (e) {
+      throw V3ApiException(0, 'Transport', e.message);
+    }
+  }
+
+  Future<Object?> _json(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String>? query,
+  }) async {
+    final (status, bytes) = await _send(method, path, body: body, query: query);
+    Object? decoded;
+    try {
+      decoded = bytes.isEmpty ? null : jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      throw V3ApiException(
+        status,
+        'InvalidResponse',
+        'daemon sent invalid JSON',
+      );
+    }
+    if (status >= 200 && status < 300) return decoded;
+    throw _failure(status, decoded);
+  }
+
+  static V3ApiException _failure(int status, Object? body) {
+    if (body is Map && body['code'] is String) {
+      return V3ApiException(
+        status,
+        body['code'] as String,
+        _string(body['message']),
+        sessionStatus: body['status'] as String?,
+      );
+    }
+    return V3ApiException(status, 'HTTP$status', 'request failed');
+  }
+
+  @override
+  Future<V3Hello> hello() async =>
+      V3Hello.fromJson(_object(await _json('GET', '/v1/hello'), 'hello'));
+
+  @override
+  Future<List<V3Profile>> profiles() async => [
+    for (final p in _list(await _json('GET', '/v1/profiles')))
+      V3Profile.fromJson(_object(p, 'profile')),
+  ];
+
+  @override
+  Future<V3ProfileDetail> profileDetail(String profileId) async =>
+      V3ProfileDetail.fromJson(
+        _object(
+          await _json(
+            'GET',
+            '/v1/profiles/detail',
+            query: {'profileId': _counter(profileId, 'profileId')},
+          ),
+          'profile detail',
+        ),
+      );
+
+  @override
+  Future<V3Profile> importProfile({
+    String? url,
+    List<int>? content,
+    String? name,
+  }) async => V3Profile.fromJson(
+    _object(
+      await _json(
+        'POST',
+        '/v1/profiles/import',
+        body: {
+          'name': ?name,
+          'url': ?url,
+          if (content != null) 'content': base64Encode(content),
+        },
+      ),
+      'profile',
+    ),
+  );
+
+  Map<String, String> _profile(String id) => {
+    'profileId': _counter(id, 'profileId'),
+  };
+
+  @override
+  Future<V3RefreshResult> refreshProfile(String profileId) async =>
+      V3RefreshResult.fromJson(
+        _object(
+          await _json(
+            'POST',
+            '/v1/profiles/refresh',
+            body: _profile(profileId),
+          ),
+          'refresh',
+        ),
+      );
+
+  @override
+  Future<void> updateProfile(
+    String profileId,
+    Map<String, Object?> fields,
+  ) async {
+    await _json(
+      'POST',
+      '/v1/profiles/update',
+      body: {...fields, ..._profile(profileId)},
+    );
+  }
+
+  @override
+  Future<void> deleteProfile(String profileId) async {
+    await _json('POST', '/v1/profiles/delete', body: _profile(profileId));
+  }
+
+  @override
+  Future<V3Preview> preview(String profileId) async => V3Preview.fromJson(
+    _object(
+      await _json('POST', '/v1/compile/preview', body: _profile(profileId)),
+      'preview',
+    ),
+  );
+
+  @override
+  Future<V3Snapshot> inspect() async => V3Snapshot.fromJson(
+    _object(await _json('GET', '/v1/session/inspect'), 'snapshot'),
+  );
+
+  @override
+  Future<V3Receipt> submit(
+    String command, [
+    V3Payload payload = const V3Payload(),
+  ]) async {
+    final snapshot = await inspect();
+    final requestId = _randomHex(12);
+    final epoch = snapshot.catalogEpoch;
+    var receipt = V3Receipt.fromJson(
+      _object(
+        await _json(
+          'POST',
+          '/v1/session/submit',
+          body: {
+            'clientId': _clientId,
+            'requestId': requestId,
+            'catalogEpoch': epoch,
+            'expectedGeneration': snapshot.generation,
+            'command': command,
+            'payload': payload.toJson(),
+          },
+        ),
+        'receipt',
+      ),
+    );
+    final deadline = DateTime.now().add(_commandLimit);
+    while (receipt.accepted) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw V3ApiException(0, 'RequestTimeout', 'command did not finish');
+      }
+      await Future<void>.delayed(_poll);
+      receipt = V3Receipt.fromJson(
+        _object(
+          await _json(
+            'POST',
+            '/v1/session/result',
+            body: {
+              'clientId': _clientId,
+              'requestId': requestId,
+              'catalogEpoch': epoch,
+            },
+          ),
+          'receipt',
+        ),
+      );
+    }
+    return receipt;
+  }
+
+  @override
+  Future<List<V3Snapshot>> watch(String instanceId, String after) async => [
+    for (final e in _list(
+      await _json(
+        'GET',
+        '/v1/session/watch',
+        query: {'instanceId': instanceId, 'after': _counter(after, 'after')},
+      ),
+    ))
+      V3Snapshot.fromJson(_object(e, 'event')),
+  ];
+
+  @override
+  Future<List<V3ProxyGroup>> proxies() async {
+    final body = _object(await _json('GET', '/v1/session/proxies'), 'proxies');
+    return [
+      for (final g in _list(body['groups']))
+        V3ProxyGroup.fromJson(_object(g, 'group')),
+    ];
+  }
+
+  @override
+  Future<int> delay(
+    String name, {
+    String url = delayUrl,
+    int timeoutMs = 5000,
+  }) async {
+    final body = _object(
+      await _json(
+        'POST',
+        '/v1/session/delay',
+        body: {'name': name, 'url': url, 'timeoutMs': timeoutMs},
+      ),
+      'delay',
+    );
+    return (body['delayMs'] as num).toInt();
+  }
+
+  @override
+  Future<Map<String, dynamic>> settings() async =>
+      _object(await _json('GET', '/v1/settings'), 'settings');
+
+  @override
+  Future<Map<String, dynamic>> updateSettings(
+    Map<String, Object?> patch,
+  ) async =>
+      _object(await _json('PUT', '/v1/settings', body: patch), 'settings');
+
+  @override
+  Future<Uint8List> exportBackup({String passphrase = ''}) async {
+    final (status, bytes) = await _send(
+      'POST',
+      '/v1/backup/export',
+      body: {if (passphrase.isNotEmpty) 'passphrase': passphrase},
+    );
+    if (status == 200) return Uint8List.fromList(bytes);
+    Object? body;
+    try {
+      body = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      body = null;
+    }
+    throw _failure(status, body);
+  }
+
+  @override
+  Future<String> importBackup(List<int> data, {String passphrase = ''}) async {
+    final body = _object(
+      await _json(
+        'POST',
+        '/v1/backup/import',
+        body: {
+          'data': base64Encode(data),
+          if (passphrase.isNotEmpty) 'passphrase': passphrase,
+        },
+      ),
+      'restore',
+    );
+    return _counter(body['catalogEpoch'], 'catalogEpoch');
+  }
+
+  @override
+  void close() => _http.close(force: true);
+}
