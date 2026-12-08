@@ -319,7 +319,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if c.running != nil && (r.Command != "stop" || c.stopNext != nil || c.running.request.Command == "stop") {
 		return Receipt{}, reject("Busy", "a session command is executing")
 	}
-	if (r.Command == "switch" || r.Command == "select" || r.Command == "setSystemProxy" || r.Command == "repairSystemProxy") && s.Active == nil {
+	if (r.Command == "switch" || r.Command == "select" || r.Command == "setSystemProxy") && s.Active == nil {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
 	if r.Command == "start" && s.Active != nil {
