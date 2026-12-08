@@ -128,7 +128,11 @@ func (s *Server) acquire(ctx context.Context) error {
 }
 func (s *Server) release() { <-s.gate }
 
-func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
+func (s *Server) hello(w http.ResponseWriter, _ *http.Request) {
+	var capabilities session.Capabilities
+	if s.coordinator != nil {
+		capabilities = s.coordinator.Capabilities()
+	}
 	respond(w, http.StatusOK, struct {
 		Version         string               `json:"version"`
 		Operations      []string             `json:"operations"`
@@ -137,16 +141,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		Capabilities    session.Capabilities `json:"capabilities"`
 	}{Version, []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
 		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.setSystemProxy", "session.repairSystemProxy", "backup.export", "backup.import",
-		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}, MaxSourceBytes, MaxArchiveBytes, func() session.Capabilities {
-		if s.coordinator == nil {
-			return session.Capabilities{}
-		}
-		snapshot, err := s.coordinator.Inspect(r.Context())
-		if err != nil {
-			return session.Capabilities{}
-		}
-		return snapshot.Capabilities
-	}()})
+		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}, MaxSourceBytes, MaxArchiveBytes, capabilities})
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dst any, max int64) bool {

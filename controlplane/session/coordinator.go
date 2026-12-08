@@ -83,61 +83,28 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 		captureAdapter = captures[0]
 	}
 	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
-	if captureAdapter != nil {
-		state.Capabilities = captureAdapter.Capabilities()
-	} else {
-		state.Capabilities = Capabilities{}
-	}
+	// Journals written before V3-D1a carry no resource facts.
 	if state.Resources.Core.Observed == "" {
-		state.Resources.Core = ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
-	}
-	if state.Resources.SystemProxy.Observed == "" || state.Resources.SystemProxy.Observed == ResourceUnknown && state.Resources.SystemProxy.Owner == "" {
-		state.Resources.SystemProxy = unavailableFact(false)
-	}
-	var captureErr error
-	if captureAdapter != nil {
-		state.Resources.SystemProxy, captureErr = captureAdapter.Release(ctx)
-		state.Resources.SystemProxy.Requested = false
+		state.Resources.Core = coreOff()
 	}
 	if state.Status == "" {
 		state.Status = Idle
 	}
+	state.Capabilities = c.Capabilities()
+	// Release the system proxy before the engine it points at.
+	proxy, proxyErr := c.releaseSystemProxy(ctx)
+	state.Resources.SystemProxy = proxy
+	proxyReleased := proxyErr == nil && resourceReleased(proxy)
 	suspects := startupSuspects(state)
-	captureReleased := resourceReleased(state.Resources.SystemProxy)
-	if len(suspects) > 0 || state.Status != Idle || captureErr != nil ||
-		!captureReleased || state.Resources.Core.Observed != ResourceOff {
-		var engineErr error
-		if len(suspects) > 0 {
-			cleaner, ok := driver.(StartupCleaner)
-			if !ok {
-				engineErr = errors.New("adapter cannot prove release of previous deployment")
-			} else {
-				engineErr = cleaner.CleanupStartup(ctx, suspects)
-			}
-		}
-		engineErr = errors.Join(engineErr, driver.Stop(ctx))
-		obs, observeErr := driver.Observe(ctx)
-		engineErr = errors.Join(engineErr, observeErr)
-		if obs.Running {
-			engineErr = errors.Join(engineErr, errors.New("owned processes still running"))
-		}
-		state.Resources.Core = ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
-		if engineErr != nil || obs.Running || observeErr != nil {
-			state.Resources.Core = ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown,
-				Reason: &ResourceReason{Code: "EngineReleaseUnconfirmed", Stage: "startup", Message: "engine release could not be confirmed"}}
-		}
+	if len(suspects) > 0 || state.Status != Idle || state.Resources.Core.Observed != ResourceOff || !proxyReleased {
+		core, engineErr := c.releaseEngine(ctx, suspects, "startup")
+		state.Resources.Core = core
 		state.Status, state.Fault, state.Active, state.Cleanup = Idle, nil, nil, nil
 		if engineErr != nil {
 			state.Cleanup = suspects
 		}
-		if engineErr != nil || captureErr != nil || !captureReleased {
-			captureErr = errors.Join(captureErr, func() error {
-				if !captureReleased {
-					return errors.New("system proxy ownership remains unresolved")
-				}
-				return nil
-			}())
-			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(engineErr, captureErr))
+		if engineErr != nil || !proxyReleased {
+			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(engineErr, proxyFailure(proxy, proxyErr)))
 		}
 		for i := range state.Records {
 			r := &state.Records[i]

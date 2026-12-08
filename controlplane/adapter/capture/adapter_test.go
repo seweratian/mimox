@@ -85,7 +85,7 @@ func TestCapturePreservesOriginalPACAndBypassAcrossPortChanges(t *testing.T) {
 	original := store.snapshot()
 	a := testAdapter(t, store)
 	first, err := a.Apply(t.Context(), testDeployment(7890))
-	if err != nil || !ActiveEndpoint(first) || first.Target != "127.0.0.1:7890" {
+	if err != nil || !activeEndpoint(first) || first.Target != "127.0.0.1:7890" {
 		t.Fatalf("first apply = %+v, %v", first, err)
 	}
 	saved, err := receiptOriginal(a.receiptPath)
@@ -93,7 +93,7 @@ func TestCapturePreservesOriginalPACAndBypassAcrossPortChanges(t *testing.T) {
 		t.Fatalf("original receipt = %+v, %v", saved, err)
 	}
 	second, err := a.Apply(t.Context(), testDeployment(7891))
-	if err != nil || !ActiveEndpoint(second) || second.Target != "127.0.0.1:7891" {
+	if err != nil || !activeEndpoint(second) || second.Target != "127.0.0.1:7891" {
 		t.Fatalf("port update = %+v, %v", second, err)
 	}
 	saved, err = receiptOriginal(a.receiptPath)
@@ -303,4 +303,117 @@ func TestSnapshotEqualityIncludesRawTypeAndPresence(t *testing.T) {
 
 func osWriteFile(path string, data []byte, mode uint32) error {
 	return os.WriteFile(path, data, os.FileMode(mode))
+}
+
+func activeEndpoint(f session.ResourceFact) bool {
+	return f.Observed == session.ResourceOn && f.Owner == session.OwnerMimoX && f.Target != "" && f.Reason == nil
+}
+
+func receiptExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func receiptOriginal(path string) (Snapshot, error) {
+	r, err := loadReceipt(path)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	return r.Original, nil
+}
+
+func TestInterruptedApplyIsAttributedAndReleasedAfterRestart(t *testing.T) {
+	store := newMemoryStore()
+	original := store.snapshot()
+	a := testAdapter(t, store)
+	// A crash after the first two fields were written leaves a pending receipt.
+	pending := &receipt{Version: receiptVersion, Stage: stagePending, Original: cloneSnapshot(original), Desired: desired(7890)}
+	if err := saveReceipt(a.receiptPath, pending); err != nil {
+		t.Fatal(err)
+	}
+	store.set("ProxyEnable", pending.Desired["ProxyEnable"])
+	store.set("ProxyServer", pending.Desired["ProxyServer"])
+	fact, err := a.Observe(t.Context(), nil, false)
+	if err != nil || fact.Owner != session.OwnerMimoX {
+		t.Fatalf("interrupted apply was not attributed: %+v, %v", fact, err)
+	}
+	released, err := a.Release(t.Context())
+	if err != nil || released.Owner != session.OwnerExternal || !snapshotsEqual(store.snapshot(), original) || receiptExists(a.receiptPath) {
+		t.Fatalf("interrupted apply was not released: %+v, %v, %+v", released, err, store.snapshot())
+	}
+}
+
+func TestUnresolvedReceiptNeedsExplicitRepair(t *testing.T) {
+	store := newMemoryStore()
+	original := store.snapshot()
+	a := testAdapter(t, store)
+	stuck := &receipt{Version: receiptVersion, Stage: stageUnresolved, Original: cloneSnapshot(original), Desired: desired(7890), Reason: "restore failed"}
+	if err := saveReceipt(a.receiptPath, stuck); err != nil {
+		t.Fatal(err)
+	}
+	store.set("ProxyEnable", DWORD(1))
+	writes := len(store.writeLog())
+	if fact, err := a.Release(t.Context()); !errors.Is(err, ErrOwnershipUnresolved) || fact.Owner != session.OwnerUnknown || len(store.writeLog()) != writes {
+		t.Fatalf("unresolved release = %+v, %v", fact, err)
+	}
+	if fact, err := a.Apply(t.Context(), testDeployment(7890)); !errors.Is(err, ErrOwnershipUnresolved) || len(store.writeLog()) != writes {
+		t.Fatalf("unresolved apply = %+v, %v", fact, err)
+	}
+	if fact, err := a.Repair(t.Context(), "restoreOriginal"); err != nil || !snapshotsEqual(store.snapshot(), original) || receiptExists(a.receiptPath) {
+		t.Fatalf("restoreOriginal = %+v, %v", fact, err)
+	}
+}
+
+func TestApplyRefusesMixedOwnershipWithoutWriting(t *testing.T) {
+	store := newMemoryStore()
+	a := testAdapter(t, store)
+	if _, err := a.Apply(t.Context(), testDeployment(7890)); err != nil {
+		t.Fatal(err)
+	}
+	store.set("ProxyOverride", SZ("external-bypass"))
+	before, writes := store.snapshot(), len(store.writeLog())
+	fact, err := a.Apply(t.Context(), testDeployment(7891))
+	if !errors.Is(err, ErrConflict) || fact.Owner != session.OwnerMixed || fact.Reason == nil || fact.Reason.Code != "ExternalConflict" {
+		t.Fatalf("mixed apply = %+v, %v", fact, err)
+	}
+	if !snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != writes || !receiptExists(a.receiptPath) {
+		t.Fatal("mixed apply wrote registry values or dropped its receipt")
+	}
+}
+
+func TestInvalidReceiptBlocksApplyAndRepair(t *testing.T) {
+	store := newMemoryStore()
+	a := testAdapter(t, store)
+	if err := osWriteFile(a.receiptPath, []byte(`{"v":1,"stage":"applied","original":{},"desired":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writes := len(store.writeLog())
+	if _, err := a.Apply(t.Context(), testDeployment(7890)); !errors.Is(err, ErrInvalidReceipt) {
+		t.Fatalf("apply error = %v", err)
+	}
+	if _, err := a.Repair(t.Context(), "keepCurrent"); !errors.Is(err, ErrInvalidReceipt) {
+		t.Fatalf("repair error = %v", err)
+	}
+	if len(store.writeLog()) != writes || !receiptExists(a.receiptPath) {
+		t.Fatal("invalid receipt was acted on")
+	}
+}
+
+func TestExternalProxyWithoutReceiptIsNotOwned(t *testing.T) {
+	store := newMemoryStore()
+	store.set("ProxyEnable", DWORD(1))
+	store.set("ProxyServer", SZ("127.0.0.1:7890"))
+	a := testAdapter(t, store)
+	for name, call := range map[string]func() (session.ResourceFact, error){
+		"observe": func() (session.ResourceFact, error) { return a.Observe(t.Context(), nil, false) },
+		"release": func() (session.ResourceFact, error) { return a.Release(t.Context()) },
+	} {
+		fact, err := call()
+		if err != nil || fact.Owner != session.OwnerExternal || fact.Observed != session.ResourceOn || fact.Target != "127.0.0.1:7890" || fact.Reason != nil {
+			t.Fatalf("%s external proxy = %+v, %v", name, fact, err)
+		}
+	}
+	if len(store.writeLog()) != 0 {
+		t.Fatal("external proxy was written")
+	}
 }

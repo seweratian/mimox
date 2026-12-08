@@ -30,6 +30,8 @@ func temporaryRegistryStore(t *testing.T) RegistryStore {
 		if err := registry.DeleteKey(registry.CURRENT_USER, path); err != nil && err != registry.ErrNotExist {
 			t.Errorf("delete temporary registry key: %v", err)
 		}
+		// Remove the shared parent too once no other test key remains.
+		_ = registry.DeleteKey(registry.CURRENT_USER, `Software\MimoXTest`)
 	})
 	return store
 }

@@ -280,30 +280,39 @@ func (c cli) inspect(ctx context.Context) error {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return fmt.Errorf("read session snapshot: %w", err)
 	}
-	if _, err := fmt.Fprintf(c.out, "Session: %s\nGeneration: %s\n", snapshot.Status, snapshot.Generation); err != nil {
-		return err
-	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Session: %s  generation %d\n", snapshot.Status, snapshot.Generation)
 	if snapshot.Active != nil {
-		if _, err := fmt.Fprintf(c.out, "Profile: %s  Mixed port: %d\n", snapshot.Active.ProfileID, snapshot.Active.MixedPort); err != nil {
-			return err
-		}
+		fmt.Fprintf(&b, "Profile: %d  deployment %s  mixed port %d\n", snapshot.Active.ProfileID, snapshot.Active.ID, snapshot.Active.MixedPort)
 	}
-	if _, err := fmt.Fprintf(c.out, "System proxy supported: %t\nCore: %s (owner: %s)\nSystem proxy: %s (requested: %t, owner: %s)", snapshot.Capabilities.SystemProxySupported, snapshot.Resources.Core.Observed, snapshot.Resources.Core.Owner, snapshot.Resources.SystemProxy.Observed, snapshot.Resources.SystemProxy.Requested, snapshot.Resources.SystemProxy.Owner); err != nil {
-		return err
+	if f := snapshot.Fault; f != nil {
+		fmt.Fprintf(&b, "Fault: %s at %s: %s\n", f.Code, f.Stage, f.Message)
 	}
-	if snapshot.Resources.SystemProxy.Target != "" {
-		if _, err := fmt.Fprintf(c.out, "  target: %s", snapshot.Resources.SystemProxy.Target); err != nil {
-			return err
-		}
+	writeResource(&b, "Core", snapshot.Resources.Core)
+	if !snapshot.Capabilities.SystemProxySupported {
+		b.WriteString("System proxy: unsupported on this platform\n")
+	} else {
+		writeResource(&b, "System proxy", snapshot.Resources.SystemProxy)
 	}
-	if reason := snapshot.Resources.SystemProxy.Reason; reason != nil {
-		if _, err := fmt.Fprintf(c.out, "\nSystem proxy issue: %s (%s)", reason.Message, reason.Code); err != nil {
-			return err
-		}
-	}
-	_, err = fmt.Fprintln(c.out)
+	_, err = io.WriteString(c.out, b.String())
 	return err
 }
+
+func writeResource(b *strings.Builder, name string, f session.ResourceFact) {
+	fmt.Fprintf(b, "%s: %s  owner %s  requested %t", name, f.Observed, f.Owner, f.Requested)
+	if f.Target != "" {
+		fmt.Fprintf(b, "  target %s", f.Target)
+	}
+	b.WriteByte('\n')
+	if r := f.Reason; r != nil {
+		fmt.Fprintf(b, "  %s: %s", r.Code, r.Message)
+		if len(r.Fields) > 0 {
+			fmt.Fprintf(b, " [%s]", strings.Join(r.Fields, ", "))
+		}
+		b.WriteByte('\n')
+	}
+}
+
 func importRequest(value string) (api.ImportRequest, error) {
 	if u, err := url.Parse(value); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
 		if u.Hostname() == "" {

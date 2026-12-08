@@ -7,6 +7,7 @@ import (
 	"reflect"
 )
 
+// captureActive reports whether MimoX owns the system proxy and aims it at deployment.
 func captureActive(f ResourceFact, deployment *Deployment) bool {
 	if deployment == nil || f.Observed != ResourceOn || f.Owner != OwnerMimoX || f.Reason != nil {
 		return false
@@ -14,14 +15,61 @@ func captureActive(f ResourceFact, deployment *Deployment) bool {
 	return f.Target == fmt.Sprintf("127.0.0.1:%d", deployment.MixedPort)
 }
 
-func captureFailure(f ResourceFact, err error, stage string) *Fault {
+// proxySettled reports whether the system proxy matches what was requested:
+// owned and aimed at the deployment, or no longer owned by MimoX.
+func proxySettled(f ResourceFact, err error, requested bool, deployment *Deployment) bool {
 	if err != nil {
-		return makeFault("SystemProxyFailed", stage, err)
+		return false
+	}
+	if requested {
+		return captureActive(f, deployment)
+	}
+	return resourceReleased(f)
+}
+
+// proxyFailure explains why the system proxy did not settle.
+func proxyFailure(f ResourceFact, err error) error {
+	if err != nil {
+		return err
 	}
 	if f.Reason != nil {
+		return errors.New(f.Reason.Message)
+	}
+	return errors.New("system proxy ownership or target could not be confirmed")
+}
+
+func captureFailure(f ResourceFact, err error, stage string) *Fault {
+	if err == nil && f.Reason != nil {
 		return &Fault{Code: f.Reason.Code, Stage: f.Reason.Stage, Message: f.Reason.Message}
 	}
-	return makeFault("SystemProxyUnconfirmed", stage, errors.New("system proxy ownership or target could not be confirmed"))
+	code := "SystemProxyFailed"
+	if err == nil {
+		code = "SystemProxyUnconfirmed"
+	}
+	return makeFault(code, stage, proxyFailure(f, err))
+}
+
+// releaseEngine stops the owned engine and proves it is gone. Recorded
+// deployments whose release was never proven need an adapter that can
+// identify them; nothing else is signalled.
+func (c *Coordinator) releaseEngine(ctx context.Context, recorded []Deployment, stage string) (ResourceFact, error) {
+	var err error
+	if len(recorded) > 0 {
+		if cleaner, ok := c.driver.(StartupCleaner); ok {
+			err = cleaner.CleanupStartup(ctx, recorded)
+		} else {
+			err = errors.New("adapter cannot prove release of previous deployment")
+		}
+	}
+	err = errors.Join(err, c.driver.Stop(ctx))
+	obs, observeErr := c.driver.Observe(ctx)
+	if obs.Running {
+		observeErr = errors.Join(observeErr, errors.New("owned processes remain active"))
+	}
+	if err = errors.Join(err, observeErr); err != nil {
+		return coreUnknown(stage, err), err
+	}
+	return coreOff(), nil
 }
 
 func (c *Coordinator) recheckCapture(ctx context.Context, epoch Counter) {
@@ -56,13 +104,8 @@ func (c *Coordinator) recheckCapture(ctx context.Context, epoch Counter) {
 	next := current
 	next.Capabilities = c.capture.Capabilities()
 	next.Resources.SystemProxy = fact
-	bad := observeErr != nil || fact.Reason != nil && fact.Reason.Code != "Unsupported"
-	switch {
-	case requested:
-		bad = bad || deployment == nil || !captureActive(fact, deployment)
-	case !requested:
-		bad = bad || fact.Owner == OwnerMimoX || fact.Owner == OwnerMixed || fact.Owner == OwnerUnknown
-	}
+	unsupported := fact.Reason != nil && fact.Reason.Code == "Unsupported"
+	bad := !proxySettled(fact, observeErr, requested, deployment) || fact.Reason != nil && !unsupported
 	if bad && next.Status != Recovering {
 		next.Status = Degraded
 		next.Fault = captureFailure(fact, observeErr, "observe")

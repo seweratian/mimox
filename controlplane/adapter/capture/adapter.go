@@ -104,8 +104,11 @@ const (
 	stageUnresolved = "unresolved"
 )
 
+// trusted reports whether every field can be attributed by comparing it with
+// the original and desired values. A pending receipt is the provable
+// intermediate state of an interrupted apply; only an unresolved one is not.
 func (r *receipt) trusted() bool {
-	return r.Version == receiptVersion && (r.Stage == stageApplied || r.Stage == stageRestoring)
+	return r.Stage != stageUnresolved
 }
 
 type ownership struct {
@@ -244,7 +247,7 @@ func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFa
 	}
 	if previous != nil {
 		if !previous.trusted() {
-			if len(differing(current, previous.Original)) != 0 {
+			if !snapshotsEqual(current, previous.Original) {
 				return factFrom(current, previous, true, "OwnershipUnresolved", "the previous takeover did not complete and ownership is unknown", nil), ErrOwnershipUnresolved
 			}
 			if err := removeReceipt(a.receiptPath); err != nil {
@@ -536,11 +539,9 @@ func classify(current Snapshot, r *receipt) ownership {
 func factFrom(current Snapshot, r *receipt, requested bool, code, message string, owners *ownership) session.ResourceFact {
 	fact := session.ResourceFact{Requested: requested, Observed: observed(current), Owner: session.OwnerNone, Target: currentProxyTarget(current)}
 	if r == nil {
-		switch fact.Observed {
-		case session.ResourceOn:
+		// Without a receipt MimoX owns nothing, whatever the values are.
+		if fact.Observed != session.ResourceOff {
 			fact.Owner = session.OwnerExternal
-		case session.ResourceUnknown:
-			fact.Owner = session.OwnerUnknown
 		}
 	} else {
 		if owners == nil {
@@ -574,6 +575,14 @@ func factFrom(current Snapshot, r *receipt, requested bool, code, message string
 		}
 	}
 	return fact
+}
+
+// currentProxyTarget names the endpoint the current values send traffic to.
+func currentProxyTarget(current Snapshot) string {
+	if enabled, ok := current["ProxyEnable"].dword(); ok && enabled != 0 {
+		return current["ProxyServer"].stringValue()
+	}
+	return current["AutoConfigURL"].stringValue()
 }
 
 func observed(current Snapshot) string {
@@ -681,14 +690,6 @@ func unknown(requested bool, code, message string) session.ResourceFact {
 	}
 }
 
-func ActiveEndpoint(f session.ResourceFact) bool {
-	return f.Observed == session.ResourceOn && f.Owner == session.OwnerMimoX && f.Target != "" && f.Reason == nil
-}
-
-func Released(f session.ResourceFact) bool {
-	return f.Owner == session.OwnerNone || f.Owner == session.OwnerExternal || f.Observed == session.ResourceUnavailable && f.Owner == session.OwnerNone
-}
-
 func emptySnapshot() Snapshot {
 	return Snapshot{
 		"ProxyEnable":   {},
@@ -696,33 +697,4 @@ func emptySnapshot() Snapshot {
 		"ProxyOverride": {},
 		"AutoConfigURL": {},
 	}
-}
-
-func receiptExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
-func receiptOriginal(path string) (Snapshot, error) {
-	r, err := loadReceipt(path)
-	if err != nil || r == nil {
-		return nil, err
-	}
-	return cloneSnapshot(r.Original), nil
-}
-
-func receiptDesired(path string) (Snapshot, error) {
-	r, err := loadReceipt(path)
-	if err != nil || r == nil {
-		return nil, err
-	}
-	return cloneSnapshot(r.Desired), nil
-}
-
-func receiptStage(path string) string {
-	r, err := loadReceipt(path)
-	if err != nil || r == nil {
-		return ""
-	}
-	return r.Stage
 }

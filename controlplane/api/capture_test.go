@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
 type apiCapture struct {
+	mu                sync.Mutex
 	fact              session.ResourceFact
 	conflictOnRelease bool
 }
@@ -21,6 +24,8 @@ func (a *apiCapture) Capabilities() session.Capabilities {
 	return session.Capabilities{SystemProxySupported: true}
 }
 func (a *apiCapture) Observe(_ context.Context, d *session.Deployment, requested bool) (session.ResourceFact, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	f := a.fact
 	f.Requested = requested
 	if d != nil && f.Target != "" && f.Target != fmt.Sprintf("127.0.0.1:%d", d.MixedPort) {
@@ -29,10 +34,14 @@ func (a *apiCapture) Observe(_ context.Context, d *session.Deployment, requested
 	return f, nil
 }
 func (a *apiCapture) Apply(_ context.Context, d session.Deployment) (session.ResourceFact, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.fact = session.ResourceFact{Requested: true, Observed: session.ResourceOn, Owner: session.OwnerMimoX, Target: fmt.Sprintf("127.0.0.1:%d", d.MixedPort)}
 	return a.fact, nil
 }
 func (a *apiCapture) Release(context.Context) (session.ResourceFact, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.conflictOnRelease {
 		a.fact = session.ResourceFact{Requested: false, Observed: session.ResourceOn, Owner: session.OwnerMixed,
 			Reason: &session.ResourceReason{Code: "ExternalConflict", Stage: "release", Message: "external edit"}}
@@ -42,6 +51,8 @@ func (a *apiCapture) Release(context.Context) (session.ResourceFact, error) {
 	return a.fact, nil
 }
 func (a *apiCapture) Repair(_ context.Context, action string) (session.ResourceFact, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	switch action {
 	case "restoreOriginal":
 		a.fact = session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone}
@@ -123,10 +134,15 @@ rules: ["MATCH,Group"]
 		t.Fatalf("setSystemProxy on failed: %+v", on)
 	}
 	call(t, srv, http.MethodGet, "/v1/session/inspect", nil, http.StatusOK, &snapshot)
+	capture.mu.Lock()
 	capture.conflictOnRelease = true
+	capture.mu.Unlock()
 	stop := session.Request{ClientID: "capture-api", RequestID: "stop", CatalogEpoch: snapshot.CatalogEpoch, ExpectedGeneration: snapshot.Generation, Command: "stop"}
 	call(t, srv, http.MethodPost, "/v1/session/submit", stop, http.StatusAccepted, nil)
 	stopped := getTerminal(t, srv, stop)
+	capture.mu.Lock()
+	capture.conflictOnRelease = false
+	capture.mu.Unlock()
 	if stopped.Status != session.Failed || stopped.Resources.SystemProxy.Owner != session.OwnerMixed {
 		t.Fatalf("stop did not expose mixed ownership: %+v", stopped)
 	}
@@ -135,10 +151,10 @@ rules: ["MATCH,Group"]
 		Command: "repairSystemProxy", Payload: session.Payload{Action: "keepCurrent"}}
 	call(t, srv, http.MethodPost, "/v1/session/submit", repair, http.StatusAccepted, nil)
 	repaired := getTerminal(t, srv, repair)
+	snapshot = session.Snapshot{} // omitted fields must not survive from the previous decode
 	call(t, srv, http.MethodGet, "/v1/session/inspect", nil, http.StatusOK, &snapshot)
 	if repaired.Status != session.Succeeded || snapshot.Status != session.Idle || snapshot.Active != nil ||
 		snapshot.Resources.SystemProxy.Owner != session.OwnerExternal {
 		t.Fatalf("repair after stop did not return Idle: receipt=%+v snapshot=%+v", repaired, snapshot)
 	}
-	capture.conflictOnRelease = false
 }
