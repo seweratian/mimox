@@ -24,6 +24,11 @@ INSERT OR IGNORE INTO mimox_control_meta VALUES (1, 0);
 CREATE TABLE IF NOT EXISTS mimox_source_refresh (
     profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
     refresh_seq INTEGER NOT NULL CHECK (refresh_seq > 0)
+);
+CREATE TABLE IF NOT EXISTS mimox_refresh_status (
+    profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    last_attempt_at INTEGER NOT NULL,
+    pending_deployment TEXT
 );`
 
 // Store owns Go catalog transactions and the root of immutable source files.

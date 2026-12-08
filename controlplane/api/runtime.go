@@ -1,0 +1,120 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// RuntimeReader is the narrow, private controller capability used by v1.
+type RuntimeReader interface {
+	ProxyGroups(context.Context, string) ([]session.ProxyGroup, error)
+	Delay(context.Context, string, string, string, time.Duration) (int, error)
+}
+
+// DelayRequest tests one proxy or the selected path of a policy group.
+type DelayRequest struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	TimeoutMS int    `json:"timeoutMs,omitempty"`
+}
+
+func (s *Server) runtimeActive(w http.ResponseWriter, r *http.Request) (session.Snapshot, bool) {
+	if !s.sessionAvailable(w) {
+		return session.Snapshot{}, false
+	}
+	if s.runtime == nil {
+		fail(w, http.StatusServiceUnavailable, "RuntimeUnsupported", "controller queries are unavailable")
+		return session.Snapshot{}, false
+	}
+	snap, err := s.coordinator.Inspect(r.Context())
+	if err != nil {
+		transportError(w, err)
+		return session.Snapshot{}, false
+	}
+	if snap.Status != session.Active || snap.Active == nil || snap.Operation != nil {
+		respond(w, http.StatusConflict, struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Status  string `json:"status"`
+		}{"SessionInactive", "an active session is required", snap.Status})
+		return session.Snapshot{}, false
+	}
+	return snap, true
+}
+
+func (s *Server) runtimeResult(w http.ResponseWriter, old session.Snapshot, err error) bool {
+	if !s.coordinator.HasActiveDeployment(old.Active.ID, old.Generation) || errors.Is(err, session.ErrDeploymentChanged) {
+		fail(w, http.StatusConflict, "RuntimeChanged", "deployment changed during the query")
+		return false
+	}
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, session.ErrProxyNotFound):
+		fail(w, http.StatusNotFound, "ProxyNotFound", "named proxy is not present")
+	case errors.Is(err, context.DeadlineExceeded):
+		fail(w, http.StatusGatewayTimeout, "ProbeTimeout", "runtime probe timed out")
+	case errors.Is(err, context.Canceled):
+		transportError(w, err)
+	default:
+		// Native error text can contain upstream targets and local endpoints.
+		fail(w, http.StatusBadGateway, "RuntimeQueryFailed", "could not complete the runtime query")
+	}
+	return false
+}
+
+func (s *Server) proxies(w http.ResponseWriter, r *http.Request) {
+	active, ok := s.runtimeActive(w, r)
+	if !ok {
+		return
+	}
+	groups, err := s.runtime.ProxyGroups(r.Context(), active.Active.ID)
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
+	if groups == nil {
+		groups = []session.ProxyGroup{}
+	}
+	respond(w, http.StatusOK, struct {
+		DeploymentID string               `json:"deploymentId"`
+		Groups       []session.ProxyGroup `json:"groups"`
+	}{active.Active.ID, groups})
+}
+
+func (s *Server) delay(w http.ResponseWriter, r *http.Request) {
+	var req DelayRequest
+	if !readJSON(w, r, &req, maxJSON) {
+		return
+	}
+	if req.TimeoutMS == 0 {
+		req.TimeoutMS = 5000
+	}
+	target, err := url.ParseRequestURI(req.URL)
+	if len(req.Name) > 1024 || strings.TrimSpace(req.Name) == "" || strings.ContainsFunc(req.Name, unicode.IsControl) ||
+		req.Name == "." || req.Name == ".." || len(req.URL) > 4096 || err != nil || target.Hostname() == "" ||
+		(target.Scheme != "http" && target.Scheme != "https") || target.User != nil || strings.Contains(req.URL, "#") ||
+		req.TimeoutMS < 1 || req.TimeoutMS > 15000 {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "provide a proxy name, an HTTP(S) URL without credentials and timeoutMs from 1 to 15000")
+		return
+	}
+	active, ok := s.runtimeActive(w, r)
+	if !ok {
+		return
+	}
+	ms, err := s.runtime.Delay(r.Context(), active.Active.ID, req.Name, target.String(), time.Duration(req.TimeoutMS)*time.Millisecond)
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		DeploymentID string `json:"deploymentId"`
+		Name         string `json:"name"`
+		DelayMS      int    `json:"delayMs"`
+	}{active.Active.ID, req.Name, ms})
+}

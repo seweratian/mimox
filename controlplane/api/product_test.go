@@ -1,0 +1,204 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+func TestV1ProductEditsAreRedactedAndKeepDecimalIDs(t *testing.T) {
+	s, store := testAPI(t)
+	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{}, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
+		return s.settings.Plan(ctx, store, id)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.coordinator = coord
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := coord.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	const profileID, nodeID = 9007199254740993, 9007199254740994
+	err = store.Write(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO profiles(id, kind, name, url, last_error)
+            VALUES (?, 'subscription','Example','https://user:pass@example.invalid/path-secret?token=query-secret#fragment-secret','private-refresh-error')`, int64(profileID)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO mimox_refresh_status(profile_id,last_attempt_at) VALUES(?,123000)`, int64(profileID)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO nodes(id, owner_profile, source, type, upstream_name, fp_full, fp_core,
+            mihomo_spec, user_patch, sort_order) VALUES (?, ?, 'subscription','ss','Beta','full','core','{"password":"node-secret"}',
+            '{"token":"patch-secret"}', 30), (?, ?, 'subscription','ss','Alpha','full','core','{}',NULL, 1)`,
+			int64(nodeID), int64(profileID), int64(nodeID+1), int64(profileID)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO "groups"(profile_id, source, name, spec_json, members_json)
+            VALUES (?, 'subscription','Select','{"type":"select","secret":"group-secret"}',?)`,
+			int64(profileID), `[{"node":9007199254740994},{"builtin":"DIRECT"}]`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":"9007199254740993","name":"Edited","autoUpdate":false,"updateIntervalMin":"15"}`), http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":"9007199254740993","updateIntervalMin":30}`), http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/nodes/update", json.RawMessage(`{"nodeId":"9007199254740994","engine":"xray","remark":"Local","favorite":true,"hidden":true}`), http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/selections/set", json.RawMessage(`{"profileId":"9007199254740993","group":"Select","member":{"node":"9007199254740994"},"fixed":true}`), http.StatusOK, nil)
+	override := call(t, s, http.MethodPost, "/v1/overrides/upsert", json.RawMessage(`{"profileId":"9007199254740993","name":"fixture","kind":"script","content":"script-secret","enabled":false,"priority":"-5"}`), http.StatusOK, nil)
+	var storedID struct {
+		ID ID `json:"id"`
+	}
+	if err := json.Unmarshal(override, &storedID); err != nil || storedID.ID == 0 {
+		t.Fatalf("override ID: %s (%v)", override, err)
+	}
+	raw := call(t, s, http.MethodGet, "/v1/profiles/detail?profileId="+strconv.FormatInt(profileID, 10), nil, http.StatusOK, nil)
+	for _, secret := range []string{"path-secret", "query-secret", "fragment-secret", "pass@", "node-secret", "patch-secret", "group-secret", "script-secret", "private-refresh-error"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("profile detail disclosed %s: %s", secret, raw)
+		}
+	}
+	for _, text := range []string{
+		`"name":"Edited"`, `"updateIntervalMin":"15"`, `"urlOrigin":"https://example.invalid"`, `"lastAttemptAt":"123000"`,
+		`"lastError":"RefreshFailed"`, `"node":"9007199254740994"`, `"fixed":true`, `"priority":"-5"`, `"hasUserPatch":true`,
+		`"favorite":true`, `"hidden":true`, `"engine":"xray"`, `"enabled":false`,
+	} {
+		if !bytes.Contains(raw, []byte(text)) {
+			t.Fatalf("missing %s from %s", text, raw)
+		}
+	}
+	if bytes.Index(raw, []byte(`"name":"Alpha"`)) > bytes.Index(raw, []byte(`"name":"Beta"`)) {
+		t.Fatalf("node order changed: %s", raw)
+	}
+
+	call(t, s, http.MethodPost, "/v1/nodes/update", json.RawMessage(`{"nodeId":"9007199254740994","userPatch":null,"remark":null}`), http.StatusOK, nil)
+	snap, err := store.Snapshot(t.Context(), profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Nodes[0].UserPatch != nil || snap.Nodes[0].Remark != nil || snap.Nodes[0].Engine != "xray" {
+		t.Fatalf("clear did not preserve unrelated edit: %+v", snap.Nodes[0])
+	}
+	call(t, s, http.MethodPost, "/v1/nodes/update", json.RawMessage(`{"nodeId":9007199254740994,"hidden":false}`), http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/selections/set", json.RawMessage(`{"profileId":"9007199254740993","group":"Select","member":{"node":"9007199254740994","builtin":"DIRECT"},"fixed":false}`), http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/overrides/delete", map[string]ID{"id": storedID.ID}, http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/profiles/delete", ProfileRequest{ProfileID: profileID}, http.StatusOK, nil)
+	call(t, s, http.MethodGet, "/v1/profiles/detail?profileId="+strconv.FormatInt(profileID, 10), nil, http.StatusNotFound, nil)
+}
+
+func TestV1BorrowPickAndReset(t *testing.T) {
+	s, store := testAPI(t)
+	err := store.Write(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO profiles(id,kind,name,rule_source)
+            VALUES(1,'local_yaml','Borrower','borrow:2'),(2,'local_yaml','Lender',NULL)`)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO "groups"(profile_id,source,name,spec_json,members_json)
+            VALUES(2,'subscription','Lender Group','{"type":"select"}','[{"builtin":"DIRECT"}]')`); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `INSERT INTO nodes(id,owner_profile,source,type,upstream_name,fp_full,fp_core)
+            VALUES(9007199254740993,1,'subscription','ss','Borrower Node','full','core')`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pick := json.RawMessage(`{"profileId":"1","sourceProfileId":"2","group":"Lender Group","mode":"pick","nodeIds":["9007199254740993"]}`)
+	call(t, s, http.MethodPost, "/v1/borrow/set", pick, http.StatusOK, nil)
+	response := call(t, s, http.MethodGet, "/v1/profiles/detail?profileId=1", nil, http.StatusOK, nil)
+	if !bytes.Contains(response, []byte(`"sourceProfileId":"2","group":"Lender Group","mode":"pick","nodeIds":["9007199254740993"],"userSet":true`)) {
+		t.Fatalf("unexpected borrow pick: %s", response)
+	}
+	call(t, s, http.MethodPost, "/v1/borrow/set", json.RawMessage(`{"profileId":"1","sourceProfileId":"3","group":"Lender Group","mode":"all_nodes"}`), http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/borrow/set", json.RawMessage(`{"profileId":"1","group":"Lender Group","remove":true}`), http.StatusOK, nil)
+	response = call(t, s, http.MethodGet, "/v1/profiles/detail?profileId=1", nil, http.StatusOK, nil)
+	if !bytes.Contains(response, []byte(`"borrow":[]`)) {
+		t.Fatalf("unexpected borrow reset: %s", response)
+	}
+}
+
+func TestV1ManagedSettingsPatchPersistsAndKeepsSecretsPrivate(t *testing.T) {
+	s, _ := testAPI(t)
+	call(t, s, http.MethodPut, "/v1/settings", json.RawMessage(`{"mixedPort":1090,"mode":"global","allowLan":true,"lanUser":"local","lanPassword":"private-fixture","dns":{"enable":true}}`), http.StatusOK, nil)
+	data := call(t, s, http.MethodGet, "/v1/settings", nil, http.StatusOK, nil)
+	if !bytes.Contains(data, []byte(`"mixedPort":1090`)) || !bytes.Contains(data, []byte(`"hasLanPassword":true`)) || bytes.Contains(data, []byte("private-fixture")) {
+		t.Fatalf("settings response: %s", data)
+	}
+	call(t, s, http.MethodPut, "/v1/settings", json.RawMessage(`{"ipv6":false,"sniffer":false}`), http.StatusOK, nil)
+	call(t, s, http.MethodPut, "/v1/settings", json.RawMessage(`{"mode":"unsupported"}`), http.StatusBadRequest, nil)
+	call(t, s, http.MethodPut, "/v1/settings", json.RawMessage(`{"ipv6":null}`), http.StatusBadRequest, nil)
+	fromDisk, err := OpenSettings(filepath.Dir(s.settings.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fromDisk.snapshot().managed
+	if got.IPv6 || got.Sniffer || got.MixedPort != 1090 || got.Mode != "global" || got.LanPassword == nil || *got.LanPassword != "private-fixture" || got.DNS["enable"] != true {
+		t.Fatalf("managed patch not durable: %+v", got)
+	}
+}
+
+func TestV1RefusesDeletingUnsettledOrActiveProfile(t *testing.T) {
+	s, store := testAPI(t)
+	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "local_yaml", Name: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{}, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
+		close(entered)
+		select {
+		case <-ctx.Done():
+			return session.Candidate{}, ctx.Err()
+		case <-release:
+		}
+		return session.Candidate{PlanID: "fixture"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.coordinator = coord
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := coord.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	request := session.Request{ClientID: "test", RequestID: "start", Command: "start", Payload: session.Payload{ProfileID: ID(id)}}
+	call(t, s, http.MethodPost, "/v1/session/submit", request, http.StatusAccepted, nil)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("planner not entered")
+	}
+	var fault Error
+	call(t, s, http.MethodPost, "/v1/profiles/delete", ProfileRequest{ProfileID: ID(id)}, http.StatusConflict, &fault)
+	if fault.Code != "ProfileInUse" {
+		t.Fatalf("pending deletion: %+v", fault)
+	}
+	close(release)
+	if receipt := getTerminal(t, s, request); receipt.Status != session.Succeeded {
+		t.Fatalf("start failed: %+v", receipt)
+	}
+	call(t, s, http.MethodPost, "/v1/profiles/delete", ProfileRequest{ProfileID: ID(id)}, http.StatusConflict, &fault)
+	if fault.Code != "ProfileInUse" {
+		t.Fatalf("active deletion: %+v", fault)
+	}
+}

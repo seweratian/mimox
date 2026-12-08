@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/adapter/scheduler"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
 	"github.com/seweratian/mimox/controlplane/api"
@@ -94,8 +95,23 @@ func run(ctx context.Context, args []string, stderr io.Writer) (err error) {
 	}
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
+	product := api.New(store, coordinator, settings, token, engine)
+	fmt.Fprintln(stderr, "mimoxd listening on", listener.Addr())
+	ticker := time.NewTicker(time.Minute)
+	schedulerDone := make(chan struct{})
+	go func() {
+		defer close(schedulerDone)
+		scheduler.New(store, product.Refresh, func(error) {
+			fmt.Fprintln(stderr, "mimoxd: automatic subscription refresh did not complete")
+		}).Run(requestCtx, ticker.C)
+	}()
+	defer func() {
+		ticker.Stop()
+		cancelRequests()
+		<-schedulerDone
+	}()
 	server := &http.Server{
-		Handler:           api.New(store, coordinator, settings, token),
+		Handler:           product,
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       45 * time.Second,
@@ -110,7 +126,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) (err error) {
 		}
 		serveDone <- err
 	}()
-	fmt.Fprintln(stderr, "mimoxd listening on", listener.Addr())
 	select {
 	case err = <-serveDone:
 	case <-ctx.Done():

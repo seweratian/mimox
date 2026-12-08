@@ -23,13 +23,26 @@ var (
 	ErrSuperseded = errors.New("refresh superseded")
 	// ErrRevisionConflict indicates that the catalog needs a fresh preview.
 	ErrRevisionConflict = errors.New("refresh catalog revision changed")
+	// ErrRefreshNotDue means a scheduled scan was superseded or disabled before admission.
+	ErrRefreshNotDue = errors.New("automatic refresh is no longer due")
+	// ErrRefreshProxyUnavailable means an explicitly proxied subscription has no confirmed route.
+	ErrRefreshProxyUnavailable = errors.New("subscription proxy is unavailable")
+	// ErrRefreshProxyChanged means the runtime proxy changed after admission.
+	ErrRefreshProxyChanged = fmt.Errorf("subscription proxy changed: %w", ErrSourceChanged)
 )
 
-// RefreshOptions supplies the current optional local proxy. If provided, the
-// callback is sampled at acceptance and commit and must be quick and safe to
-// call concurrently. With an empty value, requests go direct.
+// RefreshOptions controls validation and runtime integration for refreshes.
 type RefreshOptions struct {
+	// CurrentProxy provides the optional local proxy. It is sampled at
+	// acceptance and commit and must be fast, non-blocking, and safe to
+	// call concurrently.
 	CurrentProxy func() string
+	// RequireProxy fails closed when a source opts in to proxy updates.
+	RequireProxy bool
+	Scheduled    *ScheduledRefresh
+	// ActiveDeployment is a fast, non-blocking callback that returns the ID
+	// of a verified deployment for this profile, or an empty string.
+	ActiveDeployment func() string
 	// Validate checks the candidate inside the commit transaction. Use a
 	// pure check such as compiler.ValidateSource. It must not use external
 	// engines, run scripts, or reenter the store.
@@ -75,9 +88,11 @@ func readRefreshSource(ctx context.Context, tx *sql.Tx, id int64) (refreshSource
 }
 
 type refreshTicket struct {
-	sourceID, seq, epoch int64
-	key                  [32]byte
-	revision             string
+	sourceID, seq, epoch  int64
+	key                   [32]byte
+	revision              string
+	proxy                 string
+	network, requireProxy bool
 }
 
 func (s *Store) sourceKey(src refreshSource, r FetchRequest) ([32]byte, error) {
@@ -95,7 +110,7 @@ func (s *Store) sourceKey(src refreshSource, r FetchRequest) ([32]byte, error) {
 }
 
 func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts RefreshOptions) (refreshTicket, FetchRequest, error) {
-	ticket := refreshTicket{sourceID: id}
+	ticket := refreshTicket{sourceID: id, network: requireNetwork}
 	var req FetchRequest
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		src, err := readRefreshSource(ctx, tx, id)
@@ -107,6 +122,7 @@ func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts 
 			return fmt.Errorf("source cannot accept subscription content")
 		}
 		req = src.request(opts)
+		ticket.proxy, ticket.requireProxy = req.ViaProxy, src.useProxy && opts.RequireProxy
 		ticket.key, err = s.sourceKey(src, req)
 		if err != nil {
 			return err
@@ -114,10 +130,25 @@ func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts 
 		if err := tx.QueryRowContext(ctx, `SELECT catalog_epoch FROM mimox_control_meta WHERE singleton=1`).Scan(&ticket.epoch); err != nil {
 			return err
 		}
+		if opts.Scheduled != nil {
+			if err := checkDue(ctx, tx, id, ticket.epoch, *opts.Scheduled); err != nil {
+				return err
+			}
+		}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO mimox_source_refresh(profile_id,refresh_seq) VALUES(?,1)
             ON CONFLICT(profile_id) DO UPDATE SET refresh_seq=refresh_seq+1 WHERE refresh_seq<9223372036854775807
             RETURNING refresh_seq`, id).Scan(&ticket.seq); err != nil {
 			return fmt.Errorf("reserve refresh sequence: %w", err)
+		}
+		if requireNetwork {
+			now := time.Now()
+			if opts.Scheduled != nil && opts.Scheduled.DueAt.After(now) {
+				now = opts.Scheduled.DueAt
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO mimox_refresh_status(profile_id,last_attempt_at) VALUES(?,?)
+                ON CONFLICT(profile_id) DO UPDATE SET last_attempt_at=MAX(last_attempt_at,excluded.last_attempt_at)`, id, now.UnixMilli()); err != nil {
+				return fmt.Errorf("record refresh admission: %w", err)
+			}
 		}
 		ticket.revision, err = Revision(ctx, tx)
 		return err
@@ -125,7 +156,7 @@ func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts 
 	return ticket, req, err
 }
 
-func (s *Store) checkTicket(ctx context.Context, tx *sql.Tx, t refreshTicket, opts RefreshOptions) (refreshSource, error) {
+func (s *Store) checkTicket(ctx context.Context, tx *sql.Tx, t refreshTicket, opts RefreshOptions, allowProxyChange bool) (refreshSource, error) {
 	var epoch, seq int64
 	if err := tx.QueryRowContext(ctx, `SELECT catalog_epoch FROM mimox_control_meta WHERE singleton=1`).Scan(&epoch); err != nil {
 		return refreshSource{}, err
@@ -140,7 +171,14 @@ func (s *Store) checkTicket(ctx context.Context, tx *sql.Tx, t refreshTicket, op
 	if err != nil {
 		return src, err
 	}
-	key, err := s.sourceKey(src, src.request(opts))
+	var requestOptions RefreshOptions
+	if !allowProxyChange {
+		requestOptions.CurrentProxy = opts.CurrentProxy
+	}
+	request := src.request(requestOptions)
+	currentProxy := request.ViaProxy
+	request.ViaProxy = t.proxy
+	key, err := s.sourceKey(src, request)
 	if err != nil {
 		return src, err
 	}
@@ -163,6 +201,9 @@ func (s *Store) checkTicket(ctx context.Context, tx *sql.Tx, t refreshTicket, op
 	if rev != t.revision {
 		return src, ErrRevisionConflict
 	}
+	if !allowProxyChange && currentProxy != t.proxy {
+		return src, ErrRefreshProxyChanged
+	}
 	return src, nil
 }
 
@@ -176,17 +217,44 @@ func (s *Store) RefreshSubscription(ctx context.Context, id int64, fetcher Fetch
 	if err != nil {
 		return RefreshReport{}, err
 	}
+	if ticket.requireProxy && request.ViaProxy == "" {
+		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "ProxyUnavailable", ErrRefreshProxyUnavailable)
+	}
 	body, err := fetcher.Fetch(ctx, request)
 	if err != nil {
-		return RefreshReport{}, fmt.Errorf("fetch subscription: %w", err)
+		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "FetchFailed", fmt.Errorf("fetch subscription: %w", err))
 	}
-	return s.applyContent(ctx, ticket, body, opts)
+	report, err := s.applyContent(ctx, ticket, body, opts)
+	if errors.Is(err, ErrRefreshProxyChanged) {
+		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "ProxyChanged", err)
+	}
+	if err != nil && !errors.Is(err, ErrStaleEpoch) && !errors.Is(err, ErrSourceChanged) &&
+		!errors.Is(err, ErrSuperseded) && !errors.Is(err, ErrRevisionConflict) {
+		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "SourceRejected", err)
+	}
+	return report, err
+}
+
+// refreshFailure only publishes a bounded status for the latest unchanged
+// ticket. A restore or a newer request cannot receive older error metadata.
+func (s *Store) refreshFailure(ctx context.Context, t refreshTicket, opts RefreshOptions, code string, cause error) error {
+	if ctx.Err() != nil {
+		return cause
+	}
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := s.checkTicket(ctx, tx, t, opts, true); err != nil {
+			return err
+		}
+		return changeRow(ctx, tx, `UPDATE profiles SET last_error=? WHERE id=?`, code, t.sourceID)
+	})
+	return errors.Join(cause, err)
 }
 
 // ApplySubscriptionContent imports supplied bytes into a subscription or a
 // local YAML source, with the same conflict checks as a downloaded refresh.
 func (s *Store) ApplySubscriptionContent(ctx context.Context, id int64, res FetchResult, opts RefreshOptions) (RefreshReport, error) {
 	opts.CurrentProxy = nil
+	opts.Scheduled = nil
 	ticket, _, err := s.accept(ctx, id, false, opts)
 	if err != nil {
 		return RefreshReport{}, err
@@ -248,7 +316,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 	}()
 	report := RefreshReport{IdentityPlan: plan, Inserted: map[int]int64{}, Warnings: append([]string{}, sub.Warnings...), RawRelPath: path}
 	err = s.Write(ctx, func(tx *sql.Tx) error {
-		src, err := s.checkTicket(ctx, tx, t, opts)
+		src, err := s.checkTicket(ctx, tx, t, opts, false)
 		if err != nil {
 			return err
 		}
@@ -269,6 +337,17 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 			}
 			if err := opts.Validate(ctx, snap); err != nil {
 				return fmt.Errorf("validate source candidate: %w", err)
+			}
+		}
+		if t.network {
+			var pending *string
+			if opts.ActiveDeployment != nil {
+				if deployment := opts.ActiveDeployment(); deployment != "" {
+					pending = &deployment
+				}
+			}
+			if err := changeRow(ctx, tx, `UPDATE mimox_refresh_status SET pending_deployment=? WHERE profile_id=?`, pending, t.sourceID); err != nil {
+				return fmt.Errorf("record refresh application status: %w", err)
 			}
 		}
 		return nil
@@ -342,6 +421,6 @@ func updateSource(ctx context.Context, tx *sql.Tx, id int64, src refreshSource, 
 		return fmt.Errorf("encode source extension: %w", err)
 	}
 	return changeRow(ctx, tx, `UPDATE profiles SET name=?,source_format=?,rule_source=?,base_extra_json=?,raw_rel_path=?,
-        info_upload=?,info_download=?,info_total=?,info_expire=?,update_interval_min=?,web_page_url=?,last_updated_at=?,last_error=NULL WHERE id=?`,
+        info_upload=?,info_download=?,info_total=?,info_expire=?,update_interval_min=COALESCE(?,update_interval_min),web_page_url=?,last_updated_at=?,last_error=NULL WHERE id=?`,
 		name, sub.Format, rules, extra, path, res.Upload, res.Download, res.Total, res.Expire, res.IntervalMinutes, res.WebPageURL, time.Now().UnixMilli(), id)
 }

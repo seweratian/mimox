@@ -35,7 +35,19 @@ func (s *Server) inspect(w http.ResponseWriter, r *http.Request) {
 		transportError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, snapshot)
+	pending := false
+	if snapshot.Status == session.Active && snapshot.Active != nil {
+		status, err := s.store.SubscriptionRefreshStatus(r.Context(), int64(snapshot.Active.ProfileID))
+		if err != nil {
+			transportError(w, err)
+			return
+		}
+		pending = status.PendingDeployment == snapshot.Active.ID
+	}
+	respond(w, http.StatusOK, struct {
+		session.Snapshot
+		PendingApply bool `json:"pendingApply"`
+	}{snapshot, pending})
 }
 
 func (s *Server) submit(w http.ResponseWriter, r *http.Request) {

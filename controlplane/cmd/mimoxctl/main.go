@@ -35,13 +35,19 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
 
   profile import FILE_OR_URL
   profile list
+  profile detail PROFILE_ID
+  profile delete PROFILE_ID
   profile refresh PROFILE_ID
+  settings get
+  settings set FILE
   compile preview PROFILE_ID
   session start PROFILE_ID
   session switch PROFILE_ID
   session select GROUP MEMBER
   session stop
   session inspect
+  session proxies
+  session delay NAME URL [--timeout-ms MILLISECONDS]
   backup export FILE [--passphrase VALUE]
   backup import FILE [--passphrase VALUE]
 `
@@ -109,7 +115,7 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return err
 		}
 		return c.show(ctx, http.MethodPost, "/v1/profiles/import", input)
-	case "profile/refresh", "compile/preview":
+	case "profile/detail", "profile/delete", "profile/refresh", "compile/preview":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: %s %s PROFILE_ID", group, action)
 		}
@@ -120,13 +126,49 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		path := "/v1/profiles/refresh"
 		if group == "compile" {
 			path = "/v1/compile/preview"
+		} else if action == "detail" {
+			query := url.Values{"profileId": {strconv.FormatInt(int64(id), 10)}}
+			return c.show(ctx, http.MethodGet, "/v1/profiles/detail?"+query.Encode(), nil)
+		} else if action == "delete" {
+			path = "/v1/profiles/delete"
 		}
 		return c.show(ctx, http.MethodPost, path, api.ProfileRequest{ProfileID: id})
-	case "session/inspect":
+	case "settings/get":
 		if len(args) != 0 {
-			return errors.New("usage: session inspect")
+			return errors.New("usage: settings get")
 		}
-		return c.show(ctx, http.MethodGet, "/v1/session/inspect", nil)
+		return c.show(ctx, http.MethodGet, "/v1/settings", nil)
+	case "settings/set":
+		if len(args) != 1 {
+			return errors.New("usage: settings set FILE")
+		}
+		data, err := readFile(args[0], 1<<20)
+		if err != nil {
+			return err
+		}
+		data = bytes.TrimSpace(data)
+		if len(data) == 0 || data[0] != '{' || !json.Valid(data) {
+			return errors.New("settings file must contain one JSON object")
+		}
+		return c.show(ctx, http.MethodPut, "/v1/settings", json.RawMessage(data))
+	case "session/inspect", "session/proxies":
+		if len(args) != 0 {
+			return fmt.Errorf("usage: session %s", action)
+		}
+		return c.show(ctx, http.MethodGet, "/v1/session/"+action, nil)
+	case "session/delay":
+		const usage = "usage: session delay NAME URL [--timeout-ms MILLISECONDS]"
+		if len(args) < 2 {
+			return errors.New(usage)
+		}
+		request := api.DelayRequest{Name: args[0], URL: args[1]}
+		flags := flag.NewFlagSet("session delay", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		flags.IntVar(&request.TimeoutMS, "timeout-ms", 0, "delay test timeout in milliseconds")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
+			return errors.New(usage)
+		}
+		return c.show(ctx, http.MethodPost, "/v1/session/delay", request)
 	case "session/start", "session/switch":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: session %s PROFILE_ID", action)

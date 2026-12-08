@@ -40,6 +40,9 @@ func TestStockEnginesE2E(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		if r.Method == http.MethodHead {
+			time.Sleep(15 * time.Millisecond)
+		}
 		_, _ = io.WriteString(w, "target reached")
 	}))
 	defer target.Close()
@@ -144,14 +147,79 @@ dns: {enable: false}
 		PlanID string `json:"planId"`
 	}
 	call("POST", "/v1/compile/preview", api.ProfileRequest{ProfileID: a.ID}, 200, &preview)
-	if preview.PlanID == "" {
+	baseline := preview.PlanID
+	if baseline == "" {
 		t.Fatal("preview omitted plan identity")
+	}
+	script := `function main(config, profileName) {
+        if (profileName !== "Fixture A") throw new Error("unexpected profile");
+        console.log("synthetic override");
+        config["proxy-groups"][0].proxies = ["Native", "DIRECT"];
+        return config;
+    }`
+	call("POST", "/v1/overrides/upsert", map[string]any{
+		"name": "Fixture script", "kind": "script", "profileId": a.ID, "enabled": true, "content": script,
+	}, 200, nil)
+	preview.PlanID = ""
+	call("POST", "/v1/compile/preview", api.ProfileRequest{ProfileID: a.ID}, 200, &preview)
+	if preview.PlanID == "" || preview.PlanID == baseline {
+		t.Fatal("live script did not modify the preview plan")
 	}
 	started := submit("start", session.Payload{ProfileID: a.ID})
 	if started.Status != session.Succeeded || started.Active == nil || started.Active.PlanID != preview.PlanID {
 		t.Fatalf("stock mihomo start failed: %+v, %v", started, started.Failure)
 	}
 	original := *started.Active
+	flow(original.MixedPort, true)
+	direct := submit("select", session.Payload{Group: "Main", Member: "DIRECT"})
+	if direct.Status != session.Succeeded {
+		t.Fatalf("selecting DIRECT failed: %+v", direct)
+	}
+	flow(original.MixedPort, false)
+	runtimeState, err := statefile.New(filepath.Join(root, "session", "state.json")).Load(ctx)
+	if err != nil || runtimeState.Active == nil {
+		t.Fatalf("read private deployed receipt: %v", err)
+	}
+	checkPrivate := func(body []byte) {
+		t.Helper()
+		for _, private := range []string{"controllerAddr", "external-controller", runtimeState.Active.ControllerAddr, runtimeState.Active.ControllerSecret} {
+			if private != "" && strings.Contains(string(body), private) {
+				t.Fatal("product runtime response exposed controller credentials or address")
+			}
+		}
+	}
+	rawGroups := stockRequest(t, ctx, client, "GET", "/v1/session/proxies", nil, 200)
+	checkPrivate(rawGroups)
+	var groups struct {
+		DeploymentID string
+		Groups       []session.ProxyGroup
+	}
+	if err := json.Unmarshal(rawGroups, &groups); err != nil {
+		t.Fatal(err)
+	}
+	seenMain := false
+	for _, group := range groups.Groups {
+		if group.Name == "Main" {
+			seenMain = true
+			if group.Current != "DIRECT" || strings.Join(group.Options, ",") != "Native,DIRECT" {
+				t.Fatalf("wrong active group: %+v", group)
+			}
+		}
+	}
+	if !seenMain || groups.DeploymentID != original.ID {
+		t.Fatal("active group readback did not include verified Main")
+	}
+	for _, node := range []string{"Native", "Main"} {
+		body := stockRequest(t, ctx, client, "POST", "/v1/session/delay", api.DelayRequest{Name: node, URL: target.URL + "/fixture", TimeoutMS: 2500}, 200)
+		checkPrivate(body)
+		var delay struct {
+			DelayMS      int
+			DeploymentID string
+		}
+		if err := json.Unmarshal(body, &delay); err != nil || delay.DelayMS < 1 || delay.DeploymentID != original.ID {
+			t.Fatalf("stock delay failed: %s, %v", body, err)
+		}
+	}
 	flow(original.MixedPort, false)
 	selection := submit("select", session.Payload{Group: "Main", Member: "Native"})
 	if selection.Status != session.Succeeded || selection.Active == nil || selection.Active.Selections["Main"] != "Native" {
@@ -164,6 +232,13 @@ dns: {enable: false}
 		t.Fatalf("replacement did not retain exact deployment A: %+v, %v", failure, failure.Failure)
 	}
 	flow(original.MixedPort, true)
+
+	call("POST", "/v1/profiles/refresh", api.ProfileRequest{ProfileID: a.ID}, 200, nil)
+	var pending struct{ PendingApply bool }
+	call("GET", "/v1/session/inspect", nil, 200, &pending)
+	if !pending.PendingApply {
+		t.Fatal("active refresh did not publish pending application status")
+	}
 
 	passphrase := "synthetic stock acceptance"
 	encrypted := stockRequest(t, ctx, client, "POST", "/v1/backup/export", api.BackupExportRequest{Passphrase: passphrase}, 200)

@@ -48,6 +48,7 @@ type Server struct {
 	requireToken bool
 	gate         chan struct{}
 	routes       map[string]route
+	runtime      RuntimeReader
 }
 
 type route struct {
@@ -57,9 +58,12 @@ type route struct {
 
 // New builds a local v1 server. A non-empty token is mandatory on every
 // request when supplied. An empty token is intended for a private Unix socket.
-func New(store *catalog.Store, coordinator *session.Coordinator, settings *Settings, token string) *Server {
+func New(store *catalog.Store, coordinator *session.Coordinator, settings *Settings, token string, runtime ...RuntimeReader) *Server {
 	s := &Server{store: store, coordinator: coordinator, settings: settings, token: sha256.Sum256([]byte(token)),
 		requireToken: token != "", gate: make(chan struct{}, 1)}
+	if len(runtime) > 0 {
+		s.runtime = runtime[0]
+	}
 	s.routes = map[string]route{
 		"/v1/hello":            {http.MethodGet, s.hello},
 		"/v1/profiles":         {http.MethodGet, s.profiles},
@@ -70,9 +74,12 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		"/v1/session/submit":   {http.MethodPost, s.submit},
 		"/v1/session/result":   {http.MethodPost, s.result},
 		"/v1/session/watch":    {http.MethodGet, s.watch},
+		"/v1/session/proxies":  {http.MethodGet, s.proxies},
+		"/v1/session/delay":    {http.MethodPost, s.delay},
 		"/v1/backup/export":    {http.MethodPost, s.exportBackup},
 		"/v1/backup/import":    {http.MethodPost, s.importBackup},
 	}
+	s.addCatalogRoutes()
 	return s
 }
 
@@ -94,12 +101,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "NotFound", "unknown API route or version")
 		return
 	}
-	if r.Method != route.method {
+	if route.method != "" && r.Method != route.method {
 		w.Header().Set("Allow", route.method)
 		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
 		return
 	}
-	if r.Method == http.MethodPost && r.Header.Get("Content-Type") != "" {
+	if (r.Method == http.MethodPost || r.Method == http.MethodPut) && r.Header.Get("Content-Type") != "" {
 		mimeType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || mimeType != "application/json" {
 			fail(w, http.StatusUnsupportedMediaType, "InvalidRequest", "request must be JSON")
@@ -128,7 +135,8 @@ func (s *Server) hello(w http.ResponseWriter, _ *http.Request) {
 		MaxSourceBytes  int      `json:"maxSourceBytes"`
 		MaxArchiveBytes int      `json:"maxArchiveBytes"`
 	}{Version, []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
-		"session.inspect", "session.watch", "session.result", "backup.export", "backup.import"}, MaxSourceBytes, MaxArchiveBytes})
+		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "backup.export", "backup.import",
+		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}, MaxSourceBytes, MaxArchiveBytes})
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dst any, max int64) bool {

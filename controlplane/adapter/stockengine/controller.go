@@ -41,7 +41,17 @@ var localHTTP = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+type controllerStatusError int
+
+func (e controllerStatusError) Error() string {
+	return fmt.Sprintf("mihomo controller returned HTTP %d", int(e))
+}
+
 func controllerRequest(ctx context.Context, deploy session.Deployment, method, route string, body []byte, result any) error {
+	return controllerRequestWith(ctx, localHTTP, deploy, method, route, body, result)
+}
+
+func controllerRequestWith(ctx context.Context, client *http.Client, deploy session.Deployment, method, route string, body []byte, result any) error {
 	req, err := http.NewRequestWithContext(ctx, method, "http://"+deploy.ControllerAddr+route, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -50,13 +60,13 @@ func controllerRequest(ctx context.Context, deploy session.Deployment, method, r
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := localHTTP.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("mihomo controller returned HTTP %d", res.StatusCode)
+		return controllerStatusError(res.StatusCode)
 	}
 	if result == nil {
 		return nil

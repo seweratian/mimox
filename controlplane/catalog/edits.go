@@ -154,12 +154,9 @@ func (s *Store) SetSelection(ctx context.Context, profileID int64, group string,
 				return fmt.Errorf("selection node: %w", sql.ErrNoRows)
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO selections(profile_id,group_name,member,fixed) VALUES(?,?,?,?)
-            ON CONFLICT(profile_id,group_name) DO UPDATE SET member=excluded.member,fixed=excluded.fixed`, profileID, group, string(encoded), selection.Fixed)
-		if err != nil {
-			return fmt.Errorf("save selection: %w", err)
-		}
-		return nil
+		return changeRow(ctx, tx, `INSERT INTO selections(profile_id,group_name,member,fixed)
+            SELECT id,?,?,? FROM profiles WHERE id=?
+            ON CONFLICT(profile_id,group_name) DO UPDATE SET member=excluded.member,fixed=excluded.fixed`, group, string(encoded), selection.Fixed, profileID)
 	})
 }
 
@@ -191,6 +188,12 @@ func (s *Store) SaveOverride(ctx context.Context, o OverrideSettings) (int64, er
 	}
 	id := o.ID
 	err := s.Write(ctx, func(tx *sql.Tx) error {
+		if o.ProfileID != nil {
+			var profileID int64
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM profiles WHERE id=?`, *o.ProfileID).Scan(&profileID); err != nil {
+				return fmt.Errorf("read override profile: %w", err)
+			}
+		}
 		fields := []any{o.Name, scope, o.ProfileID, o.Kind, o.Content, o.Enabled, o.Priority}
 		if id != 0 {
 			return changeRow(ctx, tx, `UPDATE overrides SET name=?,scope=?,profile_id=?,kind=?,content=?,enabled=?,priority=? WHERE id=?`, append(fields, id)...)
@@ -236,11 +239,11 @@ func (s *Store) SetBorrowEntry(ctx context.Context, profileID, lenderID int64, g
 			return fmt.Errorf("read borrower: %w", err)
 		}
 		if p.RuleSource == nil || !strings.HasPrefix(*p.RuleSource, "borrow:") {
-			return fmt.Errorf("profile has no lender")
+			return fmt.Errorf("%w: profile has no lender", ErrInvalidEdit)
 		}
 		current, err := borrowID((*p.RuleSource)[7:])
 		if err != nil || current != lenderID {
-			return fmt.Errorf("borrow lender changed")
+			return fmt.Errorf("%w: borrow lender changed", ErrInvalidEdit)
 		}
 		if _, err := loadProfile(ctx, tx, lenderID, true); err != nil {
 			return fmt.Errorf("read lender: %w", err)
