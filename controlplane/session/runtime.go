@@ -22,7 +22,7 @@ type ProxyGroup struct {
 func (c *Coordinator) ActiveDeployment() *DeploymentView {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.state.Status != Active || c.journalFault != nil {
+	if c.state.Active == nil || c.journalFault != nil || c.state.Status != Active && !(c.state.Status == Degraded && c.state.Resources.Core.Observed == ResourceOn) {
 		return nil
 	}
 	return view(c.state.Active)
@@ -33,6 +33,6 @@ func (c *Coordinator) ActiveDeployment() *DeploymentView {
 func (c *Coordinator) HasActiveDeployment(id string, generation Counter) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.state.Status == Active && c.journalFault == nil && c.state.Generation == generation &&
+	return (c.state.Status == Active || c.state.Status == Degraded && c.state.Resources.Core.Observed == ResourceOn) && c.journalFault == nil && c.state.Generation == generation &&
 		c.state.Active != nil && c.state.Active.ID == id
 }
