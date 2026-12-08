@@ -41,8 +41,10 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   settings get
   settings set FILE
   compile preview PROFILE_ID
-  session start PROFILE_ID
-  session switch PROFILE_ID
+  session start PROFILE_ID [--sysproxy]
+  session switch PROFILE_ID [--sysproxy]
+  session sysproxy on|off
+  session sysproxy repair --action restore|keep
   session select GROUP MEMBER
   session stop
   session inspect
@@ -151,11 +153,12 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return errors.New("settings file must contain one JSON object")
 		}
 		return c.show(ctx, http.MethodPut, "/v1/settings", json.RawMessage(data))
-	case "session/inspect", "session/proxies":
-		if len(args) != 0 {
-			return fmt.Errorf("usage: session %s", action)
-		}
-		return c.show(ctx, http.MethodGet, "/v1/session/"+action, nil)
+	case "session/inspect":
+		if len(args) != 0 { return errors.New("usage: session inspect") }
+		return c.inspect(ctx)
+	case "session/proxies":
+		if len(args) != 0 { return errors.New("usage: session proxies") }
+		return c.show(ctx, http.MethodGet, "/v1/session/proxies", nil)
 	case "session/delay":
 		const usage = "usage: session delay NAME URL [--timeout-ms MILLISECONDS]"
 		if len(args) < 2 {
@@ -170,14 +173,20 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		}
 		return c.show(ctx, http.MethodPost, "/v1/session/delay", request)
 	case "session/start", "session/switch":
-		if len(args) != 1 {
-			return fmt.Errorf("usage: session %s PROFILE_ID", action)
+		id, sysproxy, err := sessionDeployArgs(args)
+		if err != nil { return fmt.Errorf("usage: session %s PROFILE_ID [--sysproxy]: %w", action, err) }
+		return c.submit(ctx, action, session.Payload{ProfileID: id, SystemProxy: sysproxy})
+	case "session/sysproxy":
+		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+			enabled := args[0] == "on"
+			return c.submit(ctx, "setSystemProxy", session.Payload{SystemProxy: &enabled})
 		}
-		id, err := profileID(args[0])
-		if err != nil {
-			return err
+		if len(args) == 3 && args[0] == "repair" && args[1] == "--action" {
+			action := ""
+			switch args[2] { case "restore": action = "restoreOriginal"; case "keep": action = "keepCurrent"; default: return errors.New("usage: session sysproxy repair --action restore|keep") }
+			return c.submit(ctx, "repairSystemProxy", session.Payload{Action: action})
 		}
-		return c.submit(ctx, action, session.Payload{ProfileID: id})
+		return errors.New("usage: session sysproxy on|off|repair --action restore|keep")
 	case "session/select":
 		if len(args) != 2 {
 			return errors.New("usage: session select GROUP MEMBER")
