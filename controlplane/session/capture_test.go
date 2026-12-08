@@ -1,0 +1,250 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakeCaptureAdapter struct {
+	mu sync.Mutex
+	supported bool
+	fact ResourceFact
+	applyErr error
+	releaseErr error
+	repairErr error
+	applyPorts []int
+	events *[]string
+	externalOnRelease bool
+}
+
+func newFakeCaptureAdapter() *fakeCaptureAdapter {
+	return &fakeCaptureAdapter{supported:true, fact:ResourceFact{Observed:ResourceOff, Owner:OwnerNone}}
+}
+
+func (f *fakeCaptureAdapter) Capabilities() Capabilities {
+	return Capabilities{SystemProxySupported:f.supported}
+}
+
+func (f *fakeCaptureAdapter) Observe(_ context.Context, deployment *Deployment, requested bool) (ResourceFact,error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fact:=cloneResourceFact(f.fact)
+	fact.Requested=requested
+	if deployment!=nil && fact.Target!="" && fact.Target!=fmt.Sprintf("127.0.0.1:%d",deployment.MixedPort) {
+		fact.Reason=&ResourceReason{Code:"TargetMismatch",Stage:"observe",Message:"capture target differs from deployment"}
+	}
+	return fact,nil
+}
+
+func (f *fakeCaptureAdapter) Apply(_ context.Context, deployment Deployment) (ResourceFact,error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.applyPorts=append(f.applyPorts,deployment.MixedPort)
+	if f.applyErr!=nil {
+		f.fact=ResourceFact{Requested:true,Observed:ResourceUnknown,Owner:OwnerUnknown,
+			Reason:&ResourceReason{Code:"ApplyFailed",Stage:"apply",Message:"injected apply failure"}}
+		return cloneResourceFact(f.fact),f.applyErr
+	}
+	f.fact=ResourceFact{Requested:true,Observed:ResourceOn,Owner:OwnerMimoX,Target:fmt.Sprintf("127.0.0.1:%d",deployment.MixedPort)}
+	return cloneResourceFact(f.fact),nil
+}
+
+func (f *fakeCaptureAdapter) Release(context.Context) (ResourceFact,error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.events!=nil { *f.events=append(*f.events,"capture.release") }
+	if f.releaseErr!=nil {
+		f.fact=ResourceFact{Requested:false,Observed:ResourceOn,Owner:OwnerMixed,
+			Reason:&ResourceReason{Code:"ExternalConflict",Stage:"release",Message:"injected mixed ownership"}}
+		return cloneResourceFact(f.fact),f.releaseErr
+	}
+	if f.externalOnRelease {
+		f.fact=ResourceFact{Requested:false,Observed:ResourceOn,Owner:OwnerExternal,Target:"proxy.external:8080"}
+		return cloneResourceFact(f.fact),nil
+	}
+	f.fact=ResourceFact{Requested:false,Observed:ResourceOff,Owner:OwnerNone}
+	return cloneResourceFact(f.fact),nil
+}
+
+func (f *fakeCaptureAdapter) Repair(_ context.Context, action string) (ResourceFact,error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.repairErr!=nil { return cloneResourceFact(f.fact),f.repairErr }
+	switch action {
+	case "restoreOriginal":
+		f.fact=ResourceFact{Requested:false,Observed:ResourceOff,Owner:OwnerNone}
+	case "keepCurrent":
+		f.fact=ResourceFact{Requested:false,Observed:ResourceOn,Owner:OwnerExternal,Target:"proxy.external:8080"}
+	default:
+		return cloneResourceFact(f.fact),errors.New("invalid action")
+	}
+	return cloneResourceFact(f.fact),nil
+}
+
+func (f *fakeCaptureAdapter) ports() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil),f.applyPorts...)
+}
+
+type orderedEngine struct {
+	inner *fakeEngine
+	events *[]string
+}
+
+func (e *orderedEngine) Prepare(ctx context.Context,c Candidate)(Deployment,error){return e.inner.Prepare(ctx,c)}
+func (e *orderedEngine) Activate(ctx context.Context,d Deployment)error{return e.inner.Activate(ctx,d)}
+func (e *orderedEngine) Observe(ctx context.Context)(Observation,error){return e.inner.Observe(ctx)}
+func (e *orderedEngine) Select(ctx context.Context,g,m string)error{return e.inner.Select(ctx,g,m)}
+func (e *orderedEngine) Stop(ctx context.Context)error{
+	if e.events!=nil { *e.events=append(*e.events,"engine.stop") }
+	return e.inner.Stop(ctx)
+}
+
+func openWithCapture(t *testing.T,j *memoryJournal,engine EngineAdapter,capture CaptureAdapter,epoch *atomic.Int64)(*Coordinator){
+	t.Helper()
+	c,err:=Open(t.Context(),j,engine,func(ctx context.Context)(int64,error){return epoch.Load(),ctx.Err()},
+		func(ctx context.Context,id int64)(Candidate,error){
+			name:=map[int64]string{1:"A",2:"B",3:"C"}[id]
+			return Candidate{PlanID:name,Selections:map[string]string{"Main":"DIRECT"}},ctx.Err()
+		},capture)
+	if err!=nil { t.Fatal(err) }
+	t.Cleanup(func(){
+		ctx,cancel:=context.WithTimeout(context.Background(),2*time.Second)
+		defer cancel()
+		if err:=c.Shutdown(ctx);err!=nil { t.Error(err) }
+	})
+	return c
+}
+
+func captureCommand(name,key string,generation Counter,payload Payload) Request {
+	return Request{ClientID:"capture-test",RequestID:key,CatalogEpoch:0,ExpectedGeneration:generation,Command:name,Payload:payload}
+}
+
+func TestCaptureStartAndSwitchUpdatePortWithoutLosingOriginalRequest(t *testing.T) {
+	j,engine,capture:=&memoryJournal{},&fakeEngine{},newFakeCaptureAdapter()
+	var epoch atomic.Int64
+	c:=openWithCapture(t,j,engine,capture,&epoch)
+	enabled:=true
+	start:=captureCommand("start","start",0,Payload{ProfileID:1,SystemProxy:&enabled})
+	if got:=execute(t,c,start);got.Status!=Succeeded||got.Active==nil||got.Resources.SystemProxy.Owner!=OwnerMimoX {
+		t.Fatalf("system proxy start failed: %+v",got)
+	}
+	switched:=captureCommand("switch","switch",1,Payload{ProfileID:2})
+	if got:=execute(t,c,switched);got.Status!=Succeeded||got.Active==nil||got.Active.ID!="B"||got.Resources.SystemProxy.Target!="127.0.0.1:11002" {
+		t.Fatalf("switch did not retarget system proxy: %+v",got)
+	}
+	if got:=capture.ports();!reflect.DeepEqual(got,[]int{11001,11002}) {
+		t.Fatalf("applied ports = %v",got)
+	}
+	snapshot,err:=c.Inspect(t.Context())
+	if err!=nil||snapshot.Status!=Active||!snapshot.Resources.SystemProxy.Requested {
+		t.Fatalf("inspect after switch = %+v, %v",snapshot,err)
+	}
+}
+
+func TestCaptureFailureKeepsHealthyEngineInDegraded(t *testing.T) {
+	j,engine,capture:=&memoryJournal{},&fakeEngine{},newFakeCaptureAdapter()
+	capture.applyErr=errors.New("registry access denied")
+	var epoch atomic.Int64
+	c:=openWithCapture(t,j,engine,capture,&epoch)
+	enabled:=true
+	got:=execute(t,c,captureCommand("start","denied",0,Payload{ProfileID:1,SystemProxy:&enabled}))
+	snapshot,err:=c.Inspect(t.Context())
+	if err!=nil||got.Status!=Failed||snapshot.Status!=Degraded||snapshot.Active==nil||snapshot.Resources.Core.Observed!=ResourceOn {
+		t.Fatalf("capture failure stopped or hid the local proxy: receipt=%+v snapshot=%+v err=%v",got,snapshot,err)
+	}
+	if c.ActiveDeployment()==nil {
+		t.Fatal("healthy local proxy is not available while system capture is degraded")
+	}
+}
+
+func TestCaptureSwitchFailureRollsSystemProxyBackToA(t *testing.T) {
+	j,engine,capture:=&memoryJournal{},&fakeEngine{},newFakeCaptureAdapter()
+	var epoch atomic.Int64
+	c:=openWithCapture(t,j,engine,capture,&epoch)
+	enabled:=true
+	if got:=execute(t,c,captureCommand("start","start",0,Payload{ProfileID:1,SystemProxy:&enabled}));got.Status!=Succeeded {
+		t.Fatalf("start: %+v",got)
+	}
+	engine.activate=func(_ context.Context,d Deployment)error{
+		if d.ID=="B" { return errors.New("injected B activation failure") }
+		return nil
+	}
+	got:=execute(t,c,captureCommand("switch","switch-fail",1,Payload{ProfileID:2}))
+	if got.Status!=Failed||got.Active==nil||got.Active.ID!="A"||got.Resources.SystemProxy.Target!="127.0.0.1:11001" {
+		t.Fatalf("failed B did not restore A and its proxy port: %+v",got)
+	}
+	if ports:=capture.ports();!reflect.DeepEqual(ports,[]int{11001,11001}) {
+		t.Fatalf("capture was not retargeted to rollback A: %v",ports)
+	}
+}
+
+func TestCaptureStopConflictCanBeRepairedAfterEngineStops(t *testing.T) {
+	j,engine,capture:=&memoryJournal{},&fakeEngine{},newFakeCaptureAdapter()
+	var epoch atomic.Int64
+	c:=openWithCapture(t,j,engine,capture,&epoch)
+	enabled:=true
+	if got:=execute(t,c,captureCommand("start","start",0,Payload{ProfileID:1,SystemProxy:&enabled}));got.Status!=Succeeded {
+		t.Fatalf("start: %+v",got)
+	}
+	capture.releaseErr=errors.New("mixed ownership")
+	stopped:=execute(t,c,captureCommand("stop","stop",1,Payload{}))
+	snapshot,err:=c.Inspect(t.Context())
+	if err!=nil||stopped.Status!=Failed||snapshot.Status!=Degraded||snapshot.Active!=nil||
+		snapshot.Resources.Core.Observed!=ResourceOff||snapshot.Resources.SystemProxy.Owner!=OwnerMixed {
+		t.Fatalf("stop did not preserve unresolved conflict: receipt=%+v snapshot=%+v err=%v",stopped,snapshot,err)
+	}
+	capture.releaseErr=nil
+	repaired:=execute(t,c,captureCommand("repairSystemProxy","repair",2,Payload{Action:"keepCurrent"}))
+	snapshot,err=c.Inspect(t.Context())
+	if err!=nil||repaired.Status!=Succeeded||snapshot.Status!=Idle||snapshot.Resources.SystemProxy.Owner!=OwnerExternal {
+		t.Fatalf("explicit repair did not settle stopped session: %+v %+v %v",repaired,snapshot,err)
+	}
+}
+
+func TestCaptureReleasePrecedesEngineStopAndExternalProxyDoesNotBlockIdle(t *testing.T) {
+	events:=[]string{}
+	j,inner,capture:=&memoryJournal{},&fakeEngine{},newFakeCaptureAdapter()
+	capture.events=&events
+	var epoch atomic.Int64
+	engine:=&orderedEngine{inner:inner,events:&events}
+	c:=openWithCapture(t,j,engine,capture,&epoch)
+	if got:=execute(t,c,captureCommand("start","start",0,Payload{ProfileID:1}));got.Status!=Succeeded {
+		t.Fatalf("start: %+v",got)
+	}
+	events=events[:0]
+	capture.externalOnRelease=true
+	got:=execute(t,c,captureCommand("stop","stop",1,Payload{}))
+	if got.Status!=Succeeded||got.Resources.SystemProxy.Owner!=OwnerExternal {
+		t.Fatalf("external proxy prevented Idle: %+v",got)
+	}
+	if len(events)<2||events[0]!="capture.release"||events[1]!="engine.stop" {
+		t.Fatalf("release order = %v",events)
+	}
+}
+
+func TestOpenReleasesCaptureBeforeReconcilingOldEngineAndReadsLegacyState(t *testing.T) {
+	events:=[]string{}
+	old:=&Deployment{ID:"old",PlanID:"old",MixedPort:12000}
+	j:=&memoryJournal{state:State{Status:Active,Active:old}}
+	inner,capture:=&fakeEngine{},newFakeCaptureAdapter()
+	capture.events=&events
+	var epoch atomic.Int64
+	engine:=&orderedEngine{inner:inner,events:&events}
+	c:=openWithCapture(t,j,engine,capture,&epoch)
+	snapshot,err:=c.Inspect(t.Context())
+	if err!=nil||snapshot.Status!=Idle||snapshot.Active!=nil||snapshot.Capabilities.SystemProxySupported!=true||
+		snapshot.Resources.Core.Observed!=ResourceOff||snapshot.Resources.SystemProxy.Observed!=ResourceOff {
+		t.Fatalf("legacy journal was not upgraded safely: %+v %v",snapshot,err)
+	}
+	if !reflect.DeepEqual(events,[]string{"capture.release","engine.stop"}) {
+		t.Fatalf("startup release order = %v",events)
+	}
+}
