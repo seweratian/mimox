@@ -445,7 +445,7 @@ func (c *Coordinator) drain() {
 	result := c.stop(ctx, s.Active)
 	s.Status, s.Active, s.Fault = result.status, result.deployment, result.failure
 	s.Capabilities, s.Resources = result.capabilities, cloneResources(result.resources)
-	if result.status == Idle {
+	if result.resources.Core.Observed == ResourceOff {
 		s.Cleanup = nil
 	}
 	for i := range s.Records {
