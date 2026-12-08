@@ -8,7 +8,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -28,6 +31,7 @@ import (
 // host's start and stop calls rather than by process signals.
 type controlPlane struct {
 	adapter *androidhost.Adapter
+	coord   *session.Coordinator
 	stop    func(context.Context) error
 }
 
@@ -95,7 +99,7 @@ func startControlPlane(dataDir string, bridge androidhost.HostBridge) (_ *contro
 	tasks.Go(func() {
 		scheduler.New(store, product.Refresh, func(error) {}).Run(requestCtx, ticker.C)
 	})
-	return &controlPlane{adapter: adapter, stop: func(ctx context.Context) error {
+	return &controlPlane{adapter: adapter, coord: coordinator, stop: func(ctx context.Context) error {
 		// Stop serving and refreshing, then release the VPN through the
 		// coordinator before closing the catalog and the data directory lock.
 		cancelRequests()
@@ -145,19 +149,19 @@ func stopInstance() error {
 	return err
 }
 
-// running returns the adapter for system events, without holding the lock
-// across the event: a revocation must not wait for a start or stop call.
-func running() (*androidhost.Adapter, error) {
+// running returns the adapter and coordinator for system events, without holding
+// the lock across the event: a revocation or stop must not wait for another call.
+func running() (*androidhost.Adapter, *session.Coordinator, error) {
 	instanceMu.Lock()
 	defer instanceMu.Unlock()
 	if instance == nil {
-		return nil, errors.New("the control plane is not running")
+		return nil, nil, errors.New("the control plane is not running")
 	}
-	return instance.adapter, nil
+	return instance.adapter, instance.coord, nil
 }
 
 func notifyRevoked() error {
-	a, err := running()
+	a, _, err := running()
 	if err != nil {
 		return err
 	}
@@ -167,7 +171,7 @@ func notifyRevoked() error {
 }
 
 func notifyVpnState(state string) error {
-	a, err := running()
+	a, _, err := running()
 	if err != nil {
 		return err
 	}
@@ -181,4 +185,84 @@ func notifyVpnState(state string) error {
 		return a.OnRevoked(ctx)
 	}
 	return errors.New("unknown VPN state " + state)
+}
+
+// requestStop submits a standard "stop" command to the session coordinator so
+// a Quick Settings tile tap settles the session cleanly to Idle (idempotent).
+func requestStop() error {
+	_, coord, err := running()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	return requestStopCoordinator(ctx, coord)
+}
+
+func requestStopCoordinator(ctx context.Context, coord *session.Coordinator) error {
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return err
+	}
+	const clientID = "android-host"
+	requestID := "tile-stop-" + hex.EncodeToString(raw[:])
+
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	wait := func() error {
+		select {
+		case <-ticker.C:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	var receipt session.Receipt
+	for {
+		snap, err := coord.Inspect(ctx)
+		if err != nil {
+			return err
+		}
+		if snap.Status == session.Idle && snap.Operation == nil {
+			return nil
+		}
+		receipt, err = coord.Submit(ctx, session.Request{
+			ClientID:           clientID,
+			RequestID:          requestID,
+			CatalogEpoch:       snap.CatalogEpoch,
+			ExpectedGeneration: snap.Generation,
+			Command:            "stop",
+		})
+		if err == nil {
+			break
+		}
+		var proto *session.ProtocolError
+		if !errors.As(err, &proto) || (proto.Code != "Busy" && proto.Code != "StaleGeneration" && proto.Code != "StaleEpoch") {
+			return err
+		}
+		if err := wait(); err != nil {
+			return err
+		}
+	}
+	for receipt.Status == session.Accepted {
+		if err := wait(); err != nil {
+			return err
+		}
+		updated, err := coord.Result(ctx, clientID, requestID, receipt.CatalogEpoch)
+		if err != nil {
+			return err
+		}
+		receipt = updated
+	}
+	if receipt.Status != session.Succeeded {
+		if receipt.Failure != nil {
+			return fmt.Errorf("%s: %s", receipt.Failure.Code, receipt.Failure.Message)
+		}
+		if receipt.RecoveryFailure != nil {
+			return fmt.Errorf("%s: %s", receipt.RecoveryFailure.Code, receipt.RecoveryFailure.Message)
+		}
+		return errors.New("session stop did not succeed")
+	}
+	return nil
 }

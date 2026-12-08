@@ -67,6 +67,12 @@ func mimoxV3NotifyVpnState(state *C.char) (out *C.char) {
 	return result(notifyVpnState(C.GoString(state)))
 }
 
+//export mimoxV3RequestStop
+func mimoxV3RequestStop() (out *C.char) {
+	defer guard(&out)
+	return result(requestStop())
+}
+
 //export mimoxV3Version
 func mimoxV3Version() *C.char {
 	return C.CString(version + " (protocol " + api.Version + ")")

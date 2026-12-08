@@ -1,0 +1,526 @@
+package winsvc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+const privilegedStage = "privileged"
+
+// Adapter implements session.PrivilegedAdapter over mimox-svc protocol v5.
+type Adapter struct {
+	dataDir string
+	client  Client
+	mu      sync.Mutex
+}
+
+var _ session.PrivilegedAdapter = (*Adapter)(nil)
+
+// New creates a Windows privileged capture adapter targeting pipeName (or
+// DefaultPipeName when empty).
+func New(dataDir, pipeName string) (*Adapter, error) {
+	return NewWithClient(dataDir, LineClient{Transport: PipeTransport{PipeName: pipeName}})
+}
+
+// NewWithClient constructs an adapter with an injectable Client (for tests).
+func NewWithClient(dataDir string, client Client) (*Adapter, error) {
+	if dataDir == "" {
+		return nil, errors.New("privileged adapter data directory is required")
+	}
+	if client == nil {
+		return nil, errors.New("privileged service client is required")
+	}
+	root, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	return &Adapter{dataDir: root, client: client}, nil
+}
+
+// Capabilities probes mimox-svc and classifies install, permission, protocol
+// version and NDIS driver availability.
+func (a *Adapter) Capabilities(ctx context.Context) session.PrivilegedCapabilities {
+	resp, err := a.client.Call(ctx, Request{Cmd: "status"})
+	if err != nil {
+		code, _ := classifyError(err)
+		return session.PrivilegedCapabilities{
+			ServiceAvailable: false,
+			Reason:           code,
+		}
+	}
+	if resp.Version != ProtocolVersion {
+		return session.PrivilegedCapabilities{
+			ServiceAvailable: true,
+			ServiceVersion:   resp.Version,
+			Reason:           "ProtocolMismatch",
+		}
+	}
+	return session.PrivilegedCapabilities{
+		ServiceAvailable:   true,
+		ServiceVersion:     resp.Version,
+		TunSupported:       true,
+		ProxifierSupported: true,
+		NdisAvailable:      resp.Ndis,
+	}
+}
+
+func observedMode(resp Response) string {
+	switch {
+	case resp.Running && resp.Only:
+		return session.PrivilegedTunOnly
+	case resp.Running:
+		return session.PrivilegedTun
+	case resp.Proxify:
+		return session.PrivilegedProxify
+	default:
+		return session.PrivilegedOff
+	}
+}
+
+func targetFor(mode, deploymentID string) string {
+	return mode + ":" + deploymentID
+}
+
+func classifyError(err error) (code, message string) {
+	switch {
+	case errors.Is(err, ErrServiceNotInstalled):
+		return "ServiceNotInstalled", "mimox-svc is not installed or not running"
+	case errors.Is(err, ErrAccessDenied):
+		return "AccessDenied", "access denied to the mimox-svc named pipe"
+	case errors.Is(err, ErrUnsupportedPlatform):
+		return "Unsupported", "Windows privileged capture is unavailable on this platform"
+	default:
+		return "ServiceUnavailable", err.Error()
+	}
+}
+
+func unavailableResource(requested bool, code, message string) session.ResourceFact {
+	return session.ResourceFact{
+		Requested: requested,
+		Observed:  session.ResourceUnavailable,
+		Owner:     session.OwnerNone,
+		Reason:    &session.ResourceReason{Code: code, Stage: privilegedStage, Message: message},
+	}
+}
+
+// Observe reads mimox-svc status and compares it against the private ownership receipt.
+func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, intent *session.PrivilegedIntent) (session.ResourceFact, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.observeLocked(ctx, deployment, intent)
+}
+
+func (a *Adapter) observeLocked(ctx context.Context, deployment *session.Deployment, intent *session.PrivilegedIntent) (session.ResourceFact, error) {
+	requested := intent != nil && intent.Mode != "" && intent.Mode != session.PrivilegedOff
+	receipt, receiptErr := a.loadReceipt()
+	if receiptErr != nil {
+		return session.ResourceFact{
+			Requested: requested,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Reason:    &session.ResourceReason{Code: "InvalidReceipt", Stage: privilegedStage, Message: receiptErr.Error()},
+		}, receiptErr
+	}
+
+	resp, err := a.client.Call(ctx, Request{Cmd: "status"})
+	if err != nil {
+		code, msg := classifyError(err)
+		if receipt != nil {
+			// We previously started the service, so losing contact while holding
+			// a receipt is an observable fault rather than clean unavailability.
+			return session.ResourceFact{
+				Requested: requested,
+				Observed:  session.ResourceUnknown,
+				Owner:     session.OwnerUnknown,
+				Target:    receipt.Target,
+				Reason:    &session.ResourceReason{Code: code, Stage: privilegedStage, Message: msg},
+			}, err
+		}
+		fact := unavailableResource(requested, code, msg)
+		if requested {
+			return fact, err
+		}
+		return fact, nil
+	}
+	if resp.Version != ProtocolVersion {
+		msg := fmt.Sprintf("mimox-svc protocol version %q is unsupported (need %q)", resp.Version, ProtocolVersion)
+		fact := unavailableResource(requested, "ProtocolMismatch", msg)
+		if requested || receipt != nil {
+			return fact, errors.New(msg)
+		}
+		return fact, nil
+	}
+
+	mode := observedMode(resp)
+	if mode == session.PrivilegedOff {
+		if receipt != nil {
+			msg := "mimox-svc stopped unexpectedly"
+			if resp.Stopped != "" {
+				msg = resp.Stopped
+			}
+			return session.ResourceFact{
+				Requested: requested,
+				Observed:  session.ResourceOff,
+				Owner:     session.OwnerNone,
+				Reason:    &session.ResourceReason{Code: "ServiceStopped", Stage: privilegedStage, Message: msg},
+			}, nil
+		}
+		if requested && intent.Mode == session.PrivilegedProxify && !resp.Ndis {
+			return unavailableResource(true, "DriverUnavailable", "Windows Packet Filter (NDIS) driver is not available"), nil
+		}
+		return session.ResourceFact{
+			Requested: requested,
+			Observed:  session.ResourceOff,
+			Owner:     session.OwnerNone,
+		}, nil
+	}
+
+	// Service is actively running (TUN or Proxify).
+	if receipt == nil {
+		fact := session.ResourceFact{
+			Requested: requested,
+			Observed:  session.ResourceOn,
+			Owner:     session.OwnerExternal,
+			Target:    mode,
+		}
+		if requested {
+			fact.Reason = &session.ResourceReason{
+				Code:    "ExternalConflict",
+				Stage:   privilegedStage,
+				Message: fmt.Sprintf("mimox-svc is already running %s outside this control plane", mode),
+			}
+		}
+		return fact, nil
+	}
+
+	if receipt.Mode != mode {
+		return session.ResourceFact{
+			Requested: requested,
+			Observed:  session.ResourceOn,
+			Owner:     session.OwnerMixed,
+			Target:    mode,
+			Reason: &session.ResourceReason{
+				Code:    "ExternalConflict",
+				Stage:   privilegedStage,
+				Message: fmt.Sprintf("mimox-svc is running %s instead of owned mode %s", mode, receipt.Mode),
+			},
+		}, nil
+	}
+
+	fact := session.ResourceFact{
+		Requested: requested,
+		Observed:  session.ResourceOn,
+		Owner:     session.OwnerMimoX,
+		Target:    receipt.Target,
+	}
+	if deployment != nil && receipt.DeploymentID != deployment.ID {
+		fact.Reason = &session.ResourceReason{
+			Code:    "TargetMismatch",
+			Stage:   privilegedStage,
+			Message: "mimox-svc points at a different deployment",
+		}
+	}
+	if requested && intent.Mode != mode {
+		fact.Reason = &session.ResourceReason{
+			Code:    "ModeMismatch",
+			Stage:   privilegedStage,
+			Message: fmt.Sprintf("mimox-svc runs %s instead of requested %s", mode, intent.Mode),
+		}
+	}
+	return fact, nil
+}
+
+// Apply transitions mimox-svc to the requested privileged mode for deployment.
+func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent session.PrivilegedIntent) (session.ResourceFact, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if err := ValidateIntent(intent); err != nil {
+		return session.ResourceFact{
+			Requested: intent.Mode != session.PrivilegedOff,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Reason:    &session.ResourceReason{Code: "InvalidRequest", Stage: privilegedStage, Message: err.Error()},
+		}, err
+	}
+	if intent.Mode == session.PrivilegedOff {
+		return a.releaseLocked(ctx)
+	}
+
+	if d.PrivilegedSocksPort < 1 || d.PrivilegedSocksPort > 65535 ||
+		!accountRe.MatchString(d.PrivilegedSocksUser) || !accountRe.MatchString(d.PrivilegedSocksPass) {
+		err := errors.New("deployment has no valid privileged SOCKS5 upstream listener")
+		return session.ResourceFact{
+			Requested: true,
+			Observed:  session.ResourceOff,
+			Owner:     session.OwnerNone,
+			Reason:    &session.ResourceReason{Code: "UpstreamUnavailable", Stage: privilegedStage, Message: err.Error()},
+		}, err
+	}
+
+	receipt, receiptErr := a.loadReceipt()
+	if receiptErr != nil {
+		return session.ResourceFact{
+			Requested: true,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Reason:    &session.ResourceReason{Code: "InvalidReceipt", Stage: privilegedStage, Message: receiptErr.Error()},
+		}, receiptErr
+	}
+
+	status, err := a.client.Call(ctx, Request{Cmd: "status"})
+	if err != nil {
+		code, msg := classifyError(err)
+		return unavailableResource(true, code, msg), err
+	}
+	if status.Version != ProtocolVersion {
+		msg := fmt.Sprintf("mimox-svc protocol version %q is unsupported (need %q)", status.Version, ProtocolVersion)
+		return unavailableResource(true, "ProtocolMismatch", msg), errors.New(msg)
+	}
+	if intent.Mode == session.PrivilegedProxify && !status.Ndis {
+		msg := "Windows Packet Filter (NDIS) driver is not available"
+		return unavailableResource(true, "DriverUnavailable", msg), errors.New(msg)
+	}
+
+	currentMode := observedMode(status)
+	if currentMode != session.PrivilegedOff && receipt == nil {
+		msg := fmt.Sprintf("mimox-svc is already running %s outside this control plane", currentMode)
+		return session.ResourceFact{
+			Requested: true,
+			Observed:  session.ResourceOn,
+			Owner:     session.OwnerExternal,
+			Target:    currentMode,
+			Reason:    &session.ResourceReason{Code: "ExternalConflict", Stage: privilegedStage, Message: msg},
+		}, errors.New(msg)
+	}
+	if currentMode != session.PrivilegedOff && receipt != nil && receipt.Mode != currentMode {
+		msg := fmt.Sprintf("mimox-svc is running %s instead of owned mode %s", currentMode, receipt.Mode)
+		return session.ResourceFact{
+			Requested: true,
+			Observed:  session.ResourceOn,
+			Owner:     session.OwnerMixed,
+			Target:    currentMode,
+			Reason:    &session.ResourceReason{Code: "ExternalConflict", Stage: privilegedStage, Message: msg},
+		}, errors.New(msg)
+	}
+
+	// TUN and Proxify are mutually exclusive in mimox-svc: stop the previous
+	// owned mode before switching families.
+	wantProxify := intent.Mode == session.PrivilegedProxify
+	if currentMode != session.PrivilegedOff && (currentMode == session.PrivilegedProxify) != wantProxify {
+		stopCmd := "stop"
+		if currentMode == session.PrivilegedProxify {
+			stopCmd = "proxify_stop"
+		}
+		if stopResp, stopErr := a.client.Call(ctx, Request{Cmd: stopCmd}); stopErr != nil || !stopResp.OK {
+			err := stopErr
+			if err == nil {
+				err = errors.New(stopResp.Error)
+			}
+			fact, _ := a.observeLocked(ctx, &d, &intent)
+			return fact, fmt.Errorf("stop previous privileged mode %s: %w", currentMode, err)
+		}
+	}
+
+	rules, err := buildRules(intent.Rules)
+	if err != nil {
+		return session.ResourceFact{
+			Requested: true,
+			Observed:  session.ResourceOff,
+			Owner:     session.OwnerNone,
+			Reason:    &session.ResourceReason{Code: "InvalidRequest", Stage: privilegedStage, Message: err.Error()},
+		}, err
+	}
+
+	tun := &TunRequest{
+		CorePort: d.PrivilegedSocksPort,
+		User:     d.PrivilegedSocksUser,
+		Pass:     d.PrivilegedSocksPass,
+		Rules:    rules,
+		Stack:    intent.Stack,
+		MTU:      intent.MTU,
+		IPv6:     intent.IPv6,
+		Only:     intent.Mode == session.PrivilegedTunOnly,
+	}
+	cmd := "start"
+	if wantProxify {
+		cmd = "proxify"
+		tun.Engine = "ndis"
+	}
+
+	nextReceipt := ownershipReceipt{
+		Mode:         intent.Mode,
+		Target:       targetFor(intent.Mode, d.ID),
+		DeploymentID: d.ID,
+	}
+	if err := a.saveReceipt(nextReceipt); err != nil {
+		return session.ResourceFact{
+			Requested: true,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Reason:    &session.ResourceReason{Code: "ReceiptFailed", Stage: privilegedStage, Message: err.Error()},
+		}, err
+	}
+
+	resp, callErr := a.client.Call(ctx, Request{Cmd: cmd, Tun: tun})
+	if callErr != nil || !resp.OK {
+		err := callErr
+		if err == nil {
+			err = errors.New(resp.Error)
+		}
+		// Clean up the receipt if the service is actually off.
+		if st, stErr := a.client.Call(ctx, Request{Cmd: "status"}); stErr == nil && observedMode(st) == session.PrivilegedOff {
+			_ = a.removeReceipt()
+		}
+		fact, _ := a.observeLocked(ctx, &d, &intent)
+		if fact.Reason == nil {
+			fact.Reason = &session.ResourceReason{Code: "ApplyFailed", Stage: privilegedStage, Message: err.Error()}
+		}
+		return fact, err
+	}
+
+	fact, obsErr := a.observeLocked(ctx, &d, &intent)
+	if obsErr != nil {
+		return fact, obsErr
+	}
+	if fact.Observed != session.ResourceOn || fact.Owner != session.OwnerMimoX || fact.Target != nextReceipt.Target {
+		return fact, errors.New("mimox-svc did not confirm the requested mode")
+	}
+	return fact, nil
+}
+
+// Release stops any privileged mode owned by this control plane and confirms
+// the service is off. An externally owned or uninstalled service is left alone.
+func (a *Adapter) Release(ctx context.Context) (session.ResourceFact, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.releaseLocked(ctx)
+}
+
+func (a *Adapter) releaseLocked(ctx context.Context) (session.ResourceFact, error) {
+	receipt, receiptErr := a.loadReceipt()
+	if receiptErr != nil {
+		return session.ResourceFact{
+			Requested: false,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Reason:    &session.ResourceReason{Code: "InvalidReceipt", Stage: privilegedStage, Message: receiptErr.Error()},
+		}, receiptErr
+	}
+
+	status, err := a.client.Call(ctx, Request{Cmd: "status"})
+	if err != nil {
+		code, msg := classifyError(err)
+		if errors.Is(err, ErrServiceNotInstalled) || errors.Is(err, ErrUnsupportedPlatform) {
+			_ = a.removeReceipt()
+			return unavailableResource(false, code, msg), nil
+		}
+		if receipt == nil {
+			return unavailableResource(false, code, msg), nil
+		}
+		return session.ResourceFact{
+			Requested: false,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Target:    receipt.Target,
+			Reason:    &session.ResourceReason{Code: code, Stage: privilegedStage, Message: msg},
+		}, err
+	}
+	if status.Version != ProtocolVersion {
+		msg := fmt.Sprintf("mimox-svc protocol version %q is unsupported (need %q)", status.Version, ProtocolVersion)
+		if receipt == nil {
+			return unavailableResource(false, "ProtocolMismatch", msg), nil
+		}
+		return unavailableResource(false, "ProtocolMismatch", msg), errors.New(msg)
+	}
+
+	currentMode := observedMode(status)
+	if receipt == nil {
+		if currentMode == session.PrivilegedOff {
+			return session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone}, nil
+		}
+		// Running externally: never stop a service we do not own.
+		return session.ResourceFact{
+			Requested: false,
+			Observed:  session.ResourceOn,
+			Owner:     session.OwnerExternal,
+			Target:    currentMode,
+		}, nil
+	}
+
+	if currentMode != session.PrivilegedOff && receipt.Mode != currentMode {
+		msg := fmt.Sprintf("mimox-svc runs %s instead of owned mode %s; refusing to overwrite external takeover", currentMode, receipt.Mode)
+		return session.ResourceFact{
+			Requested: false,
+			Observed:  session.ResourceOn,
+			Owner:     session.OwnerMixed,
+			Target:    currentMode,
+			Reason:    &session.ResourceReason{Code: "ExternalConflict", Stage: privilegedStage, Message: msg},
+		}, errors.New(msg)
+	}
+
+	if status.Running {
+		if resp, err := a.client.Call(ctx, Request{Cmd: "stop"}); err != nil || !resp.OK {
+			if err == nil {
+				err = errors.New(resp.Error)
+			}
+			return session.ResourceFact{
+				Requested: false,
+				Observed:  session.ResourceUnknown,
+				Owner:     session.OwnerUnknown,
+				Target:    receipt.Target,
+				Reason:    &session.ResourceReason{Code: "ReleaseFailed", Stage: privilegedStage, Message: err.Error()},
+			}, err
+		}
+	}
+	if status.Proxify {
+		if resp, err := a.client.Call(ctx, Request{Cmd: "proxify_stop"}); err != nil || !resp.OK {
+			if err == nil {
+				err = errors.New(resp.Error)
+			}
+			return session.ResourceFact{
+				Requested: false,
+				Observed:  session.ResourceUnknown,
+				Owner:     session.OwnerUnknown,
+				Target:    receipt.Target,
+				Reason:    &session.ResourceReason{Code: "ReleaseFailed", Stage: privilegedStage, Message: err.Error()},
+			}, err
+		}
+	}
+
+	after, err := a.client.Call(ctx, Request{Cmd: "status"})
+	if err != nil {
+		code, msg := classifyError(err)
+		return session.ResourceFact{
+			Requested: false,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Target:    receipt.Target,
+			Reason:    &session.ResourceReason{Code: code, Stage: privilegedStage, Message: msg},
+		}, err
+	}
+	if observedMode(after) != session.PrivilegedOff {
+		err := errors.New("mimox-svc still reports an active mode after stop")
+		return session.ResourceFact{
+			Requested: false,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Target:    receipt.Target,
+			Reason:    &session.ResourceReason{Code: "ReleaseFailed", Stage: privilegedStage, Message: err.Error()},
+		}, err
+	}
+	if err := a.removeReceipt(); err != nil {
+		return session.ResourceFact{
+			Requested: false,
+			Observed:  session.ResourceUnknown,
+			Owner:     session.OwnerUnknown,
+			Reason:    &session.ResourceReason{Code: "ReceiptFailed", Stage: privilegedStage, Message: err.Error()},
+		}, err
+	}
+	return session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone}, nil
+}

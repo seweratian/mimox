@@ -27,6 +27,9 @@ type rendered struct {
 	mixed        int
 	controller   string
 	secret       string
+	privPort     int
+	privUser     string
+	privPass     string
 	bindings     catalog.Config
 	endpoints    []socksEndpoint
 	reservations []io.Closer
@@ -42,7 +45,11 @@ func (r *rendered) close() error {
 }
 
 func render(ctx context.Context, candidate session.Candidate, gateway *Gateway) (*rendered, error) {
-	return renderWith(ctx, candidate, gateway, false)
+	return renderWith(ctx, candidate, gateway, false, false)
+}
+
+func renderFor(ctx context.Context, candidate session.Candidate, gateway *Gateway, privilegedUpstream bool) (*rendered, error) {
+	return renderWith(ctx, candidate, gateway, false, privilegedUpstream)
 }
 
 // Hosted is a deployment rendered for a platform host that runs the stock
@@ -60,7 +67,7 @@ type Hosted struct {
 // at start, as the stock engine's managed options allow. The loopback ports
 // are released on return, as Prepare releases them before Activate.
 func RenderHosted(ctx context.Context, candidate session.Candidate) (Hosted, error) {
-	r, err := renderWith(ctx, candidate, nil, true)
+	r, err := renderWith(ctx, candidate, nil, true, false)
 	if err != nil {
 		return Hosted{}, err
 	}
@@ -70,7 +77,7 @@ func RenderHosted(ctx context.Context, candidate session.Candidate) (Hosted, err
 	return Hosted{Mihomo: r.mihomo, Xray: r.xray, MixedPort: r.mixed, Secret: r.secret, Bindings: r.bindings}, nil
 }
 
-func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted bool) (_ *rendered, err error) {
+func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted, privilegedUpstream bool) (_ *rendered, err error) {
 	if candidate.PlanID == "" || len(candidate.Unbound) != 0 {
 		return nil, errors.New("semantic plan has missing or conflicting runtime bindings")
 	}
@@ -94,6 +101,21 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 			return nil, err
 		}
 		r.controller = address(controller)
+		if privilegedUpstream {
+			port, err := r.reserve(ctx, true)
+			if err != nil {
+				return nil, err
+			}
+			user, err := randomToken(12)
+			if err != nil {
+				return nil, err
+			}
+			pass, err := randomToken(16)
+			if err != nil {
+				return nil, err
+			}
+			r.privPort, r.privUser, r.privPass = port, user, pass
+		}
 	}
 	if r.secret, err = randomToken(32); err != nil {
 		return nil, err
@@ -187,6 +209,26 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 	}
 	if err := renderGateway(config, gateway); err != nil {
 		return nil, err
+	}
+	if r.privPort != 0 {
+		// Dedicated authenticated loopback SOCKS5 listener for the Windows
+		// privileged service (mimox-svc); the unauthenticated mixed-port stays
+		// untouched for desktop system proxy users.
+		privListener := catalog.Config{
+			"name":   "mimox-privileged-socks",
+			"type":   "socks",
+			"listen": loopback,
+			"port":   r.privPort,
+			"udp":    true,
+			"users": []any{
+				catalog.Config{"username": r.privUser, "password": r.privPass},
+			},
+		}
+		if existing, ok := config["listeners"].([]any); ok {
+			config["listeners"] = append(existing, privListener)
+		} else {
+			config["listeners"] = []any{privListener}
+		}
 	}
 	if profile, ok := config["profile"].(catalog.Config); ok {
 		// Controller readback against the captured choices is the only restore

@@ -41,10 +41,14 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   settings get
   settings set FILE
   compile preview PROFILE_ID
-  session start PROFILE_ID [--sysproxy]
-  session switch PROFILE_ID [--sysproxy]
+  status [--json]
+  connect PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]
+  privileged set off|tun|tun_only|proxify
+  session start PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]
+  session switch PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]
   session sysproxy on|off
   session sysproxy repair --action restore|keep
+  session privileged set off|tun|tun_only|proxify
   session select GROUP MEMBER
   session stop
   session inspect [--json]
@@ -74,7 +78,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		return err
 	}
-	if flags.NArg() < 2 {
+	if flags.NArg() < 1 {
+		flags.Usage()
+		return errors.New("a command is required")
+	}
+	command := flags.Args()
+	if command[0] != "status" && command[0] != "connect" && len(command) < 2 {
 		flags.Usage()
 		return errors.New("a command and subcommand are required")
 	}
@@ -92,8 +101,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer ctl.Close()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	command := flags.Args()
-	return (cli{client: ctl, out: stdout}).execute(ctx, command[0], command[1], command[2:])
+	c := cli{client: ctl, out: stdout}
+	if command[0] == "status" {
+		return c.execute(ctx, "session", "inspect", command[1:])
+	}
+	if command[0] == "connect" {
+		return c.connect(ctx, command[1:])
+	}
+	return c.execute(ctx, command[0], command[1], command[2:])
 }
 
 type cli struct {
@@ -180,11 +195,18 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		}
 		return c.show(ctx, http.MethodPost, "/v1/session/delay", request)
 	case "session/start", "session/switch":
-		id, sysproxy, err := sessionDeployArgs(args)
+		id, sysproxy, priv, err := sessionDeployArgs(args)
 		if err != nil {
-			return fmt.Errorf("usage: session %s PROFILE_ID [--sysproxy]: %w", action, err)
+			return fmt.Errorf("usage: session %s PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]: %w", action, err)
 		}
-		return c.submit(ctx, action, session.Payload{ProfileID: id, SystemProxy: sysproxy})
+		return c.submit(ctx, action, session.Payload{ProfileID: id, SystemProxy: sysproxy, Privileged: priv})
+	case "privileged/set":
+		return c.setPrivilegedArgs(ctx, args)
+	case "session/privileged":
+		if len(args) >= 1 && args[0] == "set" {
+			return c.setPrivilegedArgs(ctx, args[1:])
+		}
+		return errors.New("usage: session privileged set off|tun|tun_only|proxify")
 	case "session/sysproxy":
 		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 			enabled := args[0] == "on"
@@ -244,34 +266,102 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 	}
 }
 
-func sessionDeployArgs(args []string) (wire.ID, *bool, error) {
+func parsePrivilegedMode(mode string) (*session.PrivilegedIntent, error) {
+	switch mode {
+	case session.PrivilegedOff, session.PrivilegedTun, session.PrivilegedTunOnly, session.PrivilegedProxify:
+		return &session.PrivilegedIntent{Mode: mode}, nil
+	default:
+		return nil, fmt.Errorf("invalid privileged mode %q (expected off, tun, tun_only or proxify)", mode)
+	}
+}
+
+func (c cli) setPrivilegedArgs(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: privileged set off|tun|tun_only|proxify")
+	}
+	intent, err := parsePrivilegedMode(args[0])
+	if err != nil {
+		return err
+	}
+	return c.submit(ctx, "set_privileged", session.Payload{Privileged: intent})
+}
+
+func (c cli) connect(ctx context.Context, args []string) error {
+	id, sysproxy, priv, err := sessionDeployArgs(args)
+	if err != nil {
+		return fmt.Errorf("usage: connect PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]: %w", err)
+	}
+	data, err := c.request(ctx, http.MethodGet, "/v1/session/inspect", nil, maxResponse)
+	if err != nil {
+		return err
+	}
+	var snap session.Snapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return fmt.Errorf("read session snapshot: %w", err)
+	}
+	cmd := "start"
+	if snap.Active != nil {
+		cmd = "switch"
+	}
+	return c.submit(ctx, cmd, session.Payload{ProfileID: id, SystemProxy: sysproxy, Privileged: priv})
+}
+
+func sessionDeployArgs(args []string) (wire.ID, *bool, *session.PrivilegedIntent, error) {
 	var raw string
 	requested := false
-	for _, arg := range args {
+	var priv *session.PrivilegedIntent
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--sysproxy" {
 			if requested {
-				return 0, nil, errors.New("duplicate --sysproxy")
+				return 0, nil, nil, errors.New("duplicate --sysproxy")
 			}
 			requested = true
 			continue
 		}
+		if mode, ok := strings.CutPrefix(arg, "--privileged="); ok {
+			if priv != nil {
+				return 0, nil, nil, errors.New("duplicate --privileged")
+			}
+			parsed, err := parsePrivilegedMode(mode)
+			if err != nil {
+				return 0, nil, nil, err
+			}
+			priv = parsed
+			continue
+		}
+		if arg == "--privileged" {
+			if priv != nil {
+				return 0, nil, nil, errors.New("duplicate --privileged")
+			}
+			if i+1 >= len(args) {
+				return 0, nil, nil, errors.New("--privileged requires a mode")
+			}
+			i++
+			parsed, err := parsePrivilegedMode(args[i])
+			if err != nil {
+				return 0, nil, nil, err
+			}
+			priv = parsed
+			continue
+		}
 		if strings.HasPrefix(arg, "-") || raw != "" {
-			return 0, nil, errors.New("unexpected option or argument")
+			return 0, nil, nil, errors.New("unexpected option or argument")
 		}
 		raw = arg
 	}
 	if raw == "" {
-		return 0, nil, errors.New("profile ID is required")
+		return 0, nil, nil, errors.New("profile ID is required")
 	}
 	id, err := profileID(raw)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	if !requested {
-		return id, nil, nil
+		return id, nil, priv, nil
 	}
 	enabled := true
-	return id, &enabled, nil
+	return id, &enabled, priv, nil
 }
 
 func (c cli) inspect(ctx context.Context) error {
@@ -296,6 +386,20 @@ func (c cli) inspect(ctx context.Context) error {
 		b.WriteString("System proxy: unsupported on this platform\n")
 	} else {
 		writeResource(&b, "System proxy", snapshot.Resources.SystemProxy)
+	}
+	if p := snapshot.Capabilities.Privileged; p != nil {
+		fmt.Fprintf(&b, "Privileged service: available %t", p.ServiceAvailable)
+		if p.ServiceVersion != "" {
+			fmt.Fprintf(&b, "  version %s", p.ServiceVersion)
+		}
+		fmt.Fprintf(&b, "  tun %t  proxify %t  ndis %t", p.TunSupported, p.ProxifierSupported, p.NdisAvailable)
+		if p.Reason != "" {
+			fmt.Fprintf(&b, "  reason %s", p.Reason)
+		}
+		b.WriteByte('\n')
+	}
+	if snapshot.Resources.Privileged != nil {
+		writeResource(&b, "Privileged", *snapshot.Resources.Privileged)
 	}
 	_, err = io.WriteString(c.out, b.String())
 	return err

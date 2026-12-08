@@ -15,6 +15,12 @@ const (
 	OwnerExternal = "external"
 	OwnerMixed    = "mixed"
 	OwnerUnknown  = "unknown"
+
+	// Privileged capture modes for Windows mimox-svc.
+	PrivilegedOff     = "off"
+	PrivilegedTun     = "tun"
+	PrivilegedTunOnly = "tun_only"
+	PrivilegedProxify = "proxify"
 )
 
 type ResourceReason struct {
@@ -33,12 +39,42 @@ type ResourceFact struct {
 }
 
 type Resources struct {
-	Core        ResourceFact `json:"core"`
-	SystemProxy ResourceFact `json:"systemProxy"`
+	Core        ResourceFact  `json:"core"`
+	SystemProxy ResourceFact  `json:"systemProxy"`
+	Privileged  *ResourceFact `json:"privileged,omitempty"`
+}
+
+// PrivilegedCapabilities reports whether a privileged capture service
+// (such as Windows mimox-svc) is installed, compatible and has NDIS available.
+type PrivilegedCapabilities struct {
+	ServiceAvailable   bool   `json:"serviceAvailable"`
+	ServiceVersion     string `json:"serviceVersion,omitempty"`
+	TunSupported       bool   `json:"tunSupported"`
+	ProxifierSupported bool   `json:"proxifierSupported"`
+	NdisAvailable      bool   `json:"ndisAvailable"`
+	Reason             string `json:"reason,omitempty"`
 }
 
 type Capabilities struct {
-	SystemProxySupported bool `json:"systemProxySupported"`
+	SystemProxySupported bool                    `json:"systemProxySupported"`
+	Privileged           *PrivilegedCapabilities `json:"privileged,omitempty"`
+}
+
+// PrivilegedRule is one structured per-program rule for TUN / process proxy.
+type PrivilegedRule struct {
+	Kind     string `json:"kind"`
+	Pattern  string `json:"pattern"`
+	Action   string `json:"action"`
+	Children bool   `json:"children,omitempty"`
+}
+
+// PrivilegedIntent describes the desired privileged capture configuration.
+type PrivilegedIntent struct {
+	Mode  string           `json:"mode"`
+	Stack string           `json:"stack,omitempty"`
+	MTU   int              `json:"mtu,omitempty"`
+	IPv6  bool             `json:"ipv6,omitempty"`
+	Rules []PrivilegedRule `json:"rules,omitempty"`
 }
 
 type CaptureAdapter interface {
@@ -47,6 +83,15 @@ type CaptureAdapter interface {
 	Apply(context.Context, Deployment) (ResourceFact, error)
 	Release(context.Context) (ResourceFact, error)
 	Repair(context.Context, string) (ResourceFact, error)
+}
+
+// PrivilegedAdapter drives an optional privileged capture helper (Windows
+// mimox-svc) separately from user-scoped system proxy capture.
+type PrivilegedAdapter interface {
+	Capabilities(context.Context) PrivilegedCapabilities
+	Observe(context.Context, *Deployment, *PrivilegedIntent) (ResourceFact, error)
+	Apply(context.Context, Deployment, PrivilegedIntent) (ResourceFact, error)
+	Release(context.Context) (ResourceFact, error)
 }
 
 func unavailableFact(requested bool) ResourceFact {
@@ -68,6 +113,37 @@ func cloneResourceFact(f ResourceFact) ResourceFact {
 	return f
 }
 
+func cloneResourceFactPtr(f *ResourceFact) *ResourceFact {
+	if f == nil {
+		return nil
+	}
+	c := cloneResourceFact(*f)
+	return &c
+}
+
 func cloneResources(r Resources) Resources {
-	return Resources{Core: cloneResourceFact(r.Core), SystemProxy: cloneResourceFact(r.SystemProxy)}
+	return Resources{
+		Core:        cloneResourceFact(r.Core),
+		SystemProxy: cloneResourceFact(r.SystemProxy),
+		Privileged:  cloneResourceFactPtr(r.Privileged),
+	}
+}
+
+func cloneCapabilities(c Capabilities) Capabilities {
+	if c.Privileged != nil {
+		p := *c.Privileged
+		c.Privileged = &p
+	}
+	return c
+}
+
+func clonePrivilegedIntent(p *PrivilegedIntent) *PrivilegedIntent {
+	if p == nil {
+		return nil
+	}
+	copy := *p
+	if len(p.Rules) > 0 {
+		copy.Rules = append([]PrivilegedRule(nil), p.Rules...)
+	}
+	return &copy
 }

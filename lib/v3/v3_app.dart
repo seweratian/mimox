@@ -346,6 +346,8 @@ class _OverviewPage extends StatelessWidget {
     if (s == null) return Center(child: Text(tr('正在读取会话...')));
     final active = s.active;
     final proxy = s.systemProxy;
+    final privileged = s.privileged;
+    final privCaps = c.capabilities.privileged;
     final supported = c.capabilities.systemProxySupported;
     final profile = c.profiles.where((p) => p.id == active?.profileId);
     return ListView(
@@ -401,9 +403,23 @@ class _OverviewPage extends StatelessWidget {
               title: tr('系统代理'),
               resource: proxy,
             ),
+            if (privileged != null)
+              _ResourceCard(
+                key: const Key('v3-privileged-card'),
+                title: tr('特权流量接管'),
+                resource: privileged,
+              ),
           ],
         ),
         const SizedBox(height: 12),
+        if (privCaps != null)
+          _PrivilegedSection(
+            key: const Key('v3-privileged-section'),
+            controller: c,
+            caps: privCaps,
+            resource: privileged,
+            active: active != null,
+          ),
         _Section(
           title: tr('系统代理'),
           children: [
@@ -451,6 +467,108 @@ class _OverviewPage extends StatelessWidget {
             ],
           ],
         ),
+      ],
+    );
+  }
+}
+
+class _PrivilegedSection extends StatelessWidget {
+  const _PrivilegedSection({
+    super.key,
+    required this.controller,
+    required this.caps,
+    required this.resource,
+    required this.active,
+  });
+
+  final V3Controller controller;
+  final V3PrivilegedCapabilities caps;
+  final V3Resource? resource;
+  final bool active;
+
+  String _currentMode() {
+    final r = resource;
+    if (r == null || r.observed != 'on') return 'off';
+    final target = r.target;
+    if (target.startsWith('tun_only:') || target == 'tun_only') {
+      return 'tun_only';
+    }
+    if (target.startsWith('tun:') || target == 'tun') return 'tun';
+    if (target.startsWith('proxify:') || target == 'proxify') return 'proxify';
+    return 'off';
+  }
+
+  String _reasonHint(String code) => switch (code) {
+    'ServiceNotInstalled' => tr('未安装或未运行 mimox-svc 特权服务'),
+    'AccessDenied' => tr('无权访问 mimox-svc 管道（请以安装服务的账户运行）'),
+    'ProtocolMismatch' => tr('mimox-svc 协议版本不兼容，请更新服务'),
+    'DriverUnavailable' => tr('未检测到 Windows Packet Filter (NDIS) 驱动'),
+    _ => code,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _currentMode();
+    final scheme = Theme.of(context).colorScheme;
+    final canTun = caps.serviceAvailable && caps.tunSupported && active;
+    final canProxify =
+        caps.serviceAvailable &&
+        caps.proxifierSupported &&
+        caps.ndisAvailable &&
+        active;
+    final canOff = active || current != 'off';
+    final modes = [
+      ('off', tr('关闭'), canOff),
+      ('tun', tr('全局 TUN'), canTun),
+      ('tun_only', tr('仅规则进程 TUN'), canTun),
+      ('proxify', tr('进程代理 (NDIS)'), canProxify),
+    ];
+    return _Section(
+      title: tr('特权流量接管（TUN / 进程代理）'),
+      children: [
+        Text(
+          caps.serviceAvailable
+              ? tr('服务状态：已连接（协议 v{0}）', [
+                  caps.serviceVersion.isEmpty ? '?' : caps.serviceVersion,
+                ])
+              : tr('服务状态：不可用（{0}）', [_reasonHint(caps.reason)]),
+        ),
+        if (caps.serviceAvailable)
+          Text(
+            caps.ndisAvailable
+                ? tr('NDIS 驱动：已就绪')
+                : tr('NDIS 驱动：未检测到（进程代理不可用）'),
+          ),
+        if (caps.reason.isNotEmpty && caps.serviceAvailable)
+          Text(_reasonHint(caps.reason), style: TextStyle(color: scheme.error)),
+        if (resource?.reason != null &&
+            resource!.reason!.code != caps.reason) ...[
+          const SizedBox(height: 4),
+          Text(
+            '${resource!.reason!.code}: ${resource!.reason!.message}',
+            style: TextStyle(color: scheme.error),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (mode, label, enabled) in modes)
+              ChoiceChip(
+                key: Key('v3-priv-$mode'),
+                label: Text(label),
+                selected: current == mode,
+                onSelected: enabled && !controller.busy && mode != current
+                    ? (_) => controller.setPrivilegedMode(mode)
+                    : null,
+              ),
+          ],
+        ),
+        if (!active && caps.serviceAvailable) ...[
+          const SizedBox(height: 6),
+          Text(tr('连接后再切换特权模式'), style: Theme.of(context).textTheme.bodySmall),
+        ],
       ],
     );
   }

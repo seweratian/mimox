@@ -38,8 +38,10 @@ import io.github.seweratian.mimox.v3.V3ControlPlaneBridge
 import io.github.seweratian.mimox.v3.V3EstablishedTun
 import io.github.seweratian.mimox.v3.V3Grant
 import io.github.seweratian.mimox.v3.V3Platform
+import io.github.seweratian.mimox.v3.routeV3ActionStop
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs mihomo behind a VpnService, in the separate `:core` process so the
@@ -68,6 +70,8 @@ class CoreVpnService : VpnService() {
     private val v3Worker = Executors.newSingleThreadExecutor()
     @Volatile private var v3ControlPlaneStarted = false
     @Volatile private var v3HostInstance: V3AndroidHost? = null
+    private val v3XrayLock = Any()
+    private var v3XrayProcess: Process? = null
 
     private fun getOrCreateV3Host(): V3AndroidHost {
         v3HostInstance?.let { return it }
@@ -124,6 +128,18 @@ class CoreVpnService : VpnService() {
         ): String? = NativeCore.nativeStart(homeDir, configPath, tunFd, controllerSocket, secret, xrayBin)
 
         override fun nativeStop() = NativeCore.nativeStop()
+
+        override fun validateXray(xrayBin: String, xrayConfigPath: String): String? =
+            validateV3XrayProcess(xrayBin, xrayConfigPath)
+
+        override fun startXray(xrayBin: String, xrayConfigPath: String): String? =
+            startV3XrayProcess(xrayBin, xrayConfigPath)
+
+        override fun stopXray() = stopV3XrayProcess()
+
+        override fun isXrayAlive(): Boolean = synchronized(v3XrayLock) {
+            v3XrayProcess?.isAlive == true
+        }
 
         override fun closeFd(fd: Int) {
             ParcelFileDescriptor.adoptFd(fd).close()
@@ -420,7 +436,25 @@ class CoreVpnService : VpnService() {
             CoreProtocol.ACTION_V3_STOP_CONTROL_PLANE -> {
                 v3Worker.execute { stopV3ControlPlaneOnWorker() }
             }
-            CoreProtocol.ACTION_STOP -> stop(null)
+            CoreProtocol.ACTION_STOP -> {
+                val v3Host = v3HostInstance
+                if (!coreRunning && (state == State.IDLE || state == State.ERROR) && v3Host?.isActive() == true) {
+                    v3Worker.execute {
+                        routeV3ActionStop(
+                            requestControlPlaneStop = {
+                                if (v3ControlPlaneStarted) {
+                                    V3ControlPlaneBridge.requestStop()
+                                } else {
+                                    V3BridgeResult.Unavailable("V3 control plane not started")
+                                }
+                            },
+                            fallbackLocalStop = { v3Host.stop() },
+                        )
+                    }
+                } else {
+                    stop(null)
+                }
+            }
             CoreProtocol.ACTION_NODE_PREV, CoreProtocol.ACTION_NODE_NEXT -> {
                 val delta = if (intent.action == CoreProtocol.ACTION_NODE_NEXT) 1 else -1
                 stepNode(delta)
@@ -735,6 +769,102 @@ class CoreVpnService : VpnService() {
         return if (f.canExecute()) f.absolutePath else ""
     }
 
+    /** V3-D2b: preflight-validates standalone `xray.json` using `libxray.so run -test -c`. */
+    private fun validateV3XrayProcess(xrayBin: String, xrayConfigPath: String): String? {
+        val proc = try {
+            ProcessBuilder(xrayBin, "run", "-test", "-c", xrayConfigPath)
+                .redirectErrorStream(true)
+                .start()
+        } catch (e: Exception) {
+            return e.message ?: e.toString()
+        }
+        val output = StringBuilder()
+        val reader = Thread {
+            runCatching {
+                proc.inputStream.bufferedReader().use { r ->
+                    val buf = CharArray(1024)
+                    while (true) {
+                        val n = r.read(buf)
+                        if (n <= 0) break
+                        synchronized(output) {
+                            if (output.length < 4096) {
+                                output.append(buf, 0, minOf(n, 4096 - output.length))
+                            }
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val finished = proc.waitFor(10, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            return "xray config validation timed out"
+        }
+        runCatching { reader.join(1000) }
+        if (proc.exitValue() == 0) return null
+        val detail = synchronized(output) { output.toString().trim() }
+        return if (detail.isNotEmpty()) detail else "xray -test exited with code ${proc.exitValue()}"
+    }
+
+    /**
+     * V3-D2b: launches standalone `libxray.so run -c <xray.json>` inside `:core`.
+     * Because `:core` UID is excluded via `addDisallowedApplication(packageName)`,
+     * Xray's outbound sockets bypass the TUN automatically without looping.
+     */
+    private fun startV3XrayProcess(xrayBin: String, xrayConfigPath: String): String? {
+        stopV3XrayProcess()
+        val proc = try {
+            ProcessBuilder(xrayBin, "run", "-c", xrayConfigPath)
+                .redirectErrorStream(true)
+                .start()
+        } catch (e: Exception) {
+            return e.message ?: e.toString()
+        }
+        val tail = StringBuilder()
+        Thread {
+            runCatching {
+                proc.inputStream.bufferedReader().use { r ->
+                    val buf = CharArray(1024)
+                    while (true) {
+                        val n = r.read(buf)
+                        if (n <= 0) break
+                        synchronized(tail) {
+                            tail.append(buf, 0, n)
+                            if (tail.length > 2048) {
+                                tail.delete(0, tail.length - 2048)
+                            }
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        // Short window check so an immediate config/bind failure surfaces right away.
+        if (proc.waitFor(150, TimeUnit.MILLISECONDS)) {
+            val detail = synchronized(tail) { tail.toString().trim() }
+            return if (detail.isNotEmpty()) detail else "xray exited immediately with code ${proc.exitValue()}"
+        }
+        synchronized(v3XrayLock) {
+            v3XrayProcess = proc
+        }
+        return null
+    }
+
+    /** Idempotently terminates the V3 Xray sidecar process. */
+    private fun stopV3XrayProcess() {
+        val proc = synchronized(v3XrayLock) {
+            val current = v3XrayProcess
+            v3XrayProcess = null
+            current
+        } ?: return
+        runCatching { proc.destroy() }
+        val exited = runCatching { proc.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!exited) {
+            runCatching { proc.destroyForcibly() }
+            runCatching { proc.waitFor(1, TimeUnit.SECONDS) }
+        }
+    }
+
     /**
      * SPEC §6.1: addAllowedApplication and addDisallowedApplication cannot be
      * mixed on one Builder. In every mode our own uid (core + Xray) ends up
@@ -852,6 +982,7 @@ class CoreVpnService : VpnService() {
                 Log.w(TAG, "V3 control plane stop on destroy: $res")
             }
         }
+        runCatching { stopV3XrayProcess() }
         if (foregroundServiceState == ResourceStopState.RUNNING) {
             leaveForeground(STOP_FOREGROUND_REMOVE)
         }

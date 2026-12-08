@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/adapter/scheduler"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
+	"github.com/seweratian/mimox/controlplane/adapter/winsvc"
 	"github.com/seweratian/mimox/controlplane/api"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -34,10 +36,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stderr io.Writer) error {
-	return runWithCapture(ctx, args, stderr, nil)
+	return runWithAdapters(ctx, args, stderr, nil, nil)
 }
 
-func runWithCapture(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter) (err error) {
+func runWithCapture(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter) error {
+	return runWithAdapters(ctx, args, stderr, injected, nil)
+}
+
+func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter, injectedPrivileged session.PrivilegedAdapter) (err error) {
 	flags := flag.NewFlagSet("mimoxd", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "private data directory (default: user config directory)")
@@ -45,6 +51,8 @@ func runWithCapture(ctx context.Context, args []string, stderr io.Writer, inject
 	xrayBin := flags.String("xray-bin", "xray", "stock Xray executable used as needed")
 	listen := flags.String("listen", "", "private endpoint (unix:/absolute/path or 127.0.0.1:0)")
 	captureMode := flags.String("capture-mode", "auto", "system capture: auto, none or "+gatewayMode)
+	privilegedPipe := flags.String("privileged-pipe", "", "Windows mimox-svc named pipe path override")
+	disablePrivileged := flags.Bool("disable-privileged", false, "disable Windows mimox-svc privileged capture")
 	gateway := addGatewayFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -89,10 +97,20 @@ func runWithCapture(ctx context.Context, args []string, stderr io.Writer, inject
 			return err
 		}
 	}
-	coordinator, err := session.Open(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), engine, store.Epoch,
+	privilegedAdapter := injectedPrivileged
+	if privilegedAdapter == nil && runtime.GOOS == "windows" && !*disablePrivileged && *captureMode == "auto" && injected == nil {
+		engine.EnablePrivilegedUpstream(true)
+		privilegedAdapter, err = winsvc.New(dir, *privilegedPipe)
+		if err != nil {
+			return err
+		}
+	} else if injectedPrivileged != nil && !*disablePrivileged {
+		engine.EnablePrivilegedUpstream(true)
+	}
+	coordinator, err := session.OpenWithPrivileged(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), engine, store.Epoch,
 		func(ctx context.Context, id int64) (session.Candidate, error) {
 			return settings.Plan(ctx, store, id)
-		}, captureAdapter)
+		}, captureAdapter, privilegedAdapter)
 	if err != nil {
 		return err
 	}

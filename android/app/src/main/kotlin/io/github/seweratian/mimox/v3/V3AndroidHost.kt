@@ -78,6 +78,10 @@ interface V3Platform {
     ): String?
 
     fun nativeStop()
+    fun validateXray(xrayBin: String, xrayConfigPath: String): String? = null
+    fun startXray(xrayBin: String, xrayConfigPath: String): String? = null
+    fun stopXray() {}
+    fun isXrayAlive(): Boolean = false
     fun closeFd(fd: Int)
     fun enterForeground()
     fun leaveForeground()
@@ -109,6 +113,8 @@ class V3AndroidHost(
     private var vpnInterface: V3Resource = V3Resource.OFF
     private var foregroundService: V3Resource = V3Resource.OFF
     private var core: V3Resource = V3Resource.OFF
+    private var xrayRequired: Boolean = false
+    private var xrayStarted: Boolean = false
 
     fun isActive(): Boolean = synchronized(stateLock) {
         vpnInterface != V3Resource.OFF ||
@@ -142,6 +148,15 @@ class V3AndroidHost(
     override fun validate(request: String) {
         val req = V3StartRequest.parse(request)
         val xrayBin = resolveXrayBin(req.xrayPath)
+        if (!req.xrayPath.isNullOrBlank()) {
+            if (xrayBin.isBlank()) {
+                throw V3HostException("XrayMissing", "libxray.so is not available or not executable")
+            }
+            val xrayErr = platform.validateXray(xrayBin, req.xrayPath)
+            if (xrayErr != null) {
+                throw V3HostException("ValidateFailed", "xray: $xrayErr")
+            }
+        }
         val err = try {
             platform.nativeValidate(req.homeDir, req.configPath, xrayBin)
         } catch (e: UnsatisfiedLinkError) {
@@ -162,6 +177,11 @@ class V3AndroidHost(
         }
         if (!platform.hasVpnPermission()) {
             throw V3HostException("PermissionDenied", "VPN permission is not granted")
+        }
+        val needsXray = !req.xrayPath.isNullOrBlank()
+        val xrayBin = resolveXrayBin(req.xrayPath)
+        if (needsXray && xrayBin.isBlank()) {
+            throw V3HostException("XrayMissing", "libxray.so is not available or not executable")
         }
         val epoch = gate.admit()
             ?: throw V3HostException("Revoked", "VPN permission was revoked")
@@ -184,6 +204,27 @@ class V3AndroidHost(
             deploymentId = req.deploymentId
             vpnInterface = V3Resource.STARTING
             core = V3Resource.STARTING
+            xrayRequired = needsXray
+            xrayStarted = false
+        }
+
+        if (needsXray) {
+            val xrayErr = try {
+                platform.startXray(xrayBin, req.xrayPath)
+            } catch (e: Exception) {
+                e.message ?: e.toString()
+            }
+            if (xrayErr != null) {
+                clearFailedPreNativeStart()
+                throw V3HostException("XrayStartFailed", xrayErr)
+            }
+            synchronized(stateLock) {
+                xrayStarted = true
+            }
+            if (gate.admit() != epoch) {
+                clearFailedPreNativeStart()
+                throw V3HostException("Revoked", "VPN permission was revoked while starting Xray")
+            }
         }
 
         val established = try {
@@ -216,7 +257,6 @@ class V3AndroidHost(
             platform.prepareCoreStart(req.controllerSocket, established.initialDns)
         }
 
-        val xrayBin = resolveXrayBin(req.xrayPath)
         val outcome = gate.start(lease) { fd ->
             platform.nativeStart(
                 req.homeDir,
@@ -285,15 +325,27 @@ class V3AndroidHost(
         }
     }
 
-    override fun observe(): V3HostState = synchronized(stateLock) {
-        V3HostState(
-            grant = grant,
-            deploymentId = deploymentId,
-            vpnInterface = vpnInterface,
-            foregroundService = foregroundService,
-            core = core,
-        )
+    override fun observe(): V3HostState {
+        val snap = synchronized(stateLock) {
+            Quad(
+                V3HostState(
+                    grant = grant,
+                    deploymentId = deploymentId,
+                    vpnInterface = vpnInterface,
+                    foregroundService = foregroundService,
+                    core = core,
+                ),
+                xrayRequired,
+            )
+        }
+        val st = snap.first
+        if (st.core == V3Resource.ON && snap.second && !platform.isXrayAlive()) {
+            return st.copy(core = V3Resource.UNKNOWN)
+        }
+        return st
     }
+
+    private data class Quad(val first: V3HostState, val second: Boolean)
 
     private fun resolveXrayBin(xrayPath: String?): String {
         if (!xrayPath.isNullOrBlank() && !xrayPath.endsWith(".json", ignoreCase = true)) {
@@ -303,10 +355,17 @@ class V3AndroidHost(
     }
 
     private fun clearFailedPreNativeStart() {
-        synchronized(stateLock) {
+        val stopXray = synchronized(stateLock) {
+            val need = xrayStarted || xrayRequired
             vpnInterface = V3Resource.OFF
             core = V3Resource.OFF
             deploymentId = null
+            xrayRequired = false
+            xrayStarted = false
+            need
+        }
+        if (stopXray) {
+            runCatching { platform.stopXray() }
         }
         runCatching { platform.onStateChanged(running = false) }
     }
@@ -316,9 +375,11 @@ class V3AndroidHost(
         runCatching { platform.unregisterNetworkCallback() }
 
         val needCoreStop: Boolean
+        val needXrayStop: Boolean
         val needForegroundStop: Boolean
         synchronized(stateLock) {
             needCoreStop = forceStopCore || core != V3Resource.OFF
+            needXrayStop = forceStopCore || xrayStarted || xrayRequired
             needForegroundStop = foregroundService != V3Resource.OFF
             if (needCoreStop) {
                 core = V3Resource.STOPPING
@@ -354,6 +415,21 @@ class V3AndroidHost(
             }
         }
 
+        if (needXrayStop) {
+            try {
+                platform.stopXray()
+                synchronized(stateLock) {
+                    xrayRequired = false
+                    xrayStarted = false
+                }
+            } catch (e: Throwable) {
+                synchronized(stateLock) {
+                    core = V3Resource.UNKNOWN
+                }
+                errors += "stop xray: ${e.message ?: e}"
+            }
+        }
+
         if (needForegroundStop) {
             try {
                 platform.leaveForeground()
@@ -370,6 +446,23 @@ class V3AndroidHost(
 
         runCatching { platform.onStateChanged(running = false) }
         return if (errors.isEmpty()) null else errors.joinToString("; ")
+    }
+}
+
+/**
+ * Routes `CoreProtocol.ACTION_STOP` when legacy core is idle and V3 is active:
+ * asks the Go control plane to submit a clean `"stop"` (settling to `Idle`),
+ * and falls back to local [fallbackLocalStop] if the bridge fails or is absent.
+ */
+internal fun routeV3ActionStop(
+    requestControlPlaneStop: () -> V3BridgeResult,
+    fallbackLocalStop: () -> Unit,
+) {
+    val res = runCatching { requestControlPlaneStop() }.getOrElse {
+        V3BridgeResult.Failed(it.message ?: it.toString())
+    }
+    if (res !is V3BridgeResult.Ok) {
+        runCatching { fallbackLocalStop() }
     }
 }
 

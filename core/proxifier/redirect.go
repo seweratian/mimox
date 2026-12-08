@@ -47,7 +47,7 @@ type Rule struct {
 // even if a user adds a broad wildcard rule like "*.exe".
 func isSelfProgram(path string) bool {
 	switch strings.ToLower(filepath.Base(path)) {
-	case "mimox.exe", "mimox-core.exe", "xray.exe", "mimox-svc.exe":
+	case "mimox.exe", "mimox-core.exe", "mihomo.exe", "mimoxd.exe", "xray.exe", "mimox-svc.exe":
 		return true
 	}
 	return false

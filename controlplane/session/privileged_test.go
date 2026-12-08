@@ -1,0 +1,238 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakePrivilegedAdapter struct {
+	mu       sync.Mutex
+	caps     PrivilegedCapabilities
+	fact     ResourceFact
+	applyErr error
+	events   *[]string
+	applied  []string
+}
+
+func newFakePrivilegedAdapter() *fakePrivilegedAdapter {
+	return &fakePrivilegedAdapter{
+		caps: PrivilegedCapabilities{
+			ServiceAvailable:   true,
+			ServiceVersion:     "5",
+			TunSupported:       true,
+			ProxifierSupported: true,
+			NdisAvailable:      true,
+		},
+		fact: ResourceFact{Observed: ResourceOff, Owner: OwnerNone},
+	}
+}
+
+func (f *fakePrivilegedAdapter) Capabilities(context.Context) PrivilegedCapabilities {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.caps
+}
+
+func (f *fakePrivilegedAdapter) Observe(_ context.Context, _ *Deployment, intent *PrivilegedIntent) (ResourceFact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := cloneResourceFact(f.fact)
+	out.Requested = privilegedWanted(intent)
+	return out, nil
+}
+
+func (f *fakePrivilegedAdapter) Apply(_ context.Context, d Deployment, intent PrivilegedIntent) (ResourceFact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.events != nil {
+		*f.events = append(*f.events, "privileged.apply:"+intent.Mode+":"+d.ID)
+	}
+	f.applied = append(f.applied, intent.Mode+":"+d.ID)
+	if f.applyErr != nil {
+		f.fact = ResourceFact{
+			Requested: true,
+			Observed:  ResourceUnknown,
+			Owner:     OwnerUnknown,
+			Reason:    &ResourceReason{Code: "ApplyFailed", Stage: privilegedStage, Message: f.applyErr.Error()},
+		}
+		return cloneResourceFact(f.fact), f.applyErr
+	}
+	f.fact = ResourceFact{
+		Requested: true,
+		Observed:  ResourceOn,
+		Owner:     OwnerMimoX,
+		Target:    intent.Mode + ":" + d.ID,
+	}
+	return cloneResourceFact(f.fact), nil
+}
+
+func (f *fakePrivilegedAdapter) Release(context.Context) (ResourceFact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.events != nil {
+		*f.events = append(*f.events, "privileged.release")
+	}
+	if !f.caps.ServiceAvailable {
+		f.fact = ResourceFact{
+			Requested: false,
+			Observed:  ResourceUnavailable,
+			Owner:     OwnerNone,
+			Reason:    &ResourceReason{Code: "ServiceNotInstalled", Stage: privilegedStage, Message: "not installed"},
+		}
+		return cloneResourceFact(f.fact), nil
+	}
+	f.fact = ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
+	return cloneResourceFact(f.fact), nil
+}
+
+func openWithPrivileged(t *testing.T, j *memoryJournal, engine EngineAdapter, capture CaptureAdapter, priv PrivilegedAdapter, epoch *atomic.Int64) *Coordinator {
+	t.Helper()
+	c, err := OpenWithPrivileged(t.Context(), j, engine, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
+		func(ctx context.Context, id int64) (Candidate, error) {
+			name := map[int64]string{1: "A", 2: "B"}[id]
+			return Candidate{PlanID: name, Selections: map[string]string{"Main": "DIRECT"}}, ctx.Err()
+		}, capture, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := c.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	return c
+}
+
+func TestPrivilegedStartOnlineSwitchAndReleaseOrder(t *testing.T) {
+	events := []string{}
+	j, inner, capture, priv := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter(), newFakePrivilegedAdapter()
+	capture.events = &events
+	priv.events = &events
+	engine := &orderedEngine{inner: inner, events: &events}
+	var epoch atomic.Int64
+	c := openWithPrivileged(t, j, engine, capture, priv, &epoch)
+
+	// Start with privileged TUN mode.
+	got := execute(t, c, captureCommand("start", "start-tun", 0, Payload{
+		ProfileID:  1,
+		Privileged: &PrivilegedIntent{Mode: PrivilegedTun, Stack: "mixed"},
+	}))
+	if got.Status != Succeeded || got.Resources.Privileged == nil || got.Resources.Privileged.Target != "tun:A" ||
+		got.Capabilities.Privileged == nil || !got.Capabilities.Privileged.ServiceAvailable {
+		t.Fatalf("start with tun = %+v", got)
+	}
+
+	// Online mode transition via set_privileged does not restart the engine.
+	calledBefore := len(inner.called)
+	got = execute(t, c, captureCommand("set_privileged", "to-proxify", 1, Payload{
+		Privileged: &PrivilegedIntent{Mode: PrivilegedProxify},
+	}))
+	if got.Status != Succeeded || got.Resources.Privileged == nil || got.Resources.Privileged.Target != "proxify:A" {
+		t.Fatalf("set_privileged proxify = %+v", got)
+	}
+	if len(inner.called) != calledBefore {
+		t.Fatalf("set_privileged restarted engine: %v", inner.called)
+	}
+
+	// Stop must release privileged capture BEFORE system proxy and engine.
+	events = events[:0]
+	got = execute(t, c, captureCommand("stop", "stop", 2, Payload{}))
+	if got.Status != Succeeded || got.Resources.Privileged == nil || got.Resources.Privileged.Observed != ResourceOff {
+		t.Fatalf("stop = %+v", got)
+	}
+	wantOrder := []string{"privileged.release", "capture.release", "engine.stop"}
+	if !reflect.DeepEqual(events, wantOrder) {
+		t.Fatalf("stop order = %v, want %v", events, wantOrder)
+	}
+}
+
+func TestPrivilegedSwitchFailureRestoresPreviousDeploymentCapture(t *testing.T) {
+	j, engine, capture, priv := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter(), newFakePrivilegedAdapter()
+	var epoch atomic.Int64
+	c := openWithPrivileged(t, j, engine, capture, priv, &epoch)
+
+	if got := execute(t, c, captureCommand("start", "start-a", 0, Payload{
+		ProfileID:  1,
+		Privileged: &PrivilegedIntent{Mode: PrivilegedTunOnly},
+	})); got.Status != Succeeded {
+		t.Fatalf("start A = %+v", got)
+	}
+
+	engine.activate = func(_ context.Context, d Deployment) error {
+		if d.ID == "B" {
+			return errors.New("B failed to start")
+		}
+		return nil
+	}
+	got := execute(t, c, captureCommand("switch", "switch-b", 1, Payload{ProfileID: 2}))
+	if got.Status != Failed || got.Active == nil || got.Active.ID != "A" ||
+		got.Resources.Privileged == nil || got.Resources.Privileged.Target != "tun_only:A" {
+		t.Fatalf("rollback switch = %+v", got)
+	}
+	if !reflect.DeepEqual(priv.applied, []string{"tun_only:A", "tun_only:A"}) {
+		t.Fatalf("privileged apply history = %v", priv.applied)
+	}
+}
+
+func TestPrivilegedUninstalledDoesNotDegradeUnrequestedSessionAndOmitsWhenNil(t *testing.T) {
+	// 1. Nil privileged adapter (non-Windows): JSON omits privileged fields completely.
+	j1, eng1, cap1 := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
+	var ep1 atomic.Int64
+	c1 := openWithCapture(t, j1, eng1, cap1, &ep1)
+	snap1, err := c1.Inspect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw1, err := json.Marshal(snap1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw1), `"privileged"`) {
+		t.Fatalf("non-privileged snapshot should omit privileged fields: %s", raw1)
+	}
+
+	// 2. Windows with mimox-svc not installed: unrequested start stays Active.
+	j2, eng2, cap2, priv2 := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter(), newFakePrivilegedAdapter()
+	priv2.caps = PrivilegedCapabilities{ServiceAvailable: false, Reason: "ServiceNotInstalled"}
+	var ep2 atomic.Int64
+	c2 := openWithPrivileged(t, j2, eng2, cap2, priv2, &ep2)
+	got := execute(t, c2, captureCommand("start", "start", 0, Payload{ProfileID: 1}))
+	snap2, err := c2.Inspect(t.Context())
+	if err != nil || got.Status != Succeeded || snap2.Status != Active ||
+		snap2.Capabilities.Privileged == nil || snap2.Capabilities.Privileged.Reason != "ServiceNotInstalled" {
+		t.Fatalf("uninstalled mimox-svc degraded normal start: receipt=%+v snap=%+v err=%v", got, snap2, err)
+	}
+}
+
+func TestPrivilegedDriftDegradesRunningSession(t *testing.T) {
+	j, eng, cap, priv := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter(), newFakePrivilegedAdapter()
+	var ep atomic.Int64
+	c := openWithPrivileged(t, j, eng, cap, priv, &ep)
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{
+		ProfileID:  1,
+		Privileged: &PrivilegedIntent{Mode: PrivilegedTun},
+	})); got.Status != Succeeded {
+		t.Fatalf("start = %+v", got)
+	}
+	priv.mu.Lock()
+	priv.fact = ResourceFact{
+		Requested: true,
+		Observed:  ResourceOff,
+		Owner:     OwnerNone,
+		Reason:    &ResourceReason{Code: "ServiceStopped", Stage: privilegedStage, Message: "core stopped answering"},
+	}
+	priv.mu.Unlock()
+	snap, err := c.Inspect(t.Context())
+	if err != nil || snap.Status != Degraded || snap.Fault == nil || snap.Fault.Code != "ServiceStopped" {
+		t.Fatalf("drift inspect = %+v, %v", snap, err)
+	}
+}

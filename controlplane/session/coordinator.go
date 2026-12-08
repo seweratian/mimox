@@ -45,12 +45,13 @@ type operation struct {
 // Coordinator serializes durable decisions while a single worker owns the
 // engine. The gate orders disk commits, and mu protects only published memory.
 type Coordinator struct {
-	storage  Storage
-	driver   EngineAdapter
-	capture  CaptureAdapter
-	epoch    func(context.Context) (int64, error)
-	planner  Planner
-	instance string
+	storage    Storage
+	driver     EngineAdapter
+	capture    CaptureAdapter
+	privileged PrivilegedAdapter
+	epoch      func(context.Context) (int64, error)
+	planner    Planner
+	instance   string
 
 	gate              chan struct{}
 	running, stopNext *operation
@@ -70,6 +71,17 @@ type Coordinator struct {
 // Open loads a journal and reconciles interrupted operations before admitting
 // new requests. A restart never creates a deployment from old catalog data.
 func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, captures ...CaptureAdapter) (*Coordinator, error) {
+	var captureAdapter CaptureAdapter
+	if len(captures) > 0 {
+		captureAdapter = captures[0]
+	}
+	return OpenWithPrivileged(ctx, storage, driver, epoch, planner, captureAdapter, nil)
+}
+
+// OpenWithPrivileged is like Open, adding an optional privileged capture
+// adapter (such as Windows mimox-svc). Passing nil keeps all privileged fields
+// omitted from snapshots and capabilities.
+func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, captureAdapter CaptureAdapter, privilegedAdapter PrivilegedAdapter) (*Coordinator, error) {
 	if storage == nil || driver == nil || epoch == nil || planner == nil {
 		return nil, errors.New("session dependencies are required")
 	}
@@ -81,11 +93,7 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	var captureAdapter CaptureAdapter
-	if len(captures) > 0 {
-		captureAdapter = captures[0]
-	}
-	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
 	// Journals written before V3-D1a carry no resource facts.
 	if state.Resources.Core.Observed == "" {
 		state.Resources.Core = coreOff()
@@ -93,21 +101,32 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 	if state.Status == "" {
 		state.Status = Idle
 	}
-	state.Capabilities = c.Capabilities()
-	// Release the system proxy before the engine it points at.
+	state.Capabilities = c.capabilities(ctx)
+	// Release privileged capture and system proxy before the engine they point at.
+	priv, privErr := c.releasePrivileged(ctx)
+	state.Resources.Privileged = priv
+	privReleased := c.privilegedSettled(priv, privErr, nil, nil)
 	proxy, proxyErr := c.releaseSystemProxy(ctx)
 	state.Resources.SystemProxy = proxy
 	proxyReleased := proxyErr == nil && resourceReleased(proxy)
 	suspects := startupSuspects(state)
-	if len(suspects) > 0 || state.Status != Idle || state.Resources.Core.Observed != ResourceOff || !proxyReleased {
+	if len(suspects) > 0 || state.Status != Idle || state.Resources.Core.Observed != ResourceOff || !proxyReleased || !privReleased {
 		core, engineErr := c.releaseEngine(ctx, suspects, "startup")
 		state.Resources.Core = core
-		state.Status, state.Fault, state.Active, state.Cleanup = Idle, nil, nil, nil
+		state.Status, state.Fault, state.Active, state.Cleanup, state.PrivilegedIntent = Idle, nil, nil, nil, nil
 		if engineErr != nil {
 			state.Cleanup = suspects
 		}
-		if engineErr != nil || !proxyReleased {
-			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(engineErr, proxyFailure(proxy, proxyErr)))
+		if engineErr != nil || !proxyReleased || !privReleased {
+			var privFail error
+			if !privReleased {
+				privFail = errors.New(privilegedFailure(priv, privErr, "startup").Message)
+			}
+			var proxyFail error
+			if !proxyReleased {
+				proxyFail = proxyFailure(proxy, proxyErr)
+			}
+			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(engineErr, proxyFail, privFail))
 		}
 		for i := range state.Records {
 			r := &state.Records[i]
@@ -166,11 +185,14 @@ func (c *Coordinator) readState() State {
 	s := c.state
 	s.Cleanup = slices.Clone(s.Cleanup)
 	s.Records = slices.Clone(s.Records)
+	s.Capabilities = cloneCapabilities(s.Capabilities)
+	s.Resources = cloneResources(s.Resources)
+	s.PrivilegedIntent = clonePrivilegedIntent(s.PrivilegedIntent)
 	return s
 }
 
 func (c *Coordinator) snapshotLocked(epoch Counter) Snapshot {
-	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault), Capabilities: c.state.Capabilities, Resources: cloneResources(c.state.Resources)}
+	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault), Capabilities: cloneCapabilities(c.state.Capabilities), Resources: cloneResources(c.state.Resources)}
 	if c.journalFault != nil {
 		s.Status, s.Fault = Degraded, cloneFault(c.journalFault)
 	}
@@ -282,6 +304,24 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 		fact.Requested = requested
 	}
 
+	var (
+		privFact *ResourceFact
+		privErr  error
+		privCaps *PrivilegedCapabilities
+	)
+	if c.privileged != nil {
+		p := c.privileged.Capabilities(ctx)
+		privCaps = &p
+		observed, err := c.privileged.Observe(ctx, effectiveDep, initial.PrivilegedIntent)
+		privErr = err
+		if privErr != nil && observed.Reason == nil {
+			observed.Reason = &ResourceReason{Code: "ObserveFailed", Stage: privilegedStage, Message: "privileged capture state could not be verified"}
+			observed.Observed, observed.Owner = ResourceUnknown, OwnerUnknown
+		}
+		observed.Requested = privilegedWanted(initial.PrivilegedIntent)
+		privFact = &observed
+	}
+
 	if err := c.enter(ctx); err != nil {
 		return
 	}
@@ -290,7 +330,8 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 	if c.running != nil || c.draining || current.Generation != initial.Generation ||
 		(current.Active == nil) != (initial.Active == nil) ||
 		(current.Active != nil && current.Active.ID != initial.Active.ID) ||
-		current.Resources.SystemProxy.Requested != requested {
+		current.Resources.SystemProxy.Requested != requested ||
+		!reflect.DeepEqual(current.PrivilegedIntent, initial.PrivilegedIntent) {
 		return
 	}
 
@@ -307,7 +348,7 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 		}
 	}
 	if c.capture != nil {
-		next.Capabilities = c.capture.Capabilities()
+		next.Capabilities.SystemProxySupported = c.capture.Capabilities().SystemProxySupported
 		next.Resources.SystemProxy = fact
 		unsupported := fact.Reason != nil && fact.Reason.Code == "Unsupported"
 		bad := !c.proxySettled(fact, captureErr, requested, next.Active) || fact.Reason != nil && !unsupported
@@ -318,8 +359,21 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 			}
 		}
 	}
+	if c.privileged != nil {
+		next.Capabilities.Privileged = privCaps
+		next.Resources.Privileged = privFact
+		informational := privFact.Reason != nil && privilegedInformationalReason(privFact.Reason.Code)
+		bad := !c.privilegedSettled(privFact, privErr, current.PrivilegedIntent, next.Active) ||
+			(privFact.Reason != nil && !informational)
+		if bad && next.Status != Recovering {
+			next.Status = Degraded
+			if next.Fault == nil || privFact.Reason != nil || privErr != nil {
+				next.Fault = privilegedFailure(privFact, privErr, "observe")
+			}
+		}
+	}
 	if reflect.DeepEqual(current.Resources, next.Resources) && current.Status == next.Status &&
-		reflect.DeepEqual(current.Fault, next.Fault) && current.Capabilities == next.Capabilities &&
+		reflect.DeepEqual(current.Fault, next.Fault) && reflect.DeepEqual(current.Capabilities, next.Capabilities) &&
 		(current.Active == nil) == (next.Active == nil) {
 		return
 	}
@@ -378,6 +432,9 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 		return Receipt{}, reject("Busy", "a session command is executing")
 	}
 	if (r.Command == "switch" || r.Command == "select" || r.Command == "setSystemProxy") && s.Active == nil {
+		return Receipt{}, reject("InvalidState", "no verified deployment")
+	}
+	if r.Command == "set_privileged" && s.Active == nil && privilegedWanted(r.Payload.Privileged) {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
 	if r.Command == "start" && s.Active != nil {
@@ -481,16 +538,26 @@ func validateRequest(r Request) error {
 		if p.ProfileID <= 0 || p.Group != "" || p.Member != "" || p.Action != "" {
 			return reject("InvalidRequest", "this command requires a profile ID")
 		}
+		if err := validatePrivilegedIntent(p.Privileged); err != nil {
+			return err
+		}
 	case "select":
-		if p.ProfileID != 0 || p.SystemProxy != nil || p.Action != "" || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
+		if p.ProfileID != 0 || p.SystemProxy != nil || p.Privileged != nil || p.Action != "" || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
 			return reject("InvalidRequest", "select requires a group and member")
 		}
 	case "setSystemProxy":
-		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy == nil || p.Action != "" {
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy == nil || p.Privileged != nil || p.Action != "" {
 			return reject("InvalidRequest", "setSystemProxy requires a systemProxy boolean")
 		}
+	case "set_privileged":
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || p.Action != "" || p.Privileged == nil {
+			return reject("InvalidRequest", "set_privileged requires a privileged payload")
+		}
+		if err := validatePrivilegedIntent(p.Privileged); err != nil {
+			return err
+		}
 	case "repairSystemProxy":
-		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || p.Privileged != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
 			return reject("InvalidRequest", "repairSystemProxy requires restoreOriginal or keepCurrent")
 		}
 	case "stop":
@@ -568,6 +635,7 @@ func cloneReceipt(r *Receipt) *Receipt {
 	}
 	copy := *r
 	copy.Active = cloneView(r.Active)
+	copy.Capabilities = cloneCapabilities(r.Capabilities)
 	copy.Resources = cloneResources(r.Resources)
 	copy.Failure = cloneFault(r.Failure)
 	copy.RecoveryFailure = cloneFault(r.RecoveryFailure)
@@ -576,6 +644,7 @@ func cloneReceipt(r *Receipt) *Receipt {
 
 func cloneEvent(e Event) Event {
 	e.Active = cloneView(e.Active)
+	e.Capabilities = cloneCapabilities(e.Capabilities)
 	e.Resources = cloneResources(e.Resources)
 	e.Fault = cloneFault(e.Fault)
 	e.Operation = cloneReceipt(e.Operation)

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,94 @@ func TestOwnedChildFixture(t *testing.T) {
 	}
 	for {
 		time.Sleep(time.Second)
+	}
+}
+
+func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(t *testing.T) {
+	cfg := catalog.Config{
+		"mixed-port": 7890,
+		"allow-lan":  true,
+		"listeners": []any{
+			catalog.Config{"name": "user-socks", "type": "socks", "port": 1080, "listen": "0.0.0.0"},
+		},
+		"proxies": []any{
+			catalog.Config{"name": "p1", "type": "socks5", "server": "192.0.2.1", "port": 1080},
+		},
+	}
+	plan, err := compiler.ExtractPlan(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}
+
+	// Opt-in enabled: keeps unauthenticated mixed-port, strips user listeners,
+	// injects one managed loopback SOCKS5 listener with strong credentials.
+	res, err := renderFor(t.Context(), candidate, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.close()
+
+	var mihomo struct {
+		AllowLAN       bool  `yaml:"allow-lan"`
+		MixedPort      int   `yaml:"mixed-port"`
+		Authentication []any `yaml:"authentication"`
+		Listeners      []struct {
+			Name   string `yaml:"name"`
+			Type   string `yaml:"type"`
+			Listen string `yaml:"listen"`
+			Port   int    `yaml:"port"`
+			UDP    bool   `yaml:"udp"`
+			Users  []struct {
+				Username string `yaml:"username"`
+				Password string `yaml:"password"`
+			} `yaml:"users"`
+		} `yaml:"listeners"`
+	}
+	if err := yaml.Unmarshal(res.mihomo, &mihomo); err != nil {
+		t.Fatal(err)
+	}
+	if mihomo.AllowLAN || mihomo.MixedPort != res.mixed || len(mihomo.Authentication) != 0 {
+		t.Fatalf("mixed-port or loopback isolation broken: %+v", mihomo)
+	}
+	if len(mihomo.Listeners) != 1 {
+		t.Fatalf("listeners = %+v, want exactly 1 managed listener", mihomo.Listeners)
+	}
+	l := mihomo.Listeners[0]
+	if l.Name != "mimox-privileged-socks" || l.Type != "socks" || l.Listen != "127.0.0.1" || !l.UDP ||
+		l.Port != res.privPort || l.Port == res.mixed || len(l.Users) != 1 {
+		t.Fatalf("unexpected managed listener: %+v", l)
+	}
+	u := l.Users[0]
+	if u.Username != res.privUser || u.Password != res.privPass ||
+		!validPrivilegedAccount(u.Username) || !validPrivilegedAccount(u.Password) ||
+		len(u.Username) < 24 || len(u.Password) < 24 {
+		t.Fatalf("invalid privileged credentials: user=%q pass=%q", u.Username, u.Password)
+	}
+
+	// Credentials live only on private Deployment and must never appear in DeploymentView JSON.
+	view := session.DeploymentView{
+		ID:        "dep-1",
+		PlanID:    plan.ID,
+		ProfileID: 1,
+		MixedPort: res.mixed,
+	}
+	rawView, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawView), res.privUser) || strings.Contains(string(rawView), res.privPass) ||
+		strings.Contains(string(rawView), "privilegedSocks") {
+		t.Fatalf("DeploymentView leaked privileged upstream details: %s", rawView)
+	}
+
+	// Disabled (default): no listeners injected at all.
+	plain, err := renderFor(t.Context(), candidate, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.close()
+	if plain.privPort != 0 || plain.privUser != "" || plain.privPass != "" || strings.Contains(string(plain.mihomo), "listeners") {
+		t.Fatalf("disabled privileged upstream rendered a listener: port=%d\n%s", plain.privPort, plain.mihomo)
 	}
 }

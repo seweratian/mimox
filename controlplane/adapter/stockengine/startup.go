@@ -25,6 +25,9 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpo
 	var reservations rendered
 	defer func() { err = errors.Join(err, reservations.close()) }()
 	ports := []int{controller, deploy.MixedPort}
+	if deploy.PrivilegedSocksPort != 0 {
+		ports = append(ports, deploy.PrivilegedSocksPort)
+	}
 	for _, endpoint := range xray {
 		ports = append(ports, endpoint.port)
 	}

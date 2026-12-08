@@ -116,12 +116,44 @@ class V3Hello {
   final V3Capabilities capabilities;
 }
 
+class V3PrivilegedCapabilities {
+  const V3PrivilegedCapabilities({
+    this.serviceAvailable = false,
+    this.serviceVersion = '',
+    this.tunSupported = false,
+    this.proxifierSupported = false,
+    this.ndisAvailable = false,
+    this.reason = '',
+  });
+
+  V3PrivilegedCapabilities.fromJson(Map<String, dynamic> j)
+    : serviceAvailable = j['serviceAvailable'] == true,
+      serviceVersion = _string(j['serviceVersion']),
+      tunSupported = j['tunSupported'] == true,
+      proxifierSupported = j['proxifierSupported'] == true,
+      ndisAvailable = j['ndisAvailable'] == true,
+      reason = _string(j['reason']);
+
+  final bool serviceAvailable;
+  final String serviceVersion;
+  final bool tunSupported;
+  final bool proxifierSupported;
+  final bool ndisAvailable;
+  final String reason;
+}
+
 class V3Capabilities {
-  const V3Capabilities({this.systemProxySupported = false});
+  const V3Capabilities({this.systemProxySupported = false, this.privileged});
   V3Capabilities.fromJson(Object? raw)
-    : systemProxySupported = raw is Map && raw['systemProxySupported'] == true;
+    : systemProxySupported = raw is Map && raw['systemProxySupported'] == true,
+      privileged = raw is Map && raw['privileged'] is Map<String, dynamic>
+          ? V3PrivilegedCapabilities.fromJson(
+              raw['privileged'] as Map<String, dynamic>,
+            )
+          : null;
 
   final bool systemProxySupported;
+  final V3PrivilegedCapabilities? privileged;
 }
 
 class V3Profile {
@@ -296,7 +328,11 @@ class V3Receipt {
           : null,
       systemProxy = V3Resource.fromJson(
         (j['resources'] as Map?)?['systemProxy'],
-      );
+      ),
+      privileged =
+          (j['resources'] as Map?)?['privileged'] is Map<String, dynamic>
+          ? V3Resource.fromJson((j['resources'] as Map)['privileged'])
+          : null;
 
   final String clientId;
   final String requestId;
@@ -310,6 +346,7 @@ class V3Receipt {
   final V3Fault? recoveryFailure;
   final V3Deployment? active;
   final V3Resource systemProxy;
+  final V3Resource? privileged;
 
   bool get accepted => status == 'Accepted';
   bool get succeeded => status == 'Succeeded';
@@ -334,7 +371,11 @@ class V3Snapshot {
       core = V3Resource.fromJson((j['resources'] as Map?)?['core']),
       systemProxy = V3Resource.fromJson(
         (j['resources'] as Map?)?['systemProxy'],
-      );
+      ),
+      privileged =
+          (j['resources'] as Map?)?['privileged'] is Map<String, dynamic>
+          ? V3Resource.fromJson((j['resources'] as Map)['privileged'])
+          : null;
 
   final String instanceId;
   final String eventSeq;
@@ -352,6 +393,7 @@ class V3Snapshot {
   final V3Capabilities capabilities;
   final V3Resource core;
   final V3Resource systemProxy;
+  final V3Resource? privileged;
 
   /// The local proxy is serving, even if the system proxy is degraded.
   bool get serving =>
@@ -378,6 +420,52 @@ class V3ProxyGroup {
   bool get selectable => type.toLowerCase() == 'selector';
 }
 
+class V3PrivilegedRule {
+  const V3PrivilegedRule({
+    required this.kind,
+    required this.pattern,
+    required this.action,
+    this.children = false,
+  });
+
+  final String kind;
+  final String pattern;
+  final String action;
+  final bool children;
+
+  Map<String, dynamic> toJson() => {
+    'kind': kind,
+    'pattern': pattern,
+    'action': action,
+    if (children) 'children': true,
+  };
+}
+
+class V3PrivilegedIntent {
+  const V3PrivilegedIntent({
+    required this.mode,
+    this.stack,
+    this.mtu,
+    this.ipv6,
+    this.rules,
+  });
+
+  final String mode;
+  final String? stack;
+  final int? mtu;
+  final bool? ipv6;
+  final List<V3PrivilegedRule>? rules;
+
+  Map<String, dynamic> toJson() => {
+    'mode': mode,
+    'stack': ?stack,
+    'mtu': ?mtu,
+    'ipv6': ?ipv6,
+    if (rules != null && rules!.isNotEmpty)
+      'rules': [for (final r in rules!) r.toJson()],
+  };
+}
+
 /// Session command payload. [profileId] is a decimal string.
 class V3Payload {
   const V3Payload({
@@ -386,6 +474,7 @@ class V3Payload {
     this.member,
     this.systemProxy,
     this.action,
+    this.privileged,
   });
 
   final String? profileId;
@@ -395,6 +484,7 @@ class V3Payload {
 
   /// `restoreOriginal` or `keepCurrent` for repairSystemProxy.
   final String? action;
+  final V3PrivilegedIntent? privileged;
 
   Map<String, dynamic> toJson() => {
     'profileId': ?profileId,
@@ -402,6 +492,7 @@ class V3Payload {
     'member': ?member,
     'systemProxy': ?systemProxy,
     'action': ?action,
+    if (privileged != null) 'privileged': privileged!.toJson(),
   };
 }
 
