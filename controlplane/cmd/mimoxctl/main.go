@@ -228,6 +228,45 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 	}
 }
 
+func sessionDeployArgs(args []string) (api.ID, *bool, error) {
+	var raw string
+	requested := false
+	for _, arg := range args {
+		if arg == "--sysproxy" {
+			if requested { return 0, nil, errors.New("duplicate --sysproxy") }
+			requested = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") || raw != "" { return 0, nil, errors.New("unexpected option or argument") }
+		raw = arg
+	}
+	if raw == "" { return 0, nil, errors.New("profile ID is required") }
+	id, err := profileID(raw)
+	if err != nil { return 0, nil, err }
+	if !requested { return id, nil, nil }
+	enabled := true
+	return id, &enabled, nil
+}
+
+func (c cli) inspect(ctx context.Context) error {
+	data, err := c.request(ctx, http.MethodGet, "/v1/session/inspect", nil, maxResponse)
+	if err != nil { return err }
+	var snapshot session.Snapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil { return fmt.Errorf("read session snapshot: %w", err) }
+	if _, err := fmt.Fprintf(c.out, "Session: %s\nGeneration: %s\n", snapshot.Status, snapshot.Generation); err != nil { return err }
+	if snapshot.Active != nil {
+		if _, err := fmt.Fprintf(c.out, "Profile: %s  Mixed port: %d\n", snapshot.Active.ProfileID, snapshot.Active.MixedPort); err != nil { return err }
+	}
+	if _, err := fmt.Fprintf(c.out, "System proxy supported: %t\nCore: %s (owner: %s)\nSystem proxy: %s (requested: %t, owner: %s)", snapshot.Capabilities.SystemProxySupported, snapshot.Resources.Core.Observed, snapshot.Resources.Core.Owner, snapshot.Resources.SystemProxy.Observed, snapshot.Resources.SystemProxy.Requested, snapshot.Resources.SystemProxy.Owner); err != nil { return err }
+	if snapshot.Resources.SystemProxy.Target != "" {
+		if _, err := fmt.Fprintf(c.out, "  target: %s", snapshot.Resources.SystemProxy.Target); err != nil { return err }
+	}
+	if reason := snapshot.Resources.SystemProxy.Reason; reason != nil {
+		if _, err := fmt.Fprintf(c.out, "\nSystem proxy issue: %s (%s)", reason.Message, reason.Code); err != nil { return err }
+	}
+	_, err = fmt.Fprintln(c.out)
+	return err
+}
 func importRequest(value string) (api.ImportRequest, error) {
 	if u, err := url.Parse(value); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
 		if u.Hostname() == "" {
