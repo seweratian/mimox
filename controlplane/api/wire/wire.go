@@ -60,3 +60,18 @@ type ResultRequest struct {
 	RequestID    string `json:"requestId"`
 	CatalogEpoch ID     `json:"catalogEpoch"`
 }
+
+// LegacyMigrationRequest asks the daemon to read-only import a legacy Drift v6 SQLite database.
+type LegacyMigrationRequest struct {
+	DBPath        string `json:"dbPath"`
+	LegacyDataDir string `json:"legacyDataDir,omitempty"`
+}
+
+// LegacyMigrationResponse reports the resulting catalog epoch and imported counts.
+type LegacyMigrationResponse struct {
+	CatalogEpoch ID `json:"catalogEpoch"`
+	Profiles     ID `json:"profiles"`
+	Nodes        ID `json:"nodes"`
+	Overrides    ID `json:"overrides"`
+	Rules        ID `json:"rules"`
+}

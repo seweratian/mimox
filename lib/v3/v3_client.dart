@@ -176,6 +176,8 @@ class V3Node {
       name = _string(j['name']),
       type = _string(j['type']),
       engine = _string(j['engine']),
+      remark = j['remark'] is String ? j['remark'] as String : null,
+      favorite = j['favorite'] == true,
       stale = j['stale'] == true,
       hidden = j['hidden'] == true;
 
@@ -183,8 +185,67 @@ class V3Node {
   final String name;
   final String type;
   final String engine;
+  final String? remark;
+  final bool favorite;
   final bool stale;
   final bool hidden;
+}
+
+class V3Override {
+  const V3Override({
+    required this.id,
+    this.profileId,
+    required this.name,
+    required this.scope,
+    required this.kind,
+    required this.enabled,
+    this.priority = 0,
+    this.hasContent = false,
+  });
+
+  V3Override.fromJson(Map<String, dynamic> j)
+    : id = _counter(j['id'], 'override id'),
+      profileId = _optCounter(j['profileId'], 'profileId'),
+      name = _string(j['name']),
+      scope = _string(j['scope']),
+      kind = _string(j['kind']),
+      enabled = j['enabled'] == true,
+      priority = j['priority'] is int
+          ? j['priority'] as int
+          : int.tryParse('${j['priority'] ?? 0}') ?? 0,
+      hasContent = j['hasContent'] == true;
+
+  final String id;
+  final String? profileId;
+  final String name;
+  final String scope;
+  final String kind;
+  final bool enabled;
+  final int priority;
+  final bool hasContent;
+}
+
+class V3BorrowEntry {
+  const V3BorrowEntry({
+    required this.sourceProfileId,
+    required this.group,
+    required this.mode,
+    this.nodeIds = const [],
+    this.userSet = false,
+  });
+
+  V3BorrowEntry.fromJson(Map<String, dynamic> j)
+    : sourceProfileId = _counter(j['sourceProfileId'], 'sourceProfileId'),
+      group = _string(j['group']),
+      mode = _string(j['mode']),
+      nodeIds = [for (final id in _list(j['nodeIds'])) _counter(id, 'nodeId')],
+      userSet = j['userSet'] == true;
+
+  final String sourceProfileId;
+  final String group;
+  final String mode;
+  final List<String> nodeIds;
+  final bool userSet;
 }
 
 /// The parts of `/v1/profiles/detail` the workbench shows.
@@ -192,6 +253,9 @@ class V3ProfileDetail {
   V3ProfileDetail.fromJson(Map<String, dynamic> j)
     : profile = V3Profile.fromJson(_object(j['profile'], 'profile')),
       urlOrigin = _string(_object(j['profile'], 'profile')['urlOrigin']),
+      ruleSource = _object(j['profile'], 'profile')['ruleSource'] is String
+          ? _object(j['profile'], 'profile')['ruleSource'] as String
+          : null,
       autoUpdate = _object(j['profile'], 'profile')['autoUpdate'] == true,
       lastUpdatedAt = _optCounter(
         _object(j['profile'], 'profile')['lastUpdatedAt'],
@@ -204,10 +268,19 @@ class V3ProfileDetail {
       groups = [
         for (final g in _list(j['groups']))
           _string(_object(g, 'group')['name']),
+      ],
+      overrides = [
+        for (final o in _list(j['overrides']))
+          V3Override.fromJson(_object(o, 'override')),
+      ],
+      borrow = [
+        for (final b in _list(j['borrow']))
+          V3BorrowEntry.fromJson(_object(b, 'borrow')),
       ];
 
   final V3Profile profile;
   final String urlOrigin;
+  final String? ruleSource;
   final bool autoUpdate;
 
   /// Unix milliseconds as a decimal string.
@@ -215,6 +288,8 @@ class V3ProfileDetail {
   final String lastError;
   final List<V3Node> nodes;
   final List<String> groups;
+  final List<V3Override> overrides;
+  final List<V3BorrowEntry> borrow;
 }
 
 class V3Preview {
@@ -420,6 +495,136 @@ class V3ProxyGroup {
   bool get selectable => type.toLowerCase() == 'selector';
 }
 
+class V3Connection {
+  const V3Connection({
+    required this.id,
+    this.network = '',
+    this.type = '',
+    this.host = '',
+    this.destinationIP = '',
+    this.destinationPort = '',
+    this.sourceIP = '',
+    this.sourcePort = '',
+    this.processPath = '',
+    this.chains = const [],
+    this.rule = '',
+    this.rulePayload = '',
+    this.upload = '0',
+    this.download = '0',
+    this.start = '',
+  });
+
+  V3Connection.fromJson(Map<String, dynamic> j)
+    : id = _string(j['id']),
+      network = _string(j['network']),
+      type = _string(j['type']),
+      host = _string(j['host']),
+      destinationIP = _string(j['destinationIP']),
+      destinationPort = _string(j['destinationPort']),
+      sourceIP = _string(j['sourceIP']),
+      sourcePort = _string(j['sourcePort']),
+      processPath = _string(j['processPath']),
+      chains = _list(j['chains']).whereType<String>().toList(),
+      rule = _string(j['rule']),
+      rulePayload = _string(j['rulePayload']),
+      upload = _counter(j['upload'] ?? '0', 'upload'),
+      download = _counter(j['download'] ?? '0', 'download'),
+      start = _string(j['start']);
+
+  final String id;
+  final String network;
+  final String type;
+  final String host;
+  final String destinationIP;
+  final String destinationPort;
+  final String sourceIP;
+  final String sourcePort;
+  final String processPath;
+  final List<String> chains;
+  final String rule;
+  final String rulePayload;
+  final String upload;
+  final String download;
+  final String start;
+
+  int get uploadBytes => int.tryParse(upload) ?? 0;
+  int get downloadBytes => int.tryParse(download) ?? 0;
+
+  String get targetLabel {
+    final base = host.isNotEmpty ? host : destinationIP;
+    return destinationPort.isEmpty ? base : '$base:$destinationPort';
+  }
+}
+
+class V3ConnectionsSnapshot {
+  const V3ConnectionsSnapshot({
+    this.deploymentId = '',
+    this.uploadTotal = '0',
+    this.downloadTotal = '0',
+    this.connections = const [],
+  });
+
+  V3ConnectionsSnapshot.fromJson(Map<String, dynamic> j)
+    : deploymentId = _string(j['deploymentId']),
+      uploadTotal = _counter(j['uploadTotal'] ?? '0', 'uploadTotal'),
+      downloadTotal = _counter(j['downloadTotal'] ?? '0', 'downloadTotal'),
+      connections = [
+        for (final c in _list(j['connections']))
+          V3Connection.fromJson(_object(c, 'connection')),
+      ];
+
+  final String deploymentId;
+  final String uploadTotal;
+  final String downloadTotal;
+  final List<V3Connection> connections;
+
+  int get uploadTotalBytes => int.tryParse(uploadTotal) ?? 0;
+  int get downloadTotalBytes => int.tryParse(downloadTotal) ?? 0;
+}
+
+class V3TrafficSnapshot {
+  const V3TrafficSnapshot({
+    this.deploymentId = '',
+    this.up = '0',
+    this.down = '0',
+  });
+
+  V3TrafficSnapshot.fromJson(Map<String, dynamic> j)
+    : deploymentId = _string(j['deploymentId']),
+      up = _counter(j['up'] ?? '0', 'up'),
+      down = _counter(j['down'] ?? '0', 'down');
+
+  final String deploymentId;
+  final String up;
+  final String down;
+
+  int get upBytes => int.tryParse(up) ?? 0;
+  int get downBytes => int.tryParse(down) ?? 0;
+}
+
+class V3LegacyMigrationResult {
+  const V3LegacyMigrationResult({
+    required this.catalogEpoch,
+    required this.profiles,
+    required this.nodes,
+    required this.overrides,
+    required this.rules,
+  });
+
+  V3LegacyMigrationResult.fromJson(Map<String, dynamic> j)
+    : catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
+      profiles = _counter(j['profiles'] ?? '0', 'profiles'),
+      nodes = _counter(j['nodes'] ?? '0', 'nodes'),
+      overrides = _counter(j['overrides'] ?? '0', 'overrides'),
+      rules = _counter(j['rules'] ?? '0', 'rules');
+
+  final String catalogEpoch;
+  final String profiles;
+  final String nodes;
+  final String overrides;
+  final String rules;
+}
+
 class V3PrivilegedRule {
   const V3PrivilegedRule({
     required this.kind,
@@ -519,12 +724,46 @@ abstract interface class V3Api {
   Future<List<V3Snapshot>> watch(String instanceId, String after);
   Future<List<V3ProxyGroup>> proxies();
   Future<int> delay(String name, {String url, int timeoutMs});
+  Future<V3ConnectionsSnapshot> connections();
+  Future<void> closeConnection(String id);
+  Future<void> closeAllConnections();
+  Future<V3TrafficSnapshot> traffic();
   Future<Map<String, dynamic>> settings();
   Future<Map<String, dynamic>> updateSettings(Map<String, Object?> patch);
   Future<Uint8List> exportBackup({String passphrase});
 
   /// Restores an archive; returns the new catalog epoch.
   Future<String> importBackup(List<int> data, {String passphrase});
+  Future<V3LegacyMigrationResult> migrateLegacy({
+    required String dbPath,
+    String? legacyDataDir,
+  });
+  Future<String> upsertOverride({
+    String? id,
+    String? profileId,
+    required String name,
+    required String kind,
+    String? content,
+    bool enabled = true,
+    int priority = 0,
+  });
+  Future<void> deleteOverride(String id);
+  Future<void> setBorrow({
+    required String profileId,
+    String? sourceProfileId,
+    required String group,
+    String? mode,
+    List<String>? nodeIds,
+    bool? userSet,
+    bool remove = false,
+  });
+  Future<void> updateNode(
+    String nodeId, {
+    String? remark,
+    bool clearRemark = false,
+    bool? favorite,
+    bool? hidden,
+  });
   void close();
 }
 
@@ -822,6 +1061,27 @@ class V3Client implements V3Api {
   }
 
   @override
+  Future<V3ConnectionsSnapshot> connections() async =>
+      V3ConnectionsSnapshot.fromJson(
+        _object(await _json('GET', '/v1/session/connections'), 'connections'),
+      );
+
+  @override
+  Future<void> closeConnection(String id) async {
+    await _json('DELETE', '/v1/session/connections/${Uri.encodeComponent(id)}');
+  }
+
+  @override
+  Future<void> closeAllConnections() async {
+    await _json('DELETE', '/v1/session/connections');
+  }
+
+  @override
+  Future<V3TrafficSnapshot> traffic() async => V3TrafficSnapshot.fromJson(
+    _object(await _json('GET', '/v1/session/traffic'), 'traffic'),
+  );
+
+  @override
   Future<Map<String, dynamic>> settings() async =>
       _object(await _json('GET', '/v1/settings'), 'settings');
 
@@ -862,6 +1122,110 @@ class V3Client implements V3Api {
       'restore',
     );
     return _counter(body['catalogEpoch'], 'catalogEpoch');
+  }
+
+  @override
+  Future<V3LegacyMigrationResult> migrateLegacy({
+    required String dbPath,
+    String? legacyDataDir,
+  }) async => V3LegacyMigrationResult.fromJson(
+    _object(
+      await _json(
+        'POST',
+        '/v1/migration/legacy',
+        body: {
+          'dbPath': dbPath,
+          if (legacyDataDir != null && legacyDataDir.isNotEmpty)
+            'legacyDataDir': legacyDataDir,
+        },
+      ),
+      'legacy migration',
+    ),
+  );
+
+  @override
+  Future<String> upsertOverride({
+    String? id,
+    String? profileId,
+    required String name,
+    required String kind,
+    String? content,
+    bool enabled = true,
+    int priority = 0,
+  }) async {
+    final body = _object(
+      await _json(
+        'POST',
+        '/v1/overrides/upsert',
+        body: {
+          if (id != null) 'id': _counter(id, 'id'),
+          if (profileId != null) 'profileId': _counter(profileId, 'profileId'),
+          'name': name,
+          'kind': kind,
+          'content': ?content,
+          'enabled': enabled,
+          'priority': '$priority',
+        },
+      ),
+      'override',
+    );
+    return _counter(body['id'], 'id');
+  }
+
+  @override
+  Future<void> deleteOverride(String id) async {
+    await _json(
+      'POST',
+      '/v1/overrides/delete',
+      body: {'id': _counter(id, 'id')},
+    );
+  }
+
+  @override
+  Future<void> setBorrow({
+    required String profileId,
+    String? sourceProfileId,
+    required String group,
+    String? mode,
+    List<String>? nodeIds,
+    bool? userSet,
+    bool remove = false,
+  }) async {
+    await _json(
+      'POST',
+      '/v1/borrow/set',
+      body: {
+        'profileId': _counter(profileId, 'profileId'),
+        if (sourceProfileId != null)
+          'sourceProfileId': _counter(sourceProfileId, 'sourceProfileId'),
+        'group': group,
+        'mode': ?mode,
+        if (nodeIds != null)
+          'nodeIds': [for (final id in nodeIds) _counter(id, 'nodeId')],
+        'userSet': ?userSet,
+        if (remove) 'remove': true,
+      },
+    );
+  }
+
+  @override
+  Future<void> updateNode(
+    String nodeId, {
+    String? remark,
+    bool clearRemark = false,
+    bool? favorite,
+    bool? hidden,
+  }) async {
+    await _json(
+      'POST',
+      '/v1/nodes/update',
+      body: {
+        'nodeId': _counter(nodeId, 'nodeId'),
+        if (clearRemark) 'remark': null else 'remark': ?remark,
+        'favorite': ?favorite,
+        'hidden': ?hidden,
+      },
+    );
   }
 
   @override

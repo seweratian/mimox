@@ -53,9 +53,13 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   session stop
   session inspect [--json]
   session proxies
+  session connections [--json]
+  session close-connection ID|--all
+  session traffic [--json]
   session delay NAME URL [--timeout-ms MILLISECONDS]
   backup export FILE [--passphrase VALUE]
   backup import FILE [--passphrase VALUE]
+  migrate legacy --db PATH [--legacy-data-dir DIR] [--json]
 `
 
 func main() {
@@ -181,6 +185,36 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return errors.New("usage: session proxies")
 		}
 		return c.show(ctx, http.MethodGet, "/v1/session/proxies", nil)
+	case "session/connections":
+		switch {
+		case len(args) == 0:
+			return c.connections(ctx)
+		case len(args) == 1 && args[0] == "--json":
+			return c.show(ctx, http.MethodGet, "/v1/session/connections", nil)
+		}
+		return errors.New("usage: session connections [--json]")
+	case "session/close-connection":
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+			return errors.New("usage: session close-connection ID|--all")
+		}
+		if args[0] == "--all" {
+			return c.show(ctx, http.MethodDelete, "/v1/session/connections", nil)
+		}
+		id := args[0]
+		if id == "." || id == ".." || strings.ContainsAny(id, "/\\") {
+			return errors.New("invalid connection ID")
+		}
+		return c.show(ctx, http.MethodDelete, "/v1/session/connections/"+url.PathEscape(id), nil)
+	case "session/traffic":
+		switch {
+		case len(args) == 0:
+			return c.traffic(ctx)
+		case len(args) == 1 && args[0] == "--json":
+			return c.show(ctx, http.MethodGet, "/v1/session/traffic", nil)
+		}
+		return errors.New("usage: session traffic [--json]")
+	case "migrate/legacy":
+		return c.migrateLegacy(ctx, args)
 	case "session/delay":
 		const usage = "usage: session delay NAME URL [--timeout-ms MILLISECONDS]"
 		if len(args) < 2 {
@@ -402,6 +436,74 @@ func (c cli) inspect(ctx context.Context) error {
 		writeResource(&b, "Privileged", *snapshot.Resources.Privileged)
 	}
 	_, err = io.WriteString(c.out, b.String())
+	return err
+}
+
+func (c cli) connections(ctx context.Context) error {
+	data, err := c.request(ctx, http.MethodGet, "/v1/session/connections", nil, maxResponse)
+	if err != nil {
+		return err
+	}
+	var snap session.ConnectionsSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return fmt.Errorf("read connections snapshot: %w", err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Connections: %d  upload %d B  download %d B\n", len(snap.Connections), snap.UploadTotal, snap.DownloadTotal)
+	for _, conn := range snap.Connections {
+		target := conn.Host
+		if target == "" {
+			target = conn.DestinationIP
+		}
+		if conn.DestinationPort != "" {
+			target += ":" + conn.DestinationPort
+		}
+		fmt.Fprintf(&b, "  %s  %s  %s  rule=%s  chains=[%s]  up=%d  down=%d\n",
+			conn.ID, conn.Network, target, conn.Rule, strings.Join(conn.Chains, " -> "), conn.Upload, conn.Download)
+	}
+	_, err = io.WriteString(c.out, b.String())
+	return err
+}
+
+func (c cli) traffic(ctx context.Context) error {
+	data, err := c.request(ctx, http.MethodGet, "/v1/session/traffic", nil, maxResponse)
+	if err != nil {
+		return err
+	}
+	var snap session.TrafficSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return fmt.Errorf("read traffic snapshot: %w", err)
+	}
+	_, err = fmt.Fprintf(c.out, "Traffic: up %d B/s  down %d B/s\n", snap.Up, snap.Down)
+	return err
+}
+
+func (c cli) migrateLegacy(ctx context.Context, args []string) error {
+	const usage = "usage: migrate legacy --db PATH [--legacy-data-dir DIR] [--json]"
+	flags := flag.NewFlagSet("migrate legacy", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var dbPath, legacyDir string
+	var asJSON bool
+	flags.StringVar(&dbPath, "db", "", "path to legacy Drift v6 SQLite database")
+	flags.StringVar(&legacyDir, "legacy-data-dir", "", "optional legacy MimoX data directory")
+	flags.BoolVar(&asJSON, "json", false, "output raw JSON")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || strings.TrimSpace(dbPath) == "" {
+		return errors.New(usage)
+	}
+	req := wire.LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}
+	if asJSON {
+		return c.show(ctx, http.MethodPost, "/v1/migration/legacy", req)
+	}
+	data, err := c.request(ctx, http.MethodPost, "/v1/migration/legacy", req, maxResponse)
+	if err != nil {
+		return err
+	}
+	var res wire.LegacyMigrationResponse
+	if err := json.Unmarshal(data, &res); err != nil {
+		return fmt.Errorf("read migration response: %w", err)
+	}
+	_, err = fmt.Fprintf(c.out, "Migrated legacy catalog: epoch %d  profiles %d  nodes %d  overrides %d  rules %d\n",
+		res.CatalogEpoch, res.Profiles, res.Nodes, res.Overrides, res.Rules)
 	return err
 }
 

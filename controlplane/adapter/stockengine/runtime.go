@@ -93,6 +93,60 @@ func (c Controller) Delay(ctx context.Context, name, target string, timeout time
 	return response.Delay, nil
 }
 
+// Connections returns the live connection table for deploymentID.
+func (a *Adapter) Connections(ctx context.Context, deploymentID string) (session.ConnectionsSnapshot, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return session.ConnectionsSnapshot{}, err
+	}
+	snap, err := tcpController(r.deploy).Connections(ctx)
+	if a.active() != r || !r.primary.running() {
+		return session.ConnectionsSnapshot{}, session.ErrDeploymentChanged
+	}
+	snap.DeploymentID = deploymentID
+	return snap, err
+}
+
+// CloseConnection closes one live connection on deploymentID.
+func (a *Adapter) CloseConnection(ctx context.Context, deploymentID, id string) error {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return err
+	}
+	err = tcpController(r.deploy).CloseConnection(ctx, id)
+	if a.active() != r || !r.primary.running() {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
+// CloseAllConnections closes all live connections on deploymentID.
+func (a *Adapter) CloseAllConnections(ctx context.Context, deploymentID string) error {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return err
+	}
+	err = tcpController(r.deploy).CloseAllConnections(ctx)
+	if a.active() != r || !r.primary.running() {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
+// Traffic returns a single upload/download throughput sample for deploymentID.
+func (a *Adapter) Traffic(ctx context.Context, deploymentID string) (session.TrafficSnapshot, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return session.TrafficSnapshot{}, err
+	}
+	snap, err := tcpController(r.deploy).TrafficSample(ctx)
+	if a.active() != r || !r.primary.running() {
+		return session.TrafficSnapshot{}, session.ErrDeploymentChanged
+	}
+	snap.DeploymentID = deploymentID
+	return snap, err
+}
+
 func (a *Adapter) runtimeRun(deploymentID string) (*run, error) {
 	r := a.active()
 	if r == nil || r.deploy.ID != deploymentID || !r.primary.running() ||

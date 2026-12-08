@@ -1,0 +1,278 @@
+// Unit tests for V3DesktopShell using fake window and tray backends.
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mimox/l10n/l10n.dart';
+import 'package:mimox/v3/v3_client.dart';
+import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_desktop_shell.dart';
+
+class _FakeWindowBackend implements V3DesktopWindowBackend {
+  bool initialized = false;
+  bool preventClose = false;
+  int showCalls = 0;
+  int focusCalls = 0;
+  int hideCalls = 0;
+  int destroyCalls = 0;
+  VoidCallback? closeHandler;
+
+  @override
+  Future<void> ensureInitialized() async => initialized = true;
+
+  @override
+  Future<void> setPreventClose(bool prevent) async => preventClose = prevent;
+
+  @override
+  Future<void> show() async => showCalls++;
+
+  @override
+  Future<void> focus() async => focusCalls++;
+
+  @override
+  Future<void> hide() async => hideCalls++;
+
+  @override
+  Future<void> destroy() async => destroyCalls++;
+
+  @override
+  void setCloseHandler(VoidCallback? onClose) => closeHandler = onClose;
+}
+
+class _FakeTrayBackend implements V3DesktopTrayBackend {
+  String? iconPath;
+  String? toolTip;
+  List<V3TrayMenuEntry> menu = const [];
+  int popUpCalls = 0;
+  int destroyCalls = 0;
+  VoidCallback? onLeftClick;
+  VoidCallback? onRightClick;
+  void Function(String key)? onMenuItemClick;
+
+  @override
+  Future<void> setIcon(String iconPath) async => this.iconPath = iconPath;
+
+  @override
+  Future<void> setToolTip(String toolTip) async => this.toolTip = toolTip;
+
+  @override
+  Future<void> setMenu(List<V3TrayMenuEntry> items) async => menu = items;
+
+  @override
+  Future<void> popUpContextMenu() async => popUpCalls++;
+
+  @override
+  Future<void> destroy() async => destroyCalls++;
+
+  @override
+  void setHandlers({
+    VoidCallback? onLeftClick,
+    VoidCallback? onRightClick,
+    void Function(String key)? onMenuItemClick,
+  }) {
+    this.onLeftClick = onLeftClick;
+    this.onRightClick = onRightClick;
+    this.onMenuItemClick = onMenuItemClick;
+  }
+}
+
+class _TrayFakeApi implements V3Api {
+  bool active = false;
+  String mode = 'rule';
+  final submitted = <(String, Map<String, dynamic>)>[];
+  final settingsPatches = <Map<String, Object?>>[];
+
+  @override
+  Future<V3Hello> hello() async => V3Hello.fromJson({
+    'version': 'v1',
+    'operations': <String>[],
+    'capabilities': {'systemProxySupported': true},
+  });
+
+  @override
+  Future<List<V3Profile>> profiles() async => const [
+    V3Profile(id: '7', name: 'Office', kind: 'subscription'),
+  ];
+
+  @override
+  Future<V3ProfileDetail> profileDetail(String profileId) async =>
+      V3ProfileDetail.fromJson({
+        'profile': {'id': profileId, 'name': 'Office', 'kind': 'subscription'},
+        'nodes': <Object>[],
+        'groups': <Object>[],
+      });
+
+  @override
+  Future<V3Snapshot> inspect() async => V3Snapshot.fromJson({
+    'instanceId': 'i',
+    'eventSeq': '1',
+    'generation': '1',
+    'catalogEpoch': '1',
+    'status': active ? 'Active' : 'Idle',
+    if (active)
+      'active': {
+        'deploymentId': 'd1',
+        'planId': 'p1',
+        'profileId': '7',
+        'mixedPort': 7891,
+        'selections': <String, String>{},
+      },
+    'capabilities': {'systemProxySupported': true},
+    'resources': {
+      'core': {
+        'requested': active,
+        'observed': active ? 'on' : 'off',
+        'owner': active ? 'mimox' : 'none',
+        'target': '',
+      },
+      'systemProxy': {
+        'requested': false,
+        'observed': 'off',
+        'owner': 'none',
+        'target': '',
+      },
+    },
+  });
+
+  @override
+  Future<List<V3ProxyGroup>> proxies() async => const [];
+
+  @override
+  Future<Map<String, dynamic>> settings() async => {'mode': mode};
+
+  @override
+  Future<Map<String, dynamic>> updateSettings(
+    Map<String, Object?> patch,
+  ) async {
+    settingsPatches.add(patch);
+    if (patch['mode'] is String) mode = patch['mode'] as String;
+    return {'mode': mode};
+  }
+
+  @override
+  Future<V3Receipt> submit(
+    String command, [
+    V3Payload payload = const V3Payload(),
+  ]) async {
+    submitted.add((command, payload.toJson()));
+    if (command == 'start') active = true;
+    if (command == 'stop') active = false;
+    return V3Receipt.fromJson({
+      'clientId': 'c',
+      'requestId': 'r',
+      'command': command,
+      'status': 'Succeeded',
+      'generation': '2',
+      'catalogEpoch': '1',
+    });
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+void main() {
+  setUp(() => L10n.english = false);
+
+  test('initializes tray, syncs state/mode, handles toggle/mode clicks, and supports startHidden', () async {
+    final api = _TrayFakeApi();
+    final controller = V3Controller(
+      api,
+      refreshEvery: const Duration(hours: 1),
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+
+    final window = _FakeWindowBackend();
+    final tray = _FakeTrayBackend();
+    var released = 0;
+    final shell = V3DesktopShell(
+      controller: controller,
+      onRelease: () async => released++,
+      window: window,
+      tray: tray,
+    );
+    addTearDown(shell.dispose);
+
+    await shell.init(startHidden: true);
+    expect(window.initialized, isTrue);
+    expect(window.preventClose, isTrue);
+    expect(window.hideCalls, 1);
+    expect(tray.iconPath, V3DesktopShell.trayIconPath);
+    expect(tray.toolTip, 'MimoX · 未连接');
+    expect(tray.menu.firstWhere((e) => e.key == 'toggle').label, '连接');
+    expect(tray.menu.firstWhere((e) => e.key == 'mode:rule').checked, isTrue);
+
+    // Left click shows & focuses window; right click pops menu.
+    tray.onLeftClick?.call();
+    tray.onRightClick?.call();
+    await Future<void>.delayed(Duration.zero);
+    expect(window.showCalls, 1);
+    expect(window.focusCalls, 1);
+    expect(tray.popUpCalls, 1);
+
+    // Click toggle -> connects selected/first profile and updates tooltip/menu.
+    tray.onMenuItemClick?.call('toggle');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.submitted.last.$1, 'start');
+    expect(api.submitted.last.$2['profileId'], '7');
+    expect(tray.toolTip, 'MimoX · 已连接 · Office');
+    expect(tray.menu.firstWhere((e) => e.key == 'toggle').label, '断开');
+
+    // Switch run mode via tray menu.
+    tray.onMenuItemClick?.call('mode:global');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.settingsPatches.last, {'mode': 'global'});
+    expect(tray.menu.firstWhere((e) => e.key == 'mode:global').checked, isTrue);
+    expect(tray.menu.firstWhere((e) => e.key == 'mode:rule').checked, isFalse);
+
+    // Click toggle again -> disconnects cleanly.
+    tray.onMenuItemClick?.call('toggle');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.submitted.last.$1, 'stop');
+    expect(tray.toolTip, 'MimoX · 未连接');
+    expect(released, 0);
+  });
+
+  test('window close hides when closeToTray is true, and quits cleanly when false or via tray quit', () async {
+    final api = _TrayFakeApi();
+    final controller = V3Controller(
+      api,
+      refreshEvery: const Duration(hours: 1),
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+
+    final window = _FakeWindowBackend();
+    final tray = _FakeTrayBackend();
+    var released = 0;
+    final shell = V3DesktopShell(
+      controller: controller,
+      onRelease: () async => released++,
+      window: window,
+      tray: tray,
+    );
+    addTearDown(shell.dispose);
+
+    await shell.init(startHidden: false);
+    expect(window.hideCalls, 0);
+
+    // Default closeToTray = true -> hides to tray without quitting.
+    window.closeHandler?.call();
+    await Future<void>.delayed(Duration.zero);
+    expect(window.hideCalls, 1);
+    expect(released, 0);
+    expect(window.destroyCalls, 0);
+
+    // Turn off closeToTray -> window close runs full clean quit.
+    controller.setCloseToTray(false);
+    window.closeHandler?.call();
+    // Trigger a second quit concurrently to verify idempotency.
+    await shell.quit();
+
+    expect(released, 1);
+    expect(tray.destroyCalls, 1);
+    expect(window.preventClose, isFalse);
+    expect(window.destroyCalls, 1);
+  });
+}

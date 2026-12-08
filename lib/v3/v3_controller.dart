@@ -12,6 +12,7 @@ class V3Controller extends ChangeNotifier {
   V3Controller(
     this.api, {
     this.refreshEvery = const Duration(seconds: 3),
+    this.telemetryEvery = const Duration(seconds: 2),
     this.hostBridge,
     this.forceSystemProxy = false,
   });
@@ -29,6 +30,9 @@ class V3Controller extends ChangeNotifier {
   /// external program changing the system proxy.
   final Duration refreshEvery;
 
+  /// How often live traffic / connections are polled while active & visible.
+  final Duration telemetryEvery;
+
   V3Hello? hello;
   List<V3Profile> profiles = const [];
   String? selectedProfileId;
@@ -36,6 +40,12 @@ class V3Controller extends ChangeNotifier {
   V3Preview? preview;
   V3Snapshot? sessionSnapshot;
   List<V3ProxyGroup> proxyGroups = const [];
+  V3ConnectionsSnapshot? connectionsSnapshot;
+  V3TrafficSnapshot? trafficSnapshot;
+  V3LegacyMigrationResult? lastMigrationResult;
+
+  /// Desktop preference: hide to tray on window close button instead of exit.
+  bool closeToTray = true;
 
   /// Last delay per proxy name in ms; null means the probe failed.
   final Map<String, int?> delays = {};
@@ -49,6 +59,10 @@ class V3Controller extends ChangeNotifier {
   bool busy = false;
 
   Timer? _timer;
+  Timer? _telemetryTimer;
+  bool _pollTraffic = false;
+  bool _pollConnections = false;
+  bool _telemetryInFlight = false;
   bool _disposed = false;
   bool _refreshing = false;
 
@@ -56,6 +70,108 @@ class V3Controller extends ChangeNotifier {
       sessionSnapshot?.capabilities ??
       hello?.capabilities ??
       const V3Capabilities();
+
+  bool get serving => sessionSnapshot?.serving ?? false;
+
+  String get runMode => managedSettings['mode'] is String
+      ? managedSettings['mode'] as String
+      : 'rule';
+
+  String get activeProfileName {
+    final activeId = sessionSnapshot?.active?.profileId;
+    if (activeId == null) return '';
+    for (final p in profiles) {
+      if (p.id == activeId) return p.name;
+    }
+    return activeId;
+  }
+
+  @visibleForTesting
+  bool get hasActiveTelemetryTimer => _telemetryTimer != null;
+
+  bool get _supportsTraffic =>
+      hello?.operations.contains('session.traffic') ?? false;
+
+  bool get _supportsConnections =>
+      hello?.operations.contains('session.connections') ?? false;
+
+  void setCloseToTray(bool value) {
+    if (closeToTray == value) return;
+    closeToTray = value;
+    _notify();
+  }
+
+  /// Controls throttled live polling for traffic and/or connections.
+  /// Polling only runs while the session is actively serving and stops
+  /// immediately when leaving the view, disconnecting, or disposing.
+  void setLiveTelemetry({bool? traffic, bool? connections}) {
+    final nextTraffic = traffic ?? _pollTraffic;
+    final nextConnections = connections ?? _pollConnections;
+    final turnedOn =
+        (nextTraffic && !_pollTraffic) ||
+        (nextConnections && !_pollConnections);
+    _pollTraffic = nextTraffic;
+    _pollConnections = nextConnections;
+    _syncTelemetryTimer();
+    if (turnedOn && serving) {
+      unawaited(_tickTelemetry());
+    }
+  }
+
+  void _syncTelemetryTimer() {
+    final want =
+        !_disposed &&
+        serving &&
+        ((_pollTraffic && _supportsTraffic) ||
+            (_pollConnections && _supportsConnections));
+    if (want) {
+      _telemetryTimer ??= Timer.periodic(
+        telemetryEvery,
+        (_) => unawaited(_tickTelemetry()),
+      );
+    } else {
+      _telemetryTimer?.cancel();
+      _telemetryTimer = null;
+    }
+  }
+
+  Future<void> _tickTelemetry() async {
+    if (_disposed || _telemetryInFlight || busy || !serving) return;
+    final wantTraffic = _pollTraffic && _supportsTraffic;
+    final wantConnections = _pollConnections && _supportsConnections;
+    if (!wantTraffic && !wantConnections) return;
+    _telemetryInFlight = true;
+    try {
+      final deploymentId = sessionSnapshot?.active?.id;
+      if (wantTraffic) {
+        try {
+          final sample = await api.traffic();
+          if (!_disposed && sessionSnapshot?.active?.id == deploymentId) {
+            trafficSnapshot = sample;
+          }
+        } on V3ApiException catch (e) {
+          if (e.sessionInactive || e.runtimeChanged) {
+            trafficSnapshot = null;
+          }
+        }
+      }
+      if (wantConnections) {
+        try {
+          final snap = await api.connections();
+          if (!_disposed && sessionSnapshot?.active?.id == deploymentId) {
+            connectionsSnapshot = snap;
+          }
+        } on V3ApiException catch (e) {
+          if (e.sessionInactive || e.runtimeChanged) {
+            connectionsSnapshot = null;
+          }
+        }
+      }
+    } finally {
+      _telemetryInFlight = false;
+      _notify();
+    }
+  }
 
   /// Loads everything once and starts the periodic session refresh.
   Future<void> start() async {
@@ -108,9 +224,18 @@ class V3Controller extends ChangeNotifier {
         ? await _groupsOrEmpty()
         : const <V3ProxyGroup>[];
     if (read != _snapshotReads) return;
-    if (snapshot.active?.id != sessionSnapshot?.active?.id) delays.clear();
+    if (snapshot.active?.id != sessionSnapshot?.active?.id) {
+      delays.clear();
+      connectionsSnapshot = null;
+      trafficSnapshot = null;
+    }
     sessionSnapshot = snapshot;
     proxyGroups = groups;
+    if (!snapshot.serving) {
+      connectionsSnapshot = null;
+      trafficSnapshot = null;
+    }
+    _syncTelemetryTimer();
   }
 
   Future<List<V3ProxyGroup>> _groupsOrEmpty() async {
@@ -294,6 +419,173 @@ class V3Controller extends ChangeNotifier {
     return ok;
   }
 
+  Future<void> refreshConnections() async {
+    if (_disposed || !serving) return;
+    try {
+      connectionsSnapshot = await api.connections();
+      lastError = null;
+    } on V3ApiException catch (e) {
+      if (e.sessionInactive || e.runtimeChanged) {
+        connectionsSnapshot = null;
+      } else {
+        lastError = _describe(e);
+      }
+    }
+    _notify();
+  }
+
+  Future<void> refreshTraffic() async {
+    if (_disposed || !serving) return;
+    try {
+      trafficSnapshot = await api.traffic();
+    } on V3ApiException catch (e) {
+      if (e.sessionInactive || e.runtimeChanged) {
+        trafficSnapshot = null;
+      }
+    }
+    _notify();
+  }
+
+  Future<void> closeConnection(String id) => _guard(() async {
+    await api.closeConnection(id);
+    if (serving) {
+      connectionsSnapshot = await api.connections();
+    }
+  });
+
+  Future<void> closeAllConnections() => _guard(() async {
+    await api.closeAllConnections();
+    if (serving) {
+      connectionsSnapshot = await api.connections();
+    }
+  });
+
+  Future<bool> upsertOverride({
+    String? id,
+    String? profileId,
+    required String name,
+    required String kind,
+    String? content,
+    bool enabled = true,
+    int priority = 0,
+  }) async {
+    var ok = false;
+    await _guard(() async {
+      await api.upsertOverride(
+        id: id,
+        profileId: profileId,
+        name: name,
+        kind: kind,
+        content: content,
+        enabled: enabled,
+        priority: priority,
+      );
+      if (selectedProfileId != null) {
+        selectedProfileDetail = await api.profileDetail(selectedProfileId!);
+      }
+      ok = true;
+    });
+    return ok;
+  }
+
+  Future<bool> deleteOverride(String id) async {
+    var ok = false;
+    await _guard(() async {
+      await api.deleteOverride(id);
+      if (selectedProfileId != null) {
+        selectedProfileDetail = await api.profileDetail(selectedProfileId!);
+      }
+      ok = true;
+    });
+    return ok;
+  }
+
+  Future<bool> setProfileRuleSource(
+    String profileId,
+    String? ruleSource,
+  ) async {
+    var ok = false;
+    await _guard(() async {
+      await api.updateProfile(profileId, {'ruleSource': ruleSource});
+      if (selectedProfileId == profileId) {
+        selectedProfileDetail = await api.profileDetail(profileId);
+      }
+      ok = true;
+    });
+    return ok;
+  }
+
+  Future<bool> setBorrow({
+    required String profileId,
+    String? sourceProfileId,
+    required String group,
+    String? mode,
+    List<String>? nodeIds,
+    bool? userSet,
+    bool remove = false,
+  }) async {
+    var ok = false;
+    await _guard(() async {
+      await api.setBorrow(
+        profileId: profileId,
+        sourceProfileId: sourceProfileId,
+        group: group,
+        mode: mode,
+        nodeIds: nodeIds,
+        userSet: userSet,
+        remove: remove,
+      );
+      if (selectedProfileId == profileId) {
+        selectedProfileDetail = await api.profileDetail(profileId);
+      }
+      ok = true;
+    });
+    return ok;
+  }
+
+  Future<bool> updateNode(
+    String nodeId, {
+    String? remark,
+    bool clearRemark = false,
+    bool? favorite,
+    bool? hidden,
+  }) async {
+    var ok = false;
+    await _guard(() async {
+      await api.updateNode(
+        nodeId,
+        remark: remark,
+        clearRemark: clearRemark,
+        favorite: favorite,
+        hidden: hidden,
+      );
+      if (selectedProfileId != null) {
+        selectedProfileDetail = await api.profileDetail(selectedProfileId!);
+      }
+      ok = true;
+    });
+    return ok;
+  }
+
+  Future<V3LegacyMigrationResult?> migrateLegacy({
+    required String dbPath,
+    String? legacyDataDir,
+  }) async {
+    V3LegacyMigrationResult? result;
+    await _guard(() async {
+      result = await api.migrateLegacy(
+        dbPath: dbPath,
+        legacyDataDir: legacyDataDir,
+      );
+      lastMigrationResult = result;
+      selectedProfileId = null;
+      selectedProfileDetail = null;
+      preview = null;
+      await Future.wait([_loadProfiles(), _loadSnapshot(), _loadSettings()]);
+    });
+    return result;
+  }
+
   Future<void> _command(
     String command, [
     V3Payload payload = const V3Payload(),
@@ -354,6 +646,7 @@ class V3Controller extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _telemetryTimer?.cancel();
     super.dispose();
   }
 }

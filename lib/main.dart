@@ -50,7 +50,13 @@ Future<void> main(List<String> args) async {
         ? named
         : '${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}v3';
     // <filesDir>/v3 on Android: where V3ControlPlaneBridge serves mimoxd.sock.
-    runApp(V3DesktopApp(dataDir: dataDir, attachOnly: Platform.isAndroid));
+    runApp(
+      V3DesktopApp(
+        dataDir: dataDir,
+        attachOnly: Platform.isAndroid,
+        startHidden: args.contains('--minimized'),
+      ),
+    );
     return;
   }
   demoMode = args.contains('--demo');

@@ -19,6 +19,16 @@ type RuntimeReader interface {
 	Delay(context.Context, string, string, string, time.Duration) (int, error)
 }
 
+// RuntimeInspector extends RuntimeReader with live connection management and
+// throughput sampling across desktop, OpenWrt, and Android adapters.
+type RuntimeInspector interface {
+	RuntimeReader
+	Connections(context.Context, string) (session.ConnectionsSnapshot, error)
+	CloseConnection(context.Context, string, string) error
+	CloseAllConnections(context.Context, string) error
+	Traffic(context.Context, string) (session.TrafficSnapshot, error)
+}
+
 type DelayRequest = wire.DelayRequest
 
 func (s *Server) runtimeActive(w http.ResponseWriter, r *http.Request) (session.Snapshot, bool) {
@@ -55,6 +65,8 @@ func (s *Server) runtimeResult(w http.ResponseWriter, old session.Snapshot, err 
 		return true
 	case errors.Is(err, session.ErrProxyNotFound):
 		fail(w, http.StatusNotFound, "ProxyNotFound", "named proxy is not present")
+	case errors.Is(err, session.ErrConnectionNotFound):
+		fail(w, http.StatusNotFound, "ConnectionNotFound", "connection is not present")
 	case errors.Is(err, context.DeadlineExceeded):
 		fail(w, http.StatusGatewayTimeout, "ProbeTimeout", "runtime probe timed out")
 	case errors.Is(err, context.Canceled):
@@ -113,4 +125,102 @@ func (s *Server) delay(w http.ResponseWriter, r *http.Request) {
 		Name         string `json:"name"`
 		DelayMS      int    `json:"delayMs"`
 	}{active.Active.ID, req.Name, ms})
+}
+
+func (s *Server) runtimeInspector(w http.ResponseWriter, r *http.Request) (session.Snapshot, RuntimeInspector, bool) {
+	active, ok := s.runtimeActive(w, r)
+	if !ok {
+		return session.Snapshot{}, nil, false
+	}
+	inspector, ok := s.runtime.(RuntimeInspector)
+	if !ok {
+		fail(w, http.StatusServiceUnavailable, "RuntimeUnsupported", "connection and traffic queries are unavailable")
+		return session.Snapshot{}, nil, false
+	}
+	return active, inspector, true
+}
+
+func validConnectionID(id string) bool {
+	if len(id) == 0 || len(id) > 256 || strings.TrimSpace(id) != id {
+		return false
+	}
+	if id == "." || id == ".." {
+		return false
+	}
+	return !strings.ContainsAny(id, "/\\") && !strings.ContainsFunc(id, unicode.IsControl)
+}
+
+func (s *Server) connections(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		active, inspector, ok := s.runtimeInspector(w, r)
+		if !ok {
+			return
+		}
+		snap, err := inspector.Connections(r.Context(), active.Active.ID)
+		if !s.runtimeResult(w, active, err) {
+			return
+		}
+		snap.DeploymentID = active.Active.ID
+		if snap.Connections == nil {
+			snap.Connections = []session.ConnectionInfo{}
+		}
+		respond(w, http.StatusOK, snap)
+	case http.MethodDelete:
+		active, inspector, ok := s.runtimeInspector(w, r)
+		if !ok {
+			return
+		}
+		err := inspector.CloseAllConnections(r.Context(), active.Active.ID)
+		if !s.runtimeResult(w, active, err) {
+			return
+		}
+		respond(w, http.StatusOK, struct {
+			OK bool `json:"ok"`
+		}{true})
+	default:
+		w.Header().Set("Allow", "GET, DELETE")
+		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
+	}
+}
+
+func (s *Server) closeConnectionByID(w http.ResponseWriter, r *http.Request, rawEscapedID string) {
+	if r.Method != http.MethodDelete {
+		w.Header().Set("Allow", http.MethodDelete)
+		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
+		return
+	}
+	if rawEscapedID == "" || strings.Contains(rawEscapedID, "/") {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "invalid connection ID")
+		return
+	}
+	id, err := url.PathUnescape(rawEscapedID)
+	if err != nil || !validConnectionID(id) {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "invalid connection ID")
+		return
+	}
+	active, inspector, ok := s.runtimeInspector(w, r)
+	if !ok {
+		return
+	}
+	err = inspector.CloseConnection(r.Context(), active.Active.ID, id)
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		OK bool `json:"ok"`
+	}{true})
+}
+
+func (s *Server) traffic(w http.ResponseWriter, r *http.Request) {
+	active, inspector, ok := s.runtimeInspector(w, r)
+	if !ok {
+		return
+	}
+	snap, err := inspector.Traffic(r.Context(), active.Active.ID)
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
+	snap.DeploymentID = active.Active.ID
+	respond(w, http.StatusOK, snap)
 }
