@@ -14,6 +14,8 @@ type outcome struct {
 	status            string
 	deployment        *Deployment
 	failure, recovery *Fault
+	resources         Resources
+	capabilities      Capabilities
 }
 
 func (c *Coordinator) run(op *operation) {
@@ -25,6 +27,10 @@ func (c *Coordinator) run(op *operation) {
 		result = c.deploy(op)
 	case "select":
 		result = c.selectProxy(op)
+	case "setSystemProxy":
+		result = c.setSystemProxy(op)
+	case "repairSystemProxy":
+		result = c.repairSystemProxy(op)
 	case "stop":
 		result = c.stop(op.ctx, op.before)
 	}
@@ -58,7 +64,6 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	if err := op.ctx.Err(); err != nil {
 		return c.recover(op, "prepare", err, false)
 	}
-	// Preflight and the durable desired receipt both precede replacement.
 	if err := c.driver.Stop(op.ctx); err != nil {
 		return c.recover(op, "replace", err, true)
 	}
@@ -75,7 +80,26 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	if err := op.ctx.Err(); err != nil {
 		return c.recover(op, "probe", err, true)
 	}
-	return outcome{status: Active, deployment: actual}
+
+	current := c.readState()
+	requested := systemProxyRequested(req.Payload, op.before, current.Resources)
+	fact, captureErr := c.reconcileSystemProxy(op.ctx, actual, requested)
+	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: c.Capabilities()}
+	res.resources.Core = coreOn()
+	res.resources.SystemProxy = fact
+	if !proxySettled(fact, captureErr, requested, actual) {
+		res.status = Degraded
+		res.failure = captureFailure(fact, captureErr, "apply")
+	}
+	return res
+}
+
+// Capabilities reports which system resources this host can capture.
+func (c *Coordinator) Capabilities() Capabilities {
+	if c.capture == nil {
+		return Capabilities{}
+	}
+	return c.capture.Capabilities()
 }
 
 func (c *Coordinator) recordDesired(op *operation, d Deployment) error {
@@ -124,7 +148,10 @@ func (c *Coordinator) stopWaiting() bool {
 }
 
 func (c *Coordinator) recover(op *operation, stage string, err error, changed bool) outcome {
-	result := outcome{status: Idle, failure: makeFault("DeployFailed", stage, err)}
+	current := c.readState()
+	requested := current.Resources.SystemProxy.Requested
+	result := outcome{status: Idle, failure: makeFault("DeployFailed", stage, err),
+		resources: current.Resources, capabilities: c.Capabilities()}
 	if c.stopWaiting() {
 		result.status = Recovering
 		return result
@@ -132,40 +159,87 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 	ctx, cancel := context.WithTimeout(op.stopCtx, settleTimeout)
 	defer cancel()
 	if op.before != nil && !changed {
-		if actual, e := c.confirm(ctx, op.before); e == nil {
-			result.status, result.deployment = Active, actual
+		if actual, confirmErr := c.confirm(ctx, op.before); confirmErr == nil {
+			result.deployment = actual
+			fact, captureErr := c.reconcileSystemProxy(ctx, actual, requested)
+			result.resources.Core = coreOn()
+			result.resources.SystemProxy = fact
+			if !proxySettled(fact, captureErr, requested, actual) {
+				result.status = Degraded
+				result.recovery = captureFailure(fact, captureErr, "rollback")
+			} else {
+				result.status = Active
+			}
 			return result
 		}
 	}
-	if err := c.driver.Stop(ctx); err != nil {
-		result.status, result.recovery = Degraded, makeFault("CleanupFailed", "cleanup", err)
+	if stopErr := c.driver.Stop(ctx); stopErr != nil {
+		result.status = Degraded
+		result.recovery = makeFault("CleanupFailed", "cleanup", stopErr)
+		result.resources.Core = coreUnknown("cleanup", stopErr)
 		return result
 	}
 	if op.before == nil {
+		fact, captureErr := c.releaseSystemProxy(ctx)
+		result.resources.Core = coreOff()
+		result.resources.SystemProxy = fact
+		if !proxySettled(fact, captureErr, false, nil) {
+			result.status = Degraded
+			result.recovery = captureFailure(fact, captureErr, "rollback-release")
+		}
 		return result
 	}
 	if c.stopWaiting() {
 		result.status = Recovering
+		result.resources.Core = coreOff()
 		return result
 	}
-	if err := c.driver.Activate(ctx, *op.before); err != nil {
+	if activateErr := c.driver.Activate(ctx, *op.before); activateErr != nil {
 		cleanup := c.driver.Stop(ctx)
-		result.status, result.recovery = Degraded, makeFault("RecoveryFailed", "restore", errors.Join(err, cleanup))
+		fact, captureErr := c.releaseSystemProxy(ctx)
+		result.status = Degraded
+		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(activateErr, cleanup, captureErr))
+		result.resources.Core = coreUnknown("restore", errors.Join(activateErr, cleanup))
+		result.resources.SystemProxy = fact
 		return result
 	}
-	actual, err := c.confirm(ctx, op.before)
-	if err != nil {
+	actual, confirmErr := c.confirm(ctx, op.before)
+	if confirmErr != nil {
 		cleanup := c.driver.Stop(ctx)
-		result.status, result.recovery = Degraded, makeFault("RecoveryFailed", "restore", errors.Join(err, cleanup))
+		fact, captureErr := c.releaseSystemProxy(ctx)
+		result.status = Degraded
+		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(confirmErr, cleanup, captureErr))
+		result.resources.Core = coreUnknown("restore", errors.Join(confirmErr, cleanup))
+		result.resources.SystemProxy = fact
 		return result
 	}
-	result.status, result.deployment = Active, actual
+	fact, captureErr := c.reconcileSystemProxy(ctx, actual, requested)
+	result.deployment = actual
+	result.resources.Core = coreOn()
+	result.resources.SystemProxy = fact
+	if !proxySettled(fact, captureErr, requested, actual) {
+		result.status = Degraded
+		result.recovery = captureFailure(fact, captureErr, "rollback")
+	} else {
+		result.status = Active
+	}
 	return result
 }
 
 func (c *Coordinator) selectProxy(op *operation) outcome {
 	req := op.request
 	group, member := req.Payload.Group, req.Payload.Member
+	resources := c.readState().Resources
+	// A selection does not touch the system proxy; keep its outstanding
+	// issue, if any, so the session stays Degraded with the same fault.
+	live := func(deployment *Deployment) outcome {
+		res := outcome{status: Active, deployment: deployment, resources: resources, capabilities: c.Capabilities()}
+		proxy := resources.SystemProxy
+		if !proxySettled(proxy, nil, proxy.Requested, deployment) {
+			res.status, res.recovery = Degraded, captureFailure(proxy, nil, "systemProxy")
+		}
+		return res
+	}
 	err := c.driver.Select(op.ctx, group, member)
 	if err == nil {
 		desired := copyDeployment(op.before)
@@ -173,60 +247,129 @@ func (c *Coordinator) selectProxy(op *operation) outcome {
 			desired.Selections = map[string]string{}
 		}
 		desired.Selections[group] = member
-		if selected, confirmErr := c.confirm(op.ctx, desired); confirmErr == nil {
-			return outcome{status: Active, deployment: selected}
-		} else {
-			err = confirmErr
+		selected, confirmErr := c.confirm(op.ctx, desired)
+		if confirmErr == nil {
+			return live(selected)
 		}
+		err = confirmErr
 	}
-	result := outcome{status: Degraded, failure: makeFault("SelectionFailed", "select", err)}
+	failure := makeFault("SelectionFailed", "select", err)
 	if c.stopWaiting() {
-		result.status = Recovering
-		return result
+		return outcome{status: Recovering, failure: failure, resources: resources, capabilities: c.Capabilities()}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
 	actual, observeErr := c.driver.Observe(ctx)
 	if observeErr == nil && actual.Running && actual.DeploymentID == op.before.ID {
-		result.deployment = copyDeployment(op.before)
-		result.deployment.Selections = maps.Clone(actual.Selections)
-		result.status = Active
-	} else if observeErr != nil {
+		deployment := copyDeployment(op.before)
+		deployment.Selections = maps.Clone(actual.Selections)
+		result := live(deployment)
+		result.failure = failure
+		return result
+	}
+	result := outcome{status: Degraded, failure: failure, resources: resources, capabilities: c.Capabilities()}
+	if observeErr != nil {
 		result.recovery = makeFault("ObservationFailed", "select", observeErr)
 	}
 	return result
 }
 
-func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
-	var recordedErr error
-	if suspects := c.readState().Cleanup; len(suspects) > 0 {
-		if cleaner, ok := c.driver.(StartupCleaner); ok {
-			recordedErr = cleaner.CleanupStartup(ctx, suspects)
-		} else {
-			recordedErr = errors.New("adapter cannot prove release of previous deployment")
+func (c *Coordinator) setSystemProxy(op *operation) outcome {
+	current := c.readState()
+	deployment := copyDeployment(current.Active)
+	actual, err := c.confirm(op.ctx, deployment)
+	if err != nil {
+		return outcome{status: Degraded, deployment: deployment, failure: makeFault("EngineUnconfirmed", "systemProxy", err),
+			resources: current.Resources, capabilities: c.Capabilities()}
+	}
+	requested := *op.request.Payload.SystemProxy
+	fact, captureErr := c.reconcileSystemProxy(op.ctx, actual, requested)
+	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: c.Capabilities()}
+	res.resources.Core = coreOn()
+	res.resources.SystemProxy = fact
+	if !proxySettled(fact, captureErr, requested, actual) {
+		res.status = Degraded
+		res.failure = captureFailure(fact, captureErr, "setSystemProxy")
+	}
+	return res
+}
+
+// repairSystemProxy settles an unresolved system proxy at the user's explicit
+// choice. Without a live deployment it also proves the engine is released,
+// so a stopped session can leave Degraded.
+func (c *Coordinator) repairSystemProxy(op *operation) outcome {
+	current := c.readState()
+	res := outcome{status: Active, resources: current.Resources, capabilities: c.Capabilities()}
+	var engineErr error
+	if current.Active != nil {
+		actual, err := c.confirm(op.ctx, current.Active)
+		if err != nil {
+			res.status, res.deployment = Degraded, copyDeployment(current.Active)
+			res.failure = makeFault("EngineUnconfirmed", "repairSystemProxy", err)
+			return res
+		}
+		res.deployment, res.resources.Core = actual, coreOn()
+	} else {
+		res.status = Idle
+		res.resources.Core, engineErr = c.releaseEngine(op.ctx, current.Cleanup, "repairSystemProxy")
+	}
+	if c.capture == nil {
+		res.resources.SystemProxy = unavailableFact(false)
+		res.status = Degraded
+		res.failure = makeFault("SystemProxyUnsupported", "repairSystemProxy", errors.New("system proxy capture is unsupported"))
+	} else {
+		fact, repairErr := c.capture.Repair(op.ctx, op.request.Payload.Action)
+		fact.Requested = false
+		res.resources.SystemProxy = fact
+		if !proxySettled(fact, repairErr, false, nil) {
+			res.status = Degraded
+			res.failure = captureFailure(fact, repairErr, "repairSystemProxy")
 		}
 	}
-	stopErr := errors.Join(recordedErr, c.driver.Stop(ctx))
-	obs, err := c.driver.Observe(ctx)
-	if obs.Running {
-		err = errors.Join(err, errors.New("owned processes remain active"))
+	if engineErr != nil {
+		res.status = Degraded
+		cleanup := makeFault("EngineCleanupFailed", "repairSystemProxy", engineErr)
+		if res.failure == nil {
+			res.failure = cleanup
+		} else {
+			res.recovery = cleanup
+		}
 	}
-	if stopErr == nil && err == nil {
-		return outcome{status: Idle}
+	return res
+}
+
+func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
+	current := c.readState()
+	res := outcome{status: Idle, resources: current.Resources, capabilities: c.Capabilities()}
+	// The system proxy is released before the engine it points at.
+	fact, captureErr := c.releaseSystemProxy(ctx)
+	res.resources.SystemProxy = fact
+	core, engineErr := c.releaseEngine(ctx, current.Cleanup, "stop")
+	res.resources.Core = core
+	proxyReleased := proxySettled(fact, captureErr, false, nil)
+	if engineErr == nil && proxyReleased {
+		return res
 	}
-	result := outcome{status: Degraded, failure: makeFault("StopFailed", "stop", errors.Join(stopErr, err))}
-	if before != nil && obs.Running && obs.DeploymentID == before.ID {
-		result.deployment = copyDeployment(before)
-		result.deployment.Selections = maps.Clone(obs.Selections)
+	res.status = Degraded
+	res.failure = makeFault("StopFailed", "stop", errors.Join(engineErr, captureErr))
+	if !proxyReleased {
+		res.recovery = captureFailure(fact, captureErr, "stop-release")
+		if res.failure == nil {
+			res.failure = res.recovery
+		}
 	}
-	return result
+	if engineErr != nil && before != nil {
+		if obs, err := c.driver.Observe(ctx); err == nil && obs.Running && obs.DeploymentID == before.ID {
+			res.deployment = copyDeployment(before)
+			res.deployment.Selections = maps.Clone(obs.Selections)
+		}
+	}
+	return res
 }
 
 func (c *Coordinator) finish(op *operation, res outcome) {
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
-	// No worker can execute the next engine operation until this commit
-	// attempts to settle the current receipt.
 	_ = c.enter(context.Background())
 	defer c.leave()
 	s := c.readState()
@@ -239,8 +382,11 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 			receipt.Status = Failed
 		}
 		receipt.Failure, receipt.RecoveryFailure, receipt.Active = res.failure, res.recovery, view(res.deployment)
+		receipt.Capabilities, receipt.Resources = res.capabilities, cloneResources(res.resources)
 		s.Active, s.Status, s.Fault = res.deployment, res.status, res.recovery
-		if r.Command == "stop" && res.status == Idle {
+		s.Capabilities, s.Resources = res.capabilities, cloneResources(res.resources)
+		if (r.Command == "stop" || r.Command == "repairSystemProxy") &&
+			res.resources.Core.Observed == ResourceOff && res.resources.Core.Owner == OwnerNone {
 			s.Cleanup = nil
 		}
 		if s.Fault == nil && res.status == Degraded {
@@ -262,8 +408,6 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 	}
 }
 
-// Shutdown stops admitting new commands, cancels ongoing work, then releases
-// the owned processes and persists the final state. It is safe to retry waits.
 func (c *Coordinator) Shutdown(ctx context.Context) error {
 	if err := c.enter(ctx); err != nil {
 		return err
@@ -302,13 +446,15 @@ func (c *Coordinator) drain() {
 	s := c.readState()
 	result := c.stop(ctx, s.Active)
 	s.Status, s.Active, s.Fault = result.status, result.deployment, result.failure
-	if result.status == Idle {
+	s.Capabilities, s.Resources = result.capabilities, cloneResources(result.resources)
+	if result.resources.Core.Observed == ResourceOff {
 		s.Cleanup = nil
 	}
 	for i := range s.Records {
 		r := &s.Records[i].Receipt
 		if r.Status == Accepted {
 			r.Status, r.Failure, r.Active = Failed, makeFault("Interrupted", "shutdown", errors.New("operation interrupted by shutdown")), view(s.Active)
+			r.Capabilities, r.Resources = s.Capabilities, cloneResources(s.Resources)
 		}
 	}
 	if result.failure != nil {

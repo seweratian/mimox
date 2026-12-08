@@ -39,9 +39,11 @@ type Request struct {
 
 // Payload describes the desired profile or online group change.
 type Payload struct {
-	ProfileID Counter `json:"profileId,omitempty"`
-	Group     string  `json:"group,omitempty"`
-	Member    string  `json:"member,omitempty"`
+	ProfileID   Counter `json:"profileId,omitempty"`
+	Group       string  `json:"group,omitempty"`
+	Member      string  `json:"member,omitempty"`
+	SystemProxy *bool   `json:"systemProxy,omitempty"`
+	Action      string  `json:"action,omitempty"`
 }
 
 // Candidate is a compiled plan and its input bindings, before host adaptation.
@@ -124,6 +126,8 @@ type Receipt struct {
 	Failure         *Fault          `json:"failure,omitempty"`
 	RecoveryFailure *Fault          `json:"recoveryFailure,omitempty"`
 	Active          *DeploymentView `json:"active,omitempty"`
+	Capabilities    Capabilities    `json:"capabilities"`
+	Resources       Resources       `json:"resources"`
 }
 
 // Snapshot is an atomic view of session state and its watch cursor.
@@ -136,6 +140,8 @@ type Snapshot struct {
 	Active       *DeploymentView `json:"active,omitempty"`
 	Operation    *Receipt        `json:"operation,omitempty"`
 	Fault        *Fault          `json:"fault,omitempty"`
+	Capabilities Capabilities    `json:"capabilities"`
+	Resources    Resources       `json:"resources"`
 }
 
 // Cursor is valid for one running daemon instance and one retained event window.
@@ -168,12 +174,14 @@ type Record struct {
 
 // State is the private on-disk journal image.
 type State struct {
-	Cleanup    []Deployment `json:"cleanup,omitempty"`
-	Generation Counter      `json:"generation"`
-	Status     string       `json:"status"`
-	Active     *Deployment  `json:"active,omitempty"`
-	Fault      *Fault       `json:"fault,omitempty"`
-	Records    []Record     `json:"records"`
+	Cleanup      []Deployment `json:"cleanup,omitempty"`
+	Generation   Counter      `json:"generation"`
+	Status       string       `json:"status"`
+	Active       *Deployment  `json:"active,omitempty"`
+	Fault        *Fault       `json:"fault,omitempty"`
+	Capabilities Capabilities `json:"capabilities"`
+	Resources    Resources    `json:"resources"`
+	Records      []Record     `json:"records"`
 }
 
 // Storage commits complete journal images atomically. An absent file is a

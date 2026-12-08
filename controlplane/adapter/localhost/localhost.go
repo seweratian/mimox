@@ -255,5 +255,17 @@ func WritePrivate(path string, data []byte) (err error) {
 	if err := replaceFile(name, path); err != nil {
 		return fmt.Errorf("publish private file: %w", err)
 	}
-	return nil
+	return syncDirectory(filepath.Dir(path))
+}
+
+// RemovePrivate removes a private file and syncs its containing directory.
+func RemovePrivate(path string) error {
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(path))
 }

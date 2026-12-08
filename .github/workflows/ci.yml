@@ -26,7 +26,21 @@ jobs:
         with:
           go-version-file: controlplane/go.mod
           cache-dependency-path: controlplane/go.sum
+      - name: Verify Go formatting
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
       - name: Go vet
+        run: go vet ./...
+      - name: Go vet (Darwin arm64)
+        env:
+          GOOS: darwin
+          GOARCH: arm64
         run: go vet ./...
       - name: Go test without cgo
         env:
@@ -80,11 +94,44 @@ jobs:
           MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
         run: |
           set -euo pipefail
-          go test -count=1 -v -run '^TestStockEnginesE2E$' ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
+          go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E)$' ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
           grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
+          grep -q -- '^--- PASS: TestSystemProxyCaptureE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
           if grep -q -- '--- SKIP' "$RUNNER_TEMP/v3-b-e2e.txt"; then
             exit 1
           fi
+
+  go-controlplane-cross:
+    name: Go Control Plane Cross-build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux/amd64
+            goos: linux
+            goarch: amd64
+          - target: linux/arm64
+            goos: linux
+            goarch: arm64
+          - target: darwin/arm64
+            goos: darwin
+            goarch: arm64
+    defaults:
+      run:
+        working-directory: controlplane
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
+      - name: Build mimoxd and mimoxctl (${{ matrix.target }})
+        env:
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: go build ./cmd/mimoxd ./cmd/mimoxctl
 
   go-core:
     name: Go Core (${{ matrix.os }})

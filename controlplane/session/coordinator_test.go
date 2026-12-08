@@ -45,7 +45,8 @@ func (f *fakeEngine) Prepare(ctx context.Context, p Candidate) (Deployment, erro
 			return Deployment{}, err
 		}
 	}
-	return Deployment{ID: p.PlanID, PlanID: p.PlanID, ConfigPath: "snapshot/" + p.PlanID, Selections: p.Selections}, nil
+	ports := map[string]int{"A": 11001, "B": 11002, "C": 11003}
+	return Deployment{ID: p.PlanID, PlanID: p.PlanID, ConfigPath: "snapshot/" + p.PlanID, MixedPort: ports[p.PlanID], Selections: p.Selections}, nil
 }
 func (f *fakeEngine) Activate(ctx context.Context, d Deployment) error {
 	f.mu.Lock()

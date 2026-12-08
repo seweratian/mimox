@@ -1,0 +1,700 @@
+// Package capture owns user-scoped system capture resources and their recovery receipts.
+package capture
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf16"
+
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+const (
+	TypeNone       uint32 = 0
+	TypeSZ         uint32 = 1
+	TypeExpandSZ   uint32 = 2
+	TypeDWORD      uint32 = 4
+	typeMax        uint32 = 11
+	receiptVersion        = 1
+	maxReceipt            = 1 << 20
+)
+
+var Fields = []string{"ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL"}
+
+const DefaultBypass = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>"
+
+var (
+	ErrUnsupported         = errors.New("system proxy is unavailable on this platform")
+	ErrConflict            = errors.New("system proxy ownership conflicts with external changes")
+	ErrOwnershipUnresolved = errors.New("system proxy receipt cannot prove ownership")
+	ErrInvalidReceipt      = errors.New("invalid system proxy receipt")
+)
+
+type Value struct {
+	Present bool   `json:"present"`
+	Type    uint32 `json:"type,omitempty"`
+	Data    []byte `json:"data,omitempty"`
+}
+
+func (v Value) Equal(other Value) bool {
+	return v.Present == other.Present && (!v.Present || v.Type == other.Type && bytes.Equal(v.Data, other.Data))
+}
+
+func (v Value) valid() error {
+	if !v.Present {
+		if v.Type != 0 || len(v.Data) != 0 {
+			return errors.New("absent registry value contains data")
+		}
+		return nil
+	}
+	if v.Type > typeMax {
+		return fmt.Errorf("unknown registry value type %d", v.Type)
+	}
+	if v.Type == TypeDWORD && len(v.Data) != 4 {
+		return fmt.Errorf("REG_DWORD has %d bytes", len(v.Data))
+	}
+	return nil
+}
+
+type Snapshot map[string]Value
+
+func (s Snapshot) valid() error {
+	if len(s) != len(Fields) {
+		return fmt.Errorf("registry snapshot has %d values, want %d", len(s), len(Fields))
+	}
+	for _, field := range Fields {
+		value, ok := s[field]
+		if !ok {
+			return fmt.Errorf("registry snapshot is missing %s", field)
+		}
+		if err := value.valid(); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+	}
+	return nil
+}
+
+type Store interface {
+	Read() (Snapshot, error)
+	Write(string, Value) error
+	Notify()
+}
+
+type receipt struct {
+	Version  int      `json:"v"`
+	Stage    string   `json:"stage"`
+	Original Snapshot `json:"original"`
+	Desired  Snapshot `json:"desired"`
+	Reason   string   `json:"reason,omitempty"`
+}
+
+const (
+	stagePending    = "pending"
+	stageApplied    = "applied"
+	stageRestoring  = "restoring"
+	stageUnresolved = "unresolved"
+)
+
+// trusted reports whether every field can be attributed by comparing it with
+// the original and desired values. A pending receipt is the provable
+// intermediate state of an interrupted apply; only an unresolved one is not.
+func (r *receipt) trusted() bool {
+	return r.Stage != stageUnresolved
+}
+
+type ownership struct {
+	ours     []string
+	external []string
+	unknown  []string
+}
+
+type Adapter struct {
+	store       Store
+	receiptPath string
+	supported   bool
+}
+
+func NewWithStore(dataDir string, store Store, supported bool) (*Adapter, error) {
+	if dataDir == "" {
+		return nil, errors.New("capture data directory is required")
+	}
+	if supported && store == nil {
+		return nil, errors.New("supported capture requires a registry store")
+	}
+	root, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(root, "session", "sysproxy-receipt.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	return &Adapter{store: store, receiptPath: path, supported: supported}, nil
+}
+
+func (a *Adapter) Capabilities() session.Capabilities {
+	return session.Capabilities{SystemProxySupported: a.supported}
+}
+
+func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, requested bool) (fact session.ResourceFact, err error) {
+	if !a.supported {
+		return unavailable(false), nil
+	}
+	err = a.withLock(ctx, func() error {
+		fact, err = a.observeLocked(deployment, requested)
+		return err
+	})
+	return fact, err
+}
+
+func (a *Adapter) Apply(ctx context.Context, deployment session.Deployment) (fact session.ResourceFact, err error) {
+	if !a.supported {
+		return unavailable(true), ErrUnsupported
+	}
+	if deployment.MixedPort < 1 || deployment.MixedPort > 65535 {
+		return unknown(true, "InvalidPort", "capture target port is invalid"), errors.New("invalid mixed proxy port")
+	}
+	err = a.withLock(ctx, func() error {
+		fact, err = a.applyLocked(deployment)
+		return err
+	})
+	return fact, err
+}
+
+func (a *Adapter) Release(ctx context.Context) (fact session.ResourceFact, err error) {
+	if !a.supported {
+		return unavailable(false), nil
+	}
+	err = a.withLock(ctx, func() error {
+		fact, err = a.releaseLocked()
+		return err
+	})
+	return fact, err
+}
+
+func (a *Adapter) Repair(ctx context.Context, action string) (fact session.ResourceFact, err error) {
+	if !a.supported {
+		return unavailable(false), nil
+	}
+	if action != "restoreOriginal" && action != "keepCurrent" {
+		return unknown(false, "InvalidRepairAction", "repair action must be restoreOriginal or keepCurrent"), errors.New("invalid system proxy repair action")
+	}
+	err = a.withLock(ctx, func() error {
+		fact, err = a.repairLocked(action)
+		return err
+	})
+	return fact, err
+}
+
+func (a *Adapter) withLock(ctx context.Context, action func() error) (err error) {
+	unlock, err := lock(ctx, a.receiptPath)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return action()
+}
+
+func (a *Adapter) observeLocked(deployment *session.Deployment, requested bool) (session.ResourceFact, error) {
+	current, err := a.store.Read()
+	if err != nil {
+		return unknown(requested, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+	}
+	if err := current.valid(); err != nil {
+		return unknown(requested, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+	}
+	r, err := loadReceipt(a.receiptPath)
+	if err != nil {
+		return factFrom(current, nil, requested, "InvalidReceipt", "the saved system proxy receipt cannot be trusted", nil), err
+	}
+	fact := factFrom(current, r, requested, "", "", nil)
+	if deployment != nil && r != nil && r.Stage == stageApplied {
+		expected := desired(deployment.MixedPort)
+		if !snapshotsEqual(r.Desired, expected) {
+			fact.Reason = &session.ResourceReason{
+				Code: "TargetMismatch", Stage: "observe",
+				Message: "the system proxy receipt targets a different mixed-port deployment",
+			}
+		}
+	}
+	return fact, nil
+}
+
+func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFact, error) {
+	current, err := a.store.Read()
+	if err != nil {
+		return unknown(true, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+	}
+	if err := current.valid(); err != nil {
+		return unknown(true, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+	}
+	original := cloneSnapshot(current)
+	previous, err := loadReceipt(a.receiptPath)
+	if err != nil {
+		return factFrom(current, nil, true, "InvalidReceipt", "the saved system proxy receipt cannot be trusted", nil), err
+	}
+	if previous != nil {
+		if !previous.trusted() {
+			if !snapshotsEqual(current, previous.Original) {
+				return factFrom(current, previous, true, "OwnershipUnresolved", "the previous takeover did not complete and ownership is unknown", nil), ErrOwnershipUnresolved
+			}
+			if err := removeReceipt(a.receiptPath); err != nil {
+				return unknown(true, "ReceiptRemoveFailed", "could not clear the settled system proxy receipt"), err
+			}
+		} else {
+			owners := classify(current, previous)
+			if len(owners.unknown) != 0 || len(owners.external) != 0 {
+				if len(owners.ours) != 0 {
+					return factFrom(current, previous, true, "ExternalConflict", "external changes overlap values still owned by MimoX", &owners), ErrConflict
+				}
+				if err := removeReceipt(a.receiptPath); err != nil {
+					return unknown(true, "ReceiptRemoveFailed", "another program owns the current settings but the receipt could not be cleared"), err
+				}
+				return factFrom(current, nil, true, "ExternalTakeover", "another program has taken over the system proxy", &owners), ErrConflict
+			}
+			original = cloneSnapshot(previous.Original)
+		}
+	}
+
+	next := &receipt{Version: receiptVersion, Stage: stagePending, Original: original, Desired: desired(deployment.MixedPort)}
+	if err := saveReceipt(a.receiptPath, next); err != nil {
+		return unknown(true, "ReceiptWriteFailed", "could not persist the original system proxy settings"), err
+	}
+	written := make([]string, 0, len(Fields))
+	for _, field := range Fields {
+		now, readErr := a.store.Read()
+		if readErr != nil {
+			return a.abortApply(next, written, nil, fmt.Errorf("re-read Internet Settings before writing %s: %w", field, readErr))
+		}
+		if !now[field].Equal(current[field]) {
+			return a.abortApply(next, written, Snapshot{field: now[field]}, fmt.Errorf("%w: %s changed before write", ErrConflict, field))
+		}
+		if now[field].Equal(next.Desired[field]) {
+			continue
+		}
+		if writeErr := a.store.Write(field, next.Desired[field]); writeErr != nil {
+			return a.abortApply(next, written, nil, fmt.Errorf("write Internet Settings %s: %w", field, writeErr))
+		}
+		written = append(written, field)
+	}
+	a.store.Notify()
+	back, err := a.store.Read()
+	if err != nil {
+		return unknown(true, "RegistryReadbackFailed", "could not verify the applied system proxy"), err
+	}
+	if changed := differing(back, next.Desired); len(changed) != 0 {
+		foreign := make(Snapshot, len(changed))
+		for _, field := range changed {
+			foreign[field] = back[field]
+		}
+		return a.abortApply(next, written, foreign, fmt.Errorf("%w: readback differs for %s", ErrConflict, strings.Join(changed, ", ")))
+	}
+	next.Stage = stageApplied
+	next.Reason = ""
+	if err := saveReceipt(a.receiptPath, next); err != nil {
+		return unknown(true, "ReceiptConfirmFailed", "the system proxy was written but its ownership receipt could not be confirmed"), err
+	}
+	return factFrom(back, next, true, "", "", nil), nil
+}
+
+func (a *Adapter) abortApply(r *receipt, written []string, foreign Snapshot, cause error) (session.ResourceFact, error) {
+	for field, value := range foreign {
+		r.Original[field] = value
+	}
+	r.Stage, r.Reason = stageUnresolved, cause.Error()
+	saveErr := saveReceipt(a.receiptPath, r)
+	restoreErr := writeBack(a.store, r.Original, r.Desired, written)
+	back, readErr := a.store.Read()
+	errs := []error{cause, restoreErr, readErr}
+	if readErr == nil {
+		if len(differing(back, r.Original)) == 0 {
+			if err := removeReceipt(a.receiptPath); err != nil {
+				errs = append(errs, err)
+			}
+			return factFrom(back, nil, true, "ApplyAborted", "system proxy takeover did not complete", nil), errors.Join(errs...)
+		}
+	}
+	if saveErr != nil {
+		errs = append(errs, saveErr)
+	}
+	fact := factFrom(back, r, true, "OwnershipUnresolved", "system proxy takeover did not complete; explicit repair is required", nil)
+	return fact, errors.Join(append(errs, ErrOwnershipUnresolved)...)
+}
+
+func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
+	current, err := a.store.Read()
+	if err != nil {
+		return unknown(false, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+	}
+	if err := current.valid(); err != nil {
+		return unknown(false, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+	}
+	r, err := loadReceipt(a.receiptPath)
+	if err != nil {
+		return factFrom(current, nil, false, "InvalidReceipt", "the saved system proxy receipt cannot be trusted", nil), err
+	}
+	if r == nil {
+		return factFrom(current, nil, false, "", "", nil), nil
+	}
+	owners := classify(current, r)
+	if !r.trusted() {
+		if len(owners.unknown) != 0 {
+			return factFrom(current, r, false, "OwnershipUnresolved", "the saved receipt does not prove which settings MimoX changed", &owners), ErrOwnershipUnresolved
+		}
+		if err := removeReceipt(a.receiptPath); err != nil {
+			return unknown(false, "ReceiptRemoveFailed", "could not clear the settled system proxy receipt"), err
+		}
+		return factFrom(current, nil, false, "", "", nil), nil
+	}
+	if len(owners.external) != 0 && len(owners.ours) != 0 {
+		return factFrom(current, r, false, "ExternalConflict", "external and MimoX-owned registry values are mixed; no values were changed", &owners), ErrConflict
+	}
+	if len(owners.external) != 0 {
+		if err := removeReceipt(a.receiptPath); err != nil {
+			return unknown(false, "ReceiptRemoveFailed", "another program owns the current settings but the receipt could not be cleared"), err
+		}
+		return factFrom(current, nil, false, "", "", nil), nil
+	}
+	if len(owners.ours) == 0 {
+		if err := removeReceipt(a.receiptPath); err != nil {
+			return unknown(false, "ReceiptRemoveFailed", "could not clear the settled system proxy receipt"), err
+		}
+		return factFrom(current, nil, false, "", "", nil), nil
+	}
+	r.Stage = stageRestoring
+	if err := saveReceipt(a.receiptPath, r); err != nil {
+		return unknown(false, "ReceiptWriteFailed", "could not persist system proxy release progress"), err
+	}
+	if err := writeBack(a.store, r.Original, r.Desired, owners.ours); err != nil {
+		return factFrom(current, r, false, "RestoreFailed", "could not restore all MimoX-owned system proxy values", &owners), err
+	}
+	back, err := a.store.Read()
+	if err != nil {
+		return unknown(false, "RegistryReadbackFailed", "could not verify system proxy release"), err
+	}
+	if len(differing(back, r.Original)) != 0 {
+		after := classify(back, r)
+		return factFrom(back, r, false, "ExternalConflict", "system proxy changed during release; remaining values were left untouched", &after), ErrConflict
+	}
+	if err := removeReceipt(a.receiptPath); err != nil {
+		return unknown(false, "ReceiptRemoveFailed", "system proxy was restored but its receipt could not be cleared"), err
+	}
+	return factFrom(back, nil, false, "", "", nil), nil
+}
+
+func (a *Adapter) repairLocked(action string) (session.ResourceFact, error) {
+	current, err := a.store.Read()
+	if err != nil {
+		return unknown(false, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+	}
+	if err := current.valid(); err != nil {
+		return unknown(false, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+	}
+	r, err := loadReceipt(a.receiptPath)
+	if err != nil {
+		return factFrom(current, nil, false, "InvalidReceipt", "the saved system proxy receipt cannot be trusted", nil), err
+	}
+	if r == nil {
+		return factFrom(current, nil, false, "", "", nil), nil
+	}
+	owners := classify(current, r)
+	if action == "keepCurrent" {
+		if err := removeReceipt(a.receiptPath); err != nil {
+			return unknown(false, "ReceiptRemoveFailed", "could not clear the system proxy receipt"), err
+		}
+		return factFrom(current, nil, false, "", "", nil), nil
+	}
+	if err := writeBack(a.store, r.Original, current, differing(current, r.Original)); err != nil {
+		return factFrom(current, r, false, "RepairFailed", "could not restore the saved original system proxy values", &owners), err
+	}
+	back, err := a.store.Read()
+	if err != nil {
+		return unknown(false, "RegistryReadbackFailed", "could not verify the repaired system proxy"), err
+	}
+	if len(differing(back, r.Original)) != 0 {
+		after := classify(back, r)
+		return factFrom(back, r, false, "ExternalConflict", "settings changed during explicit repair; the remaining values were not overwritten", &after), ErrConflict
+	}
+	if err := removeReceipt(a.receiptPath); err != nil {
+		return unknown(false, "ReceiptRemoveFailed", "the original settings were restored but the receipt could not be cleared"), err
+	}
+	return factFrom(back, nil, false, "", "", nil), nil
+}
+
+func writeBack(store Store, original, expected Snapshot, fields []string) error {
+	selected := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		selected[field] = true
+	}
+	var errs []error
+	for i := len(Fields) - 1; i >= 0; i-- {
+		field := Fields[i]
+		if !selected[field] {
+			continue
+		}
+		now, err := store.Read()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("re-read Internet Settings before restoring %s: %w", field, err))
+			continue
+		}
+		if !now[field].Equal(expected[field]) {
+			continue
+		}
+		if err := store.Write(field, original[field]); err != nil {
+			errs = append(errs, fmt.Errorf("restore Internet Settings %s: %w", field, err))
+		}
+	}
+	store.Notify()
+	return errors.Join(errs...)
+}
+
+func loadReceipt(path string) (*receipt, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > maxReceipt {
+		return nil, fmt.Errorf("%w: receipt size is invalid", ErrInvalidReceipt)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var r receipt
+	if err := decoder.Decode(&r); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidReceipt, err)
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: trailing data", ErrInvalidReceipt)
+	}
+	if r.Version != receiptVersion {
+		return nil, fmt.Errorf("%w: unsupported version %d", ErrInvalidReceipt, r.Version)
+	}
+	switch r.Stage {
+	case stagePending, stageApplied, stageRestoring, stageUnresolved:
+	default:
+		return nil, fmt.Errorf("%w: unknown receipt stage", ErrInvalidReceipt)
+	}
+	if err := r.Original.valid(); err != nil {
+		return nil, fmt.Errorf("%w: original snapshot: %v", ErrInvalidReceipt, err)
+	}
+	if err := r.Desired.valid(); err != nil {
+		return nil, fmt.Errorf("%w: desired snapshot: %v", ErrInvalidReceipt, err)
+	}
+	if len(r.Reason) > 4096 {
+		return nil, fmt.Errorf("%w: reason is too large", ErrInvalidReceipt)
+	}
+	return &r, nil
+}
+
+func saveReceipt(path string, r *receipt) error {
+	if r.Version != receiptVersion || r.Original.valid() != nil || r.Desired.valid() != nil {
+		return errors.New("refusing to save an invalid system proxy receipt")
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxReceipt {
+		return errors.New("system proxy receipt exceeds size limit")
+	}
+	return localhost.WritePrivate(path, data)
+}
+
+func removeReceipt(path string) error { return localhost.RemovePrivate(path) }
+
+func classify(current Snapshot, r *receipt) ownership {
+	result := ownership{ours: []string{}, external: []string{}, unknown: []string{}}
+	for _, field := range Fields {
+		now, original := current[field], r.Original[field]
+		if !r.trusted() {
+			if !now.Equal(original) {
+				result.unknown = append(result.unknown, field)
+			}
+			continue
+		}
+		switch {
+		case now.Equal(r.Desired[field]) && !now.Equal(original):
+			result.ours = append(result.ours, field)
+		case !now.Equal(original) && !now.Equal(r.Desired[field]):
+			result.external = append(result.external, field)
+		}
+	}
+	return result
+}
+
+func factFrom(current Snapshot, r *receipt, requested bool, code, message string, owners *ownership) session.ResourceFact {
+	fact := session.ResourceFact{Requested: requested, Observed: observed(current), Owner: session.OwnerNone, Target: currentProxyTarget(current)}
+	if r == nil {
+		// Without a receipt MimoX owns nothing, whatever the values are.
+		if fact.Observed != session.ResourceOff {
+			fact.Owner = session.OwnerExternal
+		}
+	} else {
+		if owners == nil {
+			value := classify(current, r)
+			owners = &value
+		}
+		switch {
+		case len(owners.unknown) != 0 || fact.Observed == session.ResourceUnknown:
+			fact.Owner = session.OwnerUnknown
+			if code == "" {
+				code, message = "OwnershipUnresolved", "the receipt cannot prove which registry values belong to MimoX"
+			}
+		case len(owners.ours) != 0 && len(owners.external) != 0:
+			fact.Owner = session.OwnerMixed
+			if code == "" {
+				code, message = "ExternalConflict", "external and MimoX-owned registry values are mixed"
+			}
+		case len(owners.ours) != 0:
+			fact.Owner = session.OwnerMimoX
+		case len(owners.external) != 0:
+			fact.Owner = session.OwnerExternal
+		case fact.Observed == session.ResourceOn:
+			fact.Owner = session.OwnerExternal
+		}
+	}
+	if code != "" {
+		fact.Reason = &session.ResourceReason{Code: code, Stage: "systemProxy", Message: message}
+		if owners != nil {
+			fields := append(append(append([]string{}, owners.ours...), owners.external...), owners.unknown...)
+			fact.Reason.Fields = fields
+		}
+	}
+	return fact
+}
+
+// currentProxyTarget names the endpoint the current values send traffic to.
+func currentProxyTarget(current Snapshot) string {
+	if enabled, ok := current["ProxyEnable"].dword(); ok && enabled != 0 {
+		return current["ProxyServer"].stringValue()
+	}
+	return current["AutoConfigURL"].stringValue()
+}
+
+func observed(current Snapshot) string {
+	enable := current["ProxyEnable"]
+	if enable.Present && (enable.Type != TypeDWORD || len(enable.Data) != 4) {
+		return session.ResourceUnknown
+	}
+	pac := current["AutoConfigURL"]
+	if pac.Present && pac.Type != TypeSZ && pac.Type != TypeExpandSZ {
+		return session.ResourceUnknown
+	}
+	if pac.Present && len(pac.Data)%2 != 0 {
+		return session.ResourceUnknown
+	}
+	enabled, ok := enable.dword()
+	if ok && enabled != 0 || pac.stringValue() != "" {
+		return session.ResourceOn
+	}
+	if !enable.Present || ok && enabled == 0 {
+		return session.ResourceOff
+	}
+	return session.ResourceUnknown
+}
+
+func (v Value) dword() (uint32, bool) {
+	if !v.Present || v.Type != TypeDWORD || len(v.Data) != 4 {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(v.Data), true
+}
+
+func (v Value) stringValue() string {
+	if !v.Present || v.Type != TypeSZ && v.Type != TypeExpandSZ || len(v.Data)%2 != 0 {
+		return ""
+	}
+	raw := make([]uint16, len(v.Data)/2)
+	for i := range raw {
+		raw[i] = binary.LittleEndian.Uint16(v.Data[i*2:])
+		if raw[i] == 0 {
+			raw = raw[:i]
+			break
+		}
+	}
+	return string(utf16.Decode(raw))
+}
+
+func desired(port int) Snapshot {
+	return Snapshot{
+		"ProxyEnable":   DWORD(1),
+		"ProxyServer":   SZ(fmt.Sprintf("127.0.0.1:%d", port)),
+		"ProxyOverride": SZ(DefaultBypass),
+		"AutoConfigURL": {},
+	}
+}
+
+func DWORD(value uint32) Value {
+	data := make([]byte, 4)
+	binary.LittleEndian.PutUint32(data, value)
+	return Value{Present: true, Type: TypeDWORD, Data: data}
+}
+
+func SZ(value string) Value {
+	units := append(utf16.Encode([]rune(value)), 0)
+	data := make([]byte, len(units)*2)
+	for i, unit := range units {
+		binary.LittleEndian.PutUint16(data[i*2:], unit)
+	}
+	return Value{Present: true, Type: TypeSZ, Data: data}
+}
+
+func cloneSnapshot(source Snapshot) Snapshot {
+	copy := make(Snapshot, len(source))
+	for key, value := range source {
+		value.Data = append([]byte(nil), value.Data...)
+		copy[key] = value
+	}
+	return copy
+}
+
+func differing(left, right Snapshot) []string {
+	var fields []string
+	for _, field := range Fields {
+		if !left[field].Equal(right[field]) {
+			fields = append(fields, field)
+		}
+	}
+	return fields
+}
+
+func snapshotsEqual(left, right Snapshot) bool {
+	return len(differing(left, right)) == 0
+}
+
+func unavailable(requested bool) session.ResourceFact {
+	return session.ResourceFact{
+		Requested: requested, Observed: session.ResourceUnavailable, Owner: session.OwnerNone,
+		Reason: &session.ResourceReason{Code: "Unsupported", Stage: "systemProxy", Message: "system proxy capture is unavailable on this platform"},
+	}
+}
+
+func unknown(requested bool, code, message string) session.ResourceFact {
+	return session.ResourceFact{
+		Requested: requested, Observed: session.ResourceUnknown, Owner: session.OwnerUnknown,
+		Reason: &session.ResourceReason{Code: code, Stage: "systemProxy", Message: message},
+	}
+}
+
+func emptySnapshot() Snapshot {
+	return Snapshot{
+		"ProxyEnable":   {},
+		"ProxyServer":   {},
+		"ProxyOverride": {},
+		"AutoConfigURL": {},
+	}
+}

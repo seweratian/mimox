@@ -46,6 +46,7 @@ type operation struct {
 type Coordinator struct {
 	storage  Storage
 	driver   EngineAdapter
+	capture  CaptureAdapter
 	epoch    func(context.Context) (int64, error)
 	planner  Planner
 	instance string
@@ -65,7 +66,7 @@ type Coordinator struct {
 
 // Open loads a journal and reconciles interrupted operations before admitting
 // new requests. A restart never creates a deployment from old catalog data.
-func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner) (*Coordinator, error) {
+func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, captures ...CaptureAdapter) (*Coordinator, error) {
 	if storage == nil || driver == nil || epoch == nil || planner == nil {
 		return nil, errors.New("session dependencies are required")
 	}
@@ -77,26 +78,33 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	c := &Coordinator{storage: storage, driver: driver, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	var captureAdapter CaptureAdapter
+	if len(captures) > 0 {
+		captureAdapter = captures[0]
+	}
+	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	// Journals written before V3-D1a carry no resource facts.
+	if state.Resources.Core.Observed == "" {
+		state.Resources.Core = coreOff()
+	}
 	if state.Status == "" {
 		state.Status = Idle
 	}
+	state.Capabilities = c.Capabilities()
+	// Release the system proxy before the engine it points at.
+	proxy, proxyErr := c.releaseSystemProxy(ctx)
+	state.Resources.SystemProxy = proxy
+	proxyReleased := proxyErr == nil && resourceReleased(proxy)
 	suspects := startupSuspects(state)
-	if len(suspects) > 0 || state.Status != Idle {
-		var cleanupErr error
-		if cleaner, ok := driver.(StartupCleaner); ok {
-			cleanupErr = cleaner.CleanupStartup(ctx, suspects)
-		}
-		cleanupErr = errors.Join(cleanupErr, driver.Stop(ctx))
-		obs, observeErr := driver.Observe(ctx)
-		cleanupErr = errors.Join(cleanupErr, observeErr)
-		if obs.Running {
-			cleanupErr = errors.Join(cleanupErr, errors.New("owned processes still running"))
-		}
+	if len(suspects) > 0 || state.Status != Idle || state.Resources.Core.Observed != ResourceOff || !proxyReleased {
+		core, engineErr := c.releaseEngine(ctx, suspects, "startup")
+		state.Resources.Core = core
 		state.Status, state.Fault, state.Active, state.Cleanup = Idle, nil, nil, nil
-		if cleanupErr != nil {
-			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", cleanupErr)
+		if engineErr != nil {
 			state.Cleanup = suspects
+		}
+		if engineErr != nil || !proxyReleased {
+			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(engineErr, proxyFailure(proxy, proxyErr)))
 		}
 		for i := range state.Records {
 			r := &state.Records[i]
@@ -106,9 +114,9 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 				r.Receipt.RecoveryFailure = state.Fault
 			}
 		}
-		if err := storage.Save(ctx, state); err != nil {
-			return nil, fmt.Errorf("settle interrupted session: %w", err)
-		}
+	}
+	if err := storage.Save(ctx, state); err != nil {
+		return nil, fmt.Errorf("persist reconciled session: %w", err)
 	}
 	c.state = state
 	return c, nil
@@ -159,7 +167,7 @@ func (c *Coordinator) readState() State {
 }
 
 func (c *Coordinator) snapshotLocked(epoch Counter) Snapshot {
-	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault)}
+	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault), Capabilities: c.state.Capabilities, Resources: cloneResources(c.state.Resources)}
 	if c.journalFault != nil {
 		s.Status, s.Fault = Degraded, cloneFault(c.journalFault)
 	}
@@ -201,6 +209,7 @@ func (c *Coordinator) Inspect(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	c.recheckIdle(ctx, Counter(epoch))
+	c.recheckCapture(ctx, Counter(epoch))
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.snapshotLocked(Counter(epoch)), nil
@@ -232,8 +241,12 @@ func (c *Coordinator) recheckIdle(ctx context.Context, epoch Counter) {
 	}
 	now.Status = Degraded
 	now.Fault = makeFault("ObservationFailed", "inspect", errors.Join(err, errors.New("active deployment no longer observable")))
-	if err == nil && !obs.Running {
+	switch {
+	case err != nil || obs.Running:
+		now.Resources.Core = coreUnknown("inspect", errors.Join(err, errors.New("active deployment is not confirmed")))
+	case !obs.Running:
 		now.Active = nil
+		now.Resources.Core = coreOff()
 	}
 	if err := c.save(ctx, now); err != nil {
 		c.setJournalFault(err)
@@ -274,11 +287,12 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if c.draining {
 		return Receipt{}, reject("Draining", "daemon is shutting down")
 	}
-	if r.Command != "stop" {
+	if r.Command != "stop" && r.Command != "repairSystemProxy" {
 		c.mu.RLock()
 		journalFailed := c.journalFault != nil
 		c.mu.RUnlock()
-		if journalFailed || len(s.Cleanup) > 0 {
+		engineUnconfirmed := s.Active == nil && (s.Resources.Core.Observed != ResourceOff || s.Resources.Core.Owner != OwnerNone)
+		if journalFailed || len(s.Cleanup) > 0 || engineUnconfirmed {
 			return Receipt{}, reject("CleanupRequired", "stop and verify the previous owned resources before starting another operation")
 		}
 	}
@@ -288,7 +302,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if c.running != nil && (r.Command != "stop" || c.stopNext != nil || c.running.request.Command == "stop") {
 		return Receipt{}, reject("Busy", "a session command is executing")
 	}
-	if (r.Command == "switch" || r.Command == "select") && s.Active == nil {
+	if (r.Command == "switch" || r.Command == "select" || r.Command == "setSystemProxy") && s.Active == nil {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
 	if r.Command == "start" && s.Active != nil {
@@ -300,7 +314,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	s.Generation++
 	s.Status, s.Fault = Recovering, nil
 	receipt := Receipt{ClientID: r.ClientID, RequestID: r.RequestID, Command: r.Command, Status: Accepted,
-		Generation: s.Generation, CatalogEpoch: r.CatalogEpoch, Active: view(s.Active)}
+		Generation: s.Generation, CatalogEpoch: r.CatalogEpoch, Active: view(s.Active), Capabilities: s.Capabilities, Resources: cloneResources(s.Resources)}
 	s.Records = append(s.Records, Record{Digest: digest, Receipt: receipt, Before: copyDeployment(s.Active)})
 	s.Records = trimRecords(s.Records)
 	if err := c.save(ctx, s); err != nil {
@@ -389,12 +403,20 @@ func validateRequest(r Request) error {
 	p := r.Payload
 	switch r.Command {
 	case "start", "switch":
-		if p.ProfileID <= 0 || p.Group != "" || p.Member != "" {
+		if p.ProfileID <= 0 || p.Group != "" || p.Member != "" || p.Action != "" {
 			return reject("InvalidRequest", "this command requires a profile ID")
 		}
 	case "select":
-		if p.ProfileID != 0 || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
+		if p.ProfileID != 0 || p.SystemProxy != nil || p.Action != "" || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
 			return reject("InvalidRequest", "select requires a group and member")
+		}
+	case "setSystemProxy":
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy == nil || p.Action != "" {
+			return reject("InvalidRequest", "setSystemProxy requires a systemProxy boolean")
+		}
+	case "repairSystemProxy":
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
+			return reject("InvalidRequest", "repairSystemProxy requires restoreOriginal or keepCurrent")
 		}
 	case "stop":
 		if p != (Payload{}) {
@@ -471,6 +493,7 @@ func cloneReceipt(r *Receipt) *Receipt {
 	}
 	copy := *r
 	copy.Active = cloneView(r.Active)
+	copy.Resources = cloneResources(r.Resources)
 	copy.Failure = cloneFault(r.Failure)
 	copy.RecoveryFailure = cloneFault(r.RecoveryFailure)
 	return &copy
@@ -478,6 +501,7 @@ func cloneReceipt(r *Receipt) *Receipt {
 
 func cloneEvent(e Event) Event {
 	e.Active = cloneView(e.Active)
+	e.Resources = cloneResources(e.Resources)
 	e.Fault = cloneFault(e.Fault)
 	e.Operation = cloneReceipt(e.Operation)
 	e.Receipt = cloneReceipt(e.Receipt)

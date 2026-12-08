@@ -41,8 +41,10 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   settings get
   settings set FILE
   compile preview PROFILE_ID
-  session start PROFILE_ID
-  session switch PROFILE_ID
+  session start PROFILE_ID [--sysproxy]
+  session switch PROFILE_ID [--sysproxy]
+  session sysproxy on|off
+  session sysproxy repair --action restore|keep
   session select GROUP MEMBER
   session stop
   session inspect
@@ -151,11 +153,16 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return errors.New("settings file must contain one JSON object")
 		}
 		return c.show(ctx, http.MethodPut, "/v1/settings", json.RawMessage(data))
-	case "session/inspect", "session/proxies":
+	case "session/inspect":
 		if len(args) != 0 {
-			return fmt.Errorf("usage: session %s", action)
+			return errors.New("usage: session inspect")
 		}
-		return c.show(ctx, http.MethodGet, "/v1/session/"+action, nil)
+		return c.inspect(ctx)
+	case "session/proxies":
+		if len(args) != 0 {
+			return errors.New("usage: session proxies")
+		}
+		return c.show(ctx, http.MethodGet, "/v1/session/proxies", nil)
 	case "session/delay":
 		const usage = "usage: session delay NAME URL [--timeout-ms MILLISECONDS]"
 		if len(args) < 2 {
@@ -170,14 +177,29 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		}
 		return c.show(ctx, http.MethodPost, "/v1/session/delay", request)
 	case "session/start", "session/switch":
-		if len(args) != 1 {
-			return fmt.Errorf("usage: session %s PROFILE_ID", action)
-		}
-		id, err := profileID(args[0])
+		id, sysproxy, err := sessionDeployArgs(args)
 		if err != nil {
-			return err
+			return fmt.Errorf("usage: session %s PROFILE_ID [--sysproxy]: %w", action, err)
 		}
-		return c.submit(ctx, action, session.Payload{ProfileID: id})
+		return c.submit(ctx, action, session.Payload{ProfileID: id, SystemProxy: sysproxy})
+	case "session/sysproxy":
+		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+			enabled := args[0] == "on"
+			return c.submit(ctx, "setSystemProxy", session.Payload{SystemProxy: &enabled})
+		}
+		if len(args) == 3 && args[0] == "repair" && args[1] == "--action" {
+			action := ""
+			switch args[2] {
+			case "restore":
+				action = "restoreOriginal"
+			case "keep":
+				action = "keepCurrent"
+			default:
+				return errors.New("usage: session sysproxy repair --action restore|keep")
+			}
+			return c.submit(ctx, "repairSystemProxy", session.Payload{Action: action})
+		}
+		return errors.New("usage: session sysproxy on|off|repair --action restore|keep")
 	case "session/select":
 		if len(args) != 2 {
 			return errors.New("usage: session select GROUP MEMBER")
@@ -216,6 +238,78 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		return c.print(out)
 	default:
 		return fmt.Errorf("unknown command %q", group+" "+action)
+	}
+}
+
+func sessionDeployArgs(args []string) (api.ID, *bool, error) {
+	var raw string
+	requested := false
+	for _, arg := range args {
+		if arg == "--sysproxy" {
+			if requested {
+				return 0, nil, errors.New("duplicate --sysproxy")
+			}
+			requested = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") || raw != "" {
+			return 0, nil, errors.New("unexpected option or argument")
+		}
+		raw = arg
+	}
+	if raw == "" {
+		return 0, nil, errors.New("profile ID is required")
+	}
+	id, err := profileID(raw)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !requested {
+		return id, nil, nil
+	}
+	enabled := true
+	return id, &enabled, nil
+}
+
+func (c cli) inspect(ctx context.Context) error {
+	data, err := c.request(ctx, http.MethodGet, "/v1/session/inspect", nil, maxResponse)
+	if err != nil {
+		return err
+	}
+	var snapshot session.Snapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return fmt.Errorf("read session snapshot: %w", err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Session: %s  generation %d\n", snapshot.Status, snapshot.Generation)
+	if snapshot.Active != nil {
+		fmt.Fprintf(&b, "Profile: %d  deployment %s  mixed port %d\n", snapshot.Active.ProfileID, snapshot.Active.ID, snapshot.Active.MixedPort)
+	}
+	if f := snapshot.Fault; f != nil {
+		fmt.Fprintf(&b, "Fault: %s at %s: %s\n", f.Code, f.Stage, f.Message)
+	}
+	writeResource(&b, "Core", snapshot.Resources.Core)
+	if !snapshot.Capabilities.SystemProxySupported {
+		b.WriteString("System proxy: unsupported on this platform\n")
+	} else {
+		writeResource(&b, "System proxy", snapshot.Resources.SystemProxy)
+	}
+	_, err = io.WriteString(c.out, b.String())
+	return err
+}
+
+func writeResource(b *strings.Builder, name string, f session.ResourceFact) {
+	fmt.Fprintf(b, "%s: %s  owner %s  requested %t", name, f.Observed, f.Owner, f.Requested)
+	if f.Target != "" {
+		fmt.Fprintf(b, "  target %s", f.Target)
+	}
+	b.WriteByte('\n')
+	if r := f.Reason; r != nil {
+		fmt.Fprintf(b, "  %s: %s", r.Code, r.Message)
+		if len(r.Fields) > 0 {
+			fmt.Fprintf(b, " [%s]", strings.Join(r.Fields, ", "))
+		}
+		b.WriteByte('\n')
 	}
 }
 

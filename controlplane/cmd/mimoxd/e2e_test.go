@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/capture"
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/api"
@@ -83,9 +84,14 @@ dns: {enable: false}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	daemonCtx, interrupt := context.WithCancel(ctx)
+	// The stock-engine path never reads the real Internet Settings.
+	noCapture, err := capture.NewWithStore(root, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	terminated := make(chan error, 1)
 	go func() {
-		terminated <- run(daemonCtx, []string{"--data-dir", root, "--mihomo-bin", mihomo, "--xray-bin", xray}, io.Discard)
+		terminated <- runWithCapture(daemonCtx, []string{"--data-dir", root, "--mihomo-bin", mihomo, "--xray-bin", xray}, io.Discard, noCapture)
 	}()
 	defer func() {
 		interrupt()
