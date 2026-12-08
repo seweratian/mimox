@@ -319,7 +319,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if c.running != nil && (r.Command != "stop" || c.stopNext != nil || c.running.request.Command == "stop") {
 		return Receipt{}, reject("Busy", "a session command is executing")
 	}
-	if (r.Command == "switch" || r.Command == "select") && s.Active == nil {
+	if (r.Command == "switch" || r.Command == "select" || r.Command == "setSystemProxy" || r.Command == "repairSystemProxy") && s.Active == nil {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
 	if r.Command == "start" && s.Active != nil {
@@ -331,7 +331,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	s.Generation++
 	s.Status, s.Fault = Recovering, nil
 	receipt := Receipt{ClientID: r.ClientID, RequestID: r.RequestID, Command: r.Command, Status: Accepted,
-		Generation: s.Generation, CatalogEpoch: r.CatalogEpoch, Active: view(s.Active)}
+		Generation: s.Generation, CatalogEpoch: r.CatalogEpoch, Active: view(s.Active), Capabilities: s.Capabilities, Resources: cloneResources(s.Resources)}
 	s.Records = append(s.Records, Record{Digest: digest, Receipt: receipt, Before: copyDeployment(s.Active)})
 	s.Records = trimRecords(s.Records)
 	if err := c.save(ctx, s); err != nil {
@@ -420,12 +420,20 @@ func validateRequest(r Request) error {
 	p := r.Payload
 	switch r.Command {
 	case "start", "switch":
-		if p.ProfileID <= 0 || p.Group != "" || p.Member != "" {
+		if p.ProfileID <= 0 || p.Group != "" || p.Member != "" || p.Action != "" {
 			return reject("InvalidRequest", "this command requires a profile ID")
 		}
 	case "select":
-		if p.ProfileID != 0 || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
+		if p.ProfileID != 0 || p.SystemProxy != nil || p.Action != "" || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
 			return reject("InvalidRequest", "select requires a group and member")
+		}
+	case "setSystemProxy":
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy == nil || p.Action != "" {
+			return reject("InvalidRequest", "setSystemProxy requires a systemProxy boolean")
+		}
+	case "repairSystemProxy":
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
+			return reject("InvalidRequest", "repairSystemProxy requires restoreOriginal or keepCurrent")
 		}
 	case "stop":
 		if p != (Payload{}) {
@@ -502,6 +510,7 @@ func cloneReceipt(r *Receipt) *Receipt {
 	}
 	copy := *r
 	copy.Active = cloneView(r.Active)
+	copy.Resources = cloneResources(r.Resources)
 	copy.Failure = cloneFault(r.Failure)
 	copy.RecoveryFailure = cloneFault(r.RecoveryFailure)
 	return &copy
@@ -509,6 +518,7 @@ func cloneReceipt(r *Receipt) *Receipt {
 
 func cloneEvent(e Event) Event {
 	e.Active = cloneView(e.Active)
+	e.Resources = cloneResources(e.Resources)
 	e.Fault = cloneFault(e.Fault)
 	e.Operation = cloneReceipt(e.Operation)
 	e.Receipt = cloneReceipt(e.Receipt)
