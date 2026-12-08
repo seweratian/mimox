@@ -49,6 +49,25 @@ type CaptureAdapter interface {
 	Repair(context.Context, string) (ResourceFact, error)
 }
 
-func CoreFact(requested bool, observed, owner string, reason *ResourceReason) ResourceFact {
-	return ResourceFact{Requested: requested, Observed: observed, Owner: owner, Reason: reason}
+func unavailableFact(requested bool) ResourceFact {
+	return ResourceFact{Requested: requested, Observed: ResourceUnavailable, Owner: OwnerNone,
+		Reason: &ResourceReason{Code: "Unsupported", Stage: "systemProxy", Message: "system proxy capture is unavailable on this platform"}}
+}
+
+func resourceReleased(f ResourceFact) bool {
+	return f.Owner == OwnerNone || f.Owner == OwnerExternal ||
+		f.Observed == ResourceUnavailable && f.Owner == OwnerNone
+}
+
+func cloneResourceFact(f ResourceFact) ResourceFact {
+	if f.Reason != nil {
+		reason := *f.Reason
+		reason.Fields = append([]string(nil), f.Reason.Fields...)
+		f.Reason = &reason
+	}
+	return f
+}
+
+func cloneResources(r Resources) Resources {
+	return Resources{Core: cloneResourceFact(r.Core), SystemProxy: cloneResourceFact(r.SystemProxy)}
 }
