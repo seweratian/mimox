@@ -87,7 +87,7 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: c.Capabilities()}
 	res.resources.Core = coreOn()
 	res.resources.SystemProxy = fact
-	if !proxySettled(fact, captureErr, requested, actual) {
+	if !c.proxySettled(fact, captureErr, requested, actual) {
 		res.status = Degraded
 		res.failure = captureFailure(fact, captureErr, "apply")
 	}
@@ -164,7 +164,7 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 			fact, captureErr := c.reconcileSystemProxy(ctx, actual, requested)
 			result.resources.Core = coreOn()
 			result.resources.SystemProxy = fact
-			if !proxySettled(fact, captureErr, requested, actual) {
+			if !c.proxySettled(fact, captureErr, requested, actual) {
 				result.status = Degraded
 				result.recovery = captureFailure(fact, captureErr, "rollback")
 			} else {
@@ -183,7 +183,7 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 		fact, captureErr := c.releaseSystemProxy(ctx)
 		result.resources.Core = coreOff()
 		result.resources.SystemProxy = fact
-		if !proxySettled(fact, captureErr, false, nil) {
+		if !c.proxySettled(fact, captureErr, false, nil) {
 			result.status = Degraded
 			result.recovery = captureFailure(fact, captureErr, "rollback-release")
 		}
@@ -217,7 +217,7 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 	result.deployment = actual
 	result.resources.Core = coreOn()
 	result.resources.SystemProxy = fact
-	if !proxySettled(fact, captureErr, requested, actual) {
+	if !c.proxySettled(fact, captureErr, requested, actual) {
 		result.status = Degraded
 		result.recovery = captureFailure(fact, captureErr, "rollback")
 	} else {
@@ -235,7 +235,7 @@ func (c *Coordinator) selectProxy(op *operation) outcome {
 	live := func(deployment *Deployment) outcome {
 		res := outcome{status: Active, deployment: deployment, resources: resources, capabilities: c.Capabilities()}
 		proxy := resources.SystemProxy
-		if !proxySettled(proxy, nil, proxy.Requested, deployment) {
+		if !c.proxySettled(proxy, nil, proxy.Requested, deployment) {
 			res.status, res.recovery = Degraded, captureFailure(proxy, nil, "systemProxy")
 		}
 		return res
@@ -287,7 +287,7 @@ func (c *Coordinator) setSystemProxy(op *operation) outcome {
 	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: c.Capabilities()}
 	res.resources.Core = coreOn()
 	res.resources.SystemProxy = fact
-	if !proxySettled(fact, captureErr, requested, actual) {
+	if !c.proxySettled(fact, captureErr, requested, actual) {
 		res.status = Degraded
 		res.failure = captureFailure(fact, captureErr, "setSystemProxy")
 	}
@@ -321,7 +321,7 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 		fact, repairErr := c.capture.Repair(op.ctx, op.request.Payload.Action)
 		fact.Requested = false
 		res.resources.SystemProxy = fact
-		if !proxySettled(fact, repairErr, false, nil) {
+		if !c.proxySettled(fact, repairErr, false, nil) {
 			res.status = Degraded
 			res.failure = captureFailure(fact, repairErr, "repairSystemProxy")
 		}
@@ -346,7 +346,7 @@ func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
 	res.resources.SystemProxy = fact
 	core, engineErr := c.releaseEngine(ctx, current.Cleanup, "stop")
 	res.resources.Core = core
-	proxyReleased := proxySettled(fact, captureErr, false, nil)
+	proxyReleased := c.proxySettled(fact, captureErr, false, nil)
 	if engineErr == nil && proxyReleased {
 		return res
 	}

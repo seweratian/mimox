@@ -1,0 +1,57 @@
+#!/bin/sh
+# Offline checks for the OpenWrt packaging: shell syntax, JSON validity, and
+# pure-Go builds of mimoxd and mimoxctl for the first supported targets with
+# their sizes. Needs only sh, python3 and go; builds into a temporary
+# directory that is removed afterwards.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+status=0
+
+for script in "$here/files/mimox.init" "$here/files/mimox.rpcd" "$here/files/mimox-gateway-cleanup" "$here/check.sh"; do
+	if sh -n "$script"; then
+		echo "sh -n ok: ${script#"$root"/}"
+	else
+		status=1
+	fi
+done
+
+for json in "$here/files/luci-app-mimox.json" "$here/files/luci-menu.json"; do
+	if python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$json"; then
+		echo "json ok: ${json#"$root"/}"
+	else
+		echo "invalid JSON: $json" >&2
+		status=1
+	fi
+done
+
+# Every ubus method granted by the ACL must exist in the bridge, and back.
+python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" <<'PY' || status=1
+import json, re, sys
+acl = json.load(open(sys.argv[1], encoding="utf-8"))
+granted = {m for group in acl.values() for mode in ("read", "write")
+           for m in group.get(mode, {}).get("ubus", {}).get("mimox", [])}
+bridge = open(sys.argv[2], encoding="utf-8").read()
+listed = set(re.findall(r'^\t\t"(\w+)":', bridge, re.M))
+if granted != listed:
+    sys.exit("ACL and bridge methods differ: %s" % sorted(granted ^ listed))
+print("acl ok: %d methods" % len(granted))
+PY
+
+if command -v node >/dev/null 2>&1; then
+	node --check "$here/files/luci-status.js" && echo "node --check ok: luci-status.js" || status=1
+fi
+
+out=$(mktemp -d)
+trap 'rm -f "$out"/mimoxd-* "$out"/mimoxctl-*; rmdir "$out"' EXIT
+for arch in amd64 arm64; do
+	for cmd in mimoxd mimoxctl; do
+		(cd "$root/controlplane" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
+			go build -mod=readonly -trimpath -ldflags '-s -w' -o "$out/$cmd-$arch" "./cmd/$cmd") || { status=1; continue; }
+		size=$(wc -c <"$out/$cmd-$arch" | tr -d ' ')
+		echo "linux/$arch $cmd: $size bytes"
+	done
+done
+
+exit "$status"

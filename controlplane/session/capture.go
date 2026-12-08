@@ -7,22 +7,31 @@ import (
 	"reflect"
 )
 
-// captureActive reports whether MimoX owns the system proxy and aims it at deployment.
-func captureActive(f ResourceFact, deployment *Deployment) bool {
+// CaptureTargeter is implemented by a capture adapter whose active target is
+// not the deployment's loopback mixed port, such as a router gateway.
+type CaptureTargeter interface {
+	CaptureTarget(Deployment) string
+}
+
+// captureActive reports whether MimoX owns the capture and aims it at deployment.
+func (c *Coordinator) captureActive(f ResourceFact, deployment *Deployment) bool {
 	if deployment == nil || f.Observed != ResourceOn || f.Owner != OwnerMimoX || f.Reason != nil {
 		return false
+	}
+	if targeter, ok := c.capture.(CaptureTargeter); ok {
+		return f.Target == targeter.CaptureTarget(*deployment)
 	}
 	return f.Target == fmt.Sprintf("127.0.0.1:%d", deployment.MixedPort)
 }
 
 // proxySettled reports whether the system proxy matches what was requested:
 // owned and aimed at the deployment, or no longer owned by MimoX.
-func proxySettled(f ResourceFact, err error, requested bool, deployment *Deployment) bool {
+func (c *Coordinator) proxySettled(f ResourceFact, err error, requested bool, deployment *Deployment) bool {
 	if err != nil {
 		return false
 	}
 	if requested {
-		return captureActive(f, deployment)
+		return c.captureActive(f, deployment)
 	}
 	return resourceReleased(f)
 }
@@ -105,7 +114,7 @@ func (c *Coordinator) recheckCapture(ctx context.Context, epoch Counter) {
 	next.Capabilities = c.capture.Capabilities()
 	next.Resources.SystemProxy = fact
 	unsupported := fact.Reason != nil && fact.Reason.Code == "Unsupported"
-	bad := !proxySettled(fact, observeErr, requested, deployment) || fact.Reason != nil && !unsupported
+	bad := !c.proxySettled(fact, observeErr, requested, deployment) || fact.Reason != nil && !unsupported
 	if bad && next.Status != Recovering {
 		next.Status = Degraded
 		next.Fault = captureFailure(fact, observeErr, "observe")

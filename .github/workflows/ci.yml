@@ -133,6 +133,25 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: go build ./cmd/mimoxd ./cmd/mimoxctl
 
+  openwrt-packaging:
+    name: OpenWrt Packaging and nftables
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
+      - name: Shell syntax, ACL JSON and linux amd64/arm64 builds
+        run: sh packaging/openwrt/check.sh
+      - name: Gateway ruleset against real nft in a private network namespace
+        working-directory: controlplane
+        run: |
+          command -v nft >/dev/null || { sudo apt-get update && sudo apt-get install -y nftables; }
+          sudo ip netns add mimox-nft
+          trap 'sudo ip netns delete mimox-nft' EXIT
+          MIMOX_NFT_NETNS=mimox-nft CGO_ENABLED=0 go test -count=1 -v -run '^TestRealNftablesInNamespace$' ./adapter/openwrt
+
   go-core:
     name: Go Core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

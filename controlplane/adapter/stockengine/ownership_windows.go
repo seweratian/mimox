@@ -47,3 +47,7 @@ func ownsTCP(p *os.Process, ports []int) error {
 	}
 	return errors.New("Windows TCP listener table unavailable")
 }
+
+func ownsGatewayTCP(*os.Process, int) error {
+	return errors.New("the router gateway inbound is only supported on Linux")
+}

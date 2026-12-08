@@ -1,0 +1,13 @@
+{
+	"admin/services/mimox": {
+		"title": "MimoX",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "mimox/status"
+		},
+		"depends": {
+			"acl": [ "luci-app-mimox" ]
+		}
+	}
+}

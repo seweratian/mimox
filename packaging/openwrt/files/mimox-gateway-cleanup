@@ -1,0 +1,6 @@
+#!/bin/sh
+# Removes the MimoX gateway table after an uninstall, and only when the table
+# carries the MimoX comment. firewall4's tables are never touched.
+command -v nft >/dev/null 2>&1 || exit 0
+nft list table inet mimox_gateway 2>/dev/null | grep -q 'comment "mimox-gateway ' || exit 0
+exec nft delete table inet mimox_gateway

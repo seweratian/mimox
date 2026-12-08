@@ -1,0 +1,95 @@
+#!/bin/sh /etc/rc.common
+# MimoX device control service. procd supervises mimoxd in the foreground;
+# mimoxd supervises the stock engines itself. Re-running start with
+# unchanged parameters keeps the running instance.
+
+START=95
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/bin/mimoxd
+
+append_csv() {
+	csv="${csv:+$csv,}$1"
+}
+
+gateway_args() {
+	local value csv
+
+	config_get_bool value gateway router_self 0
+	[ "$value" = 1 ] && procd_append_param command --gateway-router-self
+	config_get_bool value gateway ipv4 1
+	procd_append_param command --gateway-ipv4="$( [ "$value" = 1 ] && echo true || echo false )"
+	config_get_bool value gateway ipv6 0
+	procd_append_param command --gateway-ipv6="$( [ "$value" = 1 ] && echo true || echo false )"
+
+	for option in redirect_port dns_port mark; do
+		config_get value gateway "$option"
+		[ -n "$value" ] && procd_append_param command "--gateway-$(echo "$option" | tr _ -)" "$value"
+	done
+
+	csv=''
+	config_list_foreach gateway lan append_csv
+	[ -n "$csv" ] && procd_append_param command --gateway-lan "$csv"
+	csv=''
+	config_list_foreach gateway exclude append_csv
+	[ -n "$csv" ] && procd_append_param command --gateway-exclude "$csv"
+	csv=''
+	config_list_foreach gateway management_port append_csv
+	[ -n "$csv" ] && procd_append_param command --gateway-management-ports "$csv"
+}
+
+start_service() {
+	local enabled data_dir mihomo_bin xray_bin listen run_user gateway_enabled
+
+	config_load mimox
+	config_get_bool enabled main enabled 0
+	[ "$enabled" = 1 ] || return 0
+	config_get data_dir main data_dir /etc/mimox
+	config_get mihomo_bin main mihomo_bin /usr/bin/mihomo
+	config_get xray_bin main xray_bin /usr/bin/xray
+	config_get listen main listen ''
+	config_get run_user main run_user mimox
+	config_get_bool gateway_enabled main gateway_enabled 0
+
+	case "$data_dir" in
+	/*) ;;
+	*) logger -t mimox "data_dir must be an absolute path"; return 1 ;;
+	esac
+	if [ -L "$data_dir" ]; then
+		logger -t mimox "data_dir must not be a symbolic link"
+		return 1
+	fi
+	if [ "$gateway_enabled" = 1 ] && [ "$run_user" != root ]; then
+		logger -t mimox "gateway_enabled needs run_user root (nftables and the engine routing mark)"
+		return 1
+	fi
+	if ! id "$run_user" >/dev/null 2>&1; then
+		logger -t mimox "run_user $run_user does not exist"
+		return 1
+	fi
+	mkdir -p "$data_dir" || return 1
+	chown -R "$run_user" "$data_dir" && chmod 0700 "$data_dir" || return 1
+
+	procd_open_instance mimoxd
+	procd_set_param command "$PROG" --data-dir "$data_dir" --mihomo-bin "$mihomo_bin" --xray-bin "$xray_bin"
+	[ -n "$listen" ] && procd_append_param command --listen "$listen"
+	if [ "$gateway_enabled" = 1 ]; then
+		procd_append_param command --capture-mode openwrt-gateway
+		gateway_args
+	else
+		procd_append_param command --capture-mode none
+	fi
+	procd_set_param user "$run_user"
+	# At most 5 restarts within an hour, 5 s apart; then procd gives up.
+	procd_set_param respawn 3600 5 5
+	# mimoxd releases the gateway and engines on SIGTERM.
+	procd_set_param term_timeout 30
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger mimox
+}

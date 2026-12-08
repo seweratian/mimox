@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/seweratian/mimox/controlplane/adapter/capture"
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/scheduler"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
@@ -45,6 +44,8 @@ func runWithCapture(ctx context.Context, args []string, stderr io.Writer, inject
 	mihomoBin := flags.String("mihomo-bin", "mihomo", "stock mihomo executable")
 	xrayBin := flags.String("xray-bin", "xray", "stock Xray executable used as needed")
 	listen := flags.String("listen", "", "private endpoint (unix:/absolute/path or 127.0.0.1:0)")
+	captureMode := flags.String("capture-mode", "auto", "system capture: auto, none or "+gatewayMode)
+	gateway := addGatewayFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -83,7 +84,7 @@ func runWithCapture(ctx context.Context, args []string, stderr io.Writer, inject
 	}
 	captureAdapter := injected
 	if captureAdapter == nil {
-		captureAdapter, err = capture.New(dir)
+		captureAdapter, err = newCapture(*captureMode, dir, flags, gateway, engine)
 		if err != nil {
 			return err
 		}
@@ -122,6 +123,28 @@ func runWithCapture(ctx context.Context, args []string, stderr io.Writer, inject
 		cancelRequests()
 		<-schedulerDone
 	}()
+	if *captureMode == gatewayMode && injected == nil {
+		// Inspect re-observes the gateway and reloads a table that a
+		// firewall restart dropped, even when no client is polling.
+		reconcileDone := make(chan struct{})
+		go func() {
+			defer close(reconcileDone)
+			reconcile := time.NewTicker(30 * time.Second)
+			defer reconcile.Stop()
+			for {
+				select {
+				case <-requestCtx.Done():
+					return
+				case <-reconcile.C:
+					_, _ = coordinator.Inspect(requestCtx) // faults are published in the snapshot
+				}
+			}
+		}()
+		defer func() {
+			cancelRequests()
+			<-reconcileDone
+		}()
+	}
 	server := &http.Server{
 		Handler:           product,
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },

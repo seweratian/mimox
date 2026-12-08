@@ -47,7 +47,7 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   session sysproxy repair --action restore|keep
   session select GROUP MEMBER
   session stop
-  session inspect
+  session inspect [--json]
   session proxies
   session delay NAME URL [--timeout-ms MILLISECONDS]
   backup export FILE [--passphrase VALUE]
@@ -154,10 +154,13 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		}
 		return c.show(ctx, http.MethodPut, "/v1/settings", json.RawMessage(data))
 	case "session/inspect":
-		if len(args) != 0 {
-			return errors.New("usage: session inspect")
+		switch {
+		case len(args) == 0:
+			return c.inspect(ctx)
+		case len(args) == 1 && args[0] == "--json":
+			return c.show(ctx, http.MethodGet, "/v1/session/inspect", nil)
 		}
-		return c.inspect(ctx)
+		return errors.New("usage: session inspect [--json]")
 	case "session/proxies":
 		if len(args) != 0 {
 			return errors.New("usage: session proxies")

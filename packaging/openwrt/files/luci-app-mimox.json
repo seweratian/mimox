@@ -1,0 +1,31 @@
+{
+	"luci-app-mimox": {
+		"description": "View MimoX status, profiles and proxy groups",
+		"read": {
+			"ubus": {
+				"mimox": [ "inspect", "profiles", "proxies" ]
+			},
+			"uci": [ "mimox" ]
+		}
+	},
+	"luci-app-mimox-operate": {
+		"description": "Import and refresh MimoX profiles, connect, switch, select proxies and change the gateway takeover",
+		"write": {
+			"ubus": {
+				"mimox": [ "import", "refresh", "start", "switch", "stop", "select", "gateway", "gateway_repair" ]
+			}
+		}
+	},
+	"luci-app-mimox-backup": {
+		"description": "Export and restore MimoX backups, which contain subscription credentials",
+		"write": {
+			"ubus": {
+				"mimox": [ "backup_export", "backup_import" ]
+			},
+			"cgi-io": [ "download", "upload" ],
+			"file": {
+				"/tmp/mimox-backup/backup.mimoxbak": [ "read", "write" ]
+			}
+		}
+	}
+}
