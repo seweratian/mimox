@@ -41,7 +41,7 @@ func (r *rendered) close() error {
 	return err
 }
 
-func render(ctx context.Context, candidate session.Candidate) (_ *rendered, err error) {
+func render(ctx context.Context, candidate session.Candidate, gateway *Gateway) (_ *rendered, err error) {
 	if candidate.PlanID == "" || len(candidate.Unbound) != 0 {
 		return nil, errors.New("semantic plan has missing or conflicting runtime bindings")
 	}
@@ -103,6 +103,9 @@ func render(ctx context.Context, candidate session.Candidate) (_ *rendered, err 
 		return nil, fmt.Errorf("materialize runtime configuration: %w", err)
 	}
 	if plugin, ok := config["x-mimox-xray"]; ok {
+		if err := markXrayOutbounds(plugin, gateway); err != nil {
+			return nil, err
+		}
 		r.xray, err = json.MarshalIndent(plugin, "", "  ")
 		if err != nil {
 			return nil, fmt.Errorf("encode Xray configuration: %w", err)
@@ -147,6 +150,9 @@ func render(ctx context.Context, candidate session.Candidate) (_ *rendered, err 
 	}
 	if tun, ok := config["tun"].(catalog.Config); ok {
 		tun["enable"] = false
+	}
+	if err := renderGateway(config, gateway); err != nil {
+		return nil, err
 	}
 	if profile, ok := config["profile"].(catalog.Config); ok {
 		// Controller readback against the captured choices is the only restore

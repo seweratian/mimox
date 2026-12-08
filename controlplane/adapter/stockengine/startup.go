@@ -11,7 +11,9 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpoint) (err error) {
+// portsFree proves a deployment's loopback listeners, and the fixed gateway
+// inbound when one is configured, can be bound again.
+func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpoint, gateway int) (err error) {
 	_, raw, err := net.SplitHostPort(deploy.ControllerAddr)
 	if err != nil {
 		return err
@@ -44,6 +46,13 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpo
 			reservations.reservations = append(reservations.reservations, packet)
 		}
 	}
+	if gateway != 0 {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf(":%d", gateway))
+		if err != nil {
+			return fmt.Errorf("gateway TCP listener %d is occupied: %w", gateway, err)
+		}
+		reservations.reservations = append(reservations.reservations, listener)
+	}
 	return nil
 }
 
@@ -68,7 +77,7 @@ func (a *Adapter) CleanupStartup(parent context.Context, suspects []session.Depl
 			return fmt.Errorf("inspect previous deployment: %w", err)
 		}
 		for {
-			if err := portsFree(ctx, d, endpoints); err == nil {
+			if err := portsFree(ctx, d, endpoints, a.gatewayPort()); err == nil {
 				break
 			} else if ctx.Err() != nil {
 				return errors.Join(errors.New("previous deployment listeners are still occupied"), err, ctx.Err())

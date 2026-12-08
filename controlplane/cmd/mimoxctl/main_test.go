@@ -83,4 +83,17 @@ func TestCLIWaitsForReceiptAndKeepsWireCountersExact(t *testing.T) {
 		!bytes.Contains(output.Bytes(), []byte(`"status":"Succeeded"`)) {
 		t.Fatalf("terminal receipt was not printed: %s", output.String())
 	}
+
+	// Machine callers such as the OpenWrt rpcd bridge read the raw snapshot.
+	output.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "inspect", "--json"}, &output, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var snapshot map[string]any
+	if err := json.Unmarshal(output.Bytes(), &snapshot); err != nil || snapshot["generation"] != "9007199254740994" {
+		t.Fatalf("inspect --json printed %s (%v)", output.String(), err)
+	}
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "inspect", "--yaml"}, &output, &bytes.Buffer{}); err == nil {
+		t.Fatal("unknown inspect option accepted")
+	}
 }

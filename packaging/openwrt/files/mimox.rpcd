@@ -1,0 +1,147 @@
+#!/bin/sh
+# rpcd exec plugin, installed as /usr/libexec/rpcd/mimox. rpcd checks the
+# caller's LuCI session against /usr/share/rpcd/acl.d/luci-app-mimox.json
+# before running a method. Each method maps to one fixed mimoxctl command
+# over the daemon's private socket; every argument is validated and passed
+# as one argv entry. The browser never sees an engine controller or secret.
+
+. /usr/share/libubox/jshn.sh
+
+MIMOXCTL=/usr/bin/mimoxctl
+BACKUP_DIR=/tmp/mimox-backup
+BACKUP_FILE=$BACKUP_DIR/backup.mimoxbak
+
+data_dir() {
+	local dir
+	dir="$(uci -q get mimox.main.data_dir)"
+	echo "${dir:-/etc/mimox}"
+}
+
+fail() {
+	json_init
+	json_add_string error "$1"
+	json_dump
+	exit 0
+}
+
+# ctl runs mimoxctl and wraps its JSON output, or reports its error text.
+ctl() {
+	local out
+	if out="$("$MIMOXCTL" --data-dir "$(data_dir)" "$@" 2>&1)"; then
+		printf '{"result":%s}\n' "${out:-null}"
+	else
+		fail "$(printf '%s' "$out" | tail -c 1024)"
+	fi
+}
+
+is_id() {
+	echo "$1" | grep -Eqx '[1-9][0-9]{0,18}'
+}
+
+is_name() {
+	[ -n "$1" ] && [ "${#1}" -le 256 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
+}
+
+is_url() {
+	[ "${#1}" -le 4096 ] && echo "$1" | grep -Eqx 'https?://[^[:space:][:cntrl:]]+'
+}
+
+is_passphrase() {
+	[ "${#1}" -le 1024 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
+}
+
+case "$1" in
+list)
+	cat <<-'EOF'
+	{
+		"inspect": {},
+		"profiles": {},
+		"proxies": {},
+		"import": { "url": "str" },
+		"refresh": { "profile": "str" },
+		"start": { "profile": "str", "gateway": false },
+		"switch": { "profile": "str" },
+		"stop": {},
+		"select": { "group": "str", "member": "str" },
+		"gateway": { "enabled": false },
+		"gateway_repair": { "action": "str" },
+		"backup_export": { "passphrase": "str" },
+		"backup_import": { "passphrase": "str" }
+	}
+	EOF
+	;;
+call)
+	read -r input
+	[ -n "$input" ] || input='{}'
+	json_load "$input" 2>/dev/null || fail "invalid arguments"
+	case "$2" in
+	inspect) ctl session inspect --json ;;
+	profiles) ctl profile list ;;
+	proxies) ctl session proxies ;;
+	import)
+		json_get_var url url
+		is_url "$url" || fail "url must be an http or https link"
+		ctl profile import "$url"
+		;;
+	refresh)
+		json_get_var profile profile
+		is_id "$profile" || fail "profile must be a profile id"
+		ctl profile refresh "$profile"
+		;;
+	start | switch)
+		json_get_var profile profile
+		json_get_var gateway gateway
+		is_id "$profile" || fail "profile must be a profile id"
+		if [ "$gateway" = 1 ]; then
+			ctl session "$2" "$profile" --sysproxy
+		else
+			ctl session "$2" "$profile"
+		fi
+		;;
+	stop) ctl session stop ;;
+	select)
+		json_get_var group group
+		json_get_var member member
+		is_name "$group" && is_name "$member" || fail "group and member must be names"
+		ctl session select "$group" "$member"
+		;;
+	gateway)
+		json_get_var enabled enabled
+		case "$enabled" in
+		1) ctl session sysproxy on ;;
+		0) ctl session sysproxy off ;;
+		*) fail "enabled must be true or false" ;;
+		esac
+		;;
+	gateway_repair)
+		json_get_var action action
+		case "$action" in
+		restore | keep) ctl session sysproxy repair --action "$action" ;;
+		*) fail "action must be restore or keep" ;;
+		esac
+		;;
+	backup_export)
+		json_get_var passphrase passphrase
+		is_passphrase "$passphrase" || fail "invalid passphrase"
+		mkdir -p "$BACKUP_DIR" && chmod 0700 "$BACKUP_DIR" || fail "cannot prepare $BACKUP_DIR"
+		rm -f "$BACKUP_FILE"
+		if [ -n "$passphrase" ]; then
+			ctl backup export "$BACKUP_FILE" --passphrase "$passphrase"
+		else
+			ctl backup export "$BACKUP_FILE"
+		fi
+		;;
+	backup_import)
+		json_get_var passphrase passphrase
+		is_passphrase "$passphrase" || fail "invalid passphrase"
+		[ -f "$BACKUP_FILE" ] && [ ! -L "$BACKUP_FILE" ] || fail "upload the backup to $BACKUP_FILE first"
+		if [ -n "$passphrase" ]; then
+			ctl backup import "$BACKUP_FILE" --passphrase "$passphrase"
+		else
+			ctl backup import "$BACKUP_FILE"
+		fi
+		;;
+	*) fail "unknown method" ;;
+	esac
+	;;
+esac

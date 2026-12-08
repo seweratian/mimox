@@ -460,3 +460,40 @@ func TestSelectKeepsActiveOrOutstandingProxyFault(t *testing.T) {
 		t.Fatalf("select hid the outstanding proxy conflict: %+v, %v", snapshot, err)
 	}
 }
+
+// gatewayCapture points every deployment at one fixed inbound, like the
+// OpenWrt gateway, and says so through CaptureTargeter.
+type gatewayCapture struct{ *fakeCaptureAdapter }
+
+func (g gatewayCapture) CaptureTarget(Deployment) string { return "gateway:tcp/7892" }
+
+func (g gatewayCapture) Observe(_ context.Context, _ *Deployment, requested bool) (ResourceFact, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	fact := cloneResourceFact(g.fact)
+	fact.Requested = requested
+	return fact, nil
+}
+
+func (g gatewayCapture) Apply(ctx context.Context, d Deployment) (ResourceFact, error) {
+	fact, err := g.fakeCaptureAdapter.Apply(ctx, d)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fact.Target, fact.Target = "gateway:tcp/7892", "gateway:tcp/7892"
+	return fact, err
+}
+
+func TestCaptureTargeterNamesTheConfirmedTarget(t *testing.T) {
+	j, engine, capture := &memoryJournal{}, &fakeEngine{}, gatewayCapture{newFakeCaptureAdapter()}
+	var epoch atomic.Int64
+	c := openWithCapture(t, j, engine, capture, &epoch)
+	on := true
+	got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on}))
+	if got.Status != Succeeded || got.Resources.SystemProxy.Target != "gateway:tcp/7892" {
+		t.Fatalf("start with gateway: %+v", got)
+	}
+	snapshot, err := c.Inspect(t.Context())
+	if err != nil || snapshot.Status != Active || snapshot.Fault != nil {
+		t.Fatalf("gateway target was not accepted: %+v %v", snapshot, err)
+	}
+}

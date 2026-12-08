@@ -37,7 +37,7 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resources, err := render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound})
+	resources, err := render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 }
 
 func TestUnboundPlanIsRejected(t *testing.T) {
-	_, err := render(t.Context(), session.Candidate{PlanID: "invalid", Unbound: []string{"xray.1.port"}})
+	_, err := render(t.Context(), session.Candidate{PlanID: "invalid", Unbound: []string{"xray.1.port"}}, nil)
 	if err == nil {
 		t.Fatal("unbound runtime plan was accepted")
 	}

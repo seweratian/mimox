@@ -34,12 +34,16 @@ type Adapter struct {
 	life    sync.Mutex
 	state   sync.RWMutex
 	current *run
+
+	// gateway is fixed before first use; nil keeps every listener loopback.
+	gateway *Gateway
 }
 
 type run struct {
 	deploy        session.Deployment
 	primary, side *child
 	endpoints     []socksEndpoint
+	gatewayPort   int
 }
 
 var _ session.EngineAdapter = (*Adapter)(nil)
@@ -80,7 +84,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if err != nil {
 		return session.Deployment{}, fmt.Errorf("stock mihomo unavailable: %w", err)
 	}
-	res, err := render(ctx, candidate)
+	res, err := render(ctx, candidate, a.gateway)
 	if err != nil {
 		return session.Deployment{}, err
 	}
@@ -219,14 +223,14 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error
 	if err != nil {
 		return err
 	}
-	if err := portsFree(ctx, d, endpoints); err != nil {
+	if err := portsFree(ctx, d, endpoints, a.gatewayPort()); err != nil {
 		return err
 	}
 	mihomo, err := executable(a.mihomo)
 	if err != nil {
 		return fmt.Errorf("stock mihomo unavailable: %w", err)
 	}
-	r := &run{deploy: d, endpoints: endpoints}
+	r := &run{deploy: d, endpoints: endpoints, gatewayPort: a.gatewayPort()}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, stopRun(context.WithoutCancel(ctx), r))
@@ -333,7 +337,19 @@ func verifyMihomoListeners(r *run) error {
 	if err := ownsTCP(r.primary.cmd.Process, []int{r.deploy.MixedPort, controller}); err != nil {
 		return fmt.Errorf("verify mihomo listener ownership: %w", err)
 	}
+	if r.gatewayPort != 0 {
+		if err := ownsGatewayTCP(r.primary.cmd.Process, r.gatewayPort); err != nil {
+			return fmt.Errorf("verify mihomo gateway listener ownership: %w", err)
+		}
+	}
 	return nil
+}
+
+func (a *Adapter) gatewayPort() int {
+	if a.gateway == nil {
+		return 0
+	}
+	return a.gateway.RedirPort
 }
 
 func probeOwnedMihomo(ctx context.Context, r *run) (map[string]string, error) {
