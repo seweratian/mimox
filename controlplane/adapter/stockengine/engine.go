@@ -265,7 +265,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error
 		return err
 	}
 	for _, group := range slices.Sorted(maps.Keys(d.Selections)) {
-		if err := selectProxy(ctx, d, group, d.Selections[group]); err != nil {
+		if err := tcpController(d).Select(ctx, group, d.Selections[group]); err != nil {
 			return fmt.Errorf("restore captured selection: %w", err)
 		}
 	}
@@ -406,7 +406,7 @@ func (a *Adapter) Select(ctx context.Context, group, member string) error {
 	if _, err := probeOwnedMihomo(ctx, r); err != nil {
 		return err
 	}
-	return selectProxy(ctx, r.deploy, group, member)
+	return tcpController(r.deploy).Select(ctx, group, member)
 }
 
 func stopRun(ctx context.Context, r *run) error {

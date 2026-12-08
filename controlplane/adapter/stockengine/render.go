@@ -41,7 +41,36 @@ func (r *rendered) close() error {
 	return err
 }
 
-func render(ctx context.Context, candidate session.Candidate, gateway *Gateway) (_ *rendered, err error) {
+func render(ctx context.Context, candidate session.Candidate, gateway *Gateway) (*rendered, error) {
+	return renderWith(ctx, candidate, gateway, false)
+}
+
+// Hosted is a deployment rendered for a platform host that runs the stock
+// engines in its own process, such as the Android VpnService.
+type Hosted struct {
+	Mihomo, Xray []byte
+	MixedPort    int
+	// Secret protects the controller the host opens on its private socket.
+	Secret   string
+	Bindings catalog.Config
+}
+
+// RenderHosted renders candidate without a controller listener: the host
+// injects its private controller socket, the secret and its TUN descriptor
+// at start, as the stock engine's managed options allow. The loopback ports
+// are released on return, as Prepare releases them before Activate.
+func RenderHosted(ctx context.Context, candidate session.Candidate) (Hosted, error) {
+	r, err := renderWith(ctx, candidate, nil, true)
+	if err != nil {
+		return Hosted{}, err
+	}
+	if err := r.close(); err != nil {
+		return Hosted{}, err
+	}
+	return Hosted{Mihomo: r.mihomo, Xray: r.xray, MixedPort: r.mixed, Secret: r.secret, Bindings: r.bindings}, nil
+}
+
+func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted bool) (_ *rendered, err error) {
 	if candidate.PlanID == "" || len(candidate.Unbound) != 0 {
 		return nil, errors.New("semantic plan has missing or conflicting runtime bindings")
 	}
@@ -58,11 +87,14 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway) 
 	if err != nil {
 		return nil, err
 	}
-	controller, err := r.reserve(ctx, false)
-	if err != nil {
-		return nil, err
+	r.mixed = mixed
+	if !hosted {
+		controller, err := r.reserve(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		r.controller = address(controller)
 	}
-	r.mixed, r.controller = mixed, address(controller)
 	if r.secret, err = randomToken(32); err != nil {
 		return nil, err
 	}
@@ -142,8 +174,10 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway) 
 	}
 	config["allow-lan"] = false
 	config["bind-address"] = loopback
-	config["external-controller"] = r.controller
-	config["secret"] = r.secret
+	if !hosted {
+		config["external-controller"] = r.controller
+		config["secret"] = r.secret
+	}
 	config["mixed-port"] = r.mixed
 	if dns, ok := config["dns"].(catalog.Config); ok {
 		delete(dns, "listen")

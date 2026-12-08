@@ -1560,6 +1560,8 @@ const en = <String, String>{
   // ---- V3 desktop workbench (lib/v3)
   '正在连接 MimoX 守护进程...': 'Connecting to the MimoX daemon...',
   '无法启动 MimoX 守护进程': 'Could not start the MimoX daemon',
+  '正在连接 MimoX 控制面...': 'Connecting to the MimoX control plane...',
+  'MimoX 控制面尚未就绪': 'The MimoX control plane is not ready yet',
   '总览': 'Overview',
   '部分可用': 'Partly working',
   '处理中': 'Working',

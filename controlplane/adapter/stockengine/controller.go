@@ -47,20 +47,39 @@ func (e controllerStatusError) Error() string {
 	return fmt.Sprintf("mihomo controller returned HTTP %d", int(e))
 }
 
-func controllerRequest(ctx context.Context, deploy session.Deployment, method, route string, body []byte, result any) error {
-	return controllerRequestWith(ctx, localHTTP, deploy, method, route, body, result)
+// Controller is an authenticated client of one stock mihomo controller.
+type Controller struct {
+	client       *http.Client
+	base, secret string
 }
 
-func controllerRequestWith(ctx context.Context, client *http.Client, deploy session.Deployment, method, route string, body []byte, result any) error {
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+deploy.ControllerAddr+route, bytes.NewReader(body))
+func tcpController(deploy session.Deployment) Controller {
+	return Controller{client: localHTTP, base: "http://" + deploy.ControllerAddr, secret: deploy.ControllerSecret}
+}
+
+// UnixController reaches a controller listening on a private Unix socket.
+func UnixController(socket, secret string) Controller {
+	dialer := &net.Dialer{Timeout: time.Second}
+	client := *localHTTP
+	client.Transport = &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", socket)
+		},
+		DisableKeepAlives: true,
+	}
+	return Controller{client: &client, base: "http://mihomo", secret: secret}
+}
+
+func (c Controller) request(ctx context.Context, method, route string, body []byte, result any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+route, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+deploy.ControllerSecret)
+	req.Header.Set("Authorization", "Bearer "+c.secret)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := client.Do(req)
+	res, err := c.client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -85,11 +104,11 @@ func controllerRequestWith(ctx context.Context, client *http.Client, deploy sess
 	return nil
 }
 
-func proxyStatusMap(ctx context.Context, deploy session.Deployment) (map[string]proxyStatus, error) {
+func (c Controller) proxies(ctx context.Context) (map[string]proxyStatus, error) {
 	var result struct {
 		Proxies map[string]proxyStatus `json:"proxies"`
 	}
-	err := controllerRequest(ctx, deploy, http.MethodGet, "/proxies", nil, &result)
+	err := c.request(ctx, http.MethodGet, "/proxies", nil, &result)
 	if err != nil {
 		return nil, err
 	}
@@ -100,10 +119,11 @@ func proxyStatusMap(ctx context.Context, deploy session.Deployment) (map[string]
 }
 
 func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]string, error) {
+	c := tcpController(deploy)
 	var version struct {
 		Version string `json:"version"`
 	}
-	if err := controllerRequest(ctx, deploy, http.MethodGet, "/version", nil, &version); err != nil {
+	if err := c.request(ctx, http.MethodGet, "/version", nil, &version); err != nil {
 		return nil, fmt.Errorf("probe authenticated mihomo version: %w", err)
 	}
 	if version.Version == "" {
@@ -115,7 +135,7 @@ func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]s
 	}
 	// The stock controller's /configs gets its mixed-port from actual
 	// listeners. Pair it with a connection and a live owned child handle.
-	if err := controllerRequest(ctx, deploy, http.MethodGet, "/configs", nil, &cfg); err != nil {
+	if err := c.request(ctx, http.MethodGet, "/configs", nil, &cfg); err != nil {
 		return nil, fmt.Errorf("read back mihomo mixed listener: %w", err)
 	}
 	if cfg.MixedPort != deploy.MixedPort || cfg.AllowLAN {
@@ -128,7 +148,12 @@ func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]s
 	if err := conn.Close(); err != nil {
 		return nil, err
 	}
-	proxies, err := proxyStatusMap(ctx, deploy)
+	return c.Selections(ctx)
+}
+
+// Selections reads back each group's replayable choice.
+func (c Controller) Selections(ctx context.Context) (map[string]string, error) {
+	proxies, err := c.proxies(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read back mihomo proxies: %w", err)
 	}
@@ -141,7 +166,8 @@ func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]s
 	return choices, nil
 }
 
-func selectProxy(ctx context.Context, deploy session.Deployment, group, member string) error {
+// Select changes one group and confirms the choice by reading it back.
+func (c Controller) Select(ctx context.Context, group, member string) error {
 	if strings.TrimSpace(group) == "" || strings.TrimSpace(member) == "" {
 		return errors.New("group and member are required")
 	}
@@ -149,10 +175,10 @@ func selectProxy(ctx context.Context, deploy session.Deployment, group, member s
 	if err != nil {
 		return err
 	}
-	if err := controllerRequest(ctx, deploy, http.MethodPut, "/proxies/"+url.PathEscape(group), body, nil); err != nil {
+	if err := c.request(ctx, http.MethodPut, "/proxies/"+url.PathEscape(group), body, nil); err != nil {
 		return fmt.Errorf("set mihomo selection: %w", err)
 	}
-	proxies, err := proxyStatusMap(ctx, deploy)
+	proxies, err := c.proxies(ctx)
 	if err != nil {
 		return fmt.Errorf("read back mihomo selection: %w", err)
 	}

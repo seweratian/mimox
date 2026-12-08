@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io"
@@ -71,7 +73,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			}
 		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/command", "adapter/openwrt", "adapter/statefile", "adapter/stockengine", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/statefile", "adapter/stockengine", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
@@ -92,7 +94,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 		if !strings.HasSuffix(path, ".go") {
 			return nil
 		}
-		file, err := parser.ParseFile(files, path, nil, parser.ImportsOnly)
+		file, err := parser.ParseFile(files, path, nil, parser.ImportsOnly|parser.ParseComments)
 		if err != nil {
 			return err
 		}
@@ -100,6 +102,13 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			importPath, err := strconv.Unquote(item.Path.Value)
 			if err != nil {
 				return err
+			}
+			if importPath == "C" {
+				// cgo is the Android library's JNI glue and nothing else.
+				if !strings.HasPrefix(filepath.ToSlash(path), "cmd/mimox-android/") || !requiresAndroidCgo(file) {
+					t.Errorf("%s imports \"C\" outside an android && cgo file of cmd/mimox-android", files.Position(item.Pos()))
+				}
+				continue
 			}
 			if !allowedDirectImport(filepath.ToSlash(path), importPath) {
 				t.Errorf("%s directly imports %q", files.Position(item.Pos()), importPath)
@@ -109,6 +118,50 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("inspect module imports: %v", err)
+	}
+}
+
+// requiresAndroidCgo reports whether the file's //go:build constraint is
+// false whenever the target is not android or cgo is disabled.
+func requiresAndroidCgo(file *ast.File) bool {
+	for _, group := range file.Comments {
+		if group.Pos() > file.Package {
+			break
+		}
+		for _, line := range group.List {
+			if !constraint.IsGoBuild(line.Text) {
+				continue
+			}
+			expr, err := constraint.Parse(line.Text)
+			if err != nil {
+				return false
+			}
+			without := func(tag string) bool {
+				return !expr.Eval(func(t string) bool { return t != tag })
+			}
+			return without("android") && without("cgo")
+		}
+	}
+	return false
+}
+
+func TestRequiresAndroidCgo(t *testing.T) {
+	for source, want := range map[string]bool{
+		"//go:build android && cgo\n\npackage main\n":          true,
+		"//go:build cgo && android && arm64\n\npackage main\n": true,
+		"//go:build android\n\npackage main\n":                 false,
+		"//go:build android || cgo\n\npackage main\n":          false,
+		"//go:build !(android && cgo)\n\npackage main\n":       false,
+		"package main\n\n//go:build android && cgo\n":          false,
+		"package main\n": false,
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "x.go", source, parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := requiresAndroidCgo(file); got != want {
+			t.Errorf("%q: requiresAndroidCgo = %v", source, got)
+		}
 	}
 }
 

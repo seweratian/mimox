@@ -1,5 +1,7 @@
-// V3 desktop workbench: a thin UI over mimoxd, enabled with
+// V3 workbench: a thin UI over mimoxd, enabled with
 // --dart-define=MIMOX_V3_DAEMON=true. It shares no state with the old path.
+// On desktop it starts mimoxd when none is serving; on Android it attaches to
+// the control plane the app's :core process serves.
 
 import 'dart:async';
 import 'dart:ui' show AppExitResponse;
@@ -15,9 +17,17 @@ import 'v3_daemon_process.dart';
 
 /// Connects to (or starts) mimoxd for [dataDir] and shows the workbench.
 class V3DesktopApp extends StatefulWidget {
-  const V3DesktopApp({super.key, required this.dataDir});
+  const V3DesktopApp({
+    super.key,
+    required this.dataDir,
+    this.attachOnly = false,
+  });
 
   final String dataDir;
+
+  /// Only attach to a control plane another process serves (Android, where
+  /// an app cannot start one as a child process).
+  final bool attachOnly;
 
   @override
   State<V3DesktopApp> createState() => _V3DesktopAppState();
@@ -46,7 +56,9 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   Future<void> _connect() async {
     setState(() => _error = null);
     try {
-      final daemon = await V3DaemonProcess.attachOrLaunch(widget.dataDir);
+      final daemon = widget.attachOnly
+          ? await V3DaemonProcess.attach(widget.dataDir)
+          : await V3DaemonProcess.attachOrLaunch(widget.dataDir);
       final controller = V3Controller(daemon.client);
       if (!mounted) {
         controller.dispose();
@@ -94,10 +106,20 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
                         children: [
                           const CircularProgressIndicator(),
                           const SizedBox(height: 16),
-                          Text(tr('正在连接 MimoX 守护进程...')),
+                          Text(
+                            widget.attachOnly
+                                ? tr('正在连接 MimoX 控制面...')
+                                : tr('正在连接 MimoX 守护进程...'),
+                          ),
                         ],
                       )
-                    : _LaunchError(error: _error!, onRetry: _connect),
+                    : _LaunchError(
+                        title: widget.attachOnly
+                            ? tr('MimoX 控制面尚未就绪')
+                            : tr('无法启动 MimoX 守护进程'),
+                        error: _error!,
+                        onRetry: _connect,
+                      ),
               ),
             ),
     );
@@ -105,8 +127,13 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
 }
 
 class _LaunchError extends StatelessWidget {
-  const _LaunchError({required this.error, required this.onRetry});
+  const _LaunchError({
+    required this.title,
+    required this.error,
+    required this.onRetry,
+  });
 
+  final String title;
   final Object error;
   final VoidCallback onRetry;
 
@@ -118,7 +145,7 @@ class _LaunchError extends StatelessWidget {
       children: [
         Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
         const SizedBox(height: 12),
-        Text(tr('无法启动 MimoX 守护进程')),
+        Text(title),
         const SizedBox(height: 8),
         SelectableText('$error', textAlign: TextAlign.center),
         const SizedBox(height: 16),
