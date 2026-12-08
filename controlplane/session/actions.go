@@ -293,10 +293,15 @@ func (c *Coordinator) setSystemProxy(op *operation) outcome {
 
 func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 	current := c.readState()
-	actual, err := c.confirm(op.ctx, current.Active)
-	if err != nil {
-		return outcome{status: Degraded, deployment: copyDeployment(current.Active), failure: makeFault("EngineUnconfirmed", "repairSystemProxy", err),
-			resources: current.Resources, capabilities: c.capabilities()}
+	var actual *Deployment
+	core := coreOff()
+	if current.Active != nil {
+		confirmed, err := c.confirm(op.ctx, current.Active)
+		if err != nil {
+			return outcome{status: Degraded, deployment: copyDeployment(current.Active), failure: makeFault("EngineUnconfirmed", "repairSystemProxy", err),
+				resources: current.Resources, capabilities: c.capabilities()}
+		}
+		actual, core = confirmed, coreOn()
 	}
 	if c.capture == nil {
 		return outcome{status: Degraded, deployment: actual, failure: makeFault("SystemProxyUnsupported", "repairSystemProxy", errors.New("system proxy capture is unsupported")),
@@ -305,11 +310,14 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 	fact, repairErr := c.capture.Repair(op.ctx, op.request.Payload.Action)
 	fact.Requested = false
 	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: c.capabilities()}
-	res.resources.Core = coreOn()
+	res.resources.Core = core
 	res.resources.SystemProxy = fact
 	if repairErr != nil || !resourceReleased(fact) {
 		res.status = Degraded
 		res.failure = captureFailure(fact, repairErr, "repairSystemProxy")
+	}
+	if actual == nil && res.status == Active {
+		res.status = Idle
 	}
 	return res
 }
