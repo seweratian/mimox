@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/capture"
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 )
 
@@ -16,8 +17,12 @@ func TestDaemonReleasesProcessOwnershipOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	args := []string{"--data-dir", dir, "--listen", "127.0.0.1:0"}
+	captureAdapter, err := capture.NewWithStore(dir, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, args, io.Discard) }()
+	go func() { done <- runWithCapture(ctx, args, io.Discard, captureAdapter) }()
 	startup, stopStartup := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopStartup()
 
