@@ -316,7 +316,7 @@ func (a *Adapter) abortApply(r *receipt, written []string, foreign Snapshot, cau
 	back, readErr := a.store.Read()
 	errs := []error{cause, restoreErr, readErr}
 	if readErr == nil {
-		if len(classify(back, r).ours) == 0 {
+		if len(differing(back, r.Original)) == 0 {
 			if err := removeReceipt(a.receiptPath); err != nil {
 				errs = append(errs, err)
 			}
