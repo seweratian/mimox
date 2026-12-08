@@ -79,3 +79,57 @@ func (c *Coordinator) recheckCapture(ctx context.Context, epoch Counter) {
 	}
 	c.publish(next, epoch, nil)
 }
+
+func (c *Coordinator) applySystemProxy(ctx context.Context, deployment *Deployment) (ResourceFact, error) {
+	if c.capture == nil {
+		return unavailableFact(true), errors.New("system proxy capture is unsupported")
+	}
+	if deployment == nil {
+		return unavailableFact(true), errors.New("no active deployment to capture")
+	}
+	fact, err := c.capture.Apply(ctx, *deployment)
+	fact.Requested = true
+	if err != nil && fact.Reason == nil {
+		fact.Reason = &ResourceReason{Code: "ApplyFailed", Stage: "apply", Message: "system proxy takeover did not complete"}
+	}
+	return fact, err
+}
+
+func (c *Coordinator) releaseSystemProxy(ctx context.Context) (ResourceFact, error) {
+	if c.capture == nil {
+		return unavailableFact(false), nil
+	}
+	fact, err := c.capture.Release(ctx)
+	fact.Requested = false
+	if err != nil && fact.Reason == nil {
+		fact.Reason = &ResourceReason{Code: "ReleaseFailed", Stage: "release", Message: "system proxy release did not complete"}
+	}
+	return fact, err
+}
+
+func (c *Coordinator) reconcileSystemProxy(ctx context.Context, deployment *Deployment, requested bool) (ResourceFact, error) {
+	if requested {
+		return c.applySystemProxy(ctx, deployment)
+	}
+	return c.releaseSystemProxy(ctx)
+}
+
+func coreOn() ResourceFact {
+	return ResourceFact{Requested: true, Observed: ResourceOn, Owner: OwnerMimoX}
+}
+
+func coreOff() ResourceFact {
+	return ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
+}
+
+func coreUnknown(stage string, err error) ResourceFact {
+	return ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown,
+		Reason: &ResourceReason{Code: "EngineUnconfirmed", Stage: stage, Message: err.Error()}}
+}
+
+func systemProxyRequested(payload Payload, before *Deployment, current Resources) bool {
+	if payload.SystemProxy != nil {
+		return *payload.SystemProxy
+	}
+	return before != nil && current.SystemProxy.Requested
+}
