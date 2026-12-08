@@ -112,6 +112,13 @@ rules: ["MATCH,Group"]
 	}
 
 	call(t,srv,http.MethodGet,"/v1/session/inspect",nil,http.StatusOK,&snapshot)
+	enable:=session.Request{ClientID:"capture-api",RequestID:"on",CatalogEpoch:snapshot.CatalogEpoch,ExpectedGeneration:snapshot.Generation,
+		Command:"setSystemProxy",Payload:session.Payload{SystemProxy:&enabled}}
+	call(t,srv,http.MethodPost,"/v1/session/submit",enable,http.StatusAccepted,nil)
+	if on:=getTerminal(t,srv,enable);on.Status!=session.Succeeded||on.Resources.SystemProxy.Owner!=session.OwnerMimoX {
+		t.Fatalf("setSystemProxy on failed: %+v",on)
+	}
+	call(t,srv,http.MethodGet,"/v1/session/inspect",nil,http.StatusOK,&snapshot)
 	capture.conflictOnRelease=true
 	stop:=session.Request{ClientID:"capture-api",RequestID:"stop",CatalogEpoch:snapshot.CatalogEpoch,ExpectedGeneration:snapshot.Generation,Command:"stop"}
 	call(t,srv,http.MethodPost,"/v1/session/submit",stop,http.StatusAccepted,nil)
@@ -129,4 +136,5 @@ rules: ["MATCH,Group"]
 		snapshot.Resources.SystemProxy.Owner!=session.OwnerExternal {
 		t.Fatalf("repair after stop did not return Idle: receipt=%+v snapshot=%+v",repaired,snapshot)
 	}
+	capture.conflictOnRelease=false
 }
