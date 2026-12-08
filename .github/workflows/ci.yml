@@ -28,6 +28,11 @@ jobs:
           cache-dependency-path: controlplane/go.sum
       - name: Go vet
         run: go vet ./...
+      - name: Go vet (Darwin arm64)
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+        run: go vet ./...
       - name: Go test without cgo
         env:
           CGO_ENABLED: '0'
@@ -80,189 +85,44 @@ jobs:
           MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
         run: |
           set -euo pipefail
-          go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E) "$RUNNER_TEMP/v3-b-e2e.txt"
+          go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E)
           grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
           grep -q -- '^--- PASS: TestSystemProxyCaptureE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
           if grep -q -- '--- SKIP' "$RUNNER_TEMP/v3-b-e2e.txt"; then
             exit 1
           fi
 
-  go-core:
-    name: Go Core (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  go-controlplane-cross:
+    name: Go Control Plane Cross-build (${{ matrix.target }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - target: linux/amd64
+            goos: linux
+            goarch: amd64
+          - target: linux/arm64
+            goos: linux
+            goarch: arm64
+          - target: darwin/arm64
+            goos: darwin
+            goarch: arm64
     defaults:
       run:
-        working-directory: core
+        working-directory: controlplane
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: core/go.mod
-          cache-dependency-path: core/go.sum
-      - name: Go vet
-        run: go vet ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy ./cmd/mimox-core
-      - name: Go test
-        run: go test -count=1 ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy
-      # The system proxy receipt is shared by concurrent operations
-      # (sysproxy_lock_test.go); the race detector needs cgo (gcc on Linux).
-      - name: Go race (sysproxy)
-        if: runner.os == 'Linux'
-        run: go test -race -count=1 ./sysproxy
-      # M2-ENG-01. xrayplug in full: Apply, the restart watch and the
-      # readiness probe run on separate goroutines. In engine, the tests of
-      # this slice's code (preflight, coded errors, plugin probe, Validate with
-      # Xray). The engine tests that start mihomo are not run here: mihomo
-      # v1.19.34 races in its own hub.ApplyConfig (the controller goroutine
-      # started by route.ReCreateServer logs while executor.ApplyConfig calls
-      # log.SetLevel), in TestManagedControllerOverridesConfig and
-      # TestSelectionsAppliedBeforeStart; fixing that means patching mihomo
-      # (docs/architecture/implementation.md, M2-ENG-01 round 2).
-      - name: Go race (xrayplug)
-        if: runner.os == 'Linux'
-        run: go test -race -count=1 ./xrayplug
-      - name: Go race (engine, M2-ENG-01 paths)
-        if: runner.os == 'Linux'
-        run: go test -race -count=1 -run '^(TestPreflightReportsAMissingPluginWithItsCode|TestCodedFailures|TestPluginProbe|TestValidateChecksXrayInboundsAndApplyManaged|TestValidateWithXrayExplicitBinary|TestReloadRefusesAnAndroidTunChangeBeforeTouchingXrayMihomoOrWireGuard|TestStartWhileRunningIsRefusedBeforeChangingAnything)$' ./engine
-
-  xray-real:
-    name: Real Xray acceptance (Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: core/go.mod
-          cache-dependency-path: |
-            core/go.sum
-            plugins/xray/go.sum
-      # The plugin as the product ships it (plugins/xray/build.ps1): built
-      # from the xray-core version pinned in plugins/xray/go.mod, its module
-      # hashes (SHA-256) fixed by go.sum and checked by go mod verify.
-      - name: Build the pinned Xray plugin
-        working-directory: plugins/xray
-        run: |
-          go mod download
-          go mod verify
-          CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o "$RUNNER_TEMP/xray" github.com/xtls/xray-core/main
-          "$RUNNER_TEMP/xray" version | head -n 1
-          sha256sum "$RUNNER_TEMP/xray"
-      # These tests skip without a binary; here a skip fails the job.
-      - name: Real Xray tests
-        working-directory: core
-        shell: bash
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
+      - name: Build mimoxd and mimoxctl (${{ matrix.target }})
         env:
-          XRAY_BIN: ${{ runner.temp }}/xray
-        run: |
-          go test -count=1 -v -run '^(TestXrayAcceptance|TestPluginProbe|TestRealXrayNamesTheRejectedOutbound)$' ./engine | tee "$RUNNER_TEMP/xray-test.txt"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/xray-test.txt"; then
-            echo 'a real Xray test was skipped'
-            exit 1
-          fi
-
-  flutter:
-    name: Flutter Analyze & Test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      # flutter test builds native assets (package:cnativeapi compiles C
-      # against GTK 3, X11 and Xi on Linux).
-      - name: Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev
-      # The validation tests run the real desktop core (test/support/
-      # desktop_core_binary.dart): built here natively from core/cmd/mimox-core,
-      # as core/build_desktop.ps1 builds it (pinned mihomo from core/go.mod,
-      # same tags and ldflags; no cgo, as on a Windows host without gcc).
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: core/go.mod
-          cache-dependency-path: |
-            core/go.sum
-            plugins/xray/go.sum
-      - name: Build the desktop core
-        working-directory: core
-        run: |
-          mihomo=$(go list -m -f '{{.Version}}' github.com/metacubex/mihomo)
-          app=$(sed -n 's/^version:[[:space:]]*\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' ../pubspec.yaml)
-          CGO_ENABLED=0 go build -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp -trimpath \
-            -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=$mihomo -X github.com/seweratian/mimox/core/svc.BuildVersion=$app" \
-            -o ../build/core/mimox-core ./cmd/mimox-core
-          ../build/core/mimox-core version
-          test -x ../build/core/mimox-core
-          echo "mihomo $mihomo, app $app"
-      # The Xray plugin next to the core, where the core looks for it
-      # (engine.defaultXrayBin): built in this job as the Real Xray job does,
-      # from the xray-core version pinned in plugins/xray/go.mod.
-      - name: Build the pinned Xray plugin
-        working-directory: plugins/xray
-        run: |
-          go mod download
-          go mod verify
-          version=$(go list -m -f '{{.Version}}' github.com/xtls/xray-core)
-          mkdir -p ../../build/core
-          CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o ../../build/core/xray github.com/xtls/xray-core/main
-          test -x ../../build/core/xray
-          ../../build/core/xray version | head -n 1
-          echo "xray-core $version"
-      - run: flutter pub get
-      - run: flutter analyze
-      # A test skipped for want of the core or the Xray plugin fails the job.
-      - name: flutter test
-        run: |
-          set -o pipefail
-          flutter test -r expanded 2>&1 | tee "$RUNNER_TEMP/flutter-test.txt"
-          if grep -Eq 'mimox-core not built|xray not built' "$RUNNER_TEMP/flutter-test.txt"; then
-            echo 'a required integration binary is missing'
-            exit 1
-          fi
-          grep -i 'skip' "$RUNNER_TEMP/flutter-test.txt" || true
-      # M3-WIN-01: the app suites (R1-R3 and the M3 tests) again with the
-      # session host owning the session, as the switch in settings does.
-      - name: flutter test (session host on)
-        run: flutter test -r expanded --dart-define=MIMOX_M3_HOST=true test/app
-
-  android-kotlin:
-    name: Android Kotlin Compile
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      # android/gradlew and the wrapper jar are generated by Flutter and not
-      # committed (android/.gitignore): let Flutter write them, then check.
-      - name: Generate Gradle wrapper
-        run: |
-          flutter build apk --config-only --debug
-          test -x android/gradlew
-      - name: Compile Android Kotlin
-        working-directory: android
-        run: ./gradlew :app:compileDebugKotlin --no-daemon
-      # Plain Kotlin under android/app/src/test (no device).
-      - name: Android JVM unit tests
-        working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
- ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
-          grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/v3-b-e2e.txt"; then
-            exit 1
-          fi
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: go build ./cmd/mimoxd ./cmd/mimoxctl
 
   go-core:
     name: Go Core (${{ matrix.os }})
