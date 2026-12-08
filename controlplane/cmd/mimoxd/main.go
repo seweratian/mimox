@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/capture"
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/scheduler"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
@@ -33,7 +34,11 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, stderr io.Writer) (err error) {
+func run(ctx context.Context, args []string, stderr io.Writer) error {
+	return runWithCapture(ctx, args, stderr, nil)
+}
+
+func runWithCapture(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter) (err error) {
 	flags := flag.NewFlagSet("mimoxd", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "private data directory (default: user config directory)")
@@ -76,10 +81,17 @@ func run(ctx context.Context, args []string, stderr io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	captureAdapter := injected
+	if captureAdapter == nil {
+		captureAdapter, err = capture.New(dir)
+		if err != nil {
+			return err
+		}
+	}
 	coordinator, err := session.Open(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), engine, store.Epoch,
 		func(ctx context.Context, id int64) (session.Candidate, error) {
 			return settings.Plan(ctx, store, id)
-		})
+		}, captureAdapter)
 	if err != nil {
 		return err
 	}
