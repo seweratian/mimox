@@ -248,3 +248,88 @@ func TestOpenReleasesCaptureBeforeReconcilingOldEngineAndReadsLegacyState(t *tes
 		t.Fatalf("startup release order = %v",events)
 	}
 }
+
+func TestInspectDegradesWhenUnrequestedCaptureObservationHasAnError(t *testing.T) {
+	j, engine, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
+	var epoch atomic.Int64
+	c := openWithCapture(t, j, engine, capture, &epoch)
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1})); got.Status != Succeeded {
+		t.Fatalf("start: %+v", got)
+	}
+	capture.mu.Lock()
+	capture.fact = ResourceFact{
+		Requested: false,
+		Observed:  ResourceOn,
+		Owner:     OwnerExternal,
+		Reason: &ResourceReason{
+			Code: "InvalidReceipt", Stage: "observe", Message: "receipt could not be trusted",
+		},
+	}
+	capture.mu.Unlock()
+	snapshot, err := c.Inspect(t.Context())
+	if err != nil || snapshot.Status != Degraded || snapshot.Resources.SystemProxy.Owner != OwnerExternal ||
+		snapshot.Resources.SystemProxy.Reason == nil || snapshot.Resources.SystemProxy.Reason.Code != "InvalidReceipt" {
+		t.Fatalf("untrusted observation was hidden by external ownership: %+v, %v", snapshot, err)
+	}
+}
+
+func TestOpenPersistsExternalProxyFactsEvenWhenSessionWasAlreadyIdle(t *testing.T) {
+	j, engine, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
+	capture.externalOnRelease = true
+	var epoch atomic.Int64
+	c := openWithCapture(t, j, engine, capture, &epoch)
+	snapshot, err := c.Inspect(t.Context())
+	if err != nil || snapshot.Status != Idle || snapshot.Resources.SystemProxy.Owner != OwnerExternal {
+		t.Fatalf("external proxy should remain compatible with Idle: %+v, %v", snapshot, err)
+	}
+	j.mu.Lock()
+	persisted := j.state.Resources.SystemProxy.Owner
+	j.mu.Unlock()
+	if persisted != OwnerExternal {
+		t.Fatalf("startup resource reconciliation was not persisted: owner=%q", persisted)
+	}
+}
+
+func TestRepairDoesNotEnterIdleUntilRecordedEngineCleanupIsProven(t *testing.T) {
+	j := &memoryJournal{state: State{
+		Status: Degraded,
+		Cleanup: []Deployment{{ID: "leftover", PlanID: "leftover", MixedPort: 11000}},
+		Resources: Resources{
+			Core:       ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown},
+			SystemProxy: ResourceFact{Requested: false, Observed: ResourceOn, Owner: OwnerMixed},
+		},
+	}}
+	engine := &uncertainEngine{blocked: true}
+	capture := newFakeCaptureAdapter()
+	var epoch atomic.Int64
+	c := openWithCapture(t, j, engine, capture, &epoch)
+
+	first := execute(t, c, captureCommand("repairSystemProxy", "repair-blocked", 0,
+		Payload{Action: "keepCurrent"}))
+	snapshot, err := c.Inspect(t.Context())
+	if err != nil || first.Status != Failed || snapshot.Status != Degraded ||
+		snapshot.Resources.Core.Observed != ResourceUnknown {
+		t.Fatalf("unconfirmed engine cleanup was presented as Idle: receipt=%+v snapshot=%+v err=%v", first, snapshot, err)
+	}
+	j.mu.Lock()
+	remaining := len(j.state.Cleanup)
+	j.mu.Unlock()
+	if remaining == 0 {
+		t.Fatal("unconfirmed engine cleanup facts were discarded")
+	}
+
+	engine.blocked = false
+	second := execute(t, c, captureCommand("repairSystemProxy", "repair-settled", 1,
+		Payload{Action: "keepCurrent"}))
+	snapshot, err = c.Inspect(t.Context())
+	if err != nil || second.Status != Succeeded || snapshot.Status != Idle ||
+		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.SystemProxy.Owner != OwnerExternal {
+		t.Fatalf("verified cleanup and proxy repair did not settle Idle: receipt=%+v snapshot=%+v err=%v", second, snapshot, err)
+	}
+	j.mu.Lock()
+	remaining = len(j.state.Cleanup)
+	j.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("confirmed cleanup facts were retained: %d", remaining)
+	}
+}
