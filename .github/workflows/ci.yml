@@ -44,6 +44,7 @@ jobs:
             git push origin "HEAD:${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           fi
       - name: Verify Go formatting
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           files="$(gofmt -l .)"
