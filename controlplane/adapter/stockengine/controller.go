@@ -1,6 +1,7 @@
 package stockengine
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -186,6 +188,162 @@ func (c Controller) Select(ctx context.Context, group, member string) error {
 		return errors.New("mihomo selection did not match the requested member")
 	}
 	return nil
+}
+
+func clampCounter(v int64) session.Counter {
+	if v < 0 {
+		return 0
+	}
+	return session.Counter(v)
+}
+
+// ValidConnectionID reports whether id is a safe single path segment for
+// mihomo's DELETE /connections/{id}.
+func ValidConnectionID(id string) bool {
+	if len(id) == 0 || len(id) > 256 || strings.TrimSpace(id) != id {
+		return false
+	}
+	if id == "." || id == ".." {
+		return false
+	}
+	if strings.ContainsAny(id, "/\\") || strings.ContainsFunc(id, unicode.IsControl) {
+		return false
+	}
+	return true
+}
+
+// Connections fetches active connections and cumulative transfer totals from
+// the controller's /connections endpoint.
+func (c Controller) Connections(ctx context.Context) (session.ConnectionsSnapshot, error) {
+	var raw struct {
+		UploadTotal   int64 `json:"uploadTotal"`
+		DownloadTotal int64 `json:"downloadTotal"`
+		Connections   []struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				Network         string `json:"network"`
+				Type            string `json:"type"`
+				Host            string `json:"host"`
+				DestinationIP   string `json:"destinationIP"`
+				DestinationPort string `json:"destinationPort"`
+				SourceIP        string `json:"sourceIP"`
+				SourcePort      string `json:"sourcePort"`
+				ProcessPath     string `json:"processPath"`
+			} `json:"metadata"`
+			Upload      int64    `json:"upload"`
+			Download    int64    `json:"download"`
+			Start       string   `json:"start"`
+			Chains      []string `json:"chains"`
+			Rule        string   `json:"rule"`
+			RulePayload string   `json:"rulePayload"`
+		} `json:"connections"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/connections", nil, &raw); err != nil {
+		return session.ConnectionsSnapshot{}, err
+	}
+	items := make([]session.ConnectionInfo, 0, len(raw.Connections))
+	for _, conn := range raw.Connections {
+		chains := conn.Chains
+		if chains == nil {
+			chains = []string{}
+		}
+		items = append(items, session.ConnectionInfo{
+			ID:              conn.ID,
+			Network:         conn.Metadata.Network,
+			Type:            conn.Metadata.Type,
+			Host:            conn.Metadata.Host,
+			DestinationIP:   conn.Metadata.DestinationIP,
+			DestinationPort: conn.Metadata.DestinationPort,
+			SourceIP:        conn.Metadata.SourceIP,
+			SourcePort:      conn.Metadata.SourcePort,
+			ProcessPath:     conn.Metadata.ProcessPath,
+			Chains:          chains,
+			Rule:            conn.Rule,
+			RulePayload:     conn.RulePayload,
+			Upload:          clampCounter(conn.Upload),
+			Download:        clampCounter(conn.Download),
+			Start:           conn.Start,
+		})
+	}
+	return session.ConnectionsSnapshot{
+		UploadTotal:   clampCounter(raw.UploadTotal),
+		DownloadTotal: clampCounter(raw.DownloadTotal),
+		Connections:   items,
+	}, nil
+}
+
+// CloseConnection closes one active connection by ID.
+func (c Controller) CloseConnection(ctx context.Context, id string) error {
+	if !ValidConnectionID(id) {
+		return errors.New("invalid connection ID")
+	}
+	err := c.request(ctx, http.MethodDelete, "/connections/"+url.PathEscape(id), nil, nil)
+	var status controllerStatusError
+	if errors.As(err, &status) && status == http.StatusNotFound {
+		return session.ErrConnectionNotFound
+	}
+	return err
+}
+
+// CloseAllConnections closes every active connection in the controller.
+func (c Controller) CloseAllConnections(ctx context.Context) error {
+	return c.request(ctx, http.MethodDelete, "/connections", nil, nil)
+}
+
+const trafficSampleTimeout = 1500 * time.Millisecond
+
+// TrafficSample reads the first NDJSON frame from /traffic and closes the
+// stream immediately. If the stream is idle past the sample timeout, it
+// returns a zero sample instead of blocking or failing.
+func (c Controller) TrafficSample(ctx context.Context) (session.TrafficSnapshot, error) {
+	sampleCtx, cancel := context.WithTimeout(ctx, trafficSampleTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(sampleCtx, http.MethodGet, c.base+"/traffic", nil)
+	if err != nil {
+		return session.TrafficSnapshot{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.secret)
+	client := *c.client
+	client.Timeout = 0
+	res, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(sampleCtx.Err(), context.DeadlineExceeded) {
+			return session.TrafficSnapshot{}, nil
+		}
+		return session.TrafficSnapshot{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return session.TrafficSnapshot{}, controllerStatusError(res.StatusCode)
+	}
+	const maxTrafficBytes = 64 << 10
+	reader := bufio.NewReader(io.LimitReader(res.Body, maxTrafficBytes))
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			var frame struct {
+				Up   int64 `json:"up"`
+				Down int64 `json:"down"`
+			}
+			if err := json.Unmarshal(trimmed, &frame); err != nil {
+				return session.TrafficSnapshot{}, fmt.Errorf("invalid mihomo traffic frame: %w", err)
+			}
+			return session.TrafficSnapshot{
+				Up:   clampCounter(frame.Up),
+				Down: clampCounter(frame.Down),
+			}, nil
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return session.TrafficSnapshot{}, nil
+			}
+			if ctx.Err() == nil && errors.Is(sampleCtx.Err(), context.DeadlineExceeded) {
+				return session.TrafficSnapshot{}, nil
+			}
+			return session.TrafficSnapshot{}, readErr
+		}
+	}
 }
 
 type socksEndpoint struct {

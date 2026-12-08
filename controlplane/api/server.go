@@ -58,19 +58,22 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		s.runtime = runtime[0]
 	}
 	s.routes = map[string]route{
-		"/v1/hello":            {http.MethodGet, s.hello},
-		"/v1/profiles":         {http.MethodGet, s.profiles},
-		"/v1/profiles/import":  {http.MethodPost, s.importProfile},
-		"/v1/profiles/refresh": {http.MethodPost, s.refreshProfile},
-		"/v1/compile/preview":  {http.MethodPost, s.preview},
-		"/v1/session/inspect":  {http.MethodGet, s.inspect},
-		"/v1/session/submit":   {http.MethodPost, s.submit},
-		"/v1/session/result":   {http.MethodPost, s.result},
-		"/v1/session/watch":    {http.MethodGet, s.watch},
-		"/v1/session/proxies":  {http.MethodGet, s.proxies},
-		"/v1/session/delay":    {http.MethodPost, s.delay},
-		"/v1/backup/export":    {http.MethodPost, s.exportBackup},
-		"/v1/backup/import":    {http.MethodPost, s.importBackup},
+		"/v1/hello":               {http.MethodGet, s.hello},
+		"/v1/profiles":            {http.MethodGet, s.profiles},
+		"/v1/profiles/import":     {http.MethodPost, s.importProfile},
+		"/v1/profiles/refresh":    {http.MethodPost, s.refreshProfile},
+		"/v1/compile/preview":     {http.MethodPost, s.preview},
+		"/v1/session/inspect":     {http.MethodGet, s.inspect},
+		"/v1/session/submit":      {http.MethodPost, s.submit},
+		"/v1/session/result":      {http.MethodPost, s.result},
+		"/v1/session/watch":       {http.MethodGet, s.watch},
+		"/v1/session/proxies":     {http.MethodGet, s.proxies},
+		"/v1/session/delay":       {http.MethodPost, s.delay},
+		"/v1/session/connections": {"", s.connections},
+		"/v1/session/traffic":     {http.MethodGet, s.traffic},
+		"/v1/backup/export":       {http.MethodPost, s.exportBackup},
+		"/v1/backup/import":       {http.MethodPost, s.importBackup},
+		"/v1/migration/legacy":    {http.MethodPost, s.migrateLegacy},
 	}
 	s.addCatalogRoutes()
 	return s
@@ -91,6 +94,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	route, ok := s.routes[r.URL.Path]
 	if !ok {
+		if rawID, match := strings.CutPrefix(r.URL.EscapedPath(), "/v1/session/connections/"); match {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+			defer cancel()
+			s.closeConnectionByID(w, r.WithContext(ctx), rawID)
+			return
+		}
 		fail(w, http.StatusNotFound, "NotFound", "unknown API route or version")
 		return
 	}
@@ -133,7 +142,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		MaxArchiveBytes int                  `json:"maxArchiveBytes"`
 		Capabilities    session.Capabilities `json:"capabilities"`
 	}{Version, []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
-		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import",
+		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
 		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}, MaxSourceBytes, MaxArchiveBytes, capabilities})
 }
 

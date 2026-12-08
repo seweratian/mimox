@@ -188,3 +188,113 @@ func TestCLIPrivilegedCommandsAndStatusDisplay(t *testing.T) {
 		t.Fatalf("privileged set payload = %+v", submitted[1])
 	}
 }
+
+func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
+	dir := t.TempDir()
+	owner, err := localhost.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close() })
+	listener, token, err := owner.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var closedOne string
+	var closedAll bool
+	var gotMig api.LegacyMigrationRequest
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/session/connections":
+			_ = json.NewEncoder(w).Encode(session.ConnectionsSnapshot{
+				DeploymentID:  "d1",
+				UploadTotal:   100,
+				DownloadTotal: 200,
+				Connections: []session.ConnectionInfo{
+					{ID: "c-42", Network: "tcp", Host: "example.com", DestinationPort: "443", Rule: "MATCH", Chains: []string{"Main"}, Upload: 10, Download: 20},
+				},
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/session/connections":
+			closedAll = true
+			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/session/connections/c-42":
+			closedOne = "c-42"
+			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/session/traffic":
+			_ = json.NewEncoder(w).Encode(session.TrafficSnapshot{DeploymentID: "d1", Up: 512, Down: 1024})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/migration/legacy":
+			if err := json.NewDecoder(r.Body).Decode(&gotMig); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.LegacyMigrationResponse{CatalogEpoch: 3, Profiles: 2, Nodes: 8, Overrides: 1, Rules: 4})
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	done := make(chan struct{})
+	go func() { _ = server.Serve(listener); close(done) }()
+	t.Cleanup(func() { _ = server.Close(); <-done })
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "connections"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("c-42")) || !bytes.Contains(out.Bytes(), []byte("example.com:443")) {
+		t.Fatalf("connections text output = %q", out.String())
+	}
+
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "connections", "--json"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte(`"downloadTotal":"200"`)) {
+		t.Fatalf("connections json output = %q", out.String())
+	}
+
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "close-connection", "c-42"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "close-connection", "--all"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "traffic"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("up 512 B/s  down 1024 B/s")) {
+		t.Fatalf("traffic text output = %q", out.String())
+	}
+
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "session", "traffic", "--json"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte(`"down":"1024"`)) {
+		t.Fatalf("traffic json output = %q", out.String())
+	}
+
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "migrate", "legacy", "--db", "/tmp/mimox.sqlite", "--legacy-data-dir", "/tmp/data"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("profiles 2  nodes 8  overrides 1  rules 4")) {
+		t.Fatalf("migrate output = %q", out.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if closedOne != "c-42" || !closedAll || gotMig.DBPath != "/tmp/mimox.sqlite" || gotMig.LegacyDataDir != "/tmp/data" {
+		t.Fatalf("unexpected recorded calls: closedOne=%q closedAll=%v mig=%+v", closedOne, closedAll, gotMig)
+	}
+}

@@ -242,7 +242,7 @@ void main() {
       size: const Size(360, 640),
     );
     expect(find.byType(NavigationBar), findsOneWidget);
-    for (final label in ['配置', '策略组', '设置', '总览']) {
+    for (final label in ['配置', '策略组', '连接', '设置', '总览']) {
       await tester.tap(find.text(label).last);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: label);

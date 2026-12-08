@@ -27,6 +27,10 @@ type Controller interface {
 	Select(context.Context, string, string) error
 	ProxyGroups(context.Context) ([]session.ProxyGroup, error)
 	Delay(context.Context, string, string, time.Duration) (int, error)
+	Connections(context.Context) (session.ConnectionsSnapshot, error)
+	CloseConnection(context.Context, string) error
+	CloseAllConnections(context.Context) error
+	TrafficSample(context.Context) (session.TrafficSnapshot, error)
 }
 
 // releaseTimeout bounds a release that must run even after its caller gave up.
@@ -351,4 +355,58 @@ func (a *Adapter) Delay(ctx context.Context, id, name, target string, timeout ti
 		return 0, session.ErrDeploymentChanged
 	}
 	return delay, err
+}
+
+// Connections implements the API's RuntimeInspector.
+func (a *Adapter) Connections(ctx context.Context, id string) (session.ConnectionsSnapshot, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return session.ConnectionsSnapshot{}, err
+	}
+	snap, err := a.controller(d.ControllerAddr, d.ControllerSecret).Connections(ctx)
+	if a.active() != d {
+		return session.ConnectionsSnapshot{}, session.ErrDeploymentChanged
+	}
+	snap.DeploymentID = id
+	return snap, err
+}
+
+// CloseConnection implements the API's RuntimeInspector.
+func (a *Adapter) CloseConnection(ctx context.Context, id, connID string) error {
+	d, err := a.runtime(id)
+	if err != nil {
+		return err
+	}
+	err = a.controller(d.ControllerAddr, d.ControllerSecret).CloseConnection(ctx, connID)
+	if a.active() != d {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
+// CloseAllConnections implements the API's RuntimeInspector.
+func (a *Adapter) CloseAllConnections(ctx context.Context, id string) error {
+	d, err := a.runtime(id)
+	if err != nil {
+		return err
+	}
+	err = a.controller(d.ControllerAddr, d.ControllerSecret).CloseAllConnections(ctx)
+	if a.active() != d {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
+// Traffic implements the API's RuntimeInspector.
+func (a *Adapter) Traffic(ctx context.Context, id string) (session.TrafficSnapshot, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return session.TrafficSnapshot{}, err
+	}
+	snap, err := a.controller(d.ControllerAddr, d.ControllerSecret).TrafficSample(ctx)
+	if a.active() != d {
+		return session.TrafficSnapshot{}, session.ErrDeploymentChanged
+	}
+	snap.DeploymentID = id
+	return snap, err
 }

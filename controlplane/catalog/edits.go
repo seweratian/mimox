@@ -171,8 +171,9 @@ func (s *Store) DeleteSelection(ctx context.Context, profileID int64, group stri
 // OverrideSettings holds an enabled or disabled global/profile override.
 type OverrideSettings struct {
 	Override
-	ProfileID *int64
-	Enabled   bool
+	ProfileID   *int64
+	Enabled     bool
+	KeepContent bool
 }
 
 // SaveOverride creates an override when ID is zero, or replaces an existing one.
@@ -193,6 +194,10 @@ func (s *Store) SaveOverride(ctx context.Context, o OverrideSettings) (int64, er
 			if err := tx.QueryRowContext(ctx, `SELECT id FROM profiles WHERE id=?`, *o.ProfileID).Scan(&profileID); err != nil {
 				return fmt.Errorf("read override profile: %w", err)
 			}
+		}
+		if id != 0 && o.KeepContent {
+			return changeRow(ctx, tx, `UPDATE overrides SET name=?,scope=?,profile_id=?,kind=?,enabled=?,priority=? WHERE id=?`,
+				o.Name, scope, o.ProfileID, o.Kind, o.Enabled, o.Priority, id)
 		}
 		fields := []any{o.Name, scope, o.ProfileID, o.Kind, o.Content, o.Enabled, o.Priority}
 		if id != 0 {

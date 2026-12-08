@@ -4,18 +4,61 @@
 // the control plane the app's :core process serves.
 
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, File, Platform;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/theme.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_daemon_process.dart';
+import 'v3_desktop_shell.dart';
 import 'v3_host_bridge.dart';
+
+/// A detected legacy MimoX SQLite database candidate.
+class V3LegacyCandidate {
+  const V3LegacyCandidate({required this.dbPath, required this.legacyDataDir});
+
+  final String dbPath;
+  final String legacyDataDir;
+}
+
+typedef V3LegacyDetector = Future<List<V3LegacyCandidate>> Function();
+
+/// Probes standard legacy SQLite locations without touching any files.
+Future<List<V3LegacyCandidate>> detectLegacyCandidates() async {
+  final found = <V3LegacyCandidate>[];
+  final seen = <String>{};
+  Directory? docs;
+  Directory? support;
+  try {
+    docs = await getApplicationDocumentsDirectory();
+  } catch (_) {}
+  try {
+    support = await getApplicationSupportDirectory();
+  } catch (_) {}
+  final dataDir = support?.path ?? docs?.path ?? '';
+  final sep = Platform.pathSeparator;
+  final paths = <String>[
+    if (docs != null) '${docs.path}${sep}mimox.sqlite',
+    if (support != null) '${support.path}${sep}mimox.sqlite',
+    if (support != null) '${support.path}${sep}mimox.db',
+  ];
+  for (final p in paths) {
+    if (!seen.add(p.toLowerCase())) continue;
+    try {
+      if (await File(p).exists()) {
+        found.add(V3LegacyCandidate(dbPath: p, legacyDataDir: dataDir));
+      }
+    } catch (_) {}
+  }
+  return found;
+}
 
 /// Connects to (or starts) mimoxd for [dataDir] and shows the workbench.
 class V3DesktopApp extends StatefulWidget {
@@ -24,6 +67,9 @@ class V3DesktopApp extends StatefulWidget {
     required this.dataDir,
     this.attachOnly = false,
     this.hostBridge,
+    this.startHidden = false,
+    this.enableDesktopShell,
+    this.desktopShellFactory,
   });
 
   final String dataDir;
@@ -36,15 +82,38 @@ class V3DesktopApp extends StatefulWidget {
   /// when running in attach-only mode on Android; null on desktop).
   final V3HostBridge? hostBridge;
 
+  /// Start minimized to the system tray (e.g. `--minimized` on Windows).
+  final bool startHidden;
+
+  /// Overrides whether [V3DesktopShell] is enabled. Defaults to true on
+  /// Windows desktop outside `flutter test`.
+  final bool? enableDesktopShell;
+
+  /// Optional custom [V3DesktopShell] builder for testing.
+  final V3DesktopShell Function(
+    V3Controller controller,
+    Future<void> Function() onRelease,
+  )?
+  desktopShellFactory;
+
   @override
   State<V3DesktopApp> createState() => _V3DesktopAppState();
 }
 
 class _V3DesktopAppState extends State<V3DesktopApp> {
+  static const _closeToTrayPrefKey = 'v3.closeToTray';
+
   V3DaemonProcess? _daemon;
   V3Controller? _controller;
+  V3DesktopShell? _desktopShell;
   Object? _error;
   late final AppLifecycleListener _exit;
+
+  bool get _shouldUseDesktopShell =>
+      widget.enableDesktopShell ??
+      (V3DesktopShell.supported &&
+          !widget.attachOnly &&
+          !Platform.environment.containsKey('FLUTTER_TEST'));
 
   @override
   void initState() {
@@ -81,7 +150,24 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
         hostBridge: bridge,
         forceSystemProxy: widget.attachOnly && bridge != null,
       );
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        controller.setCloseToTray(prefs.getBool(_closeToTrayPrefKey) ?? true);
+      } catch (_) {}
       if (!mounted) {
+        controller.dispose();
+        await daemon.shutdown();
+        return;
+      }
+      V3DesktopShell? shell;
+      if (_shouldUseDesktopShell) {
+        shell = widget.desktopShellFactory != null
+            ? widget.desktopShellFactory!(controller, _release)
+            : V3DesktopShell(controller: controller, onRelease: _release);
+        await shell.init(startHidden: widget.startHidden);
+      }
+      if (!mounted) {
+        shell?.dispose();
         controller.dispose();
         await daemon.shutdown();
         return;
@@ -89,6 +175,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       setState(() {
         _daemon = daemon;
         _controller = controller;
+        _desktopShell = shell;
       });
       await controller.start();
     } on Object catch (e) {
@@ -96,10 +183,21 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     }
   }
 
+  Future<void> _onCloseToTrayChanged(bool value) async {
+    _controller?.setCloseToTray(value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_closeToTrayPrefKey, value);
+    } catch (_) {}
+  }
+
   Future<void> _release() async {
+    _desktopShell?.dispose();
+    _desktopShell = null;
     _controller?.dispose();
     _controller = null;
     await _daemon?.shutdown();
+    _daemon = null;
   }
 
   @override
@@ -118,7 +216,11 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       theme: buildMimoTheme(Brightness.light),
       darkTheme: buildMimoTheme(Brightness.dark),
       home: controller != null
-          ? V3Workbench(controller: controller)
+          ? V3Workbench(
+              controller: controller,
+              showCloseToTray: !widget.attachOnly && V3DesktopShell.supported,
+              onCloseToTrayChanged: _onCloseToTrayChanged,
+            )
           : Scaffold(
               body: Center(
                 child: _error == null
@@ -176,11 +278,20 @@ class _LaunchError extends StatelessWidget {
   );
 }
 
-/// The four workbench pages around one [V3Controller].
+/// The workbench pages around one [V3Controller].
 class V3Workbench extends StatefulWidget {
-  const V3Workbench({super.key, required this.controller});
+  const V3Workbench({
+    super.key,
+    required this.controller,
+    this.legacyDetector = detectLegacyCandidates,
+    this.showCloseToTray = false,
+    this.onCloseToTrayChanged,
+  });
 
   final V3Controller controller;
+  final V3LegacyDetector legacyDetector;
+  final bool showCloseToTray;
+  final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
 
   @override
   State<V3Workbench> createState() => _V3WorkbenchState();
@@ -190,12 +301,47 @@ class _V3WorkbenchState extends State<V3Workbench> {
   var _page = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _syncTelemetry();
+  }
+
+  @override
+  void didUpdateWidget(covariant V3Workbench oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.setLiveTelemetry(traffic: false, connections: false);
+      _syncTelemetry();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.setLiveTelemetry(traffic: false, connections: false);
+    super.dispose();
+  }
+
+  void _syncTelemetry() {
+    widget.controller.setLiveTelemetry(
+      traffic: _page == 0,
+      connections: _page == 0 || _page == 3,
+    );
+  }
+
+  void _selectPage(int index) {
+    if (_page == index) return;
+    setState(() => _page = index);
+    _syncTelemetry();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final destinations = [
-      (Icons.dashboard_outlined, tr('总览')),
-      (Icons.description_outlined, tr('配置')),
-      (Icons.hub_outlined, tr('策略组')),
-      (Icons.settings_outlined, tr('设置')),
+      (Icons.dashboard_outlined, tr('总览'), const Key('v3-nav-overview')),
+      (Icons.description_outlined, tr('配置'), const Key('v3-nav-profiles')),
+      (Icons.hub_outlined, tr('策略组'), const Key('v3-nav-proxies')),
+      (Icons.swap_vert, tr('连接'), const Key('v3-nav-connections')),
+      (Icons.settings_outlined, tr('设置'), const Key('v3-nav-settings')),
     ];
     return ListenableBuilder(
       listenable: widget.controller,
@@ -205,7 +351,13 @@ class _V3WorkbenchState extends State<V3Workbench> {
           0 => _OverviewPage(c),
           1 => _ProfilesPage(c),
           2 => _ProxiesPage(c),
-          _ => _SettingsPage(c),
+          3 => _ConnectionsPage(c),
+          _ => _SettingsPage(
+            c,
+            legacyDetector: widget.legacyDetector,
+            showCloseToTray: widget.showCloseToTray,
+            onCloseToTrayChanged: widget.onCloseToTrayChanged,
+          ),
         };
         final body = Column(
           children: [
@@ -223,11 +375,11 @@ class _V3WorkbenchState extends State<V3Workbench> {
                     NavigationRail(
                       selectedIndex: _page,
                       labelType: NavigationRailLabelType.all,
-                      onDestinationSelected: (i) => setState(() => _page = i),
+                      onDestinationSelected: _selectPage,
                       destinations: [
-                        for (final (icon, label) in destinations)
+                        for (final (icon, label, key) in destinations)
                           NavigationRailDestination(
-                            icon: Icon(icon),
+                            icon: Icon(icon, key: key),
                             label: Text(label),
                           ),
                       ],
@@ -242,10 +394,14 @@ class _V3WorkbenchState extends State<V3Workbench> {
               body: SafeArea(child: body),
               bottomNavigationBar: NavigationBar(
                 selectedIndex: _page,
-                onDestinationSelected: (i) => setState(() => _page = i),
+                onDestinationSelected: _selectPage,
                 destinations: [
-                  for (final (icon, label) in destinations)
-                    NavigationDestination(icon: Icon(icon), label: label),
+                  for (final (icon, label, key) in destinations)
+                    NavigationDestination(
+                      key: key,
+                      icon: Icon(icon),
+                      label: label,
+                    ),
                 ],
               ),
             );
@@ -310,6 +466,18 @@ String _ownerLabel(String owner) => switch (owner) {
   _ => tr('无法确认'),
 };
 
+String _formatBytes(int bytes) {
+  if (bytes < 0) bytes = 0;
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+String _formatRate(int bytesPerSec) => '${_formatBytes(bytesPerSec)}/s';
+
 class _Section extends StatelessWidget {
   const _Section({required this.title, required this.children});
 
@@ -369,6 +537,33 @@ class _OverviewPage extends StatelessWidget {
                 ]),
               ),
               Text(tr('本机代理：127.0.0.1:{0}', [active.mixedPort])),
+              if (c.trafficSnapshot != null || c.connectionsSnapshot != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(
+                    key: const Key('v3-overview-traffic'),
+                    spacing: 16,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        tr('速率：↑ {0}  ↓ {1}', [
+                          _formatRate(c.trafficSnapshot?.upBytes ?? 0),
+                          _formatRate(c.trafficSnapshot?.downBytes ?? 0),
+                        ]),
+                      ),
+                      Text(
+                        tr('累计流量：↑ {0}  ↓ {1}', [
+                          _formatBytes(
+                            c.connectionsSnapshot?.uploadTotalBytes ?? 0,
+                          ),
+                          _formatBytes(
+                            c.connectionsSnapshot?.downloadTotalBytes ?? 0,
+                          ),
+                        ]),
+                      ),
+                    ],
+                  ),
+                ),
             ],
             if (s.fault != null) ...[
               const SizedBox(height: 4),
@@ -744,6 +939,53 @@ class _ProfilesPageState extends State<_ProfilesPage> {
     if (ok == true && mounted) await widget.c.deleteProfile(p.id);
   }
 
+  Future<void> _editOverride({
+    required String profileId,
+    V3Override? existing,
+  }) async {
+    final result = await showDialog<_OverrideDraft>(
+      context: context,
+      builder: (_) => _OverrideEditorDialog(existing: existing),
+    );
+    if (result == null || !mounted || result.name.isEmpty) return;
+    await widget.c.upsertOverride(
+      id: existing?.id,
+      profileId: existing == null ? profileId : existing.profileId,
+      name: result.name,
+      kind: result.kind,
+      content: existing != null && result.content.isEmpty
+          ? null
+          : result.content,
+      enabled: result.enabled,
+      priority: result.priority,
+    );
+  }
+
+  List<DropdownMenuItem<String?>> _ruleSourceItems(
+    V3Controller c,
+    V3ProfileDetail detail,
+  ) {
+    final items = <DropdownMenuItem<String?>>[
+      DropdownMenuItem(value: null, child: Text(tr('使用配置自身规则'))),
+      DropdownMenuItem(
+        value: 'template:bypass_cn',
+        child: Text(tr('内置模板：绕过中国大陆')),
+      ),
+      DropdownMenuItem(value: 'template:global', child: Text(tr('内置模板：全局代理'))),
+      for (final other in c.profiles)
+        if (other.id != detail.profile.id)
+          DropdownMenuItem(
+            value: 'borrow:${other.id}',
+            child: Text(tr('借用：{0}', [other.name])),
+          ),
+    ];
+    final current = detail.ruleSource;
+    if (current != null && !items.any((e) => e.value == current)) {
+      items.add(DropdownMenuItem(value: current, child: Text(current)));
+    }
+    return items;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.c;
@@ -846,6 +1088,170 @@ class _ProfilesPageState extends State<_ProfilesPage> {
                 ),
                 if (preview.xrayRequired) Text(tr('需要 Xray 引擎')),
               ],
+              const Divider(height: 24),
+              Row(
+                children: [
+                  Text(tr('规则来源')),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: DropdownButton<String?>(
+                      key: const Key('v3-rule-source-dropdown'),
+                      isExpanded: true,
+                      value: detail.ruleSource,
+                      onChanged: c.busy
+                          ? null
+                          : (v) => c.setProfileRuleSource(detail.profile.id, v),
+                      items: _ruleSourceItems(c, detail),
+                    ),
+                  ),
+                ],
+              ),
+              if (detail.borrow.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  tr('借用组映射'),
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                for (final b in detail.borrow)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${b.group} · ${b.mode}'),
+                    trailing: IconButton(
+                      tooltip: tr('重置借用映射'),
+                      icon: const Icon(Icons.undo),
+                      onPressed: c.busy
+                          ? null
+                          : () => c.setBorrow(
+                              profileId: detail.profile.id,
+                              group: b.group,
+                              remove: true,
+                            ),
+                    ),
+                  ),
+              ],
+              const Divider(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr('覆写（{0}）', [detail.overrides.length]),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    key: const Key('v3-override-add'),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: Text(tr('新增覆写')),
+                    onPressed: c.busy
+                        ? null
+                        : () => _editOverride(profileId: detail.profile.id),
+                  ),
+                ],
+              ),
+              if (detail.overrides.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    tr('暂无覆写'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              for (final o in detail.overrides)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(o.name),
+                  subtitle: Text('${o.kind} · ${o.scope} · #${o.priority}'),
+                  trailing: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Switch(
+                        key: Key('v3-override-toggle-${o.id}'),
+                        value: o.enabled,
+                        onChanged: c.busy
+                            ? null
+                            : (v) => c.upsertOverride(
+                                id: o.id,
+                                profileId: o.profileId,
+                                name: o.name,
+                                kind: o.kind,
+                                enabled: v,
+                                priority: o.priority,
+                              ),
+                      ),
+                      IconButton(
+                        key: Key('v3-override-edit-${o.id}'),
+                        tooltip: tr('编辑覆写'),
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: c.busy
+                            ? null
+                            : () => _editOverride(
+                                profileId: detail.profile.id,
+                                existing: o,
+                              ),
+                      ),
+                      IconButton(
+                        key: Key('v3-override-delete-${o.id}'),
+                        tooltip: tr('删除覆写'),
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: c.busy ? null : () => c.deleteOverride(o.id),
+                      ),
+                    ],
+                  ),
+                ),
+              if (detail.nodes.isNotEmpty) ...[
+                const Divider(height: 24),
+                Text(
+                  tr('节点列表（{0}）', [detail.nodes.length]),
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                for (final n in detail.nodes)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      n.name,
+                      style: n.hidden
+                          ? TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                              decoration: TextDecoration.lineThrough,
+                            )
+                          : null,
+                    ),
+                    subtitle: Text(
+                      '${n.type} · ${n.engine}${n.remark != null && n.remark!.isNotEmpty ? ' · ${n.remark}' : ''}',
+                    ),
+                    trailing: Wrap(
+                      children: [
+                        IconButton(
+                          key: Key('v3-node-fav-${n.id}'),
+                          tooltip: n.favorite ? tr('取消收藏') : tr('收藏节点'),
+                          icon: Icon(
+                            n.favorite ? Icons.star : Icons.star_border,
+                          ),
+                          onPressed: c.busy
+                              ? null
+                              : () => c.updateNode(n.id, favorite: !n.favorite),
+                        ),
+                        IconButton(
+                          key: Key('v3-node-hide-${n.id}'),
+                          tooltip: n.hidden ? tr('显示节点') : tr('隐藏节点'),
+                          icon: Icon(
+                            n.hidden
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
+                          onPressed: c.busy
+                              ? null
+                              : () => c.updateNode(n.id, hidden: !n.hidden),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ],
           ),
       ],
@@ -854,6 +1260,150 @@ class _ProfilesPageState extends State<_ProfilesPage> {
 }
 
 // ---------------------------------------------------------------- proxies
+
+class _OverrideDraft {
+  const _OverrideDraft({
+    required this.name,
+    required this.kind,
+    required this.content,
+    required this.enabled,
+    required this.priority,
+  });
+
+  final String name;
+  final String kind;
+  final String content;
+  final bool enabled;
+  final int priority;
+}
+
+class _OverrideEditorDialog extends StatefulWidget {
+  const _OverrideEditorDialog({this.existing});
+
+  final V3Override? existing;
+
+  @override
+  State<_OverrideEditorDialog> createState() => _OverrideEditorDialogState();
+}
+
+class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _content;
+  late final TextEditingController _priority;
+  late String _kind;
+  late bool _enabled;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.existing?.name ?? '');
+    _content = TextEditingController();
+    _priority = TextEditingController(
+      text: '${widget.existing?.priority ?? 0}',
+    );
+    _kind = widget.existing?.kind ?? 'yaml_merge';
+    _enabled = widget.existing?.enabled ?? true;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _content.dispose();
+    _priority.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    return AlertDialog(
+      title: Text(existing == null ? tr('新增覆写') : tr('编辑覆写')),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                key: const Key('v3-override-name-field'),
+                controller: _name,
+                decoration: InputDecoration(labelText: tr('名称')),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text(tr('类型')),
+                  const SizedBox(width: 12),
+                  DropdownButton<String>(
+                    value:
+                        const ['yaml_merge', 'script', 'visual'].contains(_kind)
+                        ? _kind
+                        : 'yaml_merge',
+                    onChanged: (v) => setState(() => _kind = v ?? 'yaml_merge'),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'yaml_merge',
+                        child: Text(tr('YAML 合并')),
+                      ),
+                      DropdownMenuItem(value: 'script', child: Text(tr('脚本'))),
+                      DropdownMenuItem(value: 'visual', child: Text(tr('可视化'))),
+                    ],
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: TextField(
+                      controller: _priority,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(labelText: tr('优先级')),
+                    ),
+                  ),
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr('启用')),
+                value: _enabled,
+                onChanged: (v) => setState(() => _enabled = v),
+              ),
+              TextField(
+                key: const Key('v3-override-content-field'),
+                controller: _content,
+                maxLines: 6,
+                decoration: InputDecoration(
+                  labelText: existing == null
+                      ? tr('覆写内容（YAML / 脚本）')
+                      : tr('新内容（留空则保留原内容）'),
+                  alignLabelWithHint: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('取消')),
+        ),
+        FilledButton(
+          key: const Key('v3-override-save'),
+          onPressed: () => Navigator.pop(
+            context,
+            _OverrideDraft(
+              name: _name.text.trim(),
+              kind: _kind,
+              content: _content.text,
+              enabled: _enabled,
+              priority: int.tryParse(_priority.text.trim()) ?? 0,
+            ),
+          ),
+          child: Text(tr('保存')),
+        ),
+      ],
+    );
+  }
+}
 
 class _ProxiesPage extends StatelessWidget {
   const _ProxiesPage(this.c);
@@ -918,12 +1468,152 @@ class _ProxiesPage extends StatelessWidget {
   }
 }
 
+// ---------------------------------------------------------------- connections
+
+class _ConnectionsPage extends StatefulWidget {
+  const _ConnectionsPage(this.c);
+
+  final V3Controller c;
+
+  @override
+  State<_ConnectionsPage> createState() => _ConnectionsPageState();
+}
+
+class _ConnectionsPageState extends State<_ConnectionsPage> {
+  final _search = TextEditingController();
+  var _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    if (!c.serving) {
+      return Center(child: Text(tr('连接后才能查看实时连接')));
+    }
+    final snap = c.connectionsSnapshot;
+    final all = snap?.connections ?? const <V3Connection>[];
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? all
+        : all.where((conn) {
+            return conn.host.toLowerCase().contains(q) ||
+                conn.destinationIP.toLowerCase().contains(q) ||
+                conn.rule.toLowerCase().contains(q) ||
+                conn.rulePayload.toLowerCase().contains(q) ||
+                conn.chains.any((ch) => ch.toLowerCase().contains(q)) ||
+                conn.processPath.toLowerCase().contains(q);
+          }).toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 200, maxWidth: 360),
+                child: TextField(
+                  key: const Key('v3-conn-search'),
+                  controller: _search,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: tr('按域名、规则或链路搜索'),
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ),
+              IconButton(
+                key: const Key('v3-conn-refresh'),
+                tooltip: tr('刷新'),
+                icon: const Icon(Icons.refresh),
+                onPressed: c.busy ? null : c.refreshConnections,
+              ),
+              OutlinedButton.icon(
+                key: const Key('v3-conn-close-all'),
+                icon: const Icon(Icons.close_fullscreen, size: 18),
+                label: Text(tr('全部断开')),
+                onPressed: c.busy || all.isEmpty ? null : c.closeAllConnections,
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              tr('活跃连接 {0} · 累计 ↑ {1} · ↓ {2}', [
+                filtered.length,
+                _formatBytes(snap?.uploadTotalBytes ?? 0),
+                _formatBytes(snap?.downloadTotalBytes ?? 0),
+              ]),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(child: Text(tr('暂无匹配连接')))
+              : ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final conn = filtered[index];
+                    final ruleText = conn.rulePayload.isEmpty
+                        ? conn.rule
+                        : '${conn.rule}(${conn.rulePayload})';
+                    final chainText = conn.chains.join(' → ');
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        conn.targetLabel.isEmpty ? conn.id : conn.targetLabel,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${conn.network.toUpperCase()} · $ruleText · $chainText\n↑ ${_formatBytes(conn.uploadBytes)}  ↓ ${_formatBytes(conn.downloadBytes)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        key: Key('v3-conn-close-${conn.id}'),
+                        tooltip: tr('断开连接'),
+                        icon: const Icon(Icons.close),
+                        onPressed: c.busy
+                            ? null
+                            : () => c.closeConnection(conn.id),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
 // ---------------------------------------------------------------- settings
 
 class _SettingsPage extends StatefulWidget {
-  const _SettingsPage(this.c);
+  const _SettingsPage(
+    this.c, {
+    required this.legacyDetector,
+    required this.showCloseToTray,
+    this.onCloseToTrayChanged,
+  });
 
   final V3Controller c;
+  final V3LegacyDetector legacyDetector;
+  final bool showCloseToTray;
+  final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
 
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
@@ -932,13 +1622,91 @@ class _SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<_SettingsPage> {
   final _port = TextEditingController();
   final _pass = TextEditingController();
+  final _legacyPath = TextEditingController();
+  String? _legacyDataDir;
+  List<V3LegacyCandidate> _legacyCandidates = const [];
+  var _detectingLegacy = false;
   Map<String, dynamic>? _shown;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_detectLegacy());
+  }
 
   @override
   void dispose() {
     _port.dispose();
     _pass.dispose();
+    _legacyPath.dispose();
     super.dispose();
+  }
+
+  Future<void> _detectLegacy() async {
+    setState(() => _detectingLegacy = true);
+    try {
+      final found = await widget.legacyDetector();
+      if (!mounted) return;
+      setState(() {
+        _legacyCandidates = found;
+        if (_legacyPath.text.isEmpty && found.isNotEmpty) {
+          _legacyPath.text = found.first.dbPath;
+          _legacyDataDir = found.first.legacyDataDir;
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _detectingLegacy = false);
+    }
+  }
+
+  Future<void> _pickLegacyFile() async {
+    final file = await FilePicker.pickFile(dialogTitle: tr('选择旧版数据库文件'));
+    if (file == null || file.path == null || !mounted) return;
+    setState(() {
+      _legacyPath.text = file.path!;
+      _legacyDataDir = null;
+    });
+  }
+
+  Future<void> _migrateLegacy() async {
+    final dbPath = _legacyPath.text.trim();
+    if (dbPath.isEmpty) {
+      _show(tr('请先选择或填写旧版数据库路径'));
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('从旧版 MimoX 迁移')),
+        content: Text(tr('将只读导入旧版配置、节点、规则与覆写到 V3（不会修改或删除旧版文件）。继续？')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            key: const Key('v3-legacy-confirm'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('开始只读迁移')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final res = await widget.c.migrateLegacy(
+      dbPath: dbPath,
+      legacyDataDir: _legacyDataDir,
+    );
+    if (res != null && mounted) {
+      _show(
+        tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
+          res.profiles,
+          res.nodes,
+          res.overrides,
+          res.rules,
+        ]),
+      );
+    }
   }
 
   void _show(String message) {
@@ -1064,6 +1832,24 @@ class _SettingsPageState extends State<_SettingsPage> {
             ),
           ],
         ),
+        if (widget.showCloseToTray)
+          _Section(
+            title: tr('桌面行为'),
+            children: [
+              SwitchListTile(
+                key: const Key('v3-close-to-tray-switch'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr('关闭窗口时最小化到托盘')),
+                subtitle: Text(tr('开启后点击窗口关闭按钮会隐藏到系统托盘；可在托盘菜单中选择退出')),
+                value: c.closeToTray,
+                onChanged: (v) {
+                  c.setCloseToTray(v);
+                  final cb = widget.onCloseToTrayChanged;
+                  if (cb != null) unawaited(Future.value(cb(v)));
+                },
+              ),
+            ],
+          ),
         _Section(
           title: tr('备份'),
           children: [
@@ -1089,6 +1875,73 @@ class _SettingsPageState extends State<_SettingsPage> {
                 ),
               ],
             ),
+          ],
+        ),
+        _Section(
+          title: tr('从旧版 MimoX 迁移'),
+          children: [
+            Text(
+              tr('只读导入，不会修改或删除旧版数据；如当前已连接请先断开'),
+              key: const Key('v3-legacy-notice'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            if (_detectingLegacy)
+              Text(tr('正在探测旧版数据库...'))
+            else if (_legacyCandidates.isNotEmpty)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final cand in _legacyCandidates)
+                    ActionChip(
+                      label: Text(cand.dbPath),
+                      onPressed: c.busy
+                          ? null
+                          : () => setState(() {
+                              _legacyPath.text = cand.dbPath;
+                              _legacyDataDir = cand.legacyDataDir;
+                            }),
+                    ),
+                ],
+              ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('v3-legacy-db-path'),
+              controller: _legacyPath,
+              decoration: InputDecoration(
+                labelText: tr('旧版数据库路径（mimox.sqlite / mimox.db）'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(
+                  key: const Key('v3-legacy-pick'),
+                  onPressed: c.busy ? null : _pickLegacyFile,
+                  child: Text(tr('选择旧版数据库文件')),
+                ),
+                FilledButton(
+                  key: const Key('v3-legacy-migrate'),
+                  onPressed: c.busy ? null : _migrateLegacy,
+                  child: Text(tr('开始只读迁移')),
+                ),
+              ],
+            ),
+            if (c.lastMigrationResult != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
+                  c.lastMigrationResult!.profiles,
+                  c.lastMigrationResult!.nodes,
+                  c.lastMigrationResult!.overrides,
+                  c.lastMigrationResult!.rules,
+                ]),
+                key: const Key('v3-legacy-result'),
+              ),
+            ],
           ],
         ),
         _Section(

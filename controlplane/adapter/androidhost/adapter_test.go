@@ -2,8 +2,11 @@ package androidhost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +137,22 @@ func (c *fakeController) ProxyGroups(context.Context) ([]session.ProxyGroup, err
 
 func (c *fakeController) Delay(context.Context, string, string, time.Duration) (int, error) {
 	return 42, nil
+}
+
+func (c *fakeController) Connections(context.Context) (session.ConnectionsSnapshot, error) {
+	return session.ConnectionsSnapshot{Connections: []session.ConnectionInfo{}}, nil
+}
+
+func (c *fakeController) CloseConnection(context.Context, string) error {
+	return nil
+}
+
+func (c *fakeController) CloseAllConnections(context.Context) error {
+	return nil
+}
+
+func (c *fakeController) TrafficSample(context.Context) (session.TrafficSnapshot, error) {
+	return session.TrafficSnapshot{}, nil
 }
 
 func testCandidate(t *testing.T) session.Candidate {
@@ -594,5 +613,93 @@ func TestOnRevokedConcurrentWithInspectAndWatchIsRaceFree(t *testing.T) {
 	snap := h.inspect()
 	if snap.Status != session.Degraded || snap.Active != nil || snap.Fault == nil || snap.Fault.Code != "Revoked" {
 		t.Fatalf("final snapshot after concurrent revoke = %+v", snap)
+	}
+}
+
+func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
+	dir := shortDir(t)
+	host := newFakeHost()
+	a, err := New(dir, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Prepare a deployment using the real default UnixController factory.
+	d, err := a.Prepare(t.Context(), testCandidate(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", d.ControllerAddr)
+	if err != nil {
+		t.Skipf("unix socket unavailable: %v", err)
+	}
+	var closedID string
+	var closedAll bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/proxies/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/proxies", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"proxies": map[string]any{
+				"Main": map[string]any{"type": "Selector", "now": "b", "all": []string{"a", "b"}},
+			},
+		})
+	})
+	mux.HandleFunc("/connections", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			closedAll = true
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"uploadTotal":   77,
+			"downloadTotal": 88,
+			"connections": []map[string]any{
+				{"id": "u-1", "metadata": map[string]any{"host": "android.example"}, "upload": 7, "download": 8, "chains": []string{"Main"}, "rule": "MATCH"},
+			},
+		})
+	})
+	mux.HandleFunc("/connections/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		closedID = strings.TrimPrefix(r.URL.Path, "/connections/")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/traffic", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("{\"up\":12,\"down\":34}\n"))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	if err := a.Activate(t.Context(), d); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+	conns, err := a.Connections(t.Context(), d.ID)
+	if err != nil {
+		t.Fatalf("Connections: %v", err)
+	}
+	if conns.DeploymentID != d.ID || conns.UploadTotal != 77 || conns.DownloadTotal != 88 || len(conns.Connections) != 1 || conns.Connections[0].Host != "android.example" {
+		t.Fatalf("unexpected android connections: %+v", conns)
+	}
+	if err := a.CloseConnection(t.Context(), d.ID, "u-1"); err != nil || closedID != "u-1" {
+		t.Fatalf("CloseConnection: err=%v id=%q", err, closedID)
+	}
+	if err := a.CloseAllConnections(t.Context(), d.ID); err != nil || !closedAll {
+		t.Fatalf("CloseAllConnections: err=%v closedAll=%v", err, closedAll)
+	}
+	tr, err := a.Traffic(t.Context(), d.ID)
+	if err != nil || tr.DeploymentID != d.ID || tr.Up != 12 || tr.Down != 34 {
+		t.Fatalf("Traffic: %+v, %v", tr, err)
 	}
 }

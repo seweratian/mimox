@@ -354,7 +354,7 @@ func (s *Server) upsertOverride(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req, maxJSON) {
 		return
 	}
-	if req.ProfileID != nil && *req.ProfileID == 0 || req.ID != nil && *req.ID == 0 || !validLabel(req.Name) || req.Content == nil {
+	if req.ProfileID != nil && *req.ProfileID == 0 || req.ID != nil && *req.ID == 0 || !validLabel(req.Name) || (req.ID == nil && req.Content == nil) {
 		invalidEdit(w, "invalid override fields")
 		return
 	}
@@ -364,9 +364,17 @@ func (s *Server) upsertOverride(w http.ResponseWriter, r *http.Request) {
 		invalidEdit(w, "unknown override kind")
 		return
 	}
+	content := ""
+	keepContent := false
+	if req.Content != nil {
+		content = *req.Content
+	} else {
+		keepContent = true
+	}
 	o := catalog.OverrideSettings{
-		Enabled:  req.Enabled == nil || *req.Enabled,
-		Override: catalog.Override{Name: req.Name, Kind: req.Kind, Content: *req.Content, Priority: req.Priority},
+		Enabled:     req.Enabled == nil || *req.Enabled,
+		KeepContent: keepContent,
+		Override:    catalog.Override{Name: req.Name, Kind: req.Kind, Content: content, Priority: req.Priority},
 	}
 	if req.ID != nil {
 		o.ID = int64(*req.ID)
