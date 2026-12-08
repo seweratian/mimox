@@ -46,6 +46,7 @@ type operation struct {
 type Coordinator struct {
 	storage  Storage
 	driver   EngineAdapter
+	capture  CaptureAdapter
 	epoch    func(context.Context) (int64, error)
 	planner  Planner
 	instance string
@@ -65,7 +66,7 @@ type Coordinator struct {
 
 // Open loads a journal and reconciles interrupted operations before admitting
 // new requests. A restart never creates a deployment from old catalog data.
-func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner) (*Coordinator, error) {
+func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, captures ...CaptureAdapter) (*Coordinator, error) {
 	if storage == nil || driver == nil || epoch == nil || planner == nil {
 		return nil, errors.New("session dependencies are required")
 	}
@@ -77,13 +78,33 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	c := &Coordinator{storage: storage, driver: driver, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	var captureAdapter CaptureAdapter
+	if len(captures) > 0 {
+		captureAdapter = captures[0]
+	}
+	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	if captureAdapter != nil {
+		state.Capabilities = captureAdapter.Capabilities()
+	} else {
+		state.Capabilities = Capabilities{}
+	}
+	if state.Resources.Core.Observed == "" {
+		state.Resources.Core = ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
+	}
+	if state.Resources.SystemProxy.Observed == "" || state.Resources.SystemProxy.Observed == ResourceUnknown && state.Resources.SystemProxy.Owner == "" {
+		state.Resources.SystemProxy = unavailableFact(false)
+	}
+	var captureErr error
+	if captureAdapter != nil {
+		state.Resources.SystemProxy, captureErr = captureAdapter.Release(ctx)
+		state.Resources.SystemProxy.Requested = false
+	}
 	if state.Status == "" {
 		state.Status = Idle
 	}
 	suspects := startupSuspects(state)
-	if len(suspects) > 0 || state.Status != Idle {
-		var cleanupErr error
+	if len(suspects) > 0 || state.Status != Idle || captureErr != nil {
+		cleanupErr := captureErr
 		if cleaner, ok := driver.(StartupCleaner); ok {
 			cleanupErr = cleaner.CleanupStartup(ctx, suspects)
 		}
@@ -93,9 +114,18 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 		if obs.Running {
 			cleanupErr = errors.Join(cleanupErr, errors.New("owned processes still running"))
 		}
+		state.Resources.Core = ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
+		if obs.Running || observeErr != nil {
+			state.Resources.Core = ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown,
+				Reason: &ResourceReason{Code: "EngineReleaseUnconfirmed", Stage: "startup", Message: "engine release could not be confirmed"}}
+		}
+		captureReleased := captureAdapter == nil || resourceReleased(state.Resources.SystemProxy)
 		state.Status, state.Fault, state.Active, state.Cleanup = Idle, nil, nil, nil
-		if cleanupErr != nil {
-			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", cleanupErr)
+		if cleanupErr != nil || !captureReleased {
+			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(cleanupErr, func() error {
+				if !captureReleased { return errors.New("system proxy ownership remains unresolved") }
+				return nil
+			}()))
 			state.Cleanup = suspects
 		}
 		for i := range state.Records {
@@ -159,7 +189,7 @@ func (c *Coordinator) readState() State {
 }
 
 func (c *Coordinator) snapshotLocked(epoch Counter) Snapshot {
-	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault)}
+	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault), Capabilities: c.state.Capabilities, Resources: cloneResources(c.state.Resources)}
 	if c.journalFault != nil {
 		s.Status, s.Fault = Degraded, cloneFault(c.journalFault)
 	}
@@ -201,6 +231,7 @@ func (c *Coordinator) Inspect(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	c.recheckIdle(ctx, Counter(epoch))
+	c.recheckCapture(ctx, Counter(epoch))
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.snapshotLocked(Counter(epoch)), nil
