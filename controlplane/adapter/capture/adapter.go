@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -141,12 +142,12 @@ func (a *Adapter) Capabilities() session.Capabilities {
 	return session.Capabilities{SystemProxySupported: a.supported}
 }
 
-func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment) (fact session.ResourceFact, err error) {
+func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, requested bool) (fact session.ResourceFact, err error) {
 	if !a.supported {
 		return unavailable(false), nil
 	}
 	err = a.withLock(ctx, func() error {
-		fact, err = a.observeLocked(deployment, false)
+		fact, err = a.observeLocked(deployment, requested)
 		return err
 	})
 	return fact, err
@@ -507,32 +508,7 @@ func saveReceipt(path string, r *receipt) error {
 	if len(data) > maxReceipt {
 		return errors.New("system proxy receipt exceeds size limit")
 	}
-	return writeAtomic(path, data)
-}
-
-func writeAtomic(path string, data []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".sysproxy-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := file.Name()
-	defer os.Remove(tmp)
-	if err := file.Chmod(0600); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return localhost.WritePrivate(path, data)
 }
 
 func removeReceipt(path string) error {
@@ -564,10 +540,13 @@ func classify(current Snapshot, r *receipt) ownership {
 }
 
 func factFrom(current Snapshot, r *receipt, requested bool, code, message string, owners *ownership) session.ResourceFact {
-	fact := session.ResourceFact{Requested: requested, Observed: observed(current), Owner: session.OwnerNone}
+	fact := session.ResourceFact{Requested: requested, Observed: observed(current), Owner: session.OwnerNone, Target: currentProxyTarget(current)}
 	if r == nil {
-		if fact.Observed == session.ResourceOn {
+		switch fact.Observed {
+		case session.ResourceOn:
 			fact.Owner = session.OwnerExternal
+		case session.ResourceUnknown:
+			fact.Owner = session.OwnerUnknown
 		}
 	} else {
 		if owners == nil {
@@ -575,7 +554,7 @@ func factFrom(current Snapshot, r *receipt, requested bool, code, message string
 			owners = &value
 		}
 		switch {
-		case len(owners.unknown) != 0:
+		case len(owners.unknown) != 0 || fact.Observed == session.ResourceUnknown:
 			fact.Owner = session.OwnerUnknown
 			if code == "" {
 				code, message = "OwnershipUnresolved", "the receipt cannot prove which registry values belong to MimoX"
@@ -604,12 +583,25 @@ func factFrom(current Snapshot, r *receipt, requested bool, code, message string
 }
 
 func observed(current Snapshot) string {
-	enabled, ok := current["ProxyEnable"].dword()
-	pac := current["AutoConfigURL"].stringValue()
-	if ok && enabled == 1 || pac != "" {
+	enable := current["ProxyEnable"]
+	if enable.Present && (enable.Type != TypeDWORD || len(enable.Data) != 4) {
+		return session.ResourceUnknown
+	}
+	pac := current["AutoConfigURL"]
+	if pac.Present && pac.Type != TypeSZ && pac.Type != TypeExpandSZ {
+		return session.ResourceUnknown
+	}
+	if pac.Present && len(pac.Data)%2 != 0 {
+		return session.ResourceUnknown
+	}
+	enabled, ok := enable.dword()
+	if ok && enabled != 0 || pac.stringValue() != "" {
 		return session.ResourceOn
 	}
-	return session.ResourceOff
+	if !enable.Present || ok && enabled == 0 {
+		return session.ResourceOff
+	}
+	return session.ResourceUnknown
 }
 
 func (v Value) dword() (uint32, bool) {
@@ -696,7 +688,7 @@ func unknown(requested bool, code, message string) session.ResourceFact {
 }
 
 func ActiveEndpoint(f session.ResourceFact) bool {
-	return f.Observed == session.ResourceOn && f.Owner == session.OwnerMimoX && f.Reason == nil
+	return f.Observed == session.ResourceOn && f.Owner == session.OwnerMimoX && f.Target != "" && f.Reason == nil
 }
 
 func Released(f session.ResourceFact) bool {
