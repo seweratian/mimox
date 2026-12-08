@@ -253,6 +253,7 @@ jobs:
           cache-dependency-path: |
             core/go.sum
             plugins/xray/go.sum
+            controlplane/go.sum
       - name: Build the desktop core
         working-directory: core
         run: |
@@ -278,6 +279,12 @@ jobs:
           test -x ../../build/core/xray
           ../../build/core/xray version | head -n 1
           echo "xray-core $version"
+      # The V3 daemon where V3Binaries.locate finds it, for the live test.
+      - name: Build the V3 daemon
+        working-directory: controlplane
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o ../build/v3/mimoxd ./cmd/mimoxd
+          test -x ../build/v3/mimoxd
       - run: flutter pub get
       - run: flutter analyze
       # A test skipped for want of the core or the Xray plugin fails the job.
@@ -290,6 +297,16 @@ jobs:
             exit 1
           fi
           grep -i 'skip' "$RUNNER_TEMP/flutter-test.txt" || true
+      # V3-D2a: the Flutter client against the real mimoxd must run, not skip.
+      - name: flutter test (V3 daemon live)
+        run: |
+          set -o pipefail
+          flutter test -r expanded test/v3/v3_daemon_live_test.dart 2>&1 | tee "$RUNNER_TEMP/v3-live.txt"
+          if grep -Eq ' ~[0-9]+|Skip:' "$RUNNER_TEMP/v3-live.txt"; then
+            echo 'the V3 daemon live test was skipped'
+            exit 1
+          fi
+          grep -Eq ' \+[1-9][0-9]*: All tests passed' "$RUNNER_TEMP/v3-live.txt"
       # M3-WIN-01: the app suites (R1-R3 and the M3 tests) again with the
       # session host owning the session, as the switch in settings does.
       - name: flutter test (session host on)

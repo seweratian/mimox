@@ -8,21 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 )
 
-// ImportRequest supplies exactly one URL or a local file's contents.
-type ImportRequest struct {
-	Name    string `json:"name,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Content []byte `json:"content,omitempty"`
-}
-
-// ProfileRequest references an existing source.
-type ProfileRequest struct {
-	ProfileID ID `json:"profileId"`
-}
+type (
+	ImportRequest  = wire.ImportRequest
+	ProfileRequest = wire.ProfileRequest
+)
 
 // Profile is the public listing and import receipt for a source.
 type Profile struct {

@@ -53,7 +53,7 @@ func TestWindowsRegistryRawValuesRoundTripWithoutNormalization(t *testing.T) {
 		}
 	}
 	got, err := store.Read()
-	if err != nil || !snapshotsEqual(got, want) {
+	if err != nil || !WindowsSchema.snapshotsEqual(got, want) {
 		t.Fatalf("registry values were normalized: got=%+v want=%+v err=%v", got, want, err)
 	}
 	if err := store.Write("ProxyOverride", Value{}); err != nil {
@@ -78,7 +78,7 @@ func TestWindowsRegistryReadOfMissingTemporaryKeyIsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(differing(got, emptySnapshot())) != 0 {
+	if len(WindowsSchema.differing(got, emptySnapshot())) != 0 {
 		t.Fatalf("missing key = %+v", got)
 	}
 }

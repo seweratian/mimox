@@ -8,15 +8,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-// ResultRequest retrieves a durable receipt for a client request.
-type ResultRequest struct {
-	ClientID     string `json:"clientId"`
-	RequestID    string `json:"requestId"`
-	CatalogEpoch ID     `json:"catalogEpoch"`
-}
+type ResultRequest = wire.ResultRequest
 
 func (s *Server) sessionAvailable(w http.ResponseWriter) bool {
 	if s.coordinator != nil {
