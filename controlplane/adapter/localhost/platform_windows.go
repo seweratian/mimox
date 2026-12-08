@@ -86,3 +86,6 @@ func replaceFile(from, to string) error {
 	}
 	return windows.MoveFileEx(src, dst, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
+
+// MoveFileEx with MOVEFILE_WRITE_THROUGH already flushes the replacement.
+func syncDirectory(string) error { return nil }

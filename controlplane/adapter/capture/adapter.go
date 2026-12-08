@@ -511,13 +511,7 @@ func saveReceipt(path string, r *receipt) error {
 	return localhost.WritePrivate(path, data)
 }
 
-func removeReceipt(path string) error {
-	err := os.Remove(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
-}
+func removeReceipt(path string) error { return localhost.RemovePrivate(path) }
 
 func classify(current Snapshot, r *receipt) ownership {
 	result := ownership{ours: []string{}, external: []string{}, unknown: []string{}}
