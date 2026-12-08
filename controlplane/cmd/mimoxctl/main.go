@@ -21,13 +21,13 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
-	"github.com/seweratian/mimox/controlplane/api"
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
 const (
-	maxSource   = api.MaxSourceBytes
-	maxBackup   = api.MaxArchiveBytes
+	maxSource   = wire.MaxSourceBytes
+	maxBackup   = wire.MaxArchiveBytes
 	maxResponse = 32 << 20
 )
 
@@ -134,7 +134,7 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		} else if action == "delete" {
 			path = "/v1/profiles/delete"
 		}
-		return c.show(ctx, http.MethodPost, path, api.ProfileRequest{ProfileID: id})
+		return c.show(ctx, http.MethodPost, path, wire.ProfileRequest{ProfileID: id})
 	case "settings/get":
 		if len(args) != 0 {
 			return errors.New("usage: settings get")
@@ -171,7 +171,7 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		if len(args) < 2 {
 			return errors.New(usage)
 		}
-		request := api.DelayRequest{Name: args[0], URL: args[1]}
+		request := wire.DelayRequest{Name: args[0], URL: args[1]}
 		flags := flag.NewFlagSet("session delay", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		flags.IntVar(&request.TimeoutMS, "timeout-ms", 0, "delay test timeout in milliseconds")
@@ -223,9 +223,9 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			if err != nil {
 				return err
 			}
-			return c.show(ctx, http.MethodPost, "/v1/backup/import", api.BackupImportRequest{Data: data, Passphrase: pass})
+			return c.show(ctx, http.MethodPost, "/v1/backup/import", wire.BackupImportRequest{Data: data, Passphrase: pass})
 		}
-		data, err := c.request(ctx, http.MethodPost, "/v1/backup/export", api.BackupExportRequest{Passphrase: pass}, maxBackup)
+		data, err := c.request(ctx, http.MethodPost, "/v1/backup/export", wire.BackupExportRequest{Passphrase: pass}, maxBackup)
 		if err != nil {
 			return err
 		}
@@ -244,7 +244,7 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 	}
 }
 
-func sessionDeployArgs(args []string) (api.ID, *bool, error) {
+func sessionDeployArgs(args []string) (wire.ID, *bool, error) {
 	var raw string
 	requested := false
 	for _, arg := range args {
@@ -316,31 +316,31 @@ func writeResource(b *strings.Builder, name string, f session.ResourceFact) {
 	}
 }
 
-func importRequest(value string) (api.ImportRequest, error) {
+func importRequest(value string) (wire.ImportRequest, error) {
 	if u, err := url.Parse(value); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
 		if u.Hostname() == "" {
-			return api.ImportRequest{}, errors.New("subscription URL requires a host")
+			return wire.ImportRequest{}, errors.New("subscription URL requires a host")
 		}
-		return api.ImportRequest{URL: value}, nil
+		return wire.ImportRequest{URL: value}, nil
 	}
 	body, err := readFile(value, maxSource)
 	if err != nil {
-		return api.ImportRequest{}, err
+		return wire.ImportRequest{}, err
 	}
 	base := filepath.Base(value)
 	name := strings.TrimSuffix(base, filepath.Ext(base))
 	if name == "" {
 		name = base
 	}
-	return api.ImportRequest{Name: name, Content: body}, nil
+	return wire.ImportRequest{Name: name, Content: body}, nil
 }
 
-func profileID(raw string) (api.ID, error) {
+func profileID(raw string) (wire.ID, error) {
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != raw {
 		return 0, errors.New("profile ID must be a positive decimal integer")
 	}
-	return api.ID(n), nil
+	return wire.ID(n), nil
 }
 
 func backupArgs(args []string) (path, pass string, err error) {
@@ -440,7 +440,7 @@ func (c cli) submit(ctx context.Context, action string, payload session.Payload)
 		case <-ticker.C:
 		}
 		data, err = c.request(ctx, http.MethodPost, "/v1/session/result",
-			api.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch}, maxResponse)
+			wire.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch}, maxResponse)
 		if err != nil {
 			return err
 		}
@@ -476,7 +476,7 @@ func (c cli) request(ctx context.Context, method, path string, payload any, limi
 		return nil, err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		var failure api.Error
+		var failure wire.Error
 		if json.Unmarshal(data, &failure) == nil && failure.Code != "" && failure.Message != "" {
 			return nil, fmt.Errorf("%s: %s", failure.Code, failure.Message)
 		}

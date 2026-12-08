@@ -1,0 +1,205 @@
+package capture
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/seweratian/mimox/controlplane/adapter/command"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// GNOME's org.gnome.system.proxy keys as fields, in write order: the mode
+// that turns the proxy on is written last and restored first. Values are
+// GVariant text exactly as `gsettings get` prints and `gsettings set` takes.
+var gnomeFields = []string{"ignore-hosts", "autoconfig-url", "http.host", "http.port",
+	"https.host", "https.port", "socks.host", "socks.port", "mode"}
+
+const gnomeSchemaID = "org.gnome.system.proxy"
+
+// GnomeSchema is the GNOME desktop proxy (also used by Cinnamon, Budgie and
+// other GSettings-based desktops).
+var GnomeSchema = Schema{
+	Fields: gnomeFields,
+	Desired: func(port int) Snapshot {
+		host, number := Text("'127.0.0.1'"), Text(fmt.Sprint(port))
+		return Snapshot{
+			"ignore-hosts":   Text("['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']"),
+			"autoconfig-url": Text("''"),
+			"http.host":      host, "http.port": number,
+			"https.host": host, "https.port": number,
+			"socks.host": host, "socks.port": number,
+			"mode": Text("'manual'"),
+		}
+	},
+	State: func(s Snapshot) (string, string) {
+		switch s["mode"].text() {
+		case "'none'":
+			return session.ResourceOff, ""
+		case "'manual'":
+			return session.ResourceOn, unquote(s["http.host"].text()) + ":" + s["http.port"].text()
+		case "'auto'":
+			return session.ResourceOn, unquote(s["autoconfig-url"].text())
+		}
+		return session.ResourceUnknown, ""
+	},
+}
+
+func unquote(gvariant string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(gvariant, "'"), "'")
+}
+
+func gnomeKey(field string) (schema, key string) {
+	if group, key, ok := strings.Cut(field, "."); ok {
+		return gnomeSchemaID + "." + group, key
+	}
+	return gnomeSchemaID, field
+}
+
+// GnomeStore reads and writes the GNOME proxy with gsettings.
+type GnomeStore struct {
+	Runner command.Runner
+	Tool   string
+}
+
+func (s GnomeStore) Read() (Snapshot, error) {
+	out := make(Snapshot, len(gnomeFields))
+	for _, field := range gnomeFields {
+		schema, key := gnomeKey(field)
+		raw, err := s.Runner.Run(context.Background(), s.Tool, []string{"get", schema, key}, nil)
+		if err != nil {
+			return nil, err
+		}
+		out[field] = Text(strings.TrimSpace(string(raw)))
+	}
+	return out, nil
+}
+
+func (s GnomeStore) Write(field string, value Value) error {
+	if !value.Present {
+		return fmt.Errorf("GNOME proxy key %s cannot be removed", field)
+	}
+	schema, key := gnomeKey(field)
+	_, err := s.Runner.Run(context.Background(), s.Tool, []string{"set", schema, key, value.text()}, nil)
+	return err
+}
+
+// Notify is not needed: dconf notifies running applications itself.
+func (GnomeStore) Notify() {}
+
+// KDE keeps its proxy in kioslaverc; an empty value is an absent key.
+var kdeFields = []string{"NoProxyFor", "Proxy Config Script", "httpProxy", "httpsProxy", "socksProxy", "ProxyType"}
+
+// KDESchema is the KDE Plasma proxy. ProxyType 0 is none, 1 manual, 2 PAC,
+// 3 automatic discovery and 4 environment variables.
+var KDESchema = Schema{
+	Fields: kdeFields,
+	Desired: func(port int) Snapshot {
+		return Snapshot{
+			"NoProxyFor":          Text("localhost,127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"),
+			"Proxy Config Script": {},
+			"httpProxy":           Text(fmt.Sprintf("http://127.0.0.1 %d", port)),
+			"httpsProxy":          Text(fmt.Sprintf("http://127.0.0.1 %d", port)),
+			"socksProxy":          Text(fmt.Sprintf("socks://127.0.0.1 %d", port)),
+			"ProxyType":           Text("1"),
+		}
+	},
+	State: func(s Snapshot) (string, string) {
+		switch s["ProxyType"].text() {
+		case "", "0":
+			return session.ResourceOff, ""
+		case "1":
+			return session.ResourceOn, kdeEndpoint(s["httpProxy"].text())
+		case "2":
+			return session.ResourceOn, s["Proxy Config Script"].text()
+		case "3", "4":
+			return session.ResourceOn, ""
+		}
+		return session.ResourceUnknown, ""
+	},
+}
+
+// kdeEndpoint turns "http://host port" or "http://host:port" into host:port.
+func kdeEndpoint(value string) string {
+	if _, rest, ok := strings.Cut(value, "://"); ok {
+		value = rest
+	}
+	return strings.Replace(strings.TrimSpace(value), " ", ":", 1)
+}
+
+// KDEStore reads and writes kioslaverc with kreadconfig/kwriteconfig.
+type KDEStore struct {
+	Runner         command.Runner
+	Reader, Writer string
+}
+
+func kdeArgs(key string) []string {
+	return []string{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", key}
+}
+
+func (s KDEStore) Read() (Snapshot, error) {
+	out := make(Snapshot, len(kdeFields))
+	for _, field := range kdeFields {
+		raw, err := s.Runner.Run(context.Background(), s.Reader, kdeArgs(field), nil)
+		if err != nil {
+			return nil, err
+		}
+		if value := strings.TrimRight(string(raw), "\n"); value != "" {
+			out[field] = Text(value)
+		} else {
+			out[field] = Value{}
+		}
+	}
+	return out, nil
+}
+
+func (s KDEStore) Write(field string, value Value) error {
+	args := kdeArgs(field)
+	if value.Present {
+		args = append(args, value.text())
+	} else {
+		args = append(args, "--delete")
+	}
+	_, err := s.Runner.Run(context.Background(), s.Writer, args, nil)
+	return err
+}
+
+// Notify asks running KDE applications to reload their proxy settings.
+func (s KDEStore) Notify() {
+	// Best effort: applications started later read the file anyway.
+	_, _ = s.Runner.Run(context.Background(), "dbus-send", []string{"--type=signal", "/KIO/Scheduler",
+		"org.kde.KIO.Scheduler.reparseSlaveConfiguration", "string:"}, nil)
+}
+
+// DetectDesktop picks the proxy backend of the running desktop session. It
+// returns a reason instead when there is none: a headless host, no session
+// bus, or a desktop without a supported settings tool.
+func DetectDesktop(env func(string) string, runner command.Runner) (Store, Schema, string) {
+	if env("DISPLAY") == "" && env("WAYLAND_DISPLAY") == "" {
+		return nil, Schema{}, "no graphical session (DISPLAY or WAYLAND_DISPLAY); use the local proxy port directly"
+	}
+	if env("DBUS_SESSION_BUS_ADDRESS") == "" {
+		return nil, Schema{}, "no desktop session bus (DBUS_SESSION_BUS_ADDRESS); use the local proxy port directly"
+	}
+	if strings.Contains(strings.ToUpper(env("XDG_CURRENT_DESKTOP")), "KDE") {
+		for _, version := range []string{"6", "5"} {
+			read, readErr := runner.LookPath("kreadconfig" + version)
+			write, writeErr := runner.LookPath("kwriteconfig" + version)
+			if readErr == nil && writeErr == nil {
+				return KDEStore{Runner: runner, Reader: read, Writer: write}, KDESchema, ""
+			}
+		}
+		return nil, Schema{}, "KDE session without kreadconfig/kwriteconfig; use the local proxy port directly"
+	}
+	tool, err := runner.LookPath("gsettings")
+	if err != nil {
+		return nil, Schema{}, "no supported desktop proxy tool (gsettings or KDE kwriteconfig); use the local proxy port directly"
+	}
+	if env("GSETTINGS_BACKEND") == "memory" {
+		return nil, Schema{}, "GSettings uses the memory backend, so proxy changes would not reach applications"
+	}
+	if _, err := runner.Run(context.Background(), tool, []string{"list-keys", gnomeSchemaID}, nil); err != nil {
+		return nil, Schema{}, "the desktop has no " + gnomeSchemaID + " settings; use the local proxy port directly"
+	}
+	return GnomeStore{Runner: runner, Tool: tool}, GnomeSchema, ""
+}

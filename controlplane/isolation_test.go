@@ -60,8 +60,18 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 				t.Errorf("business package %q transitively imports goja", path)
 			}
 		}
+		// The CLI is a thin protocol client: it must not link the server's
+		// database, script engine or archive cryptography.
+		if path == controlplaneModule+"/cmd/mimoxctl" {
+			for _, dep := range pkg.Deps {
+				if withinPackage(dep, "modernc.org/sqlite") || withinPackage(dep, "github.com/dop251/goja") ||
+					withinPackage(dep, "golang.org/x/crypto") {
+					t.Errorf("mimoxctl transitively imports %q", dep)
+				}
+			}
+		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/openwrt", "adapter/statefile", "adapter/stockengine", "api", "cmd/mimoxd", "cmd/mimoxctl"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/command", "adapter/openwrt", "adapter/statefile", "adapter/stockengine", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}

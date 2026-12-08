@@ -13,31 +13,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
 const (
 	// Version identifies the currently supported product protocol.
-	Version = "v1"
-	maxJSON = 1 << 20
-	// MaxSourceBytes limits an imported subscription payload.
-	MaxSourceBytes = 32 << 20
-	// MaxArchiveBytes limits an uploaded ZIP or sealed archive.
-	MaxArchiveBytes = (256 + 8) << 20
+	Version         = "v1"
+	maxJSON         = 1 << 20
+	MaxSourceBytes  = wire.MaxSourceBytes
+	MaxArchiveBytes = wire.MaxArchiveBytes
 )
 
-// ID is a signed 64-bit identifier encoded as a decimal JSON string.
-type ID = session.Counter
-
-// Error is the stable non-success envelope returned by the local API.
-type Error struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-// Error implements error.
-func (e Error) Error() string { return e.Code + ": " + e.Message }
+// The request and error types live in wire so thin clients avoid this package.
+type (
+	ID    = wire.ID
+	Error = wire.Error
+)
 
 // Server serves the local API on a listener owned by the daemon.
 type Server struct {

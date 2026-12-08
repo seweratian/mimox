@@ -5,19 +5,14 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/archive"
 )
 
-// BackupExportRequest optionally seals the exported ZIP.
-type BackupExportRequest struct {
-	Passphrase string `json:"passphrase,omitempty"`
-}
-
-// BackupImportRequest supplies a ZIP or sealed backup and its optional passphrase.
-type BackupImportRequest struct {
-	Data       []byte `json:"data"`
-	Passphrase string `json:"passphrase,omitempty"`
-}
+type (
+	BackupExportRequest = wire.BackupExportRequest
+	BackupImportRequest = wire.BackupImportRequest
+)
 
 func (s *Server) exportBackup(w http.ResponseWriter, r *http.Request) {
 	var input BackupExportRequest

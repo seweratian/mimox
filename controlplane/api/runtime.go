@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -18,12 +19,7 @@ type RuntimeReader interface {
 	Delay(context.Context, string, string, string, time.Duration) (int, error)
 }
 
-// DelayRequest tests one proxy or the selected path of a policy group.
-type DelayRequest struct {
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	TimeoutMS int    `json:"timeoutMs,omitempty"`
-}
+type DelayRequest = wire.DelayRequest
 
 func (s *Server) runtimeActive(w http.ResponseWriter, r *http.Request) (session.Snapshot, bool) {
 	if !s.sessionAvailable(w) {

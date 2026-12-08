@@ -89,7 +89,7 @@ func TestCapturePreservesOriginalPACAndBypassAcrossPortChanges(t *testing.T) {
 		t.Fatalf("first apply = %+v, %v", first, err)
 	}
 	saved, err := receiptOriginal(a.receiptPath)
-	if err != nil || !snapshotsEqual(saved, original) {
+	if err != nil || !WindowsSchema.snapshotsEqual(saved, original) {
 		t.Fatalf("original receipt = %+v, %v", saved, err)
 	}
 	second, err := a.Apply(t.Context(), testDeployment(7891))
@@ -97,14 +97,14 @@ func TestCapturePreservesOriginalPACAndBypassAcrossPortChanges(t *testing.T) {
 		t.Fatalf("port update = %+v, %v", second, err)
 	}
 	saved, err = receiptOriginal(a.receiptPath)
-	if err != nil || !snapshotsEqual(saved, original) {
+	if err != nil || !WindowsSchema.snapshotsEqual(saved, original) {
 		t.Fatalf("port update replaced earliest original: %+v, %v", saved, err)
 	}
 	released, err := a.Release(t.Context())
 	if err != nil || released.Owner != session.OwnerExternal || released.Observed != session.ResourceOn {
 		t.Fatalf("release = %+v, %v", released, err)
 	}
-	if current := store.snapshot(); !snapshotsEqual(current, original) {
+	if current := store.snapshot(); !WindowsSchema.snapshotsEqual(current, original) {
 		t.Fatalf("original PAC and bypass not restored: %+v", current)
 	}
 	if receiptExists(a.receiptPath) {
@@ -121,7 +121,7 @@ func TestApplyWriteFailureRollsBackOnlyValuesWrittenByMimoX(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected injected write failure")
 	}
-	if current := store.snapshot(); !snapshotsEqual(current, original) {
+	if current := store.snapshot(); !WindowsSchema.snapshotsEqual(current, original) {
 		t.Fatalf("partial apply was not rolled back: %+v", current)
 	}
 	if receiptExists(a.receiptPath) {
@@ -169,7 +169,7 @@ func TestCompleteExternalTakeoverDropsReceiptWithoutWriting(t *testing.T) {
 	if err != nil || fact.Owner != session.OwnerExternal {
 		t.Fatalf("release = %+v, %v", fact, err)
 	}
-	if !snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != beforeWrites {
+	if !WindowsSchema.snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != beforeWrites {
 		t.Fatal("complete external takeover was overwritten")
 	}
 	if receiptExists(a.receiptPath) {
@@ -191,11 +191,11 @@ func TestMixedOwnershipRefusesReleaseAndExplicitRepairWorks(t *testing.T) {
 	if !errors.Is(err, ErrConflict) || fact.Owner != session.OwnerMixed {
 		t.Fatalf("mixed release = %+v, %v", fact, err)
 	}
-	if !snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != beforeWrites {
+	if !WindowsSchema.snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != beforeWrites {
 		t.Fatal("mixed ownership release wrote registry values")
 	}
 	restored, err := a.Repair(t.Context(), "restoreOriginal")
-	if err != nil || restored.Owner != session.OwnerExternal || !snapshotsEqual(store.snapshot(), original) {
+	if err != nil || restored.Owner != session.OwnerExternal || !WindowsSchema.snapshotsEqual(store.snapshot(), original) {
 		t.Fatalf("restoreOriginal = %+v, %v", restored, err)
 	}
 	if receiptExists(a.receiptPath) {
@@ -212,7 +212,7 @@ func TestKeepCurrentDropsReceiptAndLeavesExternalValues(t *testing.T) {
 	store.set("ProxyOverride", SZ("managed-by-other-app"))
 	before := store.snapshot()
 	fact, err := a.Repair(t.Context(), "keepCurrent")
-	if err != nil || fact.Owner != session.OwnerExternal || !snapshotsEqual(before, store.snapshot()) {
+	if err != nil || fact.Owner != session.OwnerExternal || !WindowsSchema.snapshotsEqual(before, store.snapshot()) {
 		t.Fatalf("keepCurrent = %+v, %v", fact, err)
 	}
 	if receiptExists(a.receiptPath) {
@@ -232,7 +232,7 @@ func TestInvalidReceiptIsNeverDeletedOrActedOn(t *testing.T) {
 	if !errors.Is(err, ErrInvalidReceipt) {
 		t.Fatalf("release error = %v", err)
 	}
-	if !snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != beforeWrites || !receiptExists(a.receiptPath) {
+	if !WindowsSchema.snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != beforeWrites || !receiptExists(a.receiptPath) {
 		t.Fatal("invalid receipt was modified or registry was written")
 	}
 }
@@ -289,11 +289,11 @@ func TestReceiptLockSerializesConcurrentWriters(t *testing.T) {
 func TestSnapshotEqualityIncludesRawTypeAndPresence(t *testing.T) {
 	left := Snapshot{"ProxyEnable": DWORD(1), "ProxyServer": SZ("x"), "ProxyOverride": {}, "AutoConfigURL": {}}
 	right := cloneSnapshot(left)
-	if !snapshotsEqual(left, right) {
+	if !WindowsSchema.snapshotsEqual(left, right) {
 		t.Fatal("equal snapshots differ")
 	}
 	right["ProxyOverride"] = Value{Present: true, Type: TypeSZ, Data: []byte{}}
-	if snapshotsEqual(left, right) {
+	if WindowsSchema.snapshotsEqual(left, right) {
 		t.Fatal("value presence was ignored")
 	}
 	if reflect.DeepEqual(left, right) {
@@ -315,7 +315,7 @@ func receiptExists(path string) bool {
 }
 
 func receiptOriginal(path string) (Snapshot, error) {
-	r, err := loadReceipt(path)
+	r, err := loadReceipt(path, WindowsSchema)
 	if err != nil || r == nil {
 		return nil, err
 	}
@@ -328,7 +328,7 @@ func TestInterruptedApplyIsAttributedAndReleasedAfterRestart(t *testing.T) {
 	a := testAdapter(t, store)
 	// A crash after the first two fields were written leaves a pending receipt.
 	pending := &receipt{Version: receiptVersion, Stage: stagePending, Original: cloneSnapshot(original), Desired: desired(7890)}
-	if err := saveReceipt(a.receiptPath, pending); err != nil {
+	if err := saveReceipt(a.receiptPath, WindowsSchema, pending); err != nil {
 		t.Fatal(err)
 	}
 	store.set("ProxyEnable", pending.Desired["ProxyEnable"])
@@ -338,7 +338,7 @@ func TestInterruptedApplyIsAttributedAndReleasedAfterRestart(t *testing.T) {
 		t.Fatalf("interrupted apply was not attributed: %+v, %v", fact, err)
 	}
 	released, err := a.Release(t.Context())
-	if err != nil || released.Owner != session.OwnerExternal || !snapshotsEqual(store.snapshot(), original) || receiptExists(a.receiptPath) {
+	if err != nil || released.Owner != session.OwnerExternal || !WindowsSchema.snapshotsEqual(store.snapshot(), original) || receiptExists(a.receiptPath) {
 		t.Fatalf("interrupted apply was not released: %+v, %v, %+v", released, err, store.snapshot())
 	}
 }
@@ -348,7 +348,7 @@ func TestUnresolvedReceiptNeedsExplicitRepair(t *testing.T) {
 	original := store.snapshot()
 	a := testAdapter(t, store)
 	stuck := &receipt{Version: receiptVersion, Stage: stageUnresolved, Original: cloneSnapshot(original), Desired: desired(7890), Reason: "restore failed"}
-	if err := saveReceipt(a.receiptPath, stuck); err != nil {
+	if err := saveReceipt(a.receiptPath, WindowsSchema, stuck); err != nil {
 		t.Fatal(err)
 	}
 	store.set("ProxyEnable", DWORD(1))
@@ -359,7 +359,7 @@ func TestUnresolvedReceiptNeedsExplicitRepair(t *testing.T) {
 	if fact, err := a.Apply(t.Context(), testDeployment(7890)); !errors.Is(err, ErrOwnershipUnresolved) || len(store.writeLog()) != writes {
 		t.Fatalf("unresolved apply = %+v, %v", fact, err)
 	}
-	if fact, err := a.Repair(t.Context(), "restoreOriginal"); err != nil || !snapshotsEqual(store.snapshot(), original) || receiptExists(a.receiptPath) {
+	if fact, err := a.Repair(t.Context(), "restoreOriginal"); err != nil || !WindowsSchema.snapshotsEqual(store.snapshot(), original) || receiptExists(a.receiptPath) {
 		t.Fatalf("restoreOriginal = %+v, %v", fact, err)
 	}
 }
@@ -376,7 +376,7 @@ func TestApplyRefusesMixedOwnershipWithoutWriting(t *testing.T) {
 	if !errors.Is(err, ErrConflict) || fact.Owner != session.OwnerMixed || fact.Reason == nil || fact.Reason.Code != "ExternalConflict" {
 		t.Fatalf("mixed apply = %+v, %v", fact, err)
 	}
-	if !snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != writes || !receiptExists(a.receiptPath) {
+	if !WindowsSchema.snapshotsEqual(before, store.snapshot()) || len(store.writeLog()) != writes || !receiptExists(a.receiptPath) {
 		t.Fatal("mixed apply wrote registry values or dropped its receipt")
 	}
 }
