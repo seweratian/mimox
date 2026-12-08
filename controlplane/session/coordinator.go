@@ -305,7 +305,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if c.draining {
 		return Receipt{}, reject("Draining", "daemon is shutting down")
 	}
-	if r.Command != "stop" {
+	if r.Command != "stop" && r.Command != "repairSystemProxy" {
 		c.mu.RLock()
 		journalFailed := c.journalFault != nil
 		c.mu.RUnlock()
