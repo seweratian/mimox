@@ -28,6 +28,7 @@ type ResourceFact struct {
 	Requested bool `json:"requested"`
 	Observed string `json:"observed"`
 	Owner string `json:"owner"`
+	Target string `json:"target,omitempty"`
 	Reason *ResourceReason `json:"reason,omitempty"`
 }
 
@@ -42,7 +43,7 @@ type Capabilities struct {
 
 type CaptureAdapter interface {
 	Capabilities() Capabilities
-	Observe(context.Context, *Deployment) (ResourceFact, error)
+	Observe(context.Context, *Deployment, bool) (ResourceFact, error)
 	Apply(context.Context, Deployment) (ResourceFact, error)
 	Release(context.Context) (ResourceFact, error)
 	Repair(context.Context, string) (ResourceFact, error)
