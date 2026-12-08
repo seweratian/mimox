@@ -154,10 +154,14 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		}
 		return c.show(ctx, http.MethodPut, "/v1/settings", json.RawMessage(data))
 	case "session/inspect":
-		if len(args) != 0 { return errors.New("usage: session inspect") }
+		if len(args) != 0 {
+			return errors.New("usage: session inspect")
+		}
 		return c.inspect(ctx)
 	case "session/proxies":
-		if len(args) != 0 { return errors.New("usage: session proxies") }
+		if len(args) != 0 {
+			return errors.New("usage: session proxies")
+		}
 		return c.show(ctx, http.MethodGet, "/v1/session/proxies", nil)
 	case "session/delay":
 		const usage = "usage: session delay NAME URL [--timeout-ms MILLISECONDS]"
@@ -174,7 +178,9 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		return c.show(ctx, http.MethodPost, "/v1/session/delay", request)
 	case "session/start", "session/switch":
 		id, sysproxy, err := sessionDeployArgs(args)
-		if err != nil { return fmt.Errorf("usage: session %s PROFILE_ID [--sysproxy]: %w", action, err) }
+		if err != nil {
+			return fmt.Errorf("usage: session %s PROFILE_ID [--sysproxy]: %w", action, err)
+		}
 		return c.submit(ctx, action, session.Payload{ProfileID: id, SystemProxy: sysproxy})
 	case "session/sysproxy":
 		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
@@ -183,7 +189,14 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		}
 		if len(args) == 3 && args[0] == "repair" && args[1] == "--action" {
 			action := ""
-			switch args[2] { case "restore": action = "restoreOriginal"; case "keep": action = "keepCurrent"; default: return errors.New("usage: session sysproxy repair --action restore|keep") }
+			switch args[2] {
+			case "restore":
+				action = "restoreOriginal"
+			case "keep":
+				action = "keepCurrent"
+			default:
+				return errors.New("usage: session sysproxy repair --action restore|keep")
+			}
 			return c.submit(ctx, "repairSystemProxy", session.Payload{Action: action})
 		}
 		return errors.New("usage: session sysproxy on|off|repair --action restore|keep")
@@ -233,36 +246,60 @@ func sessionDeployArgs(args []string) (api.ID, *bool, error) {
 	requested := false
 	for _, arg := range args {
 		if arg == "--sysproxy" {
-			if requested { return 0, nil, errors.New("duplicate --sysproxy") }
+			if requested {
+				return 0, nil, errors.New("duplicate --sysproxy")
+			}
 			requested = true
 			continue
 		}
-		if strings.HasPrefix(arg, "-") || raw != "" { return 0, nil, errors.New("unexpected option or argument") }
+		if strings.HasPrefix(arg, "-") || raw != "" {
+			return 0, nil, errors.New("unexpected option or argument")
+		}
 		raw = arg
 	}
-	if raw == "" { return 0, nil, errors.New("profile ID is required") }
+	if raw == "" {
+		return 0, nil, errors.New("profile ID is required")
+	}
 	id, err := profileID(raw)
-	if err != nil { return 0, nil, err }
-	if !requested { return id, nil, nil }
+	if err != nil {
+		return 0, nil, err
+	}
+	if !requested {
+		return id, nil, nil
+	}
 	enabled := true
 	return id, &enabled, nil
 }
 
 func (c cli) inspect(ctx context.Context) error {
 	data, err := c.request(ctx, http.MethodGet, "/v1/session/inspect", nil, maxResponse)
-	if err != nil { return err }
-	var snapshot session.Snapshot
-	if err := json.Unmarshal(data, &snapshot); err != nil { return fmt.Errorf("read session snapshot: %w", err) }
-	if _, err := fmt.Fprintf(c.out, "Session: %s\nGeneration: %s\n", snapshot.Status, snapshot.Generation); err != nil { return err }
-	if snapshot.Active != nil {
-		if _, err := fmt.Fprintf(c.out, "Profile: %s  Mixed port: %d\n", snapshot.Active.ProfileID, snapshot.Active.MixedPort); err != nil { return err }
+	if err != nil {
+		return err
 	}
-	if _, err := fmt.Fprintf(c.out, "System proxy supported: %t\nCore: %s (owner: %s)\nSystem proxy: %s (requested: %t, owner: %s)", snapshot.Capabilities.SystemProxySupported, snapshot.Resources.Core.Observed, snapshot.Resources.Core.Owner, snapshot.Resources.SystemProxy.Observed, snapshot.Resources.SystemProxy.Requested, snapshot.Resources.SystemProxy.Owner); err != nil { return err }
+	var snapshot session.Snapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return fmt.Errorf("read session snapshot: %w", err)
+	}
+	if _, err := fmt.Fprintf(c.out, "Session: %s\nGeneration: %s\n", snapshot.Status, snapshot.Generation); err != nil {
+		return err
+	}
+	if snapshot.Active != nil {
+		if _, err := fmt.Fprintf(c.out, "Profile: %s  Mixed port: %d\n", snapshot.Active.ProfileID, snapshot.Active.MixedPort); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(c.out, "System proxy supported: %t\nCore: %s (owner: %s)\nSystem proxy: %s (requested: %t, owner: %s)", snapshot.Capabilities.SystemProxySupported, snapshot.Resources.Core.Observed, snapshot.Resources.Core.Owner, snapshot.Resources.SystemProxy.Observed, snapshot.Resources.SystemProxy.Requested, snapshot.Resources.SystemProxy.Owner); err != nil {
+		return err
+	}
 	if snapshot.Resources.SystemProxy.Target != "" {
-		if _, err := fmt.Fprintf(c.out, "  target: %s", snapshot.Resources.SystemProxy.Target); err != nil { return err }
+		if _, err := fmt.Fprintf(c.out, "  target: %s", snapshot.Resources.SystemProxy.Target); err != nil {
+			return err
+		}
 	}
 	if reason := snapshot.Resources.SystemProxy.Reason; reason != nil {
-		if _, err := fmt.Fprintf(c.out, "\nSystem proxy issue: %s (%s)", reason.Message, reason.Code); err != nil { return err }
+		if _, err := fmt.Fprintf(c.out, "\nSystem proxy issue: %s (%s)", reason.Message, reason.Code); err != nil {
+			return err
+		}
 	}
 	_, err = fmt.Fprintln(c.out)
 	return err

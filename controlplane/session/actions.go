@@ -11,11 +11,11 @@ import (
 const settleTimeout = 20 * time.Second
 
 type outcome struct {
-	status string
-	deployment *Deployment
+	status            string
+	deployment        *Deployment
 	failure, recovery *Fault
-	resources Resources
-	capabilities Capabilities
+	resources         Resources
+	capabilities      Capabilities
 }
 
 func (c *Coordinator) run(op *operation) {
@@ -324,7 +324,7 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 	}
 	if c.capture == nil {
 		res := outcome{status: Degraded, deployment: actual,
-			failure: makeFault("SystemProxyUnsupported", "repairSystemProxy", errors.New("system proxy capture is unsupported")),
+			failure:   makeFault("SystemProxyUnsupported", "repairSystemProxy", errors.New("system proxy capture is unsupported")),
 			resources: current.Resources, capabilities: c.capabilities()}
 		res.resources.Core = core
 		res.resources.SystemProxy = unavailableFact(false)

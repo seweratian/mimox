@@ -132,7 +132,9 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 		}
 		if engineErr != nil || captureErr != nil || !captureReleased {
 			captureErr = errors.Join(captureErr, func() error {
-				if !captureReleased { return errors.New("system proxy ownership remains unresolved") }
+				if !captureReleased {
+					return errors.New("system proxy ownership remains unresolved")
+				}
 				return nil
 			}())
 			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(engineErr, captureErr))

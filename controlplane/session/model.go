@@ -39,11 +39,11 @@ type Request struct {
 
 // Payload describes the desired profile or online group change.
 type Payload struct {
-	ProfileID Counter `json:"profileId,omitempty"`
-	Group     string  `json:"group,omitempty"`
-	Member    string  `json:"member,omitempty"`
-	SystemProxy *bool  `json:"systemProxy,omitempty"`
-	Action    string  `json:"action,omitempty"`
+	ProfileID   Counter `json:"profileId,omitempty"`
+	Group       string  `json:"group,omitempty"`
+	Member      string  `json:"member,omitempty"`
+	SystemProxy *bool   `json:"systemProxy,omitempty"`
+	Action      string  `json:"action,omitempty"`
 }
 
 // Candidate is a compiled plan and its input bindings, before host adaptation.
@@ -174,10 +174,10 @@ type Record struct {
 
 // State is the private on-disk journal image.
 type State struct {
-	Cleanup    []Deployment `json:"cleanup,omitempty"`
-	Generation Counter      `json:"generation"`
-	Status     string       `json:"status"`
-	Active     *Deployment  `json:"active,omitempty"`
+	Cleanup      []Deployment `json:"cleanup,omitempty"`
+	Generation   Counter      `json:"generation"`
+	Status       string       `json:"status"`
+	Active       *Deployment  `json:"active,omitempty"`
 	Fault        *Fault       `json:"fault,omitempty"`
 	Capabilities Capabilities `json:"capabilities"`
 	Resources    Resources    `json:"resources"`

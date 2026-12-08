@@ -19,13 +19,13 @@ import (
 )
 
 const (
-	TypeNone     uint32 = 0
-	TypeSZ       uint32 = 1
-	TypeExpandSZ uint32 = 2
-	TypeDWORD    uint32 = 4
-	typeMax      uint32 = 11
-	receiptVersion       = 1
-	maxReceipt           = 1 << 20
+	TypeNone       uint32 = 0
+	TypeSZ         uint32 = 1
+	TypeExpandSZ   uint32 = 2
+	TypeDWORD      uint32 = 4
+	typeMax        uint32 = 11
+	receiptVersion        = 1
+	maxReceipt            = 1 << 20
 )
 
 var Fields = []string{"ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL"}
