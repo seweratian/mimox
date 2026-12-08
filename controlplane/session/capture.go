@@ -56,14 +56,12 @@ func (c *Coordinator) recheckCapture(ctx context.Context, epoch Counter) {
 	next := current
 	next.Capabilities = c.capture.Capabilities()
 	next.Resources.SystemProxy = fact
-	bad := false
+	bad := observeErr != nil || fact.Reason != nil && fact.Reason.Code != "Unsupported"
 	switch {
-	case requested && deployment != nil:
-		bad = !captureActive(fact, deployment)
+	case requested:
+		bad = bad || deployment == nil || !captureActive(fact, deployment)
 	case !requested:
-		bad = fact.Owner == OwnerMimoX || fact.Owner == OwnerMixed || fact.Owner == OwnerUnknown
-	case deployment == nil:
-		bad = fact.Owner == OwnerMimoX || fact.Owner == OwnerMixed || fact.Owner == OwnerUnknown
+		bad = bad || fact.Owner == OwnerMimoX || fact.Owner == OwnerMixed || fact.Owner == OwnerUnknown
 	}
 	if bad && next.Status != Recovering {
 		next.Status = Degraded

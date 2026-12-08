@@ -115,11 +115,11 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 			engineErr = errors.Join(engineErr, errors.New("owned processes still running"))
 		}
 		state.Resources.Core = ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
-		if obs.Running || observeErr != nil {
+		if engineErr != nil || obs.Running || observeErr != nil {
 			state.Resources.Core = ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown,
 				Reason: &ResourceReason{Code: "EngineReleaseUnconfirmed", Stage: "startup", Message: "engine release could not be confirmed"}}
 		}
-		captureReleased := captureAdapter == nil || resourceReleased(state.Resources.SystemProxy)
+		captureReleased := resourceReleased(state.Resources.SystemProxy)
 		state.Status, state.Fault, state.Active, state.Cleanup = Idle, nil, nil, nil
 		if engineErr != nil {
 			state.Cleanup = suspects
@@ -139,9 +139,9 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 				r.Receipt.RecoveryFailure = state.Fault
 			}
 		}
-		if err := storage.Save(ctx, state); err != nil {
-			return nil, fmt.Errorf("settle interrupted session: %w", err)
-		}
+	}
+	if err := storage.Save(ctx, state); err != nil {
+		return nil, fmt.Errorf("persist reconciled session: %w", err)
 	}
 	c.state = state
 	return c, nil
@@ -266,8 +266,12 @@ func (c *Coordinator) recheckIdle(ctx context.Context, epoch Counter) {
 	}
 	now.Status = Degraded
 	now.Fault = makeFault("ObservationFailed", "inspect", errors.Join(err, errors.New("active deployment no longer observable")))
-	if err == nil && !obs.Running {
+	switch {
+	case err != nil || obs.Running:
+		now.Resources.Core = coreUnknown("inspect", errors.Join(err, errors.New("active deployment is not confirmed")))
+	case !obs.Running:
 		now.Active = nil
+		now.Resources.Core = coreOff()
 	}
 	if err := c.save(ctx, now); err != nil {
 		c.setJournalFault(err)
@@ -312,7 +316,8 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 		c.mu.RLock()
 		journalFailed := c.journalFault != nil
 		c.mu.RUnlock()
-		if journalFailed || len(s.Cleanup) > 0 {
+		engineUnconfirmed := s.Active == nil && (s.Resources.Core.Observed != ResourceOff || s.Resources.Core.Owner != OwnerNone)
+		if journalFailed || len(s.Cleanup) > 0 || engineUnconfirmed {
 			return Receipt{}, reject("CleanupRequired", "stop and verify the previous owned resources before starting another operation")
 		}
 	}

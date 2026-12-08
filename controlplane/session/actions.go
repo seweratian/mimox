@@ -295,6 +295,7 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 	current := c.readState()
 	var actual *Deployment
 	core := coreOff()
+	var engineErr error
 	if current.Active != nil {
 		confirmed, err := c.confirm(op.ctx, current.Active)
 		if err != nil {
@@ -302,10 +303,35 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 				resources: current.Resources, capabilities: c.capabilities()}
 		}
 		actual, core = confirmed, coreOn()
+	} else {
+		if len(current.Cleanup) != 0 {
+			cleaner, ok := c.driver.(StartupCleaner)
+			if !ok {
+				engineErr = errors.New("adapter cannot prove release of previous deployment")
+			} else {
+				engineErr = cleaner.CleanupStartup(op.ctx, current.Cleanup)
+			}
+		}
+		engineErr = errors.Join(engineErr, c.driver.Stop(op.ctx))
+		observation, observeErr := c.driver.Observe(op.ctx)
+		if observation.Running {
+			observeErr = errors.Join(observeErr, errors.New("owned processes remain active"))
+		}
+		engineErr = errors.Join(engineErr, observeErr)
+		if engineErr != nil {
+			core = coreUnknown("repairSystemProxy", engineErr)
+		}
 	}
 	if c.capture == nil {
-		return outcome{status: Degraded, deployment: actual, failure: makeFault("SystemProxyUnsupported", "repairSystemProxy", errors.New("system proxy capture is unsupported")),
+		res := outcome{status: Degraded, deployment: actual,
+			failure: makeFault("SystemProxyUnsupported", "repairSystemProxy", errors.New("system proxy capture is unsupported")),
 			resources: current.Resources, capabilities: c.capabilities()}
+		res.resources.Core = core
+		res.resources.SystemProxy = unavailableFact(false)
+		if engineErr != nil {
+			res.recovery = makeFault("EngineCleanupFailed", "repairSystemProxy", engineErr)
+		}
+		return res
 	}
 	fact, repairErr := c.capture.Repair(op.ctx, op.request.Payload.Action)
 	fact.Requested = false
@@ -316,7 +342,15 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 		res.status = Degraded
 		res.failure = captureFailure(fact, repairErr, "repairSystemProxy")
 	}
-	if actual == nil && res.status == Active {
+	if engineErr != nil {
+		res.status = Degraded
+		if res.failure == nil {
+			res.failure = makeFault("EngineCleanupFailed", "repairSystemProxy", engineErr)
+		} else {
+			res.recovery = makeFault("EngineCleanupFailed", "repairSystemProxy", engineErr)
+		}
+	}
+	if actual == nil && engineErr == nil && res.status == Active {
 		res.status = Idle
 	}
 	return res
@@ -384,7 +418,8 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 		receipt.Capabilities, receipt.Resources = res.capabilities, cloneResources(res.resources)
 		s.Active, s.Status, s.Fault = res.deployment, res.status, res.recovery
 		s.Capabilities, s.Resources = res.capabilities, cloneResources(res.resources)
-		if r.Command == "stop" && res.status == Idle {
+		if (r.Command == "stop" || r.Command == "repairSystemProxy") &&
+			res.resources.Core.Observed == ResourceOff && res.resources.Core.Owner == OwnerNone {
 			s.Cleanup = nil
 		}
 		if s.Fault == nil && res.status == Degraded {
