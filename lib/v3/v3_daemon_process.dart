@@ -137,6 +137,19 @@ class V3DaemonProcess {
     );
   }
 
+  /// Attaches to the control plane another process serves for [dataDir]:
+  /// on Android, the app's own :core process. It never launches anything.
+  static Future<V3DaemonProcess> attach(String dataDir) async {
+    final client = await _reachable(dataDir);
+    if (client == null) {
+      throw V3LaunchException(
+        'the MimoX control plane is not serving yet',
+        detail: dataDir,
+      );
+    }
+    return V3DaemonProcess._(dataDir, client, null, null);
+  }
+
   /// A client for the published daemon if it answers hello; a stale
   /// discovery file from a daemon that is gone does not count.
   static Future<V3Client?> _reachable(String dataDir) async {

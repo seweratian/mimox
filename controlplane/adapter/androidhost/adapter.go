@@ -1,0 +1,336 @@
+package androidhost
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// Controller is the stock controller of a running deployment, reached
+// through the host's private Unix socket. The secret never leaves Go.
+type Controller interface {
+	Selections(context.Context) (map[string]string, error)
+	Select(context.Context, string, string) error
+	ProxyGroups(context.Context) ([]session.ProxyGroup, error)
+	Delay(context.Context, string, string, time.Duration) (int, error)
+}
+
+// releaseTimeout bounds a release that must run even after its caller gave up.
+const releaseTimeout = 15 * time.Second
+
+// maxSocketPath stays below sun_path (108 bytes on Android).
+const maxSocketPath = 100
+
+// Adapter implements session.EngineAdapter, session.CaptureAdapter and the
+// API's RuntimeReader for the Android host. The VPN and the core share one
+// lifecycle on Android, so releasing the capture stops the whole stack.
+type Adapter struct {
+	bridge                     HostBridge
+	home, deployments, sockets string
+	controller                 func(socket, secret string) Controller
+
+	// mu guards the fields below and is never held across a bridge call.
+	mu      sync.Mutex
+	epoch   uint64 // bumped by every revocation and grant
+	revoked bool
+	current *session.Deployment
+	// revocation describes the last revocation and whether it was released.
+	revocation string
+}
+
+// New binds the adapter to the app's private data directory.
+func New(dataDir string, bridge HostBridge) (*Adapter, error) {
+	if bridge == nil {
+		return nil, errors.New("android host bridge is required")
+	}
+	root, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	a := &Adapter{
+		bridge: bridge, home: filepath.Join(root, "engine"), deployments: filepath.Join(root, "deployments"),
+		sockets:    filepath.Join(root, "run"),
+		controller: func(socket, secret string) Controller { return stockengine.UnixController(socket, secret) },
+	}
+	if len(a.socketPath(strings.Repeat("0", 32))) > maxSocketPath {
+		return nil, fmt.Errorf("data directory %q is too long for a controller socket", root)
+	}
+	for _, dir := range []string{a.home, a.deployments, a.sockets} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+	}
+	return a, nil
+}
+
+func (a *Adapter) socketPath(id string) string { return filepath.Join(a.sockets, id[:16]+".sock") }
+
+func (a *Adapter) request(d session.Deployment, epoch uint64) StartRequest {
+	return StartRequest{DeploymentID: d.ID, HomeDir: d.WorkDir, ConfigPath: d.ConfigPath, XrayPath: d.XrayPath,
+		ControllerSocket: d.ControllerAddr, Secret: d.ControllerSecret, GrantEpoch: epoch}
+}
+
+// Prepare renders the candidate into private artifacts and has the linked
+// core validate them while the previous deployment keeps running.
+func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ session.Deployment, err error) {
+	hosted, err := stockengine.RenderHosted(ctx, candidate)
+	if err != nil {
+		return session.Deployment{}, err
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return session.Deployment{}, err
+	}
+	id := hex.EncodeToString(raw[:])
+	dir := filepath.Join(a.deployments, id)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return session.Deployment{}, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(dir))
+		}
+	}()
+	d := session.Deployment{
+		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(dir, "mihomo.yaml"), WorkDir: a.home,
+		ControllerAddr: a.socketPath(id), ControllerSecret: hosted.Secret, ConfigSHA256: digest(hosted.Mihomo),
+		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, Selections: maps.Clone(candidate.Selections),
+	}
+	if err := localhost.WritePrivate(d.ConfigPath, hosted.Mihomo); err != nil {
+		return session.Deployment{}, err
+	}
+	if len(hosted.Xray) > 0 {
+		d.XrayPath, d.XraySHA256 = filepath.Join(dir, "xray.json"), digest(hosted.Xray)
+		if err := localhost.WritePrivate(d.XrayPath, hosted.Xray); err != nil {
+			return session.Deployment{}, err
+		}
+	}
+	if err := a.bridge.Validate(ctx, a.request(d, 0)); err != nil {
+		return session.Deployment{}, fmt.Errorf("validate with the Android core: %w", err)
+	}
+	return d, nil
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// verify refuses a deployment unless every artifact is one Prepare wrote:
+// exact paths under this adapter's directories and unchanged contents.
+func (a *Adapter) verify(d session.Deployment) error {
+	if raw, err := hex.DecodeString(d.ID); err != nil || len(raw) != 16 || hex.EncodeToString(raw) != d.ID {
+		return artifactError("deployment ID %q", d.ID)
+	}
+	dir := filepath.Join(a.deployments, d.ID)
+	if d.WorkDir != a.home || d.ControllerAddr != a.socketPath(d.ID) || len(d.ControllerSecret) != 64 {
+		return artifactError("deployment %s does not belong to this host", d.ID)
+	}
+	if err := verifyFile(d.ConfigPath, filepath.Join(dir, "mihomo.yaml"), d.ConfigSHA256); err != nil {
+		return err
+	}
+	if d.XrayPath == "" && d.XraySHA256 == "" {
+		return nil
+	}
+	return verifyFile(d.XrayPath, filepath.Join(dir, "xray.json"), d.XraySHA256)
+}
+
+func verifyFile(path, want, sum string) error {
+	if path != want {
+		return artifactError("%s is outside its deployment", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return artifactError("%v", err)
+	}
+	if digest(data) != sum {
+		return artifactError("%s changed after preparation", filepath.Base(path))
+	}
+	return nil
+}
+
+// Activate starts the host stack for d, then replays its selections. A start
+// that returns after a revocation is released at once and fails (R6).
+func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
+	if err := a.verify(d); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if a.revoked {
+		a.mu.Unlock()
+		return ErrRevoked
+	}
+	epoch := a.epoch
+	a.mu.Unlock()
+
+	startErr := a.bridge.Start(ctx, a.request(d, epoch))
+
+	a.mu.Lock()
+	late := a.epoch != epoch
+	if !late && startErr == nil {
+		active := d
+		a.current = &active
+	}
+	a.mu.Unlock()
+	if late {
+		stopErr := a.release(ctx)
+		a.recordRelease("a start that completed after the revocation", stopErr)
+		return errors.Join(ErrRevoked, startErr, stopErr)
+	}
+	if startErr != nil {
+		return errors.Join(startErr, a.release(ctx))
+	}
+	c := a.controller(d.ControllerAddr, d.ControllerSecret)
+	for _, group := range slices.Sorted(maps.Keys(d.Selections)) {
+		if err := c.Select(ctx, group, d.Selections[group]); err != nil {
+			return errors.Join(fmt.Errorf("restore selection of %q: %w", group, err), a.release(ctx))
+		}
+	}
+	return nil
+}
+
+// release stops the host stack even if ctx is done, and succeeds only when
+// the readback proves all three resources stopped.
+func (a *Adapter) release(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	stopErr := a.bridge.Stop(ctx)
+	st, err := a.bridge.Observe(ctx)
+	if err != nil {
+		return errors.Join(stopErr, fmt.Errorf("read back the Android host: %w", err))
+	}
+	if remaining := st.running(); len(remaining) > 0 {
+		return errors.Join(stopErr, fmt.Errorf("Android host still holds %s", strings.Join(remaining, ", ")))
+	}
+	a.mu.Lock()
+	a.current = nil
+	a.mu.Unlock()
+	return nil
+}
+
+// running lists the resources not proven stopped.
+func (s HostState) running() []string {
+	var out []string
+	for _, r := range []struct{ name, state string }{
+		{"vpnInterface", s.VPNInterface}, {"foregroundService", s.ForegroundService}, {"coreResource", s.Core},
+	} {
+		if r.state != session.ResourceOff {
+			out = append(out, r.name)
+		}
+	}
+	return out
+}
+
+func (a *Adapter) recordRelease(what string, err error) {
+	message := "VPN permission was revoked; " + what + " was released"
+	if err != nil {
+		message = "VPN permission was revoked; releasing " + what + " failed: " + err.Error()
+	}
+	a.mu.Lock()
+	a.revocation = message
+	a.mu.Unlock()
+}
+
+// OnRevoked is the system's revocation event. It bypasses the session's
+// command order: later starts are refused at once and the stack is released.
+// It returns the release result, which is also kept for Observe.
+func (a *Adapter) OnRevoked(ctx context.Context) error {
+	a.mu.Lock()
+	a.revoked = true
+	a.epoch++
+	a.mu.Unlock()
+	err := a.release(ctx)
+	a.recordRelease("the running VPN", err)
+	return err
+}
+
+// OnGranted records new VPN consent. Starts issued before it stay invalid.
+func (a *Adapter) OnGranted() {
+	a.mu.Lock()
+	a.revoked = false
+	a.epoch++
+	a.revocation = ""
+	a.mu.Unlock()
+}
+
+func (a *Adapter) active() *session.Deployment {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.current
+}
+
+// Observe reports the core this adapter started, read back from the host.
+func (a *Adapter) Observe(ctx context.Context) (session.Observation, error) {
+	st, err := a.bridge.Observe(ctx)
+	if err != nil {
+		return session.Observation{}, err
+	}
+	// Anything not proven off counts as running so that a release must prove it.
+	obs := session.Observation{Running: st.Core != session.ResourceOff, DeploymentID: st.DeploymentID}
+	d := a.active()
+	if st.Core != session.ResourceOn || d == nil || st.DeploymentID != d.ID {
+		return obs, nil
+	}
+	obs.Selections, err = a.controller(d.ControllerAddr, d.ControllerSecret).Selections(ctx)
+	return obs, err
+}
+
+// Select changes a group through the private controller without restarting.
+func (a *Adapter) Select(ctx context.Context, group, member string) error {
+	d := a.active()
+	if d == nil {
+		return errors.New("no Android deployment is running")
+	}
+	return a.controller(d.ControllerAddr, d.ControllerSecret).Select(ctx, group, member)
+}
+
+// Stop releases the whole host stack and proves it stopped.
+func (a *Adapter) Stop(ctx context.Context) error { return a.release(ctx) }
+
+func (a *Adapter) runtime(id string) (*session.Deployment, error) {
+	d := a.active()
+	if d == nil || d.ID != id {
+		return nil, session.ErrDeploymentChanged
+	}
+	return d, nil
+}
+
+// ProxyGroups implements the API's RuntimeReader.
+func (a *Adapter) ProxyGroups(ctx context.Context, id string) ([]session.ProxyGroup, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := a.controller(d.ControllerAddr, d.ControllerSecret).ProxyGroups(ctx)
+	if a.active() != d {
+		return nil, session.ErrDeploymentChanged
+	}
+	return groups, err
+}
+
+// Delay implements the API's RuntimeReader.
+func (a *Adapter) Delay(ctx context.Context, id, name, target string, timeout time.Duration) (int, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return 0, err
+	}
+	delay, err := a.controller(d.ControllerAddr, d.ControllerSecret).Delay(ctx, name, target, timeout)
+	if a.active() != d {
+		return 0, session.ErrDeploymentChanged
+	}
+	return delay, err
+}

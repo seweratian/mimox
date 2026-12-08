@@ -1,7 +1,10 @@
 // Widget tests for the V3 workbench over an in-memory daemon.
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mimox/l10n/l10n.dart';
 import 'package:mimox/ui/theme.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
@@ -244,5 +247,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: label);
     }
+  });
+
+  // V3-D3a: Android attaches only; it never reports a missing mimoxd binary.
+  testWidgets('the attach-only app explains readiness and offers a retry', (
+    tester,
+  ) async {
+    final dir = Directory.systemTemp.createTempSync('mimox-v3-attach-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        V3DesktopApp(dataDir: dir.path, attachOnly: true),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+
+    expect(find.text(tr('MimoX 控制面尚未就绪')), findsOneWidget);
+    expect(find.text(tr('无法启动 MimoX 守护进程')), findsNothing);
+    expect(find.textContaining('mimoxd'), findsNothing);
+    expect(find.widgetWithText(FilledButton, tr('重试')), findsOneWidget);
   });
 }

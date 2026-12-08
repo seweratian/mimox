@@ -32,20 +32,25 @@ AppLifecycleListener? _exitListener;
 /// The tray and window handling on desktop (null elsewhere).
 DesktopShell? desktopShell;
 
-/// V3-D1b preview: the desktop workbench over mimoxd. Off unless built with
+/// V3 preview: the workbench over mimoxd. Off unless built with
 /// --dart-define=MIMOX_V3_DAEMON=true; the old path is untouched otherwise.
+/// Android attaches to the control plane its :core process serves.
 const v3Daemon = bool.fromEnvironment('MIMOX_V3_DAEMON');
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (v3Daemon &&
-      (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      (Platform.isWindows ||
+          Platform.isLinux ||
+          Platform.isMacOS ||
+          Platform.isAndroid)) {
     // Its own data directory: never the old app's SQLite.
     final named = Platform.environment['MIMOX_V3_DATA_DIR'];
     final dataDir = named != null && named.isNotEmpty
         ? named
         : '${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}v3';
-    runApp(V3DesktopApp(dataDir: dataDir));
+    // <filesDir>/v3 on Android: where V3ControlPlaneBridge serves mimoxd.sock.
+    runApp(V3DesktopApp(dataDir: dataDir, attachOnly: Platform.isAndroid));
     return;
   }
   demoMode = args.contains('--demo');

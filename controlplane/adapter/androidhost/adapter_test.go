@@ -1,0 +1,479 @@
+package androidhost
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/adapter/statefile"
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/compiler"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// fakeHost stands in for the Kotlin VpnService host and the linked core.
+type fakeHost struct {
+	mu        sync.Mutex
+	state     HostState
+	failStart []error         // consumed by successive starts
+	gate      chan struct{}   // when set, Start waits for it to close
+	entered   chan struct{}   // closed when a gated Start is running
+	leave     map[string]bool // resources Stop fails to release
+	starts    int
+	stops     int
+	requests  []StartRequest
+}
+
+func newFakeHost() *fakeHost {
+	return &fakeHost{state: HostState{Grant: GrantGranted, VPNInterface: session.ResourceOff,
+		ForegroundService: session.ResourceOff, Core: session.ResourceOff}}
+}
+
+func (h *fakeHost) Validate(_ context.Context, r StartRequest) error {
+	if _, err := os.Stat(r.ConfigPath); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (h *fakeHost) Start(_ context.Context, r StartRequest) error {
+	h.mu.Lock()
+	h.starts++
+	h.requests = append(h.requests, r)
+	gate, entered := h.gate, h.entered
+	h.gate, h.entered = nil, nil // a gate holds one start
+	var fail error
+	if len(h.failStart) > 0 {
+		fail, h.failStart = h.failStart[0], h.failStart[1:]
+	}
+	h.mu.Unlock()
+	if gate != nil {
+		close(entered)
+		<-gate
+	}
+	if fail != nil {
+		return fail
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.state = HostState{Grant: GrantGranted, DeploymentID: r.DeploymentID, VPNInterface: session.ResourceOn,
+		ForegroundService: session.ResourceOn, Core: session.ResourceOn}
+	return nil
+}
+
+func (h *fakeHost) Stop(context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stops++
+	set := func(name string, field *string) {
+		if !h.leave[name] {
+			*field = session.ResourceOff
+		}
+	}
+	set("vpnInterface", &h.state.VPNInterface)
+	set("foregroundService", &h.state.ForegroundService)
+	set("coreResource", &h.state.Core)
+	if h.state.Core == session.ResourceOff {
+		h.state.DeploymentID = ""
+	}
+	return nil
+}
+
+func (h *fakeHost) Observe(context.Context) (HostState, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state, nil
+}
+
+func (h *fakeHost) counts() (starts, stops int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.starts, h.stops
+}
+
+func (h *fakeHost) allOff() bool {
+	st, _ := h.Observe(context.Background())
+	return len(st.running()) == 0
+}
+
+// fakeController is the stock controller behind the private socket.
+type fakeController struct {
+	mu         sync.Mutex
+	selections map[string]string
+	selects    int
+	sockets    []string
+}
+
+func (c *fakeController) Selections(context.Context) (map[string]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]string{}
+	for k, v := range c.selections {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (c *fakeController) Select(_ context.Context, group, member string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.selects++
+	c.selections[group] = member
+	return nil
+}
+
+func (c *fakeController) ProxyGroups(context.Context) ([]session.ProxyGroup, error) {
+	return []session.ProxyGroup{{Name: "Main", Type: "Selector", Current: "a", Options: []string{"a", "b"}}}, nil
+}
+
+func (c *fakeController) Delay(context.Context, string, string, time.Duration) (int, error) {
+	return 42, nil
+}
+
+func testCandidate(t *testing.T) session.Candidate {
+	t.Helper()
+	cfg := catalog.Config{
+		"mixed-port": 17890, "external-controller": "0.0.0.0:9090", "x-mimox-note": "private",
+		"proxies": []any{
+			catalog.Config{"name": "a", "type": "socks5", "server": "192.0.2.1", "port": 1080},
+			catalog.Config{"name": "b", "type": "socks5", "server": "192.0.2.2", "port": 1080},
+		},
+		"proxy-groups": []any{catalog.Config{"name": "Main", "type": "select", "proxies": []any{"a", "b"}}},
+	}
+	plan, err := compiler.ExtractPlan(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound,
+		Selections: map[string]string{"Main": "b"}}
+}
+
+// shortDir keeps controller socket paths within sun_path, as on a device.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ah")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func TestLongDataDirectoryIsRefused(t *testing.T) {
+	if _, err := New(filepath.Join(shortDir(t), strings.Repeat("d", 100)), newFakeHost()); err == nil {
+		t.Fatal("a controller socket beyond sun_path was accepted")
+	}
+}
+
+func testAdapter(t *testing.T, host *fakeHost) (*Adapter, *fakeController) {
+	t.Helper()
+	a, err := New(shortDir(t), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctl := &fakeController{selections: map[string]string{"Main": "a"}}
+	a.controller = func(socket, _ string) Controller {
+		ctl.mu.Lock()
+		ctl.sockets = append(ctl.sockets, socket)
+		ctl.mu.Unlock()
+		return ctl
+	}
+	return a, ctl
+}
+
+type harness struct {
+	t     *testing.T
+	host  *fakeHost
+	a     *Adapter
+	ctl   *fakeController
+	coord *session.Coordinator
+	seq   int
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	host := newFakeHost()
+	a, ctl := testAdapter(t, host)
+	candidate := testCandidate(t)
+	coord, err := session.Open(t.Context(), statefile.New(filepath.Join(t.TempDir(), "state.json")), a,
+		func(context.Context) (int64, error) { return 1, nil },
+		func(context.Context, int64) (session.Candidate, error) { return candidate, nil }, a.Capture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = coord.Shutdown(context.Background()) })
+	return &harness{t: t, host: host, a: a, ctl: ctl, coord: coord}
+}
+
+func (h *harness) submit(command string, payload session.Payload) session.Receipt {
+	h.t.Helper()
+	return h.wait(h.send(command, payload))
+}
+
+func (h *harness) send(command string, payload session.Payload) string {
+	h.t.Helper()
+	snap := h.inspect()
+	h.seq++
+	req := session.Request{ClientID: "test", RequestID: fmt.Sprint(h.seq), CatalogEpoch: 1,
+		ExpectedGeneration: snap.Generation, Command: command, Payload: payload}
+	if _, err := h.coord.Submit(h.t.Context(), req); err != nil {
+		h.t.Fatalf("submit %s: %v", command, err)
+	}
+	return req.RequestID
+}
+
+func (h *harness) wait(id string) session.Receipt {
+	h.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		r, err := h.coord.Result(h.t.Context(), "test", id, 1)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		if r.Status != session.Accepted {
+			return r
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.t.Fatalf("request %s did not finish", id)
+	return session.Receipt{}
+}
+
+func (h *harness) inspect() session.Snapshot {
+	h.t.Helper()
+	snap, err := h.coord.Inspect(h.t.Context())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return snap
+}
+
+var withVPN = func() *bool { v := true; return &v }()
+
+func TestStartSelectAndStopThroughTheSession(t *testing.T) {
+	h := newHarness(t)
+	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	if r.Status != session.Succeeded || r.Active == nil {
+		t.Fatalf("start = %+v", r)
+	}
+	snap := h.inspect()
+	vpn, core := snap.Resources.SystemProxy, snap.Resources.Core
+	if snap.Status != session.Active || vpn.Observed != session.ResourceOn || vpn.Owner != session.OwnerMimoX ||
+		vpn.Target != "vpn:"+snap.Active.ID || core.Observed != session.ResourceOn || snap.Active.Selections["Main"] != "b" {
+		t.Fatalf("active snapshot = %+v", snap)
+	}
+
+	req := h.host.requests[0]
+	config, err := os.ReadFile(req.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(config), "external-controller") || strings.Contains(string(config), "x-mimox") ||
+		strings.Contains(string(config), req.Secret) || len(req.Secret) != 64 ||
+		filepath.Dir(req.ControllerSocket) != h.a.sockets || req.GrantEpoch != 0 {
+		t.Fatalf("start request or rendered config is not private: %+v\n%s", req, config)
+	}
+
+	// The UI may be gone: a switch of node goes through the controller only.
+	starts, stops := h.host.counts()
+	if r := h.submit("select", session.Payload{Group: "Main", Member: "a"}); r.Status != session.Succeeded {
+		t.Fatalf("select = %+v", r)
+	}
+	if s2, st2 := h.host.counts(); s2 != starts || st2 != stops {
+		t.Fatalf("select reloaded the host: starts %d→%d, stops %d→%d", starts, s2, stops, st2)
+	}
+	if groups, err := h.a.ProxyGroups(t.Context(), snap.Active.ID); err != nil || groups[0].Name != "Main" {
+		t.Fatalf("groups = %v, %v", groups, err)
+	}
+	if _, err := h.a.Delay(t.Context(), "stale", "a", "http://example.test", time.Second); !errors.Is(err, session.ErrDeploymentChanged) {
+		t.Fatalf("stale delay = %v", err)
+	}
+
+	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded {
+		t.Fatalf("stop = %+v", r)
+	}
+	if snap := h.inspect(); snap.Status != session.Idle || !h.host.allOff() || snap.Resources.SystemProxy.Observed != session.ResourceOff {
+		t.Fatalf("after stop = %+v", snap)
+	}
+}
+
+func TestFailedSwitchRestoresThePreviousDeployment(t *testing.T) {
+	h := newHarness(t)
+	first := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	h.host.mu.Lock()
+	h.host.failStart = []error{errors.New("core refused B")}
+	h.host.mu.Unlock()
+	r := h.submit("switch", session.Payload{ProfileID: 1})
+	if r.Status != session.Failed || r.Failure == nil || r.Failure.Stage != "activate" {
+		t.Fatalf("switch = %+v", r)
+	}
+	snap := h.inspect()
+	if snap.Status != session.Active || snap.Active == nil || snap.Active.ID != first.Active.ID {
+		t.Fatalf("A was not restored: %+v", snap)
+	}
+	if starts, _ := h.host.counts(); starts != 3 {
+		t.Fatalf("starts = %d, want A, B, A", starts)
+	}
+}
+
+func TestRevocationWinsOverALateStartAndIsReleasedInPlace(t *testing.T) {
+	host := newFakeHost()
+	a, _ := testAdapter(t, host)
+	d, err := a.Prepare(t.Context(), testCandidate(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, entered := make(chan struct{}), make(chan struct{})
+	host.gate, host.entered = gate, entered
+	done := make(chan error, 1)
+	go func() { done <- a.Activate(context.Background(), d) }()
+	<-entered
+	if err := a.OnRevoked(t.Context()); err != nil {
+		t.Fatalf("revocation release = %v", err)
+	}
+	close(gate) // the start now completes and brings the VPN up
+	err = <-done
+	if !errors.Is(err, ErrRevoked) || !host.allOff() || a.active() != nil {
+		t.Fatalf("late start = %v, host off %v", err, host.allOff())
+	}
+	if _, stops := host.counts(); stops != 2 {
+		t.Fatalf("stops = %d, want the revocation and the in-place release", stops)
+	}
+	fact, _ := a.Capture().Observe(t.Context(), nil, true)
+	if fact.Reason == nil || fact.Reason.Code != "Revoked" || !strings.Contains(fact.Reason.Message, "after the revocation was released") {
+		t.Fatalf("revoked fact = %+v", fact)
+	}
+	// Nothing starts again until the host reports a new grant.
+	if err := a.Activate(t.Context(), d); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("start after revocation = %v", err)
+	}
+	if starts, _ := host.counts(); starts != 1 {
+		t.Fatalf("a revoked start reached the host: %d", starts)
+	}
+	a.OnGranted()
+	if err := a.Activate(t.Context(), d); err != nil || host.allOff() {
+		t.Fatalf("start after a new grant = %v", err)
+	}
+	if req := host.requests[len(host.requests)-1]; req.GrantEpoch != 2 {
+		t.Fatalf("grant epoch = %d", req.GrantEpoch)
+	}
+}
+
+func TestRollbackNeverRestartsARevokedVPN(t *testing.T) {
+	h := newHarness(t)
+	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	h.host.mu.Lock()
+	h.host.gate, h.host.entered = make(chan struct{}), make(chan struct{})
+	gate, entered := h.host.gate, h.host.entered
+	h.host.mu.Unlock()
+	// A→B: the revocation lands while B is starting. The rollback to A
+	// must not bring the VPN back.
+	id := h.send("switch", session.Payload{ProfileID: 1})
+	<-entered
+	if err := h.a.OnRevoked(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+	r := h.wait(id)
+	if r.Status != session.Failed || r.RecoveryFailure == nil || !h.host.allOff() {
+		t.Fatalf("switch during revocation = %+v", r)
+	}
+	if starts, _ := h.host.counts(); starts != 2 {
+		t.Fatalf("rollback restarted the revoked VPN: %d starts", starts)
+	}
+	snap := h.inspect()
+	if snap.Active != nil || snap.Resources.Core.Observed == session.ResourceOn {
+		t.Fatalf("revoked session still active: %+v", snap)
+	}
+}
+
+func TestPartialStopStaysDegradedUntilAllThreeStop(t *testing.T) {
+	h := newHarness(t)
+	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	h.host.mu.Lock()
+	h.host.leave = map[string]bool{"foregroundService": true}
+	h.host.mu.Unlock()
+	r := h.submit("stop", session.Payload{})
+	if snap := h.inspect(); r.Status != session.Failed || snap.Status != session.Degraded ||
+		!strings.Contains(r.Failure.Message, "foregroundService") {
+		t.Fatalf("partial stop = %+v / %+v", r, snap)
+	}
+	h.host.mu.Lock()
+	h.host.leave = nil
+	h.host.mu.Unlock()
+	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded || h.inspect().Status != session.Idle {
+		t.Fatalf("second stop = %+v", r)
+	}
+}
+
+func TestPermissionDenialIsStructuredAndLeavesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.host.failStart = []error{&HostError{Code: "PermissionDenied", Message: "the user declined VPN consent"}}
+	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	if r.Status != session.Failed || !strings.Contains(r.Failure.Message, "PermissionDenied") {
+		t.Fatalf("denied start = %+v", r)
+	}
+	if snap := h.inspect(); snap.Status != session.Idle || !h.host.allOff() {
+		t.Fatalf("after denial = %+v", snap)
+	}
+}
+
+func TestActivateRefusesForeignOrTamperedArtifacts(t *testing.T) {
+	host := newFakeHost()
+	a, _ := testAdapter(t, host)
+	d, err := a.Prepare(t.Context(), testCandidate(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "mihomo.yaml")
+	data, _ := os.ReadFile(d.ConfigPath)
+	if err := os.WriteFile(outside, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*session.Deployment){
+		"config outside":    func(d *session.Deployment) { d.ConfigPath = outside },
+		"foreign socket":    func(d *session.Deployment) { d.ControllerAddr = filepath.Join(t.TempDir(), "x.sock") },
+		"traversal ID":      func(d *session.Deployment) { d.ID = "../" + d.ID[3:] },
+		"xray not prepared": func(d *session.Deployment) { d.XrayPath, d.XraySHA256 = outside, "00" },
+		"changed digest":    func(d *session.Deployment) { d.ConfigSHA256 = strings.Repeat("0", 64) },
+	}
+	for name, change := range cases {
+		changed := d
+		change(&changed)
+		if err := a.Activate(t.Context(), changed); !errors.Is(err, ErrArtifact) {
+			t.Errorf("%s: activate = %v", name, err)
+		}
+	}
+	if err := os.WriteFile(d.ConfigPath, append(data, []byte("\nmode: direct\n")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Activate(t.Context(), d); !errors.Is(err, ErrArtifact) {
+		t.Errorf("tampered config: activate = %v", err)
+	}
+	if starts, _ := host.counts(); starts != 0 {
+		t.Fatalf("rejected artifacts reached the host: %d starts", starts)
+	}
+}
+
+type refusingHost struct{ *fakeHost }
+
+func (refusingHost) Validate(context.Context, StartRequest) error {
+	return errors.New("core rejected the config")
+}
+
+func TestFailedValidationRemovesTheDeployment(t *testing.T) {
+	a, _ := testAdapter(t, newFakeHost())
+	a.bridge = refusingHost{newFakeHost()}
+	if _, err := a.Prepare(t.Context(), testCandidate(t)); err == nil || !strings.Contains(err.Error(), "core rejected") {
+		t.Fatalf("prepare = %v", err)
+	}
+	if entries, err := os.ReadDir(a.deployments); err != nil || len(entries) != 0 {
+		t.Fatalf("failed preparation left %v, %v", entries, err)
+	}
+}

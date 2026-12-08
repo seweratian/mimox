@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/session"
@@ -19,10 +20,16 @@ func (a *Adapter) ProxyGroups(ctx context.Context, deploymentID string) ([]sessi
 	if err != nil {
 		return nil, err
 	}
-	all, err := proxyStatusMap(ctx, r.deploy)
+	groups, err := tcpController(r.deploy).ProxyGroups(ctx)
 	if a.active() != r || !r.primary.running() {
 		return nil, session.ErrDeploymentChanged
 	}
+	return groups, err
+}
+
+// ProxyGroups lists the controller's groups sorted by name.
+func (c Controller) ProxyGroups(ctx context.Context) ([]session.ProxyGroup, error) {
+	all, err := c.proxies(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -33,15 +40,7 @@ func (a *Adapter) ProxyGroups(ctx context.Context, deploymentID string) ([]sessi
 		}
 		out = append(out, session.ProxyGroup{Name: name, Type: p.Type, Current: p.Now, Options: p.All, Fixed: p.Fixed})
 	}
-	slices.SortFunc(out, func(a, b session.ProxyGroup) int {
-		if a.Name < b.Name {
-			return -1
-		}
-		if a.Name > b.Name {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(out, func(a, b session.ProxyGroup) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
@@ -49,26 +48,33 @@ func (a *Adapter) ProxyGroups(ctx context.Context, deploymentID string) ([]sessi
 // endpoint. The /group delay endpoint can unfix a selection, so is unsuitable
 // for a read-only product probe.
 func (a *Adapter) Delay(ctx context.Context, deploymentID, name, target string, timeout time.Duration) (int, error) {
-	if timeout < time.Millisecond || timeout > 15*time.Second {
-		return 0, errors.New("unsupported delay duration")
-	}
 	r, err := a.runtimeRun(deploymentID)
 	if err != nil {
 		return 0, err
+	}
+	delay, err := tcpController(r.deploy).Delay(ctx, name, target, timeout)
+	if a.active() != r || !r.primary.running() {
+		return 0, session.ErrDeploymentChanged
+	}
+	return delay, err
+}
+
+// Delay probes name through the controller within timeout.
+func (c Controller) Delay(ctx context.Context, name, target string, timeout time.Duration) (int, error) {
+	if timeout < time.Millisecond || timeout > 15*time.Second {
+		return 0, errors.New("unsupported delay duration")
 	}
 	values := url.Values{"url": {target}, "timeout": {strconv.FormatInt(timeout.Milliseconds(), 10)}}
 	route := "/proxies/" + url.PathEscape(name) + "/delay?" + values.Encode()
 	deadline, cancel := context.WithTimeout(ctx, timeout+time.Second)
 	defer cancel()
-	client := *localHTTP
+	client := *c.client
 	client.Timeout = 0 // timeout is set by the upstream query and our context
+	c.client = &client
 	var response struct {
 		Delay int `json:"delay"`
 	}
-	err = controllerRequestWith(deadline, &client, r.deploy, http.MethodGet, route, nil, &response)
-	if a.active() != r || !r.primary.running() {
-		return 0, session.ErrDeploymentChanged
-	}
+	err := c.request(deadline, http.MethodGet, route, nil, &response)
 	var status controllerStatusError
 	if errors.As(err, &status) {
 		switch status {
