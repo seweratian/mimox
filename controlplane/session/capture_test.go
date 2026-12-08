@@ -430,3 +430,33 @@ func TestShutdownReleasesSystemProxyBeforeEngine(t *testing.T) {
 		t.Fatalf("shutdown state = %+v", j.state)
 	}
 }
+
+func TestSelectKeepsActiveOrOutstandingProxyFault(t *testing.T) {
+	j, engine, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
+	var epoch atomic.Int64
+	c := openWithCapture(t, j, engine, capture, &epoch)
+	on := true
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on})); got.Status != Succeeded {
+		t.Fatalf("start: %+v", got)
+	}
+	if got := execute(t, c, captureCommand("select", "select", 1, Payload{Group: "Main", Member: "Other"})); got.Status != Succeeded {
+		t.Fatalf("select: %+v", got)
+	}
+	if snapshot, err := c.Inspect(t.Context()); err != nil || snapshot.Status != Active || c.ActiveDeployment() == nil {
+		t.Fatalf("select on a healthy session left %+v, %v", snapshot, err)
+	}
+	capture.mu.Lock()
+	capture.fact.Owner = OwnerMixed
+	capture.fact.Reason = &ResourceReason{Code: "ExternalConflict", Stage: "observe", Message: "external edit"}
+	capture.mu.Unlock()
+	if snapshot, err := c.Inspect(t.Context()); err != nil || snapshot.Status != Degraded {
+		t.Fatalf("external edit was not observed: %+v, %v", snapshot, err)
+	}
+	if got := execute(t, c, captureCommand("select", "select-2", 2, Payload{Group: "Main", Member: "DIRECT"})); got.Status != Succeeded {
+		t.Fatalf("select while degraded: %+v", got)
+	}
+	snapshot, err := c.Inspect(t.Context())
+	if err != nil || snapshot.Status != Degraded || snapshot.Fault == nil || snapshot.Fault.Code != "ExternalConflict" || c.ActiveDeployment() == nil {
+		t.Fatalf("select hid the outstanding proxy conflict: %+v, %v", snapshot, err)
+	}
+}

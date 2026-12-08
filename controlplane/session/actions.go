@@ -229,44 +229,46 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 func (c *Coordinator) selectProxy(op *operation) outcome {
 	req := op.request
 	group, member := req.Payload.Group, req.Payload.Member
-	current := c.readState()
-	result := outcome{status: current.Status, resources: current.Resources, capabilities: c.Capabilities()}
-	if err := c.driver.Select(op.ctx, group, member); err == nil {
+	resources := c.readState().Resources
+	// A selection does not touch the system proxy; keep its outstanding
+	// issue, if any, so the session stays Degraded with the same fault.
+	live := func(deployment *Deployment) outcome {
+		res := outcome{status: Active, deployment: deployment, resources: resources, capabilities: c.Capabilities()}
+		proxy := resources.SystemProxy
+		if !proxySettled(proxy, nil, proxy.Requested, deployment) {
+			res.status, res.recovery = Degraded, captureFailure(proxy, nil, "systemProxy")
+		}
+		return res
+	}
+	err := c.driver.Select(op.ctx, group, member)
+	if err == nil {
 		desired := copyDeployment(op.before)
 		if desired.Selections == nil {
 			desired.Selections = map[string]string{}
 		}
 		desired.Selections[group] = member
-		if selected, confirmErr := c.confirm(op.ctx, desired); confirmErr == nil {
-			result.deployment = selected
-			if result.status == "" {
-				result.status = Active
-			}
-			return result
-		} else {
-			err = confirmErr
+		selected, confirmErr := c.confirm(op.ctx, desired)
+		if confirmErr == nil {
+			return live(selected)
 		}
-	} else {
-		result.failure = makeFault("SelectionFailed", "select", err)
+		err = confirmErr
 	}
-	if result.failure == nil {
-		result.failure = makeFault("SelectionFailed", "select", errors.New("selection could not be confirmed"))
-	}
-	result.status = Degraded
+	failure := makeFault("SelectionFailed", "select", err)
 	if c.stopWaiting() {
-		result.status = Recovering
-		return result
+		return outcome{status: Recovering, failure: failure, resources: resources, capabilities: c.Capabilities()}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
 	actual, observeErr := c.driver.Observe(ctx)
 	if observeErr == nil && actual.Running && actual.DeploymentID == op.before.ID {
-		result.deployment = copyDeployment(op.before)
-		result.deployment.Selections = maps.Clone(actual.Selections)
-		if current.Status == Active {
-			result.status = Active
-		}
-	} else if observeErr != nil {
+		deployment := copyDeployment(op.before)
+		deployment.Selections = maps.Clone(actual.Selections)
+		result := live(deployment)
+		result.failure = failure
+		return result
+	}
+	result := outcome{status: Degraded, failure: failure, resources: resources, capabilities: c.Capabilities()}
+	if observeErr != nil {
 		result.recovery = makeFault("ObservationFailed", "select", observeErr)
 	}
 	return result

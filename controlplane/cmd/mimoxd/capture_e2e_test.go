@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"strconv"
 	"sync"
@@ -155,21 +154,14 @@ dns: {enable: false}
 		t.Fatalf("inspect after system proxy start: %+v", snapshot)
 	}
 
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondPort := listener.Addr().(*net.TCPAddr).Port
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if secondPort == firstPort {
-		secondPort++
-	}
-	call("PUT", "/v1/settings", map[string]any{"mixedPort": secondPort}, 200, nil)
+	// The stock engine reserves a fresh mixed port for every deployment while
+	// the previous one still holds its own, so a switch always moves the port.
 	switched := submit("switch", session.Payload{ProfileID: profile.ID})
-	if switched.Status != session.Succeeded || switched.Active == nil || switched.Active.MixedPort != secondPort ||
-		switched.Resources.SystemProxy.Target != fmt.Sprintf("127.0.0.1:%d", secondPort) {
+	if switched.Status != session.Succeeded || switched.Active == nil || switched.Active.MixedPort == firstPort {
+		t.Fatalf("switch did not move the mixed port: %+v", switched)
+	}
+	secondPort := switched.Active.MixedPort
+	if switched.Resources.SystemProxy.Target != fmt.Sprintf("127.0.0.1:%d", secondPort) {
 		t.Fatalf("switch did not retarget system proxy: %+v", switched)
 	}
 	if got := store.snapshot()["ProxyServer"]; !got.Equal(capture.SZ(fmt.Sprintf("127.0.0.1:%d", secondPort))) {
