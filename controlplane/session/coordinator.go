@@ -104,15 +104,15 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 	}
 	suspects := startupSuspects(state)
 	if len(suspects) > 0 || state.Status != Idle || captureErr != nil {
-		cleanupErr := captureErr
+		var engineErr error
 		if cleaner, ok := driver.(StartupCleaner); ok {
-			cleanupErr = errors.Join(cleanupErr, cleaner.CleanupStartup(ctx, suspects))
+			engineErr = cleaner.CleanupStartup(ctx, suspects)
 		}
-		cleanupErr = errors.Join(cleanupErr, driver.Stop(ctx))
+		engineErr = errors.Join(engineErr, driver.Stop(ctx))
 		obs, observeErr := driver.Observe(ctx)
-		cleanupErr = errors.Join(cleanupErr, observeErr)
+		engineErr = errors.Join(engineErr, observeErr)
 		if obs.Running {
-			cleanupErr = errors.Join(cleanupErr, errors.New("owned processes still running"))
+			engineErr = errors.Join(engineErr, errors.New("owned processes still running"))
 		}
 		state.Resources.Core = ResourceFact{Requested: false, Observed: ResourceOff, Owner: OwnerNone}
 		if obs.Running || observeErr != nil {
@@ -121,12 +121,15 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 		}
 		captureReleased := captureAdapter == nil || resourceReleased(state.Resources.SystemProxy)
 		state.Status, state.Fault, state.Active, state.Cleanup = Idle, nil, nil, nil
-		if cleanupErr != nil || !captureReleased {
-			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(cleanupErr, func() error {
+		if engineErr != nil {
+			state.Cleanup = suspects
+		}
+		if engineErr != nil || captureErr != nil || !captureReleased {
+			captureErr = errors.Join(captureErr, func() error {
 				if !captureReleased { return errors.New("system proxy ownership remains unresolved") }
 				return nil
-			}()))
-			state.Cleanup = suspects
+			}())
+			state.Status, state.Fault = Degraded, makeFault("StartupCleanupFailed", "startup", errors.Join(engineErr, captureErr))
 		}
 		for i := range state.Records {
 			r := &state.Records[i]
