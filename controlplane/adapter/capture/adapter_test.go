@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 	"errors"
+	"os"
 	"reflect"
 	"sync"
 	"testing"
@@ -243,5 +244,5 @@ func TestSnapshotEqualityIncludesRawTypeAndPresence(t *testing.T) {
 }
 
 func osWriteFile(path string,data []byte,mode uint32)error {
-	return writeReceiptFile(path,data,mode)
+	return os.WriteFile(path,data,os.FileMode(mode))
 }
