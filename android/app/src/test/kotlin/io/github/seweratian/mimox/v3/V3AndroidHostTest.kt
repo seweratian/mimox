@@ -26,13 +26,19 @@ class V3AndroidHostTest {
         var networkCallbackError: Exception? = null
         var stopCoreError: RuntimeException? = null
         var leaveForegroundError: RuntimeException? = null
+        var validateXrayError: String? = null
+        var startXrayError: String? = null
+        var xrayAlive = false
 
         val validatedCalls = mutableListOf<Triple<String, String, String>>()
+        val validatedXrayCalls = mutableListOf<Pair<String, String>>()
+        val startedXrayCalls = mutableListOf<Pair<String, String>>()
         val preparedSockets = mutableListOf<Pair<String, String>>()
         val startedFds = mutableListOf<Int>()
         val closedFds = mutableListOf<Int>()
         val stateChanges = mutableListOf<Boolean>()
         var nativeStops = 0
+        var xrayStops = 0
         var enterForegroundCalls = 0
         var leaveForegroundCalls = 0
         var registerNetCalls = 0
@@ -74,6 +80,25 @@ class V3AndroidHostTest {
             nativeStops++
             stopCoreError?.let { throw it }
         }
+
+        override fun validateXray(xrayBin: String, xrayConfigPath: String): String? {
+            validatedXrayCalls += xrayBin to xrayConfigPath
+            return validateXrayError
+        }
+
+        override fun startXray(xrayBin: String, xrayConfigPath: String): String? {
+            startedXrayCalls += xrayBin to xrayConfigPath
+            if (startXrayError != null) return startXrayError
+            xrayAlive = true
+            return null
+        }
+
+        override fun stopXray() {
+            xrayStops++
+            xrayAlive = false
+        }
+
+        override fun isXrayAlive(): Boolean = xrayAlive
 
         override fun closeFd(fd: Int) {
             closedFds += fd
@@ -399,5 +424,112 @@ class V3AndroidHostTest {
         platform.leaveForegroundError = null
         host.stop()
         assertTrue(host.observe().allStopped)
+    }
+
+    @Test
+    fun pureMihomoDeploymentNeverTouchesXrayChildLifecycle() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+
+        host.validate(startJson(xrayPath = null))
+        host.start(startJson(xrayPath = null))
+        assertEquals(emptyList<Pair<String, String>>(), platform.validatedXrayCalls)
+        assertEquals(emptyList<Pair<String, String>>(), platform.startedXrayCalls)
+        assertEquals(0, platform.xrayStops)
+        assertEquals(V3Resource.ON, host.observe().core)
+
+        host.stop()
+        assertEquals(0, platform.xrayStops)
+    }
+
+    @Test
+    fun xrayDeploymentValidatesStartsObservesCrashAndCleansUp() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        val req = startJson(xrayPath = "/data/files/v3/deployments/dep-1/xray.json")
+
+        // Missing libxray.so throws XrayMissing on both validate and start.
+        platform.defaultXray = ""
+        assertHostError("XrayMissing") { host.validate(req) }
+        assertHostError("XrayMissing") { host.start(req) }
+        assertEquals(emptyList<Pair<String, String>>(), platform.validatedXrayCalls)
+
+        // With libxray.so present: validate runs xray -test before nativeValidate.
+        platform.defaultXray = "/data/app/lib/arm64/libxray.so"
+        platform.validateXrayError = "bad outbound"
+        val valErr = assertHostError("ValidateFailed") { host.validate(req) }
+        assertTrue(valErr.message!!.contains("bad outbound"))
+        assertEquals(0, platform.validatedCalls.size)
+
+        platform.validateXrayError = null
+        host.validate(req)
+        assertEquals(listOf("/data/app/lib/arm64/libxray.so" to "/data/files/v3/deployments/dep-1/xray.json"), platform.validatedXrayCalls.takeLast(1))
+        assertEquals(1, platform.validatedCalls.size)
+
+        // Start launches Xray then TUN & nativeStart; observe reflects Xray liveness.
+        host.start(req)
+        assertEquals(1, platform.startedXrayCalls.size)
+        assertEquals(V3Resource.ON, host.observe().core)
+
+        // Unexpected Xray crash must not falsely report core ON.
+        platform.xrayAlive = false
+        assertEquals(V3Resource.UNKNOWN, host.observe().core)
+
+        // Stop cleans up both core and Xray.
+        host.stop()
+        assertEquals(1, platform.nativeStops)
+        assertEquals(1, platform.xrayStops)
+        assertTrue(host.observe().allStopped)
+    }
+
+    @Test
+    fun xrayChildIsStoppedWhenNativeStartFailsOrRevokes() {
+        val platform = FakeV3Platform().apply {
+            onNativeStart = { "mihomo refused config" }
+        }
+        val host = V3AndroidHost(platform)
+        val req = startJson(xrayPath = "/data/files/v3/deployments/dep-1/xray.json")
+
+        assertHostError("StartFailed") { host.start(req) }
+        assertEquals(1, platform.startedXrayCalls.size)
+        assertEquals(1, platform.xrayStops)
+        assertFalse(platform.xrayAlive)
+        assertTrue(host.observe().allStopped)
+
+        // Revoke during establishTun also terminates the started Xray sidecar.
+        platform.onNativeStart = null
+        platform.onEstablish = { host.onRevoked() }
+        assertHostError("Revoked") { host.start(req) }
+        assertEquals(2, platform.startedXrayCalls.size)
+        assertEquals(2, platform.xrayStops)
+        assertFalse(platform.xrayAlive)
+    }
+
+    @Test
+    fun v3TileActionStopUsesControlPlaneAndFallsBackOnlyOnError() {
+        var fallbackCalls = 0
+        routeV3ActionStop(
+            requestControlPlaneStop = { V3BridgeResult.Ok },
+            fallbackLocalStop = { fallbackCalls++ },
+        )
+        assertEquals(0, fallbackCalls)
+
+        routeV3ActionStop(
+            requestControlPlaneStop = { V3BridgeResult.Unavailable("missing .so") },
+            fallbackLocalStop = { fallbackCalls++ },
+        )
+        assertEquals(1, fallbackCalls)
+
+        routeV3ActionStop(
+            requestControlPlaneStop = { V3BridgeResult.Failed("timeout") },
+            fallbackLocalStop = { fallbackCalls++ },
+        )
+        assertEquals(2, fallbackCalls)
+
+        routeV3ActionStop(
+            requestControlPlaneStop = { throw IllegalStateException("bridge crashed") },
+            fallbackLocalStop = { fallbackCalls++ },
+        )
+        assertEquals(3, fallbackCalls)
     }
 }

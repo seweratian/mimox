@@ -53,6 +53,9 @@ object V3ControlPlaneBridge {
     /** Consent changed: [V3Grant.GRANTED] after VpnService.prepare succeeded, or REVOKED. */
     fun notifyVpnState(grant: V3Grant): V3BridgeResult = call { nativeNotifyVpnState(grant.wire) }
 
+    /** Submits a clean session stop through the Go coordinator (e.g. Quick Settings tile tap). */
+    fun requestStop(): V3BridgeResult = call { nativeRequestStop() }
+
     fun version(): String? = if (loadFailure == null) runCatching { nativeVersion() }.getOrNull() else null
 
     private inline fun call(native: () -> String?): V3BridgeResult {
@@ -75,5 +78,6 @@ object V3ControlPlaneBridge {
     private external fun nativeStop(): String?
     private external fun nativeNotifyVpnRevoked(): String?
     private external fun nativeNotifyVpnState(state: String): String?
+    private external fun nativeRequestStop(): String?
     private external fun nativeVersion(): String?
 }

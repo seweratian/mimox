@@ -52,6 +52,7 @@ func TestBuildTunConfig(t *testing.T) {
 	}
 	want := []string{
 		"PROCESS-NAME,mimox-core.exe,DIRECT", "PROCESS-NAME,xray.exe,DIRECT", "PROCESS-NAME,mimox.exe,DIRECT", "PROCESS-NAME,mimox-svc.exe,DIRECT",
+		"PROCESS-NAME,mihomo.exe,DIRECT", "PROCESS-NAME,mimoxd.exe,DIRECT",
 		"PROCESS-NAME,Game.exe,core-40001",
 		`PROCESS-PATH-WILDCARD,C:\Games\*\launcher.exe,core-40001`,
 		"PROCESS-NAME,updater.exe,DIRECT",
@@ -65,6 +66,46 @@ func TestBuildTunConfig(t *testing.T) {
 	// mihomo accepts it (parse only: no TUN is opened).
 	if _, err := executor.ParseWithBytes(b); err != nil {
 		t.Fatalf("mihomo rejects the TUN config: %v", err)
+	}
+}
+
+func TestBuildTunConfigAlwaysExemptsV3SelfPrograms(t *testing.T) {
+	req := okReq()
+	req.Rules = []Rule{
+		{Kind: "name-wildcard", Pattern: "*.exe", Action: "core"},
+	}
+	b, err := BuildTunConfig(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Rules []string `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	wildcardIdx := -1
+	for i, r := range cfg.Rules {
+		if r == "PROCESS-NAME-WILDCARD,*.exe,core" {
+			wildcardIdx = i
+			break
+		}
+	}
+	if wildcardIdx < 0 {
+		t.Fatalf("missing wildcard rule: %v", cfg.Rules)
+	}
+	for _, exe := range []string{"mihomo.exe", "mimoxd.exe", "xray.exe", "mimox.exe", "mimox-core.exe", "mimox-svc.exe"} {
+		wantRule := "PROCESS-NAME," + exe + ",DIRECT"
+		idx := -1
+		for i, r := range cfg.Rules {
+			if r == wantRule {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 || idx > wildcardIdx {
+			t.Fatalf("%s rule missing or after wildcard: %v", wantRule, cfg.Rules)
+		}
 	}
 }
 

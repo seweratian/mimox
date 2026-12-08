@@ -232,6 +232,10 @@ JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnState)(JNIEnv *env, jobject thiz
     return take_utf8(env, err);
 }
 
+JNIEXPORT jstring JNICALL NATIVE(nativeRequestStop)(JNIEnv *env, jobject thiz) {
+    return take_utf8(env, mimoxV3RequestStop());
+}
+
 JNIEXPORT jstring JNICALL NATIVE(nativeVersion)(JNIEnv *env, jobject thiz) {
     return take_utf8(env, mimoxV3Version());
 }

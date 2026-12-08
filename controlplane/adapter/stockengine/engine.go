@@ -37,6 +37,22 @@ type Adapter struct {
 
 	// gateway is fixed before first use; nil keeps every listener loopback.
 	gateway *Gateway
+	// privilegedUpstream opens an authenticated loopback SOCKS5 inbound for
+	// Windows mimox-svc without adding authentication to mixed-port.
+	privilegedUpstream bool
+}
+
+// EnablePrivilegedUpstream toggles injection of a control-plane-managed
+// authenticated loopback SOCKS5 listener into every subsequent deployment.
+// Call before the coordinator starts using the adapter.
+func (a *Adapter) EnablePrivilegedUpstream(enabled bool) {
+	a.privilegedUpstream = enabled
+}
+
+// WithPrivilegedUpstream configures an Adapter to open a dedicated
+// authenticated loopback SOCKS5 listener for Windows mimox-svc.
+func WithPrivilegedUpstream(enabled bool) func(*Adapter) {
+	return func(a *Adapter) { a.privilegedUpstream = enabled }
 }
 
 type run struct {
@@ -84,7 +100,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if err != nil {
 		return session.Deployment{}, fmt.Errorf("stock mihomo unavailable: %w", err)
 	}
-	res, err := render(ctx, candidate, a.gateway)
+	res, err := renderFor(ctx, candidate, a.gateway, a.privilegedUpstream)
 	if err != nil {
 		return session.Deployment{}, err
 	}
@@ -112,6 +128,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	d := session.Deployment{
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(path, "mihomo.yaml"),
 		WorkDir: a.home, MixedPort: res.mixed, ControllerAddr: res.controller, ControllerSecret: res.secret,
+		PrivilegedSocksPort: res.privPort, PrivilegedSocksUser: res.privUser, PrivilegedSocksPass: res.privPass,
 		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), ConfigSHA256: artifactDigest(res.mihomo),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.mihomo); err != nil {
@@ -167,6 +184,15 @@ func (a *Adapter) endpoints(d session.Deployment) ([]socksEndpoint, error) {
 		controllerPort == d.MixedPort {
 		return nil, errors.New("invalid owned deployment")
 	}
+	if d.PrivilegedSocksPort != 0 {
+		if d.PrivilegedSocksPort < 1 || d.PrivilegedSocksPort > 65535 ||
+			d.PrivilegedSocksPort == d.MixedPort || d.PrivilegedSocksPort == controllerPort ||
+			!validPrivilegedAccount(d.PrivilegedSocksUser) || !validPrivilegedAccount(d.PrivilegedSocksPass) {
+			return nil, errors.New("invalid privileged upstream listener binding")
+		}
+	} else if d.PrivilegedSocksUser != "" || d.PrivilegedSocksPass != "" {
+		return nil, errors.New("privileged upstream credentials without port")
+	}
 	root := filepath.Join(a.deployments, d.ID)
 	if d.ConfigPath != filepath.Join(root, "mihomo.yaml") {
 		return nil, errors.New("mihomo artifact is outside this deployment")
@@ -189,11 +215,25 @@ func (a *Adapter) endpoints(d session.Deployment) ([]socksEndpoint, error) {
 		return nil, err
 	}
 	for _, endpoint := range endpoints {
-		if endpoint.port == d.MixedPort || endpoint.port == controllerPort {
+		if endpoint.port == d.MixedPort || endpoint.port == controllerPort ||
+			(d.PrivilegedSocksPort != 0 && endpoint.port == d.PrivilegedSocksPort) {
 			return nil, errors.New("deployment listener bindings collide")
 		}
 	}
 	return endpoints, nil
+}
+
+func validPrivilegedAccount(s string) bool {
+	if len(s) < 8 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Adapter) active() *run {
@@ -334,7 +374,11 @@ func verifyMihomoListeners(r *run) error {
 	if err != nil {
 		return err
 	}
-	if err := ownsTCP(r.primary.cmd.Process, []int{r.deploy.MixedPort, controller}); err != nil {
+	ports := []int{r.deploy.MixedPort, controller}
+	if r.deploy.PrivilegedSocksPort != 0 {
+		ports = append(ports, r.deploy.PrivilegedSocksPort)
+	}
+	if err := ownsTCP(r.primary.cmd.Process, ports); err != nil {
 		return fmt.Errorf("verify mihomo listener ownership: %w", err)
 	}
 	if r.gatewayPort != 0 {
@@ -355,6 +399,16 @@ func (a *Adapter) gatewayPort() int {
 func probeOwnedMihomo(ctx context.Context, r *run) (map[string]string, error) {
 	if err := verifyMihomoListeners(r); err != nil {
 		return nil, err
+	}
+	if r.deploy.PrivilegedSocksPort != 0 {
+		ep := socksEndpoint{
+			port:     r.deploy.PrivilegedSocksPort,
+			user:     r.deploy.PrivilegedSocksUser,
+			password: r.deploy.PrivilegedSocksPass,
+		}
+		if err := probeSOCKS(ctx, ep); err != nil {
+			return nil, fmt.Errorf("authenticate privileged SOCKS inbound: %w", err)
+		}
 	}
 	return observeMihomo(ctx, r.deploy)
 }

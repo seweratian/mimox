@@ -97,3 +97,94 @@ func TestCLIWaitsForReceiptAndKeepsWireCountersExact(t *testing.T) {
 		t.Fatal("unknown inspect option accepted")
 	}
 }
+
+func TestCLIPrivilegedCommandsAndStatusDisplay(t *testing.T) {
+	dir := t.TempDir()
+	owner, err := localhost.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close() })
+	listener, token, err := owner.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var submitted []session.Request
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/session/inspect":
+			_ = json.NewEncoder(w).Encode(session.Snapshot{
+				Status:       session.Active,
+				CatalogEpoch: 1,
+				Generation:   2,
+				Capabilities: session.Capabilities{
+					SystemProxySupported: true,
+					Privileged: &session.PrivilegedCapabilities{
+						ServiceAvailable:   true,
+						ServiceVersion:     "5",
+						TunSupported:       true,
+						ProxifierSupported: true,
+						NdisAvailable:      true,
+					},
+				},
+				Resources: session.Resources{
+					Core:        session.ResourceFact{Requested: true, Observed: session.ResourceOn, Owner: session.OwnerMimoX},
+					SystemProxy: session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone},
+					Privileged:  &session.ResourceFact{Requested: true, Observed: session.ResourceOn, Owner: session.OwnerMimoX, Target: "tun:d1"},
+				},
+			})
+		case "POST /v1/session/submit":
+			var req session.Request
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			submitted = append(submitted, req)
+			_ = json.NewEncoder(w).Encode(session.Receipt{Status: session.Succeeded, ClientID: req.ClientID, RequestID: req.RequestID})
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	done := make(chan struct{})
+	go func() { _ = server.Serve(listener); close(done) }()
+	t.Cleanup(func() { _ = server.Close(); <-done })
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"--data-dir", dir, "status"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("Privileged service: available true  version 5  tun true  proxify true  ndis true")) ||
+		!bytes.Contains(out.Bytes(), []byte("Privileged: on  owner mimox  requested true  target tun:d1")) {
+		t.Fatalf("status output missing privileged info:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "connect", "7", "--privileged=tun_only"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "privileged", "set", "proxify"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(submitted) != 2 {
+		t.Fatalf("submitted = %+v", submitted)
+	}
+	if submitted[0].Command != "start" || submitted[0].Payload.ProfileID != 7 ||
+		submitted[0].Payload.Privileged == nil || submitted[0].Payload.Privileged.Mode != session.PrivilegedTunOnly {
+		t.Fatalf("connect payload = %+v", submitted[0])
+	}
+	if submitted[1].Command != "set_privileged" ||
+		submitted[1].Payload.Privileged == nil || submitted[1].Payload.Privileged.Mode != session.PrivilegedProxify {
+		t.Fatalf("privileged set payload = %+v", submitted[1])
+	}
+}

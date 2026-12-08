@@ -31,7 +31,7 @@ import (
 const PipeName = `\\.\pipe\mimox-svc`
 
 // Programs that always go DIRECT from the TUN (anti-loop, SPEC §6.2).
-var selfPrograms = []string{"mimox-core.exe", "xray.exe", "mimox.exe", "mimox-svc.exe"}
+var selfPrograms = []string{"mimox-core.exe", "xray.exe", "mimox.exe", "mimox-svc.exe", "mihomo.exe", "mimoxd.exe"}
 
 // Rule is one per-program rule (SPEC §6.5.7).
 type Rule struct {

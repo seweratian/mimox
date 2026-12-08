@@ -170,14 +170,22 @@ class V3Controller extends ChangeNotifier {
   /// On Android V3 ([hostBridge] set), requests VPN consent first and aborts
   /// without submitting when declined; [forceSystemProxy] pins `systemProxy`
   /// to `true`.
-  Future<void> connect(String profileId, {bool? systemProxy}) {
+  Future<void> connect(
+    String profileId, {
+    bool? systemProxy,
+    V3PrivilegedIntent? privileged,
+  }) {
     final live = sessionSnapshot?.active != null;
     final effectiveProxy = forceSystemProxy ? true : systemProxy;
     return _guard(() async {
       await _ensureVpnConsent();
       await _submitCommand(
         live ? 'switch' : 'start',
-        V3Payload(profileId: profileId, systemProxy: effectiveProxy),
+        V3Payload(
+          profileId: profileId,
+          systemProxy: effectiveProxy,
+          privileged: privileged,
+        ),
       );
     });
   }
@@ -213,6 +221,25 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> setSystemProxy(bool enabled) =>
       _command('setSystemProxy', V3Payload(systemProxy: enabled));
+
+  Future<void> setPrivilegedMode(
+    String mode, {
+    String? stack,
+    int? mtu,
+    bool? ipv6,
+    List<V3PrivilegedRule>? rules,
+  }) => _command(
+    'set_privileged',
+    V3Payload(
+      privileged: V3PrivilegedIntent(
+        mode: mode,
+        stack: stack,
+        mtu: mtu,
+        ipv6: ipv6,
+        rules: rules,
+      ),
+    ),
+  );
 
   /// [restore]: write back the saved original values; otherwise keep the
   /// current values and forget MimoX's receipt.

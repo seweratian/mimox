@@ -107,6 +107,29 @@ func TestMatch(t *testing.T) {
 	}
 }
 
+func TestMatchExcludesV3SelfProgramsEvenUnderWildcard(t *testing.T) {
+	rules := []Rule{
+		{Kind: "name-wildcard", Pattern: "*.exe", Target: Target{Action: "core"}},
+	}
+	for _, p := range []string{
+		`C:\MimoX\mihomo.exe`,
+		`C:\MimoX\MIHOMO.EXE`,
+		`C:\MimoX\mimoxd.exe`,
+		`D:\bin\MiMoXd.exe`,
+		`C:\MimoX\xray.exe`,
+		`C:\MimoX\mimox.exe`,
+		`C:\MimoX\mimox-core.exe`,
+		`C:\MimoX\mimox-svc.exe`,
+	} {
+		if got := Match(rules, p); got != nil {
+			t.Errorf("self program %s matched rule %+v", p, got)
+		}
+	}
+	if got := Match(rules, `C:\Apps\curl.exe`); got == nil || got.Target.Action != "core" {
+		t.Fatalf("normal program should still match wildcard: %+v", got)
+	}
+}
+
 func newRedirector(rules []Rule) *Redirector {
 	return &Redirector{
 		NAT: NewNAT(61000, 61010), Owners: NewOwners(),

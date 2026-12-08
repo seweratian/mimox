@@ -87,3 +87,128 @@ func TestControlPlaneServesThePrivateAPIAndRoutesSystemEvents(t *testing.T) {
 		t.Fatalf("repeated stop = %v", err)
 	}
 }
+
+type runningHost struct {
+	mu    sync.Mutex
+	state androidhost.HostState
+	stops int
+}
+
+func newRunningHost() *runningHost {
+	return &runningHost{
+		state: androidhost.HostState{
+			Grant:             androidhost.GrantGranted,
+			VPNInterface:      session.ResourceOff,
+			ForegroundService: session.ResourceOff,
+			Core:              session.ResourceOff,
+		},
+	}
+}
+
+func (*runningHost) Validate(context.Context, androidhost.StartRequest) error { return nil }
+
+func (h *runningHost) Start(_ context.Context, r androidhost.StartRequest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.state = androidhost.HostState{
+		Grant:             androidhost.GrantGranted,
+		DeploymentID:      r.DeploymentID,
+		VPNInterface:      session.ResourceOn,
+		ForegroundService: session.ResourceOn,
+		Core:              session.ResourceOn,
+	}
+	return nil
+}
+
+func (h *runningHost) Stop(context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stops++
+	h.state.DeploymentID = ""
+	h.state.VPNInterface = session.ResourceOff
+	h.state.ForegroundService = session.ResourceOff
+	h.state.Core = session.ResourceOff
+	return nil
+}
+
+func (h *runningHost) Observe(context.Context) (androidhost.HostState, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state, nil
+}
+
+func TestRequestStopSettlesRunningSessionToIdleAndIsIdempotent(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	host := newRunningHost()
+	if err := startInstance(dir, host); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stopInstance() })
+
+	// Idempotent when already Idle.
+	if err := requestStop(); err != nil {
+		t.Fatalf("idle requestStop = %v", err)
+	}
+
+	client, err := localhost.Connect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	// Import a minimal profile and start a session.
+	res, err := client.Do(t.Context(), http.MethodPost, "/v1/profiles/import", map[string]any{
+		"name":    "p",
+		"content": []byte("proxies:\n  - {name: p1, type: socks5, server: 192.0.2.1, port: 1080}\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var imported struct {
+		ID session.Counter `json:"id"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&imported)
+	res.Body.Close()
+
+	// Submit start (systemProxy: true) and wait until Active or Degraded (fake host has no Unix controller socket, so start activates host & then observes).
+	res, err = client.Do(t.Context(), http.MethodGet, "/v1/session/inspect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap session.Snapshot
+	_ = json.NewDecoder(res.Body).Decode(&snap)
+	res.Body.Close()
+
+	on := true
+	res, err = client.Do(t.Context(), http.MethodPost, "/v1/session/submit", session.Request{
+		ClientID: "c", RequestID: "start-1", CatalogEpoch: snap.CatalogEpoch, ExpectedGeneration: snap.Generation,
+		Command: "start", Payload: session.Payload{ProfileID: imported.ID, SystemProxy: &on},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	// requestStop must settle the session cleanly to Idle without error.
+	if err := requestStop(); err != nil {
+		t.Fatalf("active requestStop = %v", err)
+	}
+	res, err = client.Do(t.Context(), http.MethodGet, "/v1/session/inspect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after session.Snapshot
+	_ = json.NewDecoder(res.Body).Decode(&after)
+	res.Body.Close()
+	if after.Status != session.Idle || after.Active != nil {
+		t.Fatalf("after requestStop = %+v, want Idle", after)
+	}
+	// Second call while Idle stays idempotent.
+	if err := requestStop(); err != nil {
+		t.Fatalf("second requestStop = %v", err)
+	}
+}

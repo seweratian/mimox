@@ -16,6 +16,7 @@ type outcome struct {
 	failure, recovery *Fault
 	resources         Resources
 	capabilities      Capabilities
+	privilegedIntent  *PrivilegedIntent
 }
 
 func (c *Coordinator) run(op *operation) {
@@ -29,6 +30,8 @@ func (c *Coordinator) run(op *operation) {
 		result = c.selectProxy(op)
 	case "setSystemProxy":
 		result = c.setSystemProxy(op)
+	case "set_privileged":
+		result = c.setPrivileged(op)
 	case "repairSystemProxy":
 		result = c.repairSystemProxy(op)
 	case "stop":
@@ -83,23 +86,45 @@ func (c *Coordinator) deploy(op *operation) outcome {
 
 	current := c.readState()
 	requested := systemProxyRequested(req.Payload, op.before, current.Resources)
+	desiredPriv := privilegedIntentRequested(req.Payload, op.before, current.PrivilegedIntent)
 	fact, captureErr := c.reconcileSystemProxy(op.ctx, actual, requested)
-	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: c.Capabilities()}
+	privFact, privErr := c.reconcilePrivileged(op.ctx, actual, desiredPriv)
+	res := outcome{
+		status:           Active,
+		deployment:       actual,
+		resources:        current.Resources,
+		capabilities:     c.capabilities(op.ctx),
+		privilegedIntent: desiredPriv,
+	}
 	res.resources.Core = coreOn()
 	res.resources.SystemProxy = fact
+	res.resources.Privileged = privFact
 	if !c.proxySettled(fact, captureErr, requested, actual) {
 		res.status = Degraded
 		res.failure = captureFailure(fact, captureErr, "apply")
 	}
+	if !c.privilegedSettled(privFact, privErr, desiredPriv, actual) {
+		res.status = Degraded
+		pf := privilegedFailure(privFact, privErr, "apply")
+		if res.failure == nil {
+			res.failure = pf
+		} else {
+			res.recovery = pf
+		}
+	}
 	return res
 }
 
-// Capabilities reports which system resources this host can capture.
+// Capabilities reports which system and privileged resources this host can capture.
 func (c *Coordinator) Capabilities() Capabilities {
-	if c.capture == nil {
-		return Capabilities{}
-	}
-	return c.capture.Capabilities()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return c.capabilities(ctx)
+}
+
+// CapabilitiesWithContext is like Capabilities, honoring ctx cancellation.
+func (c *Coordinator) CapabilitiesWithContext(ctx context.Context) Capabilities {
+	return c.capabilities(ctx)
 }
 
 func (c *Coordinator) recordDesired(op *operation, d Deployment) error {
@@ -150,8 +175,14 @@ func (c *Coordinator) stopWaiting() bool {
 func (c *Coordinator) recover(op *operation, stage string, err error, changed bool) outcome {
 	current := c.readState()
 	requested := current.Resources.SystemProxy.Requested
-	result := outcome{status: Idle, failure: makeFault("DeployFailed", stage, err),
-		resources: current.Resources, capabilities: c.Capabilities()}
+	prevPriv := current.PrivilegedIntent
+	result := outcome{
+		status:           Idle,
+		failure:          makeFault("DeployFailed", stage, err),
+		resources:        current.Resources,
+		capabilities:     c.capabilities(op.stopCtx),
+		privilegedIntent: prevPriv,
+	}
 	if c.stopWaiting() {
 		result.status = Recovering
 		return result
@@ -162,11 +193,17 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 		if actual, confirmErr := c.confirm(ctx, op.before); confirmErr == nil {
 			result.deployment = actual
 			fact, captureErr := c.reconcileSystemProxy(ctx, actual, requested)
+			privFact, privErr := c.reconcilePrivileged(ctx, actual, prevPriv)
 			result.resources.Core = coreOn()
 			result.resources.SystemProxy = fact
+			result.resources.Privileged = privFact
+			result.capabilities = c.capabilities(ctx)
 			if !c.proxySettled(fact, captureErr, requested, actual) {
 				result.status = Degraded
 				result.recovery = captureFailure(fact, captureErr, "rollback")
+			} else if !c.privilegedSettled(privFact, privErr, prevPriv, actual) {
+				result.status = Degraded
+				result.recovery = privilegedFailure(privFact, privErr, "rollback")
 			} else {
 				result.status = Active
 			}
@@ -180,12 +217,19 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 		return result
 	}
 	if op.before == nil {
+		privFact, privErr := c.releasePrivileged(ctx)
 		fact, captureErr := c.releaseSystemProxy(ctx)
 		result.resources.Core = coreOff()
 		result.resources.SystemProxy = fact
+		result.resources.Privileged = privFact
+		result.privilegedIntent = nil
+		result.capabilities = c.capabilities(ctx)
 		if !c.proxySettled(fact, captureErr, false, nil) {
 			result.status = Degraded
 			result.recovery = captureFailure(fact, captureErr, "rollback-release")
+		} else if !c.privilegedSettled(privFact, privErr, nil, nil) {
+			result.status = Degraded
+			result.recovery = privilegedFailure(privFact, privErr, "rollback-release")
 		}
 		return result
 	}
@@ -196,30 +240,44 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 	}
 	if activateErr := c.driver.Activate(ctx, *op.before); activateErr != nil {
 		cleanup := c.driver.Stop(ctx)
+		privFact, privErr := c.releasePrivileged(ctx)
 		fact, captureErr := c.releaseSystemProxy(ctx)
 		result.status = Degraded
-		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(activateErr, cleanup, captureErr))
+		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(activateErr, cleanup, privErr, captureErr))
 		result.resources.Core = coreUnknown("restore", errors.Join(activateErr, cleanup))
 		result.resources.SystemProxy = fact
+		result.resources.Privileged = privFact
+		result.privilegedIntent = nil
+		result.capabilities = c.capabilities(ctx)
 		return result
 	}
 	actual, confirmErr := c.confirm(ctx, op.before)
 	if confirmErr != nil {
 		cleanup := c.driver.Stop(ctx)
+		privFact, privErr := c.releasePrivileged(ctx)
 		fact, captureErr := c.releaseSystemProxy(ctx)
 		result.status = Degraded
-		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(confirmErr, cleanup, captureErr))
+		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(confirmErr, cleanup, privErr, captureErr))
 		result.resources.Core = coreUnknown("restore", errors.Join(confirmErr, cleanup))
 		result.resources.SystemProxy = fact
+		result.resources.Privileged = privFact
+		result.privilegedIntent = nil
+		result.capabilities = c.capabilities(ctx)
 		return result
 	}
 	fact, captureErr := c.reconcileSystemProxy(ctx, actual, requested)
+	privFact, privErr := c.reconcilePrivileged(ctx, actual, prevPriv)
 	result.deployment = actual
 	result.resources.Core = coreOn()
 	result.resources.SystemProxy = fact
+	result.resources.Privileged = privFact
+	result.capabilities = c.capabilities(ctx)
 	if !c.proxySettled(fact, captureErr, requested, actual) {
 		result.status = Degraded
 		result.recovery = captureFailure(fact, captureErr, "rollback")
+	} else if !c.privilegedSettled(privFact, privErr, prevPriv, actual) {
+		result.status = Degraded
+		result.recovery = privilegedFailure(privFact, privErr, "rollback")
 	} else {
 		result.status = Active
 	}
@@ -229,14 +287,19 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 func (c *Coordinator) selectProxy(op *operation) outcome {
 	req := op.request
 	group, member := req.Payload.Group, req.Payload.Member
-	resources := c.readState().Resources
-	// A selection does not touch the system proxy; keep its outstanding
-	// issue, if any, so the session stays Degraded with the same fault.
+	current := c.readState()
+	resources := current.Resources
+	prevPriv := current.PrivilegedIntent
+	caps := c.capabilities(op.ctx)
+	// A selection does not touch system proxy or privileged capture; keep any
+	// outstanding issue so the session stays Degraded with the same fault.
 	live := func(deployment *Deployment) outcome {
-		res := outcome{status: Active, deployment: deployment, resources: resources, capabilities: c.Capabilities()}
+		res := outcome{status: Active, deployment: deployment, resources: resources, capabilities: caps, privilegedIntent: prevPriv}
 		proxy := resources.SystemProxy
 		if !c.proxySettled(proxy, nil, proxy.Requested, deployment) {
 			res.status, res.recovery = Degraded, captureFailure(proxy, nil, "systemProxy")
+		} else if !c.privilegedSettled(resources.Privileged, nil, prevPriv, deployment) {
+			res.status, res.recovery = Degraded, privilegedFailure(resources.Privileged, nil, privilegedStage)
 		}
 		return res
 	}
@@ -255,7 +318,7 @@ func (c *Coordinator) selectProxy(op *operation) outcome {
 	}
 	failure := makeFault("SelectionFailed", "select", err)
 	if c.stopWaiting() {
-		return outcome{status: Recovering, failure: failure, resources: resources, capabilities: c.Capabilities()}
+		return outcome{status: Recovering, failure: failure, resources: resources, capabilities: caps, privilegedIntent: prevPriv}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
@@ -267,7 +330,7 @@ func (c *Coordinator) selectProxy(op *operation) outcome {
 		result.failure = failure
 		return result
 	}
-	result := outcome{status: Degraded, failure: failure, resources: resources, capabilities: c.Capabilities()}
+	result := outcome{status: Degraded, failure: failure, resources: resources, capabilities: caps, privilegedIntent: prevPriv}
 	if observeErr != nil {
 		result.recovery = makeFault("ObservationFailed", "select", observeErr)
 	}
@@ -277,19 +340,23 @@ func (c *Coordinator) selectProxy(op *operation) outcome {
 func (c *Coordinator) setSystemProxy(op *operation) outcome {
 	current := c.readState()
 	deployment := copyDeployment(current.Active)
+	caps := c.capabilities(op.ctx)
 	actual, err := c.confirm(op.ctx, deployment)
 	if err != nil {
 		return outcome{status: Degraded, deployment: deployment, failure: makeFault("EngineUnconfirmed", "systemProxy", err),
-			resources: current.Resources, capabilities: c.Capabilities()}
+			resources: current.Resources, capabilities: caps, privilegedIntent: current.PrivilegedIntent}
 	}
 	requested := *op.request.Payload.SystemProxy
 	fact, captureErr := c.reconcileSystemProxy(op.ctx, actual, requested)
-	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: c.Capabilities()}
+	res := outcome{status: Active, deployment: actual, resources: current.Resources, capabilities: caps, privilegedIntent: current.PrivilegedIntent}
 	res.resources.Core = coreOn()
 	res.resources.SystemProxy = fact
 	if !c.proxySettled(fact, captureErr, requested, actual) {
 		res.status = Degraded
 		res.failure = captureFailure(fact, captureErr, "setSystemProxy")
+	} else if !c.privilegedSettled(res.resources.Privileged, nil, current.PrivilegedIntent, actual) {
+		res.status = Degraded
+		res.recovery = privilegedFailure(res.resources.Privileged, nil, privilegedStage)
 	}
 	return res
 }
@@ -299,7 +366,7 @@ func (c *Coordinator) setSystemProxy(op *operation) outcome {
 // so a stopped session can leave Degraded.
 func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 	current := c.readState()
-	res := outcome{status: Active, resources: current.Resources, capabilities: c.Capabilities()}
+	res := outcome{status: Active, resources: current.Resources, capabilities: c.capabilities(op.ctx), privilegedIntent: current.PrivilegedIntent}
 	var engineErr error
 	if current.Active != nil {
 		actual, err := c.confirm(op.ctx, current.Active)
@@ -340,18 +407,28 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 
 func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
 	current := c.readState()
-	res := outcome{status: Idle, resources: current.Resources, capabilities: c.Capabilities()}
-	// The system proxy is released before the engine it points at.
+	res := outcome{status: Idle, resources: current.Resources, capabilities: c.capabilities(ctx)}
+	// Release privileged capture and system proxy before the engine they point at.
+	privFact, privErr := c.releasePrivileged(ctx)
+	res.resources.Privileged = privFact
 	fact, captureErr := c.releaseSystemProxy(ctx)
 	res.resources.SystemProxy = fact
 	core, engineErr := c.releaseEngine(ctx, current.Cleanup, "stop")
 	res.resources.Core = core
+	res.capabilities = c.capabilities(ctx)
 	proxyReleased := c.proxySettled(fact, captureErr, false, nil)
-	if engineErr == nil && proxyReleased {
+	privReleased := c.privilegedSettled(privFact, privErr, nil, nil)
+	if engineErr == nil && proxyReleased && privReleased {
 		return res
 	}
 	res.status = Degraded
-	res.failure = makeFault("StopFailed", "stop", errors.Join(engineErr, captureErr))
+	res.failure = makeFault("StopFailed", "stop", errors.Join(engineErr, privErr, captureErr))
+	if !privReleased {
+		res.recovery = privilegedFailure(privFact, privErr, "stop-release")
+		if res.failure == nil {
+			res.failure = res.recovery
+		}
+	}
 	if !proxyReleased {
 		res.recovery = captureFailure(fact, captureErr, "stop-release")
 		if res.failure == nil {
@@ -362,6 +439,7 @@ func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
 		if obs, err := c.driver.Observe(ctx); err == nil && obs.Running && obs.DeploymentID == before.ID {
 			res.deployment = copyDeployment(before)
 			res.deployment.Selections = maps.Clone(obs.Selections)
+			res.privilegedIntent = current.PrivilegedIntent
 		}
 	}
 	return res
@@ -381,9 +459,14 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 			receipt.Status = Failed
 		}
 		receipt.Failure, receipt.RecoveryFailure, receipt.Active = res.failure, res.recovery, view(res.deployment)
-		receipt.Capabilities, receipt.Resources = res.capabilities, cloneResources(res.resources)
+		receipt.Capabilities, receipt.Resources = cloneCapabilities(res.capabilities), cloneResources(res.resources)
 		s.Active, s.Status, s.Fault = res.deployment, res.status, res.recovery
-		s.Capabilities, s.Resources = res.capabilities, cloneResources(res.resources)
+		s.Capabilities, s.Resources = cloneCapabilities(res.capabilities), cloneResources(res.resources)
+		if res.deployment == nil {
+			s.PrivilegedIntent = nil
+		} else {
+			s.PrivilegedIntent = clonePrivilegedIntent(res.privilegedIntent)
+		}
 		if (r.Command == "stop" || r.Command == "repairSystemProxy") &&
 			res.resources.Core.Observed == ResourceOff && res.resources.Core.Owner == OwnerNone {
 			s.Cleanup = nil
@@ -472,7 +555,8 @@ func (c *Coordinator) drain() {
 	s := c.readState()
 	result := c.stop(ctx, s.Active)
 	s.Status, s.Active, s.Fault = result.status, result.deployment, result.failure
-	s.Capabilities, s.Resources = result.capabilities, cloneResources(result.resources)
+	s.Capabilities, s.Resources = cloneCapabilities(result.capabilities), cloneResources(result.resources)
+	s.PrivilegedIntent = clonePrivilegedIntent(result.privilegedIntent)
 	if result.resources.Core.Observed == ResourceOff {
 		s.Cleanup = nil
 	}

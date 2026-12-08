@@ -37,13 +37,14 @@ type Request struct {
 	Payload            Payload `json:"payload"`
 }
 
-// Payload describes the desired profile or online group change.
+// Payload describes the desired profile, capture intent or online group change.
 type Payload struct {
-	ProfileID   Counter `json:"profileId,omitempty"`
-	Group       string  `json:"group,omitempty"`
-	Member      string  `json:"member,omitempty"`
-	SystemProxy *bool   `json:"systemProxy,omitempty"`
-	Action      string  `json:"action,omitempty"`
+	ProfileID   Counter           `json:"profileId,omitempty"`
+	Group       string            `json:"group,omitempty"`
+	Member      string            `json:"member,omitempty"`
+	SystemProxy *bool             `json:"systemProxy,omitempty"`
+	Action      string            `json:"action,omitempty"`
+	Privileged  *PrivilegedIntent `json:"privileged,omitempty"`
 }
 
 // Candidate is a compiled plan and its input bindings, before host adaptation.
@@ -60,19 +61,22 @@ type Planner func(context.Context, int64) (Candidate, error)
 // Deployment is a private receipt for exact, restorable engine artifacts.
 // It is persisted by the session store and deliberately omitted from API views.
 type Deployment struct {
-	ID               string            `json:"deploymentId"`
-	PlanID           string            `json:"planId"`
-	ProfileID        int64             `json:"profileId,string"`
-	ConfigPath       string            `json:"configPath"`
-	XrayPath         string            `json:"xrayPath,omitempty"`
-	WorkDir          string            `json:"workDir"`
-	ControllerAddr   string            `json:"controllerAddr"`
-	ControllerSecret string            `json:"controllerSecret"`
-	ConfigSHA256     string            `json:"configSha256"`
-	XraySHA256       string            `json:"xraySha256,omitempty"`
-	MixedPort        int               `json:"mixedPort"`
-	Bindings         map[string]any    `json:"bindings"`
-	Selections       map[string]string `json:"selections"`
+	ID                  string            `json:"deploymentId"`
+	PlanID              string            `json:"planId"`
+	ProfileID           int64             `json:"profileId,string"`
+	ConfigPath          string            `json:"configPath"`
+	XrayPath            string            `json:"xrayPath,omitempty"`
+	WorkDir             string            `json:"workDir"`
+	ControllerAddr      string            `json:"controllerAddr"`
+	ControllerSecret    string            `json:"controllerSecret"`
+	ConfigSHA256        string            `json:"configSha256"`
+	XraySHA256          string            `json:"xraySha256,omitempty"`
+	MixedPort           int               `json:"mixedPort"`
+	PrivilegedSocksPort int               `json:"privilegedSocksPort,omitempty"`
+	PrivilegedSocksUser string            `json:"privilegedSocksUser,omitempty"`
+	PrivilegedSocksPass string            `json:"privilegedSocksPass,omitempty"`
+	Bindings            map[string]any    `json:"bindings"`
+	Selections          map[string]string `json:"selections"`
 }
 
 // DeploymentView is the verified portion of a deployment safe for clients.
@@ -174,14 +178,15 @@ type Record struct {
 
 // State is the private on-disk journal image.
 type State struct {
-	Cleanup      []Deployment `json:"cleanup,omitempty"`
-	Generation   Counter      `json:"generation"`
-	Status       string       `json:"status"`
-	Active       *Deployment  `json:"active,omitempty"`
-	Fault        *Fault       `json:"fault,omitempty"`
-	Capabilities Capabilities `json:"capabilities"`
-	Resources    Resources    `json:"resources"`
-	Records      []Record     `json:"records"`
+	Cleanup          []Deployment      `json:"cleanup,omitempty"`
+	Generation       Counter           `json:"generation"`
+	Status           string            `json:"status"`
+	Active           *Deployment       `json:"active,omitempty"`
+	Fault            *Fault            `json:"fault,omitempty"`
+	Capabilities     Capabilities      `json:"capabilities"`
+	Resources        Resources         `json:"resources"`
+	PrivilegedIntent *PrivilegedIntent `json:"privilegedIntent,omitempty"`
+	Records          []Record          `json:"records"`
 }
 
 // Storage commits complete journal images atomically. An absent file is a

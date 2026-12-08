@@ -73,7 +73,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			}
 		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/statefile", "adapter/stockengine", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/statefile", "adapter/stockengine", "adapter/winsvc", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
