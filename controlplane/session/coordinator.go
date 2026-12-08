@@ -106,7 +106,7 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 	if len(suspects) > 0 || state.Status != Idle || captureErr != nil {
 		cleanupErr := captureErr
 		if cleaner, ok := driver.(StartupCleaner); ok {
-			cleanupErr = cleaner.CleanupStartup(ctx, suspects)
+			cleanupErr = errors.Join(cleanupErr, cleaner.CleanupStartup(ctx, suspects))
 		}
 		cleanupErr = errors.Join(cleanupErr, driver.Stop(ctx))
 		obs, observeErr := driver.Observe(ctx)
