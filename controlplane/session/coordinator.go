@@ -103,10 +103,17 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 		state.Status = Idle
 	}
 	suspects := startupSuspects(state)
-	if len(suspects) > 0 || state.Status != Idle || captureErr != nil {
+	captureReleased := resourceReleased(state.Resources.SystemProxy)
+	if len(suspects) > 0 || state.Status != Idle || captureErr != nil ||
+		!captureReleased || state.Resources.Core.Observed != ResourceOff {
 		var engineErr error
-		if cleaner, ok := driver.(StartupCleaner); ok {
-			engineErr = cleaner.CleanupStartup(ctx, suspects)
+		if len(suspects) > 0 {
+			cleaner, ok := driver.(StartupCleaner)
+			if !ok {
+				engineErr = errors.New("adapter cannot prove release of previous deployment")
+			} else {
+				engineErr = cleaner.CleanupStartup(ctx, suspects)
+			}
 		}
 		engineErr = errors.Join(engineErr, driver.Stop(ctx))
 		obs, observeErr := driver.Observe(ctx)
@@ -119,7 +126,6 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 			state.Resources.Core = ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown,
 				Reason: &ResourceReason{Code: "EngineReleaseUnconfirmed", Stage: "startup", Message: "engine release could not be confirmed"}}
 		}
-		captureReleased := resourceReleased(state.Resources.SystemProxy)
 		state.Status, state.Fault, state.Active, state.Cleanup = Idle, nil, nil, nil
 		if engineErr != nil {
 			state.Cleanup = suspects
