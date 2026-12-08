@@ -371,7 +371,6 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
 	_ = c.enter(context.Background())
-	defer c.leave()
 	s := c.readState()
 	r := op.request
 	i := recordIndex(s, r.ClientID, r.RequestID, r.CatalogEpoch)
@@ -402,9 +401,30 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 		}
 	}
 	c.running, c.stopNext = c.stopNext, nil
+	var recDone chan struct{}
+	if c.running == nil && c.reconcileWanted && !c.draining {
+		c.reconcileWanted = false
+		recDone = make(chan struct{})
+		c.reconciling = recDone
+	}
+	nextOp := c.running
+	c.leave()
+	if recDone != nil {
+		epoch := r.CatalogEpoch
+		if cur, err := c.epoch(ctx); err == nil {
+			epoch = Counter(cur)
+		}
+		c.recheck(ctx, epoch)
+		_ = c.enter(context.Background())
+		if c.reconciling == recDone {
+			c.reconciling = nil
+		}
+		c.leave()
+		close(recDone)
+	}
 	close(op.done)
-	if c.running != nil {
-		go c.run(c.running)
+	if nextOp != nil {
+		go c.run(nextOp)
 	}
 }
 
@@ -435,11 +455,17 @@ func (c *Coordinator) drain() {
 	for {
 		_ = c.enter(context.Background())
 		op := c.running
+		rec := c.reconciling
 		c.leave()
-		if op == nil {
-			break
+		if op != nil {
+			<-op.done
+			continue
 		}
-		<-op.done
+		if rec != nil {
+			<-rec
+			continue
+		}
+		break
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()

@@ -68,6 +68,7 @@ func startControlPlane(dataDir string, bridge androidhost.HostBridge) (_ *contro
 	if err != nil {
 		return nil, err
 	}
+	adapter.SetReconciler(coordinator.Reconcile)
 	closers = append(closers, func() error {
 		quit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()

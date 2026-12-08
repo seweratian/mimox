@@ -6,11 +6,24 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'v3_client.dart';
+import 'v3_host_bridge.dart';
 
 class V3Controller extends ChangeNotifier {
-  V3Controller(this.api, {this.refreshEvery = const Duration(seconds: 3)});
+  V3Controller(
+    this.api, {
+    this.refreshEvery = const Duration(seconds: 3),
+    this.hostBridge,
+    this.forceSystemProxy = false,
+  });
 
   final V3Api api;
+
+  /// Optional Android V3 host bridge (`mimox/v3`). Null on desktop.
+  final V3HostBridge? hostBridge;
+
+  /// When true (Android VPN mode), connect/switch always sends
+  /// `systemProxy: true` because capture is the VPN TUN itself.
+  final bool forceSystemProxy;
 
   /// How often the session is re-inspected; inspection is what notices an
   /// external program changing the system proxy.
@@ -154,19 +167,46 @@ class V3Controller extends ChangeNotifier {
   });
 
   /// Starts [profileId], or switches to it when a deployment is live.
+  /// On Android V3 ([hostBridge] set), requests VPN consent first and aborts
+  /// without submitting when declined; [forceSystemProxy] pins `systemProxy`
+  /// to `true`.
   Future<void> connect(String profileId, {bool? systemProxy}) {
     final live = sessionSnapshot?.active != null;
-    return _command(
-      live ? 'switch' : 'start',
-      V3Payload(profileId: profileId, systemProxy: systemProxy),
-    );
+    final effectiveProxy = forceSystemProxy ? true : systemProxy;
+    return _guard(() async {
+      await _ensureVpnConsent();
+      await _submitCommand(
+        live ? 'switch' : 'start',
+        V3Payload(profileId: profileId, systemProxy: effectiveProxy),
+      );
+    });
   }
 
   /// Applies a finished subscription refresh to the live deployment.
   Future<void> applyPending() {
     final profile = sessionSnapshot?.active?.profileId;
     if (profile == null) return Future.value();
-    return _command('switch', V3Payload(profileId: profile));
+    final effectiveProxy = forceSystemProxy ? true : null;
+    return _guard(() async {
+      await _ensureVpnConsent();
+      await _submitCommand(
+        'switch',
+        V3Payload(profileId: profile, systemProxy: effectiveProxy),
+      );
+    });
+  }
+
+  Future<void> _ensureVpnConsent() async {
+    final bridge = hostBridge;
+    if (bridge == null) return;
+    final granted = await bridge.prepareVpn();
+    if (!granted) {
+      throw V3ApiException(
+        0,
+        'PermissionDenied',
+        'VPN permission was declined',
+      );
+    }
   }
 
   Future<void> disconnect() => _command('stop');
@@ -230,7 +270,12 @@ class V3Controller extends ChangeNotifier {
   Future<void> _command(
     String command, [
     V3Payload payload = const V3Payload(),
-  ]) => _guard(() async {
+  ]) => _guard(() => _submitCommand(command, payload));
+
+  Future<void> _submitCommand(
+    String command, [
+    V3Payload payload = const V3Payload(),
+  ]) async {
     final receipt = await api.submit(command, payload);
     await _loadSnapshot();
     if (!receipt.succeeded) {
@@ -241,7 +286,7 @@ class V3Controller extends ChangeNotifier {
         failure?.message ?? '$command ended ${receipt.status}',
       );
     }
-  });
+  }
 
   Future<void> _guard(Future<void> Function() action) async {
     if (_disposed) return;

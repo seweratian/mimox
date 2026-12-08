@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -15,6 +17,38 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+        }
+    }
+
+    // Opt-in V3 control plane packaging (-PmimoxV3ControlPlane=true or
+    // --dart-define=MIMOX_V3_DAEMON=true). Default builds do not require
+    // build/v3/android/jniLibs and keep the legacy APK untouched.
+    val dartDefinesV3 = providers.gradleProperty("dart-defines")
+        .map { raw ->
+            raw.split(",").any { item ->
+                runCatching {
+                    String(Base64.getDecoder().decode(item.trim()), Charsets.UTF_8)
+                }.getOrNull() == "MIMOX_V3_DAEMON=true"
+            }
+        }
+        .orElse(false)
+        .get()
+    val includeV3ControlPlane = providers.gradleProperty("mimoxV3ControlPlane")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get() || dartDefinesV3
+    if (includeV3ControlPlane) {
+        val v3JniLibsDir = rootProject.file("../build/v3/android/jniLibs")
+        if (!v3JniLibsDir.isDirectory) {
+            throw GradleException(
+                "V3 control plane packaging requires ${v3JniLibsDir.absolutePath}. " +
+                    "Run tools/build_v3_android.ps1 or controlplane/build_android.ps1 first.",
+            )
+        }
+        sourceSets {
+            getByName("main") {
+                jniLibs.srcDir(v3JniLibsDir)
+            }
         }
     }
 

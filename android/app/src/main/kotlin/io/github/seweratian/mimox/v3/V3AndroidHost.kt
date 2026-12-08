@@ -1,0 +1,545 @@
+package io.github.seweratian.mimox.v3
+
+/**
+ * Decoded Go `androidhost.StartRequest` payload sent over JNI.
+ *
+ * `grantEpoch` is an unsigned 64-bit integer serialized as a decimal string
+ * (`json:"grantEpoch,string"`). `xrayPath` is omitted when the deployment has
+ * no Xray config.
+ */
+data class V3StartRequest(
+    val deploymentId: String,
+    val homeDir: String,
+    val configPath: String,
+    val xrayPath: String?,
+    val controllerSocket: String,
+    val secret: String,
+    val grantEpoch: ULong,
+) {
+    companion object {
+        fun parse(json: String): V3StartRequest {
+            val obj = V3JsonObject.parse(json)
+            fun required(name: String): String {
+                val value = obj.string(name)
+                if (value.isNullOrBlank()) {
+                    throw V3HostException("InvalidRequest", "missing required field '$name'")
+                }
+                return value
+            }
+            val rawEpoch = obj.string("grantEpoch")
+                ?: throw V3HostException("InvalidRequest", "missing required field 'grantEpoch'")
+            val grantEpoch = parseUnsignedDecimal(rawEpoch)
+                ?: throw V3HostException("InvalidRequest", "invalid grantEpoch '$rawEpoch'")
+            val xrayPath = obj.string("xrayPath")?.takeIf { it.isNotBlank() }
+            return V3StartRequest(
+                deploymentId = required("deploymentId"),
+                homeDir = required("homeDir"),
+                configPath = required("configPath"),
+                xrayPath = xrayPath,
+                controllerSocket = required("controllerSocket"),
+                secret = required("secret"),
+                grantEpoch = grantEpoch,
+            )
+        }
+
+        private fun parseUnsignedDecimal(raw: String): ULong? {
+            if (raw.isEmpty()) return null
+            if (raw.length > 1 && raw[0] == '0') return null
+            if (raw.any { it !in '0'..'9' }) return null
+            return raw.toULongOrNull()
+        }
+    }
+}
+
+/** Established TUN descriptor and initial underlying DNS snapshot. */
+data class V3EstablishedTun(
+    val fd: Int,
+    val initialDns: String,
+)
+
+/**
+ * Narrow platform boundary implemented by `CoreVpnService` in the `:core`
+ * process and faked in JVM unit tests without Android framework classes.
+ */
+interface V3Platform {
+    fun isLegacyActive(): Boolean
+    fun hasVpnPermission(): Boolean
+    fun defaultXrayBinary(): String
+    fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String?
+    fun establishTun(configPath: String): V3EstablishedTun?
+    fun prepareCoreStart(controllerSocket: String, initialDns: String)
+    fun nativeStart(
+        homeDir: String,
+        configPath: String,
+        tunFd: Int,
+        controllerSocket: String,
+        secret: String,
+        xrayBin: String,
+    ): String?
+
+    fun nativeStop()
+    fun closeFd(fd: Int)
+    fun enterForeground()
+    fun leaveForeground()
+    fun registerNetworkCallback()
+    fun unregisterNetworkCallback()
+    fun onStateChanged(running: Boolean) {}
+}
+
+/**
+ * Android `:core` host implementation of [V3HostDelegate].
+ *
+ * Enforces R6 revocation precedence via [V3VpnGate], mutual exclusion with the
+ * legacy core path, full resource cleanup on partial startup failures, and
+ * independent three-resource readback ([observe]).
+ *
+ * Threading: Go calls [validate], [start], [stop] and [observe] synchronously
+ * from Go threads; [onRevoked] may arrive concurrently on an Android Binder
+ * thread. Nothing here calls back into [V3ControlPlaneBridge].
+ */
+class V3AndroidHost(
+    private val platform: V3Platform,
+) : V3HostDelegate {
+
+    val gate = V3VpnGate { fd -> platform.closeFd(fd) }
+
+    private val stateLock = Any()
+    private var grant: V3Grant = V3Grant.UNKNOWN
+    private var deploymentId: String? = null
+    private var vpnInterface: V3Resource = V3Resource.OFF
+    private var foregroundService: V3Resource = V3Resource.OFF
+    private var core: V3Resource = V3Resource.OFF
+
+    fun isActive(): Boolean = synchronized(stateLock) {
+        vpnInterface != V3Resource.OFF ||
+            foregroundService != V3Resource.OFF ||
+            core != V3Resource.OFF
+    }
+
+    fun isCoreRunning(): Boolean = synchronized(stateLock) {
+        core == V3Resource.ON
+    }
+
+    /**
+     * System VPN revocation (`VpnService.onRevoke`). Non-blocking: immediately
+     * fences [gate] so any in-flight [start] cannot establish or survive.
+     */
+    fun onRevoked() {
+        gate.revoke()
+        synchronized(stateLock) {
+            grant = V3Grant.REVOKED
+        }
+    }
+
+    /** User granted VPN consent (`VpnService.prepare` succeeded). */
+    fun onGranted() {
+        gate.grant()
+        synchronized(stateLock) {
+            grant = V3Grant.GRANTED
+        }
+    }
+
+    override fun validate(request: String) {
+        val req = V3StartRequest.parse(request)
+        val xrayBin = resolveXrayBin(req.xrayPath)
+        val err = try {
+            platform.nativeValidate(req.homeDir, req.configPath, xrayBin)
+        } catch (e: UnsatisfiedLinkError) {
+            throw V3HostException("ValidateFailed", "native core unavailable: ${e.message}")
+        }
+        if (err != null) {
+            throw V3HostException("ValidateFailed", err)
+        }
+    }
+
+    override fun start(request: String) {
+        val req = V3StartRequest.parse(request)
+        if (platform.isLegacyActive()) {
+            throw V3HostException(
+                "LegacyCoreActive",
+                "legacy VPN session is active; stop it before starting V3",
+            )
+        }
+        if (!platform.hasVpnPermission()) {
+            throw V3HostException("PermissionDenied", "VPN permission is not granted")
+        }
+        val epoch = gate.admit()
+            ?: throw V3HostException("Revoked", "VPN permission was revoked")
+        synchronized(stateLock) {
+            grant = V3Grant.GRANTED
+        }
+
+        // Clean up any leftover V3 resources before establishing a fresh TUN.
+        if (isActive()) {
+            val stopErr = stopResources(forceStopCore = false)
+            if (stopErr != null) {
+                throw V3HostException("CleanupFailed", stopErr)
+            }
+            if (gate.admit() != epoch) {
+                throw V3HostException("Revoked", "VPN permission was revoked")
+            }
+        }
+
+        synchronized(stateLock) {
+            deploymentId = req.deploymentId
+            vpnInterface = V3Resource.STARTING
+            core = V3Resource.STARTING
+        }
+
+        val established = try {
+            platform.establishTun(req.configPath)
+        } catch (e: Exception) {
+            clearFailedPreNativeStart()
+            throw V3HostException("VpnEstablishFailed", e.message ?: e.toString())
+        }
+        if (established == null) {
+            clearFailedPreNativeStart()
+            if (gate.admit() != epoch) {
+                throw V3HostException("Revoked", "VPN permission was revoked while establishing VPN")
+            }
+            throw V3HostException(
+                "VpnEstablishFailed",
+                "VPN permission was revoked or another VPN is always-on",
+            )
+        }
+
+        val lease = gate.adopt(epoch, established.fd)
+        if (lease == null) {
+            clearFailedPreNativeStart()
+            throw V3HostException("Revoked", "VPN permission was revoked before TUN adoption")
+        }
+        synchronized(stateLock) {
+            vpnInterface = V3Resource.ON
+        }
+
+        runCatching {
+            platform.prepareCoreStart(req.controllerSocket, established.initialDns)
+        }
+
+        val xrayBin = resolveXrayBin(req.xrayPath)
+        val outcome = gate.start(lease) { fd ->
+            platform.nativeStart(
+                req.homeDir,
+                req.configPath,
+                fd,
+                req.controllerSocket,
+                req.secret,
+                xrayBin,
+            )
+        }
+        when (outcome) {
+            V3StartOutcome.Started -> {
+                synchronized(stateLock) {
+                    core = V3Resource.ON
+                }
+            }
+            V3StartOutcome.StartedAfterRevocation -> {
+                stopResources(forceStopCore = true)
+                throw V3HostException("Revoked", "VPN permission was revoked while starting core")
+            }
+            is V3StartOutcome.Refused -> {
+                clearFailedPreNativeStart()
+                throw V3HostException("Revoked", outcome.reason)
+            }
+            is V3StartOutcome.Failed -> {
+                clearFailedPreNativeStart()
+                throw V3HostException("StartFailed", outcome.error)
+            }
+        }
+
+        synchronized(stateLock) {
+            foregroundService = V3Resource.STARTING
+        }
+        try {
+            platform.enterForeground()
+        } catch (e: Exception) {
+            stopResources(forceStopCore = true)
+            throw V3HostException("ForegroundFailed", e.message ?: e.toString())
+        }
+        synchronized(stateLock) {
+            foregroundService = V3Resource.ON
+        }
+        if (gate.admit() != epoch) {
+            stopResources(forceStopCore = true)
+            throw V3HostException("Revoked", "VPN permission was revoked while entering foreground")
+        }
+
+        try {
+            platform.registerNetworkCallback()
+        } catch (e: Exception) {
+            stopResources(forceStopCore = true)
+            throw V3HostException("NetworkCallbackFailed", e.message ?: e.toString())
+        }
+        if (gate.admit() != epoch) {
+            stopResources(forceStopCore = true)
+            throw V3HostException("Revoked", "VPN permission was revoked during startup")
+        }
+
+        runCatching { platform.onStateChanged(running = true) }
+    }
+
+    override fun stop() {
+        val err = stopResources(forceStopCore = false)
+        if (err != null) {
+            throw V3HostException("StopFailed", err)
+        }
+    }
+
+    override fun observe(): V3HostState = synchronized(stateLock) {
+        V3HostState(
+            grant = grant,
+            deploymentId = deploymentId,
+            vpnInterface = vpnInterface,
+            foregroundService = foregroundService,
+            core = core,
+        )
+    }
+
+    private fun resolveXrayBin(xrayPath: String?): String {
+        if (!xrayPath.isNullOrBlank() && !xrayPath.endsWith(".json", ignoreCase = true)) {
+            return xrayPath
+        }
+        return platform.defaultXrayBinary()
+    }
+
+    private fun clearFailedPreNativeStart() {
+        synchronized(stateLock) {
+            vpnInterface = V3Resource.OFF
+            core = V3Resource.OFF
+            deploymentId = null
+        }
+        runCatching { platform.onStateChanged(running = false) }
+    }
+
+    private fun stopResources(forceStopCore: Boolean): String? {
+        val errors = mutableListOf<String>()
+        runCatching { platform.unregisterNetworkCallback() }
+
+        val needCoreStop: Boolean
+        val needForegroundStop: Boolean
+        synchronized(stateLock) {
+            needCoreStop = forceStopCore || core != V3Resource.OFF
+            needForegroundStop = foregroundService != V3Resource.OFF
+            if (needCoreStop) {
+                core = V3Resource.STOPPING
+                if (vpnInterface != V3Resource.OFF) {
+                    vpnInterface = V3Resource.STOPPING
+                }
+            }
+            if (needForegroundStop) {
+                foregroundService = V3Resource.STOPPING
+            }
+        }
+
+        if (needCoreStop) {
+            try {
+                platform.nativeStop()
+                synchronized(stateLock) {
+                    core = V3Resource.OFF
+                    vpnInterface = V3Resource.OFF
+                    deploymentId = null
+                }
+            } catch (e: Throwable) {
+                synchronized(stateLock) {
+                    core = V3Resource.UNKNOWN
+                    vpnInterface = V3Resource.UNKNOWN
+                }
+                errors += "stop core: ${e.message ?: e}"
+            }
+        } else {
+            synchronized(stateLock) {
+                if (vpnInterface == V3Resource.OFF) {
+                    deploymentId = null
+                }
+            }
+        }
+
+        if (needForegroundStop) {
+            try {
+                platform.leaveForeground()
+                synchronized(stateLock) {
+                    foregroundService = V3Resource.OFF
+                }
+            } catch (e: Throwable) {
+                synchronized(stateLock) {
+                    foregroundService = V3Resource.UNKNOWN
+                }
+                errors += "leave foreground: ${e.message ?: e}"
+            }
+        }
+
+        runCatching { platform.onStateChanged(running = false) }
+        return if (errors.isEmpty()) null else errors.joinToString("; ")
+    }
+}
+
+/**
+ * Minimal RFC 8259 JSON object parser for plain JVM unit tests (Android's
+ * `org.json` is an unimplemented stub under local JVM tests).
+ */
+internal class V3JsonObject private constructor(private val fields: Map<String, Any?>) {
+    fun string(key: String): String? = fields[key] as? String
+
+    companion object {
+        fun parse(input: String): V3JsonObject {
+            val parser = Parser(input)
+            val value = parser.parseObject()
+            parser.skipWhitespace()
+            if (!parser.eof()) {
+                throw V3HostException("InvalidRequest", "unexpected trailing JSON content")
+            }
+            return V3JsonObject(value)
+        }
+    }
+
+    private class Parser(private val s: String) {
+        private var pos = 0
+
+        fun eof(): Boolean = pos >= s.length
+
+        fun skipWhitespace() {
+            while (pos < s.length && s[pos] in charArrayOf(' ', '\t', '\r', '\n')) {
+                pos++
+            }
+        }
+
+        fun parseObject(): Map<String, Any?> {
+            skipWhitespace()
+            expect('{')
+            val out = LinkedHashMap<String, Any?>()
+            skipWhitespace()
+            if (peek() == '}') {
+                pos++
+                return out
+            }
+            while (true) {
+                skipWhitespace()
+                val key = parseString()
+                skipWhitespace()
+                expect(':')
+                val value = parseValue()
+                out[key] = value
+                skipWhitespace()
+                when (peek()) {
+                    ',' -> pos++
+                    '}' -> {
+                        pos++
+                        return out
+                    }
+                    else -> fail("expected ',' or '}' in JSON object")
+                }
+            }
+        }
+
+        private fun parseValue(): Any? {
+            skipWhitespace()
+            return when (val c = peek()) {
+                '"' -> parseString()
+                '{' -> parseObject()
+                '[' -> parseArray()
+                't' -> parseLiteral("true", true)
+                'f' -> parseLiteral("false", false)
+                'n' -> parseLiteral("null", null)
+                '-', in '0'..'9' -> parseNumber()
+                else -> fail("unexpected token '${c ?: "EOF"}'")
+            }
+        }
+
+        private fun parseArray(): List<Any?> {
+            expect('[')
+            val out = mutableListOf<Any?>()
+            skipWhitespace()
+            if (peek() == ']') {
+                pos++
+                return out
+            }
+            while (true) {
+                out += parseValue()
+                skipWhitespace()
+                when (peek()) {
+                    ',' -> pos++
+                    ']' -> {
+                        pos++
+                        return out
+                    }
+                    else -> fail("expected ',' or ']' in JSON array")
+                }
+            }
+        }
+
+        private fun parseString(): String {
+            expect('"')
+            val sb = StringBuilder()
+            while (pos < s.length) {
+                val c = s[pos++]
+                when {
+                    c == '"' -> return sb.toString()
+                    c == '\\' -> {
+                        if (pos >= s.length) fail("unterminated escape sequence")
+                        when (val esc = s[pos++]) {
+                            '"' -> sb.append('"')
+                            '\\' -> sb.append('\\')
+                            '/' -> sb.append('/')
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (pos + 4 > s.length) fail("incomplete unicode escape")
+                                val hex = s.substring(pos, pos + 4)
+                                pos += 4
+                                val code = hex.toIntOrNull(16)
+                                    ?: fail("invalid unicode escape \\u$hex")
+                                sb.append(code.toChar())
+                            }
+                            else -> fail("invalid escape sequence \\$esc")
+                        }
+                    }
+                    c < ' ' -> fail("unescaped control character in JSON string")
+                    else -> sb.append(c)
+                }
+            }
+            fail("unterminated JSON string")
+        }
+
+        private fun parseLiteral(literal: String, value: Any?): Any? {
+            if (!s.startsWith(literal, pos)) fail("invalid literal")
+            pos += literal.length
+            return value
+        }
+
+        private fun parseNumber(): String {
+            val start = pos
+            if (peek() == '-') pos++
+            if (peek() == '0') {
+                pos++
+            } else if (peek() in '1'..'9') {
+                while (peek() in '0'..'9') pos++
+            } else {
+                fail("invalid JSON number")
+            }
+            if (peek() == '.') {
+                pos++
+                if (peek() !in '0'..'9') fail("invalid JSON number fraction")
+                while (peek() in '0'..'9') pos++
+            }
+            if (peek() == 'e' || peek() == 'E') {
+                pos++
+                if (peek() == '+' || peek() == '-') pos++
+                if (peek() !in '0'..'9') fail("invalid JSON number exponent")
+                while (peek() in '0'..'9') pos++
+            }
+            return s.substring(start, pos)
+        }
+
+        private fun peek(): Char? = if (pos < s.length) s[pos] else null
+
+        private fun expect(ch: Char) {
+            if (peek() != ch) fail("expected '$ch'")
+            pos++
+        }
+
+        private fun fail(msg: String): Nothing = throw V3HostException("InvalidRequest", msg)
+    }
+}

@@ -227,11 +227,13 @@ class MainActivity : FlutterActivity() {
         }
     }
     private var pendingResult: MethodChannel.Result? = null
+    private var pendingV3VpnResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messenger, "mimox/core").setMethodCallHandler(::onMethodCall)
+        MethodChannel(messenger, "mimox/v3").setMethodCallHandler(::onV3MethodCall)
         appChannel = MethodChannel(messenger, "mimox/app").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -341,6 +343,8 @@ class MainActivity : FlutterActivity() {
         pendingResult?.let { runCatching { it.success(false) } }
         pendingResult = null
         pendingStart = null
+        pendingV3VpnResult?.let { runCatching { it.success(false) } }
+        pendingV3VpnResult = null
         unbindCore()
         io.shutdown()
         super.onDestroy()
@@ -783,6 +787,17 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_V3_VPN) {
+            val result = pendingV3VpnResult
+            pendingV3VpnResult = null
+            if (result == null) return
+            if (resultCode == RESULT_OK) {
+                notifyV3VpnGranted(result)
+            } else {
+                result.success(false)
+            }
+            return
+        }
         if (requestCode != REQ_VPN) return
         val intent = pendingStart
         val result = pendingResult
@@ -795,6 +810,107 @@ class MainActivity : FlutterActivity() {
         } else {
             result?.success(false) // user declined
         }
+    }
+
+    /**
+     * Narrow V3 UI-process channel ("mimox/v3"). Never loads libmimox_controlplane.so
+     * or NativeCore in the UI process: all control-plane calls are forwarded to `:core`.
+     */
+    private fun onV3MethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "ensureControlPlane" -> ensureV3ControlPlane(result)
+            "prepareVpn" -> prepareV3Vpn(result)
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun ensureV3ControlPlane(result: MethodChannel.Result) {
+        withCoreService(
+            onReady = { svc ->
+                val id = nextReqId++
+                pending[id] = object : MethodChannel.Result {
+                    override fun success(error: Any?) {
+                        val err = error as? String
+                        if (err == null) {
+                            runCatching {
+                                startService(
+                                    Intent(this@MainActivity, CoreVpnService::class.java)
+                                        .setAction(CoreProtocol.ACTION_V3_START_CONTROL_PLANE),
+                                )
+                            }
+                            result.success(null)
+                        } else {
+                            result.error("v3_control_plane", err, null)
+                        }
+                    }
+
+                    override fun error(code: String, message: String?, details: Any?) =
+                        result.error(code, message, details)
+
+                    override fun notImplemented() = result.notImplemented()
+                }
+                val msg = Message.obtain(null, CoreProtocol.MSG_V3_ENSURE_CONTROL_PLANE).apply {
+                    data = Bundle().apply {
+                        putInt(CoreProtocol.KEY_REQ_ID, id)
+                    }
+                    replyTo = incoming
+                }
+                try {
+                    svc.send(msg)
+                } catch (e: android.os.RemoteException) {
+                    pending.remove(id)?.error("v3_control_plane", "core process is not reachable", null)
+                }
+            },
+            onFailed = { reason -> result.error("v3_control_plane", reason, null) },
+        )
+    }
+
+    private fun prepareV3Vpn(result: MethodChannel.Result) {
+        requestNotificationPermission()
+        val consent = VpnService.prepare(this)
+        if (consent == null) {
+            notifyV3VpnGranted(result)
+        } else {
+            pendingV3VpnResult?.let { runCatching { it.success(false) } }
+            pendingV3VpnResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(consent, REQ_V3_VPN)
+        }
+    }
+
+    private fun notifyV3VpnGranted(result: MethodChannel.Result) {
+        withCoreService(
+            onReady = { svc ->
+                val id = nextReqId++
+                pending[id] = object : MethodChannel.Result {
+                    override fun success(error: Any?) {
+                        val err = error as? String
+                        if (err == null) {
+                            result.success(true)
+                        } else {
+                            result.error("v3_vpn_grant", err, null)
+                        }
+                    }
+
+                    override fun error(code: String, message: String?, details: Any?) =
+                        result.error(code, message, details)
+
+                    override fun notImplemented() = result.notImplemented()
+                }
+                val msg = Message.obtain(null, CoreProtocol.MSG_V3_VPN_GRANTED).apply {
+                    data = Bundle().apply {
+                        putInt(CoreProtocol.KEY_REQ_ID, id)
+                    }
+                    replyTo = incoming
+                }
+                try {
+                    svc.send(msg)
+                } catch (e: android.os.RemoteException) {
+                    pending.remove(id)?.error("v3_vpn_grant", "core process is not reachable", null)
+                }
+            },
+            onFailed = { reason -> result.error("v3_vpn_grant", reason, null) },
+        )
     }
 
     private fun requestNotificationPermission() {
@@ -824,5 +940,6 @@ class MainActivity : FlutterActivity() {
         private const val BIND_TIMEOUT_MS = 5_000L
         private const val REQ_VPN = 1001
         private const val REQ_NOTIFY = 1002
+        private const val REQ_V3_VPN = 1003
     }
 }

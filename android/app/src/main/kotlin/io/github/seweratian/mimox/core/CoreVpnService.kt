@@ -32,6 +32,12 @@ import io.github.seweratian.mimox.MainActivity
 import io.github.seweratian.mimox.R
 import io.github.seweratian.mimox.core.CoreProtocol.AppMode
 import io.github.seweratian.mimox.core.CoreProtocol.State
+import io.github.seweratian.mimox.v3.V3AndroidHost
+import io.github.seweratian.mimox.v3.V3BridgeResult
+import io.github.seweratian.mimox.v3.V3ControlPlaneBridge
+import io.github.seweratian.mimox.v3.V3EstablishedTun
+import io.github.seweratian.mimox.v3.V3Grant
+import io.github.seweratian.mimox.v3.V3Platform
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 
@@ -51,12 +57,164 @@ class CoreVpnService : VpnService() {
             }
             CoreProtocol.MSG_UNREGISTER -> msg.replyTo?.let { clients -= it }
             CoreProtocol.MSG_VALIDATE, CoreProtocol.MSG_RELOAD, CoreProtocol.MSG_CALL -> handleRequest(msg)
+            CoreProtocol.MSG_V3_ENSURE_CONTROL_PLANE, CoreProtocol.MSG_V3_VPN_GRANTED -> handleV3Message(msg)
         }
         true
     }
     private val messenger = Messenger(main)
     // All native calls are serialised on one thread; they can block.
     private val worker = Executors.newSingleThreadExecutor()
+    // Dedicated worker for V3 control-plane bridge calls (never blocks main or legacy worker).
+    private val v3Worker = Executors.newSingleThreadExecutor()
+    @Volatile private var v3ControlPlaneStarted = false
+    @Volatile private var v3HostInstance: V3AndroidHost? = null
+
+    private fun getOrCreateV3Host(): V3AndroidHost {
+        v3HostInstance?.let { return it }
+        return synchronized(this) {
+            v3HostInstance ?: V3AndroidHost(v3Platform).also { v3HostInstance = it }
+        }
+    }
+
+    private val v3Platform = object : V3Platform {
+        override fun isLegacyActive(): Boolean =
+            coreRunning || (state != State.IDLE && state != State.ERROR)
+
+        override fun hasVpnPermission(): Boolean =
+            VpnService.prepare(this@CoreVpnService) == null
+
+        override fun defaultXrayBinary(): String = xrayBinary()
+
+        override fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String? =
+            NativeCore.nativeValidate(homeDir, configPath, xrayBin)
+
+        override fun establishTun(configPath: String): V3EstablishedTun? {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val underlying = findUnderlyingNetwork(cm)
+            val initialDns = collectSystemDns(cm, underlying)
+            val nat64Prefix = collectNat64Prefix(cm, underlying)
+            val opts = Options(
+                mode = AppMode.ALL,
+                apps = emptyList(),
+                mtu = MTU,
+                ipv6 = configEnablesIpv6(configPath),
+                allowBypass = false,
+                bypassLan = false,
+                httpPort = 0,
+            )
+            val builder = Builder()
+            val err = configureVpnBuilder(builder, opts, nat64Prefix)
+            if (err != null) return null
+            val pfd = builder.establish() ?: return null
+            return V3EstablishedTun(fd = pfd.detachFd(), initialDns = initialDns)
+        }
+
+        override fun prepareCoreStart(controllerSocket: String, initialDns: String) {
+            runCatching { java.io.File(controllerSocket).delete() }
+            pushSystemDns(initialDns, force = true)
+        }
+
+        override fun nativeStart(
+            homeDir: String,
+            configPath: String,
+            tunFd: Int,
+            controllerSocket: String,
+            secret: String,
+            xrayBin: String,
+        ): String? = NativeCore.nativeStart(homeDir, configPath, tunFd, controllerSocket, secret, xrayBin)
+
+        override fun nativeStop() = NativeCore.nativeStop()
+
+        override fun closeFd(fd: Int) {
+            ParcelFileDescriptor.adoptFd(fd).close()
+        }
+
+        override fun enterForeground() {
+            // Keep the service started so swiping away the UI process does not tear down :core.
+            runCatching {
+                startService(
+                    Intent(this@CoreVpnService, CoreVpnService::class.java)
+                        .setAction(CoreProtocol.ACTION_V3_START_CONTROL_PLANE),
+                )
+            }
+            enterV3Foreground()
+        }
+
+        override fun leaveForeground() {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID) }
+            foregroundServiceState = ResourceStopState.STOPPED
+        }
+
+        override fun registerNetworkCallback() = this@CoreVpnService.registerNetworkCallback()
+
+        override fun unregisterNetworkCallback() = this@CoreVpnService.unregisterNetworkCallback()
+
+        override fun onStateChanged(running: Boolean) {
+            if (!isLegacyActive()) {
+                current = if (running) State.RUNNING else State.IDLE
+                refreshTiles(this@CoreVpnService)
+            }
+        }
+    }
+
+    private fun handleV3Message(msg: Message) {
+        val what = msg.what
+        val reqId = msg.data.getInt(CoreProtocol.KEY_REQ_ID)
+        val replyTo = msg.replyTo
+        v3Worker.execute {
+            val error: String? = when (what) {
+                CoreProtocol.MSG_V3_ENSURE_CONTROL_PLANE -> ensureV3ControlPlaneOnWorker()
+                CoreProtocol.MSG_V3_VPN_GRANTED -> notifyV3VpnGrantedOnWorker()
+                else -> "unknown V3 message $what"
+            }
+            if (replyTo != null) {
+                val reply = Message.obtain(null, what + CoreProtocol.REPLY_OFFSET).apply {
+                    data = Bundle().apply {
+                        putInt(CoreProtocol.KEY_REQ_ID, reqId)
+                        putString(CoreProtocol.KEY_ERROR, error)
+                    }
+                }
+                runCatching { replyTo.send(reply) }
+            }
+        }
+    }
+
+    /** Must run on [v3Worker]. Starts libmimox_controlplane.so once and returns null on success. */
+    private fun ensureV3ControlPlaneOnWorker(): String? {
+        if (v3ControlPlaneStarted) return null
+        val host = getOrCreateV3Host()
+        return when (val res = V3ControlPlaneBridge.start(filesDir, host)) {
+            is V3BridgeResult.Ok -> {
+                v3ControlPlaneStarted = true
+                null
+            }
+            is V3BridgeResult.Failed -> res.error
+            is V3BridgeResult.Unavailable -> res.reason
+        }
+    }
+
+    /** Must run on [v3Worker]. Updates Kotlin gate and notifies Go of GRANTED consent. */
+    private fun notifyV3VpnGrantedOnWorker(): String? {
+        val host = getOrCreateV3Host()
+        host.onGranted()
+        if (!v3ControlPlaneStarted) return null
+        return when (val res = V3ControlPlaneBridge.notifyVpnState(V3Grant.GRANTED)) {
+            is V3BridgeResult.Ok -> null
+            is V3BridgeResult.Failed -> res.error
+            is V3BridgeResult.Unavailable -> res.reason
+        }
+    }
+
+    /** Must run on [v3Worker]. */
+    private fun stopV3ControlPlaneOnWorker() {
+        if (!v3ControlPlaneStarted) return
+        v3ControlPlaneStarted = false
+        val res = V3ControlPlaneBridge.stop()
+        if (res !is V3BridgeResult.Ok) {
+            Log.w(TAG, "V3 control plane stop: $res")
+        }
+    }
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -143,7 +301,7 @@ class CoreVpnService : VpnService() {
     }
 
     private var mtu = MTU
-    private var state = State.IDLE
+    @Volatile private var state = State.IDLE
     @Volatile private var runSeq = 0
 
     /** Session facts (M4-AND-01). This service object, for the UI to tell a restart. */
@@ -159,9 +317,10 @@ class CoreVpnService : VpnService() {
     private var lastError: String? = null
     private var secret: String = ""
 
+    private val networkCallbackLock = Any()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeNetwork: Network? = null
-    private var lastSystemDns: String? = null
+    @Volatile private var lastSystemDns: String? = null
     /** The card's node (its group's choice), read every few seconds. */
     @Volatile private var cardNode: String? = null
     private var lastUp = 0L
@@ -228,17 +387,38 @@ class CoreVpnService : VpnService() {
             CoreProtocol.ACTION_START -> {
                 // Must enter the foreground quickly after startForegroundService().
                 enterForeground()
-                val o = Options.from(intent)
-                o.save(this)
-                start(o)
+                if (v3HostInstance?.isActive() == true) {
+                    stop("V3 VPN session is active; stop it first")
+                } else {
+                    val o = Options.from(intent)
+                    o.save(this)
+                    start(o)
+                }
             }
             CoreProtocol.ACTION_START_LAST -> {
                 enterForeground()
-                if (!CoreProtocol.configFile(this).exists()) {
+                if (v3HostInstance?.isActive() == true) {
+                    stop("V3 VPN session is active; stop it first")
+                } else if (!CoreProtocol.configFile(this).exists()) {
                     stop("connect once in MimoX first")
                 } else {
                     start(Options.load(this))
                 }
+            }
+            CoreProtocol.ACTION_V3_START_CONTROL_PLANE -> {
+                v3Worker.execute {
+                    val err = ensureV3ControlPlaneOnWorker()
+                    if (err != null) Log.w(TAG, "V3 control plane start: $err")
+                }
+            }
+            CoreProtocol.ACTION_V3_VPN_GRANTED -> {
+                v3Worker.execute {
+                    val err = notifyV3VpnGrantedOnWorker()
+                    if (err != null) Log.w(TAG, "V3 notifyVpnState(GRANTED): $err")
+                }
+            }
+            CoreProtocol.ACTION_V3_STOP_CONTROL_PLANE -> {
+                v3Worker.execute { stopV3ControlPlaneOnWorker() }
             }
             CoreProtocol.ACTION_STOP -> stop(null)
             CoreProtocol.ACTION_NODE_PREV, CoreProtocol.ACTION_NODE_NEXT -> {
@@ -297,7 +477,7 @@ class CoreVpnService : VpnService() {
                 }
             }
             // Restarted by the system with a null intent: nothing to resume yet (M0).
-            else -> if (state == State.IDLE) stopSelf()
+            else -> if (state == State.IDLE && !v3ControlPlaneStarted) stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -428,52 +608,8 @@ class CoreVpnService : VpnService() {
         val nat64Prefix = collectNat64Prefix(cm, underlying)
 
         val builder = Builder()
-            .setSession("MimoX")
-            .setMtu(mtu)
-            .addAddress(TUN_V4, 30)
-            .addDnsServer(TUN_DNS)
-        if (o.ipv6) {
-            builder.addAddress(TUN_V6, 126)
-        }
-        if (o.bypassLan) {
-            // Private, link-local and multicast ranges stay on the real
-            // network (printers, NAS, casting); everything else, the fake-ip
-            // range included, goes into the TUN. IPv6: global unicast + NAT64.
-            PUBLIC_V4.forEach { r -> r.split('/').let { builder.addRoute(it[0], it[1].toInt()) } }
-            builder.addRoute("172.19.0.0", 30) // the TUN's own subnet (DNS)
-            if (o.ipv6) {
-                builder.addRoute("2000::", 3)
-                builder.addRoute("fdfe:dcba:9876::", 126)
-                // RFC 6052 Well-Known NAT64 Prefix (IPv6-only cellular networks).
-                builder.addRoute("64:ff9b::", 96)
-                // Also include any carrier-specific NAT64 prefix reported by Android 11+.
-                if (nat64Prefix != null) {
-                    runCatching { builder.addRoute(nat64Prefix.first, nat64Prefix.second) }
-                }
-            }
-        } else {
-            builder.addRoute("0.0.0.0", 0)
-            // Only advertise IPv6 routes when IPv6 is enabled; otherwise apps
-            // see an IPv4-only VPN (matching official WireGuard) and never stall
-            // waiting for IPv6 timeouts on IPv4-only nodes.
-            if (o.ipv6) {
-                builder.addRoute("::", 0)
-            }
-        }
-        // Apps may bind their sockets to the real network themselves
-        // (VpnService.Builder.allowBypass), as in v2rayNG / NekoBox.
-        if (o.allowBypass) builder.allowBypass()
-        // Apps that read the system HTTP proxy use the core's port directly.
-        if (o.httpPort in 1..65535 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", o.httpPort))
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
-        // An allow list whose apps are all gone would leave the builder with
-        // none, and a VPN without allowed apps takes every app (review
-        // 0.7.5 #4): refuse instead.
-        if (applyAppMode(builder, mode, apps) == 0 && mode == AppMode.ALLOW) {
-            return "none of the apps in the allow list is installed any more: choose the apps again"
-        }
+        val builderErr = configureVpnBuilder(builder, o, nat64Prefix)
+        if (builderErr != null) return builderErr
 
         if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return ABORTED_BY_NEWER_OP
         val pfd: ParcelFileDescriptor = builder.establish()
@@ -523,6 +659,75 @@ class CoreVpnService : VpnService() {
         coreRun = seq
         return null
     }
+
+    /**
+     * Shared TUN builder configuration used by both the legacy path and V3.
+     * Always keeps this app's own UID outside the VPN to prevent outbound loops.
+     */
+    private fun configureVpnBuilder(
+        builder: Builder,
+        o: Options,
+        nat64Prefix: Pair<java.net.InetAddress, Int>?,
+    ): String? {
+        builder
+            .setSession("MimoX")
+            .setMtu(o.mtu)
+            .addAddress(TUN_V4, 30)
+            .addDnsServer(TUN_DNS)
+        if (o.ipv6) {
+            builder.addAddress(TUN_V6, 126)
+        }
+        if (o.bypassLan) {
+            // Private, link-local and multicast ranges stay on the real
+            // network (printers, NAS, casting); everything else, the fake-ip
+            // range included, goes into the TUN. IPv6: global unicast + NAT64.
+            PUBLIC_V4.forEach { r -> r.split('/').let { builder.addRoute(it[0], it[1].toInt()) } }
+            builder.addRoute("172.19.0.0", 30) // the TUN's own subnet (DNS)
+            if (o.ipv6) {
+                builder.addRoute("2000::", 3)
+                builder.addRoute("fdfe:dcba:9876::", 126)
+                // RFC 6052 Well-Known NAT64 Prefix (IPv6-only cellular networks).
+                builder.addRoute("64:ff9b::", 96)
+                // Also include any carrier-specific NAT64 prefix reported by Android 11+.
+                if (nat64Prefix != null) {
+                    runCatching { builder.addRoute(nat64Prefix.first, nat64Prefix.second) }
+                }
+            }
+        } else {
+            builder.addRoute("0.0.0.0", 0)
+            // Only advertise IPv6 routes when IPv6 is enabled; otherwise apps
+            // see an IPv4-only VPN (matching official WireGuard) and never stall
+            // waiting for IPv6 timeouts on IPv4-only nodes.
+            if (o.ipv6) {
+                builder.addRoute("::", 0)
+            }
+        }
+        // Apps may bind their sockets to the real network themselves
+        // (VpnService.Builder.allowBypass), as in v2rayNG / NekoBox.
+        if (o.allowBypass) builder.allowBypass()
+        // Apps that read the system HTTP proxy use the core's port directly.
+        if (o.httpPort in 1..65535 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", o.httpPort))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        // An allow list whose apps are all gone would leave the builder with
+        // none, and a VPN without allowed apps takes every app (review
+        // 0.7.5 #4): refuse instead.
+        if (applyAppMode(builder, o.mode, o.apps) == 0 && o.mode == AppMode.ALLOW) {
+            return "none of the apps in the allow list is installed any more: choose the apps again"
+        }
+        return null
+    }
+
+    /** Reads top-level `ipv6: true` from a rendered mihomo YAML config so TUN matches mihomo. */
+    private fun configEnablesIpv6(configPath: String): Boolean = runCatching {
+        java.io.File(configPath).useLines { lines ->
+            lines.any { line ->
+                !line.startsWith(" ") && !line.startsWith("\t") &&
+                    line.substringBefore('#').trim().equals("ipv6: true", ignoreCase = true)
+            }
+        }
+    }.getOrDefault(false)
 
     /** SPEC §6.4: libxray.so is an executable, extracted with the other native libraries. */
     private fun xrayBinary(): String {
@@ -600,6 +805,25 @@ class CoreVpnService : VpnService() {
 
     /** SPEC F-RUN-10: the user revoked the VPN or another VPN took over. */
     override fun onRevoke() {
+        // R6: if the V3 host is active/started, immediately revoke V3VpnGate on
+        // the Binder thread so no in-flight V3 start can revive the VPN, then
+        // release local resources and notify the Go control plane on v3Worker.
+        val v3Host = v3HostInstance
+        if (v3ControlPlaneStarted || v3Host?.isActive() == true) {
+            v3Host?.onRevoked()
+            v3Worker.execute {
+                runCatching { v3Host?.stop() }
+                if (v3ControlPlaneStarted) {
+                    val res = V3ControlPlaneBridge.notifyVpnRevoked()
+                    if (res !is V3BridgeResult.Ok) {
+                        Log.w(TAG, "V3 notifyVpnRevoked: $res")
+                    }
+                }
+            }
+            if (!coreRunning && (state == State.IDLE || state == State.ERROR)) {
+                return
+            }
+        }
         // onRevoke() arrives on a Binder thread: mark revoked immediately so
         // in-flight worker tasks (start/reload) fail before committing, then
         // serialize generation, session state, and client updates on [main].
@@ -620,12 +844,21 @@ class CoreVpnService : VpnService() {
         session = null
         main.removeCallbacksAndMessages(null)
         unregisterNetworkCallback()
+        if (v3ControlPlaneStarted) {
+            v3ControlPlaneStarted = false
+            runCatching { v3HostInstance?.stop() }
+            val res = runCatching { V3ControlPlaneBridge.stop() }.getOrNull()
+            if (res != null && res !is V3BridgeResult.Ok) {
+                Log.w(TAG, "V3 control plane stop on destroy: $res")
+            }
+        }
         if (foregroundServiceState == ResourceStopState.RUNNING) {
             leaveForeground(STOP_FOREGROUND_REMOVE)
         }
         if (coreRunning) {
             worker.execute { stopCoreOnWorker() }
         }
+        v3Worker.shutdown()
         worker.shutdown()
         super.onDestroy()
     }
@@ -681,67 +914,75 @@ class CoreVpnService : VpnService() {
         runCatching { NativeCore.nativeUpdateSystemDns(servers) }
     }
 
+    private fun isAnyCoreRunning(): Boolean =
+        coreRunning || (v3HostInstance?.isCoreRunning() == true)
+
     private fun registerNetworkCallback() {
-        if (networkCallback != null) return
-        val cm = getSystemService(ConnectivityManager::class.java)
-        activeNetwork = findUnderlyingNetwork(cm)
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                if (!isUnderlyingNetwork(cm, network)) return
-                update(network)
-            }
+        synchronized(networkCallbackLock) {
+            if (networkCallback != null) return
+            val cm = getSystemService(ConnectivityManager::class.java)
+            activeNetwork = findUnderlyingNetwork(cm)
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (!isUnderlyingNetwork(cm, network)) return
+                    update(network)
+                }
 
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-                if (network != activeNetwork) update(network)
-            }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                    if (network != activeNetwork) update(network)
+                }
 
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (!isUnderlyingNetwork(cm, network)) return
-                if (activeNetwork == null || network == activeNetwork) {
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    if (!isUnderlyingNetwork(cm, network)) return
+                    if (activeNetwork == null || network == activeNetwork) {
+                        activeNetwork = network
+                        val dns = formatLinkDns(linkProperties)
+                        if (dns.isNotEmpty()) {
+                            worker.execute { pushSystemDns(dns) }
+                        }
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    if (network == activeNetwork) {
+                        val next = findUnderlyingNetwork(cm)?.takeIf { it != network }
+                        activeNetwork = next
+                        setUnderlyingNetworks(next?.let { arrayOf(it) })
+                        val nextDns = collectSystemDns(cm, next)
+                        worker.execute {
+                            pushSystemDns(nextDns)
+                            if (isAnyCoreRunning()) runCatching { NativeCore.nativeCloseConnections() }
+                        }
+                    }
+                }
+
+                private fun update(network: Network) {
+                    val switched = activeNetwork != null && activeNetwork != network
                     activeNetwork = network
-                    val dns = formatLinkDns(linkProperties)
-                    if (dns.isNotEmpty()) {
-                        worker.execute { pushSystemDns(dns) }
-                    }
-                }
-            }
-
-            override fun onLost(network: Network) {
-                if (network == activeNetwork) {
-                    val next = findUnderlyingNetwork(cm)?.takeIf { it != network }
-                    activeNetwork = next
-                    setUnderlyingNetworks(next?.let { arrayOf(it) })
-                    val nextDns = collectSystemDns(cm, next)
+                    setUnderlyingNetworks(arrayOf(network))
+                    val dns = collectSystemDns(cm, network)
+                    // SPEC F-RUN-9 / §6.1: sync underlying DNS and close stale connections when switching networks.
                     worker.execute {
-                        pushSystemDns(nextDns)
-                        if (coreRunning) runCatching { NativeCore.nativeCloseConnections() }
+                        if (dns.isNotEmpty()) pushSystemDns(dns)
+                        if (switched && isAnyCoreRunning()) runCatching { NativeCore.nativeCloseConnections() }
                     }
                 }
             }
-
-            private fun update(network: Network) {
-                val switched = activeNetwork != null && activeNetwork != network
-                activeNetwork = network
-                setUnderlyingNetworks(arrayOf(network))
-                val dns = collectSystemDns(cm, network)
-                // SPEC F-RUN-9 / §6.1: sync underlying DNS and close stale connections when switching networks.
-                worker.execute {
-                    if (dns.isNotEmpty()) pushSystemDns(dns)
-                    if (switched && coreRunning) runCatching { NativeCore.nativeCloseConnections() }
-                }
-            }
+            // Our uid is excluded from our own VPN in every AppMode, so the default
+            // network seen here is the real underlying network (Wi-Fi / cellular).
+            runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
         }
-        // Our uid is excluded from our own VPN in every AppMode, so the default
-        // network seen here is the real underlying network (Wi-Fi / cellular).
-        runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
     }
 
     private fun unregisterNetworkCallback() {
-        val cb = networkCallback ?: return
+        val cb = synchronized(networkCallbackLock) {
+            val current = networkCallback ?: return
+            networkCallback = null
+            activeNetwork = null
+            current
+        }
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
-        networkCallback = null
-        activeNetwork = null
     }
 
     // --- state fan-out ---
@@ -798,6 +1039,26 @@ class CoreVpnService : VpnService() {
         }
         showingNotification = true
         val n = buildNotification(getString(R.string.core_connecting))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, n)
+        }
+        foregroundServiceState = ResourceStopState.RUNNING
+    }
+
+    /** Foreground notification dedicated to V3 VPN sessions (safe to invoke from Go JNI threads). */
+    private fun enterV3Foreground() {
+        ensureChannels()
+        val n = Notification.Builder(this, CoreProtocol.CHANNEL_PLAIN)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(getString(R.string.core_on_title))
+            .setContentText(getString(R.string.core_native_connected_text))
+            .setContentIntent(openApp())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {

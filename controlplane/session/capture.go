@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 )
 
 // CaptureTargeter is implemented by a capture adapter whose active target is
@@ -79,55 +78,6 @@ func (c *Coordinator) releaseEngine(ctx context.Context, recorded []Deployment, 
 		return coreUnknown(stage, err), err
 	}
 	return coreOff(), nil
-}
-
-func (c *Coordinator) recheckCapture(ctx context.Context, epoch Counter) {
-	if c.capture == nil {
-		return
-	}
-	if err := c.enter(ctx); err != nil {
-		return
-	}
-	initial := c.readState()
-	deployment := copyDeployment(initial.Active)
-	requested := initial.Resources.SystemProxy.Requested
-	c.leave()
-
-	fact, observeErr := c.capture.Observe(ctx, deployment, requested)
-	if observeErr != nil && fact.Reason == nil {
-		fact.Reason = &ResourceReason{Code: "ObserveFailed", Stage: "observe", Message: "system proxy state could not be verified"}
-		fact.Observed, fact.Owner = ResourceUnknown, OwnerUnknown
-	}
-	fact.Requested = requested
-
-	if err := c.enter(ctx); err != nil {
-		return
-	}
-	defer c.leave()
-	current := c.readState()
-	if current.Generation != initial.Generation || current.Active == nil && deployment != nil ||
-		current.Active != nil && (deployment == nil || current.Active.ID != deployment.ID) ||
-		current.Resources.SystemProxy.Requested != requested || c.running != nil || c.draining {
-		return
-	}
-	next := current
-	next.Capabilities = c.capture.Capabilities()
-	next.Resources.SystemProxy = fact
-	unsupported := fact.Reason != nil && fact.Reason.Code == "Unsupported"
-	bad := !c.proxySettled(fact, observeErr, requested, deployment) || fact.Reason != nil && !unsupported
-	if bad && next.Status != Recovering {
-		next.Status = Degraded
-		next.Fault = captureFailure(fact, observeErr, "observe")
-	}
-	if reflect.DeepEqual(current.Resources, next.Resources) && current.Status == next.Status &&
-		reflect.DeepEqual(current.Fault, next.Fault) && current.Capabilities == next.Capabilities {
-		return
-	}
-	if err := c.save(ctx, next); err != nil {
-		c.setJournalFault(err)
-		return
-	}
-	c.publish(next, epoch, nil)
 }
 
 func (c *Coordinator) applySystemProxy(ctx context.Context, deployment *Deployment) (ResourceFact, error) {

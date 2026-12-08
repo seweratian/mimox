@@ -1620,4 +1620,5 @@ const en = <String, String>{
   '设置在下次连接或切换时生效': 'Settings take effect at the next connect or switch',
   '口令（可选，加密为 .mimoxbak）': 'Passphrase (optional, encrypts as .mimoxbak)',
   '守护进程协议 {0}': 'Daemon protocol {0}',
+  'Android VPN 模式下自动接管系统流量': 'Traffic is captured automatically via Android VPN',
 };

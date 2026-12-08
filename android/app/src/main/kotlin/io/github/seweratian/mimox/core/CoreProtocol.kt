@@ -23,6 +23,10 @@ object CoreProtocol {
     const val ACTION_TILE_CONNECT = "io.github.seweratian.mimox.TILE_CONNECT"
     // Bind action for the state Messenger (distinct from VpnService.SERVICE_INTERFACE)
     const val ACTION_BIND_STATE = "io.github.seweratian.mimox.core.BIND_STATE"
+    // V3 control plane actions (opt-in; never triggered by default builds)
+    const val ACTION_V3_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.V3_START_CONTROL_PLANE"
+    const val ACTION_V3_VPN_GRANTED = "io.github.seweratian.mimox.core.V3_VPN_GRANTED"
+    const val ACTION_V3_STOP_CONTROL_PLANE = "io.github.seweratian.mimox.core.V3_STOP_CONTROL_PLANE"
 
     const val EXTRA_APP_MODE = "app_mode"   // AppMode.name
     const val EXTRA_APPS = "apps"           // ArrayList<String> package names
@@ -41,6 +45,9 @@ object CoreProtocol {
     const val MSG_RELOAD = 21      // hot-reload run/candidate.yaml; on success it becomes config.yaml
     // Tools call (script override, backup seal/open): data = {req_id, in, out}; files in run/
     const val MSG_CALL = 22
+    // V3 control plane lifecycle & consent (UI -> :core over ACTION_BIND_STATE): reply what+100 with {req_id, error?}
+    const val MSG_V3_ENSURE_CONTROL_PLANE = 30
+    const val MSG_V3_VPN_GRANTED = 31
     const val KEY_IN = "in"
     const val KEY_OUT = "out"
     const val REPLY_OFFSET = 100

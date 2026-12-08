@@ -207,6 +207,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.SetReconciler(coord.Reconcile)
 	t.Cleanup(func() { _ = coord.Shutdown(context.Background()) })
 	return &harness{t: t, host: host, a: a, ctl: ctl, coord: coord}
 }
@@ -475,5 +476,123 @@ func TestFailedValidationRemovesTheDeployment(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(a.deployments); err != nil || len(entries) != 0 {
 		t.Fatalf("failed preparation left %v, %v", entries, err)
+	}
+}
+
+func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
+	h := newHarness(t)
+	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+		t.Fatalf("start = %+v", r)
+	}
+	before := h.inspect()
+	if before.Status != session.Active || before.Active == nil {
+		t.Fatalf("before revoke = %+v", before)
+	}
+	cursor := session.Cursor{InstanceID: before.InstanceID, EventSeq: before.EventSeq}
+
+	// Revoke while active: must actively release and push convergence without
+	// waiting for a client Inspect call.
+	if err := h.a.OnRevoked(t.Context()); err != nil {
+		t.Fatalf("OnRevoked = %v", err)
+	}
+	if !h.host.allOff() {
+		t.Fatal("host resources were not released on revoke")
+	}
+	if active := h.coord.ActiveDeployment(); active != nil {
+		t.Fatalf("session still reports an active deployment before Inspect: %+v", active)
+	}
+	events, err := h.coord.Watch(t.Context(), cursor)
+	if err != nil {
+		t.Fatalf("watch after revoke = %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("watch events = %d (%+v), want 1 atomic convergence event", len(events), events)
+	}
+	ev := events[0]
+	if ev.Status != session.Degraded || ev.Active != nil ||
+		ev.Resources.Core.Observed != session.ResourceOff ||
+		ev.Resources.SystemProxy.Reason == nil || ev.Resources.SystemProxy.Reason.Code != "Revoked" ||
+		ev.Fault == nil || ev.Fault.Code != "Revoked" {
+		t.Fatalf("pushed revoke event = %+v", ev)
+	}
+
+	// Subsequent select is rejected immediately; after a new grant, start succeeds.
+	h.seq++
+	_, err = h.coord.Submit(t.Context(), session.Request{
+		ClientID: "test", RequestID: fmt.Sprint(h.seq), CatalogEpoch: 1,
+		ExpectedGeneration: ev.Generation, Command: "select",
+		Payload: session.Payload{Group: "Main", Member: "a"},
+	})
+	var proto *session.ProtocolError
+	if !errors.As(err, &proto) || proto.Code != "InvalidState" {
+		t.Fatalf("select after active revoke = %v, want InvalidState", err)
+	}
+
+	h.a.OnGranted()
+	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+		t.Fatalf("reconnect after grant = %+v", r)
+	}
+	if snap := h.inspect(); snap.Status != session.Active || snap.Fault != nil {
+		t.Fatalf("after reconnect = %+v", snap)
+	}
+}
+
+func TestOnRevokedPartialStopPublishesDegradedWithReason(t *testing.T) {
+	h := newHarness(t)
+	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+		t.Fatalf("start = %+v", r)
+	}
+	before := h.inspect()
+	cursor := session.Cursor{InstanceID: before.InstanceID, EventSeq: before.EventSeq}
+
+	h.host.mu.Lock()
+	h.host.leave = map[string]bool{"foregroundService": true}
+	h.host.mu.Unlock()
+
+	if err := h.a.OnRevoked(t.Context()); err == nil || !strings.Contains(err.Error(), "foregroundService") {
+		t.Fatalf("OnRevoked partial stop err = %v", err)
+	}
+	events, err := h.coord.Watch(t.Context(), cursor)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("watch after partial revoke = %+v, %v", events, err)
+	}
+	ev := events[0]
+	if ev.Status != session.Degraded || ev.Fault == nil || ev.Fault.Code != "Revoked" ||
+		!strings.Contains(ev.Fault.Message, "foregroundService") {
+		t.Fatalf("partial revoke event = %+v", ev)
+	}
+}
+
+func TestOnRevokedConcurrentWithInspectAndWatchIsRaceFree(t *testing.T) {
+	h := newHarness(t)
+	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+		t.Fatalf("start = %+v", r)
+	}
+	before := h.inspect()
+	cursor := session.Cursor{InstanceID: before.InstanceID, EventSeq: before.EventSeq}
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		_ = h.a.OnRevoked(t.Context())
+	}()
+	go func() {
+		defer wg.Done()
+		for range 10 {
+			_, _ = h.coord.Inspect(t.Context())
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 10 {
+			_, _ = h.coord.Watch(t.Context(), cursor)
+		}
+	}()
+	wg.Wait()
+
+	snap := h.inspect()
+	if snap.Status != session.Degraded || snap.Active != nil || snap.Fault == nil || snap.Fault.Code != "Revoked" {
+		t.Fatalf("final snapshot after concurrent revoke = %+v", snap)
 	}
 }
