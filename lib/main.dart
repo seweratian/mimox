@@ -6,6 +6,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,6 +22,7 @@ import 'ui/desktop_frame.dart';
 import 'ui/shell.dart';
 import 'ui/palettes.dart';
 import 'ui/theme.dart';
+import 'v3/v3_app.dart';
 
 /// Kept alive for the whole run: restores the system proxy when the window
 /// is closed (SPEC §6.2).
@@ -30,8 +32,22 @@ AppLifecycleListener? _exitListener;
 /// The tray and window handling on desktop (null elsewhere).
 DesktopShell? desktopShell;
 
+/// V3-D1b preview: the desktop workbench over mimoxd. Off unless built with
+/// --dart-define=MIMOX_V3_DAEMON=true; the old path is untouched otherwise.
+const v3Daemon = bool.fromEnvironment('MIMOX_V3_DAEMON');
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (v3Daemon &&
+      (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    // Its own data directory: never the old app's SQLite.
+    final named = Platform.environment['MIMOX_V3_DATA_DIR'];
+    final dataDir = named != null && named.isNotEmpty
+        ? named
+        : '${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}v3';
+    runApp(V3DesktopApp(dataDir: dataDir));
+    return;
+  }
   demoMode = args.contains('--demo');
   if (demoMode) {
     // Settings in memory only: the user's settings file is never written.
@@ -53,7 +69,9 @@ Future<void> main(List<String> args) async {
   // Desktop (M5): tray, close to tray, start hidden from the login entry.
   if (DesktopShell.supported) {
     desktopShell = DesktopShell(state);
-    await desktopShell!.init(startHidden: args.contains(DesktopShell.minimizedFlag));
+    await desktopShell!.init(
+      startHidden: args.contains(DesktopShell.minimizedFlag),
+    );
     unawaited(state.refreshTunStatus());
   }
   if (!demoMode) {
@@ -65,12 +83,16 @@ Future<void> main(List<String> args) async {
       },
     );
   }
-  runApp(ProviderScope(
-    overrides: [appStateProvider.overrideWith((ref) => state)],
-    child: const MimoXApp(),
-  ));
+  runApp(
+    ProviderScope(
+      overrides: [appStateProvider.overrideWith((ref) => state)],
+      child: const MimoXApp(),
+    ),
+  );
   final tour = args.indexOf('--tour');
-  if (demoMode && tour >= 0 && tour + 1 < args.length) unawaited(runTour(state, args[tour + 1]));
+  if (demoMode && tour >= 0 && tour + 1 < args.length) {
+    unawaited(runTour(state, args[tour + 1]));
+  }
 }
 
 class MimoXApp extends ConsumerWidget {
@@ -81,40 +103,56 @@ class MimoXApp extends ConsumerWidget {
     final s = ref.watch(settingsProvider);
     // F-SET-6: "system" means English unless the system language is Chinese.
     final lang = s.language == 'system'
-        ? (WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'zh' ? 'zh' : 'en')
+        ? (WidgetsBinding.instance.platformDispatcher.locale.languageCode ==
+                  'zh'
+              ? 'zh'
+              : 'en')
         : s.language;
     L10n.english = lang == 'en';
-    return DynamicColorBuilder(builder: (light, dark) {
-      // "动态取色" only swaps the accent; the rest of the palette stays MimoX.
-      // Android only (Material You); desktop keeps the MimoX palette.
-      final dynamic = s.dynamicColor && Platform.isAndroid;
-      final accent = dynamic ? light?.primary : null;
-      final palette = paletteById(s.palette);
-      final earth = s.uiMode == UiMode.earth;
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: const SystemUiOverlayStyle(statusBarColor: Colors.transparent),
-        child: MaterialApp(
-          // A new key rebuilds every page in the new language.
-          key: ValueKey(lang),
-          title: 'MimoX',
-          locale: Locale(lang),
-          debugShowCheckedModeBanner: false,
-          // Earth mode: every page in the globe's space colours (dark), so
-          // the pages behind it match; standard and advanced follow the
-          // chosen theme.
-          themeMode: earth ? ThemeMode.dark : s.themeMode,
-          theme: buildMimoTheme(Brightness.light, accent: accent, palette: palette),
-          darkTheme: buildMimoTheme(Brightness.dark, accent: dynamic ? dark?.primary : null, palette: palette, space: earth),
-          // Windows: MimoX's own title bar over the pages.
-          // Small windows: the compact panel over every page.
-          builder: (context, child) => RepaintBoundary(
-            key: demoBoundary,
-            child: DesktopFrame(child: CompactSwitch(child: child ?? const SizedBox.shrink())),
+    return DynamicColorBuilder(
+      builder: (light, dark) {
+        // "动态取色" only swaps the accent; the rest of the palette stays MimoX.
+        // Android only (Material You); desktop keeps the MimoX palette.
+        final dynamic = s.dynamicColor && Platform.isAndroid;
+        final accent = dynamic ? light?.primary : null;
+        final palette = paletteById(s.palette);
+        final earth = s.uiMode == UiMode.earth;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: const SystemUiOverlayStyle(statusBarColor: Colors.transparent),
+          child: MaterialApp(
+            // A new key rebuilds every page in the new language.
+            key: ValueKey(lang),
+            title: 'MimoX',
+            locale: Locale(lang),
+            debugShowCheckedModeBanner: false,
+            // Earth mode: every page in the globe's space colours (dark), so
+            // the pages behind it match; standard and advanced follow the
+            // chosen theme.
+            themeMode: earth ? ThemeMode.dark : s.themeMode,
+            theme: buildMimoTheme(
+              Brightness.light,
+              accent: accent,
+              palette: palette,
+            ),
+            darkTheme: buildMimoTheme(
+              Brightness.dark,
+              accent: dynamic ? dark?.primary : null,
+              palette: palette,
+              space: earth,
+            ),
+            // Windows: MimoX's own title bar over the pages.
+            // Small windows: the compact panel over every page.
+            builder: (context, child) => RepaintBoundary(
+              key: demoBoundary,
+              child: DesktopFrame(
+                child: CompactSwitch(child: child ?? const SizedBox.shrink()),
+              ),
+            ),
+            navigatorKey: demoNavigator,
+            home: const HomeShell(),
           ),
-          navigatorKey: demoNavigator,
-          home: const HomeShell(),
-        ),
-      );
-    });
+        );
+      },
+    );
   }
 }

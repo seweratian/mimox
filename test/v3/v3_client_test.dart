@@ -1,0 +1,461 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mimox/v3/v3_client.dart';
+
+/// Beyond 2^53: a double would round these.
+const bigProfile = '9223372036854775807';
+const bigEpoch = '9007199254740993';
+const bigGeneration = '9007199254740995';
+final token = 'ab' * 32;
+
+/// A scripted /v1 daemon on loopback. Each handler returns (status, body).
+class FakeDaemon {
+  FakeDaemon._(this.server, this.dir);
+
+  final HttpServer server;
+  final Directory dir;
+  final requests = <String, List<Map<String, dynamic>>>{};
+  final handlers =
+      <String, FutureOr<(int, Object?)> Function(Map<String, dynamic>)>{};
+
+  static Future<FakeDaemon> start() async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final dir = await Directory.systemTemp.createTemp('mimox-v3-client');
+    final daemon = FakeDaemon._(server, dir);
+    await File('${dir.path}/daemon.json').writeAsString(
+      jsonEncode({
+        'network': 'tcp',
+        'address': '127.0.0.1:${server.port}',
+        'token': token,
+      }),
+    );
+    server.listen(daemon._serve);
+    return daemon;
+  }
+
+  Future<void> _serve(HttpRequest r) async {
+    final body = await utf8.decoder.bind(r).join();
+    final json = body.isEmpty
+        ? <String, dynamic>{...r.uri.queryParameters}
+        : jsonDecode(body) as Map<String, dynamic>;
+    (requests[r.uri.path] ??= []).add(json);
+    final (
+      int status,
+      Object? out,
+    ) = r.headers.value('authorization') != 'Bearer $token'
+        ? (
+            401,
+            {
+              'code': 'Unauthorized',
+              'message': 'local authentication required',
+            },
+          )
+        : await (handlers[r.uri.path]?.call(json) ??
+              (404, {'code': 'NotFound', 'message': 'unknown route'}));
+    r.response.statusCode = status;
+    if (out is List<int>) {
+      r.response.headers.contentType = ContentType.binary;
+      r.response.add(out);
+    } else {
+      r.response.headers.contentType = ContentType.json;
+      r.response.write(jsonEncode(out));
+    }
+    await r.response.close();
+  }
+
+  Future<void> close() async {
+    await server.close(force: true);
+    await dir.delete(recursive: true);
+  }
+}
+
+Map<String, dynamic> snapshot({String status = 'Idle', Object? active}) => {
+  'instanceId': 'i1',
+  'eventSeq': '7',
+  'generation': bigGeneration,
+  'catalogEpoch': bigEpoch,
+  'status': status,
+  'active': ?active,
+  'capabilities': {'systemProxySupported': true},
+  'resources': {
+    'core': {'requested': false, 'observed': 'off', 'owner': 'none'},
+    'systemProxy': {
+      'requested': false,
+      'observed': 'on',
+      'owner': 'external',
+      'target': '127.0.0.1:7890',
+    },
+  },
+  'pendingApply': false,
+};
+
+Map<String, dynamic> receipt(String status) => {
+  'clientId': 'c',
+  'requestId': 'r',
+  'command': 'start',
+  'status': status,
+  'generation': '9007199254740996',
+  'catalogEpoch': bigEpoch,
+  'active': status == 'Succeeded'
+      ? {
+          'deploymentId': 'd1',
+          'planId': 'p1',
+          'profileId': bigProfile,
+          'mixedPort': 41000,
+          'xrayActive': false,
+          'selections': {'Main': 'DIRECT'},
+        }
+      : null,
+  'capabilities': {'systemProxySupported': true},
+  'resources': {
+    'core': {'requested': true, 'observed': 'on', 'owner': 'mimox'},
+    'systemProxy': {
+      'requested': true,
+      'observed': 'on',
+      'owner': 'mimox',
+      'target': '127.0.0.1:41000',
+    },
+  },
+};
+
+void main() {
+  late FakeDaemon daemon;
+  late V3Client client;
+
+  setUp(() async {
+    daemon = await FakeDaemon.start();
+    client = (await V3Client.discover(daemon.dir.path))!;
+  });
+
+  tearDown(() async {
+    client.close();
+    await daemon.close();
+  });
+
+  test('discovery accepts only loopback TCP with a token or a Unix path', () {
+    expect(
+      () => V3Endpoint.parse(
+        jsonEncode({'network': 'tcp', 'address': '10.0.0.2:1', 'token': token}),
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => V3Endpoint.parse(
+        jsonEncode({'network': 'tcp', 'address': '127.0.0.1:1', 'token': 'x'}),
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => V3Endpoint.parse(
+        jsonEncode({'network': 'unix', 'address': 'relative.sock'}),
+      ),
+      throwsFormatException,
+    );
+    final unix = V3Endpoint.parse(
+      jsonEncode({'network': 'unix', 'address': '/run/mimox/api.sock'}),
+    );
+    expect(unix.token, isEmpty);
+    expect(
+      V3Endpoint.parse(
+        jsonEncode({'network': 'tcp', 'address': '[::1]:9', 'token': token}),
+      ).address,
+      '[::1]:9',
+    );
+  });
+
+  test('missing discovery means no daemon', () async {
+    final empty = await Directory.systemTemp.createTemp('mimox-v3-none');
+    addTearDown(() => empty.delete(recursive: true));
+    expect(await V3Client.discover(empty.path), isNull);
+  });
+
+  test('64-bit IDs and counters stay exact decimal strings', () async {
+    daemon.handlers['/v1/profiles'] = (_) => (
+      200,
+      [
+        {'id': bigProfile, 'name': 'Big', 'kind': 'subscription'},
+      ],
+    );
+    daemon.handlers['/v1/session/inspect'] = (_) => (200, snapshot());
+    final profiles = await client.profiles();
+    expect(profiles.single.id, bigProfile);
+    final s = await client.inspect();
+    expect(s.catalogEpoch, bigEpoch);
+    expect(s.generation, bigGeneration);
+    expect(s.systemProxy.owner, 'external');
+    expect(s.capabilities.systemProxySupported, isTrue);
+
+    daemon.handlers['/v1/profiles'] = (_) => (
+      200,
+      [
+        {'id': 9223372036854775807, 'name': 'Number', 'kind': 'x'},
+      ],
+    );
+    await expectLater(client.profiles(), throwsFormatException);
+  });
+
+  test(
+    'submit carries the inspected cursor and polls to a terminal receipt',
+    () async {
+      daemon.handlers['/v1/session/inspect'] = (_) => (200, snapshot());
+      daemon.handlers['/v1/session/submit'] = (_) => (202, receipt('Accepted'));
+      var polls = 0;
+      daemon.handlers['/v1/session/result'] = (_) =>
+          (200, receipt(++polls < 3 ? 'Accepted' : 'Succeeded'));
+      final done = await V3Client(client.endpoint, pollInterval: Duration.zero)
+          .submit(
+            'start',
+            const V3Payload(profileId: bigProfile, systemProxy: true),
+          );
+      expect(done.succeeded, isTrue);
+      expect(done.active!.profileId, bigProfile);
+      expect(done.systemProxy.target, '127.0.0.1:41000');
+      expect(polls, 3);
+
+      final sent = daemon.requests['/v1/session/submit']!.single;
+      expect(sent['catalogEpoch'], bigEpoch);
+      expect(sent['expectedGeneration'], bigGeneration);
+      expect(sent['payload'], {'profileId': bigProfile, 'systemProxy': true});
+      final poll = daemon.requests['/v1/session/result']!.first;
+      expect(poll['clientId'], sent['clientId']);
+      expect(poll['requestId'], sent['requestId']);
+      expect(poll['catalogEpoch'], bigEpoch);
+    },
+  );
+
+  test('protocol errors keep their codes', () async {
+    daemon.handlers['/v1/session/inspect'] = (_) => (200, snapshot());
+    daemon.handlers['/v1/session/submit'] = (_) => (
+      409,
+      {'code': 'StaleGeneration', 'message': 'session generation changed'},
+    );
+    daemon.handlers['/v1/session/proxies'] = (_) => (
+      409,
+      {
+        'code': 'RuntimeChanged',
+        'message': 'deployment changed during the query',
+      },
+    );
+    daemon.handlers['/v1/session/delay'] = (_) => (
+      409,
+      {
+        'code': 'SessionInactive',
+        'message': 'an active session is required',
+        'status': 'Recovering',
+      },
+    );
+    daemon.handlers['/v1/profiles/delete'] = (_) =>
+        (409, {'code': 'ProfileInUse', 'message': 'profile cannot be deleted'});
+    await expectLater(
+      client.submit('stop'),
+      throwsA(
+        isA<V3ApiException>().having((e) => e.staleGeneration, 'stale', isTrue),
+      ),
+    );
+    await expectLater(
+      client.proxies(),
+      throwsA(
+        isA<V3ApiException>().having(
+          (e) => e.runtimeChanged,
+          'changed',
+          isTrue,
+        ),
+      ),
+    );
+    await expectLater(
+      client.delay('Fixture'),
+      throwsA(
+        isA<V3ApiException>()
+            .having((e) => e.sessionInactive, 'inactive', isTrue)
+            .having((e) => e.sessionStatus, 'status', 'Recovering'),
+      ),
+    );
+    await expectLater(
+      client.deleteProfile('1'),
+      throwsA(
+        isA<V3ApiException>().having((e) => e.profileInUse, 'in use', isTrue),
+      ),
+    );
+  });
+
+  test('a wrong bearer token is Unauthorized', () async {
+    await File('${daemon.dir.path}/daemon.json').writeAsString(
+      jsonEncode({
+        'network': 'tcp',
+        'address': '127.0.0.1:${daemon.server.port}',
+        'token': 'cd' * 32,
+      }),
+    );
+    final wrong = (await V3Client.discover(daemon.dir.path))!;
+    addTearDown(wrong.close);
+    await expectLater(
+      wrong.hello(),
+      throwsA(
+        isA<V3ApiException>().having((e) => e.unauthorized, 'auth', isTrue),
+      ),
+    );
+  });
+
+  test('imports send base64 content and backups round-trip bytes', () async {
+    daemon.handlers['/v1/profiles/import'] = (_) =>
+        (201, {'id': bigProfile, 'name': 'Local YAML', 'kind': 'local_yaml'});
+    daemon.handlers['/v1/backup/export'] = (_) => (200, [0, 1, 2, 255]);
+    daemon.handlers['/v1/backup/import'] = (_) => (200, {'catalogEpoch': '8'});
+    final p = await client.importProfile(content: utf8.encode('proxies: []'));
+    expect(p.id, bigProfile);
+    expect(
+      daemon.requests['/v1/profiles/import']!.single['content'],
+      base64Encode(utf8.encode('proxies: []')),
+    );
+    final data = await client.exportBackup(passphrase: 'pw');
+    expect(data, [0, 1, 2, 255]);
+    expect(daemon.requests['/v1/backup/export']!.single, {'passphrase': 'pw'});
+    expect(await client.importBackup(data), '8');
+    expect(
+      daemon.requests['/v1/backup/import']!.single['data'],
+      base64Encode(data),
+    );
+  });
+
+  test(
+    'settings, preview, detail, refresh, proxies and delay decode',
+    () async {
+      daemon.handlers['/v1/settings'] = (body) =>
+          (200, {'mixedPort': body['mixedPort'] ?? 7890, 'mode': 'rule'});
+      daemon.handlers['/v1/compile/preview'] = (_) => (
+        200,
+        {
+          'profileId': bigProfile,
+          'catalogEpoch': bigEpoch,
+          'planId': 'plan',
+          'nodes': [
+            {'id': '5', 'name': 'A'},
+          ],
+          'groups': ['Main'],
+          'ruleCount': 3,
+          'selections': {},
+          'xrayRequired': true,
+        },
+      );
+      daemon.handlers['/v1/profiles/detail'] = (q) => (
+        200,
+        {
+          'profile': {
+            'id': q['profileId'],
+            'name': 'Sub',
+            'kind': 'subscription',
+            'urlOrigin': 'https://example.com',
+            'autoUpdate': true,
+            'lastUpdatedAt': '1700000000000',
+          },
+          'nodes': [
+            {'id': '5', 'name': 'A', 'type': 'ss', 'engine': 'mihomo'},
+          ],
+          'groups': [
+            {'name': 'Main'},
+          ],
+        },
+      );
+      daemon.handlers['/v1/profiles/refresh'] = (_) => (
+        200,
+        {
+          'profileId': '1',
+          'matched': 1,
+          'inserted': 2,
+          'stale': 0,
+          'deleted': 0,
+          'warningCount': 1,
+        },
+      );
+      daemon.handlers['/v1/session/proxies'] = (_) => (
+        200,
+        {
+          'deploymentId': 'd',
+          'groups': [
+            {
+              'name': 'Main',
+              'type': 'Selector',
+              'current': 'A',
+              'options': ['A', 'DIRECT'],
+            },
+          ],
+        },
+      );
+      daemon.handlers['/v1/session/delay'] = (b) =>
+          (200, {'deploymentId': 'd', 'name': b['name'], 'delayMs': 42});
+
+      expect(
+        (await client.updateSettings({'mixedPort': 7891}))['mixedPort'],
+        7891,
+      );
+      expect((await client.settings())['mixedPort'], 7890);
+      final preview = await client.preview(bigProfile);
+      expect(
+        (preview.planId, preview.nodeCount, preview.xrayRequired),
+        ('plan', 1, true),
+      );
+      final detail = await client.profileDetail(bigProfile);
+      expect(detail.profile.id, bigProfile);
+      expect(detail.lastUpdatedAt, '1700000000000');
+      expect(detail.nodes.single.id, '5');
+      expect(detail.groups, ['Main']);
+      expect((await client.refreshProfile('1')).inserted, 2);
+      final groups = await client.proxies();
+      expect(groups.single.selectable, isTrue);
+      expect(await client.delay('A'), 42);
+      expect(
+        daemon.requests['/v1/session/delay']!.single['url'],
+        V3Client.delayUrl,
+      );
+    },
+  );
+
+  test('an unreachable daemon is a transport error', () async {
+    final port = daemon.server.port;
+    await daemon.server.close(force: true);
+    final dead = V3Client(
+      V3Endpoint.parse(
+        jsonEncode({
+          'network': 'tcp',
+          'address': '127.0.0.1:$port',
+          'token': token,
+        }),
+      ),
+    );
+    addTearDown(dead.close);
+    await expectLater(
+      dead.hello(),
+      throwsA(isA<V3ApiException>().having((e) => e.code, 'code', 'Transport')),
+    );
+  });
+
+  test('Unix socket transport', () async {
+    final dir = await Directory.systemTemp.createTemp('mimox-v3-unix');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/api.sock';
+    final server = await HttpServer.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(() => server.close(force: true));
+    server.listen((r) async {
+      r.response.headers.contentType = ContentType.json;
+      r.response.write(
+        jsonEncode({
+          'version': 'v1',
+          'operations': ['session.submit'],
+          'auth': r.headers.value('authorization'),
+        }),
+      );
+      await r.response.close();
+    });
+    final unix = V3Client(
+      V3Endpoint.parse(jsonEncode({'network': 'unix', 'address': path})),
+    );
+    addTearDown(unix.close);
+    expect((await unix.hello()).version, 'v1');
+  }, skip: Platform.isWindows ? 'mimoxd uses loopback TCP on Windows' : false);
+}
