@@ -115,37 +115,40 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     final c = widget.c;
     final detail = c.selectedProfileDetail;
     final preview = c.preview;
+    // Busy, or an operation a remote role may not use.
+    bool off(String operation) => c.busy || !c.allows(operation);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        V3Section(
-          title: tr('导入'),
-          children: [
-            TextField(
-              controller: _url,
-              decoration: InputDecoration(
-                labelText: tr('订阅链接'),
-                hintText: 'https://',
+        if (c.allows('profile.import'))
+          V3Section(
+            title: tr('导入'),
+            children: [
+              TextField(
+                controller: _url,
+                decoration: InputDecoration(
+                  labelText: tr('订阅链接'),
+                  hintText: 'https://',
+                ),
+                onSubmitted: (_) => _importUrl(),
               ),
-              onSubmitted: (_) => _importUrl(),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton(
-                  onPressed: c.busy ? null : _importUrl,
-                  child: Text(tr('导入订阅')),
-                ),
-                OutlinedButton(
-                  onPressed: c.busy ? null : _importFile,
-                  child: Text(tr('导入本地文件')),
-                ),
-              ],
-            ),
-          ],
-        ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton(
+                    onPressed: off('profile.import') ? null : _importUrl,
+                    child: Text(tr('导入订阅')),
+                  ),
+                  OutlinedButton(
+                    onPressed: off('profile.import') ? null : _importFile,
+                    child: Text(tr('导入本地文件')),
+                  ),
+                ],
+              ),
+            ],
+          ),
         V3Section(
           title: tr('配置列表'),
           children: [
@@ -165,13 +168,16 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       IconButton(
                         tooltip: tr('更新订阅'),
                         icon: const Icon(Icons.refresh),
-                        onPressed: c.busy ? null : () => c.refreshProfile(p.id),
+                        onPressed: off('profile.refresh')
+                            ? null
+                            : () => c.refreshProfile(p.id),
                       ),
-                    IconButton(
-                      tooltip: tr('删除'),
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: c.busy ? null : () => _delete(p),
-                    ),
+                    if (c.allows('profile.delete'))
+                      IconButton(
+                        tooltip: tr('删除'),
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: c.busy ? null : () => _delete(p),
+                      ),
                   ],
                 ),
               ),
@@ -196,7 +202,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                 ),
               const SizedBox(height: 8),
               OutlinedButton(
-                onPressed: c.busy ? null : c.previewSelected,
+                onPressed: off('compile.preview') ? null : c.previewSelected,
                 child: Text(tr('预览编译')),
               ),
               if (preview != null &&
@@ -222,7 +228,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       key: const Key('v3-rule-source-dropdown'),
                       isExpanded: true,
                       value: detail.ruleSource,
-                      onChanged: c.busy
+                      onChanged: off('profile.update')
                           ? null
                           : (v) => c.setProfileRuleSource(detail.profile.id, v),
                       items: _ruleSourceItems(c, detail),
@@ -244,7 +250,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                     trailing: IconButton(
                       tooltip: tr('重置借用映射'),
                       icon: const Icon(Icons.undo),
-                      onPressed: c.busy
+                      onPressed: off('borrow.set')
                           ? null
                           : () => c.setBorrow(
                               profileId: detail.profile.id,
@@ -267,7 +273,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                     key: const Key('v3-override-add'),
                     icon: const Icon(Icons.add, size: 18),
                     label: Text(tr('新增覆写')),
-                    onPressed: c.busy
+                    onPressed: off('override.upsert')
                         ? null
                         : () => _editOverride(profileId: detail.profile.id),
                   ),
@@ -293,7 +299,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       Switch(
                         key: Key('v3-override-toggle-${o.id}'),
                         value: o.enabled,
-                        onChanged: c.busy
+                        onChanged: off('override.upsert')
                             ? null
                             : (v) => c.upsertOverride(
                                 id: o.id,
@@ -308,7 +314,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                         key: Key('v3-override-edit-${o.id}'),
                         tooltip: tr('编辑覆写'),
                         icon: const Icon(Icons.edit_outlined),
-                        onPressed: c.busy
+                        onPressed: off('override.upsert')
                             ? null
                             : () => _editOverride(
                                 profileId: detail.profile.id,
@@ -319,7 +325,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                         key: Key('v3-override-delete-${o.id}'),
                         tooltip: tr('删除覆写'),
                         icon: const Icon(Icons.delete_outline),
-                        onPressed: c.busy ? null : () => c.deleteOverride(o.id),
+                        onPressed: off('override.delete')
+                            ? null
+                            : () => c.deleteOverride(o.id),
                       ),
                     ],
                   ),
@@ -356,7 +364,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                           icon: Icon(
                             n.favorite ? Icons.star : Icons.star_border,
                           ),
-                          onPressed: c.busy
+                          onPressed: off('node.update')
                               ? null
                               : () => c.updateNode(n.id, favorite: !n.favorite),
                         ),
@@ -368,7 +376,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                                 ? Icons.visibility_off_outlined
                                 : Icons.visibility_outlined,
                           ),
-                          onPressed: c.busy
+                          onPressed: off('node.update')
                               ? null
                               : () => c.updateNode(n.id, hidden: !n.hidden),
                         ),

@@ -27,5 +27,18 @@
 				"/tmp/mimox-backup/backup.mimoxbak": [ "read", "write" ]
 			}
 		}
+	},
+	"luci-app-mimox-remote": {
+		"description": "Pair MimoX phones and desktops for remote control of this router and revoke their tokens",
+		"read": {
+			"ubus": {
+				"mimox": [ "remote_status", "remote_tokens" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"mimox": [ "remote_pair", "remote_revoke" ]
+			}
+		}
 	}
 }

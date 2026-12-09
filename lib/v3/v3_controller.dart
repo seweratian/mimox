@@ -15,7 +15,11 @@ class V3Controller extends ChangeNotifier {
     this.telemetryEvery = const Duration(seconds: 2),
     this.hostBridge,
     this.forceSystemProxy = false,
-  });
+    this.remote = false,
+  }) : assert(
+         !remote || (hostBridge == null && !forceSystemProxy),
+         'a remote router never drives the VPN of this device',
+       );
 
   final V3Api api;
 
@@ -25,6 +29,15 @@ class V3Controller extends ChangeNotifier {
   /// When true (Android VPN mode), connect/switch always sends
   /// `systemProxy: true` because capture is the VPN TUN itself.
   final bool forceSystemProxy;
+
+  /// Controls a router's remote listener: the UI offers only what [allows].
+  final bool remote;
+
+  /// Whether the daemon lets this client use [operation]. Locally every
+  /// operation is offered as before; remotely only those the role's hello
+  /// lists.
+  bool allows(String operation) =>
+      !remote || (hello?.operations.contains(operation) ?? false);
 
   /// How often the session is re-inspected; inspection is what notices an
   /// external program changing the system proxy.

@@ -128,7 +128,9 @@ class V3OverviewPage extends StatelessWidget {
               leading: const Icon(Icons.system_update_alt),
               title: Text(tr('订阅已更新，应用后生效')),
               trailing: FilledButton.tonal(
-                onPressed: c.busy ? null : c.applyPending,
+                onPressed: c.busy || !c.allows('session.submit')
+                    ? null
+                    : c.applyPending,
                 child: Text(tr('立即应用')),
               ),
             ),
@@ -140,7 +142,7 @@ class V3OverviewPage extends StatelessWidget {
             V3ResourceCard(title: tr('内核'), resource: s.core),
             V3ResourceCard(
               key: const Key('v3-sysproxy-card'),
-              title: tr('系统代理'),
+              title: c.remote ? tr('网关接管 / 系统代理') : tr('系统代理'),
               resource: proxy,
             ),
             if (privileged != null)
@@ -161,22 +163,28 @@ class V3OverviewPage extends StatelessWidget {
             active: active != null,
           ),
         V3Section(
-          title: tr('系统代理'),
+          title: c.remote ? tr('网关接管 / 系统代理') : tr('系统代理'),
           children: [
             SwitchListTile(
               key: const Key('v3-sysproxy-switch'),
               contentPadding: EdgeInsets.zero,
-              title: Text(tr('设置为系统代理')),
+              title: Text(c.remote ? tr('开启路由器的网关接管') : tr('设置为系统代理')),
               subtitle: Text(
                 c.forceSystemProxy
                     ? tr('Android VPN 模式下自动接管系统流量')
+                    : c.remote && supported
+                    ? tr('作用于远程路由器，不影响本机')
                     : supported
                     ? tr('连接后让浏览器等程序经由 MimoX')
                     : tr('这个平台暂不支持由 MimoX 设置系统代理'),
               ),
               value: proxy.requested,
               onChanged:
-                  c.forceSystemProxy || !supported || active == null || c.busy
+                  c.forceSystemProxy ||
+                      !supported ||
+                      active == null ||
+                      c.busy ||
+                      !c.allows('session.setSystemProxy')
                   ? null
                   : c.setSystemProxy,
             ),
@@ -190,14 +198,14 @@ class V3OverviewPage extends StatelessWidget {
                 children: [
                   FilledButton(
                     key: const Key('v3-repair-restore'),
-                    onPressed: c.busy
+                    onPressed: c.busy || !c.allows('session.repairSystemProxy')
                         ? null
                         : () => c.repairSystemProxy(restore: true),
                     child: Text(tr('恢复原代理')),
                   ),
                   OutlinedButton(
                     key: const Key('v3-repair-keep'),
-                    onPressed: c.busy
+                    onPressed: c.busy || !c.allows('session.repairSystemProxy')
                         ? null
                         : () => c.repairSystemProxy(restore: false),
                     child: Text(tr('保留当前')),
@@ -299,7 +307,11 @@ class _PrivilegedSection extends StatelessWidget {
                 key: Key('v3-priv-$mode'),
                 label: Text(label),
                 selected: current == mode,
-                onSelected: enabled && !controller.busy && mode != current
+                onSelected:
+                    enabled &&
+                        !controller.busy &&
+                        mode != current &&
+                        controller.allows('session.set_privileged')
                     ? (_) => controller.setPrivilegedMode(mode)
                     : null,
               ),
@@ -333,6 +345,7 @@ class _ConnectControlsState extends State<_ConnectControls> {
     final live = s.active != null;
     final target = c.selectedProfileId;
     final supported = c.capabilities.systemProxySupported;
+    final canSubmit = c.allows('session.submit');
     return Wrap(
       spacing: 12,
       runSpacing: 8,
@@ -359,7 +372,7 @@ class _ConnectControlsState extends State<_ConnectControls> {
           key: const Key('v3-connect'),
           icon: Icon(live ? Icons.swap_horiz : Icons.power_settings_new),
           label: Text(live ? tr('切换') : tr('连接')),
-          onPressed: target == null || c.busy
+          onPressed: target == null || c.busy || !canSubmit
               ? null
               : () => c.connect(
                   target,
@@ -373,7 +386,7 @@ class _ConnectControlsState extends State<_ConnectControls> {
             key: const Key('v3-disconnect'),
             icon: const Icon(Icons.stop_circle_outlined),
             label: Text(tr('断开')),
-            onPressed: c.busy ? null : c.disconnect,
+            onPressed: c.busy || !canSubmit ? null : c.disconnect,
           ),
       ],
     );

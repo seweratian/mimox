@@ -100,3 +100,27 @@ type LegacyMigrationResponse struct {
 type ShutdownResponse struct {
 	Accepted bool `json:"accepted"`
 }
+
+// RemoteTokenRequest asks the local POST /v1/remote/tokens for a role token.
+type RemoteTokenRequest struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// RemoteToken is an issued token's metadata, without the token.
+type RemoteToken struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// RemoteTokenResponse is the only answer that carries a token in clear, with
+// what a client needs to pin the listener.
+type RemoteTokenResponse struct {
+	RemoteToken
+	Token      string `json:"token"`
+	CertSHA256 string `json:"certSha256"`
+	Listen     string `json:"listen"`
+	DeviceName string `json:"deviceName"`
+}

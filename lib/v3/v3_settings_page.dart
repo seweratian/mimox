@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../l10n/l10n.dart';
 import 'v3_controller.dart';
+import 'v3_remote_ui.dart';
 import 'v3_widgets.dart';
 
 /// A detected legacy MimoX SQLite database candidate.
@@ -60,6 +61,7 @@ class V3SettingsPage extends StatefulWidget {
     required this.showCloseToTray,
     this.onCloseToTrayChanged,
     this.focusMigration = false,
+    this.remoteTargets,
   });
 
   final V3Controller c;
@@ -69,6 +71,9 @@ class V3SettingsPage extends StatefulWidget {
 
   /// Scrolls the migration card into view on open (from the overview banner).
   final bool focusMigration;
+
+  /// Saved routers: the remote devices card at the bottom, when given.
+  final V3RemoteTargets? remoteTargets;
 
   @override
   State<V3SettingsPage> createState() => _SettingsPageState();
@@ -272,7 +277,9 @@ class _SettingsPageState extends State<V3SettingsPage> {
       contentPadding: EdgeInsets.zero,
       title: Text(title),
       value: s[key] == true,
-      onChanged: c.busy ? null : (v) => c.saveSettings({key: v}),
+      onChanged: c.busy || !c.allows('settings.set')
+          ? null
+          : (v) => c.saveSettings({key: v}),
     );
     // Every card is built eagerly, so the overview banner can scroll the
     // migration card into view.
@@ -296,7 +303,9 @@ class _SettingsPageState extends State<V3SettingsPage> {
                   ),
                   const SizedBox(width: 8),
                   FilledButton.tonal(
-                    onPressed: c.busy ? null : _savePort,
+                    onPressed: c.busy || !c.allows('settings.set')
+                        ? null
+                        : _savePort,
                     child: Text(tr('保存')),
                   ),
                 ],
@@ -310,7 +319,9 @@ class _SettingsPageState extends State<V3SettingsPage> {
                     value: const ['rule', 'global', 'direct'].contains(mode)
                         ? mode
                         : 'rule',
-                    onChanged: c.busy ? null : (v) => c.setRunMode(v!),
+                    onChanged: c.busy || !c.allows('session.mode')
+                        ? null
+                        : (v) => c.setRunMode(v!),
                     items: [
                       DropdownMenuItem(value: 'rule', child: Text(tr('规则'))),
                       DropdownMenuItem(value: 'global', child: Text(tr('全局'))),
@@ -328,7 +339,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
               ),
             ],
           ),
-          if (widget.showCloseToTray)
+          if (widget.showCloseToTray && !c.remote)
             V3Section(
               title: tr('桌面行为'),
               children: [
@@ -346,101 +357,107 @@ class _SettingsPageState extends State<V3SettingsPage> {
                 ),
               ],
             ),
-          V3Section(
-            title: tr('备份'),
-            children: [
-              TextField(
-                controller: _pass,
-                obscureText: true,
-                decoration: InputDecoration(
-                  labelText: tr('口令（可选，加密为 .mimoxbak）'),
+          if (c.allows('backup.export') || c.allows('backup.import'))
+            V3Section(
+              title: tr('备份'),
+              children: [
+                TextField(
+                  controller: _pass,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: tr('口令（可选，加密为 .mimoxbak）'),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton(
-                    onPressed: c.busy ? null : _export,
-                    child: Text(tr('导出备份')),
-                  ),
-                  OutlinedButton(
-                    onPressed: c.busy ? null : _import,
-                    child: Text(tr('恢复备份')),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          V3Section(
-            key: _migrationCard,
-            title: tr('从旧版 MimoX 迁移'),
-            children: [
-              Text(
-                tr('只读导入，不会修改或删除旧版数据；如当前已连接请先断开'),
-                key: const Key('v3-legacy-notice'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              if (_detectingLegacy)
-                Text(tr('正在探测旧版数据库...'))
-              else if (_legacyCandidates.isNotEmpty)
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final cand in _legacyCandidates)
-                      ActionChip(
-                        label: Text(cand.dbPath),
-                        onPressed: c.busy
-                            ? null
-                            : () => setState(() {
-                                _legacyPath.text = cand.dbPath;
-                                _legacyDataDir = cand.legacyDataDir;
-                              }),
-                      ),
+                    FilledButton(
+                      onPressed: c.busy || !c.allows('backup.export')
+                          ? null
+                          : _export,
+                      child: Text(tr('导出备份')),
+                    ),
+                    OutlinedButton(
+                      onPressed: c.busy || !c.allows('backup.import')
+                          ? null
+                          : _import,
+                      child: Text(tr('恢复备份')),
+                    ),
                   ],
                 ),
-              const SizedBox(height: 8),
-              TextField(
-                key: const Key('v3-legacy-db-path'),
-                controller: _legacyPath,
-                decoration: InputDecoration(
-                  labelText: tr('旧版数据库路径（mimox.sqlite / mimox.db）'),
+              ],
+            ),
+          if (!c.remote)
+            V3Section(
+              key: _migrationCard,
+              title: tr('从旧版 MimoX 迁移'),
+              children: [
+                Text(
+                  tr('只读导入，不会修改或删除旧版数据；如当前已连接请先断开'),
+                  key: const Key('v3-legacy-notice'),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton(
-                    key: const Key('v3-legacy-pick'),
-                    onPressed: c.busy ? null : _pickLegacyFile,
-                    child: Text(tr('选择旧版数据库文件')),
+                const SizedBox(height: 8),
+                if (_detectingLegacy)
+                  Text(tr('正在探测旧版数据库...'))
+                else if (_legacyCandidates.isNotEmpty)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final cand in _legacyCandidates)
+                        ActionChip(
+                          label: Text(cand.dbPath),
+                          onPressed: c.busy
+                              ? null
+                              : () => setState(() {
+                                  _legacyPath.text = cand.dbPath;
+                                  _legacyDataDir = cand.legacyDataDir;
+                                }),
+                        ),
+                    ],
                   ),
-                  FilledButton(
-                    key: const Key('v3-legacy-migrate'),
-                    onPressed: c.busy ? null : _migrateLegacy,
-                    child: Text(tr('开始只读迁移')),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('v3-legacy-db-path'),
+                  controller: _legacyPath,
+                  decoration: InputDecoration(
+                    labelText: tr('旧版数据库路径（mimox.sqlite / mimox.db）'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      key: const Key('v3-legacy-pick'),
+                      onPressed: c.busy ? null : _pickLegacyFile,
+                      child: Text(tr('选择旧版数据库文件')),
+                    ),
+                    FilledButton(
+                      key: const Key('v3-legacy-migrate'),
+                      onPressed: c.busy ? null : _migrateLegacy,
+                      child: Text(tr('开始只读迁移')),
+                    ),
+                  ],
+                ),
+                if (c.lastMigrationResult != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
+                      c.lastMigrationResult!.profiles,
+                      c.lastMigrationResult!.nodes,
+                      c.lastMigrationResult!.overrides,
+                      c.lastMigrationResult!.rules,
+                    ]),
+                    key: const Key('v3-legacy-result'),
                   ),
                 ],
-              ),
-              if (c.lastMigrationResult != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
-                    c.lastMigrationResult!.profiles,
-                    c.lastMigrationResult!.nodes,
-                    c.lastMigrationResult!.overrides,
-                    c.lastMigrationResult!.rules,
-                  ]),
-                  key: const Key('v3-legacy-result'),
-                ),
               ],
-            ],
-          ),
+            ),
           V3Section(
             title: tr('关于'),
             children: [
@@ -450,6 +467,8 @@ class _SettingsPageState extends State<V3SettingsPage> {
               ),
             ],
           ),
+          if (widget.remoteTargets != null)
+            V3RemoteDevicesCard(widget.remoteTargets!),
         ],
       ),
     );
