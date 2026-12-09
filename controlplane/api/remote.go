@@ -15,6 +15,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/remote"
 	"github.com/seweratian/mimox/controlplane/api/wire"
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 // operationRoles is the least role each operation needs on the remote
@@ -214,11 +215,21 @@ func remoteOperation(w http.ResponseWriter, r *http.Request) (string, bool) {
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	var input struct {
 		Command string `json:"command"`
+		Payload struct {
+			Privileged *session.PrivilegedIntent `json:"privileged"`
+		} `json:"payload"`
 	}
 	if json.Unmarshal(body, &input) == nil {
+		privileged := input.Payload.Privileged
 		switch input.Command {
 		case "set_privileged":
 			return "session.set_privileged", true
+		case "start", "switch":
+			// Starting with a privileged takeover is the same grant as
+			// set_privileged, not an operator's connect.
+			if privileged != nil && privileged.Mode != session.PrivilegedOff {
+				return "session.set_privileged", true
+			}
 		case "setSystemProxy":
 			return "session.setSystemProxy", true
 		case "repairSystemProxy":

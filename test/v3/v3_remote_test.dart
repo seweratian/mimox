@@ -577,6 +577,9 @@ void main() {
 
       await tester.tap(find.byKey(const Key('v3-target-switcher')));
       await tester.pumpAndSettle();
+      // Its size before the role the router reports is saved.
+      final saved = File('${local.dir.path}/remote_devices.json');
+      final before = saved.lengthSync();
       await tester.tap(find.text('Router').last);
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
@@ -585,8 +588,6 @@ void main() {
       expect(find.byKey(const Key('v3-remote-banner')), findsOneWidget);
       // The role the router reported is remembered.
       // Polled by size: reading it would block the rename on Windows.
-      final saved = File('${local.dir.path}/remote_devices.json');
-      final before = saved.lengthSync();
       for (
         var i = 0;
         i < 40 &&

@@ -228,9 +228,11 @@ class V3RemoteDevices extends ChangeNotifier {
       flush: true,
     );
     // The tokens are secrets: owner only, before the file takes its name.
-    // Windows keeps the per-user ACL of the app data directory.
+    // Windows keeps the per-user ACL of the app data directory. Run
+    // synchronously: a rare, millisecond write, and an awaited child process
+    // never completes inside a widget test's fake-async zone.
     if (!Platform.isWindows) {
-      final chmod = await Process.run('chmod', ['600', temp.path]);
+      final chmod = Process.runSync('chmod', ['600', temp.path]);
       if (chmod.exitCode != 0) {
         await temp.delete();
         throw const FileSystemException('cannot restrict remote_devices.json');

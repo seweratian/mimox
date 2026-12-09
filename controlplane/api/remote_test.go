@@ -84,6 +84,7 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/session/submit", `{"command":"switch"}`, remote.Operator},
 		{"POST", "/v1/session/submit", `{"command":"select"}`, remote.Operator},
 		{"POST", "/v1/session/submit", `{"command":"stop"}`, remote.Operator},
+		{"POST", "/v1/session/submit", `{"command":"start","payload":{"profileId":"1","privileged":{"mode":"off"}}}`, remote.Operator},
 		{"POST", "/v1/session/submit", `{"command":"setSystemProxy"}`, remote.Operator},
 		{"POST", "/v1/session/submit", `{"command":"repairSystemProxy"}`, remote.Operator},
 		{"POST", "/v1/session/delay", `{}`, remote.Operator},
@@ -94,6 +95,9 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/selections/set", `{}`, remote.Operator},
 
 		{"POST", "/v1/session/submit", `{"command":"set_privileged"}`, remote.Admin},
+		// An operator cannot reach a privileged takeover through start or switch.
+		{"POST", "/v1/session/submit", `{"command":"start","payload":{"profileId":"1","privileged":{"mode":"tun"}}}`, remote.Admin},
+		{"POST", "/v1/session/submit", `{"command":"switch","payload":{"profileId":"1","privileged":{"mode":"process"}}}`, remote.Admin},
 		{"POST", "/v1/profiles/import", `{}`, remote.Admin},
 		{"POST", "/v1/profiles/update", `{}`, remote.Admin},
 		{"POST", "/v1/profiles/delete", `{}`, remote.Admin},
