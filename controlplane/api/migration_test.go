@@ -238,16 +238,22 @@ func TestRefreshCannotCommitBetweenMigrationBackupAndRestore(t *testing.T) {
 	}()
 	<-paused // backup written, restore not started
 
+	arrived := make(chan struct{})
+	srv.beforeRefreshCommit = func() { close(arrived) }
 	refreshed := make(chan error, 1)
 	go func() {
 		_, err := srv.Refresh(context.Background(), int64(profile.ID), nil)
 		refreshed <- err
 	}()
-	<-fetched // the download is done; only the commit is left
+	select {
+	case <-arrived: // downloaded and parsed; only the commit is left
+	case err := <-refreshed:
+		t.Fatalf("refresh ended without reaching the commit gate: %v", err)
+	}
 	select {
 	case err := <-refreshed:
 		t.Fatalf("refresh finished while the migration held the catalog: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond):
 	}
 
 	close(resume)

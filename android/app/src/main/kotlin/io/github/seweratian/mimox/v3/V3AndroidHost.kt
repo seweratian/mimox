@@ -482,6 +482,25 @@ internal fun routeV3ActionStop(
 }
 
 /**
+ * Routes a system VPN revocation for V3. An existing [host] takes the new
+ * epoch at once, on the calling thread, even while idle, so a grant it
+ * recorded earlier cannot admit a later start. Only when V3 is in use
+ * (control plane started or host active) does [release] run with that
+ * epoch to stop resources and tell Go. Returns whether V3 was in use.
+ */
+internal fun routeV3Revoke(
+    host: V3AndroidHost?,
+    controlPlaneStarted: Boolean,
+    release: (epoch: Long) -> Unit,
+): Boolean {
+    if (host == null) return false
+    val inUse = controlPlaneStarted || host.isActive()
+    val epoch = host.onRevoked()
+    if (inUse) release(epoch)
+    return inUse
+}
+
+/**
  * Minimal RFC 8259 JSON object parser for plain JVM unit tests (Android's
  * `org.json` is an unimplemented stub under local JVM tests).
  */

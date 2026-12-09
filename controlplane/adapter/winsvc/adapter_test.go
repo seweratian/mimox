@@ -577,6 +577,35 @@ func TestReleaseRacingAnExternalRestartNeverStopsTheNewRun(t *testing.T) {
 	}
 }
 
+// If the owned run stops by itself between Release's status and its stop,
+// the refused stop shows an idle service: Release reports off, not a
+// foreign run.
+func TestReleaseRacingAStopReportsOff(t *testing.T) {
+	for _, mode := range []string{session.PrivilegedTun, session.PrivilegedProxify} {
+		svc := newFakeService()
+		a := newTestAdapter(t, svc)
+		dep := testDeployment("dep-1")
+		if _, err := a.Apply(t.Context(), dep, session.PrivilegedIntent{Mode: mode}); err != nil {
+			t.Fatal(err)
+		}
+		svc.mu.Lock()
+		svc.before = func(f *fakeService, req Request) {
+			if req.Cmd == "stop" || req.Cmd == "proxify_stop" {
+				f.running, f.proxify, f.stopped = false, false, "core stopped answering"
+				f.before = nil
+			}
+		}
+		svc.mu.Unlock()
+		rel, err := a.Release(t.Context())
+		if err != nil || rel.Observed != session.ResourceOff || rel.Owner != session.OwnerNone || rel.Target != "" || rel.Reason != nil {
+			t.Fatalf("%s: release = %+v, %v", mode, rel, err)
+		}
+		if r, _ := a.loadReceipt(); r != nil {
+			t.Fatalf("%s: receipt kept: %+v", mode, r)
+		}
+	}
+}
+
 // The same race in Apply: MimoX updates its run A while another client
 // restarts the service as B. The service refuses to replace B.
 func TestApplyRacingAnExternalRestartNeverTakesOverTheNewRun(t *testing.T) {

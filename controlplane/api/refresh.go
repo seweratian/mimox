@@ -19,6 +19,9 @@ func (s *Server) Refresh(ctx context.Context, id int64, scheduled *catalog.Sched
 	// download runs outside it.
 	options := catalog.RefreshOptions{Validate: compiler.ValidateSource, RequireProxy: true, Scheduled: scheduled,
 		BeforeCommit: func(ctx context.Context) (func(), error) {
+			if s.beforeRefreshCommit != nil {
+				s.beforeRefreshCommit()
+			}
 			if err := s.acquire(ctx); err != nil {
 				return nil, err
 			}

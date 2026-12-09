@@ -395,6 +395,25 @@ class V3AndroidHostTest {
     }
 
     @Test
+    fun anIdleHostStillRevokesItsGrantWithoutTouchingTheControlPlane() {
+        val host = V3AndroidHost(FakeV3Platform())
+        host.onGranted()
+        assertFalse(host.isActive())
+        var released = 0
+        val inUse = routeV3Revoke(host, controlPlaneStarted = false) { released++ }
+        assertFalse(inUse)
+        assertEquals("no JNI call for a control plane that never started", 0, released)
+        assertEquals(V3Grant.REVOKED, host.observe().grant)
+        assertNull(host.gate.admit())
+
+        var epoch = -1L
+        assertTrue(routeV3Revoke(host, controlPlaneStarted = true) { epoch = it })
+        assertEquals(host.gate.current(), epoch)
+        assertFalse(routeV3Revoke(null, controlPlaneStarted = true) { released++ })
+        assertEquals(0, released)
+    }
+
+    @Test
     fun anOlderGrantRecordedLateDoesNotUndoARevocation() {
         val host = V3AndroidHost(FakeV3Platform())
         val granted = host.gate.grant() // a grant whose thread is descheduled here

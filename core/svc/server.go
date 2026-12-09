@@ -25,8 +25,8 @@ type Request struct {
 	// ExpectedRunID (version 6) makes start, proxify, rules, stop and
 	// proxify_stop conditional, checked under the same lock that runs them:
 	// "" requires that nothing runs, any other value that the current run
-	// has that ID. A mismatch changes nothing and answers OwnershipConflict.
-	// Left out (older clients), the command runs unconditionally.
+	// has that ID. A mismatch, or leaving it out, changes nothing and
+	// answers OwnershipConflict.
 	ExpectedRunID *string `json:"expected_run_id,omitempty"`
 	// RunID (version 6) is the ID a client chose for the run that start or
 	// proxify creates, so it can recognize the run even if the answer is
@@ -34,8 +34,8 @@ type Request struct {
 	RunID string `json:"run_id,omitempty"`
 }
 
-// CodeOwnershipConflict answers a command whose ExpectedRunID does not
-// name the current run.
+// CodeOwnershipConflict answers a command whose ExpectedRunID is missing or
+// does not name the current run.
 const CodeOwnershipConflict = "OwnershipConflict"
 
 // Response is one JSON line back.
@@ -286,10 +286,18 @@ func (h *Handler) Handle(r Request) Response {
 	return resp(fmt.Errorf("unknown command %q", r.Cmd))
 }
 
+// Shutdown stops whatever runs, for the service's own shutdown; pipe
+// clients stop only the run they name.
+func (h *Handler) Shutdown() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopLocked("")
+}
+
 // checkOwnerLocked enforces r.ExpectedRunID against the current run.
 func (h *Handler) checkOwnerLocked(r Request) error {
 	if r.ExpectedRunID == nil {
-		return nil
+		return fmt.Errorf("%s: expected_run_id is required", r.Cmd)
 	}
 	want := *r.ExpectedRunID
 	if want == "" {

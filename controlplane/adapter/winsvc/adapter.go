@@ -512,16 +512,21 @@ func (a *Adapter) releaseLocked(ctx context.Context) (session.ResourceFact, erro
 		owned := receipt.RunID
 		resp, err := a.client.Call(ctx, Request{Cmd: stopCmd, ExpectedRunID: &owned})
 		if err == nil && resp.Code == CodeOwnershipConflict {
-			// Replaced after the status above; the service refused to stop
-			// the new run, and nothing of ours is left.
+			// Our run ended after the status above: the service is now idle
+			// (watchdog or another client stopped it) or runs someone
+			// else's run, which it refused to stop. Nothing of ours is left.
+			mode := observedMode(resp)
 			if err := a.removeReceipt(); err != nil {
-				return receiptFailed(false, session.ResourceOn, observedMode(resp), err)
+				return receiptFailed(false, session.ResourceUnknown, mode, err)
+			}
+			if mode == session.PrivilegedOff {
+				return session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone}, nil
 			}
 			return session.ResourceFact{
 				Requested: false,
 				Observed:  session.ResourceOn,
 				Owner:     session.OwnerExternal,
-				Target:    observedMode(resp),
+				Target:    mode,
 				Reason:    &session.ResourceReason{Code: "ExternalConflict", Stage: privilegedStage, Message: resp.Error},
 			}, nil
 		}

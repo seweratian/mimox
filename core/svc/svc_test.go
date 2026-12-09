@@ -158,31 +158,31 @@ func TestHandlerCommands(t *testing.T) {
 	if r := h.Handle(Request{Cmd: "status"}); !r.OK || r.Running {
 		t.Fatalf("status %+v", r)
 	}
-	if r := h.Handle(Request{Cmd: "rules"}); r.OK {
+	if r := do(h, Request{Cmd: "rules"}); r.OK {
 		t.Fatal("rules before start must fail")
 	}
 	req := okReq()
-	if r := h.Handle(Request{Cmd: "start", Tun: &req}); !r.OK || !r.Running || r.Rules != 5 {
+	if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK || !r.Running || r.Rules != 5 {
 		t.Fatalf("start %+v", r)
 	}
 	// A second start reloads instead of starting twice.
-	if r := h.Handle(Request{Cmd: "start", Tun: &req}); !r.OK || e.starts != 1 || e.reloads != 1 {
+	if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK || e.starts != 1 || e.reloads != 1 {
 		t.Fatalf("restart %+v %+v", r, e)
 	}
-	if r := h.Handle(Request{Cmd: "rules", Rules: req.Rules[:1]}); !r.OK || r.Rules != 1 {
+	if r := do(h, Request{Cmd: "rules", Rules: req.Rules[:1]}); !r.OK || r.Rules != 1 {
 		t.Fatalf("rules %+v", r)
 	}
-	if r := h.Handle(Request{Cmd: "rules", Rules: []Rule{{Kind: "name", Pattern: "x,y", Action: "direct"}}}); r.OK || r.Rules != 1 {
+	if r := do(h, Request{Cmd: "rules", Rules: []Rule{{Kind: "name", Pattern: "x,y", Action: "direct"}}}); r.OK || r.Rules != 1 {
 		t.Fatalf("bad rules must keep the old ones: %+v", r)
 	}
 	if r := h.Handle(Request{Cmd: "rm -rf"}); r.OK {
 		t.Fatal("unknown command accepted")
 	}
-	if r := h.Handle(Request{Cmd: "stop"}); !r.OK || r.Running || e.stop != 1 {
+	if r := do(h, Request{Cmd: "stop"}); !r.OK || r.Running || e.stop != 1 {
 		t.Fatalf("stop %+v", r)
 	}
 	e.fail = errors.New("no wintun")
-	if r := h.Handle(Request{Cmd: "start", Tun: &req}); r.OK || r.Running {
+	if r := do(h, Request{Cmd: "start", Tun: &req}); r.OK || r.Running {
 		t.Fatalf("failed start reported as running: %+v", r)
 	}
 }
@@ -202,7 +202,7 @@ func TestWatchdogStopsWhenCoreGone(t *testing.T) {
 		return errors.New("refused")
 	}}
 	req := okReq()
-	h.Handle(Request{Cmd: "start", Tun: &req})
+	do(h, Request{Cmd: "start", Tun: &req})
 	mu.Lock()
 	alive = false
 	mu.Unlock()
@@ -258,37 +258,37 @@ func TestHandlerProxify(t *testing.T) {
 	px := &fakeProxy{}
 	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Dial: func(int) error { return nil }}
 	req := okReq()
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req}); !r.OK || !r.Proxify || r.Stats == nil || px.starts != 1 {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK || !r.Proxify || r.Stats == nil || px.starts != 1 {
 		t.Fatalf("proxify %+v", r)
 	}
-	if r := h.Handle(Request{Cmd: "start", Tun: &req}); r.OK {
+	if r := do(h, Request{Cmd: "start", Tun: &req}); r.OK {
 		t.Fatal("TUN started while the process proxy runs")
 	}
 	req2 := req
 	req2.Rules = req.Rules[:1]
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req2}); !r.OK || px.sets != 1 || px.starts != 1 || r.Rules != 1 {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req2}); !r.OK || px.sets != 1 || px.starts != 1 || r.Rules != 1 {
 		t.Fatalf("rules update %+v %+v", r, px)
 	}
 	req3 := req2
 	req3.Pass = "another-0123456789"
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req3}); !r.OK || px.stops != 1 || px.starts != 2 {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req3}); !r.OK || px.stops != 1 || px.starts != 2 {
 		t.Fatalf("restart %+v %+v", r, px)
 	}
 	bad := req
 	bad.Rules = []Rule{{Kind: "name", Pattern: "a,b", Action: "direct"}}
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &bad}); r.OK {
+	if r := do(h, Request{Cmd: "proxify", Tun: &bad}); r.OK {
 		t.Fatal("bad rules accepted")
 	}
-	if r := h.Handle(Request{Cmd: "proxify_stop"}); !r.OK || r.Proxify || px.stops != 2 {
+	if r := do(h, Request{Cmd: "proxify_stop"}); !r.OK || r.Proxify || px.stops != 2 {
 		t.Fatalf("stop %+v", r)
 	}
-	if r := h.Handle(Request{Cmd: "start", Tun: &req}); !r.OK {
+	if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK {
 		t.Fatal("TUN after the process proxy stopped")
 	}
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req}); r.OK {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req}); r.OK {
 		t.Fatal("process proxy started while the TUN runs")
 	}
-	if r := (&Handler{Engine: &fakeEngine{}}).Handle(Request{Cmd: "proxify", Tun: &req}); r.OK {
+	if r := do(&Handler{Engine: &fakeEngine{}}, Request{Cmd: "proxify", Tun: &req}); r.OK {
 		t.Fatal("proxify without a Proxifier")
 	}
 }
@@ -322,17 +322,17 @@ func TestHandlerProxifyEngine(t *testing.T) {
 	ndis := false
 	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Dial: func(int) error { return nil }, NdisReady: func() bool { return ndis }}
 	req := okReq()
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req}); !r.OK || r.Engine != "ndis" {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK || r.Engine != "ndis" {
 		t.Fatalf("default engine %+v", r)
 	}
 	req2 := req
 	req2.Engine = "ndis"
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req2}); !r.OK || r.Engine != "ndis" || px.starts != 2 || px.stops != 1 {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req2}); !r.OK || r.Engine != "ndis" || px.starts != 2 || px.stops != 1 {
 		t.Fatalf("explicit engine %+v %+v", r, px)
 	}
 	bad := req
 	bad.Engine = "windivert" // removed in 0.6.8
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &bad}); r.OK {
+	if r := do(h, Request{Cmd: "proxify", Tun: &bad}); r.OK {
 		t.Fatal("unknown engine accepted")
 	}
 	if r := h.Handle(Request{Cmd: "status"}); r.Ndis || r.Version != Version {
@@ -342,7 +342,7 @@ func TestHandlerProxifyEngine(t *testing.T) {
 	if r := h.Handle(Request{Cmd: "status"}); !r.Ndis {
 		t.Fatal("ndis not reported")
 	}
-	h.Handle(Request{Cmd: "proxify_stop"})
+	do(h, Request{Cmd: "proxify_stop"})
 }
 
 type connProxy struct{ fakeProxy }
@@ -359,10 +359,10 @@ func TestConnsFromProcessProxy(t *testing.T) {
 		t.Fatalf("conns while stopped: %+v", r.Conns)
 	}
 	req := okReq()
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req}); !r.OK {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK {
 		t.Fatal(r.Error)
 	}
-	defer h.Handle(Request{Cmd: "proxify_stop"})
+	defer do(h, Request{Cmd: "proxify_stop"})
 	if r := h.Handle(Request{Cmd: "conns"}); len(r.Conns) != 1 || r.Conns[0].Process != "game.exe" {
 		t.Fatalf("conns: %+v", r.Conns)
 	}
@@ -386,29 +386,29 @@ func TestRunIDNamesEachRunAndIsClearedOnStop(t *testing.T) {
 	e := &fakeEngine{}
 	h := &Handler{Engine: e, Proxy: &fakeProxy{}, Dial: func(int) error { return nil }}
 	req := okReq()
-	first := h.Handle(Request{Cmd: "start", Tun: &req})
+	first := do(h, Request{Cmd: "start", Tun: &req})
 	if !first.OK || len(first.RunID) != 32 || first.CorePort != req.CorePort {
 		t.Fatalf("start = %+v", first)
 	}
 	if st := h.Handle(Request{Cmd: "status"}); st.RunID != first.RunID || st.CorePort != req.CorePort {
 		t.Fatalf("status = %+v, want run %s", st, first.RunID)
 	}
-	if r := h.Handle(Request{Cmd: "rules", Rules: req.Rules[:1]}); r.RunID != first.RunID {
+	if r := do(h, Request{Cmd: "rules", Rules: req.Rules[:1]}); r.RunID != first.RunID {
 		t.Fatalf("rules changed the run: %+v", r)
 	}
-	again := h.Handle(Request{Cmd: "start", Tun: &req})
+	again := do(h, Request{Cmd: "start", Tun: &req})
 	if !again.OK || again.RunID == "" || again.RunID == first.RunID {
 		t.Fatalf("same-mode restart kept run %s: %+v", first.RunID, again)
 	}
 	e.fail = errors.New("reload refused")
-	if r := h.Handle(Request{Cmd: "start", Tun: &req}); r.OK || r.RunID != again.RunID {
+	if r := do(h, Request{Cmd: "start", Tun: &req}); r.OK || r.RunID != again.RunID {
 		t.Fatalf("failed reload replaced the run: %+v", r)
 	}
 	e.fail = nil
-	if r := h.Handle(Request{Cmd: "stop"}); r.RunID != "" || r.CorePort != 0 {
+	if r := do(h, Request{Cmd: "stop"}); r.RunID != "" || r.CorePort != 0 {
 		t.Fatalf("stopped service still names a run: %+v", r)
 	}
-	px := h.Handle(Request{Cmd: "proxify", Tun: &req})
+	px := do(h, Request{Cmd: "proxify", Tun: &req})
 	if !px.OK || px.RunID == "" || px.RunID == again.RunID || px.CorePort != req.CorePort {
 		t.Fatalf("proxify = %+v", px)
 	}
@@ -427,11 +427,11 @@ func TestExpectedRunIDRefusesCommandsForAnotherRun(t *testing.T) {
 	h := &Handler{Engine: e, Proxy: px, Dial: func(int) error { return nil }}
 	req := okReq()
 	idle, a, b := "", "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
-	if r := h.Handle(Request{Cmd: "start", Tun: &req, ExpectedRunID: &idle, RunID: a}); !r.OK || r.RunID != a {
+	if r := do(h, Request{Cmd: "start", Tun: &req, ExpectedRunID: &idle, RunID: a}); !r.OK || r.RunID != a {
 		t.Fatalf("start A = %+v", r)
 	}
 	// Observed A; another client restarts the TUN as B before our stop.
-	if r := h.Handle(Request{Cmd: "start", Tun: &req, RunID: b}); !r.OK || r.RunID != b {
+	if r := do(h, Request{Cmd: "start", Tun: &req, RunID: b}); !r.OK || r.RunID != b {
 		t.Fatalf("external restart = %+v", r)
 	}
 	starts, reloads := e.starts, e.reloads
@@ -451,13 +451,13 @@ func TestExpectedRunIDRefusesCommandsForAnotherRun(t *testing.T) {
 	if e.stop != 0 || e.starts != starts || e.reloads != reloads || px.starts != 0 || len(h.req.Rules) != len(req.Rules) {
 		t.Fatalf("a refused command reached the engine: %+v %+v", e, px)
 	}
-	if r := h.Handle(Request{Cmd: "stop", ExpectedRunID: &b}); !r.OK || r.Running || r.RunID != "" {
+	if r := do(h, Request{Cmd: "stop", ExpectedRunID: &b}); !r.OK || r.Running || r.RunID != "" {
 		t.Fatalf("owner's stop = %+v", r)
 	}
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req, ExpectedRunID: &idle, RunID: a}); !r.OK || r.RunID != a || !r.Proxify {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req, ExpectedRunID: &idle, RunID: a}); !r.OK || r.RunID != a || !r.Proxify {
 		t.Fatalf("proxify from idle = %+v", r)
 	}
-	if r := h.Handle(Request{Cmd: "proxify_stop", ExpectedRunID: &b}); r.Code != CodeOwnershipConflict || !r.Proxify {
+	if r := do(h, Request{Cmd: "proxify_stop", ExpectedRunID: &b}); r.Code != CodeOwnershipConflict || !r.Proxify {
 		t.Fatalf("stale proxify_stop = %+v", r)
 	}
 }
@@ -466,18 +466,63 @@ func TestClientRunIDsMustBeWellFormedAndNew(t *testing.T) {
 	h := &Handler{Engine: &fakeEngine{}, Proxy: &fakeProxy{}, Dial: func(int) error { return nil }}
 	req := okReq()
 	for _, bad := range []string{"short", strings.Repeat("x", 65), "has space in it!!", "ünïcødé-run-id-000"} {
-		if r := h.Handle(Request{Cmd: "start", Tun: &req, RunID: bad}); r.OK || r.Running {
+		if r := do(h, Request{Cmd: "start", Tun: &req, RunID: bad}); r.OK || r.Running {
 			t.Fatalf("run_id %q accepted: %+v", bad, r)
 		}
 	}
 	id := "Run_ID-0123456789"
-	if r := h.Handle(Request{Cmd: "start", Tun: &req, RunID: id}); !r.OK || r.RunID != id {
+	if r := do(h, Request{Cmd: "start", Tun: &req, RunID: id}); !r.OK || r.RunID != id {
 		t.Fatalf("start = %+v", r)
 	}
-	if r := h.Handle(Request{Cmd: "start", Tun: &req, ExpectedRunID: &id, RunID: id}); r.OK || r.RunID != id {
+	if r := do(h, Request{Cmd: "start", Tun: &req, ExpectedRunID: &id, RunID: id}); r.OK || r.RunID != id {
 		t.Fatalf("reused run_id accepted: %+v", r)
 	}
 	if r := h.Handle(Request{Cmd: "status"}); r.Version != "6" {
 		t.Fatalf("version = %q", r.Version)
+	}
+}
+
+// do sends r the way an owning client does: naming the current run, or ""
+// when nothing runs, unless r names one itself.
+func do(h *Handler, r Request) Response {
+	if r.ExpectedRunID == nil {
+		current := h.Handle(Request{Cmd: "status"}).RunID
+		r.ExpectedRunID = &current
+	}
+	return h.Handle(r)
+}
+
+// Every state-changing command must name the run it expects; without it
+// nothing changes, whether the service is idle or running.
+func TestCommandsWithoutExpectedRunIDAreRefused(t *testing.T) {
+	e := &fakeEngine{}
+	px := &fakeProxy{}
+	h := &Handler{Engine: e, Proxy: px, Dial: func(int) error { return nil }}
+	req := okReq()
+	unnamed := []Request{
+		{Cmd: "start", Tun: &req},
+		{Cmd: "proxify", Tun: &req},
+		{Cmd: "rules", Rules: req.Rules[:1]},
+		{Cmd: "stop"},
+		{Cmd: "proxify_stop"},
+	}
+	for _, c := range unnamed {
+		if r := h.Handle(c); r.OK || r.Code != CodeOwnershipConflict || r.Running || r.Proxify ||
+			!strings.Contains(r.Error, "expected_run_id is required") {
+			t.Fatalf("idle %s without expected_run_id = %+v", c.Cmd, r)
+		}
+	}
+	run := do(h, Request{Cmd: "start", Tun: &req})
+	for _, c := range unnamed {
+		if r := h.Handle(c); r.OK || r.Code != CodeOwnershipConflict || !r.Running || r.RunID != run.RunID {
+			t.Fatalf("running %s without expected_run_id = %+v", c.Cmd, r)
+		}
+	}
+	if e.starts != 1 || e.reloads != 0 || e.stop != 0 || px.starts != 0 || px.stops != 0 || len(h.req.Rules) != len(req.Rules) {
+		t.Fatalf("a refused command reached the engine: %+v %+v", e, px)
+	}
+	h.Shutdown()
+	if r := h.Handle(Request{Cmd: "status"}); r.Running || r.RunID != "" || e.stop != 1 {
+		t.Fatalf("shutdown left %+v", r)
 	}
 }

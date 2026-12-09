@@ -45,6 +45,9 @@ type Server struct {
 	// afterMigrationBackup, set only by tests, runs between the
 	// pre-migration backup and the restore.
 	afterMigrationBackup func()
+	// beforeRefreshCommit, set only by tests, runs when a refresh reaches
+	// the commit gate, before it waits for it.
+	beforeRefreshCommit func()
 }
 
 type route struct {

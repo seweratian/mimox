@@ -39,6 +39,7 @@ import io.github.seweratian.mimox.v3.V3EstablishedTun
 import io.github.seweratian.mimox.v3.V3Grant
 import io.github.seweratian.mimox.v3.V3Platform
 import io.github.seweratian.mimox.v3.routeV3ActionStop
+import io.github.seweratian.mimox.v3.routeV3Revoke
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -940,24 +941,24 @@ class CoreVpnService : VpnService() {
 
     /** SPEC F-RUN-10: the user revoked the VPN or another VPN took over. */
     override fun onRevoke() {
-        // R6: if the V3 host is active/started, immediately revoke V3VpnGate on
-        // the Binder thread so no in-flight V3 start can revive the VPN, then
-        // release local resources and notify the Go control plane on v3Worker.
+        // R6: an existing V3 host revokes its gate right here on the Binder
+        // thread, even while idle, so no in-flight V3 start can revive the
+        // VPN; if V3 is in use, resources are released and Go is told on
+        // v3Worker.
         val v3Host = v3HostInstance
-        if (v3ControlPlaneStarted || v3Host?.isActive() == true) {
-            val epoch = v3Host?.onRevoked()
+        val v3InUse = routeV3Revoke(v3Host, v3ControlPlaneStarted) { epoch ->
             v3Worker.execute {
                 runCatching { v3Host?.stop() }
-                if (v3ControlPlaneStarted && epoch != null) {
+                if (v3ControlPlaneStarted) {
                     val res = V3ControlPlaneBridge.notifyVpnRevoked(epoch)
                     if (res !is V3BridgeResult.Ok) {
                         Log.w(TAG, "V3 notifyVpnRevoked: $res")
                     }
                 }
             }
-            if (!coreRunning && (state == State.IDLE || state == State.ERROR)) {
-                return
-            }
+        }
+        if (v3InUse && !coreRunning && (state == State.IDLE || state == State.ERROR)) {
+            return
         }
         // onRevoke() arrives on a Binder thread: mark revoked immediately so
         // in-flight worker tasks (start/reload) fail before committing, then
