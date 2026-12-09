@@ -12,7 +12,7 @@
 | Android | Kotlin 编译与 JVM 单测；控制面 android/arm64 vet | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
 | Linux | 控制面单测与竞态测试；原版 mihomo、Xray 端到端（`TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`）；linux/amd64、arm64 交叉编译 | GNOME／KDE 系统代理接管；桌面运行 | 无图形会话或会话总线时只提供本地代理端口 |
 | macOS | 控制面 vet；darwin/arm64 交叉编译 | 全部运行行为 | 尚无签名、公证或安装包 |
-| OpenWrt | 打包脚本语法、ACL 校验；linux amd64／arm64 构建；命名空间内真实 nftables 规则 | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
+| OpenWrt | 打包脚本语法、ACL 校验；linux amd64／arm64 构建；命名空间内真实 nftables 规则 | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
 
 上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.34`（GPL-3.0）、Xray-core `v1.260327.0`（MPL-2.0），零补丁。CI 用同一来源、提交与参数构建，`TestUpstreamManifestMatchesCI` 防止两者漂移。
 
@@ -159,9 +159,28 @@ mimoxctl remote pair --role operator --name "test phone"
 
 签收人／日期：________
 
-## 7. 发版步骤
+## 7. OpenWrt 网关助手与自动重连签收
 
-1. 第 4、5、6 节签收全部打钩，发版分支的 CI 全绿。
+记录路由器型号、OpenWrt 版本、包版本（3.0.0）：________
+
+- [ ] `gateway_enabled=1`、`router_self=0`、`run_user=mimox`：`ps` 中 `mimoxd`、`mihomo` 属 `mimox`，只有 `mimox-gateway` 属 root；`/var/run/mimox/gateway.sock` 为 0600、属主 `mimox`
+- [ ] 以上配置开启接管后 LAN 设备经代理访问；`nft list table inet mimox_gateway` 有表，`inet fw4` 未被改动；mihomo 配置无 `routing-mark`
+- [ ] `router_self=1` 且 `run_user=mimox` 时 `/etc/init.d/mimox start` 拒绝启动并写日志；改 `run_user=root` 后路由器自身流量被接管且不回环
+- [ ] 以其他非 root 用户连接助手套接字被立即断开，`logread` 无请求内容
+- [ ] `kill` 掉 `mimox-gateway`：procd 重新拉起；概览显示接管缺失，重新开启后恢复；`mimoxd` 未崩溃
+- [ ] `fw4 reload` 后 30 秒内表恢复；发 `ubus call service signal '{"name":"mimox","instance":"mimoxd","signal":1}'` 立即恢复；引擎 PID 不变
+- [ ] `ifdown lan; ifup lan` 后接管立即对账（日志或状态刷新），`mimoxd` PID 不变
+- [ ] `auto_reconnect=1`：连接并开启接管后断电冷启动，开机后自动恢复同一资料与接管状态
+- [ ] `auto_reconnect=1`：先断开再重启，开机后保持空闲
+- [ ] `auto_reconnect=1`：恢复一份备份（资料代次变化）后重启，保持空闲并在日志说明原因
+- [ ] `auto_reconnect=1`：断网且无缓存时重启，日志说明启动失败，LuCI 与 `mimoxctl` 照常可用；联网后手动连接成功
+- [ ] `opkg remove mimox-gateway` 后表被删除、`gateway_enabled` 被置 0，`mimoxd` 以无接管模式继续运行
+
+签收人／日期：________
+
+## 8. 发版步骤
+
+1. 第 4、5、6、7 节签收全部打钩，发版分支的 CI 全绿。
 2. 经评审合入 `main`（不直接提交 `main`）。
 3. 在合入后的 `main` 提交上打标签并推送：
 

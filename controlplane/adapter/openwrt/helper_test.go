@@ -1,0 +1,191 @@
+package openwrt
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// startHelper serves a helper on loopback TCP whose peers are all uid peer;
+// the Unix socket and SO_PEERCRED are covered by the netns test on Linux.
+func startHelper(t *testing.T, nft *fakeNft, peer uint32) (*HelperServer, *HelperClient, string) {
+	t.Helper()
+	server := &HelperServer{stateDir: t.TempDir(), runner: nft,
+		allowed: func(uid uint32) bool { return uid == 0 || uid == 1000 },
+		peer:    func(net.Conn) (uint32, error) { return peer, nil }}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ctx, listener) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		nft.neverTouchedOthers(t)
+	})
+	return server, clientTo(t, listener.Addr().String()), listener.Addr().String()
+}
+
+func clientTo(t *testing.T, address string) *HelperClient {
+	t.Helper()
+	client, err := NewHelperClient("/unused", testSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.dial = func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", address)
+	}
+	return client
+}
+
+func TestHelperDrivesTheGatewayThroughTheProtocol(t *testing.T) {
+	nft := &fakeNft{}
+	server, client, _ := startHelper(t, nft, 1000)
+	if !client.Capabilities().SystemProxySupported {
+		t.Fatal("helper with nft is not supported")
+	}
+	fact, err := client.Apply(t.Context(), deployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMimoX, "")
+	if fact.Target != client.CaptureTarget(deployment) {
+		t.Fatalf("target %q, client expects %q", fact.Target, client.CaptureTarget(deployment))
+	}
+	if fact, err = client.Observe(t.Context(), &deployment, true); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMimoX, "")
+
+	// A firewall reload drops the table; the next observe reloads it.
+	nft.dropTable()
+	if fact, err = client.Observe(t.Context(), &deployment, true); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMimoX, "")
+
+	// An outside edit is mixed, a conflict keeps its type across the socket,
+	// and only an explicit repair removes the table.
+	nft.mu.Lock()
+	nft.rules = append(nft.rules, "ip saddr 192.168.1.9 accept")
+	nft.mu.Unlock()
+	if fact, err = client.Observe(t.Context(), &deployment, true); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMixed, "ExternalConflict")
+	if _, err := client.Apply(t.Context(), deployment); !errors.Is(err, ErrConflict) {
+		t.Fatalf("apply over an edited table: %v", err)
+	}
+	if _, err := client.Release(t.Context()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("release of an edited table: %v", err)
+	}
+	if fact, err = client.Repair(t.Context(), "restoreOriginal"); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
+
+	// The helper's own shutdown removes a table it loaded.
+	if _, err := client.Apply(t.Context(), deployment); err != nil {
+		t.Fatal(err)
+	}
+	if fact, err = server.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
+	if nft.present {
+		t.Fatal("table left after the helper's release")
+	}
+}
+
+func TestHelperRefusesOtherUsersBeforeReading(t *testing.T) {
+	nft := &fakeNft{}
+	_, client, _ := startHelper(t, nft, 1001)
+	if client.Capabilities().SystemProxySupported {
+		t.Fatal("a refused peer was told the gateway is supported")
+	}
+	fact, err := client.Observe(t.Context(), &deployment, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceUnavailable, session.OwnerNone, "HelperUnavailable")
+	if _, err := client.Apply(t.Context(), deployment); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("apply by a refused peer: %v", err)
+	}
+	if len(nft.calls) != 0 {
+		t.Fatalf("a refused peer reached nft: %v", nft.calls)
+	}
+}
+
+func TestMissingHelperMakesTheGatewayUnavailable(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	client := clientTo(t, address)
+	if client.Capabilities().SystemProxySupported {
+		t.Fatal("no helper, yet supported")
+	}
+	fact, err := client.Observe(t.Context(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceUnavailable, session.OwnerNone, "HelperUnavailable")
+	for name, change := range map[string]func() (session.ResourceFact, error){
+		"apply":   func() (session.ResourceFact, error) { return client.Apply(t.Context(), deployment) },
+		"release": func() (session.ResourceFact, error) { return client.Release(t.Context()) },
+		"repair":  func() (session.ResourceFact, error) { return client.Repair(t.Context(), "keepCurrent") },
+	} {
+		fact, err := change()
+		if !errors.Is(err, ErrUnsupported) || fact.Reason == nil || fact.Reason.Code != "HelperUnavailable" {
+			t.Errorf("%s without a helper = %+v, %v", name, fact, err)
+		}
+	}
+}
+
+func TestHelperRejectsMalformedRequests(t *testing.T) {
+	nft := &fakeNft{}
+	_, _, address := startHelper(t, nft, 0)
+	valid := `"spec":{"routerSelf":true,"lanSubnets":null,"excludeSubnets":null,"managementPorts":null,"ipv4":true,"ipv6":false,"dnsRedirect":false,"redirectPort":7892,"dnsPort":0,"tproxyPort":0,"routingMark":1}`
+	for name, line := range map[string]string{
+		"old version":   `{"v":0,"op":"capabilities",` + valid + `}`,
+		"unknown op":    `{"v":1,"op":"exec",` + valid + `}`,
+		"unknown field": `{"v":1,"op":"apply","script":"flush ruleset",` + valid + `}`,
+		"unsafe spec":   `{"v":1,"op":"apply",` + strings.Replace(valid, `"tproxyPort":0`, `"tproxyPort":1`, 1) + `}`,
+		"no newline":    `{"v":1,"op":"apply",` + valid + `}` + strings.Repeat(" ", maxHelperMessage),
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if !strings.HasSuffix(line, " ") {
+				line += "\n"
+			}
+			if _, err := conn.Write([]byte(line)); err != nil {
+				t.Fatal(err)
+			}
+			var resp helperResponse
+			if err := readMessage(conn, &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Kind != "invalid" {
+				t.Fatalf("reply = %+v", resp)
+			}
+		})
+	}
+	if len(nft.calls) != 0 {
+		t.Fatalf("a malformed request reached nft: %v", nft.calls)
+	}
+}

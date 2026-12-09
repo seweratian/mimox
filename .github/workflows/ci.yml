@@ -150,7 +150,7 @@ jobs:
           command -v nft >/dev/null || { sudo apt-get update && sudo apt-get install -y nftables; }
           sudo ip netns add mimox-nft
           trap 'sudo ip netns delete mimox-nft' EXIT
-          MIMOX_NFT_NETNS=mimox-nft CGO_ENABLED=0 go test -count=1 -v -run '^TestRealNftablesInNamespace$' ./adapter/openwrt
+          MIMOX_NFT_NETNS=mimox-nft CGO_ENABLED=0 go test -count=1 -v -run '^TestReal(NftablesInNamespace|HelperOverUnixSocket)$' ./adapter/openwrt
 
   go-core:
     name: Go Core (${{ matrix.os }})

@@ -467,6 +467,14 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 		} else {
 			s.PrivilegedIntent = clonePrivilegedIntent(res.privilegedIntent)
 		}
+		switch {
+		case r.Command == "stop" && res.failure == nil:
+			s.Reconnect = nil // the user chose to stop
+		case res.deployment != nil && (res.status == Active ||
+			res.status == Degraded && res.resources.Core.Observed == ResourceOn):
+			s.Reconnect = &ReconnectIntent{CatalogEpoch: r.CatalogEpoch, ProfileID: res.deployment.ProfileID,
+				SystemProxy: res.resources.SystemProxy.Requested}
+		}
 		if (r.Command == "stop" || r.Command == "repairSystemProxy") &&
 			res.resources.Core.Observed == ResourceOff && res.resources.Core.Owner == OwnerNone {
 			s.Cleanup = nil

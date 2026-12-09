@@ -61,12 +61,22 @@ var (
 // New validates spec and binds the adapter to the service's data directory.
 // A missing nft binary is not an error: the adapter reports unavailable.
 func New(dataDir string, spec GatewaySpec, runner CommandRunner) (*Adapter, error) {
-	if dataDir == "" || runner == nil {
-		return nil, errors.New("gateway adapter needs a data directory and a command runner")
-	}
 	normal, err := spec.Normalize()
 	if err != nil {
 		return nil, fmt.Errorf("gateway spec: %w", err)
+	}
+	a, err := open(dataDir, runner)
+	if err != nil {
+		return nil, err
+	}
+	a.spec, a.ruleset, a.comment = normal, render(normal), tableComment(normal)
+	return a, nil
+}
+
+// open binds the receipt and nft without a spec. Alone it can only release.
+func open(dataDir string, runner CommandRunner) (*Adapter, error) {
+	if dataDir == "" || runner == nil {
+		return nil, errors.New("gateway adapter needs a data directory and a command runner")
 	}
 	root, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -77,8 +87,17 @@ func New(dataDir string, spec GatewaySpec, runner CommandRunner) (*Adapter, erro
 		return nil, err
 	}
 	nft, _ := runner.LookPath("nft")
-	return &Adapter{spec: normal, ruleset: render(normal), comment: tableComment(normal),
-		runner: runner, nft: nft, receiptPath: path}, nil
+	return &Adapter{runner: runner, nft: nft, receiptPath: path}, nil
+}
+
+// ReleaseOwned removes the table the receipt in dataDir proves MimoX loaded,
+// whatever spec loaded it; a changed or foreign table is left alone.
+func ReleaseOwned(ctx context.Context, dataDir string, runner CommandRunner) (session.ResourceFact, error) {
+	a, err := open(dataDir, runner)
+	if err != nil {
+		return session.ResourceFact{}, err
+	}
+	return a.Release(ctx)
 }
 
 // Spec returns the normalized takeover intent.

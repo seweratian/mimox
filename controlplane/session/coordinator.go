@@ -188,7 +188,17 @@ func (c *Coordinator) readState() State {
 	s.Capabilities = cloneCapabilities(s.Capabilities)
 	s.Resources = cloneResources(s.Resources)
 	s.PrivilegedIntent = clonePrivilegedIntent(s.PrivilegedIntent)
+	if s.Reconnect != nil {
+		intent := *s.Reconnect
+		s.Reconnect = &intent
+	}
 	return s
+}
+
+// ReconnectIntent returns the session to start again after a restart, if
+// the user left one running.
+func (c *Coordinator) ReconnectIntent() *ReconnectIntent {
+	return c.readState().Reconnect
 }
 
 func (c *Coordinator) snapshotLocked(epoch Counter) Snapshot {

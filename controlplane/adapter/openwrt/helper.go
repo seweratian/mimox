@@ -1,0 +1,214 @@
+package openwrt
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
+
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// The gateway helper protocol (v1) lets an unprivileged mimoxd drive the
+// nftables table through mimox-gateway, which alone runs as root. One
+// connection carries one newline-terminated JSON request and its reply.
+// A request names one of five operations and carries only a GatewaySpec,
+// which the helper normalizes again; never shell, paths or rule text.
+const (
+	HelperProtocol   = 1
+	maxHelperMessage = 64 << 10
+	helperTimeout    = 30 * time.Second
+)
+
+const (
+	opCapabilities = "capabilities"
+	opObserve      = "observe"
+	opApply        = "apply"
+	opRelease      = "release"
+	opRepair       = "repair"
+)
+
+type helperRequest struct {
+	Version int         `json:"v"`
+	Op      string      `json:"op"`
+	Spec    GatewaySpec `json:"spec"`
+	// Deployed and Requested are Observe's arguments: whether a deployment
+	// is active (so a dropped table is reloaded) and whether it is wanted.
+	Deployed  bool `json:"deployed,omitempty"`
+	Requested bool `json:"requested,omitempty"`
+	// Action is Repair's restoreOriginal or keepCurrent.
+	Action string `json:"action,omitempty"`
+}
+
+type helperResponse struct {
+	Version   int                  `json:"v"`
+	Supported bool                 `json:"supported,omitempty"`
+	Fact      session.ResourceFact `json:"fact"`
+	// Kind classifies Error: conflict, unsupported, invalid or failed.
+	Kind  string `json:"kind,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// readMessage reads one newline-terminated JSON value of bounded size,
+// rejecting unknown fields.
+func readMessage(r io.Reader, v any) error {
+	line, err := bufio.NewReader(io.LimitReader(r, maxHelperMessage+1)).ReadBytes('\n')
+	if err != nil {
+		if len(line) > maxHelperMessage {
+			return errors.New("helper message exceeds size limit")
+		}
+		return fmt.Errorf("read helper message: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(v); err != nil {
+		return fmt.Errorf("decode helper message: %w", err)
+	}
+	if decoder.More() {
+		return errors.New("helper message has trailing data")
+	}
+	return nil
+}
+
+func writeMessage(w io.Writer, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxHelperMessage {
+		return errors.New("helper message exceeds size limit")
+	}
+	_, err = w.Write(append(data, '\n'))
+	return err
+}
+
+// HelperClient is the capture adapter of an unprivileged mimoxd: every
+// operation goes to the mimox-gateway helper over its Unix socket. A helper
+// that is not running makes the gateway unavailable, not the daemon fail.
+type HelperClient struct {
+	spec GatewaySpec
+	dial func(context.Context) (net.Conn, error)
+}
+
+var (
+	_ session.CaptureAdapter  = (*HelperClient)(nil)
+	_ session.CaptureTargeter = (*HelperClient)(nil)
+)
+
+// NewHelperClient validates spec and addresses the helper at socketPath.
+func NewHelperClient(socketPath string, spec GatewaySpec) (*HelperClient, error) {
+	if socketPath == "" {
+		return nil, errors.New("gateway helper socket path is required")
+	}
+	normal, err := spec.Normalize()
+	if err != nil {
+		return nil, fmt.Errorf("gateway spec: %w", err)
+	}
+	return &HelperClient{spec: normal, dial: func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", socketPath)
+	}}, nil
+}
+
+// Spec returns the normalized takeover intent.
+func (c *HelperClient) Spec() GatewaySpec { return c.spec }
+
+// errHelperDown marks a helper that could not be reached at all.
+var errHelperDown = errors.New("the MimoX gateway helper is not reachable")
+
+func (c *HelperClient) call(ctx context.Context, req helperRequest) (helperResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
+	defer cancel()
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return helperResponse{}, fmt.Errorf("%w: %v", errHelperDown, err)
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	req.Version, req.Spec = HelperProtocol, c.spec
+	if err := writeMessage(conn, req); err != nil {
+		return helperResponse{}, fmt.Errorf("%w: %v", errHelperDown, err)
+	}
+	var resp helperResponse
+	if err := readMessage(conn, &resp); err != nil {
+		// A refused peer is closed without a reply.
+		return helperResponse{}, fmt.Errorf("%w: %v", errHelperDown, err)
+	}
+	if resp.Version != HelperProtocol {
+		return helperResponse{}, fmt.Errorf("gateway helper speaks protocol %d, want %d", resp.Version, HelperProtocol)
+	}
+	return resp, nil
+}
+
+// result turns a reply into the fact and error the session expects.
+func result(resp helperResponse) (session.ResourceFact, error) {
+	switch resp.Kind {
+	case "":
+		return resp.Fact, nil
+	case "conflict":
+		return resp.Fact, fmt.Errorf("%w: %s", ErrConflict, resp.Error)
+	case "unsupported":
+		return resp.Fact, fmt.Errorf("%w: %s", ErrUnsupported, resp.Error)
+	}
+	return resp.Fact, fmt.Errorf("gateway helper: %s", resp.Error)
+}
+
+func helperDown(requested bool) session.ResourceFact {
+	return reason(session.ResourceFact{Requested: requested, Observed: session.ResourceUnavailable, Owner: session.OwnerNone},
+		"HelperUnavailable", "gateway", "the MimoX gateway helper (mimox-gateway) is not running")
+}
+
+func (c *HelperClient) Capabilities() session.Capabilities {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resp, err := c.call(ctx, helperRequest{Op: opCapabilities})
+	return session.Capabilities{SystemProxySupported: err == nil && resp.Kind == "" && resp.Supported}
+}
+
+// CaptureTarget matches Adapter.CaptureTarget for the same spec.
+func (c *HelperClient) CaptureTarget(session.Deployment) string {
+	return fmt.Sprintf("gateway:tcp/%d", c.spec.RedirectPort)
+}
+
+func (c *HelperClient) Observe(ctx context.Context, deployment *session.Deployment, requested bool) (session.ResourceFact, error) {
+	resp, err := c.call(ctx, helperRequest{Op: opObserve, Deployed: deployment != nil, Requested: requested})
+	if errors.Is(err, errHelperDown) {
+		return helperDown(requested), nil
+	}
+	if err != nil {
+		return unknown(requested, "HelperFailed", "the gateway helper gave an unusable reply"), err
+	}
+	return result(resp)
+}
+
+func (c *HelperClient) Apply(ctx context.Context, _ session.Deployment) (session.ResourceFact, error) {
+	return c.change(ctx, helperRequest{Op: opApply}, true)
+}
+
+func (c *HelperClient) Release(ctx context.Context) (session.ResourceFact, error) {
+	return c.change(ctx, helperRequest{Op: opRelease}, false)
+}
+
+func (c *HelperClient) Repair(ctx context.Context, action string) (session.ResourceFact, error) {
+	return c.change(ctx, helperRequest{Op: opRepair, Action: action}, false)
+}
+
+// change runs an operation that must not silently succeed without the
+// helper: an unreachable helper is an error.
+func (c *HelperClient) change(ctx context.Context, req helperRequest, requested bool) (session.ResourceFact, error) {
+	resp, err := c.call(ctx, req)
+	if errors.Is(err, errHelperDown) {
+		return helperDown(requested), errors.Join(ErrUnsupported, err)
+	}
+	if err != nil {
+		return unknown(requested, "HelperFailed", "the gateway helper gave an unusable reply"), err
+	}
+	return result(resp)
+}

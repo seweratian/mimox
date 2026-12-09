@@ -186,7 +186,17 @@ type State struct {
 	Capabilities     Capabilities      `json:"capabilities"`
 	Resources        Resources         `json:"resources"`
 	PrivilegedIntent *PrivilegedIntent `json:"privilegedIntent,omitempty"`
+	Reconnect        *ReconnectIntent  `json:"reconnect,omitempty"`
 	Records          []Record          `json:"records"`
+}
+
+// ReconnectIntent is the session last confirmed running, kept so a daemon
+// that restarts (a router reboot) can start it again. Only an explicit stop
+// clears it; a shutdown keeps it.
+type ReconnectIntent struct {
+	CatalogEpoch Counter `json:"catalogEpoch"`
+	ProfileID    int64   `json:"profileId,string"`
+	SystemProxy  bool    `json:"systemProxy"`
 }
 
 // Storage commits complete journal images atomically. An absent file is a

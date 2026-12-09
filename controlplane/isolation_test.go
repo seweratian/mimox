@@ -62,6 +62,23 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 				t.Errorf("business package %q transitively imports goja", path)
 			}
 		}
+		// The privileged gateway helper stays small enough to audit alone:
+		// no catalog, compiler, archive, API, engines, scripts or crypto.
+		if path == controlplaneModule+"/cmd/mimox-gateway" {
+			forbidden := []string{"catalog", "policy", "compiler", "archive", "api",
+				"adapter/scriptjs", "adapter/stockengine", "adapter/remote"}
+			for _, dep := range pkg.Deps {
+				for _, layer := range forbidden {
+					if withinPackage(dep, controlplaneModule+"/"+layer) {
+						t.Errorf("mimox-gateway transitively imports %q", dep)
+					}
+				}
+				if withinPackage(dep, "modernc.org/sqlite") || withinPackage(dep, "github.com/dop251/goja") ||
+					withinPackage(dep, "golang.org/x/crypto") {
+					t.Errorf("mimox-gateway transitively imports %q", dep)
+				}
+			}
+		}
 		// The CLI is a thin protocol client: it must not link the server's
 		// database, script engine or archive cryptography.
 		if path == controlplaneModule+"/cmd/mimoxctl" {
@@ -73,7 +90,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			}
 		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/remote", "adapter/statefile", "adapter/stockengine", "adapter/winsvc", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/remote", "adapter/statefile", "adapter/stockengine", "adapter/winsvc", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android", "cmd/mimox-gateway"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
