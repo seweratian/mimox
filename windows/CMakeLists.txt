@@ -107,16 +107,17 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# MimoX desktop core (SPEC §6.2): built by core/build_desktop.ps1, shipped
-# next to mimox.exe. OPTIONAL so a UI-only build still works.
-install(FILES "${PROJECT_BUILD_DIR}/core/mimox-core.exe"
-  DESTINATION "${CMAKE_INSTALL_PREFIX}"
-  COMPONENT Runtime
-  OPTIONAL)
-
-# TUN service (M5, SPEC §6.5.6): built by core/build_desktop.ps1. The app
-# installs it (elevated) into Program Files from here.
-install(FILES "${PROJECT_BUILD_DIR}/core/mimox-svc.exe"
+# V3 runtime, staged in build/v3 by tools/build_v3_desktop.ps1 (-BuildSvc
+# for mimox-svc.exe) and shipped next to mimox.exe: the daemon, its CLI, the
+# stock engines and the TUN service (installed elevated into Program Files
+# from here). OPTIONAL so a UI-only build still works;
+# tools/build_installer.ps1 refuses a release folder without them.
+install(FILES
+  "${PROJECT_BUILD_DIR}/v3/mimoxd.exe"
+  "${PROJECT_BUILD_DIR}/v3/mimoxctl.exe"
+  "${PROJECT_BUILD_DIR}/v3/mihomo.exe"
+  "${PROJECT_BUILD_DIR}/v3/xray.exe"
+  "${PROJECT_BUILD_DIR}/v3/mimox-svc.exe"
   DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime
   OPTIONAL)
@@ -125,13 +126,6 @@ install(FILES "${PROJECT_BUILD_DIR}/core/mimox-svc.exe"
 # (plugins/windivert/README.md).
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../plugins/windivert/WinDivert.dll"
   "${CMAKE_CURRENT_SOURCE_DIR}/../plugins/windivert/WinDivert64.sys"
-  DESTINATION "${CMAKE_INSTALL_PREFIX}"
-  COMPONENT Runtime
-  OPTIONAL)
-
-# Xray plugin (SPEC §6.4): built by plugins/xray/build.ps1; mimox-core
-# starts it from its own folder.
-install(FILES "${PROJECT_BUILD_DIR}/core/xray.exe"
   DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime
   OPTIONAL)

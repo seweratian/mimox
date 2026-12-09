@@ -1,10 +1,13 @@
-# Builds libmimox_controlplane.so and packages the Android V3 debug APK.
-# V3 is the default app entry, so no --dart-define is needed; the build passes
-# -PmimoxV3ControlPlane=true so a missing control plane library fails loudly.
-# Emergency fallback to the old app: flutter build apk --dart-define=MIMOX_V3_DAEMON=false
+# Builds libmimox_controlplane.so and packages the Android V3 APK. The build
+# passes -PmimoxV3ControlPlane=true so a missing control plane library fails
+# loudly.
 #
 # Usage:
-#   pwsh tools/build_v3_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-Version dev] [-SkipApk]
+#   pwsh tools/build_v3_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-Version dev] [-SkipApk] [-Release]
+#
+# -Release builds app-release.apk for exactly the requested ABIs, signed with
+# the keystore from android/key.properties or the MIMOX_KEYSTORE_* variables
+# (see android/key.properties.example); Gradle refuses without them.
 #
 # Gradle packages build/v3/android/jniLibs automatically when it exists; plain
 # builds without it (CI's compileDebugKotlin / testDebugUnitTest) still pass.
@@ -16,7 +19,8 @@ param(
     [ValidateRange(26, 99)]
     [int]$MinSdk = 26,
     [string]$Version = 'dev',
-    [switch]$SkipApk
+    [switch]$SkipApk,
+    [switch]$Release
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -70,13 +74,22 @@ if ($SkipApk) {
     exit 0
 }
 
-# 3. Package the V3 debug APK; mimoxV3ControlPlane=true makes the libraries mandatory.
+# 3. Package the V3 APK; mimoxV3ControlPlane=true makes the libraries mandatory.
+$mode = if ($Release) { 'release' } else { 'debug' }
+$flutterArgs = @('build', 'apk', "--$mode")
+if ($Release) {
+    # Only the ABIs whose native libraries were checked above.
+    $platforms = $Abis | ForEach-Object {
+        switch ($_) { 'arm64-v8a' { 'android-arm64' } 'armeabi-v7a' { 'android-arm' } 'x86_64' { 'android-x64' } }
+    }
+    $flutterArgs += "--target-platform=$($platforms -join ',')"
+}
 $savedGradleProp = [Environment]::GetEnvironmentVariable('ORG_GRADLE_PROJECT_mimoxV3ControlPlane')
 Push-Location -LiteralPath $root
 try {
     $env:ORG_GRADLE_PROJECT_mimoxV3ControlPlane = 'true'
-    Write-Host "==> Packaging V3 debug APK (default V3 entry, -PmimoxV3ControlPlane=true)"
-    & flutter build apk --debug
+    Write-Host "==> Packaging V3 $mode APK (-PmimoxV3ControlPlane=true): flutter $($flutterArgs -join ' ')"
+    & flutter @flutterArgs
     if ($LASTEXITCODE -ne 0) {
         throw "flutter build apk failed with exit code $LASTEXITCODE"
     }
@@ -86,7 +99,7 @@ finally {
     Pop-Location
 }
 
-$apk = Join-Path $root 'build/app/outputs/flutter-apk/app-debug.apk'
+$apk = Join-Path $root "build/app/outputs/flutter-apk/app-$mode.apk"
 if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) {
     throw "Expected APK not found: $apk"
 }
@@ -112,6 +125,7 @@ finally {
     $zip.Dispose()
 }
 
-Write-Host "==> Built V3 debug APK: $apk ($((Get-Item -LiteralPath $apk).Length) bytes)"
+Write-Host "==> Built V3 $mode APK: $apk ($((Get-Item -LiteralPath $apk).Length) bytes)"
+Write-Host "    sha256 $((Get-FileHash -Algorithm SHA256 -LiteralPath $apk).Hash.ToLowerInvariant())"
 Write-Host "    Verified libmimox_core.so, libmimox_controlplane.so and libxray.so for: $($Abis -join ', ')"
 Write-Host "Install on device: adb install -r `"$apk`""

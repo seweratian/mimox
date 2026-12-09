@@ -11,9 +11,6 @@
 #   powershell -File tools\build_v3_desktop.ps1 -OutDir build\windows\x64\runner\Release -BuildSvc `
 #     -Mihomo <mihomo.exe> -Xray <xray.exe> -VerifyChecksums
 #
-# V3 is the default entry. Emergency fallback to the old app:
-#   flutter run -d windows --dart-define=MIMOX_V3_DAEMON=false
-#
 # -Mihomo / -Xray copy unmodified upstream binaries, built as
 #   controlplane\upstream-manifest.json records (the same pins CI builds).
 # -OutDir       target folder (default build\v3).
@@ -95,4 +92,4 @@ if ($bad) {
   Write-Warning ("engine checksum check failed for: " + ($bad -join ', ') + " (manifest: $Manifest)")
   exit 1
 }
-Write-Host 'Run: flutter run -d windows   (old app: --dart-define=MIMOX_V3_DAEMON=false)'
+Write-Host 'Run: flutter run -d windows'

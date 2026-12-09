@@ -1,8 +1,6 @@
-// V3 workbench: a thin UI over mimoxd and the default app entry
-// (--dart-define=MIMOX_V3_DAEMON=false falls back to the old app). It shares
-// no state with the old path. On desktop it starts mimoxd when none is
-// serving; on Android it attaches to the control plane the app's :core
-// process serves.
+// V3 workbench: the app, a thin UI over mimoxd. On desktop it starts
+// mimoxd when none is serving; on Android it attaches to the control plane
+// the app's :core process serves.
 
 import 'dart:async';
 import 'dart:io' show Platform;

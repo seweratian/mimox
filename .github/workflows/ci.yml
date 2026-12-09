@@ -243,42 +243,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev
-      # The validation tests run the real desktop core (test/support/
-      # desktop_core_binary.dart): built here natively from core/cmd/mimox-core,
-      # as core/build_desktop.ps1 builds it (pinned mihomo from core/go.mod,
-      # same tags and ldflags; no cgo, as on a Windows host without gcc).
       - uses: actions/setup-go@v5
         with:
-          go-version-file: core/go.mod
-          cache-dependency-path: |
-            core/go.sum
-            plugins/xray/go.sum
-            controlplane/go.sum
-      - name: Build the desktop core
-        working-directory: core
-        run: |
-          mihomo=$(go list -m -f '{{.Version}}' github.com/metacubex/mihomo)
-          app=$(sed -n 's/^version:[[:space:]]*\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' ../pubspec.yaml)
-          CGO_ENABLED=0 go build -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp -trimpath \
-            -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=$mihomo -X github.com/seweratian/mimox/core/svc.BuildVersion=$app" \
-            -o ../build/core/mimox-core ./cmd/mimox-core
-          ../build/core/mimox-core version
-          test -x ../build/core/mimox-core
-          echo "mihomo $mihomo, app $app"
-      # The Xray plugin next to the core, where the core looks for it
-      # (engine.defaultXrayBin): built in this job as the Real Xray job does,
-      # from the xray-core version pinned in plugins/xray/go.mod.
-      - name: Build the pinned Xray plugin
-        working-directory: plugins/xray
-        run: |
-          go mod download
-          go mod verify
-          version=$(go list -m -f '{{.Version}}' github.com/xtls/xray-core)
-          mkdir -p ../../build/core
-          CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o ../../build/core/xray github.com/xtls/xray-core/main
-          test -x ../../build/core/xray
-          ../../build/core/xray version | head -n 1
-          echo "xray-core $version"
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
       # The V3 daemon where V3Binaries.locate finds it, for the live test.
       - name: Build the V3 daemon
         working-directory: controlplane
@@ -286,16 +254,12 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o ../build/v3/mimoxd ./cmd/mimoxd
           test -x ../build/v3/mimoxd
       - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
-      # A test skipped for want of the core or the Xray plugin fails the job.
       - name: flutter test
         run: |
           set -o pipefail
           flutter test -r expanded 2>&1 | tee "$RUNNER_TEMP/flutter-test.txt"
-          if grep -Eq 'mimox-core not built|xray not built' "$RUNNER_TEMP/flutter-test.txt"; then
-            echo 'a required integration binary is missing'
-            exit 1
-          fi
           grep -i 'skip' "$RUNNER_TEMP/flutter-test.txt" || true
       # V3-D2a: the Flutter client against the real mimoxd must run, not skip.
       - name: flutter test (V3 daemon live)
@@ -307,10 +271,6 @@ jobs:
             exit 1
           fi
           grep -Eq ' \+[1-9][0-9]*: All tests passed' "$RUNNER_TEMP/v3-live.txt"
-      # M3-WIN-01: the app suites (R1-R3 and the M3 tests) again with the
-      # session host owning the session, as the switch in settings does.
-      - name: flutter test (session host on)
-        run: flutter test -r expanded --dart-define=MIMOX_M3_HOST=true test/app
 
   android-kotlin:
     name: Android Kotlin Compile

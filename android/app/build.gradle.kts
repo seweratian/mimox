@@ -1,10 +1,40 @@
-import java.util.Base64
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Release signing credentials: android/key.properties when it exists,
+// otherwise the MIMOX_KEYSTORE_PATH, MIMOX_KEYSTORE_PASSWORD,
+// MIMOX_KEY_ALIAS and MIMOX_KEY_PASSWORD environment variables. A relative
+// storeFile is resolved against android/. Null when any value is missing.
+data class ReleaseSigning(val storeFile: File, val storePassword: String, val keyAlias: String, val keyPassword: String)
+
+val keyPropertiesFile: File = rootProject.file("key.properties")
+val releaseSigningSource =
+    if (keyPropertiesFile.isFile) keyPropertiesFile.absolutePath else "MIMOX_KEYSTORE_* environment variables"
+val keyProperties: Properties? = if (keyPropertiesFile.isFile) {
+    Properties().also { props -> keyPropertiesFile.inputStream().use { props.load(it) } }
+} else {
+    null
+}
+val releaseSigning: ReleaseSigning? = run {
+    fun values(key: String, env: String): String? =
+        (if (keyProperties != null) keyProperties.getProperty(key) else providers.environmentVariable(env).orNull)?.trim()
+    val storeFile = values("storeFile", "MIMOX_KEYSTORE_PATH")
+    val storePassword = values("storePassword", "MIMOX_KEYSTORE_PASSWORD")
+    val keyAlias = values("keyAlias", "MIMOX_KEY_ALIAS")
+    val keyPassword = values("keyPassword", "MIMOX_KEY_PASSWORD")
+    if (storeFile.isNullOrEmpty() || storePassword.isNullOrEmpty() || keyAlias.isNullOrEmpty() || keyPassword.isNullOrEmpty()) {
+        null
+    } else {
+        ReleaseSigning(rootProject.file(storeFile), storePassword, keyAlias, keyPassword)
+    }
+}
+
+val v3JniLibsDir: File = rootProject.file("../build/v3/android/jniLibs")
 
 android {
     namespace = "io.github.seweratian.mimox"
@@ -20,23 +50,11 @@ android {
         }
     }
 
-    // V3 control plane packaging. The V3 app is the default, so
-    // build/v3/android/jniLibs is packaged whenever it exists, unless the
-    // build falls back with --dart-define=MIMOX_V3_DAEMON=false.
-    // -PmimoxV3ControlPlane=true makes the libraries mandatory, so a V3
-    // release cannot silently ship without them. Plain builds (CI's
-    // compileDebugKotlin / testDebugUnitTest) never require the directory.
-    val v3JniLibsDir = rootProject.file("../build/v3/android/jniLibs")
-    val v3Fallback = providers.gradleProperty("dart-defines")
-        .map { raw ->
-            raw.split(",").any { item ->
-                runCatching {
-                    String(Base64.getDecoder().decode(item.trim()), Charsets.UTF_8)
-                }.getOrNull() == "MIMOX_V3_DAEMON=false"
-            }
-        }
-        .orElse(false)
-        .get()
+    // V3 control plane packaging: build/v3/android/jniLibs is packaged
+    // whenever it exists. -PmimoxV3ControlPlane=true makes the libraries
+    // mandatory, and release packaging always requires them (checked below),
+    // so no release ships without libmimox_controlplane.so. Plain builds
+    // (CI's compileDebugKotlin / testDebugUnitTest) never require them.
     val requireV3ControlPlane = providers.gradleProperty("mimoxV3ControlPlane")
         .map { it.equals("true", ignoreCase = true) }
         .orElse(false)
@@ -47,7 +65,7 @@ android {
                 "Run tools/build_v3_android.ps1 or controlplane/build_android.ps1 first.",
         )
     }
-    if (requireV3ControlPlane || !v3Fallback && v3JniLibsDir.isDirectory) {
+    if (requireV3ControlPlane || v3JniLibsDir.isDirectory) {
         sourceSets {
             getByName("main") {
                 jniLibs.srcDir(v3JniLibsDir)
@@ -75,12 +93,48 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            releaseSigning?.let {
+                storeFile = it.storeFile
+                storePassword = it.storePassword
+                keyAlias = it.keyAlias
+                keyPassword = it.keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Never the debug key: without credentials, release packaging
+            // fails (see the task graph check below).
+            signingConfig = signingConfigs.getByName("release")
         }
+    }
+}
+
+// Release packaging needs the V3 control plane libraries and real signing
+// credentials; it fails before any task runs instead of producing an APK
+// without them. Debug builds and unit tests are never checked.
+gradle.taskGraph.whenReady {
+    val releasing = allTasks.any {
+        it.project == project && Regex("^(assemble|bundle|package|sign)Release.*|.*ReleaseBundle$").matches(it.name)
+    }
+    if (!releasing) return@whenReady
+    val problems = mutableListOf<String>()
+    if (!v3JniLibsDir.isDirectory) {
+        problems += "${v3JniLibsDir.absolutePath} is missing: run tools/build_v3_android.ps1 first."
+    }
+    val signing = releaseSigning
+    when {
+        signing == null -> problems += "no release signing credentials: copy android/key.properties.example " +
+            "to android/key.properties, or set MIMOX_KEYSTORE_PATH, MIMOX_KEYSTORE_PASSWORD, " +
+            "MIMOX_KEY_ALIAS and MIMOX_KEY_PASSWORD (${releaseSigningSource})."
+        !signing.storeFile.isFile -> problems += "release keystore ${signing.storeFile.absolutePath} does not exist " +
+            "(${releaseSigningSource})."
+    }
+    if (problems.isNotEmpty()) {
+        throw GradleException("Refusing to package a release:\n  - " + problems.joinToString("\n  - "))
     }
 }
 
