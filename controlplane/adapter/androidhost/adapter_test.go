@@ -800,3 +800,34 @@ func TestGrantEpochsComeFromTheHostAndStaleCallbacksAreRefused(t *testing.T) {
 		t.Fatalf("start epoch = %d, want 9", req.GrantEpoch)
 	}
 }
+
+// A grant queued before a revocation reaches Go in either order; Go ends
+// revoked both times and admits no start.
+func TestAGrantDeliveredAfterANewerRevocationIsDropped(t *testing.T) {
+	for _, grantFirst := range []bool{true, false} {
+		host := newFakeHost()
+		a, _ := testAdapter(t, host)
+		d, err := a.Prepare(t.Context(), testCandidate(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if grantFirst {
+			if err := a.OnGranted(1); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.OnRevoked(t.Context(), 2); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := a.OnRevoked(t.Context(), 2); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.OnGranted(1); !errors.Is(err, ErrStaleEpoch) {
+				t.Fatalf("late grant = %v, want ErrStaleEpoch", err)
+			}
+		}
+		if err := a.Activate(t.Context(), d); !errors.Is(err, ErrRevoked) {
+			t.Fatalf("grant first %v: start = %v, want ErrRevoked", grantFirst, err)
+		}
+	}
+}

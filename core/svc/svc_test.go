@@ -417,3 +417,67 @@ func TestRunIDNamesEachRunAndIsClearedOnStop(t *testing.T) {
 		t.Fatalf("reply leaks the upstream account: %s", b)
 	}
 }
+
+// A conditional command is checked and run under one lock: if another
+// client restarted the service after this one last looked, the command is
+// refused and the other run keeps going untouched.
+func TestExpectedRunIDRefusesCommandsForAnotherRun(t *testing.T) {
+	e := &fakeEngine{}
+	px := &fakeProxy{}
+	h := &Handler{Engine: e, Proxy: px, Dial: func(int) error { return nil }}
+	req := okReq()
+	idle, a, b := "", "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	if r := h.Handle(Request{Cmd: "start", Tun: &req, ExpectedRunID: &idle, RunID: a}); !r.OK || r.RunID != a {
+		t.Fatalf("start A = %+v", r)
+	}
+	// Observed A; another client restarts the TUN as B before our stop.
+	if r := h.Handle(Request{Cmd: "start", Tun: &req, RunID: b}); !r.OK || r.RunID != b {
+		t.Fatalf("external restart = %+v", r)
+	}
+	starts, reloads := e.starts, e.reloads
+	for _, c := range []Request{
+		{Cmd: "stop", ExpectedRunID: &a},
+		{Cmd: "proxify_stop", ExpectedRunID: &a},
+		{Cmd: "rules", Rules: req.Rules[:1], ExpectedRunID: &a},
+		{Cmd: "start", Tun: &req, ExpectedRunID: &a, RunID: "cccccccccccccccc"},
+		{Cmd: "start", Tun: &req, ExpectedRunID: &idle, RunID: "cccccccccccccccc"},
+		{Cmd: "proxify", Tun: &req, ExpectedRunID: &idle, RunID: "cccccccccccccccc"},
+	} {
+		r := h.Handle(c)
+		if r.OK || r.Code != CodeOwnershipConflict || r.RunID != b || !r.Running {
+			t.Fatalf("%s expecting %q = %+v, want OwnershipConflict with B running", c.Cmd, *c.ExpectedRunID, r)
+		}
+	}
+	if e.stop != 0 || e.starts != starts || e.reloads != reloads || px.starts != 0 || len(h.req.Rules) != len(req.Rules) {
+		t.Fatalf("a refused command reached the engine: %+v %+v", e, px)
+	}
+	if r := h.Handle(Request{Cmd: "stop", ExpectedRunID: &b}); !r.OK || r.Running || r.RunID != "" {
+		t.Fatalf("owner's stop = %+v", r)
+	}
+	if r := h.Handle(Request{Cmd: "proxify", Tun: &req, ExpectedRunID: &idle, RunID: a}); !r.OK || r.RunID != a || !r.Proxify {
+		t.Fatalf("proxify from idle = %+v", r)
+	}
+	if r := h.Handle(Request{Cmd: "proxify_stop", ExpectedRunID: &b}); r.Code != CodeOwnershipConflict || !r.Proxify {
+		t.Fatalf("stale proxify_stop = %+v", r)
+	}
+}
+
+func TestClientRunIDsMustBeWellFormedAndNew(t *testing.T) {
+	h := &Handler{Engine: &fakeEngine{}, Proxy: &fakeProxy{}, Dial: func(int) error { return nil }}
+	req := okReq()
+	for _, bad := range []string{"short", strings.Repeat("x", 65), "has space in it!!", "ünïcødé-run-id-000"} {
+		if r := h.Handle(Request{Cmd: "start", Tun: &req, RunID: bad}); r.OK || r.Running {
+			t.Fatalf("run_id %q accepted: %+v", bad, r)
+		}
+	}
+	id := "Run_ID-0123456789"
+	if r := h.Handle(Request{Cmd: "start", Tun: &req, RunID: id}); !r.OK || r.RunID != id {
+		t.Fatalf("start = %+v", r)
+	}
+	if r := h.Handle(Request{Cmd: "start", Tun: &req, ExpectedRunID: &id, RunID: id}); r.OK || r.RunID != id {
+		t.Fatalf("reused run_id accepted: %+v", r)
+	}
+	if r := h.Handle(Request{Cmd: "status"}); r.Version != "6" {
+		t.Fatalf("version = %q", r.Version)
+	}
+}

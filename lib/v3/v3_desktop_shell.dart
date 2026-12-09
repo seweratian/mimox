@@ -234,6 +234,7 @@ class V3DesktopShell {
   }
 
   Future<void> _init(bool startHidden) async {
+    var trayCreated = false;
     try {
       await window.ensureInitialized();
       window.setCloseHandler(_onWindowClose);
@@ -244,6 +245,7 @@ class V3DesktopShell {
         onMenuItemClick: _onMenuItemClick,
       );
       await tray.setIcon(trayIconPath);
+      trayCreated = true;
       await syncTray();
       controller.addListener(_onControllerChanged);
       if (startHidden) {
@@ -254,6 +256,8 @@ class V3DesktopShell {
       controller.removeListener(_onControllerChanged);
       window.setCloseHandler(null);
       tray.setHandlers();
+      // Leave no icon that nothing listens to.
+      if (trayCreated) await _tryNative(tray.destroy);
       // Without the shell the window must close normally again.
       await _tryNative(() => window.setPreventClose(false));
       rethrow;

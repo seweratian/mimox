@@ -42,6 +42,9 @@ type Server struct {
 	gate         chan struct{}
 	routes       map[string]route
 	runtime      RuntimeReader
+	// afterMigrationBackup, set only by tests, runs between the
+	// pre-migration backup and the restore.
+	afterMigrationBackup func()
 }
 
 type route struct {

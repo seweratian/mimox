@@ -1,4 +1,4 @@
-// Package winsvc drives the Windows privileged mimox-svc helper (protocol v5)
+// Package winsvc drives the Windows privileged mimox-svc helper (protocol v6)
 // over its restricted named pipe without importing core/ or using cgo.
 package winsvc
 
@@ -21,7 +21,7 @@ import (
 
 const (
 	// ProtocolVersion is the mimox-svc JSON line protocol version this adapter requires.
-	ProtocolVersion = "5"
+	ProtocolVersion = "6"
 	// DefaultPipeName is the ACL-protected Windows named pipe served by mimox-svc.
 	DefaultPipeName = `\\.\pipe\mimox-svc`
 
@@ -40,12 +40,22 @@ var (
 // against an older mimox-svc binary that only exempts mimox-core.exe).
 var selfPrograms = []string{"mihomo.exe", "mimoxd.exe", "xray.exe", "mimox.exe"}
 
-// Request is one JSON line sent to mimox-svc (protocol v5).
+// Request is one JSON line sent to mimox-svc (protocol v6).
 type Request struct {
 	Cmd   string      `json:"cmd"`
 	Tun   *TunRequest `json:"tun,omitempty"`
 	Rules []Rule      `json:"rules,omitempty"`
+	// ExpectedRunID makes the command conditional, checked atomically by
+	// the service: "" requires it to be idle, any other value that it runs
+	// that run. A mismatch answers CodeOwnershipConflict and changes nothing.
+	ExpectedRunID *string `json:"expected_run_id,omitempty"`
+	// RunID is the ID MimoX chose for the run start or proxify creates.
+	RunID string `json:"run_id,omitempty"`
 }
+
+// CodeOwnershipConflict is the service's answer to a command whose
+// ExpectedRunID no longer names what it runs.
+const CodeOwnershipConflict = "OwnershipConflict"
 
 // TunRequest carries whitelisted TUN or process-proxy parameters for mimox-svc.
 type TunRequest struct {
@@ -69,10 +79,11 @@ type Rule struct {
 	Children bool   `json:"children,omitempty"`
 }
 
-// Response is one JSON line returned by mimox-svc (protocol v5).
+// Response is one JSON line returned by mimox-svc (protocol v6).
 type Response struct {
 	OK      bool             `json:"ok"`
 	Error   string           `json:"error,omitempty"`
+	Code    string           `json:"code,omitempty"`
 	Running bool             `json:"running"`
 	Rules   int              `json:"rules"`
 	Stopped string           `json:"stopped,omitempty"`
@@ -83,8 +94,7 @@ type Response struct {
 	Only    bool             `json:"only,omitempty"`
 	Engine  string           `json:"engine,omitempty"`
 	Ndis    bool             `json:"ndis,omitempty"`
-	// RunID and CorePort name the current run; a service too old to send
-	// RunID cannot prove which client started what it runs.
+	// RunID and CorePort name the current run.
 	RunID    string `json:"run_id,omitempty"`
 	CorePort int    `json:"core_port,omitempty"`
 }
@@ -94,7 +104,7 @@ type Transport interface {
 	Dial(ctx context.Context) (io.ReadWriteCloser, error)
 }
 
-// Client executes one protocol v5 command against mimox-svc.
+// Client executes one protocol v6 command against mimox-svc.
 type Client interface {
 	Call(ctx context.Context, req Request) (Response, error)
 }

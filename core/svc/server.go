@@ -22,12 +22,28 @@ type Request struct {
 	Cmd   string      `json:"cmd"`
 	Tun   *TunRequest `json:"tun,omitempty"`
 	Rules []Rule      `json:"rules,omitempty"`
+	// ExpectedRunID (version 6) makes start, proxify, rules, stop and
+	// proxify_stop conditional, checked under the same lock that runs them:
+	// "" requires that nothing runs, any other value that the current run
+	// has that ID. A mismatch changes nothing and answers OwnershipConflict.
+	// Left out (older clients), the command runs unconditionally.
+	ExpectedRunID *string `json:"expected_run_id,omitempty"`
+	// RunID (version 6) is the ID a client chose for the run that start or
+	// proxify creates, so it can recognize the run even if the answer is
+	// lost. Left out, the service picks one.
+	RunID string `json:"run_id,omitempty"`
 }
+
+// CodeOwnershipConflict answers a command whose ExpectedRunID does not
+// name the current run.
+const CodeOwnershipConflict = "OwnershipConflict"
 
 // Response is one JSON line back.
 type Response struct {
-	OK      bool   `json:"ok"`
-	Error   string `json:"error,omitempty"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// Code classifies Error for clients (version 6): CodeOwnershipConflict.
+	Code    string `json:"code,omitempty"`
 	Running bool   `json:"running"`
 	Rules   int    `json:"rules"`
 	// Why the TUN stopped by itself, if it did (core gone).
@@ -77,7 +93,7 @@ type Engine interface {
 }
 
 // Version of the pipe protocol.
-const Version = "5"
+const Version = "6"
 
 // BuildVersion is the MimoX release version this service binary was built with
 // (injected via -ldflags "-X github.com/seweratian/mimox/core/svc.BuildVersion=…").
@@ -156,6 +172,24 @@ func (h *Handler) Handle(r Request) Response {
 		return out
 	}
 	switch r.Cmd {
+	case "start", "proxify", "rules", "stop", "proxify_stop":
+		if err := h.checkOwnerLocked(r); err != nil {
+			out := resp(err)
+			out.Code = CodeOwnershipConflict
+			return out
+		}
+	}
+	nextRunID := r.RunID
+	if r.Cmd == "start" || r.Cmd == "proxify" {
+		if nextRunID == "" {
+			nextRunID = newRunID()
+		} else if err := validRunID(nextRunID); err != nil {
+			return resp(err)
+		} else if nextRunID == h.runID {
+			return resp(fmt.Errorf("%s: run_id must name a new run", r.Cmd))
+		}
+	}
+	switch r.Cmd {
 	case "status":
 		return resp(nil)
 	case "conns":
@@ -189,7 +223,7 @@ func (h *Handler) Handle(r Request) Response {
 		}
 		t := *r.Tun
 		h.req = &t
-		h.runID = newRunID()
+		h.runID = nextRunID
 		h.stopped = ""
 		h.watch(t.CorePort)
 		h.watchChildren()
@@ -240,7 +274,7 @@ func (h *Handler) Handle(r Request) Response {
 			}
 		}
 		h.preq = &t
-		h.runID = newRunID()
+		h.runID = nextRunID
 		h.stopped = ""
 		h.watch(t.CorePort)
 		h.watchChildren()
@@ -250,6 +284,37 @@ func (h *Handler) Handle(r Request) Response {
 		return resp(nil)
 	}
 	return resp(fmt.Errorf("unknown command %q", r.Cmd))
+}
+
+// checkOwnerLocked enforces r.ExpectedRunID against the current run.
+func (h *Handler) checkOwnerLocked(r Request) error {
+	if r.ExpectedRunID == nil {
+		return nil
+	}
+	want := *r.ExpectedRunID
+	if want == "" {
+		if h.runID != "" || h.req != nil || h.preq != nil {
+			return fmt.Errorf("%s: another run is active", r.Cmd)
+		}
+		return nil
+	}
+	if h.runID != want {
+		return fmt.Errorf("%s: run %q is not the current run", r.Cmd, want)
+	}
+	return nil
+}
+
+// validRunID accepts 16 to 64 characters of [A-Za-z0-9_-].
+func validRunID(id string) error {
+	if len(id) < 16 || len(id) > 64 {
+		return errors.New("run_id must be 16 to 64 characters")
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return errors.New("run_id may only use letters, digits, '_' and '-'")
+		}
+	}
+	return nil
 }
 
 func (h *Handler) stopLocked(why string) {

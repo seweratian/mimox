@@ -19,6 +19,23 @@ var portableTables = []string{
 	"overrides", "borrow_group_map", "library_picks", "proxifier_rules",
 }
 
+// CountPortableData counts the rows of every table a restore replaces, keyed
+// by table name, so callers can tell whether a restore would discard data.
+func CountPortableData(ctx context.Context, store *catalog.Store) (map[string]int64, error) {
+	counts := make(map[string]int64, len(portableTables))
+	err := store.Read(ctx, func(tx *sql.Tx) error {
+		for _, table := range portableTables {
+			var n int64
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM "`+table+`"`).Scan(&n); err != nil {
+				return fmt.Errorf("count %s: %w", table, err)
+			}
+			counts[table] = n
+		}
+		return nil
+	})
+	return counts, err
+}
+
 var booleanColumns = map[string]bool{
 	"auto_update": true, "use_proxy_update": true, "is_active": true,
 	"favorite": true, "hidden": true, "stale": true, "needs_review": true,

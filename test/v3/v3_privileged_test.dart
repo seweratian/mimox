@@ -147,7 +147,7 @@ void main() {
         _privSnapshot(
           privCaps: {
             'serviceAvailable': true,
-            'serviceVersion': '5',
+            'serviceVersion': '6',
             'tunSupported': true,
             'proxifierSupported': true,
             'ndisAvailable': true,
@@ -164,7 +164,7 @@ void main() {
 
       expect(find.byKey(const Key('v3-privileged-section')), findsOneWidget);
       expect(find.byKey(const Key('v3-privileged-card')), findsOneWidget);
-      expect(find.text(tr('服务状态：已连接（协议 v{0}）', ['5'])), findsOneWidget);
+      expect(find.text(tr('服务状态：已连接（协议 v{0}）', ['6'])), findsOneWidget);
       expect(find.text(tr('NDIS 驱动：已就绪')), findsOneWidget);
 
       await tester.ensureVisible(find.byKey(const Key('v3-priv-tun')));
@@ -228,7 +228,7 @@ void main() {
       _privSnapshot(
         privCaps: {
           'serviceAvailable': true,
-          'serviceVersion': '5',
+          'serviceVersion': '6',
           'tunSupported': true,
           'proxifierSupported': true,
           'ndisAvailable': false,

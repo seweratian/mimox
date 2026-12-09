@@ -178,10 +178,13 @@ class CoreVpnService : VpnService() {
         val what = msg.what
         val reqId = msg.data.getInt(CoreProtocol.KEY_REQ_ID)
         val replyTo = msg.replyTo
+        // The grant takes its epoch now, in event order with onRevoke; the
+        // worker only reports it to Go, which drops it if a revocation is newer.
+        val grantEpoch = if (what == CoreProtocol.MSG_V3_VPN_GRANTED) getOrCreateV3Host().onGranted() else null
         v3Worker.execute {
             val error: String? = when (what) {
                 CoreProtocol.MSG_V3_ENSURE_CONTROL_PLANE -> ensureV3ControlPlaneOnWorker()
-                CoreProtocol.MSG_V3_VPN_GRANTED -> notifyV3VpnGrantedOnWorker()
+                CoreProtocol.MSG_V3_VPN_GRANTED -> notifyV3VpnGrantedOnWorker(grantEpoch!!)
                 else -> "unknown V3 message $what"
             }
             if (replyTo != null) {
@@ -210,10 +213,11 @@ class CoreVpnService : VpnService() {
         }
     }
 
-    /** Must run on [v3Worker]. Updates Kotlin gate and notifies Go of GRANTED consent. */
-    private fun notifyV3VpnGrantedOnWorker(): String? {
-        val host = getOrCreateV3Host()
-        val epoch = host.onGranted()
+    /**
+     * Must run on [v3Worker]. Reports a grant whose [epoch] the gate issued
+     * when the event arrived; Go refuses it if a later revocation was seen.
+     */
+    private fun notifyV3VpnGrantedOnWorker(epoch: Long): String? {
         if (!v3ControlPlaneStarted) return null
         return when (val res = V3ControlPlaneBridge.notifyVpnState(V3Grant.GRANTED, epoch)) {
             is V3BridgeResult.Ok -> null
@@ -428,8 +432,9 @@ class CoreVpnService : VpnService() {
                 }
             }
             CoreProtocol.ACTION_V3_VPN_GRANTED -> {
+                val epoch = getOrCreateV3Host().onGranted()
                 v3Worker.execute {
-                    val err = notifyV3VpnGrantedOnWorker()
+                    val err = notifyV3VpnGrantedOnWorker(epoch)
                     if (err != null) Log.w(TAG, "V3 notifyVpnState(GRANTED): $err")
                 }
             }

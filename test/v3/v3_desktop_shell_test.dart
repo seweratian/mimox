@@ -17,6 +17,9 @@ class _FakeWindowBackend implements V3DesktopWindowBackend {
   int destroyCalls = 0;
   VoidCallback? closeHandler;
 
+  /// Thrown once by the next hide.
+  Object? hideError;
+
   @override
   Future<void> ensureInitialized() async {
     initCalls++;
@@ -33,7 +36,12 @@ class _FakeWindowBackend implements V3DesktopWindowBackend {
   Future<void> focus() async => focusCalls++;
 
   @override
-  Future<void> hide() async => hideCalls++;
+  Future<void> hide() async {
+    hideCalls++;
+    final error = hideError;
+    hideError = null;
+    if (error != null) throw error;
+  }
 
   @override
   Future<void> destroy() async => destroyCalls++;
@@ -429,6 +437,42 @@ void main() {
       expect(window.destroyCalls, 1);
       await shell.quit();
       expect(releases, 1);
+    },
+  );
+
+  test(
+    'an init that fails after the tray icon exists destroys the tray',
+    () async {
+      final api = _TrayFakeApi();
+      final controller = V3Controller(
+        api,
+        refreshEvery: const Duration(hours: 1),
+      );
+      addTearDown(controller.dispose);
+      await controller.start();
+      final window = _FakeWindowBackend()..hideError = StateError('hide');
+      final tray = _FakeTrayBackend();
+      final shell = V3DesktopShell(
+        controller: controller,
+        onRelease: () async {},
+        window: window,
+        tray: tray,
+      );
+      addTearDown(shell.dispose);
+
+      await expectLater(shell.init(startHidden: true), throwsStateError);
+      expect(tray.iconPath, V3DesktopShell.trayIconPath);
+      expect(tray.destroyCalls, 1, reason: 'no orphan tray icon');
+      expect(tray.onMenuItemClick, isNull);
+      expect(tray.onLeftClick, isNull);
+      expect(window.closeHandler, isNull);
+      expect(window.preventClose, isFalse);
+
+      await shell.init(startHidden: true);
+      expect(tray.destroyCalls, 1);
+      expect(window.closeHandler, isNotNull);
+      expect(tray.onMenuItemClick, isNotNull);
+      expect(window.preventClose, isTrue);
     },
   );
 }

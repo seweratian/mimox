@@ -365,6 +365,48 @@ class V3AndroidHostTest {
         assertEquals(V3Resource.ON, host.observe().core)
     }
 
+    /** Go's side of the epoch contract: drop anything older than already seen. */
+    private class GoEpochs {
+        var epoch = Long.MIN_VALUE
+        var revoked = false
+        fun deliver(grant: V3Grant, at: Long) {
+            if (at < epoch) return
+            epoch = at
+            revoked = grant == V3Grant.REVOKED
+        }
+    }
+
+    @Test
+    fun aGrantQueuedBeforeARevocationNeverOverridesIt() {
+        for (grantFirst in listOf(true, false)) {
+            val host = V3AndroidHost(FakeV3Platform())
+            // The grant event takes its epoch on arrival; its delivery to Go
+            // waits on the worker while the system revokes consent.
+            val granted = host.onGranted()
+            val revoked = host.onRevoked()
+            assertTrue(revoked > granted)
+            val go = GoEpochs()
+            val deliveries = listOf(V3Grant.GRANTED to granted, V3Grant.REVOKED to revoked)
+            (if (grantFirst) deliveries else deliveries.reversed()).forEach { (g, e) -> go.deliver(g, e) }
+            assertTrue("Go must end revoked (grant first = $grantFirst)", go.revoked)
+            assertEquals(V3Grant.REVOKED, host.observe().grant)
+            assertNull("no start is admitted after the revocation", host.gate.admit())
+        }
+    }
+
+    @Test
+    fun anOlderGrantRecordedLateDoesNotUndoARevocation() {
+        val host = V3AndroidHost(FakeV3Platform())
+        val granted = host.gate.grant() // a grant whose thread is descheduled here
+        host.onRevoked()
+        host.recordGrant(V3Grant.GRANTED, granted)
+        assertEquals(V3Grant.REVOKED, host.observe().grant)
+        val again = host.onGranted()
+        assertEquals(V3Grant.GRANTED, host.observe().grant)
+        host.recordGrant(V3Grant.REVOKED, again - 1)
+        assertEquals("an older revocation cannot undo a newer grant", V3Grant.GRANTED, host.observe().grant)
+    }
+
     @Test
     fun aStartIssuedUnderAnOlderGrantIsRefusedBeforeAnyResource() {
         val platform = FakeV3Platform()

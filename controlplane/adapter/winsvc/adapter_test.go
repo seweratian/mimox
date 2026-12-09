@@ -28,18 +28,30 @@ type fakeService struct {
 	lastReq  *Request
 	requests []Request
 	failCmd  map[string]string
-	// runs numbers each started run; legacy services send no run ID.
+	// runs numbers the runs the service named itself (another client's).
 	runs     int
 	runID    string
 	corePort int
-	legacy   bool
+	// before runs under the lock ahead of each command, to inject what
+	// another client does between two commands of the adapter.
+	before func(f *fakeService, req Request)
+	// loseReply executes these commands but drops their answer.
+	loseReply map[string]bool
 }
 
 // newRun records a fresh run the way mimox-svc does on start or proxify.
-func (f *fakeService) newRun(port int) {
-	f.runs++
-	f.runID = fmt.Sprintf("run-%d", f.runs)
+func (f *fakeService) newRun(port int, id string) {
+	if id == "" {
+		f.runs++
+		id = fmt.Sprintf("external-run-%d", f.runs)
+	}
+	f.runID = id
 	f.corePort = port
+}
+
+// restartExternally is another client starting the same mode again.
+func (f *fakeService) restartExternally(port int) {
+	f.newRun(port, "")
 }
 
 func newFakeService() *fakeService {
@@ -52,6 +64,9 @@ func (f *fakeService) handle(req Request) Response {
 	copied := req
 	f.lastReq = &copied
 	f.requests = append(f.requests, copied)
+	if f.before != nil {
+		f.before(f, req)
+	}
 	resp := func(ok bool, errMsg string) Response {
 		out := Response{
 			OK:      ok,
@@ -63,10 +78,19 @@ func (f *fakeService) handle(req Request) Response {
 			Version: f.version,
 			Ndis:    f.ndis,
 		}
-		if (f.running || f.proxify) && !f.legacy {
+		if f.running || f.proxify {
 			out.RunID, out.CorePort = f.runID, f.corePort
 		}
 		return out
+	}
+	// The same atomic check mimox-svc makes for protocol v6.
+	if want := req.ExpectedRunID; want != nil && req.Cmd != "status" {
+		busy := f.running || f.proxify
+		if (*want == "" && busy) || (*want != "" && (!busy || f.runID != *want)) {
+			out := resp(false, "run "+*want+" is not the current run")
+			out.Code = CodeOwnershipConflict
+			return out
+		}
 	}
 	if msg, bad := f.failCmd[req.Cmd]; bad {
 		return resp(false, msg)
@@ -80,7 +104,7 @@ func (f *fakeService) handle(req Request) Response {
 		}
 		f.running = true
 		f.only = req.Tun != nil && req.Tun.Only
-		f.newRun(req.Tun.CorePort)
+		f.newRun(req.Tun.CorePort, req.RunID)
 		f.stopped = ""
 		return resp(true, "")
 	case "stop":
@@ -94,7 +118,7 @@ func (f *fakeService) handle(req Request) Response {
 			return resp(false, "TUN is running")
 		}
 		f.proxify = true
-		f.newRun(req.Tun.CorePort)
+		f.newRun(req.Tun.CorePort, req.RunID)
 		f.stopped = ""
 		return resp(true, "")
 	case "proxify_stop":
@@ -133,7 +157,14 @@ func (p pipeTransport) Dial(context.Context) (io.ReadWriteCloser, error) {
 			_, _ = serverConn.Write(append(b, '\n'))
 			return
 		}
-		b, _ := json.Marshal(p.svc.handle(req))
+		resp := p.svc.handle(req)
+		p.svc.mu.Lock()
+		lost := p.svc.loseReply[req.Cmd]
+		p.svc.mu.Unlock()
+		if lost {
+			return
+		}
+		b, _ := json.Marshal(resp)
 		_, _ = serverConn.Write(append(b, '\n'))
 	}()
 	return clientConn, nil
@@ -164,7 +195,7 @@ func TestCapabilitiesAndErrorClassification(t *testing.T) {
 	a := newTestAdapter(t, svc)
 
 	caps := a.Capabilities(t.Context())
-	if !caps.ServiceAvailable || caps.ServiceVersion != "5" || !caps.TunSupported || !caps.ProxifierSupported || !caps.NdisAvailable || caps.Reason != "" {
+	if !caps.ServiceAvailable || caps.ServiceVersion != "6" || !caps.TunSupported || !caps.ProxifierSupported || !caps.NdisAvailable || caps.Reason != "" {
 		t.Fatalf("healthy capabilities = %+v", caps)
 	}
 
@@ -188,8 +219,8 @@ func TestCapabilitiesAndErrorClassification(t *testing.T) {
 	}
 
 	svc.dialErr = nil
-	svc.version = "4"
-	if caps := a.Capabilities(t.Context()); !caps.ServiceAvailable || caps.ServiceVersion != "4" || caps.TunSupported || caps.Reason != "ProtocolMismatch" {
+	svc.version = "5"
+	if caps := a.Capabilities(t.Context()); !caps.ServiceAvailable || caps.ServiceVersion != "5" || caps.TunSupported || caps.Reason != "ProtocolMismatch" {
 		t.Fatalf("protocol mismatch = %+v", caps)
 	}
 	if fact, err := a.Apply(t.Context(), testDeployment("d1"), session.PrivilegedIntent{Mode: session.PrivilegedTun}); err == nil || fact.Reason == nil || fact.Reason.Code != "ProtocolMismatch" {
@@ -407,7 +438,7 @@ func TestSameModeRestartByAnotherClientIsNotOwned(t *testing.T) {
 			if fact, err := a.Apply(t.Context(), dep, intent); err != nil || fact.Owner != session.OwnerMimoX {
 				t.Fatalf("apply = %+v, %v", fact, err)
 			}
-			if r, _ := a.loadReceipt(); r == nil || r.RunID != "run-1" || r.CorePort != dep.PrivilegedSocksPort {
+			if r, _ := a.loadReceipt(); r == nil || len(r.RunID) != 32 || r.RunID != svc.runID || r.CorePort != dep.PrivilegedSocksPort || r.Pending != nil {
 				t.Fatalf("receipt = %+v", r)
 			}
 			raw, _ := os.ReadFile(a.receiptPath())
@@ -416,7 +447,7 @@ func TestSameModeRestartByAnotherClientIsNotOwned(t *testing.T) {
 			}
 
 			svc.mu.Lock()
-			svc.newRun(dep.PrivilegedSocksPort) // same mode and port, someone else's run
+			svc.restartExternally(dep.PrivilegedSocksPort) // same mode and port, someone else's run
 			svc.mu.Unlock()
 			fact, err := a.Observe(t.Context(), &dep, &intent)
 			if err != nil || fact.Owner != session.OwnerExternal || fact.Reason == nil || fact.Reason.Code != "ExternalConflict" {
@@ -444,24 +475,26 @@ func TestSamePortDifferentRunAndOldServicesAreNeverStopped(t *testing.T) {
 	intent := session.PrivilegedIntent{Mode: session.PrivilegedTun}
 	dep := testDeployment("dep-1")
 
-	// An older service names no run: MimoX cannot prove it started it.
-	old := newFakeService()
-	old.legacy = true
-	a := newTestAdapter(t, old)
-	fact, err := a.Apply(t.Context(), dep, intent)
-	if err == nil || fact.Reason == nil || fact.Reason.Code != "OwnershipUnverified" || fact.Owner == session.OwnerMimoX {
-		t.Fatalf("apply on an old service = %+v, %v", fact, err)
+	// A receipt from before run IDs cannot prove which run it started.
+	svc := newFakeService()
+	a := newTestAdapter(t, svc)
+	if err := a.saveReceipt(ownershipReceipt{runRecord: runRecord{Mode: intent.Mode, Target: targetFor(intent.Mode, dep.ID), DeploymentID: dep.ID}}); err != nil {
+		t.Fatal(err)
 	}
+	svc.running = true
+	svc.restartExternally(dep.PrivilegedSocksPort)
 	if obs, _ := a.Observe(t.Context(), &dep, &intent); obs.Owner != session.OwnerUnknown || obs.Reason.Code != "OwnershipUnverified" {
 		t.Fatalf("observe unverified = %+v", obs)
 	}
-	before := stopsSent(old)
-	if rel, err := a.Release(t.Context()); err == nil || rel.Owner != session.OwnerUnknown || stopsSent(old) != before {
-		t.Fatalf("release unverified = %+v, %v, %v", rel, err, old.commands())
+	if fact, err := a.Apply(t.Context(), dep, intent); err == nil || fact.Reason.Code != "OwnershipUnverified" {
+		t.Fatalf("apply over unverified = %+v, %v", fact, err)
+	}
+	if rel, err := a.Release(t.Context()); err == nil || rel.Owner != session.OwnerUnknown || stopsSent(svc) != 0 {
+		t.Fatalf("release unverified = %+v, %v, %v", rel, err, svc.commands())
 	}
 
 	// A run on another upstream port is not ours either.
-	svc := newFakeService()
+	svc = newFakeService()
 	b := newTestAdapter(t, svc)
 	if _, err := b.Apply(t.Context(), dep, intent); err != nil {
 		t.Fatal(err)
@@ -472,8 +505,252 @@ func TestSamePortDifferentRunAndOldServicesAreNeverStopped(t *testing.T) {
 	if obs, _ := b.Observe(t.Context(), &dep, &intent); obs.Owner != session.OwnerExternal {
 		t.Fatalf("observe other port = %+v", obs)
 	}
-	before = stopsSent(svc)
-	if _, err := b.Release(t.Context()); err != nil || stopsSent(svc) != before {
+	if _, err := b.Release(t.Context()); err != nil || stopsSent(svc) != 0 {
 		t.Fatalf("release other port = %v, %v", err, svc.commands())
+	}
+}
+
+// A protocol v5 service can neither take a chosen run ID nor check one, so
+// it is never started, even when it is idle.
+func TestAVersion5ServiceIsNeverStarted(t *testing.T) {
+	for _, mode := range []string{session.PrivilegedTun, session.PrivilegedProxify} {
+		svc := newFakeService()
+		svc.version = "5"
+		a := newTestAdapter(t, svc)
+		dep := testDeployment("dep-1")
+		intent := session.PrivilegedIntent{Mode: mode}
+		fact, err := a.Apply(t.Context(), dep, intent)
+		if err == nil || fact.Observed != session.ResourceUnavailable || fact.Reason == nil || fact.Reason.Code != "ProtocolMismatch" {
+			t.Fatalf("%s on v5 = %+v, %v", mode, fact, err)
+		}
+		for _, c := range svc.commands() {
+			if c != "status" {
+				t.Fatalf("%s on v5 sent %v", mode, svc.commands())
+			}
+		}
+		if svc.running || svc.proxify {
+			t.Fatalf("%s on v5 left the service running", mode)
+		}
+		if obs, _ := a.Observe(t.Context(), &dep, &intent); obs.Reason == nil || obs.Reason.Code != "ProtocolMismatch" {
+			t.Fatalf("observe v5 = %+v", obs)
+		}
+		if caps := a.Capabilities(t.Context()); caps.TunSupported || caps.Reason != "ProtocolMismatch" {
+			t.Fatalf("capabilities v5 = %+v", caps)
+		}
+		if r, _ := a.loadReceipt(); r != nil {
+			t.Fatalf("receipt for a v5 service = %+v", r)
+		}
+	}
+}
+
+// Observe sees run A; before Release's stop arrives another client
+// restarts the service as run B. The service refuses the stop, B keeps
+// running, and Release reports the external owner.
+func TestReleaseRacingAnExternalRestartNeverStopsTheNewRun(t *testing.T) {
+	svc := newFakeService()
+	a := newTestAdapter(t, svc)
+	dep := testDeployment("dep-1")
+	intent := session.PrivilegedIntent{Mode: session.PrivilegedTun}
+	if _, err := a.Apply(t.Context(), dep, intent); err != nil {
+		t.Fatal(err)
+	}
+	if fact, err := a.Observe(t.Context(), &dep, &intent); err != nil || fact.Owner != session.OwnerMimoX {
+		t.Fatalf("observe A = %+v, %v", fact, err)
+	}
+	svc.mu.Lock()
+	svc.before = func(f *fakeService, req Request) {
+		if req.Cmd == "stop" {
+			f.restartExternally(dep.PrivilegedSocksPort)
+			f.before = nil
+		}
+	}
+	svc.mu.Unlock()
+	rel, err := a.Release(t.Context())
+	if err != nil || rel.Owner != session.OwnerExternal || rel.Reason == nil || rel.Reason.Code != "ExternalConflict" {
+		t.Fatalf("release = %+v, %v", rel, err)
+	}
+	if !svc.running || svc.runID != "external-run-1" {
+		t.Fatalf("run B was stopped: running=%v run=%q", svc.running, svc.runID)
+	}
+	if r, _ := a.loadReceipt(); r != nil {
+		t.Fatalf("receipt kept for a run that is gone: %+v", r)
+	}
+}
+
+// The same race in Apply: MimoX updates its run A while another client
+// restarts the service as B. The service refuses to replace B.
+func TestApplyRacingAnExternalRestartNeverTakesOverTheNewRun(t *testing.T) {
+	for _, next := range []string{session.PrivilegedTun, session.PrivilegedProxify} {
+		t.Run(next, func(t *testing.T) {
+			svc := newFakeService()
+			a := newTestAdapter(t, svc)
+			depA, depB := testDeployment("dep-a"), testDeployment("dep-b")
+			if _, err := a.Apply(t.Context(), depA, session.PrivilegedIntent{Mode: session.PrivilegedTun}); err != nil {
+				t.Fatal(err)
+			}
+			svc.mu.Lock()
+			svc.before = func(f *fakeService, req Request) {
+				if req.Cmd != "status" {
+					f.restartExternally(depA.PrivilegedSocksPort)
+					f.before = nil
+				}
+			}
+			svc.mu.Unlock()
+			intent := session.PrivilegedIntent{Mode: next}
+			fact, err := a.Apply(t.Context(), depB, intent)
+			if err == nil || fact.Owner != session.OwnerExternal || fact.Reason == nil || fact.Reason.Code != "ExternalConflict" {
+				t.Fatalf("apply = %+v, %v", fact, err)
+			}
+			if !svc.running || svc.proxify || svc.runID != "external-run-1" {
+				t.Fatalf("run B was replaced: %v %q %v", svc.running, svc.runID, svc.commands())
+			}
+			if stopsSent(svc) > 1 {
+				t.Fatalf("stopped more than once: %v", svc.commands())
+			}
+			if rel, err := a.Release(t.Context()); err != nil || rel.Owner != session.OwnerExternal || !svc.running {
+				t.Fatalf("release after the race = %+v, %v", rel, err)
+			}
+		})
+	}
+}
+
+func writePending(t *testing.T, a *Adapter, confirmed runRecord, pending runRecord) {
+	t.Helper()
+	if err := a.saveReceipt(ownershipReceipt{runRecord: confirmed, Pending: &pending}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func record(mode string, d session.Deployment, id string) runRecord {
+	return runRecord{Mode: mode, Target: targetFor(mode, d.ID), DeploymentID: d.ID, RunID: id, CorePort: d.PrivilegedSocksPort}
+}
+
+// Each crash window leaves a receipt that a restarted control plane
+// settles against the service's status without losing ownership.
+func TestCrashWindowsAreRecoveredFromThePendingReceipt(t *testing.T) {
+	tun := session.PrivilegedTun
+	intent := session.PrivilegedIntent{Mode: tun}
+	depA, depB := testDeployment("dep-a"), testDeployment("dep-b")
+	runA, runB := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	restart := func(svc *fakeService, a *Adapter) *Adapter {
+		next, err := NewWithClient(a.dataDir, LineClient{Transport: pipeTransport{svc: svc}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+
+	t.Run("pending written, command never sent, A still runs", func(t *testing.T) {
+		svc := newFakeService()
+		a := newTestAdapter(t, svc)
+		svc.running = true
+		svc.newRun(depA.PrivilegedSocksPort, runA)
+		writePending(t, a, record(tun, depA, runA), record(tun, depB, runB))
+		a = restart(svc, a)
+		fact, err := a.Observe(t.Context(), &depA, &intent)
+		if err != nil || fact.Owner != session.OwnerMimoX || fact.Target != "tun:dep-a" {
+			t.Fatalf("observe = %+v, %v", fact, err)
+		}
+		if r, _ := a.loadReceipt(); r == nil || r.RunID != runA || r.Pending != nil {
+			t.Fatalf("receipt = %+v", r)
+		}
+	})
+
+	t.Run("pending written from idle, command never sent", func(t *testing.T) {
+		svc := newFakeService()
+		a := newTestAdapter(t, svc)
+		writePending(t, a, runRecord{}, record(tun, depB, runB))
+		a = restart(svc, a)
+		if fact, err := a.Observe(t.Context(), &depB, &intent); err != nil || fact.Observed != session.ResourceOff || fact.Reason != nil {
+			t.Fatalf("observe = %+v, %v", fact, err)
+		}
+		if r, _ := a.loadReceipt(); r != nil {
+			t.Fatalf("receipt = %+v", r)
+		}
+	})
+
+	t.Run("B started, answer lost, then crash", func(t *testing.T) {
+		svc := newFakeService()
+		a := newTestAdapter(t, svc)
+		svc.running = true
+		svc.newRun(depB.PrivilegedSocksPort, runB)
+		writePending(t, a, record(tun, depA, runA), record(tun, depB, runB))
+		a = restart(svc, a)
+		fact, err := a.Observe(t.Context(), &depB, &intent)
+		if err != nil || fact.Owner != session.OwnerMimoX || fact.Target != "tun:dep-b" {
+			t.Fatalf("observe = %+v, %v", fact, err)
+		}
+		rel, err := a.Release(t.Context())
+		if err != nil || rel.Observed != session.ResourceOff || svc.running {
+			t.Fatalf("release B = %+v, %v", rel, err)
+		}
+		if last := svc.lastReq; last == nil || last.Cmd != "status" {
+			t.Fatalf("last request = %+v", last)
+		}
+		for _, r := range svc.requests {
+			if r.Cmd == "stop" && (r.ExpectedRunID == nil || *r.ExpectedRunID != runB) {
+				t.Fatalf("stop without proof of B: %+v", r)
+			}
+		}
+	})
+
+	t.Run("B started, final receipt write failed", func(t *testing.T) {
+		// What the failed write leaves on disk: A confirmed, B pending,
+		// and the service running B.
+		svc := newFakeService()
+		a := newTestAdapter(t, svc)
+		svc.running = true
+		svc.newRun(depB.PrivilegedSocksPort, runB)
+		writePending(t, a, record(tun, depA, runA), record(tun, depB, runB))
+		a = restart(svc, a)
+		rel, err := a.Release(t.Context())
+		if err != nil || rel.Observed != session.ResourceOff || svc.running || stopsSent(svc) != 1 {
+			t.Fatalf("release = %+v, %v, %v", rel, err, svc.commands())
+		}
+		if r, _ := a.loadReceipt(); r != nil {
+			t.Fatalf("receipt = %+v", r)
+		}
+	})
+
+	t.Run("same-mode update refused, A kept", func(t *testing.T) {
+		svc := newFakeService()
+		a := newTestAdapter(t, svc)
+		if _, err := a.Apply(t.Context(), depA, intent); err != nil {
+			t.Fatal(err)
+		}
+		owned := svc.runID
+		svc.failCmd = map[string]string{"start": "core B unreachable"}
+		if _, err := a.Apply(t.Context(), depB, intent); err == nil {
+			t.Fatal("refused update reported success")
+		}
+		a = restart(svc, a)
+		if r, _ := a.loadReceipt(); r == nil || r.RunID != owned || r.Pending != nil {
+			t.Fatalf("receipt after refusal = %+v", r)
+		}
+		svc.failCmd = nil
+		if rel, err := a.Release(t.Context()); err != nil || rel.Observed != session.ResourceOff || svc.running {
+			t.Fatalf("release A = %+v, %v", rel, err)
+		}
+	})
+}
+
+// When only the answer to start is lost, the next status shows the run
+// MimoX named, so Apply still succeeds and owns it.
+func TestALostAnswerIsSettledByTheRunID(t *testing.T) {
+	svc := newFakeService()
+	a := newTestAdapter(t, svc)
+	dep := testDeployment("dep-1")
+	intent := session.PrivilegedIntent{Mode: session.PrivilegedTun}
+	svc.loseReply = map[string]bool{"start": true}
+	fact, err := a.Apply(t.Context(), dep, intent)
+	if err != nil || fact.Owner != session.OwnerMimoX || fact.Target != "tun:dep-1" {
+		t.Fatalf("apply with a lost answer = %+v, %v", fact, err)
+	}
+	if r, _ := a.loadReceipt(); r == nil || r.RunID != svc.runID || r.Pending != nil {
+		t.Fatalf("receipt = %+v", r)
+	}
+	svc.loseReply = nil
+	if rel, err := a.Release(t.Context()); err != nil || rel.Observed != session.ResourceOff {
+		t.Fatalf("release = %+v, %v", rel, err)
 	}
 }

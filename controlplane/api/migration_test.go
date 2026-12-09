@@ -1,9 +1,16 @@
 package api
 
 import (
+	"archive/zip"
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +18,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/archive"
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -192,5 +200,134 @@ func TestMigrationIntoAnEmptyCatalogNeedsNoReplaceOrBackup(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(store.DataDir(), "backups")); !os.IsNotExist(err) {
 		t.Fatalf("an empty catalog was backed up: %v", err)
+	}
+}
+
+// A background refresh that finishes its download while a migration sits
+// between its backup and its restore must not commit: it waits at the
+// shared gate, then finds the restored catalog epoch and stops cleanly.
+func TestRefreshCannotCommitBetweenMigrationBackupAndRestore(t *testing.T) {
+	srv, store := testAPI(t)
+	setCoordinator(t, srv, store, &testDriver{}, session.State{})
+	fetched := make(chan struct{}, 4)
+	subscription := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("proxies:\n  - {name: Fixture, type: ss, server: relay.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+			"proxy-groups:\n  - {name: Group, type: select, proxies: [Fixture]}\nrules: [\"MATCH,Group\"]\n"))
+		fetched <- struct{}{}
+	}))
+	defer subscription.Close()
+	var profile Profile
+	call(t, srv, http.MethodPost, "/v1/profiles/import", ImportRequest{URL: subscription.URL}, http.StatusCreated, &profile)
+	<-fetched
+
+	legacyDir := t.TempDir()
+	dbPath := seedLegacyDBForAPI(t, legacyDir, 6)
+	paused, resume := make(chan struct{}), make(chan struct{})
+	srv.afterMigrationBackup = func() {
+		close(paused)
+		<-resume
+	}
+	migrated := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body, _ := json.Marshal(LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir, Replace: true})
+		r := httptest.NewRequest(http.MethodPost, "/v1/migration/legacy", bytes.NewReader(body))
+		r.Header.Set("Authorization", "Bearer test-token")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		migrated <- rec
+	}()
+	<-paused // backup written, restore not started
+
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := srv.Refresh(context.Background(), int64(profile.ID), nil)
+		refreshed <- err
+	}()
+	<-fetched // the download is done; only the commit is left
+	select {
+	case err := <-refreshed:
+		t.Fatalf("refresh finished while the migration held the catalog: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	close(resume)
+	rec := <-migrated
+	if rec.Code != http.StatusOK {
+		t.Fatalf("migration = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := <-refreshed; !errors.Is(err, catalog.ErrStaleEpoch) {
+		t.Fatalf("refresh after the restore = %v, want ErrStaleEpoch", err)
+	}
+	var res LegacyMigrationResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if profiles, _ := store.Profiles(t.Context()); len(profiles) != 1 || profiles[0].Name != "LegacyProfile" {
+		t.Fatalf("catalog after migration = %+v", profiles)
+	}
+	backup, err := os.ReadFile(filepath.Join(store.DataDir(), filepath.FromSlash(res.BackupPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := archive.PrepareRestore(backup, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profiles, nodes, _, _ := saved.Counts(); profiles != 1 || nodes != 1 {
+		t.Fatalf("backup holds %d profiles and %d nodes, want the imported subscription", profiles, nodes)
+	}
+}
+
+// A provider without a profile is portable data too: it must not be
+// dropped by a migration that was not confirmed.
+func TestMigrationTreatsAStandaloneProviderAsData(t *testing.T) {
+	srv, store := testAPI(t)
+	setCoordinator(t, srv, store, &testDriver{}, session.State{})
+	err := store.Write(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO providers(kind,name,spec_json,source) VALUES('rule','Shared','{"type":"http"}','user')`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDir := t.TempDir()
+	dbPath := seedLegacyDBForAPI(t, legacyDir, 6)
+	var notEmpty struct {
+		Code      string `json:"code"`
+		Profiles  ID     `json:"profiles"`
+		Providers ID     `json:"providers"`
+	}
+	call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}, http.StatusConflict, &notEmpty)
+	if notEmpty.Code != "CatalogNotEmpty" || notEmpty.Profiles != 0 || notEmpty.Providers != 1 {
+		t.Fatalf("migration over a standalone provider = %+v", notEmpty)
+	}
+	var res LegacyMigrationResponse
+	call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir, Replace: true}, http.StatusOK, &res)
+	backup, err := os.ReadFile(filepath.Join(store.DataDir(), filepath.FromSlash(res.BackupPath)))
+	if err != nil {
+		t.Fatalf("replace without a backup: %+v, %v", res, err)
+	}
+	if _, err := archive.PrepareRestore(backup, ""); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(backup), int64(len(backup)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = found || bytes.Contains(data, []byte(`"Shared"`))
+	}
+	if !found {
+		t.Fatal("backup misses the standalone provider")
 	}
 }

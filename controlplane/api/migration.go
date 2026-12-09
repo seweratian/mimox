@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -81,13 +80,18 @@ func (s *Server) migrateLegacy(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, "ArchiveRejected", "legacy export did not pass verification")
 		return
 	}
-	present, err := s.catalogContents(ctx)
+	// Every table the restore replaces counts, so nothing is dropped unseen.
+	present, err := archive.CountPortableData(ctx, s.store)
 	if err != nil {
 		transportError(w, err)
 		return
 	}
+	var rows int64
+	for _, n := range present {
+		rows += n
+	}
 	backup := ""
-	if present.any() {
+	if rows > 0 {
 		if !input.Replace {
 			respond(w, http.StatusConflict, struct {
 				Code      string `json:"code"`
@@ -95,14 +99,18 @@ func (s *Server) migrateLegacy(w http.ResponseWriter, r *http.Request) {
 				Profiles  ID     `json:"profiles"`
 				Overrides ID     `json:"overrides"`
 				Rules     ID     `json:"rules"`
+				Providers ID     `json:"providers"`
 			}{"CatalogNotEmpty", "the V3 catalog already has data; confirm replace to back it up and overwrite it",
-				ID(present.profiles), ID(present.overrides), ID(present.rules)})
+				ID(present["profiles"]), ID(present["overrides"]), ID(present["rules"] + present["proxifier_rules"]), ID(present["providers"])})
 			return
 		}
 		if backup, err = s.backupBeforeMigration(ctx); err != nil {
 			fail(w, http.StatusInternalServerError, "BackupFailed", "could not back up the current catalog; nothing was replaced")
 			return
 		}
+	}
+	if s.afterMigrationBackup != nil {
+		s.afterMigrationBackup()
 	}
 	committed, err := prepared.Apply(ctx, s.store, archive.Options{})
 	if err != nil {
@@ -127,22 +135,6 @@ func (s *Server) migrateLegacy(w http.ResponseWriter, r *http.Request) {
 		Rules:        ID(rules),
 		BackupPath:   backup,
 	})
-}
-
-type catalogCounts struct{ profiles, overrides, rules int64 }
-
-func (c catalogCounts) any() bool { return c.profiles+c.overrides+c.rules > 0 }
-
-// catalogContents counts what a migration would overwrite.
-func (s *Server) catalogContents(ctx context.Context) (catalogCounts, error) {
-	var c catalogCounts
-	err := s.store.Read(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM profiles),
-			(SELECT count(*) FROM overrides),
-			(SELECT count(*) FROM rules) + (SELECT count(*) FROM proxifier_rules)`).Scan(&c.profiles, &c.overrides, &c.rules)
-	})
-	return c, err
 }
 
 // backupBeforeMigration writes the full catalog and settings, as a regular

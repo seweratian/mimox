@@ -109,6 +109,8 @@ class V3AndroidHost(
 
     private val stateLock = Any()
     private var grant: V3Grant = V3Grant.UNKNOWN
+    /** The gate epoch [grant] was recorded under; an older event never overwrites it. */
+    private var grantEpoch = Long.MIN_VALUE
     private var deploymentId: String? = null
     private var vpnInterface: V3Resource = V3Resource.OFF
     private var foregroundService: V3Resource = V3Resource.OFF
@@ -132,19 +134,26 @@ class V3AndroidHost(
      */
     fun onRevoked(): Long {
         val epoch = gate.revoke()
-        synchronized(stateLock) {
-            grant = V3Grant.REVOKED
-        }
+        recordGrant(V3Grant.REVOKED, epoch)
         return epoch
     }
 
     /** User granted VPN consent (`VpnService.prepare` succeeded). Returns the new epoch. */
     fun onGranted(): Long {
         val epoch = gate.grant()
-        synchronized(stateLock) {
-            grant = V3Grant.GRANTED
-        }
+        recordGrant(V3Grant.GRANTED, epoch)
         return epoch
+    }
+
+    /**
+     * Records [state] unless a later epoch already set it: a grant whose
+     * thread was scheduled after a newer revocation must not undo it.
+     */
+    internal fun recordGrant(state: V3Grant, epoch: Long) = synchronized(stateLock) {
+        if (epoch >= grantEpoch) {
+            grant = state
+            grantEpoch = epoch
+        }
     }
 
     override fun validate(request: String) {
@@ -193,9 +202,7 @@ class V3AndroidHost(
                 "start was issued under grant epoch ${req.grantEpoch}, the current one is $epoch",
             )
         }
-        synchronized(stateLock) {
-            grant = V3Grant.GRANTED
-        }
+        recordGrant(V3Grant.GRANTED, epoch)
 
         // Clean up any leftover V3 resources before establishing a fresh TUN.
         if (isActive()) {
