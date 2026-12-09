@@ -60,7 +60,7 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   session delay NAME URL [--timeout-ms MILLISECONDS]
   backup export FILE [--passphrase VALUE]
   backup import FILE [--passphrase VALUE]
-  migrate legacy --db PATH [--legacy-data-dir DIR] [--json]
+  migrate legacy --db PATH [--legacy-data-dir DIR] [--replace] [--json]
 `
 
 func main() {
@@ -485,31 +485,38 @@ func (c cli) traffic(ctx context.Context) error {
 }
 
 func (c cli) migrateLegacy(ctx context.Context, args []string) error {
-	const usage = "usage: migrate legacy --db PATH [--legacy-data-dir DIR] [--json]"
+	const usage = "usage: migrate legacy --db PATH [--legacy-data-dir DIR] [--replace] [--json]"
 	flags := flag.NewFlagSet("migrate legacy", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var dbPath, legacyDir string
-	var asJSON bool
+	var asJSON, replace bool
 	flags.StringVar(&dbPath, "db", "", "path to legacy Drift v6 SQLite database")
 	flags.StringVar(&legacyDir, "legacy-data-dir", "", "optional legacy MimoX data directory")
+	flags.BoolVar(&replace, "replace", false, "back up and overwrite a catalog that already has data")
 	flags.BoolVar(&asJSON, "json", false, "output raw JSON")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || strings.TrimSpace(dbPath) == "" {
 		return errors.New(usage)
 	}
-	req := wire.LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}
+	req := wire.LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir, Replace: replace}
 	if asJSON {
 		return c.show(ctx, http.MethodPost, "/v1/migration/legacy", req)
 	}
 	data, err := c.request(ctx, http.MethodPost, "/v1/migration/legacy", req, maxResponse)
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "CatalogNotEmpty:") {
+			return fmt.Errorf("%w\nrerun with --replace to back up the current catalog and overwrite it", err)
+		}
 		return err
 	}
 	var res wire.LegacyMigrationResponse
 	if err := json.Unmarshal(data, &res); err != nil {
 		return fmt.Errorf("read migration response: %w", err)
 	}
-	_, err = fmt.Fprintf(c.out, "Migrated legacy catalog: epoch %d  profiles %d  nodes %d  overrides %d  rules %d\n",
-		res.CatalogEpoch, res.Profiles, res.Nodes, res.Overrides, res.Rules)
+	if _, err := fmt.Fprintf(c.out, "Migrated legacy catalog: epoch %d  profiles %d  nodes %d  overrides %d  rules %d\n",
+		res.CatalogEpoch, res.Profiles, res.Nodes, res.Overrides, res.Rules); err != nil || res.BackupPath == "" {
+		return err
+	}
+	_, err = fmt.Fprintf(c.out, "Previous catalog backed up to %s (in the data directory)\n", res.BackupPath)
 	return err
 }
 

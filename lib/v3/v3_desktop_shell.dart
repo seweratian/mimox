@@ -215,6 +215,7 @@ class V3DesktopShell {
 
   bool _initialized = false;
   bool _disposed = false;
+  Future<void>? _initializing;
   Future<void>? _quitting;
 
   bool? _lastServing;
@@ -222,22 +223,44 @@ class V3DesktopShell {
   String? _lastMode;
   bool? _lastHasProfiles;
 
-  Future<void> init({bool startHidden = false}) async {
-    if (_initialized || _disposed) return;
-    _initialized = true;
-    await window.ensureInitialized();
-    window.setCloseHandler(_onWindowClose);
-    await window.setPreventClose(true);
-    tray.setHandlers(
-      onLeftClick: () => unawaited(show()),
-      onRightClick: () => unawaited(tray.popUpContextMenu()),
-      onMenuItemClick: _onMenuItemClick,
-    );
-    await tray.setIcon(trayIconPath);
-    await syncTray();
-    controller.addListener(_onControllerChanged);
-    if (startHidden) {
-      await window.hide();
+  /// Sets up the window and tray once. Concurrent calls share one attempt;
+  /// a failed attempt is undone and may be retried.
+  Future<void> init({bool startHidden = false}) {
+    if (_initialized || _disposed) return Future.value();
+    final attempt = _initializing ??= _init(startHidden);
+    return attempt.whenComplete(() {
+      if (identical(_initializing, attempt)) _initializing = null;
+    });
+  }
+
+  Future<void> _init(bool startHidden) async {
+    var trayCreated = false;
+    try {
+      await window.ensureInitialized();
+      window.setCloseHandler(_onWindowClose);
+      await window.setPreventClose(true);
+      tray.setHandlers(
+        onLeftClick: () => unawaited(show()),
+        onRightClick: () => unawaited(tray.popUpContextMenu()),
+        onMenuItemClick: _onMenuItemClick,
+      );
+      await tray.setIcon(trayIconPath);
+      trayCreated = true;
+      await syncTray();
+      controller.addListener(_onControllerChanged);
+      if (startHidden) {
+        await window.hide();
+      }
+      _initialized = true;
+    } catch (_) {
+      controller.removeListener(_onControllerChanged);
+      window.setCloseHandler(null);
+      tray.setHandlers();
+      // Leave no icon that nothing listens to.
+      if (trayCreated) await _tryNative(tray.destroy);
+      // Without the shell the window must close normally again.
+      await _tryNative(() => window.setPreventClose(false));
+      rethrow;
     }
   }
 
@@ -357,19 +380,26 @@ class V3DesktopShell {
 
   Future<void> _quit() async {
     controller.removeListener(_onControllerChanged);
-    await _tryNative(window.hide);
-    await _tryNative(() => tray.setToolTip(tr('MimoX · 正在退出')));
-    await _tryNative(
-      () => tray.setMenu([
-        V3TrayMenuEntry(key: 'quitting', label: tr('正在退出…'), disabled: true),
-      ]),
-    );
-    await onRelease();
-    window.setCloseHandler(null);
-    tray.setHandlers();
-    await _tryNative(tray.destroy);
-    await _tryNative(() => window.setPreventClose(false));
-    await _tryNative(window.destroy);
+    try {
+      await _tryNative(window.hide);
+      await _tryNative(() => tray.setToolTip(tr('MimoX · 正在退出')));
+      await _tryNative(
+        () => tray.setMenu([
+          V3TrayMenuEntry(key: 'quitting', label: tr('正在退出…'), disabled: true),
+        ]),
+      );
+      await onRelease();
+    } catch (e) {
+      // The window is already hidden: exit anyway rather than leave an
+      // invisible process behind.
+      stderr.writeln('v3-desktop-shell: release on quit failed: $e');
+    } finally {
+      window.setCloseHandler(null);
+      tray.setHandlers();
+      await _tryNative(tray.destroy);
+      await _tryNative(() => window.setPreventClose(false));
+      await _tryNative(window.destroy);
+    }
   }
 
   void dispose() {

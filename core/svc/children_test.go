@@ -87,10 +87,10 @@ func TestHandlerChildren(t *testing.T) {
 	req := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Only: true, Rules: []Rule{
 		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true},
 	}}
-	if r := h.Handle(Request{Cmd: "start", Tun: &req}); !r.OK {
+	if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK {
 		t.Fatal(r.Error)
 	}
-	defer h.Handle(Request{Cmd: "stop"})
+	defer do(h, Request{Cmd: "stop"})
 	game.Store(true)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -124,10 +124,10 @@ func TestHandlerChildrenProxify(t *testing.T) {
 		{Kind: "name", Pattern: "Launcher.exe", Action: "listener", Port: 7001, Children: true},
 		{Kind: "name", Pattern: "Other.exe", Action: "direct"},
 	}}
-	if r := h.Handle(Request{Cmd: "proxify", Tun: &req}); !r.OK {
+	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK {
 		t.Fatal(r.Error)
 	}
-	defer h.Handle(Request{Cmd: "proxify_stop"})
+	defer do(h, Request{Cmd: "proxify_stop"})
 	game.Store(true)
 	deadline := time.Now().Add(3 * time.Second)
 	for {

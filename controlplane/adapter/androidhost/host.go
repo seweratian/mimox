@@ -30,8 +30,9 @@ type StartRequest struct {
 	XrayPath         string `json:"xrayPath,omitempty"`
 	ControllerSocket string `json:"controllerSocket"`
 	Secret           string `json:"secret"`
-	// GrantEpoch names the consent this start was issued under. A host that
-	// has since seen a revocation must refuse it.
+	// GrantEpoch is the host's own grant epoch, as last reported to the
+	// adapter, that this start was issued under. The host refuses any start
+	// whose epoch is not its current one (StaleGrantEpoch).
 	GrantEpoch uint64 `json:"grantEpoch,string"`
 }
 
@@ -71,6 +72,9 @@ func (e *HostError) Error() string { return e.Code + ": " + e.Message }
 // ErrRevoked reports that VPN consent was revoked; no start is admitted
 // until the host reports a new grant.
 var ErrRevoked = errors.New("VPN permission was revoked")
+
+// ErrStaleEpoch reports a grant or revocation older than one already seen.
+var ErrStaleEpoch = errors.New("stale VPN grant epoch")
 
 // ErrArtifact reports a deployment whose artifacts are not this adapter's.
 var ErrArtifact = errors.New("deployment artifacts are invalid")

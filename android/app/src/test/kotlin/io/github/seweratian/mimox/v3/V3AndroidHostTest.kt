@@ -358,11 +358,95 @@ class V3AndroidHostTest {
 
         // Starts stay refused until onGranted().
         assertHostError("Revoked") { host.start(startJson()) }
-        host.onGranted()
+        val granted = host.onGranted()
         platform.onNativeStart = null
-        host.start(startJson(deploymentId = "dep-2"))
+        host.start(startJson(deploymentId = "dep-2", grantEpoch = granted.toString()))
         assertEquals("dep-2", host.observe().deploymentId)
         assertEquals(V3Resource.ON, host.observe().core)
+    }
+
+    /** Go's side of the epoch contract: drop anything older than already seen. */
+    private class GoEpochs {
+        var epoch = Long.MIN_VALUE
+        var revoked = false
+        fun deliver(grant: V3Grant, at: Long) {
+            if (at < epoch) return
+            epoch = at
+            revoked = grant == V3Grant.REVOKED
+        }
+    }
+
+    @Test
+    fun aGrantQueuedBeforeARevocationNeverOverridesIt() {
+        for (grantFirst in listOf(true, false)) {
+            val host = V3AndroidHost(FakeV3Platform())
+            // The grant event takes its epoch on arrival; its delivery to Go
+            // waits on the worker while the system revokes consent.
+            val granted = host.onGranted()
+            val revoked = host.onRevoked()
+            assertTrue(revoked > granted)
+            val go = GoEpochs()
+            val deliveries = listOf(V3Grant.GRANTED to granted, V3Grant.REVOKED to revoked)
+            (if (grantFirst) deliveries else deliveries.reversed()).forEach { (g, e) -> go.deliver(g, e) }
+            assertTrue("Go must end revoked (grant first = $grantFirst)", go.revoked)
+            assertEquals(V3Grant.REVOKED, host.observe().grant)
+            assertNull("no start is admitted after the revocation", host.gate.admit())
+        }
+    }
+
+    @Test
+    fun anIdleHostStillRevokesItsGrantWithoutTouchingTheControlPlane() {
+        val host = V3AndroidHost(FakeV3Platform())
+        host.onGranted()
+        assertFalse(host.isActive())
+        var released = 0
+        val inUse = routeV3Revoke(host, controlPlaneStarted = false) { released++ }
+        assertFalse(inUse)
+        assertEquals("no JNI call for a control plane that never started", 0, released)
+        assertEquals(V3Grant.REVOKED, host.observe().grant)
+        assertNull(host.gate.admit())
+
+        var epoch = -1L
+        assertTrue(routeV3Revoke(host, controlPlaneStarted = true) { epoch = it })
+        assertEquals(host.gate.current(), epoch)
+        assertFalse(routeV3Revoke(null, controlPlaneStarted = true) { released++ })
+        assertEquals(0, released)
+    }
+
+    @Test
+    fun anOlderGrantRecordedLateDoesNotUndoARevocation() {
+        val host = V3AndroidHost(FakeV3Platform())
+        val granted = host.gate.grant() // a grant whose thread is descheduled here
+        host.onRevoked()
+        host.recordGrant(V3Grant.GRANTED, granted)
+        assertEquals(V3Grant.REVOKED, host.observe().grant)
+        val again = host.onGranted()
+        assertEquals(V3Grant.GRANTED, host.observe().grant)
+        host.recordGrant(V3Grant.REVOKED, again - 1)
+        assertEquals("an older revocation cannot undo a newer grant", V3Grant.GRANTED, host.observe().grant)
+    }
+
+    @Test
+    fun aStartIssuedUnderAnOlderGrantIsRefusedBeforeAnyResource() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        host.start(startJson(grantEpoch = host.gate.current().toString()))
+        host.stop()
+
+        // Revoked and granted again; Go's start request still names the old epoch.
+        val old = host.gate.current()
+        assertEquals(old + 1, host.onRevoked())
+        val granted = host.onGranted()
+        assertEquals(old + 2, granted)
+        val started = platform.startedFds.size
+        val sockets = platform.preparedSockets.size
+        assertHostError("StaleGrantEpoch") { host.start(startJson(grantEpoch = old.toString())) }
+        assertEquals("a stale start must not reach the core", started, platform.startedFds.size)
+        assertEquals(sockets, platform.preparedSockets.size)
+        assertTrue(host.observe().allStopped)
+
+        host.start(startJson(deploymentId = "dep-3", grantEpoch = granted.toString()))
+        assertEquals("dep-3", host.observe().deploymentId)
     }
 
     @Test

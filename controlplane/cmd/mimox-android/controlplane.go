@@ -37,7 +37,8 @@ type controlPlane struct {
 
 // startControlPlane serves the product API on the private socket of dataDir
 // (unix:<dataDir>/mimoxd.sock on Android, with daemon.json beside it).
-func startControlPlane(dataDir string, bridge androidhost.HostBridge) (_ *controlPlane, err error) {
+// epoch is the host gate's current grant epoch, the one starts are issued under.
+func startControlPlane(dataDir string, bridge androidhost.HostBridge, epoch uint64) (_ *controlPlane, err error) {
 	ctx := context.Background()
 	var closers []func() error
 	defer func() {
@@ -66,6 +67,7 @@ func startControlPlane(dataDir string, bridge androidhost.HostBridge) (_ *contro
 	if err != nil {
 		return nil, err
 	}
+	adapter.SetEpoch(epoch)
 	coordinator, err := session.Open(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), adapter, store.Epoch,
 		func(ctx context.Context, id int64) (session.Candidate, error) { return settings.Plan(ctx, store, id) },
 		adapter.Capture())
@@ -122,13 +124,13 @@ var (
 	instance   *controlPlane
 )
 
-func startInstance(dataDir string, bridge androidhost.HostBridge) error {
+func startInstance(dataDir string, bridge androidhost.HostBridge, epoch uint64) error {
 	instanceMu.Lock()
 	defer instanceMu.Unlock()
 	if instance != nil {
 		return errors.New("the control plane is already running")
 	}
-	cp, err := startControlPlane(dataDir, bridge)
+	cp, err := startControlPlane(dataDir, bridge, epoch)
 	if err != nil {
 		return err
 	}
@@ -160,29 +162,29 @@ func running() (*androidhost.Adapter, *session.Coordinator, error) {
 	return instance.adapter, instance.coord, nil
 }
 
-func notifyRevoked() error {
+// notifyRevoked and notifyVpnState carry the host gate's new epoch.
+func notifyRevoked(epoch uint64) error {
 	a, _, err := running()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return a.OnRevoked(ctx)
+	return a.OnRevoked(ctx, epoch)
 }
 
-func notifyVpnState(state string) error {
+func notifyVpnState(state string, epoch uint64) error {
 	a, _, err := running()
 	if err != nil {
 		return err
 	}
 	switch state {
 	case androidhost.GrantGranted:
-		a.OnGranted()
-		return nil
+		return a.OnGranted(epoch)
 	case androidhost.GrantRevoked:
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return a.OnRevoked(ctx)
+		return a.OnRevoked(ctx, epoch)
 	}
 	return errors.New("unknown VPN state " + state)
 }

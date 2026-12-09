@@ -301,7 +301,7 @@ func listen(sid string) (*msvc.Handler, func() error, error) {
 	h := &msvc.Handler{Engine: realEngine{}, Proxy: &realProxy{}, Snapshot: msvc.WindowsSnapshot, Conns: msvc.MihomoConns, NdisReady: ndisReady}
 	go h.Serve(l)
 	return h, func() error {
-		h.Handle(msvc.Request{Cmd: "stop"})
+		h.Shutdown()
 		return l.Close()
 	}, nil
 }

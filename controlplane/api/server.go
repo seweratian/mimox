@@ -42,6 +42,12 @@ type Server struct {
 	gate         chan struct{}
 	routes       map[string]route
 	runtime      RuntimeReader
+	// afterMigrationBackup, set only by tests, runs between the
+	// pre-migration backup and the restore.
+	afterMigrationBackup func()
+	// beforeRefreshCommit, set only by tests, runs when a refresh reaches
+	// the commit gate, before it waits for it.
+	beforeRefreshCommit func()
 }
 
 type route struct {
@@ -136,15 +142,33 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if s.coordinator != nil {
 		capabilities = s.coordinator.CapabilitiesWithContext(r.Context())
 	}
+	operations := []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
+		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
+		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}
+	if _, ok := s.routes[shutdownPath]; ok {
+		operations = append(operations, "daemon.shutdown")
+	}
 	respond(w, http.StatusOK, struct {
 		Version         string               `json:"version"`
 		Operations      []string             `json:"operations"`
 		MaxSourceBytes  int                  `json:"maxSourceBytes"`
 		MaxArchiveBytes int                  `json:"maxArchiveBytes"`
 		Capabilities    session.Capabilities `json:"capabilities"`
-	}{Version, []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
-		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
-		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}, MaxSourceBytes, MaxArchiveBytes, capabilities})
+	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities})
+}
+
+const shutdownPath = "/v1/daemon/shutdown"
+
+// AllowShutdown serves POST /v1/daemon/shutdown for a daemon that owns its
+// process: the request is acknowledged with 202, then stop runs and the
+// daemon releases everything as it does on SIGTERM. Windows has no SIGTERM
+// for a console-less child, so this is how the desktop app asks it to exit.
+// Call before serving.
+func (s *Server) AllowShutdown(stop func()) {
+	s.routes[shutdownPath] = route{http.MethodPost, func(w http.ResponseWriter, _ *http.Request) {
+		respond(w, http.StatusAccepted, wire.ShutdownResponse{Accepted: true})
+		stop()
+	}}
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dst any, max int64) bool {

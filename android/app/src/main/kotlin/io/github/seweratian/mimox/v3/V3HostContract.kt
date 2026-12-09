@@ -164,8 +164,10 @@ sealed class V3StartOutcome {
 
 /**
  * The R6 fence of the Android host: a revocation wins over every start still
- * in flight. Mirrors the Go adapter's grant epoch. [closeFd] closes a raw
- * descriptor (ParcelFileDescriptor.adoptFd(fd).close() on a device).
+ * in flight. The gate is the only source of grant epochs: every [grant] and
+ * [revoke] names a new one, which the Go adapter adopts through
+ * V3ControlPlaneBridge and puts in each start request. [closeFd] closes a
+ * raw descriptor (ParcelFileDescriptor.adoptFd(fd).close() on a device).
  */
 class V3VpnGate(private val closeFd: (Int) -> Unit) {
     private var epoch = 0L
@@ -175,6 +177,10 @@ class V3VpnGate(private val closeFd: (Int) -> Unit) {
     private val log = mutableListOf<V3FdRelease>()
 
     val releases: List<V3FdRelease> @Synchronized get() = log.toList()
+
+    /** The current epoch, whether or not consent is revoked. */
+    @Synchronized
+    fun current(): Long = epoch
 
     /** The epoch a new start runs under, or null while revoked. */
     @Synchronized
@@ -226,21 +232,24 @@ class V3VpnGate(private val closeFd: (Int) -> Unit) {
         return if (late) V3StartOutcome.StartedAfterRevocation else V3StartOutcome.Started
     }
 
-    /** The system revoked consent: refuse later starts and close every Kotlin-owned lease. */
-    fun revoke() {
-        val owned = synchronized(this) {
+    /**
+     * The system revoked consent: refuse later starts and close every
+     * Kotlin-owned lease. Returns the new epoch to report to Go.
+     */
+    fun revoke(): Long {
+        val (next, owned) = synchronized(this) {
             revoked = true
-            epoch++
-            leases.toList().also { leases.clear() }
+            ++epoch to leases.toList().also { leases.clear() }
         }
         owned.forEach { release(it, V3ReleasePath.REVOKED) }
+        return next
     }
 
-    /** New consent; starts admitted before it stay invalid. */
+    /** New consent; starts admitted before it stay invalid. Returns the new epoch. */
     @Synchronized
-    fun grant() {
+    fun grant(): Long {
         revoked = false
-        epoch++
+        return ++epoch
     }
 
     @Synchronized

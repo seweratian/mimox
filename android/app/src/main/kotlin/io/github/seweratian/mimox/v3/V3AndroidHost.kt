@@ -109,6 +109,8 @@ class V3AndroidHost(
 
     private val stateLock = Any()
     private var grant: V3Grant = V3Grant.UNKNOWN
+    /** The gate epoch [grant] was recorded under; an older event never overwrites it. */
+    private var grantEpoch = Long.MIN_VALUE
     private var deploymentId: String? = null
     private var vpnInterface: V3Resource = V3Resource.OFF
     private var foregroundService: V3Resource = V3Resource.OFF
@@ -130,18 +132,27 @@ class V3AndroidHost(
      * System VPN revocation (`VpnService.onRevoke`). Non-blocking: immediately
      * fences [gate] so any in-flight [start] cannot establish or survive.
      */
-    fun onRevoked() {
-        gate.revoke()
-        synchronized(stateLock) {
-            grant = V3Grant.REVOKED
-        }
+    fun onRevoked(): Long {
+        val epoch = gate.revoke()
+        recordGrant(V3Grant.REVOKED, epoch)
+        return epoch
     }
 
-    /** User granted VPN consent (`VpnService.prepare` succeeded). */
-    fun onGranted() {
-        gate.grant()
-        synchronized(stateLock) {
-            grant = V3Grant.GRANTED
+    /** User granted VPN consent (`VpnService.prepare` succeeded). Returns the new epoch. */
+    fun onGranted(): Long {
+        val epoch = gate.grant()
+        recordGrant(V3Grant.GRANTED, epoch)
+        return epoch
+    }
+
+    /**
+     * Records [state] unless a later epoch already set it: a grant whose
+     * thread was scheduled after a newer revocation must not undo it.
+     */
+    internal fun recordGrant(state: V3Grant, epoch: Long) = synchronized(stateLock) {
+        if (epoch >= grantEpoch) {
+            grant = state
+            grantEpoch = epoch
         }
     }
 
@@ -185,9 +196,13 @@ class V3AndroidHost(
         }
         val epoch = gate.admit()
             ?: throw V3HostException("Revoked", "VPN permission was revoked")
-        synchronized(stateLock) {
-            grant = V3Grant.GRANTED
+        if (req.grantEpoch != epoch.toULong()) {
+            throw V3HostException(
+                "StaleGrantEpoch",
+                "start was issued under grant epoch ${req.grantEpoch}, the current one is $epoch",
+            )
         }
+        recordGrant(V3Grant.GRANTED, epoch)
 
         // Clean up any leftover V3 resources before establishing a fresh TUN.
         if (isActive()) {
@@ -464,6 +479,25 @@ internal fun routeV3ActionStop(
     if (res !is V3BridgeResult.Ok) {
         runCatching { fallbackLocalStop() }
     }
+}
+
+/**
+ * Routes a system VPN revocation for V3. An existing [host] takes the new
+ * epoch at once, on the calling thread, even while idle, so a grant it
+ * recorded earlier cannot admit a later start. Only when V3 is in use
+ * (control plane started or host active) does [release] run with that
+ * epoch to stop resources and tell Go. Returns whether V3 was in use.
+ */
+internal fun routeV3Revoke(
+    host: V3AndroidHost?,
+    controlPlaneStarted: Boolean,
+    release: (epoch: Long) -> Unit,
+): Boolean {
+    if (host == null) return false
+    val inUse = controlPlaneStarted || host.isActive()
+    val epoch = host.onRevoked()
+    if (inUse) release(epoch)
+    return inUse
 }
 
 /**

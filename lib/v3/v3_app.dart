@@ -164,7 +164,16 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
         shell = widget.desktopShellFactory != null
             ? widget.desktopShellFactory!(controller, _release)
             : V3DesktopShell(controller: controller, onRelease: _release);
-        await shell.init(startHidden: widget.startHidden);
+        try {
+          await shell.init(startHidden: widget.startHidden);
+        } on Object {
+          // Release what this attempt started; otherwise Retry would only
+          // attach to the daemon and never shut it down on exit.
+          shell.dispose();
+          controller.dispose();
+          await daemon.shutdown();
+          rethrow;
+        }
       }
       if (!mounted) {
         shell?.dispose();

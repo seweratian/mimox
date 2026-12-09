@@ -1667,6 +1667,10 @@ const en = <String, String>{
   '将只读导入旧版配置、节点、规则与覆写到 V3（不会修改或删除旧版文件）。继续？':
       'Read-only import legacy profiles, nodes, rules, and overrides into V3 (legacy files will not be modified or deleted). Continue?',
   '开始只读迁移': 'Start read-only migration',
+  '将覆盖当前 V3 中的现有数据（覆盖前会自动备份），并只读导入旧版配置、节点、规则与覆写（不会修改或删除旧版文件）。继续？':
+      'This replaces the data currently in V3 (it is backed up first) with a read-only import of legacy profiles, nodes, rules, and overrides (legacy files will not be modified or deleted). Continue?',
+  '备份并覆盖迁移': 'Back up and replace',
+  '原有数据已备份到 {0}': 'Previous data backed up to {0}',
   '已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则':
       'Migrated {0} profiles, {1} nodes, {2} overrides, and {3} rules',
   '桌面行为': 'Desktop behavior',

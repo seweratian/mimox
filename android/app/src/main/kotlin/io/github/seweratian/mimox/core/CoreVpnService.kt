@@ -39,6 +39,7 @@ import io.github.seweratian.mimox.v3.V3EstablishedTun
 import io.github.seweratian.mimox.v3.V3Grant
 import io.github.seweratian.mimox.v3.V3Platform
 import io.github.seweratian.mimox.v3.routeV3ActionStop
+import io.github.seweratian.mimox.v3.routeV3Revoke
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -178,10 +179,13 @@ class CoreVpnService : VpnService() {
         val what = msg.what
         val reqId = msg.data.getInt(CoreProtocol.KEY_REQ_ID)
         val replyTo = msg.replyTo
+        // The grant takes its epoch now, in event order with onRevoke; the
+        // worker only reports it to Go, which drops it if a revocation is newer.
+        val grantEpoch = if (what == CoreProtocol.MSG_V3_VPN_GRANTED) getOrCreateV3Host().onGranted() else null
         v3Worker.execute {
             val error: String? = when (what) {
                 CoreProtocol.MSG_V3_ENSURE_CONTROL_PLANE -> ensureV3ControlPlaneOnWorker()
-                CoreProtocol.MSG_V3_VPN_GRANTED -> notifyV3VpnGrantedOnWorker()
+                CoreProtocol.MSG_V3_VPN_GRANTED -> notifyV3VpnGrantedOnWorker(grantEpoch!!)
                 else -> "unknown V3 message $what"
             }
             if (replyTo != null) {
@@ -200,7 +204,7 @@ class CoreVpnService : VpnService() {
     private fun ensureV3ControlPlaneOnWorker(): String? {
         if (v3ControlPlaneStarted) return null
         val host = getOrCreateV3Host()
-        return when (val res = V3ControlPlaneBridge.start(filesDir, host)) {
+        return when (val res = V3ControlPlaneBridge.start(filesDir, host, host.gate.current())) {
             is V3BridgeResult.Ok -> {
                 v3ControlPlaneStarted = true
                 null
@@ -210,12 +214,13 @@ class CoreVpnService : VpnService() {
         }
     }
 
-    /** Must run on [v3Worker]. Updates Kotlin gate and notifies Go of GRANTED consent. */
-    private fun notifyV3VpnGrantedOnWorker(): String? {
-        val host = getOrCreateV3Host()
-        host.onGranted()
+    /**
+     * Must run on [v3Worker]. Reports a grant whose [epoch] the gate issued
+     * when the event arrived; Go refuses it if a later revocation was seen.
+     */
+    private fun notifyV3VpnGrantedOnWorker(epoch: Long): String? {
         if (!v3ControlPlaneStarted) return null
-        return when (val res = V3ControlPlaneBridge.notifyVpnState(V3Grant.GRANTED)) {
+        return when (val res = V3ControlPlaneBridge.notifyVpnState(V3Grant.GRANTED, epoch)) {
             is V3BridgeResult.Ok -> null
             is V3BridgeResult.Failed -> res.error
             is V3BridgeResult.Unavailable -> res.reason
@@ -428,8 +433,9 @@ class CoreVpnService : VpnService() {
                 }
             }
             CoreProtocol.ACTION_V3_VPN_GRANTED -> {
+                val epoch = getOrCreateV3Host().onGranted()
                 v3Worker.execute {
-                    val err = notifyV3VpnGrantedOnWorker()
+                    val err = notifyV3VpnGrantedOnWorker(epoch)
                     if (err != null) Log.w(TAG, "V3 notifyVpnState(GRANTED): $err")
                 }
             }
@@ -935,24 +941,24 @@ class CoreVpnService : VpnService() {
 
     /** SPEC F-RUN-10: the user revoked the VPN or another VPN took over. */
     override fun onRevoke() {
-        // R6: if the V3 host is active/started, immediately revoke V3VpnGate on
-        // the Binder thread so no in-flight V3 start can revive the VPN, then
-        // release local resources and notify the Go control plane on v3Worker.
+        // R6: an existing V3 host revokes its gate right here on the Binder
+        // thread, even while idle, so no in-flight V3 start can revive the
+        // VPN; if V3 is in use, resources are released and Go is told on
+        // v3Worker.
         val v3Host = v3HostInstance
-        if (v3ControlPlaneStarted || v3Host?.isActive() == true) {
-            v3Host?.onRevoked()
+        val v3InUse = routeV3Revoke(v3Host, v3ControlPlaneStarted) { epoch ->
             v3Worker.execute {
                 runCatching { v3Host?.stop() }
                 if (v3ControlPlaneStarted) {
-                    val res = V3ControlPlaneBridge.notifyVpnRevoked()
+                    val res = V3ControlPlaneBridge.notifyVpnRevoked(epoch)
                     if (res !is V3BridgeResult.Ok) {
                         Log.w(TAG, "V3 notifyVpnRevoked: $res")
                     }
                 }
             }
-            if (!coreRunning && (state == State.IDLE || state == State.ERROR)) {
-                return
-            }
+        }
+        if (v3InUse && !coreRunning && (state == State.IDLE || state == State.ERROR)) {
+            return
         }
         // onRevoke() arrives on a Binder thread: mark revoked immediately so
         // in-flight worker tasks (start/reload) fail before committing, then

@@ -127,6 +127,10 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
 	product := api.New(store, coordinator, settings, token, engine)
+	// A shutdown request ends the daemon exactly as SIGTERM does.
+	ctx, requestShutdown := context.WithCancel(ctx)
+	defer requestShutdown()
+	product.AllowShutdown(requestShutdown)
 	fmt.Fprintln(stderr, "mimoxd listening on", listener.Addr())
 	ticker := time.NewTicker(time.Minute)
 	schedulerDone := make(chan struct{})

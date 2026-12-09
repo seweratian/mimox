@@ -77,6 +77,10 @@ type ResultRequest struct {
 type LegacyMigrationRequest struct {
 	DBPath        string `json:"dbPath"`
 	LegacyDataDir string `json:"legacyDataDir,omitempty"`
+	// Replace confirms overwriting a catalog that already has data; the
+	// daemon backs it up first. Without it a non-empty catalog is refused
+	// with 409 CatalogNotEmpty.
+	Replace bool `json:"replace,omitempty"`
 }
 
 // LegacyMigrationResponse reports the resulting catalog epoch and imported counts.
@@ -86,4 +90,13 @@ type LegacyMigrationResponse struct {
 	Nodes        ID `json:"nodes"`
 	Overrides    ID `json:"overrides"`
 	Rules        ID `json:"rules"`
+	// BackupPath is the pre-migration backup of the replaced catalog,
+	// relative to the daemon's data directory; empty when nothing was replaced.
+	BackupPath string `json:"backupPath,omitempty"`
+}
+
+// ShutdownResponse acknowledges POST /v1/daemon/shutdown; the daemon then
+// releases its session and resources and exits.
+type ShutdownResponse struct {
+	Accepted bool `json:"accepted"`
 }

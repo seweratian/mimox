@@ -392,7 +392,7 @@ func TestRevocationWinsOverALateStartAndIsReleasedInPlace(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.Activate(context.Background(), d) }()
 	<-entered
-	if err := a.OnRevoked(t.Context()); err != nil {
+	if err := a.OnRevoked(t.Context(), 1); err != nil {
 		t.Fatalf("revocation release = %v", err)
 	}
 	close(gate) // the start now completes and brings the VPN up
@@ -414,7 +414,9 @@ func TestRevocationWinsOverALateStartAndIsReleasedInPlace(t *testing.T) {
 	if starts, _ := host.counts(); starts != 1 {
 		t.Fatalf("a revoked start reached the host: %d", starts)
 	}
-	a.OnGranted()
+	if err := a.OnGranted(2); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.Activate(t.Context(), d); err != nil || host.allOff() {
 		t.Fatalf("start after a new grant = %v", err)
 	}
@@ -434,7 +436,7 @@ func TestRollbackNeverRestartsARevokedVPN(t *testing.T) {
 	// must not bring the VPN back.
 	id := h.send("switch", session.Payload{ProfileID: 1})
 	<-entered
-	if err := h.a.OnRevoked(t.Context()); err != nil {
+	if err := h.a.OnRevoked(t.Context(), 1); err != nil {
 		t.Fatal(err)
 	}
 	close(gate)
@@ -549,7 +551,7 @@ func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 
 	// Revoke while active: must actively release and push convergence without
 	// waiting for a client Inspect call.
-	if err := h.a.OnRevoked(t.Context()); err != nil {
+	if err := h.a.OnRevoked(t.Context(), 1); err != nil {
 		t.Fatalf("OnRevoked = %v", err)
 	}
 	if !h.host.allOff() {
@@ -585,7 +587,9 @@ func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 		t.Fatalf("select after active revoke = %v, want InvalidState", err)
 	}
 
-	h.a.OnGranted()
+	if err := h.a.OnGranted(2); err != nil {
+		t.Fatal(err)
+	}
 	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
 		t.Fatalf("reconnect after grant = %+v", r)
 	}
@@ -606,7 +610,7 @@ func TestOnRevokedPartialStopPublishesDegradedWithReason(t *testing.T) {
 	h.host.leave = map[string]bool{"foregroundService": true}
 	h.host.mu.Unlock()
 
-	if err := h.a.OnRevoked(t.Context()); err == nil || !strings.Contains(err.Error(), "foregroundService") {
+	if err := h.a.OnRevoked(t.Context(), 1); err == nil || !strings.Contains(err.Error(), "foregroundService") {
 		t.Fatalf("OnRevoked partial stop err = %v", err)
 	}
 	events, err := h.coord.Watch(t.Context(), cursor)
@@ -632,7 +636,7 @@ func TestOnRevokedConcurrentWithInspectAndWatchIsRaceFree(t *testing.T) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		_ = h.a.OnRevoked(t.Context())
+		_ = h.a.OnRevoked(t.Context(), 1)
 	}()
 	go func() {
 		defer wg.Done()
@@ -757,5 +761,73 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 	tr, err := a.Traffic(t.Context(), d.ID)
 	if err != nil || tr.DeploymentID != d.ID || tr.Up != 12 || tr.Down != 34 {
 		t.Fatalf("Traffic: %+v, %v", tr, err)
+	}
+}
+
+// The Kotlin gate names every epoch; the adapter adopts it, issues starts
+// under it, and drops callbacks older than the last one it saw.
+func TestGrantEpochsComeFromTheHostAndStaleCallbacksAreRefused(t *testing.T) {
+	host := newFakeHost()
+	a, _ := testAdapter(t, host)
+	a.SetEpoch(7)
+	d, err := a.Prepare(t.Context(), testCandidate(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Activate(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	if req := host.requests[len(host.requests)-1]; req.GrantEpoch != 7 {
+		t.Fatalf("start epoch = %d, want the host's 7", req.GrantEpoch)
+	}
+	if err := a.OnRevoked(t.Context(), 8); err != nil || !host.allOff() {
+		t.Fatalf("revoke = %v", err)
+	}
+	if err := a.OnGranted(9); err != nil {
+		t.Fatal(err)
+	}
+	// A revocation reported late, after the grant that superseded it.
+	if err := a.OnRevoked(t.Context(), 8); !errors.Is(err, ErrStaleEpoch) {
+		t.Fatalf("late revoke = %v, want ErrStaleEpoch", err)
+	}
+	if err := a.OnGranted(3); !errors.Is(err, ErrStaleEpoch) {
+		t.Fatalf("stale grant = %v", err)
+	}
+	if err := a.Activate(t.Context(), d); err != nil {
+		t.Fatalf("start after the grant = %v", err)
+	}
+	if req := host.requests[len(host.requests)-1]; req.GrantEpoch != 9 {
+		t.Fatalf("start epoch = %d, want 9", req.GrantEpoch)
+	}
+}
+
+// A grant queued before a revocation reaches Go in either order; Go ends
+// revoked both times and admits no start.
+func TestAGrantDeliveredAfterANewerRevocationIsDropped(t *testing.T) {
+	for _, grantFirst := range []bool{true, false} {
+		host := newFakeHost()
+		a, _ := testAdapter(t, host)
+		d, err := a.Prepare(t.Context(), testCandidate(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if grantFirst {
+			if err := a.OnGranted(1); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.OnRevoked(t.Context(), 2); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := a.OnRevoked(t.Context(), 2); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.OnGranted(1); !errors.Is(err, ErrStaleEpoch) {
+				t.Fatalf("late grant = %v, want ErrStaleEpoch", err)
+			}
+		}
+		if err := a.Activate(t.Context(), d); !errors.Is(err, ErrRevoked) {
+			t.Fatalf("grant first %v: start = %v, want ErrRevoked", grantFirst, err)
+		}
 	}
 }

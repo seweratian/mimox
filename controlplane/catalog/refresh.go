@@ -47,6 +47,19 @@ type RefreshOptions struct {
 	// pure check such as compiler.ValidateSource. It must not use external
 	// engines, run scripts, or reenter the store.
 	Validate func(context.Context, Snapshot) error
+	// BeforeCommit, when set, runs after the download and parse and before
+	// any write to the catalog or its data directory. It may block (such as
+	// on a lock shared with restores) and returns the release to call once
+	// the write is done; an error abandons the refresh.
+	BeforeCommit func(context.Context) (func(), error)
+}
+
+// beforeCommit enters opts.BeforeCommit; the release is a no-op without it.
+func (opts RefreshOptions) beforeCommit(ctx context.Context) (func(), error) {
+	if opts.BeforeCommit == nil {
+		return func() {}, nil
+	}
+	return opts.BeforeCommit(ctx)
 }
 
 // RefreshReport identifies the matching decisions and allocated node IDs.
@@ -241,7 +254,12 @@ func (s *Store) refreshFailure(ctx context.Context, t refreshTicket, opts Refres
 	if ctx.Err() != nil {
 		return cause
 	}
-	err := s.Write(ctx, func(tx *sql.Tx) error {
+	release, err := opts.beforeCommit(ctx)
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	defer release()
+	err = s.Write(ctx, func(tx *sql.Tx) error {
 		if _, err := s.checkTicket(ctx, tx, t, opts, true); err != nil {
 			return err
 		}
@@ -297,6 +315,11 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 	if err := ctx.Err(); err != nil {
 		return RefreshReport{}, err
 	}
+	release, err := opts.beforeCommit(ctx)
+	if err != nil {
+		return RefreshReport{}, err
+	}
+	defer release()
 	root, err := os.OpenRoot(s.dataDir)
 	if err != nil {
 		return RefreshReport{}, fmt.Errorf("open catalog data root: %w", err)

@@ -3,6 +3,8 @@ package svc
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,12 +22,28 @@ type Request struct {
 	Cmd   string      `json:"cmd"`
 	Tun   *TunRequest `json:"tun,omitempty"`
 	Rules []Rule      `json:"rules,omitempty"`
+	// ExpectedRunID (version 6) makes start, proxify, rules, stop and
+	// proxify_stop conditional, checked under the same lock that runs them:
+	// "" requires that nothing runs, any other value that the current run
+	// has that ID. A mismatch, or leaving it out, changes nothing and
+	// answers OwnershipConflict.
+	ExpectedRunID *string `json:"expected_run_id,omitempty"`
+	// RunID (version 6) is the ID a client chose for the run that start or
+	// proxify creates, so it can recognize the run even if the answer is
+	// lost. Left out, the service picks one.
+	RunID string `json:"run_id,omitempty"`
 }
+
+// CodeOwnershipConflict answers a command whose ExpectedRunID is missing or
+// does not name the current run.
+const CodeOwnershipConflict = "OwnershipConflict"
 
 // Response is one JSON line back.
 type Response struct {
-	OK      bool   `json:"ok"`
-	Error   string `json:"error,omitempty"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// Code classifies Error for clients (version 6): CodeOwnershipConflict.
+	Code    string `json:"code,omitempty"`
 	Running bool   `json:"running"`
 	Rules   int    `json:"rules"`
 	// Why the TUN stopped by itself, if it did (core gone).
@@ -44,6 +62,14 @@ type Response struct {
 	Engine string `json:"engine,omitempty"`
 	// Ndis: the Windows Packet Filter driver answers (status; version 4).
 	Ndis bool `json:"ndis,omitempty"`
+	// RunID names the running TUN or process proxy: a fresh random value
+	// on every successful start or proxify, empty when nothing runs. A
+	// client proves it still owns the run by comparing it with the one its
+	// own command got back. Older services leave it out.
+	RunID string `json:"run_id,omitempty"`
+	// CorePort is the upstream SOCKS port of the current run (never the
+	// account or password).
+	CorePort int `json:"core_port,omitempty"`
 }
 
 // Proxifier runs the process proxy without TUN (M6a, core/proxifier on
@@ -67,7 +93,7 @@ type Engine interface {
 }
 
 // Version of the pipe protocol.
-const Version = "5"
+const Version = "6"
 
 // BuildVersion is the MimoX release version this service binary was built with
 // (injected via -ldflags "-X github.com/seweratian/mimox/core/svc.BuildVersion=…").
@@ -98,6 +124,15 @@ type Handler struct {
 	preq    *TunRequest // running process proxy
 	stopped string
 	stopDog chan struct{}
+	runID   string
+}
+
+func newRunID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err) // crypto/rand does not fail on supported platforms
+	}
+	return hex.EncodeToString(b[:])
 }
 
 func defaultDial(port int) error {
@@ -117,8 +152,10 @@ func (h *Handler) Handle(r Request) Response {
 		if h.req != nil {
 			out.Rules = len(h.req.Rules)
 			out.Only = h.req.Only
+			out.RunID, out.CorePort = h.runID, h.req.CorePort
 		}
 		if h.preq != nil {
+			out.RunID, out.CorePort = h.runID, h.preq.CorePort
 			out.Rules = len(h.preq.Rules)
 			out.Stats = h.Proxy.Stats()
 			out.Engine = h.preq.Engine
@@ -133,6 +170,24 @@ func (h *Handler) Handle(r Request) Response {
 			out.Error = err.Error()
 		}
 		return out
+	}
+	switch r.Cmd {
+	case "start", "proxify", "rules", "stop", "proxify_stop":
+		if err := h.checkOwnerLocked(r); err != nil {
+			out := resp(err)
+			out.Code = CodeOwnershipConflict
+			return out
+		}
+	}
+	nextRunID := r.RunID
+	if r.Cmd == "start" || r.Cmd == "proxify" {
+		if nextRunID == "" {
+			nextRunID = newRunID()
+		} else if err := validRunID(nextRunID); err != nil {
+			return resp(err)
+		} else if nextRunID == h.runID {
+			return resp(fmt.Errorf("%s: run_id must name a new run", r.Cmd))
+		}
 	}
 	switch r.Cmd {
 	case "status":
@@ -168,6 +223,7 @@ func (h *Handler) Handle(r Request) Response {
 		}
 		t := *r.Tun
 		h.req = &t
+		h.runID = nextRunID
 		h.stopped = ""
 		h.watch(t.CorePort)
 		h.watchChildren()
@@ -218,6 +274,7 @@ func (h *Handler) Handle(r Request) Response {
 			}
 		}
 		h.preq = &t
+		h.runID = nextRunID
 		h.stopped = ""
 		h.watch(t.CorePort)
 		h.watchChildren()
@@ -227,6 +284,45 @@ func (h *Handler) Handle(r Request) Response {
 		return resp(nil)
 	}
 	return resp(fmt.Errorf("unknown command %q", r.Cmd))
+}
+
+// Shutdown stops whatever runs, for the service's own shutdown; pipe
+// clients stop only the run they name.
+func (h *Handler) Shutdown() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopLocked("")
+}
+
+// checkOwnerLocked enforces r.ExpectedRunID against the current run.
+func (h *Handler) checkOwnerLocked(r Request) error {
+	if r.ExpectedRunID == nil {
+		return fmt.Errorf("%s: expected_run_id is required", r.Cmd)
+	}
+	want := *r.ExpectedRunID
+	if want == "" {
+		if h.runID != "" || h.req != nil || h.preq != nil {
+			return fmt.Errorf("%s: another run is active", r.Cmd)
+		}
+		return nil
+	}
+	if h.runID != want {
+		return fmt.Errorf("%s: run %q is not the current run", r.Cmd, want)
+	}
+	return nil
+}
+
+// validRunID accepts 16 to 64 characters of [A-Za-z0-9_-].
+func validRunID(id string) error {
+	if len(id) < 16 || len(id) > 64 {
+		return errors.New("run_id must be 16 to 64 characters")
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return errors.New("run_id may only use letters, digits, '_' and '-'")
+		}
+	}
+	return nil
 }
 
 func (h *Handler) stopLocked(why string) {
@@ -244,6 +340,7 @@ func (h *Handler) stopLocked(why string) {
 	}
 	h.req = nil
 	h.preq = nil
+	h.runID = ""
 	h.stopped = why
 }
 

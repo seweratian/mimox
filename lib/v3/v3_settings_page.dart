@@ -138,40 +138,68 @@ class _SettingsPageState extends State<V3SettingsPage> {
       _show(tr('请先选择或填写旧版数据库路径'));
       return;
     }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('从旧版 MimoX 迁移')),
-        content: Text(tr('将只读导入旧版配置、节点、规则与覆写到 V3（不会修改或删除旧版文件）。继续？')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            key: const Key('v3-legacy-confirm'),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('开始只读迁移')),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    final res = await widget.c.migrateLegacy(
+    // The daemon refuses to overwrite a catalog with data (CatalogNotEmpty)
+    // unless replace is confirmed; it backs the catalog up first.
+    var replace = widget.c.profiles.isNotEmpty;
+    if (await _confirmMigration(replace) != true || !mounted) return;
+    var res = await widget.c.migrateLegacy(
       dbPath: dbPath,
       legacyDataDir: _legacyDataDir,
+      replace: replace,
     );
+    if (res == null &&
+        !replace &&
+        widget.c.lastErrorCode == 'CatalogNotEmpty') {
+      // Overrides or rules without a profile, or data added meanwhile.
+      replace = true;
+      if (!mounted || await _confirmMigration(replace) != true || !mounted) {
+        return;
+      }
+      res = await widget.c.migrateLegacy(
+        dbPath: dbPath,
+        legacyDataDir: _legacyDataDir,
+        replace: replace,
+      );
+    }
     if (res != null && mounted) {
+      final counts = tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
+        res.profiles,
+        res.nodes,
+        res.overrides,
+        res.rules,
+      ]);
+      final backup = res.backupPath;
       _show(
-        tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
-          res.profiles,
-          res.nodes,
-          res.overrides,
-          res.rules,
-        ]),
+        backup == null ? counts : '$counts\n${tr('原有数据已备份到 {0}', [backup])}',
       );
     }
   }
+
+  Future<bool?> _confirmMigration(bool replace) => showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(tr('从旧版 MimoX 迁移')),
+      content: Text(
+        replace
+            ? tr(
+                '将覆盖当前 V3 中的现有数据（覆盖前会自动备份），并只读导入旧版配置、节点、规则与覆写（不会修改或删除旧版文件）。继续？',
+              )
+            : tr('将只读导入旧版配置、节点、规则与覆写到 V3（不会修改或删除旧版文件）。继续？'),
+        key: replace ? const Key('v3-legacy-replace-warning') : null,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(tr('取消')),
+        ),
+        FilledButton(
+          key: const Key('v3-legacy-confirm'),
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(replace ? tr('备份并覆盖迁移') : tr('开始只读迁移')),
+        ),
+      ],
+    ),
+  );
 
   void _show(String message) {
     if (mounted) {

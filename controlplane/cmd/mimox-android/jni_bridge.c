@@ -177,7 +177,7 @@ char *mimox_v3_host_call(const char *op, const char *request) {
 
 #define NATIVE(name) Java_io_github_seweratian_mimox_v3_V3ControlPlaneBridge_##name
 
-JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring dataDir, jobject host) {
+JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring dataDir, jobject host, jlong epoch) {
     if (host == NULL) return utf8_to_jstring(env, "the V3 host callback is required");
     jclass cls = (*env)->GetObjectClass(env, host);
     jmethodID call = (*env)->GetMethodID(env, cls, "hostCall", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
@@ -207,7 +207,7 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring
         clear_host(env);
         return utf8_to_jstring(env, "invalid data directory");
     }
-    char *err = mimoxV3Start(dir);
+    char *err = mimoxV3Start(dir, (int64_t)epoch);
     free(dir);
     if (err != NULL) clear_host(env);
     return take_utf8(env, err);
@@ -220,14 +220,14 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStop)(JNIEnv *env, jobject thiz) {
     return take_utf8(env, err);
 }
 
-JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnRevoked)(JNIEnv *env, jobject thiz) {
-    return take_utf8(env, mimoxV3NotifyVpnRevoked());
+JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnRevoked)(JNIEnv *env, jobject thiz, jlong epoch) {
+    return take_utf8(env, mimoxV3NotifyVpnRevoked((int64_t)epoch));
 }
 
-JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnState)(JNIEnv *env, jobject thiz, jstring state) {
+JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnState)(JNIEnv *env, jobject thiz, jstring state, jlong epoch) {
     char *s = jstring_to_utf8(env, state);
     if (s == NULL) return utf8_to_jstring(env, "invalid VPN state");
-    char *err = mimoxV3NotifyVpnState(s);
+    char *err = mimoxV3NotifyVpnState(s, (int64_t)epoch);
     free(s);
     return take_utf8(env, err);
 }
