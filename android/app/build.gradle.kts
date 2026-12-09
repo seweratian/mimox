@@ -15,13 +15,14 @@ data class ReleaseSigning(val storeFile: File, val storePassword: String, val ke
 val keyPropertiesFile: File = rootProject.file("key.properties")
 val releaseSigningSource =
     if (keyPropertiesFile.isFile) keyPropertiesFile.absolutePath else "MIMOX_KEYSTORE_* environment variables"
+val keyProperties: Properties? = if (keyPropertiesFile.isFile) {
+    Properties().also { props -> keyPropertiesFile.inputStream().use { props.load(it) } }
+} else {
+    null
+}
 val releaseSigning: ReleaseSigning? = run {
-    val values: (String, String) -> String? = if (keyPropertiesFile.isFile) {
-        val props = Properties().apply { keyPropertiesFile.inputStream().use { load(it) } }
-        { key, _ -> props.getProperty(key)?.trim() }
-    } else {
-        { _, env -> providers.environmentVariable(env).orNull?.trim() }
-    }
+    fun values(key: String, env: String): String? =
+        (if (keyProperties != null) keyProperties.getProperty(key) else providers.environmentVariable(env).orNull)?.trim()
     val storeFile = values("storeFile", "MIMOX_KEYSTORE_PATH")
     val storePassword = values("storePassword", "MIMOX_KEYSTORE_PASSWORD")
     val keyAlias = values("keyAlias", "MIMOX_KEY_ALIAS")
