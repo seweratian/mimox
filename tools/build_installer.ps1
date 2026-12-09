@@ -12,6 +12,21 @@ $v = $ver.Groups[1..3] | ForEach-Object { $_.Value }
 $version = $v -join '.'
 $rel = "$root\build\windows\x64\runner\Release"
 if (-not (Test-Path "$rel\mimox.exe")) { throw "build the Windows release first: $rel\mimox.exe is missing" }
+# The V3 app does not run without its daemon, engines and service: refuse
+# to package an incomplete folder.
+$required = 'mimox.exe', 'mimoxd.exe', 'mimoxctl.exe', 'mihomo.exe', 'xray.exe', 'mimox-svc.exe'
+$missing = $required | Where-Object { -not (Test-Path -LiteralPath (Join-Path $rel $_)) }
+if ($missing) {
+  throw ("$rel is missing: " + ($missing -join ', ') + "`n" +
+    "Stage them with:`n" +
+    "  flutter build windows --release`n" +
+    "  powershell -File tools\build_v3_desktop.ps1 -OutDir build\windows\x64\runner\Release -BuildSvc -Mihomo <mihomo.exe> -Xray <xray.exe> -VerifyChecksums`n" +
+    "(engines: unmodified upstream builds as controlplane\upstream-manifest.json records)")
+}
+Write-Host 'Core binaries packaged:'
+foreach ($f in $required) {
+  Write-Host ("  {0,-14} sha256 {1}" -f $f, (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $rel $f)).Hash.ToLowerInvariant())
+}
 $setupDir = "$root\core\cmd\mimox-setup"
 
 # 0. Icon, manifest and version info as a resource object Go links in.

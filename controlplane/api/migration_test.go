@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -238,22 +239,23 @@ func TestRefreshCannotCommitBetweenMigrationBackupAndRestore(t *testing.T) {
 	}()
 	<-paused // backup written, restore not started
 
-	arrived := make(chan struct{})
-	srv.beforeRefreshCommit = func() { close(arrived) }
+	waitingOnGate := make(chan struct{})
+	var once sync.Once
+	srv.onGateWait = func() { once.Do(func() { close(waitingOnGate) }) }
 	refreshed := make(chan error, 1)
 	go func() {
 		_, err := srv.Refresh(context.Background(), int64(profile.ID), nil)
 		refreshed <- err
 	}()
 	select {
-	case <-arrived: // downloaded and parsed; only the commit is left
+	case <-waitingOnGate: // downloaded and parsed, queued behind the migration
 	case err := <-refreshed:
-		t.Fatalf("refresh ended without reaching the commit gate: %v", err)
+		t.Fatalf("refresh ended without waiting on the migration's gate: %v", err)
 	}
 	select {
 	case err := <-refreshed:
 		t.Fatalf("refresh finished while the migration held the catalog: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 
 	close(resume)

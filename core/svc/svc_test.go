@@ -526,3 +526,31 @@ func TestCommandsWithoutExpectedRunIDAreRefused(t *testing.T) {
 		t.Fatalf("shutdown left %+v", r)
 	}
 }
+
+// After Shutdown nothing starts or changes a run again, even a command a
+// client sends correctly for an idle service; status still answers.
+func TestShutdownRejectsCommandsAfterShutdown(t *testing.T) {
+	e := &fakeEngine{}
+	px := &fakeProxy{}
+	h := &Handler{Engine: e, Proxy: px, Dial: func(int) error { return nil }}
+	h.Shutdown()
+	req := okReq()
+	idle := ""
+	for _, c := range []Request{
+		{Cmd: "start", Tun: &req, ExpectedRunID: &idle},
+		{Cmd: "proxify", Tun: &req, ExpectedRunID: &idle},
+		{Cmd: "rules", Rules: req.Rules[:1], ExpectedRunID: &idle},
+		{Cmd: "stop", ExpectedRunID: &idle},
+		{Cmd: "proxify_stop", ExpectedRunID: &idle},
+	} {
+		if r := h.Handle(c); r.OK || r.Running || r.Proxify || !strings.Contains(r.Error, "shutting down") {
+			t.Fatalf("%s after shutdown = %+v", c.Cmd, r)
+		}
+	}
+	if e.starts != 0 || e.reloads != 0 || px.starts != 0 || px.sets != 0 {
+		t.Fatalf("a command after shutdown reached the engine: %+v %+v", e, px)
+	}
+	if r := h.Handle(Request{Cmd: "status"}); !r.OK || r.Running || r.Version != Version {
+		t.Fatalf("status after shutdown = %+v", r)
+	}
+}

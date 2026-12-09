@@ -313,3 +313,53 @@ func TestManifestHandlesUTF8BOMAndUnicode(t *testing.T) {
 		t.Fatalf("unexpected manifest entries: %#v", files)
 	}
 }
+
+// Uninstalling a folder without a list still removes the V3 executables
+// next to the old ones, and nothing else.
+func TestLegacyFilesCoverV3Executables(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "MimoX")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	exes := []string{"mimox.exe", "mimoxd.exe", "mimoxctl.exe", "mihomo.exe", "xray.exe", "mimox-core.exe", "mimox-svc.exe"}
+	for _, f := range append(exes, "user.yaml") {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, ok := installedFiles(dir)
+	if !ok {
+		t.Fatal("legacy detection failed")
+	}
+	if _, err := removeInstalledFiles(dir, files, "uninstall.exe"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range exes {
+		if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
+			t.Errorf("%s left behind: %v", f, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "user.yaml")); err != nil {
+		t.Fatal("removed a file MimoX did not install")
+	}
+}
+
+// Every program the app starts from its folder counts as running, so
+// upgrade and uninstall wait for mimoxd and the engines too.
+func TestImageInDirCoversV3Processes(t *testing.T) {
+	dir := `C:\Users\u\AppData\Local\Programs\MimoX`
+	for _, exe := range []string{"mimox.exe", "mimoxd.exe", "mimoxctl.exe", "mihomo.exe", "xray.exe", "mimox-core.exe"} {
+		if !imageInDir(`c:\users\U\appdata\local\programs\mimox\`+exe, dir) {
+			t.Errorf("%s in the install folder not seen as running from it", exe)
+		}
+	}
+	for _, other := range []string{
+		`C:\Users\u\AppData\Local\Programs\MimoX2\mimoxd.exe`,
+		`C:\Program Files\MimoX\mimox-svc.exe`,
+		`C:\Users\u\AppData\Local\Programs\mimoxd.exe`,
+	} {
+		if imageInDir(other, dir+`\`) {
+			t.Errorf("%s counted as inside %s", other, dir)
+		}
+	}
+}

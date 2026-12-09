@@ -125,6 +125,9 @@ type Handler struct {
 	stopped string
 	stopDog chan struct{}
 	runID   string
+	// shuttingDown is final: once the service stops, no command starts or
+	// changes a run again.
+	shuttingDown bool
 }
 
 func newRunID() string {
@@ -173,6 +176,9 @@ func (h *Handler) Handle(r Request) Response {
 	}
 	switch r.Cmd {
 	case "start", "proxify", "rules", "stop", "proxify_stop":
+		if h.shuttingDown {
+			return resp(fmt.Errorf("%s: the service is shutting down", r.Cmd))
+		}
 		if err := h.checkOwnerLocked(r); err != nil {
 			out := resp(err)
 			out.Code = CodeOwnershipConflict
@@ -291,6 +297,7 @@ func (h *Handler) Handle(r Request) Response {
 func (h *Handler) Shutdown() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.shuttingDown = true
 	h.stopLocked("")
 }
 
