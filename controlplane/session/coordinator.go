@@ -444,6 +444,9 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if (r.Command == "switch" || r.Command == "select" || r.Command == "setSystemProxy") && s.Active == nil {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
+	if r.Command == "setSystemProxy" && !*r.Payload.SystemProxy && c.captureCoupled() {
+		return Receipt{}, reject("UnsupportedOperation", "this capture cannot be turned off apart from the engine; stop the session instead")
+	}
 	if r.Command == "set_privileged" && s.Active == nil && privilegedWanted(r.Payload.Privileged) {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}

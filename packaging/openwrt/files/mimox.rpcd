@@ -8,7 +8,11 @@
 . /usr/share/libubox/jshn.sh
 
 MIMOXCTL=/usr/bin/mimoxctl
-BACKUP_DIR=/tmp/mimox-backup
+# Root-only staging for LuCI backup transfers. Never under the world-writable
+# /tmp: a planted symbolic link there would turn this root plugin into a
+# writer of any file.
+RUN_DIR=/var/run/mimox
+BACKUP_DIR=$RUN_DIR/backup
 BACKUP_FILE=$BACKUP_DIR/backup.mimoxbak
 
 data_dir() {
@@ -32,6 +36,23 @@ ctl() {
 	else
 		fail "$(printf '%s' "$out" | tail -c 1024)"
 	fi
+}
+
+# root_dir DIR MODE creates DIR, or accepts an existing one, only as a real
+# directory owned by root, then sets MODE. Nothing is changed in a path that
+# fails the checks.
+root_dir() {
+	mkdir -m "$2" "$1" 2>/dev/null
+	[ ! -L "$1" ] || fail "$1 is a symbolic link"
+	[ -d "$1" ] || fail "$1 is not a directory"
+	[ "$(ls -ldn "$1" | awk '{print $3}')" = 0 ] || fail "$1 is not owned by root"
+	chmod "$2" "$1" || fail "cannot restrict $1"
+}
+
+backup_dir() {
+	root_dir "$RUN_DIR" 0755
+	root_dir "$BACKUP_DIR" 0700
+	[ ! -L "$BACKUP_FILE" ] || fail "$BACKUP_FILE is a symbolic link"
 }
 
 is_id() {
@@ -144,7 +165,7 @@ call)
 	backup_export)
 		json_get_var passphrase passphrase
 		is_passphrase "$passphrase" || fail "invalid passphrase"
-		mkdir -p "$BACKUP_DIR" && chmod 0700 "$BACKUP_DIR" || fail "cannot prepare $BACKUP_DIR"
+		backup_dir
 		rm -f "$BACKUP_FILE"
 		if [ -n "$passphrase" ]; then
 			ctl backup export "$BACKUP_FILE" --passphrase "$passphrase"
@@ -155,7 +176,8 @@ call)
 	backup_import)
 		json_get_var passphrase passphrase
 		is_passphrase "$passphrase" || fail "invalid passphrase"
-		[ -f "$BACKUP_FILE" ] && [ ! -L "$BACKUP_FILE" ] || fail "upload the backup to $BACKUP_FILE first"
+		backup_dir
+		[ -f "$BACKUP_FILE" ] || fail "upload the backup to $BACKUP_FILE first"
 		if [ -n "$passphrase" ]; then
 			ctl backup import "$BACKUP_FILE" --passphrase "$passphrase"
 		else

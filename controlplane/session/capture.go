@@ -133,3 +133,46 @@ func systemProxyRequested(payload Payload, before *Deployment, current Resources
 	}
 	return before != nil && current.SystemProxy.Requested
 }
+
+// CoupledCaptureAdapter is implemented by a capture that cannot outlive the
+// engine, such as the Android VPN: releasing it stops the whole host stack,
+// so it can never be turned off on its own.
+type CoupledCaptureAdapter interface {
+	CaptureCoupledWithEngine() bool
+}
+
+func (c *Coordinator) captureCoupled() bool {
+	coupled, ok := c.capture.(CoupledCaptureAdapter)
+	return ok && coupled.CaptureCoupledWithEngine()
+}
+
+// settleWithoutDeployment applies the Idle invariant: with no deployment a
+// session is Idle only when MimoX provably holds nothing: the core is off,
+// and the system proxy and privileged capture are released (off,
+// unavailable, or someone else's). Anything still owned or unknown keeps it
+// Degraded with a fault naming that resource.
+func settleWithoutDeployment(res *outcome, stage string) {
+	if res.deployment != nil || res.status != Idle {
+		return
+	}
+	var held *Fault
+	switch r := res.resources; {
+	case r.Core.Observed != ResourceOff || r.Core.Owner != OwnerNone:
+		held = &Fault{Code: "EngineUnconfirmed", Stage: stage, Message: "the engine is not proven stopped; stop the session to release it"}
+		if r.Core.Reason != nil {
+			held.Message = r.Core.Reason.Message
+		}
+	case !resourceReleased(r.SystemProxy) || r.SystemProxy.Observed == ResourceUnknown:
+		held = captureFailure(r.SystemProxy, nil, stage)
+	case r.Privileged != nil && (!resourceReleased(*r.Privileged) || r.Privileged.Observed == ResourceUnknown):
+		held = privilegedFailure(r.Privileged, nil, stage)
+	default:
+		return
+	}
+	res.status = Degraded
+	if res.failure == nil {
+		res.failure = held
+	} else if res.recovery == nil {
+		res.recovery = held
+	}
+}

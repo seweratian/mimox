@@ -39,6 +39,22 @@ if granted != listed:
 print("acl ok: %d methods" % len(granted))
 PY
 
+# Backups stage in the root-only /var/run/mimox/backup, never world-writable
+# /tmp, and the LuCI file ACL names that one file only.
+python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" <<'PY' || status=1
+import json, sys
+acl = json.load(open(sys.argv[1], encoding="utf-8"))
+files = {path for group in acl.values() for mode in ("read", "write")
+         for path in group.get(mode, {}).get("file", {})}
+bridge = open(sys.argv[2], encoding="utf-8").read()
+want = "/var/run/mimox/backup/backup.mimoxbak"
+if files != {want}:
+    sys.exit("backup file ACL is %s, want only %s" % (sorted(files), want))
+if "/tmp/mimox-backup" in bridge or "BACKUP_DIR=$RUN_DIR/backup" not in bridge or "RUN_DIR=/var/run/mimox" not in bridge:
+    sys.exit("mimox.rpcd must stage backups in /var/run/mimox/backup")
+print("backup path ok: %s" % want)
+PY
+
 if command -v node >/dev/null 2>&1; then
 	node --check "$here/files/luci-status.js" && echo "node --check ok: luci-status.js" || status=1
 fi

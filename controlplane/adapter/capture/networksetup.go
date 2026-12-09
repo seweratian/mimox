@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/command"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -13,6 +14,21 @@ import (
 
 // NetworkSetup is macOS's per-service proxy tool.
 const NetworkSetup = "/usr/sbin/networksetup"
+
+// networksetupTimeout bounds each networksetup call, so a hung tool fails
+// the session command instead of blocking the coordinator. A variable only
+// so tests can shorten it.
+var networksetupTimeout = 5 * time.Second
+
+func runNetworkSetup(runner command.Runner, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), networksetupTimeout)
+	defer cancel()
+	out, err := runner.Run(ctx, NetworkSetup, args, nil)
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("networksetup %s did not finish within %s", args[0], networksetupTimeout)
+	}
+	return out, err
+}
 
 // macOS proxy kinds, per network service, in write order. The bypass list
 // and PAC switch are written before the proxies that turn capture on.
@@ -42,7 +58,8 @@ func splitMacField(field string) (service, kind string) {
 }
 
 // NetworkSetupSchema covers the given network services. Each proxy value is
-// "off" or "on HOST:PORT" (", auth" when authenticated); PAC is "off" or
+// "on HOST:PORT", or "off HOST:PORT" for a switched-off proxy that keeps a
+// server, or "off" (", auth" appended when authenticated); PAC is "off" or
 // "on URL"; the bypass list is newline-separated.
 func NetworkSetupSchema(services []string) Schema {
 	fields := make([]string, 0, len(services)*len(macKinds))
@@ -74,7 +91,7 @@ func NetworkSetupSchema(services []string) Schema {
 				}
 				value := s[field].text()
 				switch {
-				case value == "off":
+				case value == "off" || strings.HasPrefix(value, "off "):
 				case strings.HasPrefix(value, "on "):
 					if state == session.ResourceOff {
 						state, target = session.ResourceOn, strings.TrimSuffix(strings.TrimPrefix(value, "on "), ", auth")
@@ -98,7 +115,7 @@ func NetworkSetupSchema(services []string) Schema {
 
 // DiscoverNetworkServices lists the enabled macOS network services.
 func DiscoverNetworkServices(runner command.Runner) ([]string, error) {
-	out, err := runner.Run(context.Background(), NetworkSetup, []string{"-listallnetworkservices"}, nil)
+	out, err := runNetworkSetup(runner, "-listallnetworkservices")
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +161,7 @@ var macGetters = map[string]string{
 }
 
 func (s NetworkSetupStore) get(service, kind string) (string, error) {
-	raw, err := s.Runner.Run(context.Background(), NetworkSetup, []string{macGetters[kind], service}, nil)
+	raw, err := runNetworkSetup(s.Runner, macGetters[kind], service)
 	if err != nil {
 		return "", err
 	}
@@ -168,22 +185,37 @@ func (s NetworkSetupStore) get(service, kind string) (string, error) {
 	if !ok || enabled != "Yes" && enabled != "No" {
 		return "", fmt.Errorf("unexpected networksetup output %q", firstLine(text))
 	}
-	if enabled == "No" {
-		return "off", nil
-	}
 	if kind == "pac" {
+		// MimoX only ever switches PAC off and never rewrites its URL, so
+		// a switched-off URL needs no record.
+		if enabled == "No" {
+			return "off", nil
+		}
 		return "on " + fields["URL"], nil
 	}
+	server := fields["Server"]
 	port, err := strconv.Atoi(fields["Port"])
-	if err != nil || fields["Server"] == "" {
+	if enabled == "No" && (server == "" || port == 0 || server == loopback) {
+		// No server to keep. networksetup cannot clear one, so a disabled
+		// loopback server, such as what MimoX's own takeover leaves behind,
+		// counts as none.
+		return "off", nil
+	}
+	if err != nil || server == "" {
 		return "", fmt.Errorf("unexpected networksetup output %q", firstLine(text))
 	}
-	value := fmt.Sprintf("on %s:%d", fields["Server"], port)
+	value := fmt.Sprintf("on %s:%d", server, port)
+	if enabled == "No" {
+		// Kept so a release writes the user's own server back, not MimoX's.
+		value = fmt.Sprintf("off %s:%d", server, port)
+	}
 	if fields["Authenticated Proxy Enabled"] == "1" {
 		value += ", auth"
 	}
 	return value, nil
 }
+
+const loopback = "127.0.0.1"
 
 var macSetters = map[string][2]string{
 	"web":       {"-setwebproxy", "-setwebproxystate"},
@@ -197,12 +229,37 @@ func (s NetworkSetupStore) Write(field string, value Value) error {
 	text := value.text()
 	var args []string
 	switch {
+	case kind != "pac" && kind != "bypass" && strings.HasPrefix(text, "off ") && !strings.HasSuffix(text, ", auth"):
+		// Setting a server also switches it on: write the user's server,
+		// then switch it off at once. Both must succeed.
+		host, port, ok := strings.Cut(strings.TrimPrefix(text, "off "), ":")
+		if !ok {
+			return fmt.Errorf("invalid %s value %q", field, text)
+		}
+		if err := s.run(macSetters[kind][0], service, host, port); err != nil {
+			return errors.Join(err, s.run(macSetters[kind][1], service, "off"))
+		}
+		return s.run(macSetters[kind][1], service, "off")
 	case kind == "bypass":
 		domains := strings.Fields(text)
 		if len(domains) == 0 {
 			domains = []string{"Empty"}
 		}
 		args = append([]string{"-setproxybypassdomains", service}, domains...)
+	case text == "off" && kind != "pac":
+		// "off" keeps no server, but networksetup cannot clear one: a
+		// foreign server left behind would read back as "off HOST:PORT".
+		// Park it on loopback, which reads as none, then switch it off.
+		current, err := s.get(service, kind)
+		if err != nil {
+			return err
+		}
+		if current != "off" && !strings.HasPrefix(current, "on "+loopback+":") {
+			if err := s.run(macSetters[kind][0], service, loopback, "1"); err != nil {
+				return errors.Join(err, s.run(macSetters[kind][1], service, "off"))
+			}
+		}
+		args = []string{macSetters[kind][1], service, "off"}
 	case text == "off":
 		args = []string{macSetters[kind][1], service, "off"}
 	case kind == "pac" && strings.HasPrefix(text, "on "):
@@ -216,7 +273,11 @@ func (s NetworkSetupStore) Write(field string, value Value) error {
 	default:
 		return fmt.Errorf("cannot write %s value %q", field, text)
 	}
-	out, err := s.Runner.Run(context.Background(), NetworkSetup, args, nil)
+	return s.run(args...)
+}
+
+func (s NetworkSetupStore) run(args ...string) error {
+	out, err := runNetworkSetup(s.Runner, args...)
 	if err != nil {
 		return err
 	}

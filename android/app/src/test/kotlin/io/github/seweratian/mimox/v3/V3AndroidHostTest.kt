@@ -616,4 +616,43 @@ class V3AndroidHostTest {
         )
         assertEquals(3, fallbackCalls)
     }
+
+    @Test
+    fun nativeStartThatThrowsForceStopsCoreAndXrayWithoutClosingTheFd() {
+        for (thrown in listOf<Throwable>(RuntimeException("go panic"), StackOverflowError("jni"))) {
+            val platform = FakeV3Platform().apply { onNativeStart = { throw thrown } }
+            val host = V3AndroidHost(platform)
+
+            val ex = assertHostError("StartFailed") {
+                host.start(startJson(xrayPath = "/data/files/v3/deployments/dep-1/xray.json"))
+            }
+            assertTrue(ex.message!!.contains(thrown.message!!))
+            assertEquals(0, host.gate.pendingLeases)
+            // The core is stopped (it owns the fd if it took it); Kotlin closes nothing.
+            assertEquals(1, platform.nativeStops)
+            assertEquals(emptyList<Int>(), platform.closedFds)
+            assertEquals(1, platform.xrayStops)
+            assertFalse(platform.xrayAlive)
+            assertEquals(0, platform.enterForegroundCalls)
+            val state = host.observe()
+            assertTrue("$state", state.allStopped)
+            assertNull(state.deploymentId)
+            assertFalse(host.isActive())
+
+            host.onRevoked()
+            assertEquals(emptyList<Int>(), platform.closedFds)
+        }
+    }
+
+    @Test
+    fun aFailedCleanupAfterANativeThrowIsReportedNotHidden() {
+        val platform = FakeV3Platform().apply {
+            onNativeStart = { throw IllegalStateException("go panic") }
+            stopCoreError = RuntimeException("core still running")
+        }
+        val host = V3AndroidHost(platform)
+        val ex = assertHostError("StartFailed") { host.start(startJson()) }
+        assertTrue(ex.message!!.contains("core still running"))
+        assertEquals(V3Resource.UNKNOWN, host.observe().core)
+    }
 }

@@ -21,12 +21,12 @@ type fakeConn struct {
 	closed   atomic.Bool
 }
 
-func (c *fakeConn) Chains() C.Chain                { return nil }
-func (c *fakeConn) ProviderChains() C.Chain        { return nil }
-func (c *fakeConn) AppendToChains(C.ProxyAdapter)  {}
-func (c *fakeConn) RemoteDestination() string      { return c.endpoint.String() }
-func (c *fakeConn) Upstream() any                  { return nil }
-func (c *fakeConn) Close() error                   { c.closed.Store(true); return nil }
+func (c *fakeConn) Chains() C.Chain               { return nil }
+func (c *fakeConn) ProviderChains() C.Chain       { return nil }
+func (c *fakeConn) AppendToChains(C.ProxyAdapter) {}
+func (c *fakeConn) RemoteDestination() string     { return c.endpoint.String() }
+func (c *fakeConn) Upstream() any                 { return nil }
+func (c *fakeConn) Close() error                  { c.closed.Store(true); return nil }
 
 type fakeAdapter struct {
 	name      string
@@ -36,16 +36,16 @@ type fakeAdapter struct {
 	dialCalls atomic.Int32
 }
 
-func (f *fakeAdapter) Name() string                      { return f.name }
-func (f *fakeAdapter) Type() C.AdapterType               { return C.WireGuard }
-func (f *fakeAdapter) Addr() string                      { return "wg.example.com:51820" }
-func (f *fakeAdapter) SupportUDP() bool                  { return true }
-func (f *fakeAdapter) SupportUOT() bool                  { return false }
-func (f *fakeAdapter) ProxyInfo() C.ProxyInfo            { return C.ProxyInfo{} }
-func (f *fakeAdapter) MarshalJSON() ([]byte, error)      { return []byte(`{"type":"WireGuard"}`), nil }
-func (f *fakeAdapter) IsL3Protocol(*C.Metadata) bool     { return true }
-func (f *fakeAdapter) Unwrap(*C.Metadata, bool) C.Proxy  { return nil }
-func (f *fakeAdapter) Close() error                      { f.closed.Store(true); return nil }
+func (f *fakeAdapter) Name() string                     { return f.name }
+func (f *fakeAdapter) Type() C.AdapterType              { return C.WireGuard }
+func (f *fakeAdapter) Addr() string                     { return "wg.example.com:51820" }
+func (f *fakeAdapter) SupportUDP() bool                 { return true }
+func (f *fakeAdapter) SupportUOT() bool                 { return false }
+func (f *fakeAdapter) ProxyInfo() C.ProxyInfo           { return C.ProxyInfo{} }
+func (f *fakeAdapter) MarshalJSON() ([]byte, error)     { return []byte(`{"type":"WireGuard"}`), nil }
+func (f *fakeAdapter) IsL3Protocol(*C.Metadata) bool    { return true }
+func (f *fakeAdapter) Unwrap(*C.Metadata, bool) C.Proxy { return nil }
+func (f *fakeAdapter) Close() error                     { f.closed.Store(true); return nil }
 func (f *fakeAdapter) DialContext(ctx context.Context, md *C.Metadata) (C.Conn, error) {
 	f.dialCalls.Add(1)
 	if f.dialFn != nil {
@@ -508,4 +508,236 @@ rules:
 		t.Fatalf("defaultBuildChild(v6) failed: %v", err)
 	}
 	defer ch6.Close()
+}
+
+type fakePacketConn struct {
+	C.PacketConn
+	endpoint netip.Addr
+}
+
+var (
+	f3V4 = netip.MustParseAddr("198.51.100.1")
+	f3V6 = netip.MustParseAddr("2001:db8::1")
+)
+
+func f3Raw(extra map[string]any) map[string]any {
+	raw := map[string]any{"name": "wg-he", "type": "wireguard", "server": "he.example.com", "port": 51820, "ip": "10.14.0.2/16"}
+	for k, v := range extra {
+		raw[k] = v
+	}
+	return raw
+}
+
+// stagedLookup answers A after fastA and AAAA after slowAAAA (or when its
+// context ends), counting lookups still running.
+type stagedLookup struct {
+	fastA, slowAAAA time.Duration
+	running         atomic.Int32
+}
+
+func (l *stagedLookup) lookup(ctx context.Context, _ string, v6 bool) ([]netip.Addr, error) {
+	l.running.Add(1)
+	defer l.running.Add(-1)
+	wait, addr := l.fastA, f3V4
+	if v6 {
+		wait, addr = l.slowAAAA, f3V6
+	}
+	select {
+	case <-time.After(wait):
+		return []netip.Addr{addr}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func okAdapter(name string, endpoint netip.Addr) *fakeAdapter {
+	return &fakeAdapter{name: name, dialFn: func(context.Context, *C.Metadata) (C.Conn, error) {
+		return &fakeConn{endpoint: endpoint}, nil
+	}}
+}
+
+func waitNoLookups(t *testing.T, l *stagedLookup) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for l.running.Load() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d lookups still running after the dial returned", l.running.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// RFC 8305: a slow AAAA never holds up the first connection.
+func TestDualStackWG_SlowAAAANeverBlocksTheFirstDial(t *testing.T) {
+	for _, pref := range []string{"", "ipv6-prefer"} {
+		t.Run("ip-version="+pref, func(t *testing.T) {
+			l := &stagedLookup{fastA: 10 * time.Millisecond, slowAAAA: 3 * time.Second}
+			c4, c6 := okAdapter("v4", f3V4), okAdapter("v6", f3V6)
+			extra := map[string]any{}
+			if pref != "" {
+				extra["ip-version"] = pref
+				extra["ipv6"] = "fd00::2/64"
+			}
+			w := newTestDualStackWG(f3Raw(extra), nil, map[netip.Addr]*fakeAdapter{f3V4: c4, f3V6: c6})
+			w.resolveOuter, w.lookupOuter = nil, l.lookup
+			defer w.Close()
+
+			start := time.Now()
+			conn, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
+			took := time.Since(start)
+			if err != nil || conn.RemoteDestination() != f3V4.String() {
+				t.Fatalf("dial = %v, %v", conn, err)
+			}
+			if took > 300*time.Millisecond {
+				t.Fatalf("first dial took %s behind a slow AAAA", took)
+			}
+			if pref == "ipv6-prefer" && took < w.resolutionDelay {
+				t.Fatalf("A was used after %s, before the %s resolution delay for the preferred AAAA", took, w.resolutionDelay)
+			}
+			waitNoLookups(t, l)
+		})
+	}
+}
+
+// A family that answers late still joins the race when the early one fails.
+func TestDualStackWG_LateFamilyJoinsTheFailover(t *testing.T) {
+	l := &stagedLookup{fastA: 5 * time.Millisecond, slowAAAA: 120 * time.Millisecond}
+	c4 := &fakeAdapter{name: "v4-down", dialFn: func(context.Context, *C.Metadata) (C.Conn, error) {
+		return nil, errors.New("handshake did not complete")
+	}}
+	c6 := okAdapter("v6", f3V6)
+	w := newTestDualStackWG(f3Raw(nil), nil, map[netip.Addr]*fakeAdapter{f3V4: c4, f3V6: c6})
+	w.resolveOuter, w.lookupOuter = nil, l.lookup
+	defer w.Close()
+	conn, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
+	if err != nil || conn.RemoteDestination() != f3V6.String() || w.activeEndpoint() != f3V6 {
+		t.Fatalf("dial = %v, %v; active %s", conn, err, w.activeEndpoint())
+	}
+	waitNoLookups(t, l)
+}
+
+// targetRig: both endpoints work, except for the "bad" destination port,
+// which fails through every endpoint; dead marks an endpoint as down.
+type targetRig struct {
+	w      *dualStackWG
+	c4, c6 *fakeAdapter
+	dead   map[netip.Addr]*atomic.Bool
+}
+
+const badPort = 81
+
+func newTargetRig(t *testing.T) *targetRig {
+	r := &targetRig{dead: map[netip.Addr]*atomic.Bool{f3V4: {}, f3V6: {}}}
+	through := func(endpoint netip.Addr) *fakeAdapter {
+		return &fakeAdapter{name: endpoint.String(), dialFn: func(_ context.Context, md *C.Metadata) (C.Conn, error) {
+			if r.dead[endpoint].Load() {
+				return nil, errors.New("i/o timeout")
+			}
+			if md.DstPort == badPort {
+				return nil, errors.New("i/o timeout")
+			}
+			if md.DstPort == 82 {
+				return nil, errors.New("connect: connection refused")
+			}
+			return &fakeConn{endpoint: endpoint}, nil
+		}}
+	}
+	r.c4, r.c6 = through(f3V4), through(f3V6)
+	r.w = newTestDualStackWG(f3Raw(nil),
+		func(context.Context, string) ([]netip.Addr, []netip.Addr, error) {
+			return []netip.Addr{f3V4}, []netip.Addr{f3V6}, nil
+		}, map[netip.Addr]*fakeAdapter{f3V4: r.c4, f3V6: r.c6})
+	t.Cleanup(func() { _ = r.w.Close() })
+	return r
+}
+
+func (r *targetRig) dial(port uint16) (C.Conn, error) {
+	return r.w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("203.0.113.9"), DstPort: port})
+}
+
+func TestDualStackWG_BadDestinationNeverEvictsAHealthyEndpoint(t *testing.T) {
+	r := newTargetRig(t)
+	if _, err := r.dial(443); err != nil || r.w.activeEndpoint() != f3V4 {
+		t.Fatalf("first dial: %v, active %s", err, r.w.activeEndpoint())
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := r.dial(badPort); err == nil {
+			t.Fatal("bad destination connected")
+		}
+		if r.w.activeEndpoint() != f3V4 {
+			t.Fatalf("a bad destination evicted the healthy endpoint after %d dials", i+1)
+		}
+	}
+	// A refusal proves the tunnel works and is never counted.
+	calls6 := r.c6.dialCalls.Load()
+	for i := 0; i < 4; i++ {
+		_, _ = r.dial(82)
+	}
+	if r.w.activeEndpoint() != f3V4 || r.c6.dialCalls.Load() != calls6 {
+		t.Fatal("refused connections were blamed on the endpoint")
+	}
+	if conn, err := r.dial(443); err != nil || conn.RemoteDestination() != f3V4.String() {
+		t.Fatalf("healthy endpoint unusable after bad destinations: %v, %v", conn, err)
+	}
+}
+
+func TestDualStackWG_DeadEndpointIsReplacedByTheHealthyOne(t *testing.T) {
+	r := newTargetRig(t)
+	if _, err := r.dial(443); err != nil {
+		t.Fatal(err)
+	}
+	r.dead[f3V4].Store(true)
+	if _, err := r.dial(443); err == nil {
+		t.Fatal("first failure through a dead endpoint succeeded")
+	}
+	conn, err := r.dial(443)
+	if err != nil || conn.RemoteDestination() != f3V6.String() || r.w.activeEndpoint() != f3V6 {
+		t.Fatalf("second failure did not switch: %v, %v, active %s", conn, err, r.w.activeEndpoint())
+	}
+	// The replaced adapter is closed in the background.
+	for deadline := time.Now().Add(time.Second); !r.c4.closed.Load(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the dead endpoint's adapter was not closed")
+		}
+	}
+}
+
+func TestDualStackWG_UDPFollowsAHealthyEndpoint(t *testing.T) {
+	udpDown := map[netip.Addr]*atomic.Bool{f3V4: {}, f3V6: {}}
+	adapters := map[netip.Addr]*fakeAdapter{}
+	for _, ep := range []netip.Addr{f3V4, f3V6} {
+		ep := ep
+		a := okAdapter(ep.String(), ep)
+		a.packetFn = func(context.Context, *C.Metadata) (C.PacketConn, error) {
+			if udpDown[ep].Load() {
+				return nil, errors.New("udp session failed")
+			}
+			return &fakePacketConn{endpoint: ep}, nil
+		}
+		adapters[ep] = a
+	}
+	w := newTestDualStackWG(f3Raw(nil), func(context.Context, string) ([]netip.Addr, []netip.Addr, error) {
+		return []netip.Addr{f3V4}, []netip.Addr{f3V6}, nil
+	}, adapters)
+	defer w.Close()
+	md := &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 53, NetWork: C.UDP}
+
+	// No endpoint yet: the first that opens UDP becomes the endpoint.
+	udpDown[f3V4].Store(true)
+	pc, err := w.ListenPacketContext(context.Background(), md)
+	if err != nil || pc.(*fakePacketConn).endpoint != f3V6 || w.activeEndpoint() != f3V6 {
+		t.Fatalf("first UDP = %v, %v, active %s", pc, err, w.activeEndpoint())
+	}
+	// The active endpoint fails UDP: switch to the other one.
+	udpDown[f3V4].Store(false)
+	udpDown[f3V6].Store(true)
+	pc, err = w.ListenPacketContext(context.Background(), md)
+	if err != nil || pc.(*fakePacketConn).endpoint != f3V4 || w.activeEndpoint() != f3V4 {
+		t.Fatalf("UDP after the active endpoint failed = %v, %v, active %s", pc, err, w.activeEndpoint())
+	}
+	// Both down: a clear error, and the endpoint stays.
+	udpDown[f3V4].Store(true)
+	if _, err := w.ListenPacketContext(context.Background(), md); err == nil || w.activeEndpoint() != f3V4 {
+		t.Fatalf("both down = %v, active %s", err, w.activeEndpoint())
+	}
 }

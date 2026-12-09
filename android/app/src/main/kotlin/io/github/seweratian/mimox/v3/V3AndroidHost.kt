@@ -300,6 +300,15 @@ class V3AndroidHost(
                 clearFailedPreNativeStart()
                 throw V3HostException("StartFailed", outcome.error)
             }
+            is V3StartOutcome.FailedInNative -> {
+                // The core may hold the fd or be half started: stopping it is
+                // the only owner-safe release, and it also ends Xray.
+                val stopErr = stopResources(forceStopCore = true)
+                throw V3HostException(
+                    "StartFailed",
+                    if (stopErr == null) outcome.error else "${outcome.error}; cleanup: $stopErr",
+                )
+            }
         }
 
         synchronized(stateLock) {

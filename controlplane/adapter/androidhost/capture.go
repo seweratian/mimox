@@ -22,6 +22,10 @@ func (*Capture) Capabilities() session.Capabilities {
 	return session.Capabilities{SystemProxySupported: true}
 }
 
+// CaptureCoupledWithEngine: the VPN and the core are one host stack, so the
+// session never turns the VPN off alone and re-reads the engine after a repair.
+func (*Capture) CaptureCoupledWithEngine() bool { return true }
+
 // CaptureTarget is what an established VPN reports for d.
 func (*Capture) CaptureTarget(d session.Deployment) string { return "vpn:" + d.ID }
 

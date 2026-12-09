@@ -362,12 +362,12 @@ func (c *Coordinator) setSystemProxy(op *operation) outcome {
 }
 
 // repairSystemProxy settles an unresolved system proxy at the user's explicit
-// choice. Without a live deployment it also proves the engine is released,
-// so a stopped session can leave Degraded.
+// choice. Without a live deployment it also releases privileged capture and
+// proves the engine is released, so a stopped session can leave Degraded.
 func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 	current := c.readState()
 	res := outcome{status: Active, resources: current.Resources, capabilities: c.capabilities(op.ctx), privilegedIntent: current.PrivilegedIntent}
-	var engineErr error
+	var engineErr, privErr error
 	if current.Active != nil {
 		actual, err := c.confirm(op.ctx, current.Active)
 		if err != nil {
@@ -377,7 +377,9 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 		}
 		res.deployment, res.resources.Core = actual, coreOn()
 	} else {
-		res.status = Idle
+		res.status, res.privilegedIntent = Idle, nil
+		// Privileged capture points at the engine: release it first.
+		res.resources.Privileged, privErr = c.releasePrivileged(op.ctx)
 		res.resources.Core, engineErr = c.releaseEngine(op.ctx, current.Cleanup, "repairSystemProxy")
 	}
 	if c.capture == nil {
@@ -388,9 +390,22 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 		fact, repairErr := c.capture.Repair(op.ctx, op.request.Payload.Action)
 		fact.Requested = false
 		res.resources.SystemProxy = fact
+		if res.deployment != nil && c.captureCoupled() {
+			// A coupled capture may have taken the engine down with it.
+			c.observeCoupledEngine(op.ctx, &res)
+		}
 		if !c.proxySettled(fact, repairErr, false, nil) {
 			res.status = Degraded
 			res.failure = captureFailure(fact, repairErr, "repairSystemProxy")
+		}
+	}
+	if current.Active == nil && !c.privilegedSettled(res.resources.Privileged, privErr, nil, nil) {
+		res.status = Degraded
+		held := privilegedFailure(res.resources.Privileged, privErr, "repairSystemProxy")
+		if res.failure == nil {
+			res.failure = held
+		} else {
+			res.recovery = held
 		}
 	}
 	if engineErr != nil {
@@ -403,6 +418,26 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 		}
 	}
 	return res
+}
+
+// observeCoupledEngine re-reads the engine after a coupled capture was
+// released or repaired: if the host stack went with it, the deployment is
+// over and the session must not report it Active.
+func (c *Coordinator) observeCoupledEngine(ctx context.Context, res *outcome) {
+	obs, err := c.driver.Observe(ctx)
+	switch {
+	case err != nil:
+		res.resources.Core = coreUnknown("repairSystemProxy", err)
+		res.status = Degraded
+		res.failure = makeFault("EngineUnconfirmed", "repairSystemProxy", err)
+	case !obs.Running:
+		res.deployment, res.privilegedIntent = nil, nil
+		res.resources.Core, res.status = coreOff(), Idle
+	case obs.DeploymentID != res.deployment.ID:
+		res.resources.Core = coreUnknown("repairSystemProxy", errors.New("a different engine deployment is running"))
+		res.deployment, res.status = nil, Degraded
+		res.failure = makeFault("EngineUnconfirmed", "repairSystemProxy", errors.New("a different engine deployment is running"))
+	}
 }
 
 func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
@@ -446,6 +481,7 @@ func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
 }
 
 func (c *Coordinator) finish(op *operation, res outcome) {
+	settleWithoutDeployment(&res, op.request.Command)
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
 	_ = c.enter(context.Background())
