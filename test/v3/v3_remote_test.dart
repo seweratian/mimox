@@ -420,6 +420,25 @@ void main() {
     );
   });
 
+  test('chmod failures fail the save, except a missing chmod on Android', () {
+    ProcessResult exit(int code) => ProcessResult(0, code, '', '');
+    Never missing(String _) => throw const ProcessException('chmod', []);
+    for (final android in [false, true]) {
+      expect(
+        restrictV3PrivateFile('f', android: android, chmod: (_) => exit(0)),
+        isTrue,
+      );
+      expect(
+        restrictV3PrivateFile('f', android: android, chmod: (_) => exit(1)),
+        isFalse,
+        reason: 'a non-zero exit fails on android=$android',
+      );
+    }
+    // Linux and macOS refuse; Android's files directory is UID-private.
+    expect(restrictV3PrivateFile('f', android: false, chmod: missing), isFalse);
+    expect(restrictV3PrivateFile('f', android: true, chmod: missing), isTrue);
+  });
+
   group('workbench', () {
     Future<void> pump(
       WidgetTester tester,

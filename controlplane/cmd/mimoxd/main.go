@@ -80,6 +80,21 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	defer func() { err = errors.Join(err, owner.Close()) }()
 	dir := owner.Dir()
 
+	store, err := catalog.OpenStore(ctx, filepath.Join(dir, "catalog.db"), dir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+
+	settings, err := api.OpenSettings(dir)
+	if err != nil {
+		return err
+	}
+	// A restore a crash interrupted is finished before anything listens.
+	if err := api.RecoverRestore(ctx, store, settings); err != nil {
+		return err
+	}
+
 	// The remote listener opens before the capture adapter, so a gateway
 	// keeps its actual port direct.
 	tokens, err := remote.OpenTokens(filepath.Join(dir, "remote"))
@@ -109,16 +124,6 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		return errors.New("--remote-allow-public needs --remote-listen")
 	}
 
-	store, err := catalog.OpenStore(ctx, filepath.Join(dir, "catalog.db"), dir)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, store.Close()) }()
-
-	settings, err := api.OpenSettings(dir)
-	if err != nil {
-		return err
-	}
 	engine, err := stockengine.New(dir, *mihomoBin, *xrayBin)
 	if err != nil {
 		return err

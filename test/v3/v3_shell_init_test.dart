@@ -1,0 +1,130 @@
+// A desktop shell that fails to set up must not leave the daemon this
+// attempt started behind, and Retry must not pile up daemons.
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mimox/l10n/l10n.dart';
+import 'package:mimox/v3/v3_app.dart';
+import 'package:mimox/v3/v3_client.dart';
+import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_daemon_process.dart';
+import 'package:mimox/v3/v3_desktop_shell.dart';
+
+import 'v3_client_test.dart' show FakeDaemon;
+
+class _Daemon implements V3DaemonProcess {
+  _Daemon(this.client);
+
+  @override
+  final V3Client client;
+  var shutdowns = 0;
+
+  @override
+  Future<void> shutdown() async {
+    shutdowns++;
+    client.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+class _Shell implements V3DesktopShell {
+  _Shell(this.fail);
+
+  final bool fail;
+  var disposed = false;
+
+  @override
+  Future<void> init({bool startHidden = false}) async {
+    if (fail) throw StateError('tray icon unavailable');
+  }
+
+  @override
+  void dispose() => disposed = true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+void main() {
+  setUp(() => L10n.english = false);
+
+  testWidgets('a failed shell init shuts down its daemon; Retry keeps one', (
+    tester,
+  ) async {
+    final overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    late FakeDaemon local;
+    await tester.runAsync(() async {
+      local = await FakeDaemon.start();
+      local.handlers['/v1/hello'] = (_) => (
+        200,
+        {
+          'version': 'v1',
+          'operations': <String>[],
+          'capabilities': <String, Object>{},
+        },
+      );
+      local.handlers['/v1/profiles'] = (_) => (200, <Object>[]);
+      local.handlers['/v1/settings'] = (_) => (200, {'mode': 'rule'});
+    });
+    addTearDown(() => tester.runAsync(local.close));
+
+    final daemons = <_Daemon>[];
+    final shells = <_Shell>[];
+    Future<void> settle() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump();
+    }
+
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        V3DesktopApp(
+          dataDir: local.dir.path,
+          enableDesktopShell: true,
+          daemonLauncher: (dir) async {
+            final client = await V3Client.discover(dir);
+            final daemon = _Daemon(client!);
+            daemons.add(daemon);
+            return daemon;
+          },
+          desktopShellFactory: (V3Controller c, _) {
+            final shell = _Shell(shells.isEmpty);
+            shells.add(shell);
+            return shell;
+          },
+        ),
+      ),
+    );
+    await settle();
+
+    expect(daemons, hasLength(1));
+    expect(daemons.single.shutdowns, 1);
+    expect(shells.single.disposed, isTrue);
+    expect(find.textContaining('tray icon unavailable'), findsOneWidget);
+
+    await tester.runAsync(
+      () => tester.tap(find.widgetWithText(FilledButton, tr('重试'))),
+    );
+    await settle();
+    expect(daemons, hasLength(2));
+    expect(daemons.first.shutdowns, 1);
+    expect(daemons.last.shutdowns, 0, reason: 'the retry keeps its daemon');
+    expect(shells.last.disposed, isFalse);
+    expect(find.textContaining('tray icon unavailable'), findsNothing);
+
+    // Closing the app releases the daemon it kept, once.
+    await tester.runAsync(() => tester.pumpWidget(const SizedBox()));
+    await settle();
+    expect(daemons.last.shutdowns, 1);
+    expect(daemons.first.shutdowns, 1);
+  });
+}

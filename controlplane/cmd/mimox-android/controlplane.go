@@ -63,6 +63,10 @@ func startControlPlane(dataDir string, bridge androidhost.HostBridge, epoch uint
 	if err != nil {
 		return nil, err
 	}
+	// A restore a crash interrupted is finished before anything listens.
+	if err := api.RecoverRestore(ctx, store, settings); err != nil {
+		return nil, err
+	}
 	adapter, err := androidhost.New(dir, bridge)
 	if err != nil {
 		return nil, err

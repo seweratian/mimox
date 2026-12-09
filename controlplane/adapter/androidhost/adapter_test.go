@@ -294,7 +294,7 @@ func TestStartSelectAndStopThroughTheSession(t *testing.T) {
 	h := newHarness(t)
 	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
 	if r.Status != session.Succeeded || r.Active == nil {
-		t.Fatalf("start = %+v", r)
+		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	snap := h.inspect()
 	vpn, core := snap.Resources.SystemProxy, snap.Resources.Core
@@ -317,7 +317,7 @@ func TestStartSelectAndStopThroughTheSession(t *testing.T) {
 	// The UI may be gone: a switch of node goes through the controller only.
 	starts, stops := h.host.counts()
 	if r := h.submit("select", session.Payload{Group: "Main", Member: "a"}); r.Status != session.Succeeded {
-		t.Fatalf("select = %+v", r)
+		t.Fatalf("select = %s", receiptDetail(r))
 	}
 	if s2, st2 := h.host.counts(); s2 != starts || st2 != stops {
 		t.Fatalf("select reloaded the host: starts %d→%d, stops %d→%d", starts, s2, stops, st2)
@@ -330,7 +330,7 @@ func TestStartSelectAndStopThroughTheSession(t *testing.T) {
 	}
 
 	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded {
-		t.Fatalf("stop = %+v", r)
+		t.Fatalf("stop = %s", receiptDetail(r))
 	}
 	if snap := h.inspect(); snap.Status != session.Idle || !h.host.allOff() || snap.Resources.SystemProxy.Observed != session.ResourceOff {
 		t.Fatalf("after stop = %+v", snap)
@@ -341,7 +341,7 @@ func TestSetModeIsLiveAndBoundToTheDeployment(t *testing.T) {
 	h := newHarness(t)
 	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
 	if r.Status != session.Succeeded || r.Active == nil {
-		t.Fatalf("start = %+v", r)
+		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	id := r.Active.ID
 	starts, stops := h.host.counts()
@@ -369,7 +369,7 @@ func TestFailedSwitchRestoresThePreviousDeployment(t *testing.T) {
 	h.host.mu.Unlock()
 	r := h.submit("switch", session.Payload{ProfileID: 1})
 	if r.Status != session.Failed || r.Failure == nil || r.Failure.Stage != "activate" {
-		t.Fatalf("switch = %+v", r)
+		t.Fatalf("switch = %s", receiptDetail(r))
 	}
 	snap := h.inspect()
 	if snap.Status != session.Active || snap.Active == nil || snap.Active.ID != first.Active.ID {
@@ -442,7 +442,7 @@ func TestRollbackNeverRestartsARevokedVPN(t *testing.T) {
 	close(gate)
 	r := h.wait(id)
 	if r.Status != session.Failed || r.RecoveryFailure == nil || !h.host.allOff() {
-		t.Fatalf("switch during revocation = %+v", r)
+		t.Fatalf("switch during revocation = %s", receiptDetail(r))
 	}
 	if starts, _ := h.host.counts(); starts != 2 {
 		t.Fatalf("rollback restarted the revoked VPN: %d starts", starts)
@@ -468,7 +468,7 @@ func TestPartialStopStaysDegradedUntilAllThreeStop(t *testing.T) {
 	h.host.leave = nil
 	h.host.mu.Unlock()
 	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded || h.inspect().Status != session.Idle {
-		t.Fatalf("second stop = %+v", r)
+		t.Fatalf("second stop = %s", receiptDetail(r))
 	}
 }
 
@@ -477,7 +477,7 @@ func TestPermissionDenialIsStructuredAndLeavesNothing(t *testing.T) {
 	h.host.failStart = []error{&HostError{Code: "PermissionDenied", Message: "the user declined VPN consent"}}
 	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
 	if r.Status != session.Failed || !strings.Contains(r.Failure.Message, "PermissionDenied") {
-		t.Fatalf("denied start = %+v", r)
+		t.Fatalf("denied start = %s", receiptDetail(r))
 	}
 	if snap := h.inspect(); snap.Status != session.Idle || !h.host.allOff() {
 		t.Fatalf("after denial = %+v", snap)
@@ -541,7 +541,7 @@ func TestFailedValidationRemovesTheDeployment(t *testing.T) {
 func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 	h := newHarness(t)
 	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
-		t.Fatalf("start = %+v", r)
+		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	before := h.inspect()
 	if before.Status != session.Active || before.Active == nil {
@@ -591,7 +591,7 @@ func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
-		t.Fatalf("reconnect after grant = %+v", r)
+		t.Fatalf("reconnect after grant = %s", receiptDetail(r))
 	}
 	if snap := h.inspect(); snap.Status != session.Active || snap.Fault != nil {
 		t.Fatalf("after reconnect = %+v", snap)
@@ -601,7 +601,7 @@ func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 func TestOnRevokedPartialStopPublishesDegradedWithReason(t *testing.T) {
 	h := newHarness(t)
 	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
-		t.Fatalf("start = %+v", r)
+		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	before := h.inspect()
 	cursor := session.Cursor{InstanceID: before.InstanceID, EventSeq: before.EventSeq}
@@ -627,7 +627,7 @@ func TestOnRevokedPartialStopPublishesDegradedWithReason(t *testing.T) {
 func TestOnRevokedConcurrentWithInspectAndWatchIsRaceFree(t *testing.T) {
 	h := newHarness(t)
 	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
-		t.Fatalf("start = %+v", r)
+		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	before := h.inspect()
 	cursor := session.Cursor{InstanceID: before.InstanceID, EventSeq: before.EventSeq}
@@ -830,4 +830,17 @@ func TestAGrantDeliveredAfterANewerRevocationIsDropped(t *testing.T) {
 			t.Fatalf("grant first %v: start = %v, want ErrRevoked", grantFirst, err)
 		}
 	}
+}
+
+// receiptDetail prints a receipt with its faults spelled out, not as
+// pointers, so a failure shows its stage, code and message.
+func receiptDetail(r session.Receipt) string {
+	detail := fmt.Sprintf("%+v", r)
+	if f := r.Failure; f != nil {
+		detail += fmt.Sprintf("; failure: stage=%s code=%s message=%s", f.Stage, f.Code, f.Message)
+	}
+	if f := r.RecoveryFailure; f != nil {
+		detail += fmt.Sprintf("; recoveryFailure: stage=%s code=%s message=%s", f.Stage, f.Code, f.Message)
+	}
+	return detail
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -446,4 +447,44 @@ func TestWindowsProxySwitchIsWrittenLastAndRestoredFirst(t *testing.T) {
 	if got := store.writeLog()[mark:]; len(got) == 0 || got[0] != "ProxyEnable" {
 		t.Fatalf("restoreOriginal order = %v, want ProxyEnable first", got)
 	}
+}
+
+// failingReadStore is a store whose every read fails.
+type failingReadStore struct{ *memoryStore }
+
+func (failingReadStore) Read() (Snapshot, error) { return nil, errors.New("injected read failure") }
+
+// The codes and messages are shared by Windows, Linux and macOS, so none
+// may name the Windows registry.
+func TestReasonsArePlatformNeutral(t *testing.T) {
+	neutral := func(t *testing.T, fact session.ResourceFact, code string) {
+		t.Helper()
+		if fact.Reason == nil || fact.Reason.Code != code {
+			t.Fatalf("reason = %+v, want %s", fact.Reason, code)
+		}
+		for _, word := range []string{"Registry", "registry", "Internet Settings"} {
+			if strings.Contains(fact.Reason.Code+" "+fact.Reason.Message, word) {
+				t.Fatalf("reason names %q: %+v", word, fact.Reason)
+			}
+		}
+	}
+	unreadable := testAdapter(t, failingReadStore{newMemoryStore()})
+	fact, _ := unreadable.Observe(t.Context(), nil, true)
+	neutral(t, fact, "SystemProxyReadFailed")
+	fact, _ = unreadable.Apply(t.Context(), testDeployment(7890))
+	neutral(t, fact, "SystemProxyReadFailed")
+
+	invalid := newMemoryStore()
+	invalid.set("ProxyEnable", Value{Data: []byte{1}}) // absent, yet with data
+	fact, _ = testAdapter(t, invalid).Apply(t.Context(), testDeployment(7890))
+	neutral(t, fact, "SystemProxyValueInvalid")
+
+	mixed := newMemoryStore()
+	a := testAdapter(t, mixed)
+	if _, err := a.Apply(t.Context(), testDeployment(7890)); err != nil {
+		t.Fatal(err)
+	}
+	mixed.set("ProxyOverride", SZ("external-bypass"))
+	fact, _ = a.Apply(t.Context(), testDeployment(7891))
+	neutral(t, fact, "ExternalConflict")
 }
