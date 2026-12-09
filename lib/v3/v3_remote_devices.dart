@@ -228,18 +228,34 @@ class V3RemoteDevices extends ChangeNotifier {
       flush: true,
     );
     // The tokens are secrets: owner only, before the file takes its name.
-    // Windows keeps the per-user ACL of the app data directory. Run
-    // synchronously: a rare, millisecond write, and an awaited child process
-    // never completes inside a widget test's fake-async zone.
-    if (!Platform.isWindows) {
-      final chmod = Process.runSync('chmod', ['600', temp.path]);
-      if (chmod.exitCode != 0) {
-        await temp.delete();
-        throw const FileSystemException('cannot restrict remote_devices.json');
-      }
+    // Windows keeps the per-user ACL of the app data directory.
+    if (!Platform.isWindows && !restrictV3PrivateFile(temp.path)) {
+      await temp.delete();
+      throw const FileSystemException('cannot restrict remote_devices.json');
     }
     await temp.rename(_file.path);
     _devices = next;
     notifyListeners();
+  }
+}
+
+/// Makes [path] readable by its owner only (mode 0600) and reports whether
+/// it is. Runs synchronously: a rare, millisecond step, and an awaited child
+/// process never completes inside a widget test's fake-async zone.
+///
+/// A non-zero exit always fails. Android alone tolerates a ROM that cannot
+/// start `chmod` at all: the app's files directory is already private to
+/// its UID sandbox. Elsewhere that is a failure too.
+@visibleForTesting
+bool restrictV3PrivateFile(
+  String path, {
+  bool? android,
+  ProcessResult Function(String path)? chmod,
+}) {
+  try {
+    final result = (chmod ?? (p) => Process.runSync('chmod', ['600', p]))(path);
+    return result.exitCode == 0;
+  } on ProcessException {
+    return android ?? Platform.isAndroid;
   }
 }

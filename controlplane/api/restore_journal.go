@@ -1,0 +1,102 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/compiler"
+)
+
+// restoreJournalName is the installation's record of a restore in progress
+// (data contract §4, Switching). It lives beside settings.json; archives
+// carry only catalog rows, the files they reference and the portable
+// settings, so none exports or overwrites it.
+const restoreJournalName = "restore-journal.json"
+
+// restoreJournal records both sides of a restore. The SQLite commit, which
+// moves the catalog epoch past BeforeEpoch, is the single dividing line:
+// before it the previous settings stand, after it the target settings do.
+type restoreJournal struct {
+	Version        int            `json:"version"`
+	BeforeEpoch    int64          `json:"beforeEpoch"`
+	BeforeSettings catalog.Config `json:"beforeSettings"`
+	TargetSettings catalog.Config `json:"targetSettings"`
+}
+
+// restoreCrashPoint, when set by a test, ends a restore at the named stage
+// as a killed process would: nothing after it runs.
+var restoreCrashPoint func(stage string) bool
+
+func (s *Settings) journalPath() string {
+	return filepath.Join(filepath.Dir(s.path), restoreJournalName)
+}
+
+func (s *Settings) writeJournal(j restoreJournal) error {
+	data, err := json.MarshalIndent(j, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode restore journal: %w", err)
+	}
+	return localhost.WritePrivate(s.journalPath(), append(data, '\n'))
+}
+
+func (s *Settings) removeJournal() error {
+	if err := os.Remove(s.journalPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove restore journal: %w", err)
+	}
+	return nil
+}
+
+// RecoverRestore finishes a restore that a crash interrupted. Run it after
+// opening the store and settings and before the session or any listener
+// serves: until it returns nil the data directory may hold a half restore.
+// A damaged journal or an epoch older than the journal's is an error, and
+// the journal is kept for a person to look at.
+func RecoverRestore(ctx context.Context, store *catalog.Store, settings *Settings) error {
+	path := settings.journalPath()
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open restore journal: %w", err)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, 2*maxSettingsBytes+4096))
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return fmt.Errorf("read restore journal: %w", err)
+	}
+	var j restoreJournal
+	if err := compiler.DecodeJSON(data, &j); err != nil {
+		return fmt.Errorf("restore journal %s is damaged: %w", path, err)
+	}
+	if j.Version != 1 || j.BeforeSettings == nil || j.TargetSettings == nil {
+		return fmt.Errorf("restore journal %s is damaged or from a newer version", path)
+	}
+	epoch, err := store.Epoch(ctx)
+	if err != nil {
+		return err
+	}
+	var keep catalog.Config
+	switch {
+	case epoch == j.BeforeEpoch:
+		keep = j.BeforeSettings // the catalog was never replaced
+	case epoch > j.BeforeEpoch:
+		keep = j.TargetSettings // the catalog was replaced; finish the settings
+	default:
+		return fmt.Errorf("restore journal %s expects catalog epoch %d or later, found %d", path, j.BeforeEpoch, epoch)
+	}
+	p, err := decodePreferences(keep)
+	if err != nil {
+		return fmt.Errorf("restore journal %s holds invalid settings: %w", path, err)
+	}
+	if err := settings.replace(p); err != nil {
+		return err
+	}
+	return settings.removeJournal()
+}

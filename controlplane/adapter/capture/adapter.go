@@ -54,12 +54,12 @@ func (v Value) Equal(other Value) bool {
 func (v Value) valid() error {
 	if !v.Present {
 		if v.Type != 0 || len(v.Data) != 0 {
-			return errors.New("absent registry value contains data")
+			return errors.New("absent system proxy setting contains data")
 		}
 		return nil
 	}
 	if v.Type > typeMax {
-		return fmt.Errorf("unknown registry value type %d", v.Type)
+		return fmt.Errorf("unknown system proxy setting type %d", v.Type)
 	}
 	if v.Type == TypeDWORD && len(v.Data) != 4 {
 		return fmt.Errorf("REG_DWORD has %d bytes", len(v.Data))
@@ -76,7 +76,7 @@ func (sc Schema) validSnapshot(s Snapshot) error {
 	for _, field := range sc.Fields {
 		value, ok := s[field]
 		if !ok {
-			return fmt.Errorf("registry snapshot is missing %s", field)
+			return fmt.Errorf("system proxy snapshot is missing %s", field)
 		}
 		if err := value.valid(); err != nil {
 			return fmt.Errorf("%s: %w", field, err)
@@ -128,7 +128,8 @@ type Adapter struct {
 	why string
 }
 
-// NewWithStore builds the Windows Internet Settings adapter over store.
+// NewWithStore builds the adapter over store with the Windows Internet
+// Settings schema; Linux and macOS use NewWithSchema.
 func NewWithStore(dataDir string, store Store, supported bool) (*Adapter, error) {
 	return newAdapter(dataDir, store, WindowsSchema, supported, "")
 }
@@ -148,7 +149,7 @@ func newAdapter(dataDir string, store Store, schema Schema, supported bool, why 
 		return nil, errors.New("capture data directory is required")
 	}
 	if supported && store == nil {
-		return nil, errors.New("supported capture requires a registry store")
+		return nil, errors.New("supported capture requires a system proxy store")
 	}
 	root, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -230,10 +231,10 @@ func (a *Adapter) withLock(ctx context.Context, action func() error) (err error)
 func (a *Adapter) observeLocked(deployment *session.Deployment, requested bool) (session.ResourceFact, error) {
 	current, err := a.store.Read()
 	if err != nil {
-		return unknown(requested, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+		return unknown(requested, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
 	if err := a.schema.validSnapshot(current); err != nil {
-		return unknown(requested, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+		return unknown(requested, "SystemProxyValueInvalid", "one or more system proxy settings are invalid"), err
 	}
 	r, err := loadReceipt(a.receiptPath, a.schema)
 	if err != nil {
@@ -255,10 +256,10 @@ func (a *Adapter) observeLocked(deployment *session.Deployment, requested bool) 
 func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFact, error) {
 	current, err := a.store.Read()
 	if err != nil {
-		return unknown(true, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+		return unknown(true, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
 	if err := a.schema.validSnapshot(current); err != nil {
-		return unknown(true, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+		return unknown(true, "SystemProxyValueInvalid", "one or more system proxy settings are invalid"), err
 	}
 	if a.schema.Precheck != nil {
 		if err := a.schema.Precheck(current); err != nil {
@@ -301,7 +302,7 @@ func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFa
 	for _, field := range a.schema.Fields {
 		now, readErr := a.store.Read()
 		if readErr != nil {
-			return a.abortApply(next, written, nil, fmt.Errorf("re-read Internet Settings before writing %s: %w", field, readErr))
+			return a.abortApply(next, written, nil, fmt.Errorf("re-read system proxy settings before writing %s: %w", field, readErr))
 		}
 		if !now[field].Equal(current[field]) {
 			return a.abortApply(next, written, Snapshot{field: now[field]}, fmt.Errorf("%w: %s changed before write", ErrConflict, field))
@@ -310,14 +311,14 @@ func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFa
 			continue
 		}
 		if writeErr := a.store.Write(field, next.Desired[field]); writeErr != nil {
-			return a.abortApply(next, written, nil, fmt.Errorf("write Internet Settings %s: %w", field, writeErr))
+			return a.abortApply(next, written, nil, fmt.Errorf("write system proxy settings %s: %w", field, writeErr))
 		}
 		written = append(written, field)
 	}
 	a.store.Notify()
 	back, err := a.store.Read()
 	if err != nil {
-		return unknown(true, "RegistryReadbackFailed", "could not verify the applied system proxy"), err
+		return unknown(true, "SystemProxyReadbackFailed", "could not verify system proxy settings"), err
 	}
 	if changed := a.schema.differing(back, next.Desired); len(changed) != 0 {
 		foreign := make(Snapshot, len(changed))
@@ -361,10 +362,10 @@ func (a *Adapter) abortApply(r *receipt, written []string, foreign Snapshot, cau
 func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
 	current, err := a.store.Read()
 	if err != nil {
-		return unknown(false, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+		return unknown(false, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
 	if err := a.schema.validSnapshot(current); err != nil {
-		return unknown(false, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+		return unknown(false, "SystemProxyValueInvalid", "one or more system proxy settings are invalid"), err
 	}
 	r, err := loadReceipt(a.receiptPath, a.schema)
 	if err != nil {
@@ -384,7 +385,7 @@ func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
 		return a.schema.factFrom(current, nil, false, "", "", nil), nil
 	}
 	if len(owners.external) != 0 && len(owners.ours) != 0 {
-		return a.schema.factFrom(current, r, false, "ExternalConflict", "external and MimoX-owned registry values are mixed; no values were changed", &owners), ErrConflict
+		return a.schema.factFrom(current, r, false, "ExternalConflict", "external and MimoX-owned system proxy settings are mixed; no settings were changed", &owners), ErrConflict
 	}
 	if len(owners.external) != 0 {
 		if err := removeReceipt(a.receiptPath); err != nil {
@@ -407,7 +408,7 @@ func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
 	}
 	back, err := a.store.Read()
 	if err != nil {
-		return unknown(false, "RegistryReadbackFailed", "could not verify system proxy release"), err
+		return unknown(false, "SystemProxyReadbackFailed", "could not verify system proxy release"), err
 	}
 	if len(a.schema.differing(back, r.Original)) != 0 {
 		after := a.schema.classify(back, r)
@@ -422,10 +423,10 @@ func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
 func (a *Adapter) repairLocked(action string) (session.ResourceFact, error) {
 	current, err := a.store.Read()
 	if err != nil {
-		return unknown(false, "RegistryReadFailed", "could not read the current user's Internet Settings"), err
+		return unknown(false, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
 	if err := a.schema.validSnapshot(current); err != nil {
-		return unknown(false, "RegistryValueInvalid", "one or more Internet Settings values are invalid"), err
+		return unknown(false, "SystemProxyValueInvalid", "one or more system proxy settings are invalid"), err
 	}
 	r, err := loadReceipt(a.receiptPath, a.schema)
 	if err != nil {
@@ -446,7 +447,7 @@ func (a *Adapter) repairLocked(action string) (session.ResourceFact, error) {
 	}
 	back, err := a.store.Read()
 	if err != nil {
-		return unknown(false, "RegistryReadbackFailed", "could not verify the repaired system proxy"), err
+		return unknown(false, "SystemProxyReadbackFailed", "could not verify the repaired system proxy"), err
 	}
 	if len(a.schema.differing(back, r.Original)) != 0 {
 		after := a.schema.classify(back, r)
@@ -471,14 +472,14 @@ func (sc Schema) writeBack(store Store, original, expected Snapshot, fields []st
 		}
 		now, err := store.Read()
 		if err != nil {
-			errs = append(errs, fmt.Errorf("re-read Internet Settings before restoring %s: %w", field, err))
+			errs = append(errs, fmt.Errorf("re-read system proxy settings before restoring %s: %w", field, err))
 			continue
 		}
 		if !now[field].Equal(expected[field]) {
 			continue
 		}
 		if err := store.Write(field, original[field]); err != nil {
-			errs = append(errs, fmt.Errorf("restore Internet Settings %s: %w", field, err))
+			errs = append(errs, fmt.Errorf("restore system proxy settings %s: %w", field, err))
 		}
 	}
 	store.Notify()
@@ -578,12 +579,12 @@ func (sc Schema) factFrom(current Snapshot, r *receipt, requested bool, code, me
 		case len(owners.unknown) != 0 || fact.Observed == session.ResourceUnknown:
 			fact.Owner = session.OwnerUnknown
 			if code == "" {
-				code, message = "OwnershipUnresolved", "the receipt cannot prove which registry values belong to MimoX"
+				code, message = "OwnershipUnresolved", "the receipt cannot prove which system proxy settings belong to MimoX"
 			}
 		case len(owners.ours) != 0 && len(owners.external) != 0:
 			fact.Owner = session.OwnerMixed
 			if code == "" {
-				code, message = "ExternalConflict", "external and MimoX-owned registry values are mixed"
+				code, message = "ExternalConflict", "external and MimoX-owned system proxy settings are mixed"
 			}
 		case len(owners.ours) != 0:
 			fact.Owner = session.OwnerMimoX

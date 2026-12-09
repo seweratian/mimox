@@ -44,6 +44,7 @@ class V3DesktopApp extends StatefulWidget {
     this.linkSource,
     this.remoteApi,
     this.remoteTester,
+    this.daemonLauncher,
   });
 
   final String dataDir;
@@ -84,6 +85,10 @@ class V3DesktopApp extends StatefulWidget {
 
   /// Checks a router from the pairing dialog; defaults to [testV3Remote].
   final V3RemoteTester? remoteTester;
+
+  /// Attaches to or launches the daemon; defaults by [attachOnly]. Tests
+  /// supply a fake process.
+  final Future<V3DaemonProcess> Function(String dataDir)? daemonLauncher;
 
   @override
   State<V3DesktopApp> createState() => _V3DesktopAppState();
@@ -238,9 +243,11 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       if (widget.attachOnly) {
         await bridge?.ensureControlPlane();
       }
-      final daemon = widget.attachOnly
-          ? await V3DaemonProcess.attach(widget.dataDir)
-          : await V3DaemonProcess.attachOrLaunch(widget.dataDir);
+      final daemon =
+          await (widget.daemonLauncher?.call(widget.dataDir) ??
+              (widget.attachOnly
+                  ? V3DaemonProcess.attach(widget.dataDir)
+                  : V3DaemonProcess.attachOrLaunch(widget.dataDir)));
       final controller = V3Controller(
         daemon.client,
         hostBridge: bridge,
