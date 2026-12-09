@@ -12,7 +12,7 @@
 | Android | Kotlin 编译与 JVM 单测；控制面 android/arm64 vet | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
 | Linux | 控制面单测与竞态测试；原版 mihomo、Xray 端到端（`TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`）；linux/amd64、arm64 交叉编译 | GNOME／KDE 系统代理接管；桌面运行 | 无图形会话或会话总线时只提供本地代理端口 |
 | macOS | 控制面 vet；darwin/arm64 交叉编译 | 全部运行行为 | 尚无签名、公证或安装包 |
-| OpenWrt | 打包脚本语法、ACL 校验；linux amd64／arm64 构建；命名空间内真实 nftables 规则 | 真实板卡安装、网关接管、断网冷启动、sysupgrade | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
+| OpenWrt | 打包脚本语法、ACL 校验；linux amd64／arm64 构建；命名空间内真实 nftables 规则 | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
 
 上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.34`（GPL-3.0）、Xray-core `v1.260327.0`（MPL-2.0），零补丁。CI 用同一来源、提交与参数构建，`TestUpstreamManifestMatchesCI` 防止两者漂移。
 
@@ -83,6 +83,16 @@ sh packaging/openwrt/check.sh
 
 正式包用对应固件系列的 OpenWrt SDK 编译 `packaging/openwrt/` 下的 `mimox-controlplane`、`mimox-gateway`、`luci-app-mimox`。
 
+远程控制默认关闭。开启与配对（详见 [OpenWrt 独立版第 6 节](architecture/openwrt.md)）：
+
+```sh
+uci set mimox.main.remote_enabled=1
+uci set mimox.main.remote_listen=192.168.1.1:8443
+uci commit mimox && /etc/init.d/mimox restart
+mimoxctl remote status
+mimoxctl remote pair --role operator --name "test phone"
+```
+
 ## 3. 升级与回退
 
 - **`mimox-svc` 必须升级到 v6。** V3 遇到其他版本一律报 `ProtocolMismatch`，不启动 TUN 或进程代理。安装新版后在概览页确认“服务状态：已连接（协议 v6）”。
@@ -126,9 +136,32 @@ sh packaging/openwrt/check.sh
 
 签收人／日期：________
 
-## 6. 发版步骤
+## 6. OpenWrt 远程控制签收
 
-1. 第 4、5 节签收全部打钩，发版分支的 CI 全绿。
+记录路由器型号、OpenWrt 版本、包版本；客户端平台与版本：________
+
+- [ ] 默认安装后远程端口不监听；`remote_enabled=1` 且 `remote_listen` 为 LAN 地址时监听，WAN 侧扫描不到该端口
+- [ ] `remote_listen` 填 `0.0.0.0:8443` 或公网地址时 `mimoxd` 拒绝启动，日志说明原因
+- [ ] `mimoxctl remote status` 显示的指纹与 LuCI 一致；重启后指纹不变；改监听地址后重新签发
+- [ ] LuCI 生成配对链接，点击“Open in MimoX”唤起 Windows 与 Android 客户端，确认框指纹前 16 位与 LuCI 一致；取消后无记录
+- [ ] `mimoxctl remote pair` 生成的链接可手动粘贴配对
+- [ ] 替换路由器证书（删除 `remote/` 后重启）后，客户端报指纹不符、不发令牌
+- [ ] 只读令牌：能看状态与资料，所有写入按钮不可用；用 curl 直接调写入接口返回 403
+- [ ] 操作员令牌：能连接、切点、开关网关接管；不能导入资料或导出备份
+- [ ] 管理员令牌：能导入资料、改设置、导出备份；仍不能远程关闭 `mimoxd`
+- [ ] LuCI 撤销令牌后，该客户端下一次请求即 401 并提示令牌已撤销
+- [ ] 连续输错令牌后返回 429，约 1 分钟后恢复；其他客户端不受影响
+- [ ] 开启网关接管后远程控制仍可达
+- [ ] Android 客户端控制路由器时不弹 VPN 授权、不建 VPN；Windows 客户端不改本机系统代理
+- [ ] 客户端切回本机、关闭应用后，路由器上的会话继续运行
+- [ ] 删除全部远程设备后切换器消失，界面与未配对时相同
+- [ ] 无 `luci-app-mimox-remote` 权限的 LuCI 账号看不到远程控制区块
+
+签收人／日期：________
+
+## 7. 发版步骤
+
+1. 第 4、5、6 节签收全部打钩，发版分支的 CI 全绿。
 2. 经评审合入 `main`（不直接提交 `main`）。
 3. 在合入后的 `main` 提交上打标签并推送：
 

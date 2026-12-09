@@ -127,7 +127,12 @@ class V3ResourceCard extends StatelessWidget {
                     color: ok ? scheme.primary : scheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: 8),
-                  Text(title, style: Theme.of(context).textTheme.titleSmall),
+                  Flexible(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/adapter/remote"
 	"github.com/seweratian/mimox/controlplane/adapter/scheduler"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
@@ -53,6 +55,8 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	captureMode := flags.String("capture-mode", "auto", "system capture: auto, none or "+gatewayMode)
 	privilegedPipe := flags.String("privileged-pipe", "", "Windows mimox-svc named pipe path override")
 	disablePrivileged := flags.Bool("disable-privileged", false, "disable Windows mimox-svc privileged capture")
+	remoteListen := flags.String("remote-listen", "", "optional HTTPS remote control listener ip:port (default off)")
+	remoteAllowPublic := flags.Bool("remote-allow-public", false, "allow --remote-listen on a wildcard or public address")
 	gateway := addGatewayFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -75,6 +79,35 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	}
 	defer func() { err = errors.Join(err, owner.Close()) }()
 	dir := owner.Dir()
+
+	// The remote listener opens before the capture adapter, so a gateway
+	// keeps its actual port direct.
+	tokens, err := remote.OpenTokens(filepath.Join(dir, "remote"))
+	if err != nil {
+		return err
+	}
+	var remoteStatus remote.Status
+	var remoteListener net.Listener
+	if *remoteListen != "" {
+		address, err := remote.CheckListen(*remoteListen, *remoteAllowPublic)
+		if err != nil {
+			return err
+		}
+		cert, fingerprint, err := remote.LoadOrCreateCert(filepath.Join(dir, "remote"), address.Addr(), time.Now())
+		if err != nil {
+			return fmt.Errorf("remote certificate: %w", err)
+		}
+		listener, err := net.Listen("tcp", address.String())
+		if err != nil {
+			return fmt.Errorf("remote listen: %w", err)
+		}
+		defer listener.Close()
+		remoteListener = tls.NewListener(listener, remote.TLSConfig(cert))
+		remoteStatus = remote.Status{Enabled: true, Listen: listener.Addr().String(), CertSHA256: fingerprint}
+		gateway.remotePort = listener.Addr().(*net.TCPAddr).Port
+	} else if *remoteAllowPublic {
+		return errors.New("--remote-allow-public needs --remote-listen")
+	}
 
 	store, err := catalog.OpenStore(ctx, filepath.Join(dir, "catalog.db"), dir)
 	if err != nil {
@@ -131,6 +164,7 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	ctx, requestShutdown := context.WithCancel(ctx)
 	defer requestShutdown()
 	product.AllowShutdown(requestShutdown)
+	product.EnableRemoteAdmin(tokens, remoteStatus)
 	fmt.Fprintln(stderr, "mimoxd listening on", listener.Addr())
 	ticker := time.NewTicker(time.Minute)
 	schedulerDone := make(chan struct{})
@@ -175,14 +209,30 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	serveDone := make(chan error, 1)
-	go func() {
-		err := server.Serve(listener)
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
-		}
-		serveDone <- err
-	}()
+	servers := []*http.Server{server}
+	listeners := []net.Listener{listener}
+	if remoteListener != nil {
+		servers = append(servers, &http.Server{
+			Handler:           product.RemoteHandler(tokens, remote.NewLimiter()),
+			BaseContext:       server.BaseContext,
+			ReadHeaderTimeout: server.ReadHeaderTimeout,
+			ReadTimeout:       server.ReadTimeout,
+			IdleTimeout:       server.IdleTimeout,
+			MaxHeaderBytes:    server.MaxHeaderBytes,
+		})
+		listeners = append(listeners, remoteListener)
+		fmt.Fprintln(stderr, "mimoxd remote control on", remoteStatus.Listen, "certificate sha256", remoteStatus.CertSHA256)
+	}
+	serveDone := make(chan error, len(servers))
+	for i, srv := range servers {
+		go func() {
+			err := srv.Serve(listeners[i])
+			if errors.Is(err, http.ErrServerClosed) {
+				err = nil
+			}
+			serveDone <- err
+		}()
+	}
 	select {
 	case err = <-serveDone:
 	case <-ctx.Done():
@@ -192,8 +242,10 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	cancelRequests()
 	drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if stopErr := server.Shutdown(drain); stopErr != nil {
-		err = errors.Join(err, stopErr, server.Close())
+	for _, srv := range servers {
+		if stopErr := srv.Shutdown(drain); stopErr != nil {
+			err = errors.Join(err, stopErr, srv.Close())
+		}
 	}
 	return err
 }

@@ -40,7 +40,7 @@ gateway_args() {
 }
 
 start_service() {
-	local enabled data_dir mihomo_bin xray_bin listen run_user gateway_enabled
+	local enabled data_dir mihomo_bin xray_bin listen run_user gateway_enabled remote_enabled remote_listen
 
 	config_load mimox
 	config_get_bool enabled main enabled 0
@@ -51,6 +51,8 @@ start_service() {
 	config_get listen main listen ''
 	config_get run_user main run_user mimox
 	config_get_bool gateway_enabled main gateway_enabled 0
+	config_get_bool remote_enabled main remote_enabled 0
+	config_get remote_listen main remote_listen ''
 
 	case "$data_dir" in
 	/*) ;;
@@ -64,6 +66,10 @@ start_service() {
 		logger -t mimox "gateway_enabled needs run_user root (nftables and the engine routing mark)"
 		return 1
 	fi
+	if [ "$remote_enabled" = 1 ] && [ -z "$remote_listen" ]; then
+		logger -t mimox "remote_enabled needs remote_listen, this router's LAN ip:port"
+		return 1
+	fi
 	if ! id "$run_user" >/dev/null 2>&1; then
 		logger -t mimox "run_user $run_user does not exist"
 		return 1
@@ -74,6 +80,7 @@ start_service() {
 	procd_open_instance mimoxd
 	procd_set_param command "$PROG" --data-dir "$data_dir" --mihomo-bin "$mihomo_bin" --xray-bin "$xray_bin"
 	[ -n "$listen" ] && procd_append_param command --listen "$listen"
+	[ "$remote_enabled" = 1 ] && procd_append_param command --remote-listen "$remote_listen"
 	if [ "$gateway_enabled" = 1 ]; then
 		procd_append_param command --capture-mode openwrt-gateway
 		gateway_args

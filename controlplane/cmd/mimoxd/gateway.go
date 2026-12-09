@@ -22,6 +22,10 @@ type gatewayFlags struct {
 	routerSelf, ipv4, ipv6   bool
 	redirectPort, dnsPort    int
 	mark                     uint
+	// remotePort is the remote control listener's port, kept direct like
+	// the other management ports so a takeover never cuts the router off
+	// from its remote clients; 0 when remote control is off.
+	remotePort int
 }
 
 func addGatewayFlags(flags *flag.FlagSet) *gatewayFlags {
@@ -42,6 +46,9 @@ func (g *gatewayFlags) spec() (openwrt.GatewaySpec, error) {
 	management, err := ports(g.management)
 	if err != nil {
 		return openwrt.GatewaySpec{}, err
+	}
+	if g.remotePort != 0 {
+		management = append(management, g.remotePort)
 	}
 	if g.mark > 1<<31-1 {
 		return openwrt.GatewaySpec{}, errors.New("gateway mark is too large")

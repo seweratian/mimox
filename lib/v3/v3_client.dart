@@ -10,6 +10,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 /// A rejected request: the daemon's `{code, message}` envelope, or a
 /// transport failure ([code] `Transport`).
 class V3ApiException implements Exception {
@@ -56,12 +58,49 @@ String _string(Object? raw) => raw is String ? raw : '';
 
 /// Where the daemon listens, as published in `<dataDir>/daemon.json`.
 class V3Endpoint {
-  V3Endpoint._(this.network, this.address, this.token);
+  V3Endpoint._(this.network, this.address, this.token, [this.certSha256 = '']);
 
-  /// `tcp` (loopback, with a bearer token) or `unix` (socket path, no token).
+  /// A router's remote control listener: HTTPS to [address] (`host:port`)
+  /// with a role [token], trusting only the certificate whose DER SHA-256 is
+  /// [certSha256] (64 lowercase hex digits).
+  factory V3Endpoint.remote({
+    required String address,
+    required String token,
+    required String certSha256,
+  }) {
+    if (!validRemoteAddress(address)) {
+      throw const FormatException('remote address must be host:port');
+    }
+    if (token.isEmpty || token.contains(RegExp(r'[\s\x00-\x1f\x7f]'))) {
+      throw const FormatException('remote token is missing or invalid');
+    }
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(certSha256)) {
+      throw const FormatException(
+        'certificate fingerprint must be 64 hex digits',
+      );
+    }
+    return V3Endpoint._('https', address, token, certSha256);
+  }
+
+  /// `host:port`, with an IPv6 host in brackets.
+  static bool validRemoteAddress(String address) {
+    final m = RegExp(r'^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):([0-9]{1,5})$')
+        .firstMatch(address);
+    if (m == null) return false;
+    final port = int.parse(m.group(2)!);
+    return port > 0 && port < 65536;
+  }
+
+  /// `tcp` (loopback, with a bearer token), `unix` (socket path, no token)
+  /// or `https` (a remote router, see [V3Endpoint.remote]).
   final String network;
   final String address;
   final String token;
+
+  /// The pinned certificate of an `https` endpoint; empty otherwise.
+  final String certSha256;
+
+  bool get remote => network == 'https';
 
   static const fileName = 'daemon.json';
 
@@ -109,12 +148,20 @@ class V3Hello {
     : version = _string(j['version']),
       operations = _list(j['operations']).whereType<String>().toList(),
       maxSourceBytes = (j['maxSourceBytes'] as num?)?.toInt() ?? 0,
-      capabilities = V3Capabilities.fromJson(j['capabilities']);
+      capabilities = V3Capabilities.fromJson(j['capabilities']),
+      remote = j['remote'] == true,
+      role = j['role'] is String ? j['role'] as String : null;
 
   final String version;
   final List<String> operations;
   final int maxSourceBytes;
   final V3Capabilities capabilities;
+
+  /// Served by a router's remote listener, as [role].
+  final bool remote;
+
+  /// `readonly`, `operator` or `admin` on a remote listener; null locally.
+  final String? role;
 }
 
 class V3PrivilegedCapabilities {
@@ -800,7 +847,17 @@ class V3Client implements V3Api {
     this.endpoint, {
     Duration pollInterval = const Duration(milliseconds: 100),
   }) : _poll = pollInterval,
-       _clientId = 'mimox-desktop-${_randomHex(8)}' {
+       _clientId = 'mimox-desktop-${_randomHex(8)}',
+       // A remote endpoint trusts no CA: every certificate goes through
+       // badCertificateCallback, which accepts only the pinned one.
+       _http = endpoint.remote
+           ? HttpClient(context: SecurityContext(withTrustedRoots: false))
+           : HttpClient() {
+    if (endpoint.remote) {
+      final pin = endpoint.certSha256;
+      _http.badCertificateCallback = (cert, _, _) =>
+          sha256.convert(cert.der).toString() == pin;
+    }
     _http
       ..findProxy = ((_) => 'DIRECT')
       ..connectionTimeout = const Duration(seconds: 5)
@@ -823,7 +880,7 @@ class V3Client implements V3Api {
   final V3Endpoint endpoint;
   final Duration _poll;
   final String _clientId;
-  final _http = HttpClient();
+  final HttpClient _http;
 
   static const delayUrl = 'https://www.gstatic.com/generate_204';
   static const _maxResponse = 300 << 20;
@@ -839,7 +896,8 @@ class V3Client implements V3Api {
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final host = endpoint.network == 'unix' ? 'mimox.local' : endpoint.address;
-    return Uri.parse('http://$host$path').replace(queryParameters: query);
+    final scheme = endpoint.remote ? 'https' : 'http';
+    return Uri.parse('$scheme://$host$path').replace(queryParameters: query);
   }
 
   Future<(int, List<int>)> _send(
@@ -874,6 +932,9 @@ class V3Client implements V3Api {
       throw V3ApiException(0, 'Transport', e.message);
     } on HttpException catch (e) {
       throw V3ApiException(0, 'Transport', e.message);
+    } on TlsException catch (e) {
+      // Includes a certificate that is not the pinned one.
+      throw V3ApiException(0, 'Transport', 'TLS: ${e.message}');
     }
   }
 

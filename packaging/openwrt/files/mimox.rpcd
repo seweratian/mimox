@@ -46,6 +46,23 @@ is_url() {
 	[ "${#1}" -le 4096 ] && echo "$1" | grep -Eqx 'https?://[^[:space:][:cntrl:]]+'
 }
 
+is_role() {
+	case "$1" in readonly | operator | admin) return 0 ;; esac
+	return 1
+}
+
+is_label() {
+	[ -n "$1" ] && [ "${#1}" -le 64 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
+}
+
+is_addr() {
+	[ "${#1}" -le 255 ] && echo "$1" | grep -Eqx '([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}'
+}
+
+is_token_id() {
+	echo "$1" | grep -Eqx '[0-9a-f]{16}'
+}
+
 is_passphrase() {
 	[ "${#1}" -le 1024 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
 }
@@ -66,7 +83,11 @@ list)
 		"gateway": { "enabled": false },
 		"gateway_repair": { "action": "str" },
 		"backup_export": { "passphrase": "str" },
-		"backup_import": { "passphrase": "str" }
+		"backup_import": { "passphrase": "str" },
+		"remote_status": {},
+		"remote_pair": { "role": "str", "name": "str", "addr": "str" },
+		"remote_tokens": {},
+		"remote_revoke": { "id": "str" }
 	}
 	EOF
 	;;
@@ -140,6 +161,26 @@ call)
 		else
 			ctl backup import "$BACKUP_FILE"
 		fi
+		;;
+	remote_status) ctl remote status --json ;;
+	remote_tokens) ctl remote tokens --json ;;
+	remote_pair)
+		json_get_var role role
+		json_get_var name name
+		json_get_var addr addr
+		is_role "$role" || fail "role must be readonly, operator or admin"
+		is_label "$name" || fail "name must be 1 to 64 characters"
+		if [ -n "$addr" ]; then
+			is_addr "$addr" || fail "addr must be host:port"
+			ctl remote pair --role "$role" --name "$name" --addr "$addr" --json
+		else
+			ctl remote pair --role "$role" --name "$name" --json
+		fi
+		;;
+	remote_revoke)
+		json_get_var id id
+		is_token_id "$id" || fail "id must be a token id"
+		ctl remote revoke "$id"
 		;;
 	*) fail "unknown method" ;;
 	esac

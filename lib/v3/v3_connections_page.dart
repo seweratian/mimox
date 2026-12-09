@@ -77,7 +77,12 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                 key: const Key('v3-conn-close-all'),
                 icon: const Icon(Icons.close_fullscreen, size: 18),
                 label: Text(tr('全部断开')),
-                onPressed: c.busy || all.isEmpty ? null : c.closeAllConnections,
+                onPressed:
+                    c.busy ||
+                        all.isEmpty ||
+                        !c.allows('session.closeConnection')
+                    ? null
+                    : c.closeAllConnections,
               ),
             ],
           ),
@@ -124,7 +129,8 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                         key: Key('v3-conn-close-${conn.id}'),
                         tooltip: tr('断开连接'),
                         icon: const Icon(Icons.close),
-                        onPressed: c.busy
+                        onPressed:
+                            c.busy || !c.allows('session.closeConnection')
                             ? null
                             : () => c.closeConnection(conn.id),
                       ),

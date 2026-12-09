@@ -61,6 +61,10 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   backup export FILE [--passphrase VALUE]
   backup import FILE [--passphrase VALUE]
   migrate legacy --db PATH [--legacy-data-dir DIR] [--replace] [--json]
+  remote status [--json]
+  remote pair --role admin|operator|readonly [--name LABEL] [--addr HOST:PORT] [--json]
+  remote tokens [--json]
+  remote revoke TOKEN_ID
 `
 
 func main() {
@@ -221,6 +225,8 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		return errors.New("usage: session traffic [--json]")
 	case "migrate/legacy":
 		return c.migrateLegacy(ctx, args)
+	case "remote/status", "remote/pair", "remote/tokens", "remote/revoke":
+		return c.remote(ctx, action, args)
 	case "session/delay":
 		const usage = "usage: session delay NAME URL [--timeout-ms MILLISECONDS]"
 		if len(args) < 2 {

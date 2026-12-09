@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/theme.dart';
+import 'v3_client.dart';
 import 'v3_connections_page.dart';
 import 'v3_controller.dart';
 import 'v3_daemon_process.dart';
@@ -20,6 +21,8 @@ import 'v3_host_bridge.dart';
 import 'v3_overview_page.dart';
 import 'v3_profiles_page.dart';
 import 'v3_proxies_page.dart';
+import 'v3_remote_devices.dart';
+import 'v3_remote_ui.dart';
 import 'v3_settings_page.dart';
 import 'v3_url_scheme.dart';
 import 'v3_widgets.dart';
@@ -39,6 +42,8 @@ class V3DesktopApp extends StatefulWidget {
     this.desktopShellFactory,
     this.args = const [],
     this.linkSource,
+    this.remoteApi,
+    this.remoteTester,
   });
 
   final String dataDir;
@@ -73,6 +78,13 @@ class V3DesktopApp extends StatefulWidget {
   /// on Android and Windows.
   final V3LinkSource? linkSource;
 
+  /// The API of a saved router; defaults to its pinned [V3Client]. Tests
+  /// supply an in-memory one.
+  final V3Api Function(V3RemoteDevice device)? remoteApi;
+
+  /// Checks a router from the pairing dialog; defaults to [testV3Remote].
+  final V3RemoteTester? remoteTester;
+
   @override
   State<V3DesktopApp> createState() => _V3DesktopAppState();
 }
@@ -86,6 +98,16 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   Object? _error;
   late final AppLifecycleListener _exit;
   final _links = V3LinkQueue();
+
+  /// Saved routers; null until read (or when the file is unreadable, which
+  /// then stays untouched).
+  V3RemoteDevices? _devices;
+
+  /// The router being controlled, with its own controller; null while this
+  /// device is shown. It never has a host bridge or forced system proxy,
+  /// and releasing it never sends the router a command.
+  V3RemoteDevice? _remoteDevice;
+  V3Controller? _remoteController;
 
   bool get _shouldUseDesktopShell =>
       widget.enableDesktopShell ??
@@ -126,6 +148,76 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       );
     }
     unawaited(_connect());
+    unawaited(_loadDevices());
+  }
+
+  Future<void> _loadDevices() async {
+    try {
+      final devices = await V3RemoteDevices.load(widget.dataDir);
+      if (!mounted) return;
+      devices.addListener(_onDevicesChanged);
+      setState(() => _devices = devices);
+    } on Object {
+      // Remote control stays unavailable rather than overwrite the file.
+    }
+  }
+
+  void _onDevicesChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Shows router [id], or this device for null. Selecting the current
+  /// router again reconnects it (after it was paired anew).
+  Future<void> _selectTarget(String? id, {bool reconnect = false}) async {
+    final device = _devices?.byId(id);
+    if (!reconnect && device?.id == _remoteDevice?.id) return;
+    final previous = _remoteController;
+    V3Controller? next;
+    if (device != null) {
+      next = V3Controller(
+        widget.remoteApi?.call(device) ?? V3Client(device.endpoint),
+        remote: true,
+      );
+    }
+    setState(() {
+      _remoteDevice = device;
+      _remoteController = next;
+    });
+    // Disposed after the workbench let go of it.
+    if (previous != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _closeRemote(previous),
+      );
+    }
+    if (next == null || device == null) return;
+    await next.start();
+    final role = next.hello?.role;
+    if (identical(_remoteController, next) && role != null) {
+      try {
+        await _devices?.updateRole(device.id, role);
+      } on Object {
+        // Only a label; the router enforces the role anyway.
+      }
+    }
+  }
+
+  /// Stops polling the router and closes the connection; the router keeps
+  /// running whatever it was running.
+  static void _closeRemote(V3Controller controller) {
+    controller.dispose();
+    controller.api.close();
+  }
+
+  Future<void> _addRemote(V3RemoteDevice device) async {
+    final devices = _devices;
+    if (devices == null) return;
+    final saved = await devices.add(device);
+    if (mounted) await _selectTarget(saved.id, reconnect: true);
+  }
+
+  Future<void> _removeRemote(String id) async {
+    if (_remoteDevice?.id == id) await _selectTarget(null);
+    await _devices?.remove(id);
   }
 
   /// The runner's channel outlives this state; drop links after dispose.
@@ -205,6 +297,11 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   }
 
   Future<void> _release() async {
+    // A router is only let go of: no stop or shutdown is ever sent to it.
+    final remote = _remoteController;
+    _remoteController = null;
+    _remoteDevice = null;
+    if (remote != null) _closeRemote(remote);
     _desktopShell?.dispose();
     _desktopShell = null;
     _controller?.dispose();
@@ -217,6 +314,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   void dispose() {
     _exit.dispose();
     _links.dispose();
+    _devices?.removeListener(_onDevicesChanged);
     unawaited(_release());
     super.dispose();
   }
@@ -224,6 +322,17 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
+    final devices = _devices;
+    final targets = devices == null
+        ? null
+        : V3RemoteTargets(
+            devices: devices.devices,
+            current: _remoteDevice,
+            onSelect: (id) => unawaited(_selectTarget(id)),
+            onAdd: _addRemote,
+            onRemove: _removeRemote,
+            tester: widget.remoteTester ?? testV3Remote,
+          );
     return MaterialApp(
       title: 'MimoX',
       debugShowCheckedModeBanner: false,
@@ -233,10 +342,14 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
           ? V3LinkImporter(
               controller: controller,
               links: _links,
+              onPair: targets == null
+                  ? null
+                  : (context, device) => pairV3Remote(context, device, targets),
               child: V3Workbench(
-                controller: controller,
+                controller: _remoteController ?? controller,
                 showCloseToTray: !widget.attachOnly && V3DesktopShell.supported,
                 onCloseToTrayChanged: _onCloseToTrayChanged,
+                remoteTargets: targets,
               ),
             )
           : Scaffold(
@@ -304,12 +417,17 @@ class V3Workbench extends StatefulWidget {
     this.legacyDetector = detectLegacyCandidates,
     this.showCloseToTray = false,
     this.onCloseToTrayChanged,
+    this.remoteTargets,
   });
 
+  /// This device's controller, or a router's ([V3Controller.remote]).
   final V3Controller controller;
   final V3LegacyDetector legacyDetector;
   final bool showCloseToTray;
   final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
+
+  /// Saved routers. The target switcher appears only while there is one.
+  final V3RemoteTargets? remoteTargets;
 
   @override
   State<V3Workbench> createState() => _V3WorkbenchState();
@@ -392,11 +510,19 @@ class _V3WorkbenchState extends State<V3Workbench> {
       listenable: widget.controller,
       builder: (context, _) {
         final c = widget.controller;
+        final targets = widget.remoteTargets;
+        final switcher = targets != null && targets.devices.isNotEmpty
+            ? V3TargetSwitcher(targets)
+            : null;
+        final remoteDevice = c.remote ? targets?.current : null;
         final page = switch (_page) {
           0 => V3OverviewPage(
             c,
             showLegacyBanner:
-                _legacyFound && !_legacyBannerDismissed && c.profiles.isEmpty,
+                !c.remote &&
+                _legacyFound &&
+                !_legacyBannerDismissed &&
+                c.profiles.isEmpty,
             onMigrateLegacy: _openMigration,
             onDismissLegacy: () =>
                 setState(() => _legacyBannerDismissed = true),
@@ -410,10 +536,25 @@ class _V3WorkbenchState extends State<V3Workbench> {
             showCloseToTray: widget.showCloseToTray,
             onCloseToTrayChanged: widget.onCloseToTrayChanged,
             focusMigration: _focusMigration,
+            remoteTargets: targets,
           ),
         };
         final body = Column(
           children: [
+            if (switcher != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: switcher,
+                ),
+              ),
+            if (remoteDevice != null)
+              V3RemoteBanner(
+                device: remoteDevice,
+                role: c.hello?.role,
+                onBack: () => targets!.onSelect(null),
+              ),
             if (c.busy) const LinearProgressIndicator(minHeight: 2),
             if (c.lastError != null) V3ErrorBanner(c),
             Expanded(child: page),

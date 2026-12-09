@@ -1,6 +1,7 @@
 // `clash://` and `mimox://` subscription links for the V3 app (SPEC
-// F-IMP-7): a link only opens an import preview; nothing is downloaded or
-// saved before the user confirms.
+// F-IMP-7), and `mimox://remote` router pairing links: a link only opens a
+// confirmation; nothing is downloaded, saved or contacted before the user
+// confirms.
 
 import 'dart:async';
 import 'dart:io' show Platform;
@@ -10,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
 import 'v3_controller.dart';
+import 'v3_remote_devices.dart';
 
 /// A subscription URL offered by a deep link, with its suggested name.
 class V3LinkImport {
@@ -116,36 +118,44 @@ class MethodChannelV3LinkSource implements V3LinkSource {
   }
 }
 
-/// Import links waiting for the user, in arrival order.
+/// Links waiting for the user, in arrival order: [V3LinkImport]s and
+/// [V3RemoteDevice] pairings.
 class V3LinkQueue extends ChangeNotifier {
-  final _pending = <V3LinkImport>[];
+  final _pending = <Object>[];
 
   bool get isEmpty => _pending.isEmpty;
 
-  /// Queues [raw] when it is a supported import link; ignores anything else.
+  /// Queues [raw] when it is a supported import or pairing link; ignores
+  /// anything else.
   void add(String raw) {
-    final link = parseV3ImportLink(raw);
+    final Object? link = parseV3RemoteLink(raw) ?? parseV3ImportLink(raw);
     if (link == null) return;
     _pending.add(link);
     notifyListeners();
   }
 
-  V3LinkImport take() => _pending.removeAt(0);
+  Object take() => _pending.removeAt(0);
 }
 
 /// Shows one confirmation dialog per queued link over [child]; only a
-/// confirmed link reaches [V3Controller.importUrl].
+/// confirmed import reaches [V3Controller.importUrl], and only a confirmed
+/// pairing reaches [onPair]. Pairing links are dropped without [onPair].
 class V3LinkImporter extends StatefulWidget {
   const V3LinkImporter({
     super.key,
     required this.controller,
     required this.links,
     required this.child,
+    this.onPair,
   });
 
   final V3Controller controller;
   final V3LinkQueue links;
   final Widget child;
+
+  /// Asks the user to confirm a pairing link; saves and connects on yes.
+  final Future<void> Function(BuildContext context, V3RemoteDevice device)?
+  onPair;
 
   @override
   State<V3LinkImporter> createState() => _V3LinkImporterState();
@@ -170,12 +180,25 @@ class _V3LinkImporterState extends State<V3LinkImporter> {
   void _schedule() {
     if (_open || widget.links.isEmpty) return;
     _open = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _confirmNext());
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _confirmNext())
+      // An idle app has no frame coming on its own.
+      ..ensureVisualUpdate();
   }
 
   Future<void> _confirmNext() async {
     if (!mounted) return;
-    final link = widget.links.take();
+    final next = widget.links.take();
+    if (next is V3RemoteDevice) {
+      await widget.onPair?.call(context, next);
+    } else {
+      await _confirmImport(next as V3LinkImport);
+    }
+    _open = false;
+    if (mounted) _schedule();
+  }
+
+  Future<void> _confirmImport(V3LinkImport link) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -208,8 +231,6 @@ class _V3LinkImporterState extends State<V3LinkImporter> {
     if (ok == true && mounted) {
       await widget.controller.importUrl(link.url, name: link.name);
     }
-    _open = false;
-    if (mounted) _schedule();
   }
 
   @override

@@ -35,7 +35,9 @@ class V3ProxiesPage extends StatelessWidget {
                   TextButton.icon(
                     icon: const Icon(Icons.speed, size: 18),
                     label: Text(tr('测速')),
-                    onPressed: () => c.testGroup(g),
+                    onPressed: c.allows('session.delay')
+                        ? () => c.testGroup(g)
+                        : null,
                   ),
                 ],
               ),
@@ -49,7 +51,11 @@ class V3ProxiesPage extends StatelessWidget {
                       key: Key('v3-proxy-${g.name}-$name'),
                       selected: name == g.current,
                       label: Text(_optionLabel(name)),
-                      onSelected: g.selectable && !c.busy && name != g.current
+                      onSelected:
+                          g.selectable &&
+                              !c.busy &&
+                              name != g.current &&
+                              c.allows('session.submit')
                           ? (_) => c.selectProxy(g.name, name)
                           : null,
                     ),

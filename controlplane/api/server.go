@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/remote"
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -42,6 +43,7 @@ type Server struct {
 	gate         chan struct{}
 	routes       map[string]route
 	runtime      RuntimeReader
+	remoteTokens *remote.Tokens
 	// afterMigrationBackup, set only by tests, runs between the
 	// pre-migration backup and the restore.
 	afterMigrationBackup func()
@@ -99,12 +101,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.dispatch(w, r)
+}
+
+// dispatch serves an authenticated request.
+func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	route, ok := s.routes[r.URL.Path]
 	if !ok {
 		if rawID, match := strings.CutPrefix(r.URL.EscapedPath(), "/v1/session/connections/"); match {
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 			defer cancel()
 			s.closeConnectionByID(w, r.WithContext(ctx), rawID)
+			return
+		}
+		if id, match := strings.CutPrefix(r.URL.Path, "/v1/remote/tokens/"); match && s.remoteTokens != nil && callerRole(r.Context()) == "" {
+			s.revokeRemoteToken(w, r, id)
 			return
 		}
 		fail(w, http.StatusNotFound, "NotFound", "unknown API route or version")
@@ -156,13 +167,19 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.routes[shutdownPath]; ok {
 		operations = append(operations, "daemon.shutdown")
 	}
+	role := callerRole(r.Context())
+	if role != "" {
+		operations = remoteOperations(operations, role)
+	}
 	respond(w, http.StatusOK, struct {
 		Version         string               `json:"version"`
 		Operations      []string             `json:"operations"`
 		MaxSourceBytes  int                  `json:"maxSourceBytes"`
 		MaxArchiveBytes int                  `json:"maxArchiveBytes"`
 		Capabilities    session.Capabilities `json:"capabilities"`
-	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities})
+		Remote          bool                 `json:"remote,omitempty"`
+		Role            remote.Role          `json:"role,omitempty"`
+	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities, role != "", role})
 }
 
 const shutdownPath = "/v1/daemon/shutdown"
