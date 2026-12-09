@@ -558,9 +558,12 @@ func uninstall() error {
 // install folder (relative paths); uninstalling removes exactly those.
 const manifestName = ".mimox-files"
 
-// legacyFiles: what a MimoX install contained before the list existed.
+// legacyFiles: what a MimoX install contained before the list existed, plus
+// the V3 executables (mimoxd, mimoxctl and the stock mihomo) by name, so no
+// folder without a list keeps them behind.
 var legacyFiles = []string{
 	"mimox.exe", "mimox-core.exe", "mimox-svc.exe", "xray.exe", "uninstall.exe", "native_assets.json",
+	"mimoxd.exe", "mimoxctl.exe", "mihomo.exe",
 	"flutter_windows.dll", "sqlite3.dll", "cnativeapi.dll", "dartjni.dll",
 	"dynamic_color_plugin.dll", "file_selector_windows_plugin.dll",
 }
@@ -759,14 +762,15 @@ func waitClosed(dir string) error {
 	}
 }
 
-// runningFrom lists processes whose image is inside dir.
+// runningFrom lists processes whose image is inside dir: the app and
+// everything it starts from there (mimoxd, mihomo, xray, the old
+// mimox-core), whatever their names.
 func runningFrom(dir string) []uint32 {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil
 	}
 	defer windows.CloseHandle(snap)
-	prefix := strings.ToLower(filepath.Clean(dir)) + `\`
 	self := uint32(os.Getpid())
 	var out []uint32
 	var e windows.ProcessEntry32
@@ -782,13 +786,19 @@ func runningFrom(dir string) []uint32 {
 		buf := make([]uint16, windows.MAX_LONG_PATH)
 		n := uint32(len(buf))
 		if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil {
-			if p := strings.ToLower(windows.UTF16ToString(buf[:n])); strings.HasPrefix(p, prefix) {
+			if imageInDir(windows.UTF16ToString(buf[:n]), dir) {
 				out = append(out, e.ProcessID)
 			}
 		}
 		windows.CloseHandle(h)
 	}
 	return out
+}
+
+// imageInDir reports whether the executable path image lies inside dir
+// (case-insensitive, never a sibling folder sharing its name as a prefix).
+func imageInDir(image, dir string) bool {
+	return strings.HasPrefix(strings.ToLower(image), strings.ToLower(filepath.Clean(dir))+`\`)
 }
 
 // shortcut writes a .lnk through the shell's own COM object (PowerShell).

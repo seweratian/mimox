@@ -45,9 +45,9 @@ type Server struct {
 	// afterMigrationBackup, set only by tests, runs between the
 	// pre-migration backup and the restore.
 	afterMigrationBackup func()
-	// beforeRefreshCommit, set only by tests, runs when a refresh reaches
-	// the commit gate, before it waits for it.
-	beforeRefreshCommit func()
+	// onGateWait, set only by tests, runs when acquire finds the gate
+	// taken, just before it waits for it.
+	onGateWait func()
 }
 
 type route struct {
@@ -128,6 +128,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) acquire(ctx context.Context) error {
+	if s.onGateWait != nil {
+		select {
+		case s.gate <- struct{}{}:
+			return nil
+		default:
+			s.onGateWait()
+		}
+	}
 	select {
 	case s.gate <- struct{}{}:
 		return nil

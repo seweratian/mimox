@@ -37,7 +37,7 @@
 
 ## 4. 构建清单与发布门槛
 
-基线锁文件中的版本是 mihomo `v1.19.34`、Xray Go 模块 `v1.260327.0`，仅作为当前对照组。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
+基线锁文件中的版本是 mihomo `v1.19.34`、Xray Go 模块 `v1.260327.0`，仅作为当前对照组。V3 发行的原版内核以 [`controlplane/upstream-manifest.json`](../../controlplane/upstream-manifest.json) 为唯一来源：记录仓库、标签、不可变提交、构建参数、许可证和各目标制品的 SHA-256；CI 按同一来源构建，`TestUpstreamManifestMatchesCI` 检查两者一致，`tools/build_v3_desktop.ps1 -VerifyChecksums` 拒绝未锁定或不符的制品。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
 
 OpenWrt 按受支持的固件系列、目标、架构和 libc 用匹配 SDK 产包。记录启动峰值 RSS、持续内存、必需规则数据、剩余存储及升级回退所需双份空间。资源紧张的型号可以选配 Xray；产品清单要求支持 Xray 的完整版设备必须为双内核及升级保留经过测量的预算。交叉编译成功、QEMU 启动、真实目标完成流量及恢复测试是三个独立结果。[OpenWrt SDK](https://openwrt.org/docs/guide-developer/toolchain/using_the_sdk)
 

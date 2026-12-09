@@ -23,6 +23,7 @@ import 'v3_overview_page.dart';
 import 'v3_profiles_page.dart';
 import 'v3_proxies_page.dart';
 import 'v3_settings_page.dart';
+import 'v3_url_scheme.dart';
 import 'v3_widgets.dart';
 
 export 'v3_settings_page.dart'
@@ -121,6 +122,11 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
             if (initial != null) _onLink(initial);
           }),
     );
+    if (!widget.attachOnly && V3UrlSchemes.supported) {
+      unawaited(
+        const V3UrlSchemes().ensureRegistered(Platform.resolvedExecutable),
+      );
+    }
     unawaited(_connect());
   }
 

@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "comment": "Unmodified upstream engines MimoX V3 runs. Must match the stock_build lines in .github/workflows/ci.yml (checked by upstream_manifest_test.go). An artifact sha256 left empty is not pinned; tools/build_v3_desktop.ps1 -VerifyChecksums refuses unpinned or mismatching binaries.",
+  "toolchain": {
+    "go": "1.27.4",
+    "source": "controlplane/go.mod"
+  },
+  "engines": {
+    "mihomo": {
+      "repository": "https://github.com/MetaCubeX/mihomo.git",
+      "tag": "v1.19.34",
+      "commit": "0455d0d28c4526937380505153e65a843d8612e8",
+      "license": "GPL-3.0",
+      "build": {
+        "entry": ".",
+        "env": { "CGO_ENABLED": "0" },
+        "flags": ["-mod=readonly", "-trimpath"]
+      },
+      "artifacts": {
+        "windows/amd64": { "file": "mihomo.exe", "sha256": "" },
+        "linux/amd64": { "file": "mihomo", "sha256": "" },
+        "linux/arm64": { "file": "mihomo", "sha256": "" },
+        "darwin/arm64": { "file": "mihomo", "sha256": "" }
+      }
+    },
+    "xray": {
+      "repository": "https://github.com/XTLS/Xray-core.git",
+      "tag": "v1.260327.0",
+      "commit": "d2758a023cd7f4174a5a5fa4ff66e487d4342ba0",
+      "license": "MPL-2.0",
+      "build": {
+        "entry": "./main",
+        "env": { "CGO_ENABLED": "0" },
+        "flags": ["-mod=readonly", "-trimpath"]
+      },
+      "artifacts": {
+        "windows/amd64": { "file": "xray.exe", "sha256": "" },
+        "linux/amd64": { "file": "xray", "sha256": "" },
+        "linux/arm64": { "file": "xray", "sha256": "" },
+        "darwin/arm64": { "file": "xray", "sha256": "" }
+      }
+    }
+  }
+}
