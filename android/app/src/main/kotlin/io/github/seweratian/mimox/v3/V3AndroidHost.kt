@@ -130,19 +130,21 @@ class V3AndroidHost(
      * System VPN revocation (`VpnService.onRevoke`). Non-blocking: immediately
      * fences [gate] so any in-flight [start] cannot establish or survive.
      */
-    fun onRevoked() {
-        gate.revoke()
+    fun onRevoked(): Long {
+        val epoch = gate.revoke()
         synchronized(stateLock) {
             grant = V3Grant.REVOKED
         }
+        return epoch
     }
 
-    /** User granted VPN consent (`VpnService.prepare` succeeded). */
-    fun onGranted() {
-        gate.grant()
+    /** User granted VPN consent (`VpnService.prepare` succeeded). Returns the new epoch. */
+    fun onGranted(): Long {
+        val epoch = gate.grant()
         synchronized(stateLock) {
             grant = V3Grant.GRANTED
         }
+        return epoch
     }
 
     override fun validate(request: String) {
@@ -185,6 +187,12 @@ class V3AndroidHost(
         }
         val epoch = gate.admit()
             ?: throw V3HostException("Revoked", "VPN permission was revoked")
+        if (req.grantEpoch != epoch.toULong()) {
+            throw V3HostException(
+                "StaleGrantEpoch",
+                "start was issued under grant epoch ${req.grantEpoch}, the current one is $epoch",
+            )
+        }
         synchronized(stateLock) {
             grant = V3Grant.GRANTED
         }

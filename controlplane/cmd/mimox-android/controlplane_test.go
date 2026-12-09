@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"sync"
@@ -41,14 +42,14 @@ func TestControlPlaneServesThePrivateAPIAndRoutesSystemEvents(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	host := &idleHost{}
-	if err := notifyRevoked(); err == nil {
+	if err := notifyRevoked(1); err == nil {
 		t.Fatal("an event before start was accepted")
 	}
-	if err := startInstance(dir, host); err != nil {
+	if err := startInstance(dir, host, 4); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stopInstance() })
-	if err := startInstance(dir, host); err == nil {
+	if err := startInstance(dir, host, 4); err == nil {
 		t.Fatal("a second instance started")
 	}
 
@@ -68,13 +69,19 @@ func TestControlPlaneServesThePrivateAPIAndRoutesSystemEvents(t *testing.T) {
 		t.Fatalf("inspect = %d %+v, %v", res.StatusCode, snap, err)
 	}
 
-	if err := notifyRevoked(); err != nil {
+	if err := notifyRevoked(3); !errors.Is(err, androidhost.ErrStaleEpoch) {
+		t.Fatalf("a revocation older than the start epoch = %v", err)
+	}
+	if err := notifyRevoked(5); err != nil {
 		t.Fatal(err)
 	}
-	if err := notifyVpnState(androidhost.GrantGranted); err != nil {
+	if err := notifyVpnState(androidhost.GrantGranted, 6); err != nil {
 		t.Fatal(err)
 	}
-	if err := notifyVpnState("maybe"); err == nil {
+	if err := notifyVpnState(androidhost.GrantRevoked, 5); !errors.Is(err, androidhost.ErrStaleEpoch) {
+		t.Fatalf("a late revocation after a newer grant = %v", err)
+	}
+	if err := notifyVpnState("maybe", 7); err == nil {
 		t.Fatal("an unknown VPN state was accepted")
 	}
 	if err := stopInstance(); err != nil {
@@ -144,7 +151,7 @@ func TestRequestStopSettlesRunningSessionToIdleAndIsIdempotent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	host := newRunningHost()
-	if err := startInstance(dir, host); err != nil {
+	if err := startInstance(dir, host, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stopInstance() })

@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/archive"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -96,10 +98,40 @@ func TestMigrationLegacyEndpoint(t *testing.T) {
 		t.Fatalf("stop failed: %+v", stopped)
 	}
 
+	// The catalog already holds "Current": overwriting it needs a confirmed replace.
+	var notEmpty struct {
+		Code     string `json:"code"`
+		Profiles ID     `json:"profiles"`
+	}
+	call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}, http.StatusConflict, &notEmpty)
+	if notEmpty.Code != "CatalogNotEmpty" || notEmpty.Profiles != 1 {
+		t.Fatalf("migration over a non-empty catalog = %+v", notEmpty)
+	}
+	if profiles, _ := store.Profiles(t.Context()); len(profiles) != 1 || profiles[0].Name != "Current" {
+		t.Fatalf("refused migration changed the catalog: %+v", profiles)
+	}
+
 	var res LegacyMigrationResponse
-	call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}, http.StatusOK, &res)
+	call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir, Replace: true}, http.StatusOK, &res)
 	if res.CatalogEpoch <= 0 || res.Profiles != 1 || res.Nodes != 1 || res.Overrides != 1 || res.Rules != 1 {
 		t.Fatalf("unexpected migration response: %+v", res)
+	}
+	if !strings.HasPrefix(res.BackupPath, "backups/pre-migration-") || !strings.HasSuffix(res.BackupPath, ".zip") {
+		t.Fatalf("backup path = %q", res.BackupPath)
+	}
+	backup, err := os.ReadFile(filepath.Join(store.DataDir(), filepath.FromSlash(res.BackupPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := archive.PrepareRestore(backup, "")
+	if err != nil {
+		t.Fatalf("backup is not a restorable archive: %v", err)
+	}
+	if profiles, _, _, _ := saved.Counts(); profiles != 1 {
+		t.Fatalf("backup holds %d profiles, want the replaced one", profiles)
+	}
+	if profiles, _ := store.Profiles(t.Context()); len(profiles) != 1 || profiles[0].Name != "LegacyProfile" {
+		t.Fatalf("catalog after replace = %+v", profiles)
 	}
 
 	// Verify the legacy database file was never modified.
@@ -145,5 +177,20 @@ func TestMigrationLegacyEndpoint(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("hello missing migration.legacy")
+	}
+}
+
+func TestMigrationIntoAnEmptyCatalogNeedsNoReplaceOrBackup(t *testing.T) {
+	srv, store := testAPI(t)
+	setCoordinator(t, srv, store, &testDriver{}, session.State{})
+	legacyDir := t.TempDir()
+	dbPath := seedLegacyDBForAPI(t, legacyDir, 6)
+	var res LegacyMigrationResponse
+	call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}, http.StatusOK, &res)
+	if res.Profiles != 1 || res.BackupPath != "" {
+		t.Fatalf("migration into an empty catalog = %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(store.DataDir(), "backups")); !os.IsNotExist(err) {
+		t.Fatalf("an empty catalog was backed up: %v", err)
 	}
 }

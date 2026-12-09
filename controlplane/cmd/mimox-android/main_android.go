@@ -3,6 +3,7 @@
 package main
 
 /*
+#include <stdint.h>
 #include <stdlib.h>
 
 // Implemented in jni_bridge.c: calls the Kotlin host synchronously and
@@ -44,9 +45,9 @@ func guard(out **C.char) {
 }
 
 //export mimoxV3Start
-func mimoxV3Start(dataDir *C.char) (out *C.char) {
+func mimoxV3Start(dataDir *C.char, epoch C.int64_t) (out *C.char) {
 	defer guard(&out)
-	return result(startInstance(C.GoString(dataDir), jniHost{}))
+	return result(startInstance(C.GoString(dataDir), jniHost{}, uint64(epoch)))
 }
 
 //export mimoxV3Stop
@@ -56,15 +57,15 @@ func mimoxV3Stop() (out *C.char) {
 }
 
 //export mimoxV3NotifyVpnRevoked
-func mimoxV3NotifyVpnRevoked() (out *C.char) {
+func mimoxV3NotifyVpnRevoked(epoch C.int64_t) (out *C.char) {
 	defer guard(&out)
-	return result(notifyRevoked())
+	return result(notifyRevoked(uint64(epoch)))
 }
 
 //export mimoxV3NotifyVpnState
-func mimoxV3NotifyVpnState(state *C.char) (out *C.char) {
+func mimoxV3NotifyVpnState(state *C.char, epoch C.int64_t) (out *C.char) {
 	defer guard(&out)
-	return result(notifyVpnState(C.GoString(state)))
+	return result(notifyVpnState(C.GoString(state), uint64(epoch)))
 }
 
 //export mimoxV3RequestStop

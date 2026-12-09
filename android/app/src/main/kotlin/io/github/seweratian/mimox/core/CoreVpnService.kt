@@ -200,7 +200,7 @@ class CoreVpnService : VpnService() {
     private fun ensureV3ControlPlaneOnWorker(): String? {
         if (v3ControlPlaneStarted) return null
         val host = getOrCreateV3Host()
-        return when (val res = V3ControlPlaneBridge.start(filesDir, host)) {
+        return when (val res = V3ControlPlaneBridge.start(filesDir, host, host.gate.current())) {
             is V3BridgeResult.Ok -> {
                 v3ControlPlaneStarted = true
                 null
@@ -213,9 +213,9 @@ class CoreVpnService : VpnService() {
     /** Must run on [v3Worker]. Updates Kotlin gate and notifies Go of GRANTED consent. */
     private fun notifyV3VpnGrantedOnWorker(): String? {
         val host = getOrCreateV3Host()
-        host.onGranted()
+        val epoch = host.onGranted()
         if (!v3ControlPlaneStarted) return null
-        return when (val res = V3ControlPlaneBridge.notifyVpnState(V3Grant.GRANTED)) {
+        return when (val res = V3ControlPlaneBridge.notifyVpnState(V3Grant.GRANTED, epoch)) {
             is V3BridgeResult.Ok -> null
             is V3BridgeResult.Failed -> res.error
             is V3BridgeResult.Unavailable -> res.reason
@@ -940,11 +940,11 @@ class CoreVpnService : VpnService() {
         // release local resources and notify the Go control plane on v3Worker.
         val v3Host = v3HostInstance
         if (v3ControlPlaneStarted || v3Host?.isActive() == true) {
-            v3Host?.onRevoked()
+            val epoch = v3Host?.onRevoked()
             v3Worker.execute {
                 runCatching { v3Host?.stop() }
-                if (v3ControlPlaneStarted) {
-                    val res = V3ControlPlaneBridge.notifyVpnRevoked()
+                if (v3ControlPlaneStarted && epoch != null) {
+                    val res = V3ControlPlaneBridge.notifyVpnRevoked(epoch)
                     if (res !is V3BridgeResult.Ok) {
                         Log.w(TAG, "V3 notifyVpnRevoked: $res")
                     }

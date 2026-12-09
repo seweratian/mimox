@@ -49,8 +49,10 @@ type Adapter struct {
 	controller                 func(socket, secret string) Controller
 
 	// mu guards the fields below and is never held across a bridge call.
-	mu      sync.Mutex
-	epoch   uint64 // bumped by every revocation and grant
+	mu sync.Mutex
+	// epoch mirrors the Kotlin VpnGate, the only source of grant epochs:
+	// every grant and revocation there names a new one and reports it here.
+	epoch   uint64
 	revoked bool
 	current *session.Deployment
 	// revocation describes the last revocation and whether it was released.
@@ -196,7 +198,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
 	startErr := a.bridge.Start(ctx, a.request(d, epoch))
 
 	a.mu.Lock()
-	late := a.epoch != epoch
+	late := a.epoch != epoch || a.revoked
 	if !late && startErr == nil {
 		active := d
 		a.current = &active
@@ -261,14 +263,36 @@ func (a *Adapter) recordRelease(what string, err error) {
 	a.mu.Unlock()
 }
 
-// OnRevoked is the system's revocation event. It bypasses the session's
-// command order: later starts are refused at once and the stack is released.
-// If a reconciler is bound, it actively converges the session immediately.
-// It returns the release result, which is also kept for Observe.
-func (a *Adapter) OnRevoked(ctx context.Context) error {
+// SetEpoch adopts the host's current grant epoch when the control plane
+// starts, before any start request is issued.
+func (a *Adapter) SetEpoch(epoch uint64) {
 	a.mu.Lock()
+	a.epoch = epoch
+	a.mu.Unlock()
+}
+
+// advance moves to the host's epoch, refusing one older than the last seen:
+// a late callback must not undo a newer grant or revocation.
+func (a *Adapter) advance(epoch uint64) error {
+	if epoch < a.epoch {
+		return fmt.Errorf("%w: %d is older than %d", ErrStaleEpoch, epoch, a.epoch)
+	}
+	a.epoch = epoch
+	return nil
+}
+
+// OnRevoked is the system's revocation event under the host's new epoch. It
+// bypasses the session's command order: later starts are refused at once and
+// the stack is released. If a reconciler is bound, it actively converges the
+// session immediately. It returns the release result, which is also kept for
+// Observe.
+func (a *Adapter) OnRevoked(ctx context.Context, epoch uint64) error {
+	a.mu.Lock()
+	if err := a.advance(epoch); err != nil {
+		a.mu.Unlock()
+		return err
+	}
 	a.revoked = true
-	a.epoch++
 	reconcile := a.reconcile
 	a.mu.Unlock()
 	err := a.release(ctx)
@@ -281,13 +305,17 @@ func (a *Adapter) OnRevoked(ctx context.Context) error {
 	return err
 }
 
-// OnGranted records new VPN consent. Starts issued before it stay invalid.
-func (a *Adapter) OnGranted() {
+// OnGranted records new VPN consent under the host's new epoch. Starts
+// issued before it stay invalid.
+func (a *Adapter) OnGranted(epoch uint64) error {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.advance(epoch); err != nil {
+		return err
+	}
 	a.revoked = false
-	a.epoch++
 	a.revocation = ""
-	a.mu.Unlock()
+	return nil
 }
 
 func (a *Adapter) active() *session.Deployment {

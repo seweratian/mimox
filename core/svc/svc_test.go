@@ -1,6 +1,7 @@
 package svc
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"strings"
@@ -375,5 +376,44 @@ func TestStatusReportsBuildVersion(t *testing.T) {
 	r := h.Handle(Request{Cmd: "status"})
 	if !r.OK || r.Version != Version || r.Build != "0.7.8" {
 		t.Fatalf("unexpected status response: %+v", r)
+	}
+}
+
+// Every start or proxify names a new run, so a client can tell its own run
+// from one another client started in the same mode; the reply never carries
+// the upstream account.
+func TestRunIDNamesEachRunAndIsClearedOnStop(t *testing.T) {
+	e := &fakeEngine{}
+	h := &Handler{Engine: e, Proxy: &fakeProxy{}, Dial: func(int) error { return nil }}
+	req := okReq()
+	first := h.Handle(Request{Cmd: "start", Tun: &req})
+	if !first.OK || len(first.RunID) != 32 || first.CorePort != req.CorePort {
+		t.Fatalf("start = %+v", first)
+	}
+	if st := h.Handle(Request{Cmd: "status"}); st.RunID != first.RunID || st.CorePort != req.CorePort {
+		t.Fatalf("status = %+v, want run %s", st, first.RunID)
+	}
+	if r := h.Handle(Request{Cmd: "rules", Rules: req.Rules[:1]}); r.RunID != first.RunID {
+		t.Fatalf("rules changed the run: %+v", r)
+	}
+	again := h.Handle(Request{Cmd: "start", Tun: &req})
+	if !again.OK || again.RunID == "" || again.RunID == first.RunID {
+		t.Fatalf("same-mode restart kept run %s: %+v", first.RunID, again)
+	}
+	e.fail = errors.New("reload refused")
+	if r := h.Handle(Request{Cmd: "start", Tun: &req}); r.OK || r.RunID != again.RunID {
+		t.Fatalf("failed reload replaced the run: %+v", r)
+	}
+	e.fail = nil
+	if r := h.Handle(Request{Cmd: "stop"}); r.RunID != "" || r.CorePort != 0 {
+		t.Fatalf("stopped service still names a run: %+v", r)
+	}
+	px := h.Handle(Request{Cmd: "proxify", Tun: &req})
+	if !px.OK || px.RunID == "" || px.RunID == again.RunID || px.CorePort != req.CorePort {
+		t.Fatalf("proxify = %+v", px)
+	}
+	b, _ := json.Marshal(px)
+	if strings.Contains(string(b), req.User) || strings.Contains(string(b), req.Pass) {
+		t.Fatalf("reply leaks the upstream account: %s", b)
 	}
 }

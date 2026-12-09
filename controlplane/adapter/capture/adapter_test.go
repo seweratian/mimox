@@ -417,3 +417,33 @@ func TestExternalProxyWithoutReceiptIsNotOwned(t *testing.T) {
 		t.Fatal("external proxy was written")
 	}
 }
+
+func TestWindowsProxySwitchIsWrittenLastAndRestoredFirst(t *testing.T) {
+	store := newMemoryStore()
+	a := testAdapter(t, store)
+	if _, err := a.Apply(t.Context(), testDeployment(7890)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := store.writeLog(), []string{"ProxyServer", "ProxyOverride", "AutoConfigURL", "ProxyEnable"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("apply write order = %v, want %v", got, want)
+	}
+	mark := len(store.writeLog())
+	if _, err := a.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := store.writeLog()[mark:], []string{"ProxyEnable", "AutoConfigURL", "ProxyOverride", "ProxyServer"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("release order = %v, want %v", got, want)
+	}
+
+	if _, err := a.Apply(t.Context(), testDeployment(7890)); err != nil {
+		t.Fatal(err)
+	}
+	store.set("ProxyOverride", SZ("external-bypass"))
+	mark = len(store.writeLog())
+	if _, err := a.Repair(t.Context(), "restoreOriginal"); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.writeLog()[mark:]; len(got) == 0 || got[0] != "ProxyEnable" {
+		t.Fatalf("restoreOriginal order = %v, want ProxyEnable first", got)
+	}
+}

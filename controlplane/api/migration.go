@@ -1,10 +1,17 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/archive"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -74,6 +81,29 @@ func (s *Server) migrateLegacy(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, "ArchiveRejected", "legacy export did not pass verification")
 		return
 	}
+	present, err := s.catalogContents(ctx)
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	backup := ""
+	if present.any() {
+		if !input.Replace {
+			respond(w, http.StatusConflict, struct {
+				Code      string `json:"code"`
+				Message   string `json:"message"`
+				Profiles  ID     `json:"profiles"`
+				Overrides ID     `json:"overrides"`
+				Rules     ID     `json:"rules"`
+			}{"CatalogNotEmpty", "the V3 catalog already has data; confirm replace to back it up and overwrite it",
+				ID(present.profiles), ID(present.overrides), ID(present.rules)})
+			return
+		}
+		if backup, err = s.backupBeforeMigration(ctx); err != nil {
+			fail(w, http.StatusInternalServerError, "BackupFailed", "could not back up the current catalog; nothing was replaced")
+			return
+		}
+	}
 	committed, err := prepared.Apply(ctx, s.store, archive.Options{})
 	if err != nil {
 		if committed != nil {
@@ -95,5 +125,54 @@ func (s *Server) migrateLegacy(w http.ResponseWriter, r *http.Request) {
 		Nodes:        ID(nodes),
 		Overrides:    ID(overrides),
 		Rules:        ID(rules),
+		BackupPath:   backup,
 	})
+}
+
+type catalogCounts struct{ profiles, overrides, rules int64 }
+
+func (c catalogCounts) any() bool { return c.profiles+c.overrides+c.rules > 0 }
+
+// catalogContents counts what a migration would overwrite.
+func (s *Server) catalogContents(ctx context.Context) (catalogCounts, error) {
+	var c catalogCounts
+	err := s.store.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM profiles),
+			(SELECT count(*) FROM overrides),
+			(SELECT count(*) FROM rules) + (SELECT count(*) FROM proxifier_rules)`).Scan(&c.profiles, &c.overrides, &c.rules)
+	})
+	return c, err
+}
+
+// backupBeforeMigration writes the full catalog and settings, as a regular
+// backup would, to <dataDir>/backups and returns its relative path once the
+// file is synced to disk.
+func (s *Server) backupBeforeMigration(ctx context.Context) (string, error) {
+	settings, err := s.settings.snapshot().export()
+	if err != nil {
+		return "", err
+	}
+	data, err := archive.Export(ctx, s.store, archive.Options{Settings: settings})
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(s.store.DataDir(), "backups")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	stamp := "pre-migration-" + time.Now().Format("20060102-150405")
+	name := stamp + ".zip"
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
+			break
+		} else if err != nil {
+			return "", err
+		}
+		name = fmt.Sprintf("%s-%d.zip", stamp, i)
+	}
+	if err := localhost.WritePrivate(filepath.Join(dir, name), data); err != nil {
+		return "", err
+	}
+	return "backups/" + name, nil
 }

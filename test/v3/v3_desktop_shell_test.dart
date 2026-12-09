@@ -9,6 +9,7 @@ import 'package:mimox/v3/v3_desktop_shell.dart';
 
 class _FakeWindowBackend implements V3DesktopWindowBackend {
   bool initialized = false;
+  int initCalls = 0;
   bool preventClose = false;
   int showCalls = 0;
   int focusCalls = 0;
@@ -17,7 +18,10 @@ class _FakeWindowBackend implements V3DesktopWindowBackend {
   VoidCallback? closeHandler;
 
   @override
-  Future<void> ensureInitialized() async => initialized = true;
+  Future<void> ensureInitialized() async {
+    initCalls++;
+    initialized = true;
+  }
 
   @override
   Future<void> setPreventClose(bool prevent) async => preventClose = prevent;
@@ -48,8 +52,16 @@ class _FakeTrayBackend implements V3DesktopTrayBackend {
   VoidCallback? onRightClick;
   void Function(String key)? onMenuItemClick;
 
+  /// Thrown once by the next setIcon.
+  Object? iconError;
+
   @override
-  Future<void> setIcon(String iconPath) async => this.iconPath = iconPath;
+  Future<void> setIcon(String iconPath) async {
+    final error = iconError;
+    iconError = null;
+    if (error != null) throw error;
+    this.iconPath = iconPath;
+  }
 
   @override
   Future<void> setToolTip(String toolTip) async => this.toolTip = toolTip;
@@ -334,6 +346,89 @@ void main() {
         tray.menu.firstWhere((e) => e.key == 'mode:direct').checked,
         isTrue,
       );
+    },
+  );
+
+  test('a failed init is undone and can be retried; concurrent calls share one attempt', () async {
+    final api = _TrayFakeApi();
+    final controller = V3Controller(
+      api,
+      refreshEvery: const Duration(hours: 1),
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+    final window = _FakeWindowBackend();
+    final tray = _FakeTrayBackend()..iconError = StateError('no tray');
+    final shell = V3DesktopShell(
+      controller: controller,
+      onRelease: () async {},
+      window: window,
+      tray: tray,
+    );
+    addTearDown(shell.dispose);
+
+    await expectLater(shell.init(), throwsStateError);
+    expect(window.closeHandler, isNull);
+    expect(tray.onMenuItemClick, isNull);
+    expect(
+      window.preventClose,
+      isFalse,
+      reason: 'the window must close normally without a shell',
+    );
+
+    await Future.wait([shell.init(), shell.init()]);
+    expect(
+      window.initCalls,
+      2,
+      reason: 'one failed attempt and one shared retry',
+    );
+    expect(tray.iconPath, V3DesktopShell.trayIconPath);
+    expect(window.closeHandler, isNotNull);
+    expect(window.preventClose, isTrue);
+    await shell.init();
+    expect(window.initCalls, 2);
+
+    // Only one controller listener is left: a change syncs the tray once.
+    tray.menu = const [];
+    await controller.setRunMode('global');
+    await Future<void>.delayed(Duration.zero);
+    expect(tray.menu, isNotEmpty);
+  });
+
+  test(
+    'quit destroys the tray and window even when the release fails',
+    () async {
+      final api = _TrayFakeApi();
+      final controller = V3Controller(
+        api,
+        refreshEvery: const Duration(hours: 1),
+      );
+      addTearDown(controller.dispose);
+      await controller.start();
+      final window = _FakeWindowBackend();
+      final tray = _FakeTrayBackend();
+      var releases = 0;
+      final shell = V3DesktopShell(
+        controller: controller,
+        onRelease: () async {
+          releases++;
+          throw StateError('daemon did not stop');
+        },
+        window: window,
+        tray: tray,
+      );
+      addTearDown(shell.dispose);
+      await shell.init();
+
+      await shell.quit();
+      expect(releases, 1);
+      expect(tray.destroyCalls, 1);
+      expect(tray.onMenuItemClick, isNull);
+      expect(window.closeHandler, isNull);
+      expect(window.preventClose, isFalse);
+      expect(window.destroyCalls, 1);
+      await shell.quit();
+      expect(releases, 1);
     },
   );
 }

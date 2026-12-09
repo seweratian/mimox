@@ -42,16 +42,23 @@ object V3ControlPlaneBridge {
         }
     }
 
-    fun start(filesDir: File, delegate: V3HostDelegate): V3BridgeResult =
-        call { nativeStart(dataDir(filesDir).absolutePath, Host(delegate)) }
+    /** [epoch] is the gate's current epoch (V3VpnGate.current), which Go issues starts under. */
+    fun start(filesDir: File, delegate: V3HostDelegate, epoch: Long): V3BridgeResult =
+        call { nativeStart(dataDir(filesDir).absolutePath, Host(delegate), epoch) }
 
     fun stop(): V3BridgeResult = call { nativeStop() }
 
-    /** The system revoked VPN consent (VpnService.onRevoke). Goes ahead of any command. */
-    fun notifyVpnRevoked(): V3BridgeResult = call { nativeNotifyVpnRevoked() }
+    /**
+     * The system revoked VPN consent (VpnService.onRevoke). Goes ahead of any
+     * command. [epoch] is what V3VpnGate.revoke returned; Go refuses an older one.
+     */
+    fun notifyVpnRevoked(epoch: Long): V3BridgeResult = call { nativeNotifyVpnRevoked(epoch) }
 
-    /** Consent changed: [V3Grant.GRANTED] after VpnService.prepare succeeded, or REVOKED. */
-    fun notifyVpnState(grant: V3Grant): V3BridgeResult = call { nativeNotifyVpnState(grant.wire) }
+    /**
+     * Consent changed: [V3Grant.GRANTED] after VpnService.prepare succeeded, or
+     * REVOKED, under the [epoch] V3VpnGate.grant or revoke returned.
+     */
+    fun notifyVpnState(grant: V3Grant, epoch: Long): V3BridgeResult = call { nativeNotifyVpnState(grant.wire, epoch) }
 
     /** Submits a clean session stop through the Go coordinator (e.g. Quick Settings tile tap). */
     fun requestStop(): V3BridgeResult = call { nativeRequestStop() }
@@ -74,10 +81,10 @@ object V3ControlPlaneBridge {
         fun hostCall(op: String, request: String): String = V3HostCalls.dispatch(delegate, op, request)
     }
 
-    private external fun nativeStart(dataDir: String, host: Host): String?
+    private external fun nativeStart(dataDir: String, host: Host, epoch: Long): String?
     private external fun nativeStop(): String?
-    private external fun nativeNotifyVpnRevoked(): String?
-    private external fun nativeNotifyVpnState(state: String): String?
+    private external fun nativeNotifyVpnRevoked(epoch: Long): String?
+    private external fun nativeNotifyVpnState(state: String, epoch: Long): String?
     private external fun nativeRequestStop(): String?
     private external fun nativeVersion(): String?
 }

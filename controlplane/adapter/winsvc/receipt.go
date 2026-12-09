@@ -16,6 +16,17 @@ type ownershipReceipt struct {
 	Mode         string `json:"mode"`
 	Target       string `json:"target"`
 	DeploymentID string `json:"deploymentId"`
+	// RunID and CorePort are what mimox-svc answered to the command that
+	// started this run; empty while that command is in flight. Only a
+	// status naming the same run proves MimoX still owns it.
+	RunID    string `json:"runId,omitempty"`
+	CorePort int    `json:"corePort,omitempty"`
+}
+
+// owns says whether resp reports the very run this receipt recorded.
+func (r *ownershipReceipt) owns(resp Response) bool {
+	return r != nil && r.RunID != "" && r.Mode == observedMode(resp) &&
+		resp.RunID == r.RunID && resp.CorePort == r.CorePort
 }
 
 func (a *Adapter) receiptPath() string {

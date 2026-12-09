@@ -200,7 +200,9 @@ dns: {enable: false}
 	if started.Status != session.Succeeded || started.Active == nil {
 		t.Fatalf("second system proxy start failed: %+v", started)
 	}
-	interrupt()
+	// Exit the way the Windows desktop app asks a console-less daemon to:
+	// the shutdown request must release exactly as SIGTERM does.
+	call("POST", "/v1/daemon/shutdown", nil, 202, nil)
 	select {
 	case err := <-terminated:
 		if err != nil {

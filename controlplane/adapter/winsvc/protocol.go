@@ -83,6 +83,10 @@ type Response struct {
 	Only    bool             `json:"only,omitempty"`
 	Engine  string           `json:"engine,omitempty"`
 	Ndis    bool             `json:"ndis,omitempty"`
+	// RunID and CorePort name the current run; a service too old to send
+	// RunID cannot prove which client started what it runs.
+	RunID    string `json:"run_id,omitempty"`
+	CorePort int    `json:"core_port,omitempty"`
 }
 
 // Transport opens one request/response connection to the privileged service.

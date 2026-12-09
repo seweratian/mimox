@@ -4,6 +4,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'v3_client.dart';
 
 /// mimoxd could not be reached or started. [detail] carries the daemon's
@@ -82,6 +84,12 @@ class V3Binaries {
 /// One connection to mimoxd, plus the process when this app started it.
 class V3DaemonProcess {
   V3DaemonProcess._(this.dataDir, this.client, this._process, this._stderr);
+
+  /// An owned daemon around a stand-in process, for tests.
+  @visibleForTesting
+  V3DaemonProcess.owning(this.dataDir, this.client, Process process)
+    : _process = process,
+      _stderr = null;
 
   final String dataDir;
   final V3Client client;
@@ -165,8 +173,13 @@ class V3DaemonProcess {
   }
 
   /// Releases the daemon this app started: stop the session (system proxy,
-  /// then engines), then end the process. An attached daemon keeps running.
+  /// then engines), then have the daemon exit on its own. An attached daemon
+  /// keeps running.
   Future<void> shutdown() => _shutdown ??= _release();
+
+  /// How long the daemon gets to release and exit before it is killed.
+  @visibleForTesting
+  static var exitGrace = const Duration(seconds: 25);
 
   Future<void> _release() async {
     final process = _process;
@@ -177,20 +190,30 @@ class V3DaemonProcess {
     try {
       final snapshot = await client.inspect();
       if (snapshot.status != 'Idle' || snapshot.operation != null) {
-        await client.submit('stop').timeout(const Duration(seconds: 30));
+        final receipt = await client
+            .submit('stop')
+            .timeout(const Duration(seconds: 30));
+        if (receipt.status != 'Succeeded') {
+          stderr.writeln('v3-daemon: stop ended ${receipt.status}');
+        }
       }
-    } on Object {
-      // The daemon releases its own resources on SIGTERM and at next start.
+    } on Object catch (e) {
+      stderr.writeln('v3-daemon: stop failed: $e');
+    }
+    // Whatever stop left (or if it failed), the daemon's own shutdown
+    // releases the privileged service, the system proxy and the engines,
+    // and removes its discovery file. Windows cannot signal a console-less
+    // child gracefully, so this request is the only clean way out there.
+    try {
+      await client.shutdownDaemon().timeout(const Duration(seconds: 5));
+    } on Object catch (e) {
+      stderr.writeln('v3-daemon: shutdown request failed: $e');
     } finally {
       client.close();
     }
-    // Windows has no graceful signal for a console-less child; the session
-    // is already stopped, and the next mimoxd replaces the stale discovery.
-    process.kill(
-      Platform.isWindows ? ProcessSignal.sigkill : ProcessSignal.sigterm,
-    );
+    if (!Platform.isWindows) process.kill(ProcessSignal.sigterm);
     try {
-      await process.exitCode.timeout(const Duration(seconds: 25));
+      await process.exitCode.timeout(exitGrace);
     } on TimeoutException {
       process.kill(ProcessSignal.sigkill);
       await process.exitCode;

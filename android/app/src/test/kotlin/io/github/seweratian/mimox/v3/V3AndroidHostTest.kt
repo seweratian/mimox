@@ -358,11 +358,34 @@ class V3AndroidHostTest {
 
         // Starts stay refused until onGranted().
         assertHostError("Revoked") { host.start(startJson()) }
-        host.onGranted()
+        val granted = host.onGranted()
         platform.onNativeStart = null
-        host.start(startJson(deploymentId = "dep-2"))
+        host.start(startJson(deploymentId = "dep-2", grantEpoch = granted.toString()))
         assertEquals("dep-2", host.observe().deploymentId)
         assertEquals(V3Resource.ON, host.observe().core)
+    }
+
+    @Test
+    fun aStartIssuedUnderAnOlderGrantIsRefusedBeforeAnyResource() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        host.start(startJson(grantEpoch = host.gate.current().toString()))
+        host.stop()
+
+        // Revoked and granted again; Go's start request still names the old epoch.
+        val old = host.gate.current()
+        assertEquals(old + 1, host.onRevoked())
+        val granted = host.onGranted()
+        assertEquals(old + 2, granted)
+        val started = platform.startedFds.size
+        val sockets = platform.preparedSockets.size
+        assertHostError("StaleGrantEpoch") { host.start(startJson(grantEpoch = old.toString())) }
+        assertEquals("a stale start must not reach the core", started, platform.startedFds.size)
+        assertEquals(sockets, platform.preparedSockets.size)
+        assertTrue(host.observe().allStopped)
+
+        host.start(startJson(deploymentId = "dep-3", grantEpoch = granted.toString()))
+        assertEquals("dep-3", host.observe().deploymentId)
     }
 
     @Test

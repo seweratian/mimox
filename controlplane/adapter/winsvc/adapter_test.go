@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +28,18 @@ type fakeService struct {
 	lastReq  *Request
 	requests []Request
 	failCmd  map[string]string
+	// runs numbers each started run; legacy services send no run ID.
+	runs     int
+	runID    string
+	corePort int
+	legacy   bool
+}
+
+// newRun records a fresh run the way mimox-svc does on start or proxify.
+func (f *fakeService) newRun(port int) {
+	f.runs++
+	f.runID = fmt.Sprintf("run-%d", f.runs)
+	f.corePort = port
 }
 
 func newFakeService() *fakeService {
@@ -39,7 +53,7 @@ func (f *fakeService) handle(req Request) Response {
 	f.lastReq = &copied
 	f.requests = append(f.requests, copied)
 	resp := func(ok bool, errMsg string) Response {
-		return Response{
+		out := Response{
 			OK:      ok,
 			Error:   errMsg,
 			Running: f.running,
@@ -49,6 +63,10 @@ func (f *fakeService) handle(req Request) Response {
 			Version: f.version,
 			Ndis:    f.ndis,
 		}
+		if (f.running || f.proxify) && !f.legacy {
+			out.RunID, out.CorePort = f.runID, f.corePort
+		}
+		return out
 	}
 	if msg, bad := f.failCmd[req.Cmd]; bad {
 		return resp(false, msg)
@@ -62,6 +80,7 @@ func (f *fakeService) handle(req Request) Response {
 		}
 		f.running = true
 		f.only = req.Tun != nil && req.Tun.Only
+		f.newRun(req.Tun.CorePort)
 		f.stopped = ""
 		return resp(true, "")
 	case "stop":
@@ -75,6 +94,7 @@ func (f *fakeService) handle(req Request) Response {
 			return resp(false, "TUN is running")
 		}
 		f.proxify = true
+		f.newRun(req.Tun.CorePort)
 		f.stopped = ""
 		return resp(true, "")
 	case "proxify_stop":
@@ -352,5 +372,108 @@ func TestFailedSwitchKeepsTheReceiptOfTheModeStillRunning(t *testing.T) {
 	}
 	if receipt, err := a.loadReceipt(); err != nil || receipt != nil {
 		t.Fatalf("receipt with the service off = %+v, %v", receipt, err)
+	}
+}
+
+func (f *fakeService) commands() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.requests))
+	for i, r := range f.requests {
+		out[i] = r.Cmd
+	}
+	return out
+}
+
+func stopsSent(f *fakeService) int {
+	n := 0
+	for _, c := range f.commands() {
+		if c == "stop" || c == "proxify_stop" {
+			n++
+		}
+	}
+	return n
+}
+
+// Another client restarting mimox-svc in the same mode replaces the run
+// MimoX started: the receipt's mode still matches, but the run ID does not,
+// so MimoX reports an external owner and never stops the new run.
+func TestSameModeRestartByAnotherClientIsNotOwned(t *testing.T) {
+	for _, intent := range []session.PrivilegedIntent{{Mode: session.PrivilegedTun}, {Mode: session.PrivilegedProxify}} {
+		t.Run(intent.Mode, func(t *testing.T) {
+			svc := newFakeService()
+			a := newTestAdapter(t, svc)
+			dep := testDeployment("dep-1")
+			if fact, err := a.Apply(t.Context(), dep, intent); err != nil || fact.Owner != session.OwnerMimoX {
+				t.Fatalf("apply = %+v, %v", fact, err)
+			}
+			if r, _ := a.loadReceipt(); r == nil || r.RunID != "run-1" || r.CorePort != dep.PrivilegedSocksPort {
+				t.Fatalf("receipt = %+v", r)
+			}
+			raw, _ := os.ReadFile(a.receiptPath())
+			if strings.Contains(string(raw), dep.PrivilegedSocksPass) || strings.Contains(string(raw), dep.PrivilegedSocksUser) {
+				t.Fatalf("receipt stores the upstream account: %s", raw)
+			}
+
+			svc.mu.Lock()
+			svc.newRun(dep.PrivilegedSocksPort) // same mode and port, someone else's run
+			svc.mu.Unlock()
+			fact, err := a.Observe(t.Context(), &dep, &intent)
+			if err != nil || fact.Owner != session.OwnerExternal || fact.Reason == nil || fact.Reason.Code != "ExternalConflict" {
+				t.Fatalf("observe = %+v, %v", fact, err)
+			}
+			if fact, err := a.Apply(t.Context(), dep, intent); err == nil || fact.Owner != session.OwnerExternal {
+				t.Fatalf("apply over the foreign run = %+v, %v", fact, err)
+			}
+			before := stopsSent(svc)
+			rel, err := a.Release(t.Context())
+			if err != nil || rel.Owner != session.OwnerExternal || rel.Observed != session.ResourceOn {
+				t.Fatalf("release = %+v, %v", rel, err)
+			}
+			if stopsSent(svc) != before || observedMode(svc.handle(Request{Cmd: "status"})) != intent.Mode {
+				t.Fatalf("release stopped a run MimoX did not start: %v", svc.commands())
+			}
+			if r, _ := a.loadReceipt(); r != nil {
+				t.Fatalf("receipt of a gone run kept: %+v", r)
+			}
+		})
+	}
+}
+
+func TestSamePortDifferentRunAndOldServicesAreNeverStopped(t *testing.T) {
+	intent := session.PrivilegedIntent{Mode: session.PrivilegedTun}
+	dep := testDeployment("dep-1")
+
+	// An older service names no run: MimoX cannot prove it started it.
+	old := newFakeService()
+	old.legacy = true
+	a := newTestAdapter(t, old)
+	fact, err := a.Apply(t.Context(), dep, intent)
+	if err == nil || fact.Reason == nil || fact.Reason.Code != "OwnershipUnverified" || fact.Owner == session.OwnerMimoX {
+		t.Fatalf("apply on an old service = %+v, %v", fact, err)
+	}
+	if obs, _ := a.Observe(t.Context(), &dep, &intent); obs.Owner != session.OwnerUnknown || obs.Reason.Code != "OwnershipUnverified" {
+		t.Fatalf("observe unverified = %+v", obs)
+	}
+	before := stopsSent(old)
+	if rel, err := a.Release(t.Context()); err == nil || rel.Owner != session.OwnerUnknown || stopsSent(old) != before {
+		t.Fatalf("release unverified = %+v, %v, %v", rel, err, old.commands())
+	}
+
+	// A run on another upstream port is not ours either.
+	svc := newFakeService()
+	b := newTestAdapter(t, svc)
+	if _, err := b.Apply(t.Context(), dep, intent); err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	svc.corePort = dep.PrivilegedSocksPort + 1
+	svc.mu.Unlock()
+	if obs, _ := b.Observe(t.Context(), &dep, &intent); obs.Owner != session.OwnerExternal {
+		t.Fatalf("observe other port = %+v", obs)
+	}
+	before = stopsSent(svc)
+	if _, err := b.Release(t.Context()); err != nil || stopsSent(svc) != before {
+		t.Fatalf("release other port = %v, %v", err, svc.commands())
 	}
 }

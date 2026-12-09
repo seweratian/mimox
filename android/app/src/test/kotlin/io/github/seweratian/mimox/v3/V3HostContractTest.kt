@@ -69,6 +69,17 @@ class V3HostContractTest {
     }
 
     @Test
+    fun everyGrantAndRevocationNamesANewEpoch() {
+        val start = gate.current()
+        assertEquals(start, gate.admit())
+        assertEquals(start + 1, gate.revoke())
+        assertEquals("a revoked gate still reports its epoch", start + 1, gate.current())
+        assertEquals(start + 2, gate.grant())
+        assertEquals(start + 2, gate.admit())
+        assertEquals(start + 3, gate.grant())
+    }
+
+    @Test
     fun revocationDuringTheNativeStartIsReportedForAnImmediateStop() {
         val lease = gate.adopt(gate.admit()!!, fd = 46)!!
         val outcome = gate.start(lease) { gate.revoke(); null }
@@ -141,9 +152,10 @@ class V3HostContractTest {
     fun withoutThePackagedLibraryTheBridgeDegradesInsteadOfCrashing() {
         val files = File("files")
         assertEquals(File(File(files, "v3"), "mimoxd.sock"), V3ControlPlaneBridge.socket(files))
-        val result = V3ControlPlaneBridge.start(files, V3UnwiredHost)
+        val result = V3ControlPlaneBridge.start(files, V3UnwiredHost, epoch = 0)
         assertTrue(result.toString(), result is V3BridgeResult.Unavailable)
-        assertTrue(V3ControlPlaneBridge.notifyVpnRevoked() is V3BridgeResult.Unavailable)
+        assertTrue(V3ControlPlaneBridge.notifyVpnRevoked(epoch = 1) is V3BridgeResult.Unavailable)
+        assertTrue(V3ControlPlaneBridge.notifyVpnState(V3Grant.GRANTED, epoch = 2) is V3BridgeResult.Unavailable)
         assertNull(V3ControlPlaneBridge.version())
         assertNotNull((result as V3BridgeResult.Unavailable).reason)
     }

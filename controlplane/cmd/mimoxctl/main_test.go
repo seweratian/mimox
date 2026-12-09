@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -242,7 +243,12 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(api.LegacyMigrationResponse{CatalogEpoch: 3, Profiles: 2, Nodes: 8, Overrides: 1, Rules: 4})
+			if !gotMig.Replace {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "CatalogNotEmpty", "message": "the V3 catalog already has data", "profiles": "1"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.LegacyMigrationResponse{CatalogEpoch: 3, Profiles: 2, Nodes: 8, Overrides: 1, Rules: 4, BackupPath: "backups/pre-migration-x.zip"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -293,10 +299,15 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := run(t.Context(), []string{"--data-dir", dir, "migrate", "legacy", "--db", "/tmp/mimox.sqlite", "--legacy-data-dir", "/tmp/data"}, &out, &bytes.Buffer{}); err != nil {
+	err = run(t.Context(), []string{"--data-dir", dir, "migrate", "legacy", "--db", "/tmp/mimox.sqlite", "--legacy-data-dir", "/tmp/data"}, &out, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "CatalogNotEmpty") || !strings.Contains(err.Error(), "--replace") {
+		t.Fatalf("migrate over a non-empty catalog = %v", err)
+	}
+	if err := run(t.Context(), []string{"--data-dir", dir, "migrate", "legacy", "--db", "/tmp/mimox.sqlite", "--legacy-data-dir", "/tmp/data", "--replace"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(out.Bytes(), []byte("profiles 2  nodes 8  overrides 1  rules 4")) {
+	if !gotMig.Replace || !bytes.Contains(out.Bytes(), []byte("profiles 2  nodes 8  overrides 1  rules 4")) ||
+		!bytes.Contains(out.Bytes(), []byte("backups/pre-migration-x.zip")) {
 		t.Fatalf("migrate output = %q", out.String())
 	}
 

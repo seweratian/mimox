@@ -108,6 +108,31 @@ func unavailableResource(requested bool, code, message string) session.ResourceF
 	}
 }
 
+// unownedRun describes a running service whose run this control plane
+// cannot prove it started: nothing recorded (External), a different mode
+// (Mixed), a recorded run that is gone (External: the service restarted or
+// another client started it again), or no run ID to compare (Unknown).
+func unownedRun(receipt *ownershipReceipt, resp Response) session.ResourceFact {
+	mode := observedMode(resp)
+	fact := session.ResourceFact{Observed: session.ResourceOn, Owner: session.OwnerExternal, Target: mode}
+	reason := func(code, msg string) *session.ResourceReason {
+		return &session.ResourceReason{Code: code, Stage: privilegedStage, Message: msg}
+	}
+	switch {
+	case receipt == nil:
+		fact.Reason = reason("ExternalConflict", fmt.Sprintf("mimox-svc is already running %s outside this control plane", mode))
+	case receipt.Mode != mode:
+		fact.Owner = session.OwnerMixed
+		fact.Reason = reason("ExternalConflict", fmt.Sprintf("mimox-svc is running %s instead of owned mode %s", mode, receipt.Mode))
+	case receipt.RunID == "":
+		fact.Owner = session.OwnerUnknown
+		fact.Reason = reason("OwnershipUnverified", fmt.Sprintf("mimox-svc runs %s but MimoX has no run ID proving it started it", mode))
+	default:
+		fact.Reason = reason("ExternalConflict", fmt.Sprintf("mimox-svc runs %s as a different run than the one MimoX started", mode))
+	}
+	return fact
+}
+
 // Observe reads mimox-svc status and compares it against the private ownership receipt.
 func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, intent *session.PrivilegedIntent) (session.ResourceFact, error) {
 	a.mu.Lock()
@@ -181,35 +206,13 @@ func (a *Adapter) observeLocked(ctx context.Context, deployment *session.Deploym
 	}
 
 	// Service is actively running (TUN or Proxify).
-	if receipt == nil {
-		fact := session.ResourceFact{
-			Requested: requested,
-			Observed:  session.ResourceOn,
-			Owner:     session.OwnerExternal,
-			Target:    mode,
-		}
-		if requested {
-			fact.Reason = &session.ResourceReason{
-				Code:    "ExternalConflict",
-				Stage:   privilegedStage,
-				Message: fmt.Sprintf("mimox-svc is already running %s outside this control plane", mode),
-			}
+	if !receipt.owns(resp) {
+		fact := unownedRun(receipt, resp)
+		fact.Requested = requested
+		if receipt == nil && !requested {
+			fact.Reason = nil
 		}
 		return fact, nil
-	}
-
-	if receipt.Mode != mode {
-		return session.ResourceFact{
-			Requested: requested,
-			Observed:  session.ResourceOn,
-			Owner:     session.OwnerMixed,
-			Target:    mode,
-			Reason: &session.ResourceReason{
-				Code:    "ExternalConflict",
-				Stage:   privilegedStage,
-				Message: fmt.Sprintf("mimox-svc is running %s instead of owned mode %s", mode, receipt.Mode),
-			},
-		}, nil
 	}
 
 	fact := session.ResourceFact{
@@ -288,25 +291,10 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 	}
 
 	currentMode := observedMode(status)
-	if currentMode != session.PrivilegedOff && receipt == nil {
-		msg := fmt.Sprintf("mimox-svc is already running %s outside this control plane", currentMode)
-		return session.ResourceFact{
-			Requested: true,
-			Observed:  session.ResourceOn,
-			Owner:     session.OwnerExternal,
-			Target:    currentMode,
-			Reason:    &session.ResourceReason{Code: "ExternalConflict", Stage: privilegedStage, Message: msg},
-		}, errors.New(msg)
-	}
-	if currentMode != session.PrivilegedOff && receipt != nil && receipt.Mode != currentMode {
-		msg := fmt.Sprintf("mimox-svc is running %s instead of owned mode %s", currentMode, receipt.Mode)
-		return session.ResourceFact{
-			Requested: true,
-			Observed:  session.ResourceOn,
-			Owner:     session.OwnerMixed,
-			Target:    currentMode,
-			Reason:    &session.ResourceReason{Code: "ExternalConflict", Stage: privilegedStage, Message: msg},
-		}, errors.New(msg)
+	if currentMode != session.PrivilegedOff && !receipt.owns(status) {
+		fact := unownedRun(receipt, status)
+		fact.Requested = true
+		return fact, errors.New(fact.Reason.Message)
 	}
 
 	// TUN and Proxify are mutually exclusive in mimox-svc: stop the previous
@@ -379,7 +367,7 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 			switch mode := observedMode(st); {
 			case mode == session.PrivilegedOff:
 				_ = a.removeReceipt()
-			case receipt != nil && mode == receipt.Mode:
+			case receipt.owns(st):
 				_ = a.saveReceipt(*receipt)
 			}
 		}
@@ -388,6 +376,24 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 			fact.Reason = &session.ResourceReason{Code: "ApplyFailed", Stage: privilegedStage, Message: err.Error()}
 		}
 		return fact, err
+	}
+	if resp.RunID == "" {
+		// An older mimox-svc names no run; the pending receipt stays so the
+		// run is reported as unverified and never stopped on a guess.
+		msg := "mimox-svc did not return a run ID; update the service so MimoX can prove ownership"
+		fact, _ := a.observeLocked(ctx, &d, &intent)
+		fact.Reason = &session.ResourceReason{Code: "OwnershipUnverified", Stage: privilegedStage, Message: msg}
+		return fact, errors.New(msg)
+	}
+	nextReceipt.RunID, nextReceipt.CorePort = resp.RunID, resp.CorePort
+	if err := a.saveReceipt(nextReceipt); err != nil {
+		return session.ResourceFact{
+			Requested: true,
+			Observed:  session.ResourceOn,
+			Owner:     session.OwnerUnknown,
+			Target:    nextReceipt.Target,
+			Reason:    &session.ResourceReason{Code: "ReceiptFailed", Stage: privilegedStage, Message: err.Error()},
+		}, err
 	}
 
 	fact, obsErr := a.observeLocked(ctx, &d, &intent)
@@ -459,15 +465,23 @@ func (a *Adapter) releaseLocked(ctx context.Context) (session.ResourceFact, erro
 		}, nil
 	}
 
-	if currentMode != session.PrivilegedOff && receipt.Mode != currentMode {
-		msg := fmt.Sprintf("mimox-svc runs %s instead of owned mode %s; refusing to overwrite external takeover", currentMode, receipt.Mode)
-		return session.ResourceFact{
-			Requested: false,
-			Observed:  session.ResourceOn,
-			Owner:     session.OwnerMixed,
-			Target:    currentMode,
-			Reason:    &session.ResourceReason{Code: "ExternalConflict", Stage: privilegedStage, Message: msg},
-		}, errors.New(msg)
+	if currentMode != session.PrivilegedOff && !receipt.owns(status) {
+		// Never stop a run MimoX cannot prove it started.
+		fact := unownedRun(receipt, status)
+		if fact.Owner == session.OwnerExternal {
+			// The recorded run is gone: nothing of ours is left to release.
+			if err := a.removeReceipt(); err != nil {
+				return session.ResourceFact{
+					Requested: false,
+					Observed:  session.ResourceOn,
+					Owner:     session.OwnerUnknown,
+					Target:    currentMode,
+					Reason:    &session.ResourceReason{Code: "ReceiptFailed", Stage: privilegedStage, Message: err.Error()},
+				}, err
+			}
+			return fact, nil
+		}
+		return fact, errors.New(fact.Reason.Message)
 	}
 
 	if status.Running {

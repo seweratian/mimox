@@ -44,6 +44,9 @@ class V3Controller extends ChangeNotifier {
   V3TrafficSnapshot? trafficSnapshot;
   V3LegacyMigrationResult? lastMigrationResult;
 
+  /// The daemon's code for [lastError] from the last guarded action.
+  String? lastErrorCode;
+
   /// Desktop preference: hide to tray on window close button instead of exit.
   bool closeToTray = true;
 
@@ -589,15 +592,19 @@ class V3Controller extends ChangeNotifier {
     return ok;
   }
 
+  /// Null on failure, with [lastErrorCode] `CatalogNotEmpty` when the
+  /// catalog has data and [replace] was not confirmed.
   Future<V3LegacyMigrationResult?> migrateLegacy({
     required String dbPath,
     String? legacyDataDir,
+    bool replace = false,
   }) async {
     V3LegacyMigrationResult? result;
     await _guard(() async {
       result = await api.migrateLegacy(
         dbPath: dbPath,
         legacyDataDir: legacyDataDir,
+        replace: replace,
       );
       lastMigrationResult = result;
       selectedProfileId = null;
@@ -636,8 +643,10 @@ class V3Controller extends ChangeNotifier {
     try {
       await action();
       lastError = null;
+      lastErrorCode = null;
     } on V3ApiException catch (e) {
       lastError = _describe(e);
+      lastErrorCode = e.code;
       if (e.staleGeneration || e.code == 'StaleEpoch') {
         // Someone else changed the session; show what it is now.
         try {
@@ -648,6 +657,7 @@ class V3Controller extends ChangeNotifier {
       }
     } on FormatException catch (e) {
       lastError = 'InvalidResponse: ${e.message}';
+      lastErrorCode = null;
     } finally {
       busy = false;
       _notify();

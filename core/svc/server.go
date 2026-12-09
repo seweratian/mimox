@@ -3,6 +3,8 @@ package svc
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,14 @@ type Response struct {
 	Engine string `json:"engine,omitempty"`
 	// Ndis: the Windows Packet Filter driver answers (status; version 4).
 	Ndis bool `json:"ndis,omitempty"`
+	// RunID names the running TUN or process proxy: a fresh random value
+	// on every successful start or proxify, empty when nothing runs. A
+	// client proves it still owns the run by comparing it with the one its
+	// own command got back. Older services leave it out.
+	RunID string `json:"run_id,omitempty"`
+	// CorePort is the upstream SOCKS port of the current run (never the
+	// account or password).
+	CorePort int `json:"core_port,omitempty"`
 }
 
 // Proxifier runs the process proxy without TUN (M6a, core/proxifier on
@@ -98,6 +108,15 @@ type Handler struct {
 	preq    *TunRequest // running process proxy
 	stopped string
 	stopDog chan struct{}
+	runID   string
+}
+
+func newRunID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err) // crypto/rand does not fail on supported platforms
+	}
+	return hex.EncodeToString(b[:])
 }
 
 func defaultDial(port int) error {
@@ -117,8 +136,10 @@ func (h *Handler) Handle(r Request) Response {
 		if h.req != nil {
 			out.Rules = len(h.req.Rules)
 			out.Only = h.req.Only
+			out.RunID, out.CorePort = h.runID, h.req.CorePort
 		}
 		if h.preq != nil {
+			out.RunID, out.CorePort = h.runID, h.preq.CorePort
 			out.Rules = len(h.preq.Rules)
 			out.Stats = h.Proxy.Stats()
 			out.Engine = h.preq.Engine
@@ -168,6 +189,7 @@ func (h *Handler) Handle(r Request) Response {
 		}
 		t := *r.Tun
 		h.req = &t
+		h.runID = newRunID()
 		h.stopped = ""
 		h.watch(t.CorePort)
 		h.watchChildren()
@@ -218,6 +240,7 @@ func (h *Handler) Handle(r Request) Response {
 			}
 		}
 		h.preq = &t
+		h.runID = newRunID()
 		h.stopped = ""
 		h.watch(t.CorePort)
 		h.watchChildren()
@@ -244,6 +267,7 @@ func (h *Handler) stopLocked(why string) {
 	}
 	h.req = nil
 	h.preq = nil
+	h.runID = ""
 	h.stopped = why
 }
 

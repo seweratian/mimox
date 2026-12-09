@@ -28,6 +28,7 @@ class V3ApiException implements Exception {
   bool get sessionInactive => code == 'SessionInactive';
   bool get runtimeChanged => code == 'RuntimeChanged';
   bool get profileInUse => code == 'ProfileInUse';
+  bool get catalogNotEmpty => code == 'CatalogNotEmpty';
 
   @override
   String toString() => '$code: $message';
@@ -621,6 +622,7 @@ class V3LegacyMigrationResult {
     required this.nodes,
     required this.overrides,
     required this.rules,
+    this.backupPath,
   });
 
   V3LegacyMigrationResult.fromJson(Map<String, dynamic> j)
@@ -628,13 +630,18 @@ class V3LegacyMigrationResult {
       profiles = _counter(j['profiles'] ?? '0', 'profiles'),
       nodes = _counter(j['nodes'] ?? '0', 'nodes'),
       overrides = _counter(j['overrides'] ?? '0', 'overrides'),
-      rules = _counter(j['rules'] ?? '0', 'rules');
+      rules = _counter(j['rules'] ?? '0', 'rules'),
+      backupPath = j['backupPath'] as String?;
 
   final String catalogEpoch;
   final String profiles;
   final String nodes;
   final String overrides;
   final String rules;
+
+  /// Backup of the replaced catalog, relative to the daemon's data
+  /// directory; null when the catalog was empty.
+  final String? backupPath;
 }
 
 class V3PrivilegedRule {
@@ -749,9 +756,14 @@ abstract interface class V3Api {
 
   /// Restores an archive; returns the new catalog epoch.
   Future<String> importBackup(List<int> data, {String passphrase});
+
+  /// Imports the legacy database. A catalog that already has data is
+  /// refused with `CatalogNotEmpty` unless [replace] confirms overwriting it;
+  /// the daemon backs it up first.
   Future<V3LegacyMigrationResult> migrateLegacy({
     required String dbPath,
     String? legacyDataDir,
+    bool replace = false,
   });
   Future<String> upsertOverride({
     String? id,
@@ -1151,6 +1163,7 @@ class V3Client implements V3Api {
   Future<V3LegacyMigrationResult> migrateLegacy({
     required String dbPath,
     String? legacyDataDir,
+    bool replace = false,
   }) async => V3LegacyMigrationResult.fromJson(
     _object(
       await _json(
@@ -1160,6 +1173,7 @@ class V3Client implements V3Api {
           'dbPath': dbPath,
           if (legacyDataDir != null && legacyDataDir.isNotEmpty)
             'legacyDataDir': legacyDataDir,
+          if (replace) 'replace': true,
         },
       ),
       'legacy migration',
@@ -1249,6 +1263,13 @@ class V3Client implements V3Api {
         'hidden': ?hidden,
       },
     );
+  }
+
+  /// Asks a daemon that owns its process to release everything and exit,
+  /// as SIGTERM would (`daemon.shutdown`); Windows has no SIGTERM for a
+  /// console-less child.
+  Future<void> shutdownDaemon() async {
+    await _json('POST', '/v1/daemon/shutdown');
   }
 
   @override
