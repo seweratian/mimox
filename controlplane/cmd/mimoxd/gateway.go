@@ -26,6 +26,8 @@ type gatewayFlags struct {
 	// the other management ports so a takeover never cuts the router off
 	// from its remote clients; 0 when remote control is off.
 	remotePort int
+	// helper is the mimox-gateway socket; empty runs nft in this process.
+	helper string
 }
 
 func addGatewayFlags(flags *flag.FlagSet) *gatewayFlags {
@@ -38,7 +40,8 @@ func addGatewayFlags(flags *flag.FlagSet) *gatewayFlags {
 	flags.BoolVar(&g.ipv6, "gateway-ipv6", false, "take over IPv6")
 	flags.IntVar(&g.redirectPort, "gateway-redirect-port", 7892, "engine TCP redirect inbound")
 	flags.IntVar(&g.dnsPort, "gateway-dns-port", 0, "engine DNS inbound; 0 leaves LAN DNS alone")
-	flags.UintVar(&g.mark, "gateway-mark", 0x162, "routing mark on the engine's own traffic")
+	flags.UintVar(&g.mark, "gateway-mark", 0x162, "routing mark on the engine's own traffic (used with --gateway-router-self)")
+	flags.StringVar(&g.helper, "gateway-helper", "", "mimox-gateway Unix socket; nft then runs in that root helper, not in mimoxd")
 	return g
 }
 
@@ -106,12 +109,24 @@ func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags, engine *
 		if err != nil {
 			return nil, fmt.Errorf("gateway: %w", err)
 		}
-		if err := engine.EnableGateway(stockengine.Gateway{
-			RedirPort: spec.RedirectPort, DNSPort: spec.DNSPort, RoutingMark: spec.RoutingMark,
-		}); err != nil {
+		if err := engine.EnableGateway(engineGateway(spec)); err != nil {
 			return nil, err
+		}
+		if g.helper != "" {
+			return openwrt.NewHelperClient(g.helper, spec)
 		}
 		return openwrt.New(dir, spec, openwrt.ExecRunner{})
 	}
 	return nil, fmt.Errorf("unknown capture mode %q (auto, none or %s)", mode, gatewayMode)
+}
+
+// engineGateway is the engine side of spec. The mark only exempts the
+// engine's own sockets from the router-self (output) chain, so a LAN-only
+// gateway sets none and its engines need no CAP_NET_ADMIN.
+func engineGateway(spec openwrt.GatewaySpec) stockengine.Gateway {
+	g := stockengine.Gateway{RedirPort: spec.RedirectPort, DNSPort: spec.DNSPort}
+	if spec.RouterSelf {
+		g.RoutingMark = spec.RoutingMark
+	}
+	return g
 }

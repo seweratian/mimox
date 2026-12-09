@@ -76,3 +76,26 @@ UCI 的配置读写、netifd 的接口状态和 firewall4 的规则生成均由�
 任何角色远程都不能调用 `/v1/daemon/shutdown`、`/v1/migration/legacy` 与 `/v1/remote/*`；令牌管理只走本机接口（CLI 与 LuCI 经 rpcd）。带 `Origin` 头的请求一律 403，防止网页借用浏览器发起请求；同一来源连续 5 次认证失败后锁定 1 分钟（429）。LuCI 的远程配对是独立 ACL 组 `luci-app-mimox-remote`，读状态与签发／撤销令牌分开授权。
 
 **客户端隔离。** 切到远程设备时，界面顶部常驻“正在控制远程设备：名称（地址 · 角色）”提示条与“切回本机”按钮。远程控制器不接宿主桥、不强制系统代理，从不调用 Android `prepareVpn()`；系统代理一项标为“网关接管 / 系统代理”，作用于路由器。旧库迁移、首次迁移提示、关闭到托盘只属于本机，远程时不显示。切回本机或退出应用只关闭与路由器的连接，从不向路由器发送 `stop` 或 `shutdown`；路由器上的会话照常运行。没有保存任何远程设备时界面与以前完全相同，仅设置页底部多一张“远程设备（OpenWrt）”卡片。
+
+## 7. 网关特权助手、自动重连与即时对账（V3-F2b）
+
+**进程拆分。** 开启 `gateway_enabled` 后，procd 运行两个实例：
+
+| 实例 | 用户 | 职责 |
+|---|---|---|
+| `mimox-gateway`（`/usr/libexec/mimox/mimox-gateway`，包 `mimox-gateway`） | root | 只持有 `inet mimox_gateway` 一张表：加载、读回、修复、释放；回执在 `/var/run/mimox/gateway` |
+| `mimoxd` | `run_user`（默认 `mimox`） | 资料、编译、引擎、会话；经 `--gateway-helper /var/run/mimox/gateway.sock` 驱动助手 |
+
+助手协议 v1 为一行一条 JSON，上限 64 KiB，未知字段即拒；只有 `capabilities`、`observe`、`apply`、`release`、`repair`（`restoreOriginal`／`keepCurrent`）五个动作。请求只带结构化 `GatewaySpec` 与几个布尔量，助手自己重新 `Normalize()` 并生成规则，不接受 Shell、路径、nft 文本或部署内容。Linux 上以 `SO_PEERCRED` 核对对端：只有 root 和 `--allow-user` 指定的用户能连，其他 UID 在读请求前即断开；套接字为 0600、属主为该用户。助手链接的包由 `isolation_test.go` 限定：不含资料库、策略、编译器、备份、API、引擎适配、脚本、SQLite、goja、`x/crypto`。
+
+助手收到 SIGTERM 时删除自己加载的表再退出。因此单独重启助手会撤掉接管，mimoxd 的会话随后显示接管缺失（降级），需在界面或 `mimoxctl session sysproxy on` 重新开启；`/etc/init.d/mimox restart` 则整体重来。助手不可达时 mimoxd 不崩溃：能力报告不支持网关接管，观察回执为“不可用（HelperUnavailable）”，开启接管返回明确错误。
+
+**运行用户。** `router_self '0'`（只接管 LAN 转发）时 mimoxd 与引擎以 `mimox` 运行，引擎不设 `routing-mark`、Xray 出站不设 `mark`，无需任何特权。只有 `router_self '1'`（接管路由器自身流量）需要用这个标记豁免引擎自己的连接，因而要求 `run_user 'root'`，init 脚本会检查。
+
+**自动重连。** `option auto_reconnect '1'` 给 mimoxd 加 `--auto-reconnect`（默认关闭，桌面端不受影响）。会话进入运行（或引擎在运行的降级）时，日志式会话状态记下 `{catalogEpoch, profileId, systemProxy}`；用户显式断开成功后清除；关机或崩溃不清除。重启后、管理端口就绪后异步执行：资料代次相同且该资料仍存在时，以原来的网关接管开关提交一次普通 `start`。资料被恢复或迁移过（代次变了）、资料已删除、启动失败（例如断网又无缓存），一律只写日志、保持空闲，管理接口照常服务；失败时意向保留，下次启动再试。配置了助手时最多等它 15 秒再提交，避免开机时抢在助手监听之前。
+
+**即时对账。** 非 Windows 平台上 mimoxd 把 SIGHUP 当作“立即对账”：重新观察引擎与接管，必要时重新加载被清掉的表，不重启核心；连续多个信号合并为一次。`/etc/hotplug.d/iface/95-mimox` 在 netifd 的 `ifup`／`ifupdate` 事件中、服务启用且网关开启时，经 `ubus call service signal` 给运行中的 mimoxd 发 SIGHUP，从不启动或重启它。`fw4 reload`／`service firewall restart` 不经接口热插拔，也不在 `procd_add_reload_trigger` 内（避免每次防火墙重载都重启引擎）：被删除的表由 30 秒周期对账补回，需要立即生效时执行
+
+```sh
+ubus call service signal '{"name":"mimox","instance":"mimoxd","signal":1}'
+```

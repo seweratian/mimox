@@ -67,3 +67,29 @@ func TestCaptureModeSelectsGatewayOnlyExplicitly(t *testing.T) {
 		t.Fatalf("gateway spec = %+v", spec)
 	}
 }
+
+func TestGatewayHelperAndMark(t *testing.T) {
+	if _, err := captureFor(t, "--capture-mode=none", "--gateway-helper=/var/run/mimox/gateway.sock"); err == nil ||
+		!strings.Contains(err.Error(), "--gateway-helper") {
+		t.Fatalf("helper accepted without gateway mode: %v", err)
+	}
+	lan := openwrt.GatewaySpec{LanSubnets: []string{"192.168.1.0/24"}, IPv4: true, RedirectPort: 7892, RoutingMark: 0x162}
+	if g := engineGateway(lan); g.RoutingMark != 0 || g.RedirPort != 7892 {
+		t.Fatalf("LAN-only gateway engine = %+v, want no mark", g)
+	}
+	lan.RouterSelf = true
+	if g := engineGateway(lan); g.RoutingMark != 0x162 {
+		t.Fatalf("router-self gateway engine = %+v, want the mark", g)
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	capture, err := captureFor(t, "--capture-mode="+gatewayMode, "--gateway-lan=192.168.1.0/24",
+		"--gateway-helper=/var/run/mimox/gateway.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client, ok := capture.(*openwrt.HelperClient); !ok || client.Spec().RedirectPort != 7892 {
+		t.Fatalf("helper capture = %T", capture)
+	}
+}

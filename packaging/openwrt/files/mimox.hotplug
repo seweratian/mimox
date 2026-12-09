@@ -1,0 +1,14 @@
+#!/bin/sh
+# /etc/hotplug.d/iface/95-mimox: when an interface comes up or changes
+# (netifd), ask a running mimoxd to reconcile the gateway at once. It sends
+# SIGHUP through procd, which signals only a running instance: mimoxd is
+# never started or restarted from here.
+
+case "$ACTION" in
+ifup|ifupdate) ;;
+*) exit 0 ;;
+esac
+[ "$(uci -q get mimox.main.enabled)" = 1 ] || exit 0
+[ "$(uci -q get mimox.main.gateway_enabled)" = 1 ] || exit 0
+ubus call service signal '{"name":"mimox","instance":"mimoxd","signal":1}' >/dev/null 2>&1
+exit 0

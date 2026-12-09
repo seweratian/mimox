@@ -103,7 +103,7 @@ func TestEnableGatewayValidates(t *testing.T) {
 		{RedirPort: 0, RoutingMark: 1},
 		{RedirPort: 7892, DNSPort: 7892, RoutingMark: 1},
 		{RedirPort: 7892, DNSPort: 70000, RoutingMark: 1},
-		{RedirPort: 7892},
+		{RedirPort: 7892, RoutingMark: 1 << 31},
 	} {
 		if err := adapter.EnableGateway(bad); err == nil {
 			t.Errorf("accepted %+v", bad)
@@ -163,5 +163,29 @@ func TestGatewayMarksXrayOutbounds(t *testing.T) {
 	}
 	if strings.Contains(string(extract(nil)), `"mark"`) {
 		t.Fatal("Xray outbounds marked without a gateway")
+	}
+}
+
+// A LAN-only gateway never redirects the router's own traffic, so the
+// engines set no mark and need no CAP_NET_ADMIN, even if the profile has one.
+func TestGatewayWithoutMarkSetsNone(t *testing.T) {
+	cfg := catalog.Config{"mixed-port": 7890, "routing-mark": 9}
+	resources, err := renderWithGateway(t, cfg, &Gateway{RedirPort: 7892})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resources.close()
+	if strings.Contains(string(resources.mihomo), "routing-mark") {
+		t.Fatalf("unmarked gateway kept a routing mark: %s", resources.mihomo)
+	}
+	if !strings.Contains(string(resources.mihomo), "mimox-gateway") {
+		t.Fatal("gateway inbound missing")
+	}
+	var plugin any = catalog.Config{"outbounds": []any{catalog.Config{"protocol": "freedom"}}}
+	if err := markXrayOutbounds(plugin, &Gateway{RedirPort: 7892}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := json.Marshal(plugin); strings.Contains(string(data), "mark") {
+		t.Fatalf("unmarked gateway marked Xray: %s", data)
 	}
 }

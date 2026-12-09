@@ -8,6 +8,8 @@ STOP=10
 USE_PROCD=1
 
 PROG=/usr/bin/mimoxd
+HELPER=/usr/libexec/mimox/mimox-gateway
+HELPER_SOCKET=/var/run/mimox/gateway.sock
 
 append_csv() {
 	csv="${csv:+$csv,}$1"
@@ -41,6 +43,7 @@ gateway_args() {
 
 start_service() {
 	local enabled data_dir mihomo_bin xray_bin listen run_user gateway_enabled remote_enabled remote_listen
+	local router_self auto_reconnect
 
 	config_load mimox
 	config_get_bool enabled main enabled 0
@@ -53,6 +56,8 @@ start_service() {
 	config_get_bool gateway_enabled main gateway_enabled 0
 	config_get_bool remote_enabled main remote_enabled 0
 	config_get remote_listen main remote_listen ''
+	config_get_bool auto_reconnect main auto_reconnect 0
+	config_get_bool router_self gateway router_self 0
 
 	case "$data_dir" in
 	/*) ;;
@@ -62,8 +67,14 @@ start_service() {
 		logger -t mimox "data_dir must not be a symbolic link"
 		return 1
 	fi
-	if [ "$gateway_enabled" = 1 ] && [ "$run_user" != root ]; then
-		logger -t mimox "gateway_enabled needs run_user root (nftables and the engine routing mark)"
+	# nftables always runs in the root helper. Only router_self needs the
+	# engines' routing mark, and so run_user root.
+	if [ "$gateway_enabled" = 1 ] && [ ! -x "$HELPER" ]; then
+		logger -t mimox "gateway_enabled needs the mimox-gateway package"
+		return 1
+	fi
+	if [ "$gateway_enabled" = 1 ] && [ "$router_self" = 1 ] && [ "$run_user" != root ]; then
+		logger -t mimox "gateway router_self needs run_user root (the engine routing mark)"
 		return 1
 	fi
 	if [ "$remote_enabled" = 1 ] && [ -z "$remote_listen" ]; then
@@ -77,12 +88,26 @@ start_service() {
 	mkdir -p "$data_dir" || return 1
 	chown -R "$run_user" "$data_dir" && chmod 0700 "$data_dir" || return 1
 
+	if [ "$gateway_enabled" = 1 ]; then
+		# The privileged half: owns the nftables table and answers only
+		# root and run_user on its socket.
+		procd_open_instance mimox-gateway
+		procd_set_param command "$HELPER" --socket "$HELPER_SOCKET" --state-dir /var/run/mimox/gateway --allow-user "$run_user"
+		procd_set_param respawn 3600 5 5
+		# It removes its table on SIGTERM.
+		procd_set_param term_timeout 30
+		procd_set_param stdout 1
+		procd_set_param stderr 1
+		procd_close_instance
+	fi
+
 	procd_open_instance mimoxd
 	procd_set_param command "$PROG" --data-dir "$data_dir" --mihomo-bin "$mihomo_bin" --xray-bin "$xray_bin"
 	[ -n "$listen" ] && procd_append_param command --listen "$listen"
 	[ "$remote_enabled" = 1 ] && procd_append_param command --remote-listen "$remote_listen"
+	[ "$auto_reconnect" = 1 ] && procd_append_param command --auto-reconnect
 	if [ "$gateway_enabled" = 1 ]; then
-		procd_append_param command --capture-mode openwrt-gateway
+		procd_append_param command --capture-mode openwrt-gateway --gateway-helper "$HELPER_SOCKET"
 		gateway_args
 	else
 		procd_append_param command --capture-mode none
@@ -97,6 +122,10 @@ start_service() {
 	procd_close_instance
 }
 
+# Interface changes reach mimoxd as SIGHUP from /etc/hotplug.d/iface/95-mimox.
+# A firewall reload (fw4 reload, or `service firewall restart`) drops the
+# MimoX table without restarting mimoxd; its 30 s reconcile reloads it, or
+# at once with `ubus call service signal '{"name":"mimox","signal":1}'`.
 service_triggers() {
 	procd_add_reload_trigger mimox
 }

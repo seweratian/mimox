@@ -2,7 +2,10 @@ package openwrt
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -71,6 +74,106 @@ func TestRealNftablesInNamespace(t *testing.T) {
 			requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
 		})
 	}
+}
+
+// TestRealHelperOverUnixSocket drives the real nft through the helper on a
+// real Unix socket, with the SO_PEERCRED check, as mimoxd does on a router.
+func TestRealHelperOverUnixSocket(t *testing.T) {
+	namespace := os.Getenv("MIMOX_NFT_NETNS")
+	if namespace == "" {
+		t.Skip("set MIMOX_NFT_NETNS to an existing network namespace (needs sudo and nft)")
+	}
+	runner := netnsRunner{namespace}
+	serve := func(allow uint32) (*HelperServer, string) {
+		server, err := NewHelperServer(t.TempDir(), runner, allow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		socket := filepath.Join(t.TempDir(), "gateway.sock")
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- server.Serve(ctx, listener) }()
+		t.Cleanup(func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+			_, _ = server.Release(context.Background())
+		})
+		return server, socket
+	}
+	uid := uint32(os.Getuid())
+	server, socket := serve(uid)
+	spec := GatewaySpec{LanSubnets: []string{"192.168.1.0/24"}, IPv4: true, RedirectPort: 7892, RoutingMark: 1}
+	client, err := NewHelperClient(socket, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !client.Capabilities().SystemProxySupported {
+		t.Fatal("helper with nft is not supported")
+	}
+	fact, err := client.Apply(t.Context(), deployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMimoX, "")
+	if fact, err = client.Observe(t.Context(), &deployment, true); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMimoX, "")
+	if _, err := runner.Run(t.Context(), "nft", []string{"add", "rule", TableFamily, TableName,
+		firstChain(render(normalized(t, spec))), "meta", "l4proto", "udp", "return"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fact, err = client.Observe(t.Context(), &deployment, true); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMixed, "ExternalConflict")
+	if fact, err = client.Repair(t.Context(), "restoreOriginal"); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
+	if _, err := client.Apply(t.Context(), deployment); err != nil {
+		t.Fatal(err)
+	}
+	if fact, err = client.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
+	// The helper's own shutdown release finds nothing left to remove.
+	if fact, err = server.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
+
+	if uid == 0 {
+		t.Log("running as root: the refused-user case needs a non-root test user")
+		return
+	}
+	_, refusedSocket := serve(uid + 1)
+	refused, err := NewHelperClient(refusedSocket, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused.Capabilities().SystemProxySupported {
+		t.Fatal("helper answered a user it does not allow")
+	}
+	if _, err := refused.Apply(t.Context(), deployment); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("apply by a refused user: %v", err)
+	}
+}
+
+func normalized(t *testing.T, spec GatewaySpec) GatewaySpec {
+	t.Helper()
+	normal, err := spec.Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return normal
 }
 
 func firstChain(ruleset string) string {

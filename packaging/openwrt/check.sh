@@ -1,6 +1,6 @@
 #!/bin/sh
 # Offline checks for the OpenWrt packaging: shell syntax, JSON validity, and
-# pure-Go builds of mimoxd and mimoxctl for the first supported targets with
+# pure-Go builds of mimoxd, mimoxctl and mimox-gateway for the first supported targets with
 # their sizes. Needs only sh, python3 and go; builds into a temporary
 # directory that is removed afterwards.
 set -eu
@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 status=0
 
-for script in "$here/files/mimox.init" "$here/files/mimox.rpcd" "$here/files/mimox-gateway-cleanup" "$here/check.sh"; do
+for script in "$here/files/mimox.init" "$here/files/mimox.rpcd" "$here/files/mimox-gateway-cleanup" "$here/files/mimox.hotplug" "$here/check.sh"; do
 	if sh -n "$script"; then
 		echo "sh -n ok: ${script#"$root"/}"
 	else
@@ -44,9 +44,9 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 out=$(mktemp -d)
-trap 'rm -f "$out"/mimoxd-* "$out"/mimoxctl-*; rmdir "$out"' EXIT
+trap 'rm -f "$out"/mimox*-*; rmdir "$out"' EXIT
 for arch in amd64 arm64; do
-	for cmd in mimoxd mimoxctl; do
+	for cmd in mimoxd mimoxctl mimox-gateway; do
 		(cd "$root/controlplane" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
 			go build -mod=readonly -trimpath -ldflags '-s -w' -o "$out/$cmd-$arch" "./cmd/$cmd") || { status=1; continue; }
 		size=$(wc -c <"$out/$cmd-$arch" | tr -d ' ')

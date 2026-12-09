@@ -15,8 +15,11 @@ type Gateway struct {
 	RedirPort int
 	// DNSPort, when set, serves the profile's DNS on all addresses.
 	DNSPort int
-	// RoutingMark tags mihomo's own outbound sockets so the firewall can
-	// exempt them and never loop the proxy back into itself.
+	// RoutingMark tags mihomo's and Xray's own outbound sockets so the
+	// firewall can exempt them and never loop the proxy back into itself.
+	// Only a takeover of the router's own traffic needs it, and setting it
+	// needs CAP_NET_ADMIN; 0 sets no mark, so a LAN-only gateway engine runs
+	// without privileges.
 	RoutingMark uint32
 }
 
@@ -27,8 +30,8 @@ func (g Gateway) validate() error {
 	if g.RedirPort < 1 || g.RedirPort > 65535 || g.DNSPort < 0 || g.DNSPort > 65535 || g.DNSPort == g.RedirPort {
 		return errors.New("gateway ports must be distinct and within 1-65535")
 	}
-	if g.RoutingMark == 0 || g.RoutingMark > 1<<31-1 {
-		return errors.New("gateway routing mark must be within 1-2147483647")
+	if g.RoutingMark > 1<<31-1 {
+		return errors.New("gateway routing mark must be within 0-2147483647")
 	}
 	return nil
 }
@@ -52,7 +55,11 @@ func renderGateway(config catalog.Config, g *Gateway) error {
 	config["listeners"] = []any{catalog.Config{
 		"name": "mimox-gateway", "type": "redir", "port": g.RedirPort, "listen": "0.0.0.0",
 	}}
-	config["routing-mark"] = int(g.RoutingMark)
+	// The gateway owns the mark: a profile's own would need privileges too.
+	delete(config, "routing-mark")
+	if g.RoutingMark != 0 {
+		config["routing-mark"] = int(g.RoutingMark)
+	}
 	if g.DNSPort == 0 {
 		return nil
 	}
@@ -73,7 +80,7 @@ func hasEntries(value any) bool {
 // markXrayOutbounds gives the Xray side process's own sockets the same mark,
 // so redirecting router traffic cannot loop through Xray back into mihomo.
 func markXrayOutbounds(plugin any, g *Gateway) error {
-	if g == nil {
+	if g == nil || g.RoutingMark == 0 {
 		return nil
 	}
 	cfg, ok := plugin.(catalog.Config)

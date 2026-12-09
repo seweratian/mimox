@@ -41,6 +41,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	return runWithAdapters(ctx, args, stderr, nil, nil)
 }
 
+// hangups is notifyHangup; tests replace it to send a reconcile request.
+var hangups = notifyHangup
+
 func runWithCapture(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter) error {
 	return runWithAdapters(ctx, args, stderr, injected, nil)
 }
@@ -57,6 +60,7 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	disablePrivileged := flags.Bool("disable-privileged", false, "disable Windows mimox-svc privileged capture")
 	remoteListen := flags.String("remote-listen", "", "optional HTTPS remote control listener ip:port (default off)")
 	remoteAllowPublic := flags.Bool("remote-allow-public", false, "allow --remote-listen on a wildcard or public address")
+	reconnect := flags.Bool("auto-reconnect", false, "start again the session left running before the daemon stopped (routers)")
 	gateway := addGatewayFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -184,28 +188,34 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		cancelRequests()
 		<-schedulerDone
 	}()
+	// Inspect re-observes the capture and reloads a gateway table that a
+	// firewall restart dropped, even when no client is polling: at once on
+	// SIGHUP (OpenWrt hotplug) and every 30 seconds in gateway mode.
+	hangup, stopHangup := hangups()
+	defer stopHangup()
+	var tick <-chan time.Time
 	if *captureMode == gatewayMode && injected == nil {
-		// Inspect re-observes the gateway and reloads a table that a
-		// firewall restart dropped, even when no client is polling.
-		reconcileDone := make(chan struct{})
-		go func() {
-			defer close(reconcileDone)
-			reconcile := time.NewTicker(30 * time.Second)
-			defer reconcile.Stop()
-			for {
-				select {
-				case <-requestCtx.Done():
-					return
-				case <-reconcile.C:
-					_, _ = coordinator.Inspect(requestCtx) // faults are published in the snapshot
-				}
-			}
-		}()
-		defer func() {
-			cancelRequests()
-			<-reconcileDone
-		}()
+		reconcile := time.NewTicker(30 * time.Second)
+		defer reconcile.Stop()
+		tick = reconcile.C
 	}
+	reconcileDone := make(chan struct{})
+	go func() {
+		defer close(reconcileDone)
+		for {
+			select {
+			case <-requestCtx.Done():
+				return
+			case <-tick:
+			case <-hangup:
+			}
+			_, _ = coordinator.Inspect(requestCtx) // faults are published in the snapshot
+		}
+	}()
+	defer func() {
+		cancelRequests()
+		<-reconcileDone
+	}()
 	server := &http.Server{
 		Handler:           product,
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },
@@ -236,6 +246,23 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 				err = nil
 			}
 			serveDone <- err
+		}()
+	}
+	if *reconnect {
+		// After the endpoints serve, so a slow or failing start never
+		// blocks the CLI, LuCI or remote control.
+		reconnectDone := make(chan struct{})
+		go func() {
+			defer close(reconnectDone)
+			if gateway.helper != "" && captureAdapter != nil {
+				// At boot procd starts the root helper alongside mimoxd.
+				waitForHelper(requestCtx, captureAdapter, 15*time.Second)
+			}
+			autoReconnect(requestCtx, coordinator, store, stderr)
+		}()
+		defer func() {
+			cancelRequests()
+			<-reconnectDone
 		}()
 	}
 	select {
