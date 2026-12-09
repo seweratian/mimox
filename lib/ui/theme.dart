@@ -97,7 +97,12 @@ const spaceShade = Shade(
 
 /// [space]: dark, in the earth page's colours (Earth mode), whatever the
 /// palette's own dark shade.
-ThemeData buildMimoTheme(Brightness b, {Color? accent, Palette? palette, bool space = false}) {
+ThemeData buildMimoTheme(
+  Brightness b, {
+  Color? accent,
+  Palette? palette,
+  bool space = false,
+}) {
   final pal = palette ?? Mimo.current;
   Mimo.current = pal;
   if (space) b = Brightness.dark;
@@ -176,18 +181,22 @@ ThemeData buildMimoTheme(Brightness b, {Color? accent, Palette? palette, bool sp
     // the system's CJK fallback) draws a number of Chinese characters with
     // the wrong glyph forms.
     fontFamily: Platform.isWindows ? 'Microsoft YaHei UI' : null,
-    fontFamilyFallback: Platform.isWindows ? const ['Microsoft YaHei', 'Segoe UI', 'Segoe UI Emoji'] : null,
+    fontFamilyFallback: Platform.isWindows
+        ? const ['Microsoft YaHei', 'Segoe UI', 'Segoe UI Emoji']
+        : null,
   );
   return t.copyWith(
     // Every pushed page: the same rise-and-fade on all platforms (the
     // platform defaults are barely visible on desktop).
-    pageTransitionsTheme: const PageTransitionsTheme(builders: {
-      TargetPlatform.android: MimoPageTransitions(),
-      TargetPlatform.windows: MimoPageTransitions(),
-      TargetPlatform.linux: MimoPageTransitions(),
-      TargetPlatform.macOS: MimoPageTransitions(),
-      TargetPlatform.iOS: MimoPageTransitions(),
-    }),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: MimoPageTransitions(),
+        TargetPlatform.windows: MimoPageTransitions(),
+        TargetPlatform.linux: MimoPageTransitions(),
+        TargetPlatform.macOS: MimoPageTransitions(),
+        TargetPlatform.iOS: MimoPageTransitions(),
+      },
+    ),
     extensions: [mimo],
     scaffoldBackgroundColor: bg,
     canvasColor: bg,
@@ -354,7 +363,6 @@ ThemeData buildMimoTheme(Brightness b, {Color? accent, Palette? palette, bool sp
   );
 }
 
-
 /// A new page rises a little and fades in over the old one, which dims and
 /// sinks back slightly; popping plays it backwards.
 class MimoPageTransitions extends PageTransitionsBuilder {
@@ -371,8 +379,16 @@ class MimoPageTransitions extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final inT = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
-    final outT = CurvedAnimation(parent: secondaryAnimation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    final inT = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    final outT = CurvedAnimation(
+      parent: secondaryAnimation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
     return AnimatedBuilder(
       animation: Listenable.merge([inT, outT]),
       child: child,
@@ -387,7 +403,10 @@ class MimoPageTransitions extends PageTransitionsBuilder {
               child: b <= 0
                   ? child
                   : ColorFiltered(
-                      colorFilter: ColorFilter.mode(Colors.black.withValues(alpha: 0.18 * b), BlendMode.srcATop),
+                      colorFilter: ColorFilter.mode(
+                        Colors.black.withValues(alpha: 0.18 * b),
+                        BlendMode.srcATop,
+                      ),
                       child: child,
                     ),
             ),

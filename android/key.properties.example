@@ -1,0 +1,14 @@
+# Release signing for the Android app. Copy to android/key.properties
+# (ignored by git) and fill in. storeFile is relative to android/ or
+# absolute. Never commit the real file or the keystore.
+#
+# Without this file the build reads the environment instead:
+#   MIMOX_KEYSTORE_PATH, MIMOX_KEYSTORE_PASSWORD, MIMOX_KEY_ALIAS, MIMOX_KEY_PASSWORD
+#
+# Create a keystore once (keep it and its passwords safe; losing it means
+# users cannot upgrade in place):
+#   keytool -genkeypair -v -keystore mimox-release.jks -keyalg RSA -keysize 4096 -validity 10000 -alias mimox
+storeFile=../../mimox-release.jks
+storePassword=CHANGE_ME
+keyAlias=mimox
+keyPassword=CHANGE_ME

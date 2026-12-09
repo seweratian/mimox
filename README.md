@@ -71,7 +71,7 @@ mihomo 不支持的节点（例如部分 XHTTP、REALITY 组合）会自动交�
 |:---:|:---:|
 | <img src="docs/images/programs.png" width="420"> | <img src="docs/images/settings.png" width="420"> |
 
-> 截图来自 `mimox.exe --demo`：示例节点、示例延迟，不连接任何真实服务器。
+> 截图来自 1.0.x 版的演示模式，3.0 界面待更新。
 
 ## 下载
 
@@ -93,42 +93,17 @@ mihomo 不支持的节点（例如部分 XHTTP、REALITY 组合）会自动交�
 
 需要：Flutter（stable）、Go 1.27+、Android SDK + NDK，Windows 上还需要 Visual Studio（C++ 桌面开发）。
 
-```powershell
-# 内核
-pwsh core/build_android.ps1        # android/app/src/main/jniLibs/<abi>/libmimox_core.so
-pwsh core/build_desktop.ps1        # build/core/mimox-core.exe、mimox-svc.exe
-pwsh plugins/xray/build.ps1 -Android -Windows   # libxray.so、build/core/xray.exe
-
-# 应用
-flutter build apk --release --split-per-abi
-flutter build windows --release    # build/windows/x64/runner/Release
-
-# Windows 安装器（先构建 Windows 版）
-powershell -ExecutionPolicy Bypass -File tools/build_installer.ps1   # dist/MimoX-<版本>-setup.exe
-```
+构建、打包、签名与真机签收步骤见 [V3 发布与真机验收清单](docs/V3-RELEASE-CHECKLIST.md)：Windows 用 `tools/build_v3_desktop.ps1` 与 `tools/build_installer.ps1`，Android 用 `tools/build_v3_android.ps1`（正式包加 `-Release`）。
 
 Windows 上请在不含中文等非 ASCII 字符的路径里构建（Android Gradle 插件不接受这样的路径）。
 
-测试：`flutter test`，以及在 `core/` 里运行 `go test ./...`（Xray 的验收测试需要 `build/core/xray.exe`）。
-
-README 里的截图和动图可以这样重新生成（演示模式使用临时数据和示例节点，不改系统代理，也不动你的 MimoX 服务）：
-
-```powershell
-build\windows\x64\runner\Release\mimox.exe --demo --tour <输出目录>
-python tools/make_demo_gif.py <输出目录> docs/images/resize.gif
-```
+测试：`flutter test`；`controlplane/` 与 `core/` 里运行 `go test ./...`。
 
 架构与开发入口：[五平台架构设计书](docs/ARCHITECTURE.md) · [原版内核集成](docs/architecture/upstream-engines.md) · [OpenWrt 独立版设计](docs/architecture/openwrt.md) · [工程与代码规范](docs/architecture/coding-standards.md)。设计书区分目标能力与已发布平台，Windows／Android 既有工单见[实施记录](docs/architecture/implementation.md)。
 
-## 发布（应用内更新读取的内容）
+## 发布
 
-1. 在 `pubspec.yaml`（`version: X.Y.Z+N`）和 `lib/app/version.dart`（`appVersion`）里写同一个版本号，有测试保证两者一致。
-2. 按上面的步骤构建，文件命名为：
-   - `MimoX-X.Y.Z-android-arm64-v8a.apk`、`…-android-armeabi-v7a.apk`、`…-android-x86_64.apk`；
-   - `MimoX-X.Y.Z-windows-x64.zip`（Release 文件夹的内容）和 `MimoX-X.Y.Z-setup.exe`。
-3. 在 GitHub 上创建标签为 `vX.Y.Z` 的 Release，正文写更新说明（会显示在应用的更新对话框里），附上以上文件。仓库需要是公开的：应用不登录读取 `releases/latest`。
-
-应用会在连接后检查更新（通过自己的代理端口，最多每 6 小时一次，可以关闭），也可以在「设置 → 关于 → 检查更新」手动检查。Android 交给系统安装器安装；Windows 在退出后替换程序文件夹并启动新版本。可以跳过某个版本。
+版本号只写在 `pubspec.yaml`（`version: X.Y.Z+N`）。合入 `main` 后打 `vX.Y.Z` 标签并在 GitHub 创建 Release，附上安装包、APK 与各自的 SHA-256，步骤见[发布清单](docs/V3-RELEASE-CHECKLIST.md)第 6 节。3.0 暂无应用内更新检查。
 
 ## 许可
 

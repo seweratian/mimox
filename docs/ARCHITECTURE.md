@@ -84,7 +84,7 @@ flowchart TB
 
 ## 6. 如何从现有仓库得到这个目标
 
-截至基线，仓库已有 Dart 计划与影子比对、资料修订、Windows 会话宿主及 Android 会话框架和撤权处理。它们是迁移对照和可复用的故障样本。旧设计中的“最近成功配置”问题或热载风险须按当前代码逐项核实，不能直接复述为当前缺陷。[计划与编译](../lib/domain/compile_plan.dart) · [资料修订](../lib/data/catalog_revision.dart) · [会话宿主](../lib/app/session_host.dart) · [Android 会话桥](../lib/core_bridge/android_session.dart) · [现有内核](../core/engine/engine.go)
+截至基线，仓库已有 Dart 计划与影子比对、资料修订、Windows 会话宿主及 Android 会话框架和撤权处理。它们是迁移对照和可复用的故障样本。旧设计中的“最近成功配置”问题或热载风险须按当前代码逐项核实，不能直接复述为当前缺陷。这些 Dart 实现已在 V3-E2 退役，可在 `v3.0.0` 之前的 git 历史中查阅（`lib/domain/compile_plan.dart`、`lib/data/catalog_revision.dart`、`lib/app/session_host.dart`、`lib/core_bridge/android_session.dart`）。[现有内核](../core/engine/engine.go)
 
 | 切片 | 可以独立验收的结果 | 失败／回退边界 |
 | --- | --- | --- |

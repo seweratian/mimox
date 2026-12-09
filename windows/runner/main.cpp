@@ -2,7 +2,6 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
-#include <algorithm>
 #include <cctype>
 #include <string>
 #include <vector>
@@ -108,29 +107,22 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
-  const bool is_demo = std::find(command_line_arguments.begin(),
-                                 command_line_arguments.end(),
-                                 "--demo") != command_line_arguments.end();
-  HANDLE instance_mutex = nullptr;
-  HANDLE ready_event = nullptr;
-  if (!is_demo) {
-    instance_mutex = ::CreateMutexW(nullptr, FALSE, kSingleInstanceMutex);
-    if (instance_mutex != nullptr &&
-        ::GetLastError() == ERROR_ALREADY_EXISTS) {
-      const std::string link = FindDeepLinkArg(command_line_arguments);
-      const bool delivered = ForwardToRunningInstance(link);
-      ::CloseHandle(instance_mutex);
-      if (!delivered && !link.empty()) {
-        ::MessageBoxW(
-            nullptr,
-            L"MimoX did not respond in time to open the link. Please bring MimoX to the foreground and try again.",
-            kMainWindowTitle, MB_OK | MB_ICONWARNING);
-        return EXIT_FAILURE;
-      }
-      return EXIT_SUCCESS;
+  HANDLE instance_mutex =
+      ::CreateMutexW(nullptr, FALSE, kSingleInstanceMutex);
+  if (instance_mutex != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
+    const std::string link = FindDeepLinkArg(command_line_arguments);
+    const bool delivered = ForwardToRunningInstance(link);
+    ::CloseHandle(instance_mutex);
+    if (!delivered && !link.empty()) {
+      ::MessageBoxW(
+          nullptr,
+          L"MimoX did not respond in time to open the link. Please bring MimoX to the foreground and try again.",
+          kMainWindowTitle, MB_OK | MB_ICONWARNING);
+      return EXIT_FAILURE;
     }
-    ready_event = ::CreateEventW(nullptr, TRUE, FALSE, kReadyEventName);
+    return EXIT_SUCCESS;
   }
+  HANDLE ready_event = ::CreateEventW(nullptr, TRUE, FALSE, kReadyEventName);
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
@@ -143,8 +135,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1320, 860);
-  const wchar_t* title = is_demo ? L"MimoX (Demo)" : kMainWindowTitle;
-  if (!window.Create(title, origin, size)) {
+  if (!window.Create(kMainWindowTitle, origin, size)) {
     ::CoUninitialize();
     if (ready_event != nullptr) {
       ::CloseHandle(ready_event);
