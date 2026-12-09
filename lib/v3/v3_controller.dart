@@ -400,6 +400,28 @@ class V3Controller extends ChangeNotifier {
     managedSettings = await api.updateSettings(patch);
   });
 
+  /// Switches rule / global / direct. A daemon with `session.mode` applies it
+  /// to the running core at once; an older one only saves it for the next
+  /// connect.
+  Future<void> setRunMode(String mode) => _guard(() async {
+    if (!(hello?.operations.contains('session.mode') ?? false)) {
+      managedSettings = await api.updateSettings({'mode': mode});
+      return;
+    }
+    try {
+      final result = await api.setMode(mode);
+      managedSettings = {...managedSettings, 'mode': result.mode};
+    } on V3ApiException {
+      // A failed live switch still saved the mode: show what is saved.
+      try {
+        managedSettings = await api.settings();
+      } on V3ApiException {
+        // Keep the original error.
+      }
+      rethrow;
+    }
+  });
+
   Future<Uint8List?> exportBackup({String passphrase = ''}) async {
     Uint8List? data;
     await _guard(() async {

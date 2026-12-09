@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 
@@ -54,12 +55,27 @@ func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
-
-	current := s.settings.snapshot()
-	fields, err := settingsFields(current.managed)
+	next, err := s.patchManaged(patch)
+	if errors.Is(err, errInvalidSetting) {
+		invalidEdit(w, "invalid managed setting value or type")
+		return
+	}
 	if err != nil {
 		transportError(w, err)
 		return
+	}
+	settingsView(w, next)
+}
+
+var errInvalidSetting = errors.New("invalid managed setting")
+
+// patchManaged merges known fields into the managed settings and persists
+// them. The caller holds the server gate.
+func (s *Server) patchManaged(patch map[string]json.RawMessage) (compiler.ManagedSettings, error) {
+	current := s.settings.snapshot()
+	fields, err := settingsFields(current.managed)
+	if err != nil {
+		return compiler.ManagedSettings{}, err
 	}
 	for key, val := range patch {
 		fields[key] = val
@@ -71,14 +87,12 @@ func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {
 	raw["managed"] = fields
 	next, err := decodePreferences(raw)
 	if err != nil {
-		invalidEdit(w, "invalid managed setting value or type")
-		return
+		return compiler.ManagedSettings{}, errInvalidSetting
 	}
 	if err := s.settings.replace(next); err != nil {
-		transportError(w, err)
-		return
+		return compiler.ManagedSettings{}, err
 	}
-	settingsView(w, next.managed)
+	return next.managed, nil
 }
 
 func settingsFields(settings compiler.ManagedSettings) (map[string]json.RawMessage, error) {

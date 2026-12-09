@@ -342,7 +342,7 @@ class V3DesktopShell {
     if (key.startsWith('mode:')) {
       final nextMode = key.substring(5);
       if (const ['rule', 'global', 'direct'].contains(nextMode)) {
-        unawaited(controller.saveSettings({'mode': nextMode}));
+        unawaited(controller.setRunMode(nextMode));
       }
       return;
     }

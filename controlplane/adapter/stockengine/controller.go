@@ -190,6 +190,36 @@ func (c Controller) Select(ctx context.Context, group, member string) error {
 	return nil
 }
 
+// validMode reports whether mode is a mihomo tunnel mode MimoX manages.
+func validMode(mode string) bool {
+	return mode == "rule" || mode == "global" || mode == "direct"
+}
+
+// SetMode switches the running tunnel mode and confirms it by reading
+// /configs back, so no reload or reconnect is needed.
+func (c Controller) SetMode(ctx context.Context, mode string) error {
+	if !validMode(mode) {
+		return errors.New("unsupported tunnel mode")
+	}
+	body, err := json.Marshal(map[string]string{"mode": mode})
+	if err != nil {
+		return err
+	}
+	if err := c.request(ctx, http.MethodPatch, "/configs", body, nil); err != nil {
+		return fmt.Errorf("set mihomo mode: %w", err)
+	}
+	var cfg struct {
+		Mode string `json:"mode"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/configs", nil, &cfg); err != nil {
+		return fmt.Errorf("read back mihomo mode: %w", err)
+	}
+	if !strings.EqualFold(cfg.Mode, mode) {
+		return errors.New("mihomo mode did not match the requested mode")
+	}
+	return nil
+}
+
 func clampCounter(v int64) session.Counter {
 	if v < 0 {
 		return 0

@@ -46,13 +46,16 @@ func (t PipeTransport) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// An overlapped handle joins the runtime's I/O completion port, so
+		// deadlines apply and Close cancels a pending read or write at once
+		// instead of waiting for a stuck service to answer.
 		h, err := windows.CreateFile(
 			pathPtr,
 			windows.GENERIC_READ|windows.GENERIC_WRITE,
 			0,
 			nil,
 			windows.OPEN_EXISTING,
-			0,
+			windows.FILE_FLAG_OVERLAPPED,
 			0,
 		)
 		if err == nil {

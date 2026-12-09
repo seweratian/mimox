@@ -43,6 +43,18 @@ type DelayRequest struct {
 	TimeoutMS int    `json:"timeoutMs,omitempty"`
 }
 
+// ModeRequest selects the tunnel mode: rule, global or direct.
+type ModeRequest struct {
+	Mode string `json:"mode"`
+}
+
+// ModeResponse reports the saved mode and whether the running session took it.
+type ModeResponse struct {
+	Mode         string `json:"mode"`
+	AppliedLive  bool   `json:"appliedLive"`
+	DeploymentID string `json:"deploymentId,omitempty"`
+}
+
 // BackupExportRequest optionally seals the exported ZIP.
 type BackupExportRequest struct {
 	Passphrase string `json:"passphrase,omitempty"`

@@ -281,6 +281,35 @@ void main() {
     );
   });
 
+  test(
+    'session mode posts the mode and keeps a failed live switch typed',
+    () async {
+      daemon.handlers['/v1/session/mode'] = (j) => j['mode'] == 'global'
+          ? (200, {'mode': 'global', 'appliedLive': true, 'deploymentId': 'd'})
+          : (
+              502,
+              {
+                'code': 'ModeApplyFailed',
+                'message': 'saved but not applied',
+                'mode': j['mode'],
+                'appliedLive': false,
+              },
+            );
+      final result = await client.setMode('global');
+      expect(result.mode, 'global');
+      expect(result.appliedLive, isTrue);
+      expect(daemon.requests['/v1/session/mode']!.single, {'mode': 'global'});
+      await expectLater(
+        client.setMode('direct'),
+        throwsA(
+          isA<V3ApiException>()
+              .having((e) => e.code, 'code', 'ModeApplyFailed')
+              .having((e) => e.status, 'status', 502),
+        ),
+      );
+    },
+  );
+
   test('a wrong bearer token is Unauthorized', () async {
     await File('${daemon.dir.path}/daemon.json').writeAsString(
       jsonEncode({

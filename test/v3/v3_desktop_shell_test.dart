@@ -80,13 +80,26 @@ class _TrayFakeApi implements V3Api {
   String mode = 'rule';
   final submitted = <(String, Map<String, dynamic>)>[];
   final settingsPatches = <Map<String, Object?>>[];
+  var operations = <String>[];
+  final modeCalls = <String>[];
+  var failLiveMode = false;
 
   @override
   Future<V3Hello> hello() async => V3Hello.fromJson({
     'version': 'v1',
-    'operations': <String>[],
+    'operations': operations,
     'capabilities': {'systemProxySupported': true},
   });
+
+  @override
+  Future<V3ModeResult> setMode(String next) async {
+    modeCalls.add(next);
+    mode = next; // the daemon saves the mode before the live switch
+    if (failLiveMode) {
+      throw V3ApiException(502, 'ModeApplyFailed', 'not applied live');
+    }
+    return V3ModeResult(mode: next, appliedLive: active);
+  }
 
   @override
   Future<List<V3Profile>> profiles() async => const [
@@ -275,4 +288,52 @@ void main() {
     expect(window.preventClose, isFalse);
     expect(window.destroyCalls, 1);
   });
+
+  test(
+    'tray mode switches the running session live through session.mode',
+    () async {
+      final api = _TrayFakeApi()..operations = ['session.mode'];
+      final controller = V3Controller(
+        api,
+        refreshEvery: const Duration(hours: 1),
+      );
+      addTearDown(controller.dispose);
+      await controller.start();
+      final tray = _FakeTrayBackend();
+      final shell = V3DesktopShell(
+        controller: controller,
+        onRelease: () async {},
+        window: _FakeWindowBackend(),
+        tray: tray,
+      );
+      addTearDown(shell.dispose);
+      await shell.init(startHidden: true);
+
+      tray.onMenuItemClick?.call('toggle');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(api.active, isTrue);
+
+      tray.onMenuItemClick?.call('mode:global');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(api.modeCalls, ['global']);
+      expect(api.settingsPatches, isEmpty);
+      expect(api.submitted.where((s) => s.$1 == 'start'), hasLength(1));
+      expect(controller.runMode, 'global');
+      expect(
+        tray.menu.firstWhere((e) => e.key == 'mode:global').checked,
+        isTrue,
+      );
+
+      // A failed live switch is reported, and the menu shows the saved mode.
+      api.failLiveMode = true;
+      tray.onMenuItemClick?.call('mode:direct');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.lastError, startsWith('ModeApplyFailed'));
+      expect(controller.runMode, 'direct');
+      expect(
+        tray.menu.firstWhere((e) => e.key == 'mode:direct').checked,
+        isTrue,
+      );
+    },
+  );
 }

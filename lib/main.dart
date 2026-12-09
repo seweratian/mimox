@@ -32,14 +32,17 @@ AppLifecycleListener? _exitListener;
 /// The tray and window handling on desktop (null elsewhere).
 DesktopShell? desktopShell;
 
-/// V3 preview: the workbench over mimoxd. Off unless built with
-/// --dart-define=MIMOX_V3_DAEMON=true; the old path is untouched otherwise.
+/// The V3 workbench over mimoxd is the default app. Building with
+/// --dart-define=MIMOX_V3_DAEMON=false keeps the old app as an emergency
+/// fallback until V3-E device acceptance. --demo always runs the old demo,
+/// whose seeded data and tours live in the old state.
 /// Android attaches to the control plane its :core process serves.
-const v3Daemon = bool.fromEnvironment('MIMOX_V3_DAEMON');
+const v3Daemon = bool.fromEnvironment('MIMOX_V3_DAEMON', defaultValue: true);
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (v3Daemon &&
+      !args.contains('--demo') &&
       (Platform.isWindows ||
           Platform.isLinux ||
           Platform.isMacOS ||
@@ -55,6 +58,7 @@ Future<void> main(List<String> args) async {
         dataDir: dataDir,
         attachOnly: Platform.isAndroid,
         startHidden: args.contains('--minimized'),
+        args: args,
       ),
     );
     return;

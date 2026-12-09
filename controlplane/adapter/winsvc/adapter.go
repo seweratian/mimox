@@ -373,9 +373,15 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 		if err == nil {
 			err = errors.New(resp.Error)
 		}
-		// Clean up the receipt if the service is actually off.
-		if st, stErr := a.client.Call(ctx, Request{Cmd: "status"}); stErr == nil && observedMode(st) == session.PrivilegedOff {
-			_ = a.removeReceipt()
+		// The receipt must name what actually runs: nothing, or the previous
+		// owned deployment the service kept after refusing the new one.
+		if st, stErr := a.client.Call(ctx, Request{Cmd: "status"}); stErr == nil {
+			switch mode := observedMode(st); {
+			case mode == session.PrivilegedOff:
+				_ = a.removeReceipt()
+			case receipt != nil && mode == receipt.Mode:
+				_ = a.saveReceipt(*receipt)
+			}
 		}
 		fact, _ := a.observeLocked(ctx, &d, &intent)
 		if fact.Reason == nil {

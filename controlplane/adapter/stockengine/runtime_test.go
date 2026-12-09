@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -99,6 +100,33 @@ func newMockMihomoMux(t *testing.T, secret string) (*http.ServeMux, *sync.Mutex,
 			flusher.Flush()
 		}
 	})
+	mode := "rule"
+	mux.HandleFunc("/configs", func(w http.ResponseWriter, r *http.Request) {
+		if !checkAuth(w, r) {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPatch:
+			var body struct {
+				Mode string `json:"mode"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			// "direct" simulates a core that accepted the request but kept its mode.
+			if body.Mode != "direct" {
+				mode = body.Mode
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"mode": strings.ToUpper(mode[:1]) + mode[1:]})
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	})
 	return mux, &mu, &closedIDs, &closedAll
 }
 
@@ -141,6 +169,21 @@ func assertControllerRuntime(t *testing.T, c Controller, mu *sync.Mutex, closedI
 	mu.Unlock()
 	if len(gotIDs) != 1 || gotIDs[0] != "conn-1" || !gotAll {
 		t.Fatalf("closed = (%v, %v), want ([conn-1], true)", gotIDs, gotAll)
+	}
+
+	if err := c.SetMode(ctx, "global"); err != nil {
+		t.Fatalf("SetMode(global): %v", err)
+	}
+	for _, bad := range []string{"", "Global", "script", "rule "} {
+		if err := c.SetMode(ctx, bad); err == nil {
+			t.Errorf("SetMode(%q) succeeded, want error", bad)
+		}
+	}
+	if err := c.SetMode(ctx, "direct"); err == nil {
+		t.Fatal("SetMode accepted a mode the core did not read back")
+	}
+	if err := (Controller{client: localHTTP, base: c.base, secret: "wrong"}).SetMode(ctx, "rule"); err == nil && c.base != "http://mihomo" {
+		t.Fatal("SetMode succeeded with a wrong secret")
 	}
 
 	traffic, err := c.TrafficSample(ctx)
@@ -210,5 +253,11 @@ func TestControllerTrafficSampleIdleTimeoutReturnsZero(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
 		t.Fatalf("TrafficSample took too long: %v", elapsed)
+	}
+}
+
+func TestAdapterSetModeRequiresTheActiveDeployment(t *testing.T) {
+	if err := (&Adapter{}).SetMode(t.Context(), "gone", "global"); !errors.Is(err, session.ErrDeploymentChanged) {
+		t.Fatalf("SetMode without a deployment = %v, want ErrDeploymentChanged", err)
 	}
 }

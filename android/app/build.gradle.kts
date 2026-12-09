@@ -20,31 +20,34 @@ android {
         }
     }
 
-    // Opt-in V3 control plane packaging (-PmimoxV3ControlPlane=true or
-    // --dart-define=MIMOX_V3_DAEMON=true). Default builds do not require
-    // build/v3/android/jniLibs and keep the legacy APK untouched.
-    val dartDefinesV3 = providers.gradleProperty("dart-defines")
+    // V3 control plane packaging. The V3 app is the default, so
+    // build/v3/android/jniLibs is packaged whenever it exists, unless the
+    // build falls back with --dart-define=MIMOX_V3_DAEMON=false.
+    // -PmimoxV3ControlPlane=true makes the libraries mandatory, so a V3
+    // release cannot silently ship without them. Plain builds (CI's
+    // compileDebugKotlin / testDebugUnitTest) never require the directory.
+    val v3JniLibsDir = rootProject.file("../build/v3/android/jniLibs")
+    val v3Fallback = providers.gradleProperty("dart-defines")
         .map { raw ->
             raw.split(",").any { item ->
                 runCatching {
                     String(Base64.getDecoder().decode(item.trim()), Charsets.UTF_8)
-                }.getOrNull() == "MIMOX_V3_DAEMON=true"
+                }.getOrNull() == "MIMOX_V3_DAEMON=false"
             }
         }
         .orElse(false)
         .get()
-    val includeV3ControlPlane = providers.gradleProperty("mimoxV3ControlPlane")
+    val requireV3ControlPlane = providers.gradleProperty("mimoxV3ControlPlane")
         .map { it.equals("true", ignoreCase = true) }
         .orElse(false)
-        .get() || dartDefinesV3
-    if (includeV3ControlPlane) {
-        val v3JniLibsDir = rootProject.file("../build/v3/android/jniLibs")
-        if (!v3JniLibsDir.isDirectory) {
-            throw GradleException(
-                "V3 control plane packaging requires ${v3JniLibsDir.absolutePath}. " +
-                    "Run tools/build_v3_android.ps1 or controlplane/build_android.ps1 first.",
-            )
-        }
+        .get()
+    if (requireV3ControlPlane && !v3JniLibsDir.isDirectory) {
+        throw GradleException(
+            "V3 control plane packaging requires ${v3JniLibsDir.absolutePath}. " +
+                "Run tools/build_v3_android.ps1 or controlplane/build_android.ps1 first.",
+        )
+    }
+    if (requireV3ControlPlane || !v3Fallback && v3JniLibsDir.isDirectory) {
         sourceSets {
             getByName("main") {
                 jniLibs.srcDir(v3JniLibsDir)

@@ -582,6 +582,18 @@ class V3ConnectionsSnapshot {
   int get downloadTotalBytes => int.tryParse(downloadTotal) ?? 0;
 }
 
+/// The saved run mode and whether the running session switched to it.
+class V3ModeResult {
+  const V3ModeResult({required this.mode, this.appliedLive = false});
+
+  V3ModeResult.fromJson(Map<String, dynamic> j)
+    : mode = _string(j['mode']),
+      appliedLive = j['appliedLive'] == true;
+
+  final String mode;
+  final bool appliedLive;
+}
+
 class V3TrafficSnapshot {
   const V3TrafficSnapshot({
     this.deploymentId = '',
@@ -730,6 +742,9 @@ abstract interface class V3Api {
   Future<V3TrafficSnapshot> traffic();
   Future<Map<String, dynamic>> settings();
   Future<Map<String, dynamic>> updateSettings(Map<String, Object?> patch);
+
+  /// Saves the run mode and applies it to a running session in place.
+  Future<V3ModeResult> setMode(String mode);
   Future<Uint8List> exportBackup({String passphrase});
 
   /// Restores an archive; returns the new catalog epoch.
@@ -1090,6 +1105,14 @@ class V3Client implements V3Api {
     Map<String, Object?> patch,
   ) async =>
       _object(await _json('PUT', '/v1/settings', body: patch), 'settings');
+
+  @override
+  Future<V3ModeResult> setMode(String mode) async => V3ModeResult.fromJson(
+    _object(
+      await _json('POST', '/v1/session/mode', body: {'mode': mode}),
+      'mode',
+    ),
+  );
 
   @override
   Future<Uint8List> exportBackup({String passphrase = ''}) async {
