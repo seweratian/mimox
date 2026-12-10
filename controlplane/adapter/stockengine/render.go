@@ -243,30 +243,71 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 }
 
 func (r *rendered) reserve(ctx context.Context, udp bool) (int, error) {
-	dial := &net.ListenConfig{}
-	for i := 0; i < 16; i++ {
-		l, err := dial.Listen(ctx, "tcp4", address(0))
+	port, held, err := reservePort(ctx, &net.ListenConfig{}, udp)
+	r.reservations = append(r.reservations, held...)
+	return port, err
+}
+
+// loopbackListener is what reservePort binds with; net.ListenConfig in
+// production.
+type loopbackListener interface {
+	Listen(ctx context.Context, network, address string) (net.Listener, error)
+	ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error)
+}
+
+// reserveAttempts bounds the search for a port free on both TCP and UDP.
+const reserveAttempts = 32
+
+// reservePort binds a loopback port, on UDP as well when udp is set, and
+// returns the sockets that hold it. For a shared port it alternates which
+// protocol binds first: Windows excludes port ranges per protocol (Hyper-V,
+// WinNAT), so a TCP port the system picks can sit in a UDP exclusion and
+// the other way round. Every half that found its partner taken is kept
+// open until the search ends, so the system never hands the same port back.
+func reservePort(ctx context.Context, lc loopbackListener, udp bool) (int, []io.Closer, error) {
+	if !udp {
+		l, err := lc.Listen(ctx, "tcp4", address(0))
 		if err != nil {
-			return 0, fmt.Errorf("allocate loopback TCP port: %w", err)
+			return 0, nil, fmt.Errorf("allocate loopback TCP port: %w", err)
 		}
-		port := l.Addr().(*net.TCPAddr).Port
-		if !udp {
-			r.reservations = append(r.reservations, l)
-			return port, nil
-		}
-		packet, err := dial.ListenPacket(ctx, "udp4", address(port))
-		if err == nil {
-			r.reservations = append(r.reservations, l, packet)
-			return port, nil
-		}
-		if closeErr := l.Close(); closeErr != nil {
-			return 0, errors.Join(err, closeErr)
-		}
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
+		return l.Addr().(*net.TCPAddr).Port, []io.Closer{l}, nil
 	}
-	return 0, errors.New("allocate shared TCP and UDP loopback port")
+	var held []io.Closer
+	defer func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
+	var lastErr error
+	for i := 0; i < reserveAttempts; i++ {
+		if err := ctx.Err(); err != nil {
+			return 0, nil, fmt.Errorf("allocate shared TCP and UDP loopback port: %w", errors.Join(err, lastErr))
+		}
+		var tcp net.Listener
+		var packet net.PacketConn
+		var port int
+		var err error
+		if i%2 == 0 {
+			if tcp, err = lc.Listen(ctx, "tcp4", address(0)); err == nil {
+				port = tcp.Addr().(*net.TCPAddr).Port
+				if packet, err = lc.ListenPacket(ctx, "udp4", address(port)); err != nil {
+					held = append(held, tcp)
+				}
+			}
+		} else {
+			if packet, err = lc.ListenPacket(ctx, "udp4", address(0)); err == nil {
+				port = packet.LocalAddr().(*net.UDPAddr).Port
+				if tcp, err = lc.Listen(ctx, "tcp4", address(port)); err != nil {
+					held = append(held, packet)
+				}
+			}
+		}
+		if err == nil {
+			return port, []io.Closer{tcp, packet}, nil
+		}
+		lastErr = err
+	}
+	return 0, nil, fmt.Errorf("allocate shared TCP and UDP loopback port in %d attempts: %w", reserveAttempts, lastErr)
 }
 
 func address(port int) string {

@@ -49,7 +49,7 @@
 
 ## 4. 持久化、导出与恢复
 
-**基线格式。** 当前 SQLite schema 为 6，ZIP 格式为 1；加密封装魔数为 `MIMOXBK1`。旧归档保留行 ID，包含原文、设置和可携带的 provider 文件；`applied_configs` 等本次安装的运行记录不导入。现有设置导出明确排除 `webdav.pass`。口令封装、ZIP 格式、SQLite 版本、编译计划版本和宿主协议分别演进。新实现保留既有明文与口令备份入口，在 UI 中明确展示选用方式和明文归档内容的敏感性。[数据库迁移](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/data/db.dart#L193) · [归档](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/backup.dart) · [设置过滤](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/settings.dart) · [加密格式](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/core/tools/seal.go)
+**基线格式。** 当前 SQLite schema 为 6，ZIP 格式为 1；加密封装魔数为 `MIMOXBK1`。头部的 Argon2id 参数在认证标签之前就要读取，`archive.Open` 只接受 t 1—4、m 8—64 MiB、p 1—4，超出即在派生密钥前拒绝（导入报 422 `ArchiveRejected`）；所有版本写出的都是 t=2、m=19 MiB、p=1。旧归档保留行 ID，包含原文、设置和可携带的 provider 文件；`applied_configs` 等本次安装的运行记录不导入。现有设置导出明确排除 `webdav.pass`。口令封装、ZIP 格式、SQLite 版本、编译计划版本和宿主协议分别演进。新实现保留既有明文与口令备份入口，在 UI 中明确展示选用方式和明文归档内容的敏感性。[数据库迁移](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/data/db.dart#L193) · [归档](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/backup.dart) · [设置过滤](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/settings.dart) · [加密格式](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/core/tools/seal.go)
 
 **一致导出。** 一次读事务复制所需行及数据库指向的原文清单，记录偏好快照与资料世代；在复制期间锁定所引用的文件，或者复制到私有暂存区再解除锁定。可重新下载的缓存标注为可选。新归档记录成员大小与摘要；旧归档按其旧校验规则读取。归档发布前回读、核对清单，最后同卷替换目标文件。并发刷新和原文垃圾回收期间也要能完整恢复生成的归档。采用设备密钥保护本机秘密时，跨设备导出必须明确哪些秘密经用户选择重新封装，哪些需要重新录入；操作系统句柄和设备密钥始终留在本机。
 
@@ -65,7 +65,7 @@
 
 首个实现可在兼容切片中把设置导入重做日志持久化；将偏好整体迁入 SQLite 需独立评估。操作记录使用安装级位置，归档内容不能覆盖它；恢复决定与目标资料世代写入同一 SQLite 事务。发生强杀时普通启动入口先运行恢复工序。切换新宿主发生在解除冻结之后。应用版本回退以已验证的旧版可读备份为依据；旧版不能安全写入新 schema 时必须保留独立还原路径。
 
-**现行实现（V3-F2a）。** 备份恢复在停止会话后，先以私有权限写 `<数据目录>/restore-journal.json`（版本、恢复前目录纪元、前后两份设置），再提交 SQLite（同一事务递增目录纪元），之后才写 `settings.json`，最后删除该记录。SQLite 未提交即失败时删除记录并报 `RestoreFailed`；已提交但设置写入失败时保留记录并报 500 `SettingsWriteFailed`。`mimoxd` 与 Android 控制面在打开目录和设置之后、建立会话和监听之前调用 `api.RecoverRestore`：纪元等于记录值则写回前态设置，大于则重放目标设置，随后删除记录；记录损坏、版本未知或纪元小于记录值时拒绝启动并保留记录。该文件不属于任何归档，`archive.Export` 与 `CountPortableData` 均不涉及。
+**现行实现（V3-F2a）。** 备份恢复在停止会话后，先以私有权限写 `<数据目录>/restore-journal.json`（版本、恢复前目录纪元、前后两份设置），再提交 SQLite（同一事务递增目录纪元），之后才写 `settings.json`，最后删除该记录。SQLite 未提交即失败时删除记录并报 `RestoreFailed`。已提交后若 `settings.json` 写不进或记录删不掉，同一进程内按记录再执行一次 `RecoverRestore`；仍失败则进入恢复隔离（V3-F4a）：保留记录不动，报 503 `RecoveryRequired`，此后除 `/v1/hello`（带 `recoveryRequired` 原因）和 `/v1/daemon/shutdown` 外，所有请求——包括会话、编译、资料与设置修改、导出、再次导入与旧库迁移——一律 503 `RecoveryRequired`，直到重启由 `RecoverRestore` 收尾。导入与旧库迁移在门禁内先检查记录：盘上已有未完成的记录时不覆盖、不删除，同样进入隔离，因为迁移会推进目录纪元，使记录误判为已提交。`mimoxd` 与 Android 控制面在打开目录和设置之后、建立会话和监听之前调用 `api.RecoverRestore`：纪元等于记录值则写回前态设置，大于则重放目标设置，随后删除记录；记录损坏、版本未知或纪元小于记录值时拒绝启动并保留记录。该文件不属于任何归档，`archive.Export` 与 `CountPortableData` 均不涉及。
 
 ## 5. 实施验收
 

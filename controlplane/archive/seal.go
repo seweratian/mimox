@@ -20,6 +20,15 @@ const (
 	saltOffset   = 17
 	nonceOffset  = saltOffset + 16
 	headerLength = nonceOffset + 12
+
+	// The header's Argon2id parameters are read before its GCM tag can be
+	// checked, so they are a cost an unauthenticated sender chooses. Open
+	// accepts only this budget: at most 64 MiB and 4 passes on 4 lanes.
+	// Every MimoX version has written t=2, m=19 MiB, p=1.
+	maxOpenTime    = 4
+	minOpenMemory  = 8 * 1024
+	maxOpenMemory  = 64 * 1024
+	maxOpenThreads = 4
 )
 
 // ErrBadPassphrase covers an incorrect passphrase or a failed authentication tag.
@@ -55,8 +64,8 @@ func Open(sealed []byte, passphrase string) ([]byte, error) {
 	t := binary.BigEndian.Uint32(header[8:])
 	m := binary.BigEndian.Uint32(header[12:])
 	p := header[16]
-	if t == 0 || t > 16 || m < 8*1024 || m > 1024*1024 || p == 0 || p > 16 {
-		return nil, errors.New("unsupported backup parameters")
+	if t == 0 || t > maxOpenTime || m < minOpenMemory || m > maxOpenMemory || p == 0 || p > maxOpenThreads {
+		return nil, fmt.Errorf("unsupported backup key parameters (time %d, memory %d KiB, threads %d)", t, m, p)
 	}
 	gcm, err := sealCipher(passphrase, header)
 	if err != nil {

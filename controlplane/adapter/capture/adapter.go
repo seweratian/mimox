@@ -91,6 +91,32 @@ type Store interface {
 	Notify()
 }
 
+// ContextStore is a Store whose reads and writes can follow the caller's
+// context: they end when it is canceled or past its deadline. The adapter
+// uses these when the store has them.
+type ContextStore interface {
+	Store
+	ReadContext(ctx context.Context) (Snapshot, error)
+	WriteContext(ctx context.Context, field string, value Value) error
+}
+
+// boundStore is a ContextStore fixed to one call's context.
+type boundStore struct {
+	ContextStore
+	ctx context.Context
+}
+
+func (b boundStore) Read() (Snapshot, error)           { return b.ReadContext(b.ctx) }
+func (b boundStore) Write(field string, v Value) error { return b.WriteContext(b.ctx, field, v) }
+
+// storeFor is the store as one call sees it: bound to ctx when it can be.
+func (a *Adapter) storeFor(ctx context.Context) Store {
+	if cs, ok := a.store.(ContextStore); ok {
+		return boundStore{cs, ctx}
+	}
+	return a.store
+}
+
 type receipt struct {
 	Version  int      `json:"v"`
 	Stage    string   `json:"stage"`
@@ -171,7 +197,7 @@ func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, r
 		return a.unavailable(false), nil
 	}
 	err = a.withLock(ctx, func() error {
-		fact, err = a.observeLocked(deployment, requested)
+		fact, err = a.observeLocked(a.storeFor(ctx), deployment, requested)
 		return err
 	})
 	return fact, err
@@ -185,7 +211,7 @@ func (a *Adapter) Apply(ctx context.Context, deployment session.Deployment) (fac
 		return unknown(true, "InvalidPort", "capture target port is invalid"), errors.New("invalid mixed proxy port")
 	}
 	err = a.withLock(ctx, func() error {
-		fact, err = a.applyLocked(deployment)
+		fact, err = a.applyLocked(a.storeFor(ctx), deployment)
 		return err
 	})
 	return fact, err
@@ -196,7 +222,7 @@ func (a *Adapter) Release(ctx context.Context) (fact session.ResourceFact, err e
 		return a.unavailable(false), nil
 	}
 	err = a.withLock(ctx, func() error {
-		fact, err = a.releaseLocked()
+		fact, err = a.releaseLocked(a.storeFor(ctx))
 		return err
 	})
 	return fact, err
@@ -210,7 +236,7 @@ func (a *Adapter) Repair(ctx context.Context, action string) (fact session.Resou
 		return unknown(false, "InvalidRepairAction", "repair action must be restoreOriginal or keepCurrent"), errors.New("invalid system proxy repair action")
 	}
 	err = a.withLock(ctx, func() error {
-		fact, err = a.repairLocked(action)
+		fact, err = a.repairLocked(a.storeFor(ctx), action)
 		return err
 	})
 	return fact, err
@@ -228,8 +254,8 @@ func (a *Adapter) withLock(ctx context.Context, action func() error) (err error)
 	return action()
 }
 
-func (a *Adapter) observeLocked(deployment *session.Deployment, requested bool) (session.ResourceFact, error) {
-	current, err := a.store.Read()
+func (a *Adapter) observeLocked(store Store, deployment *session.Deployment, requested bool) (session.ResourceFact, error) {
+	current, err := store.Read()
 	if err != nil {
 		return unknown(requested, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
@@ -253,8 +279,8 @@ func (a *Adapter) observeLocked(deployment *session.Deployment, requested bool) 
 	return fact, nil
 }
 
-func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFact, error) {
-	current, err := a.store.Read()
+func (a *Adapter) applyLocked(store Store, deployment session.Deployment) (session.ResourceFact, error) {
+	current, err := store.Read()
 	if err != nil {
 		return unknown(true, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
@@ -300,23 +326,23 @@ func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFa
 	}
 	written := make([]string, 0, len(a.schema.Fields))
 	for _, field := range a.schema.Fields {
-		now, readErr := a.store.Read()
+		now, readErr := store.Read()
 		if readErr != nil {
-			return a.abortApply(next, written, nil, fmt.Errorf("re-read system proxy settings before writing %s: %w", field, readErr))
+			return a.abortApply(store, next, written, nil, fmt.Errorf("re-read system proxy settings before writing %s: %w", field, readErr))
 		}
 		if !now[field].Equal(current[field]) {
-			return a.abortApply(next, written, Snapshot{field: now[field]}, fmt.Errorf("%w: %s changed before write", ErrConflict, field))
+			return a.abortApply(store, next, written, Snapshot{field: now[field]}, fmt.Errorf("%w: %s changed before write", ErrConflict, field))
 		}
 		if now[field].Equal(next.Desired[field]) {
 			continue
 		}
-		if writeErr := a.store.Write(field, next.Desired[field]); writeErr != nil {
-			return a.abortApply(next, written, nil, fmt.Errorf("write system proxy settings %s: %w", field, writeErr))
+		if writeErr := store.Write(field, next.Desired[field]); writeErr != nil {
+			return a.abortApply(store, next, written, nil, fmt.Errorf("write system proxy settings %s: %w", field, writeErr))
 		}
 		written = append(written, field)
 	}
-	a.store.Notify()
-	back, err := a.store.Read()
+	store.Notify()
+	back, err := store.Read()
 	if err != nil {
 		return unknown(true, "SystemProxyReadbackFailed", "could not verify system proxy settings"), err
 	}
@@ -325,7 +351,7 @@ func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFa
 		for _, field := range changed {
 			foreign[field] = back[field]
 		}
-		return a.abortApply(next, written, foreign, fmt.Errorf("%w: readback differs for %s", ErrConflict, strings.Join(changed, ", ")))
+		return a.abortApply(store, next, written, foreign, fmt.Errorf("%w: readback differs for %s", ErrConflict, strings.Join(changed, ", ")))
 	}
 	next.Stage = stageApplied
 	next.Reason = ""
@@ -335,14 +361,14 @@ func (a *Adapter) applyLocked(deployment session.Deployment) (session.ResourceFa
 	return a.schema.factFrom(back, next, true, "", "", nil), nil
 }
 
-func (a *Adapter) abortApply(r *receipt, written []string, foreign Snapshot, cause error) (session.ResourceFact, error) {
+func (a *Adapter) abortApply(store Store, r *receipt, written []string, foreign Snapshot, cause error) (session.ResourceFact, error) {
 	for field, value := range foreign {
 		r.Original[field] = value
 	}
 	r.Stage, r.Reason = stageUnresolved, cause.Error()
 	saveErr := saveReceipt(a.receiptPath, a.schema, r)
-	restoreErr := a.schema.writeBack(a.store, r.Original, r.Desired, written)
-	back, readErr := a.store.Read()
+	restoreErr := a.schema.writeBack(store, r.Original, r.Desired, written)
+	back, readErr := store.Read()
 	errs := []error{cause, restoreErr, readErr}
 	if readErr == nil {
 		if len(a.schema.differing(back, r.Original)) == 0 {
@@ -359,8 +385,8 @@ func (a *Adapter) abortApply(r *receipt, written []string, foreign Snapshot, cau
 	return fact, errors.Join(append(errs, ErrOwnershipUnresolved)...)
 }
 
-func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
-	current, err := a.store.Read()
+func (a *Adapter) releaseLocked(store Store) (session.ResourceFact, error) {
+	current, err := store.Read()
 	if err != nil {
 		return unknown(false, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
@@ -403,10 +429,10 @@ func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
 	if err := saveReceipt(a.receiptPath, a.schema, r); err != nil {
 		return unknown(false, "ReceiptWriteFailed", "could not persist system proxy release progress"), err
 	}
-	if err := a.schema.writeBack(a.store, r.Original, r.Desired, owners.ours); err != nil {
+	if err := a.schema.writeBack(store, r.Original, r.Desired, owners.ours); err != nil {
 		return a.schema.factFrom(current, r, false, "RestoreFailed", "could not restore all MimoX-owned system proxy values", &owners), err
 	}
-	back, err := a.store.Read()
+	back, err := store.Read()
 	if err != nil {
 		return unknown(false, "SystemProxyReadbackFailed", "could not verify system proxy release"), err
 	}
@@ -420,8 +446,8 @@ func (a *Adapter) releaseLocked() (session.ResourceFact, error) {
 	return a.schema.factFrom(back, nil, false, "", "", nil), nil
 }
 
-func (a *Adapter) repairLocked(action string) (session.ResourceFact, error) {
-	current, err := a.store.Read()
+func (a *Adapter) repairLocked(store Store, action string) (session.ResourceFact, error) {
+	current, err := store.Read()
 	if err != nil {
 		return unknown(false, "SystemProxyReadFailed", "could not read system proxy settings"), err
 	}
@@ -442,10 +468,10 @@ func (a *Adapter) repairLocked(action string) (session.ResourceFact, error) {
 		}
 		return a.schema.factFrom(current, nil, false, "", "", nil), nil
 	}
-	if err := a.schema.writeBack(a.store, r.Original, current, a.schema.differing(current, r.Original)); err != nil {
+	if err := a.schema.writeBack(store, r.Original, current, a.schema.differing(current, r.Original)); err != nil {
 		return a.schema.factFrom(current, r, false, "RepairFailed", "could not restore the saved original system proxy values", &owners), err
 	}
-	back, err := a.store.Read()
+	back, err := store.Read()
 	if err != nil {
 		return unknown(false, "SystemProxyReadbackFailed", "could not verify the repaired system proxy"), err
 	}

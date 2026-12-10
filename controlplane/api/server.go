@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/remote"
@@ -50,6 +51,10 @@ type Server struct {
 	// onGateWait, set only by tests, runs when acquire finds the gate
 	// taken, just before it waits for it.
 	onGateWait func()
+	// recovery, once set, says why this process serves only hello and
+	// shutdown: a restore left work only RecoverRestore, at the next
+	// start, can finish (see quarantine).
+	recovery atomic.Pointer[string]
 }
 
 type route struct {
@@ -106,6 +111,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // dispatch serves an authenticated request.
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
+	if reason := s.recovery.Load(); reason != nil && r.URL.Path != "/v1/hello" && r.URL.Path != shutdownPath {
+		recoveryRequired(w, *reason)
+		return
+	}
 	route, ok := s.routes[r.URL.Path]
 	if !ok {
 		if rawID, match := strings.CutPrefix(r.URL.EscapedPath(), "/v1/session/connections/"); match {
@@ -138,7 +147,20 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	route.serve(w, r.WithContext(ctx))
 }
 
+// acquire takes the gate. A request that waited for it while a restore
+// quarantined the server is refused once it gets it.
 func (s *Server) acquire(ctx context.Context) error {
+	if err := s.takeGate(ctx); err != nil {
+		return err
+	}
+	if reason := s.recovery.Load(); reason != nil {
+		s.release()
+		return &recoveryError{*reason}
+	}
+	return nil
+}
+
+func (s *Server) takeGate(ctx context.Context) error {
 	if s.onGateWait != nil {
 		select {
 		case s.gate <- struct{}{}:
@@ -179,7 +201,10 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		Capabilities    session.Capabilities `json:"capabilities"`
 		Remote          bool                 `json:"remote,omitempty"`
 		Role            remote.Role          `json:"role,omitempty"`
-	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities, role != "", role})
+		// RecoveryRequired names why every other operation is refused
+		// until the daemon restarts.
+		RecoveryRequired string `json:"recoveryRequired,omitempty"`
+	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities, role != "", role, s.recoveryReason()})
 }
 
 const shutdownPath = "/v1/daemon/shutdown"
@@ -238,6 +263,11 @@ func fail(w http.ResponseWriter, status int, code, message string) {
 }
 
 func transportError(w http.ResponseWriter, err error) {
+	var recovery *recoveryError
+	if errors.As(err, &recovery) {
+		recoveryRequired(w, recovery.reason)
+		return
+	}
 	var protocol *session.ProtocolError
 	if errors.As(err, &protocol) {
 		status := http.StatusConflict

@@ -70,6 +70,9 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
+	if s.restorePending(w) {
+		return
+	}
 	prepared, err := archive.PrepareRestore(input.Data, input.Passphrase)
 	if err != nil {
 		if errors.Is(err, archive.ErrBadPassphrase) {
@@ -117,7 +120,7 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 	if applyErr != nil && committed == nil {
 		// Nothing changed: settings.json was never written.
 		if err := s.settings.removeJournal(); err != nil {
-			fail(w, http.StatusInternalServerError, "RestoreJournalFailed", "archive was not restored and the restore record could not be removed")
+			s.quarantine(w, "archive was not restored and the restore record could not be removed")
 			return
 		}
 		fail(w, http.StatusUnprocessableEntity, "RestoreFailed", "archive was not restored")
@@ -126,17 +129,17 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 	if crashed(w, "committed") {
 		return
 	}
-	if err := s.settings.replace(settings); err != nil {
-		// The journal stays: the next start finishes the settings.
-		fail(w, http.StatusInternalServerError, "SettingsWriteFailed", "could not write restored settings; they are applied on the next start")
+	replaceErr := s.settings.replace(settings)
+	if replaceErr == nil && crashed(w, "settings") {
 		return
 	}
-	if crashed(w, "settings") {
-		return
-	}
-	if err := s.settings.removeJournal(); err != nil {
-		fail(w, http.StatusInternalServerError, "RestoreJournalFailed", "archive was restored but the restore record could not be removed")
-		return
+	if replaceErr != nil || s.settings.removeJournal() != nil {
+		// The catalog is committed. One more go from the journal, as the
+		// next start would; failing that, nothing may run on this half.
+		if err := RecoverRestore(ctx, s.store, s.settings); err != nil {
+			s.quarantine(w, "the restored catalog is committed but its settings or restore record could not be finished")
+			return
+		}
 	}
 	if applyErr != nil {
 		fail(w, http.StatusInternalServerError, "RestoreCleanupFailed", "archive was restored but cleanup is incomplete")
