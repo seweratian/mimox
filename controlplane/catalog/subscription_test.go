@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/base64"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -106,6 +107,33 @@ func TestParseSubscriptionRejectsUnavailableContent(t *testing.T) {
 	} {
 		if _, err := ParseSubscription([]byte(body)); err == nil || strings.Contains(err.Error(), "credential-must-not-leak") {
 			t.Fatalf("expected redacted rejection, got %v", err)
+		}
+	}
+}
+
+// P3-01: YAML integers are int64 in the catalog; one past either end is
+// refused, not wrapped or truncated.
+func TestSubscriptionYAMLIntegerRange(t *testing.T) {
+	for raw, want := range map[string]any{
+		"0x7fffffffffffffff":      int64(math.MaxInt64),
+		"0o777777777777777777777": int64(math.MaxInt64),
+		"9223372036854775807":     int64(math.MaxInt64),
+		"-9223372036854775808":    int64(math.MinInt64),
+		"!!int 42":                int64(42),
+		"9223372036854775808":     9223372036854775808.0, // untagged: YAML's float
+		"0xzz":                    "0xzz",                // not a number at all
+	} {
+		m, err := decodeSubscriptionYAML("v: " + raw + "\n")
+		if err != nil || m.plain()["v"] != want {
+			t.Errorf("%s = %#v, %v; want %#v", raw, m.plain()["v"], err, want)
+		}
+	}
+	for _, raw := range []string{
+		"0x8000000000000000", "0xffffffffffffffff", "0x10000000000000000",
+		"0o1000000000000000000000", "!!int 9223372036854775808", "!!int -9223372036854775809",
+	} {
+		if _, err := decodeSubscriptionYAML("v: " + raw + "\n"); err == nil || !strings.Contains(err.Error(), "exceeds catalog range") {
+			t.Errorf("%s accepted: %v", raw, err)
 		}
 	}
 }

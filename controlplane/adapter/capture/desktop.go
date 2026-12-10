@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/command"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -12,8 +13,37 @@ import (
 // GNOME's org.gnome.system.proxy keys as fields, in write order: the mode
 // that turns the proxy on is written last and restored first. Values are
 // GVariant text exactly as `gsettings get` prints and `gsettings set` takes.
-var gnomeFields = []string{"ignore-hosts", "autoconfig-url", "http.host", "http.port",
+// http.use-authentication is read so that an authenticated proxy is never
+// taken over; its user and password are never read or stored.
+var gnomeFields = []string{"ignore-hosts", "autoconfig-url", "http.use-authentication", "http.host", "http.port",
 	"https.host", "https.port", "socks.host", "socks.port", "mode"}
+
+// desktopCommandTimeout bounds each gsettings, kreadconfig or kwriteconfig
+// call and desktopNotifyTimeout the best-effort KDE reload signal; the
+// adapter's operation budget and the caller's context bound them too.
+// Variables only so tests can shorten them.
+var (
+	desktopCommandTimeout = 5 * time.Second
+	desktopNotifyTimeout  = 2 * time.Second
+)
+
+// runDesktop runs one settings tool within desktopCommandTimeout and ctx.
+// When ctx ends, its error is what the caller gets.
+func runDesktop(ctx context.Context, runner command.Runner, tool string, args []string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	call, cancel := context.WithTimeout(ctx, desktopCommandTimeout)
+	defer cancel()
+	out, err := runner.Run(call, tool, args, nil)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if call.Err() != nil {
+		return nil, fmt.Errorf("%s %s did not finish within %s: %w", tool, args[0], desktopCommandTimeout, call.Err())
+	}
+	return out, err
+}
 
 const gnomeSchemaID = "org.gnome.system.proxy"
 
@@ -24,9 +54,10 @@ var GnomeSchema = Schema{
 	Desired: func(port int) Snapshot {
 		host, number := Text("'127.0.0.1'"), Text(fmt.Sprint(port))
 		return Snapshot{
-			"ignore-hosts":   Text("['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']"),
-			"autoconfig-url": Text("''"),
-			"http.host":      host, "http.port": number,
+			"ignore-hosts":            Text("['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']"),
+			"autoconfig-url":          Text("''"),
+			"http.use-authentication": Text("false"),
+			"http.host":               host, "http.port": number,
 			"https.host": host, "https.port": number,
 			"socks.host": host, "socks.port": number,
 			"mode": Text("'manual'"),
@@ -42,6 +73,16 @@ var GnomeSchema = Schema{
 			return session.ResourceOn, unquote(s["autoconfig-url"].text())
 		}
 		return session.ResourceUnknown, ""
+	},
+	// The account of an authenticated HTTP proxy is GNOME's alone: MimoX
+	// would leave it switched on over its own port, and never reads the
+	// password to put it back. Refused whether or not the proxy is on now,
+	// because the switch stays set either way.
+	Precheck: func(s Snapshot) error {
+		if s["http.use-authentication"].text() == "true" {
+			return fmt.Errorf("authenticated HTTP proxy is enabled (org.gnome.system.proxy.http use-authentication)")
+		}
+		return nil
 	},
 }
 
@@ -62,11 +103,17 @@ type GnomeStore struct {
 	Tool   string
 }
 
-func (s GnomeStore) Read() (Snapshot, error) {
+func (s GnomeStore) Read() (Snapshot, error) { return s.ReadContext(context.Background()) }
+
+func (s GnomeStore) Write(field string, value Value) error {
+	return s.WriteContext(context.Background(), field, value)
+}
+
+func (s GnomeStore) ReadContext(ctx context.Context) (Snapshot, error) {
 	out := make(Snapshot, len(gnomeFields))
 	for _, field := range gnomeFields {
 		schema, key := gnomeKey(field)
-		raw, err := s.Runner.Run(context.Background(), s.Tool, []string{"get", schema, key}, nil)
+		raw, err := runDesktop(ctx, s.Runner, s.Tool, []string{"get", schema, key})
 		if err != nil {
 			return nil, err
 		}
@@ -75,12 +122,12 @@ func (s GnomeStore) Read() (Snapshot, error) {
 	return out, nil
 }
 
-func (s GnomeStore) Write(field string, value Value) error {
+func (s GnomeStore) WriteContext(ctx context.Context, field string, value Value) error {
 	if !value.Present {
 		return fmt.Errorf("GNOME proxy key %s cannot be removed", field)
 	}
 	schema, key := gnomeKey(field)
-	_, err := s.Runner.Run(context.Background(), s.Tool, []string{"set", schema, key, value.text()}, nil)
+	_, err := runDesktop(ctx, s.Runner, s.Tool, []string{"set", schema, key, value.text()})
 	return err
 }
 
@@ -137,10 +184,16 @@ func kdeArgs(key string) []string {
 	return []string{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", key}
 }
 
-func (s KDEStore) Read() (Snapshot, error) {
+func (s KDEStore) Read() (Snapshot, error) { return s.ReadContext(context.Background()) }
+
+func (s KDEStore) Write(field string, value Value) error {
+	return s.WriteContext(context.Background(), field, value)
+}
+
+func (s KDEStore) ReadContext(ctx context.Context) (Snapshot, error) {
 	out := make(Snapshot, len(kdeFields))
 	for _, field := range kdeFields {
-		raw, err := s.Runner.Run(context.Background(), s.Reader, kdeArgs(field), nil)
+		raw, err := runDesktop(ctx, s.Runner, s.Reader, kdeArgs(field))
 		if err != nil {
 			return nil, err
 		}
@@ -153,28 +206,32 @@ func (s KDEStore) Read() (Snapshot, error) {
 	return out, nil
 }
 
-func (s KDEStore) Write(field string, value Value) error {
+func (s KDEStore) WriteContext(ctx context.Context, field string, value Value) error {
 	args := kdeArgs(field)
 	if value.Present {
 		args = append(args, value.text())
 	} else {
 		args = append(args, "--delete")
 	}
-	_, err := s.Runner.Run(context.Background(), s.Writer, args, nil)
+	_, err := runDesktop(ctx, s.Runner, s.Writer, args)
 	return err
 }
 
 // Notify asks running KDE applications to reload their proxy settings.
 func (s KDEStore) Notify() {
-	// Best effort: applications started later read the file anyway.
-	_, _ = s.Runner.Run(context.Background(), "dbus-send", []string{"--type=signal", "/KIO/Scheduler",
+	// Best effort, and briefly: applications started later read the file anyway.
+	ctx, cancel := context.WithTimeout(context.Background(), desktopNotifyTimeout)
+	defer cancel()
+	_, _ = s.Runner.Run(ctx, "dbus-send", []string{"--type=signal", "/KIO/Scheduler",
 		"org.kde.KIO.Scheduler.reparseSlaveConfiguration", "string:"}, nil)
 }
 
 // DetectDesktop picks the proxy backend of the running desktop session. It
 // returns a reason instead when there is none: a headless host, no session
 // bus, or a desktop without a supported settings tool.
-func DetectDesktop(env func(string) string, runner command.Runner) (Store, Schema, string) {
+// The probe of the GNOME schema runs within desktopCommandTimeout and ctx:
+// a hung gsettings makes capture unavailable instead of holding startup.
+func DetectDesktop(ctx context.Context, env func(string) string, runner command.Runner) (Store, Schema, string) {
 	if env("DISPLAY") == "" && env("WAYLAND_DISPLAY") == "" {
 		return nil, Schema{}, "no graphical session (DISPLAY or WAYLAND_DISPLAY); use the local proxy port directly"
 	}
@@ -198,7 +255,7 @@ func DetectDesktop(env func(string) string, runner command.Runner) (Store, Schem
 	if env("GSETTINGS_BACKEND") == "memory" {
 		return nil, Schema{}, "GSettings uses the memory backend, so proxy changes would not reach applications"
 	}
-	if _, err := runner.Run(context.Background(), tool, []string{"list-keys", gnomeSchemaID}, nil); err != nil {
+	if _, err := runDesktop(ctx, runner, tool, []string{"list-keys", gnomeSchemaID}); err != nil {
 		return nil, Schema{}, "the desktop has no " + gnomeSchemaID + " settings; use the local proxy port directly"
 	}
 	return GnomeStore{Runner: runner, Tool: tool}, GnomeSchema, ""

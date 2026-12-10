@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
@@ -109,6 +110,12 @@ type boundStore struct {
 func (b boundStore) Read() (Snapshot, error)           { return b.ReadContext(b.ctx) }
 func (b boundStore) Write(field string, v Value) error { return b.WriteContext(b.ctx, field, v) }
 
+// operationBudget bounds one whole Observe, Apply, Release or Repair:
+// the lock wait and every read and write it makes share one deadline, so
+// a slow settings tool cannot stretch an operation call by call. A caller
+// deadline that comes sooner wins. A variable only so tests can shorten it.
+var operationBudget = 30 * time.Second
+
 // storeFor is the store as one call sees it: bound to ctx when it can be.
 func (a *Adapter) storeFor(ctx context.Context) Store {
 	if cs, ok := a.store.(ContextStore); ok {
@@ -196,8 +203,8 @@ func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, r
 	if !a.supported {
 		return a.unavailable(false), nil
 	}
-	err = a.withLock(ctx, func() error {
-		fact, err = a.observeLocked(a.storeFor(ctx), deployment, requested)
+	err = a.withLock(ctx, func(store Store) error {
+		fact, err = a.observeLocked(store, deployment, requested)
 		return err
 	})
 	return fact, err
@@ -210,8 +217,8 @@ func (a *Adapter) Apply(ctx context.Context, deployment session.Deployment) (fac
 	if deployment.MixedPort < 1 || deployment.MixedPort > 65535 {
 		return unknown(true, "InvalidPort", "capture target port is invalid"), errors.New("invalid mixed proxy port")
 	}
-	err = a.withLock(ctx, func() error {
-		fact, err = a.applyLocked(a.storeFor(ctx), deployment)
+	err = a.withLock(ctx, func(store Store) error {
+		fact, err = a.applyLocked(store, deployment)
 		return err
 	})
 	return fact, err
@@ -221,8 +228,8 @@ func (a *Adapter) Release(ctx context.Context) (fact session.ResourceFact, err e
 	if !a.supported {
 		return a.unavailable(false), nil
 	}
-	err = a.withLock(ctx, func() error {
-		fact, err = a.releaseLocked(a.storeFor(ctx))
+	err = a.withLock(ctx, func(store Store) error {
+		fact, err = a.releaseLocked(store)
 		return err
 	})
 	return fact, err
@@ -235,14 +242,18 @@ func (a *Adapter) Repair(ctx context.Context, action string) (fact session.Resou
 	if action != "restoreOriginal" && action != "keepCurrent" {
 		return unknown(false, "InvalidRepairAction", "repair action must be restoreOriginal or keepCurrent"), errors.New("invalid system proxy repair action")
 	}
-	err = a.withLock(ctx, func() error {
-		fact, err = a.repairLocked(a.storeFor(ctx), action)
+	err = a.withLock(ctx, func(store Store) error {
+		fact, err = a.repairLocked(store, action)
 		return err
 	})
 	return fact, err
 }
 
-func (a *Adapter) withLock(ctx context.Context, action func() error) (err error) {
+// withLock runs one operation within operationBudget: it takes the
+// receipt lock and hands action the store bound to the same deadline.
+func (a *Adapter) withLock(ctx context.Context, action func(Store) error) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, operationBudget)
+	defer cancel()
 	unlock, err := lock(ctx, a.receiptPath)
 	if err != nil {
 		return err
@@ -251,7 +262,7 @@ func (a *Adapter) withLock(ctx context.Context, action func() error) (err error)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return action()
+	return action(a.storeFor(ctx))
 }
 
 func (a *Adapter) observeLocked(store Store, deployment *session.Deployment, requested bool) (session.ResourceFact, error) {

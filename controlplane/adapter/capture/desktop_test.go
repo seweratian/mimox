@@ -394,16 +394,17 @@ func (k *fakeKeys) set(key, value string) {
 
 func newFakeGnome() *fakeKeys {
 	return &fakeKeys{values: map[string]string{
-		"org.gnome.system.proxy mode":            "'auto'",
-		"org.gnome.system.proxy autoconfig-url":  "'http://pac.example/wpad.dat'",
-		"org.gnome.system.proxy ignore-hosts":    "['localhost', 'intranet']",
-		"org.gnome.system.proxy.http host":       "''",
-		"org.gnome.system.proxy.http port":       "0",
-		"org.gnome.system.proxy.https host":      "''",
-		"org.gnome.system.proxy.https port":      "0",
-		"org.gnome.system.proxy.socks host":      "'old-socks'",
-		"org.gnome.system.proxy.socks port":      "1080",
-		"org.gnome.desktop.interface clock-show": "true",
+		"org.gnome.system.proxy mode":                    "'auto'",
+		"org.gnome.system.proxy autoconfig-url":          "'http://pac.example/wpad.dat'",
+		"org.gnome.system.proxy ignore-hosts":            "['localhost', 'intranet']",
+		"org.gnome.system.proxy.http use-authentication": "false",
+		"org.gnome.system.proxy.http host":               "''",
+		"org.gnome.system.proxy.http port":               "0",
+		"org.gnome.system.proxy.https host":              "''",
+		"org.gnome.system.proxy.https port":              "0",
+		"org.gnome.system.proxy.socks host":              "'old-socks'",
+		"org.gnome.system.proxy.socks port":              "1080",
+		"org.gnome.desktop.interface clock-show":         "true",
 	}}
 }
 

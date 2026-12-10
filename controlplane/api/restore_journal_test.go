@@ -22,8 +22,10 @@ rules: ["MATCH,Group"]
 `
 
 // restoreFixture returns a server whose archive holds one profile and port
-// 21212, while the live state has two profiles and port 23333.
-func restoreFixture(t *testing.T) (srv *Server, store *catalog.Store, backup []byte, beforeEpoch int64) {
+// 21212, while the live state has two profiles and port 23333. Each
+// atExport, when given, runs on the data directory just before the export
+// and again, with false, just after it.
+func restoreFixture(t *testing.T, atExport ...func(dataDir string, before bool)) (srv *Server, store *catalog.Store, backup []byte, beforeEpoch int64) {
 	t.Helper()
 	srv, store = testAPI(t)
 	setCoordinator(t, srv, store, &testDriver{}, session.State{})
@@ -38,7 +40,13 @@ func restoreFixture(t *testing.T) (srv *Server, store *catalog.Store, backup []b
 	}
 	call(t, srv, http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "archived", Content: []byte(journalFixture)}, http.StatusCreated, nil)
 	setPort(21212)
+	for _, f := range atExport {
+		f(store.DataDir(), true)
+	}
 	backup = call(t, srv, http.MethodPost, "/v1/backup/export", BackupExportRequest{}, http.StatusOK, nil)
+	for _, f := range atExport {
+		f(store.DataDir(), false)
+	}
 	call(t, srv, http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "later", Content: []byte(journalFixture)}, http.StatusCreated, nil)
 	setPort(23333)
 	epoch, err := store.Epoch(t.Context())
