@@ -396,7 +396,13 @@ func (c *Coordinator) repairSystemProxy(op *operation) outcome {
 		}
 		if !c.proxySettled(fact, repairErr, false, nil) {
 			res.status = Degraded
-			res.failure = captureFailure(fact, repairErr, "repairSystemProxy")
+			// Keep an engine fault the coupled observation already found.
+			held := captureFailure(fact, repairErr, "repairSystemProxy")
+			if res.failure == nil {
+				res.failure = held
+			} else if res.recovery == nil {
+				res.recovery = held
+			}
 		}
 	}
 	if current.Active == nil && !c.privilegedSettled(res.resources.Privileged, privErr, nil, nil) {

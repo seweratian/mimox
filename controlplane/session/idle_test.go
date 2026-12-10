@@ -121,6 +121,8 @@ type coupledCapture struct {
 	engine *fakeEngine
 	// leftOn keeps the VPN reported on after the engine stopped.
 	leftOn bool
+	// lostEngine makes the engine unobservable once the repair ran.
+	lostEngine error
 }
 
 func (*coupledCapture) CaptureCoupledWithEngine() bool { return true }
@@ -131,6 +133,11 @@ func (c *coupledCapture) CaptureTarget(d Deployment) string {
 
 func (c *coupledCapture) Repair(ctx context.Context, action string) (ResourceFact, error) {
 	_ = c.engine.Stop(ctx) // the host stack goes as a whole
+	if c.lostEngine != nil {
+		c.engine.mu.Lock()
+		c.engine.observeErr = c.lostEngine
+		c.engine.mu.Unlock()
+	}
 	if c.leftOn {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -184,5 +191,25 @@ func TestCoupledRepairWithTheVPNLeftBehindIsDegraded(t *testing.T) {
 	s := status(t, c)
 	if s.Status != Degraded || s.Active != nil || s.Resources.Core.Observed != ResourceOff || s.Fault == nil && s.Resources.SystemProxy.Reason == nil {
 		t.Fatalf("core off, VPN unconfirmed: session = %+v", s)
+	}
+}
+
+// The engine cannot be observed after the repair and the VPN is left
+// unconfirmed: the engine fault leads, the capture fault is kept beside it.
+func TestCoupledRepairKeepsTheEngineFaultAndTheCaptureFault(t *testing.T) {
+	c, engine := startCoupled(t, true)
+	c.capture.(*coupledCapture).lostEngine = errors.New("controller unreachable")
+	t.Cleanup(func() {
+		engine.mu.Lock()
+		defer engine.mu.Unlock()
+		engine.observeErr = nil
+	})
+	got := execute(t, c, Request{ClientID: "u", RequestID: "repair", ExpectedGeneration: status(t, c).Generation,
+		Command: "repairSystemProxy", Payload: Payload{Action: "restoreOriginal"}})
+	if got.Failure == nil || got.Failure.Code != "EngineUnconfirmed" || got.RecoveryFailure == nil {
+		t.Fatalf("receipt failure %+v recovery %+v", got.Failure, got.RecoveryFailure)
+	}
+	if s := status(t, c); s.Status != Degraded {
+		t.Fatalf("session = %s", s.Status)
 	}
 }

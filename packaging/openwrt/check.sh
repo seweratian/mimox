@@ -41,7 +41,7 @@ PY
 
 # Backups stage in the root-only /var/run/mimox/backup, never world-writable
 # /tmp, and the LuCI file ACL names that one file only.
-python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" <<'PY' || status=1
+python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" "$here/luci-app-mimox/Makefile" <<'PY' || status=1
 import json, sys
 acl = json.load(open(sys.argv[1], encoding="utf-8"))
 files = {path for group in acl.values() for mode in ("read", "write")
@@ -52,6 +52,11 @@ if files != {want}:
     sys.exit("backup file ACL is %s, want only %s" % (sorted(files), want))
 if "/tmp/mimox-backup" in bridge or "BACKUP_DIR=$RUN_DIR/backup" not in bridge or "RUN_DIR=/var/run/mimox" not in bridge:
     sys.exit("mimox.rpcd must stage backups in /var/run/mimox/backup")
+makefile = open(sys.argv[3], encoding="utf-8").read()
+postrm = makefile.split("define Package/luci-app-mimox/postrm", 1)[-1].split("endef", 1)[0]
+if ("/tmp/mimox-backup" in makefile or "run=/var/run/mimox" not in postrm
+        or "backup=$$run/backup" not in postrm or "[ ! -L" not in postrm):
+    sys.exit("luci-app-mimox postrm must remove only /var/run/mimox/backup, after symlink checks")
 print("backup path ok: %s" % want)
 PY
 
