@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -64,16 +63,10 @@ func Run(ctx context.Context, source string, config catalog.Config, profileName 
 	vm.SetMaxCallStackSize(1024)
 	// Capture trusted built-ins before a script can shadow them.
 	parse, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("parse"))
-	rawStringify, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
+	stringify, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
 	isArray, _ := goja.AssertFunction(vm.Get("Array").ToObject(vm).Get("isArray"))
-	same, err := installMemoryGuards(vm)
-	if err != nil {
+	if err := installMemoryGuards(vm); err != nil {
 		return out, err
-	}
-	// With a replacer the host's own serialization runs script code for
-	// every value, so the memory monitor can stop it too.
-	stringify := func(this goja.Value, args ...goja.Value) (goja.Value, error) {
-		return rawStringify(this, args[0], same)
 	}
 	if err := installConsole(vm, stringify, &out.Logs); err != nil {
 		return out, err
@@ -239,10 +232,6 @@ func jsText(value goja.Value, limit int) string {
 	if !ok {
 		// Symbols expose their description through String, as in the legacy runner.
 		return truncateUTF8(value.String(), limit)
-	}
-	if s.Length() > maxConfigBytes {
-		// A concatenated string that long would be built whole to take a prefix.
-		return truncateUTF8("[string of "+strconv.Itoa(s.Length())+" characters]", limit)
 	}
 	if s.Length() > limit {
 		s = s.Substring(0, limit)

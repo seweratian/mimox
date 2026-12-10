@@ -31,26 +31,22 @@ func runRejected(t *testing.T, body string, within time.Duration) string {
 	return *got.Error
 }
 
-// A built-in that would allocate a large block in one Go call refuses
-// before allocating: the script is rejected in milliseconds.
+// A built-in that would allocate a large array or buffer in one Go call
+// refuses before allocating: the script is rejected in milliseconds.
 func TestScriptHugeAllocationsAreRefusedUpFront(t *testing.T) {
 	for _, body := range []string{
-		`"a".repeat(1 << 28)`,
 		`new ArrayBuffer(128 * 1024 * 1024)`,
 		`new Uint8Array(128 * 1024 * 1024)`,
 		`new Float64Array(16 * 1024 * 1024)`,
 		`new Float64Array(new Uint8Array(8 * 1024 * 1024))`,
 		`new Int32Array({length: 1 << 30})`,
-		`"a".padStart(1 << 28)`,
-		`"a".padEnd(1 << 28, "xy")`,
 		`new Array(1 << 28)`,
 		`Array(1 << 28)`,
 		`Array.from({length: 1 << 30})`,
 		`const a = []; a.length = 1e9; a.fill(0)`,
-		`new Array(1000).join("x".repeat(4 << 20))`,
 		`const a = []; a.length = 1e9; a.join()`,
 		`const a = []; a.length = 1e9; String(a)`,
-		`new Uint8Array(8 << 20).join("x".repeat(1 << 20))`,
+		`new Uint8Array(8 << 20).join("")`,
 		// No instance or helper leads back to an unguarded constructor.
 		`[].constructor(1 << 28)`,
 		`new (new Uint8Array(1).buffer.constructor)(128 << 20)`,
@@ -72,8 +68,6 @@ func TestScriptHugeAllocationsAreRefusedUpFront(t *testing.T) {
 func TestScriptGuardsConvertArgumentsOnce(t *testing.T) {
 	got, err := Run(t.Context(), `function main(c) {
 		const sneaky = () => ({n: 0, valueOf() { return this.n++ ? 1 << 28 : 1 }});
-		c.repeat = "a".repeat(sneaky()).length;
-		c.pad = "a".padStart(sneaky()).length;
 		c.buffer = new ArrayBuffer(sneaky()).byteLength;
 		c.typed = new Uint8Array(new ArrayBuffer(sneaky())).length;
 		const like = () => ({get length() { return this.read = (this.read || 0) + 1, this.read > 1 ? 1 << 30 : 2 }});
@@ -81,7 +75,7 @@ func TestScriptGuardsConvertArgumentsOnce(t *testing.T) {
 		c.view = new Uint8Array(like()).length;
 		return c;
 	}`, catalog.Config{}, "sample")
-	want := catalog.Config{"repeat": int64(1), "pad": int64(1), "buffer": int64(1), "typed": int64(1), "from": int64(2), "view": int64(2)}
+	want := catalog.Config{"buffer": int64(1), "typed": int64(1), "from": int64(2), "view": int64(2)}
 	if err != nil || got.Error != nil || !reflect.DeepEqual(got.Config, want) {
 		t.Fatalf("got %+v (%v), %v; want %v", got.Config, deref(got.Error), err, want)
 	}
@@ -111,39 +105,55 @@ func TestScriptGradualGrowthHitsTheAllocationBudget(t *testing.T) {
 	}
 }
 
-// s += s builds a rope: a terabyte of length in thirty small nodes, never
-// allocated until something reads its characters, which would then take
-// it all in one Go call. Reading one that long is refused, whether the
-// host or the script does it.
-func TestScriptDoubledStringNeverGetsBuilt(t *testing.T) {
-	const doubled = `let s = "x".repeat(1024); for (let i = 0; i < 30; i++) s += s; `
-	for _, use := range []string{
-		`c.s = s`, `c.s = [s]`, `JSON.stringify({s})`, `s.indexOf("y")`, `s.slice(0, 10)`, `"y".concat(s).toUpperCase()`,
-		`/y/.test(s)`, `s.replace(/x/g, "y")`, `s.split("")`, `[...s]`, `JSON.parse(s)`, `s.repeat(1)`, `s.padEnd(1)`,
-		`[1, 2].join(s)`, `new Uint8Array(s)`, `Array.from(s)`, `JSON.stringify(s)`, `[0].fill(0, s)`,
-		`let t = "y".repeat(1024); for (let i = 0; i < 20; i++) t = t + t.slice(1) + "y"`,
+// No string outgrows the output limit: Goja (third_party/goja) throws
+// RangeError at the statement that would build it, whether by +, which
+// otherwise makes a rope of any length for free and builds it whole on
+// first read, or by a built-in that sizes its result in one Go call.
+func TestScriptStringsCannotOutgrowTheOutputLimit(t *testing.T) {
+	// The bound, not the allocation budget, is what this checks.
+	budget := maxScriptAllocBytes
+	maxScriptAllocBytes = 1 << 30
+	defer func() { maxScriptAllocBytes = budget }()
+	for _, body := range []string{
+		`let s = "x".repeat(1024); for (let i = 0; i < 30; i++) s += s`,
+		`let s = "é".repeat(1024); for (let i = 0; i < 30; i++) s = s + s`,
+		`let s = "x".repeat(1 << 20); for (;;) s = ` + "`${s}${s}`",
+		`const s = "x".repeat(1 << 20); s.concat(...Array(20).fill(s))`,
+		// A flat string before a rope at the bound, ASCII and not.
+		`let s = "x".repeat(1 << 23); s += s; "y" + s`,
+		`let s = "x".repeat(1 << 23); s += s; "é" + s`,
+		`"a".repeat(1 << 28)`,
+		`"é".repeat(1 << 28)`,
+		`"a".padStart(1 << 28)`,
+		`"é".padEnd(1 << 28, "xy")`,
+		`new Array(1000).join("x".repeat(1 << 20))`,
+		`Array(20).fill("x".repeat(1 << 20)).join()`,
+		`"x".repeat(1 << 12).replace(/x/g, "y".repeat(1 << 12))`,
+		`JSON.stringify(Array(20).fill("x".repeat(1 << 20)))`,
 	} {
-		start := time.Now()
-		got, err := Run(t.Context(), "function main(c) { "+doubled+use+"; return c }", catalog.Config{}, "sample")
-		if err != nil || got.Error == nil || !strings.Contains(*got.Error, "memory limit") {
-			t.Fatalf("%s: %+v (%s), %v", use, got.Config, deref(got.Error), err)
-		}
-		if took := time.Since(start); took > 250*time.Millisecond {
-			t.Fatalf("%s: took %s", use, took)
+		if reason := runRejected(t, body, 250*time.Millisecond); !strings.HasPrefix(reason, "RangeError: Invalid string length") {
+			t.Errorf("%s: reason %q", body, reason)
 		}
 	}
-	// Logging it shows its size instead of a prefix of a built copy.
-	got, err := Run(t.Context(), "function main(c) { "+doubled+"console.log(s); return c }", catalog.Config{}, "sample")
-	if err != nil || got.Error != nil || len(got.Logs) != 1 || !strings.Contains(got.Logs[0], "characters") {
-		t.Fatalf("log: %+v (%s), %v", got, deref(got.Error), err)
+	// The script can catch it and carry on. What it kept is within the
+	// bound, so reading it whole (==, a property key, an index) is too.
+	got, err := Run(t.Context(), `function main(c) {
+		let s = "x".repeat(1024);
+		try { for (;;) s += s } catch (e) { c.caught = e instanceof RangeError; c.length = s.length }
+		c.read = s === "a" || ({[s]: 1})[s] === 1 && s[5] === "x";
+		return c
+	}`, catalog.Config{}, "sample")
+	if err != nil || got.Error != nil || got.Config["caught"] != true || got.Config["length"] != int64(maxConfigBytes) || got.Config["read"] != true {
+		t.Fatalf("caught: %+v (%s), %v", got.Config, deref(got.Error), err)
 	}
 }
 
-// Built-ins that write a whole array in one Go call, out of the guards'
-// reach, run script code per value and so stay interruptible.
+// JSON.stringify writes a whole array in one Go call, holes included; its
+// output stops at the string bound, or the budget, whichever comes first.
 func TestScriptSerializingASparseArrayIsInterruptible(t *testing.T) {
 	for _, script := range []string{
 		`function main(c) { const a = []; a.length = 1e9; JSON.stringify(a); return c }`,
+		`function main(c) { const a = []; a.length = 1e9; JSON.stringify(a, ["k"]); return c }`,
 		`function main(c) { const a = []; a.length = 1e9; console.log(a); return c }`,
 		`function main(c) { c.a = []; c.a.length = 1e9; return c }`,
 	} {
@@ -155,7 +165,7 @@ func TestScriptSerializingASparseArrayIsInterruptible(t *testing.T) {
 		if took := time.Since(start); took > scriptTimeout+500*time.Millisecond {
 			t.Fatalf("%s: took %s", script, took)
 		}
-		if !strings.Contains(*got.Error, "memory limit") && !strings.Contains(*got.Error, "longer than") {
+		if !strings.Contains(*got.Error, "memory limit") && !strings.Contains(*got.Error, "Invalid string length") {
 			t.Fatalf("%s: reason %q", script, *got.Error)
 		}
 		t.Logf("%-70.70s %8s  %s", script, time.Since(start).Round(time.Millisecond), *got.Error)

@@ -24,3 +24,6 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+// Goja with a string length bound; see third_party/goja/MIMOX-PATCH.md.
+replace github.com/dop251/goja => ./third_party/goja

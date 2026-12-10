@@ -103,7 +103,10 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 		}
 		if entry.IsDir() {
 			if path != "." && (strings.HasPrefix(entry.Name(), ".") ||
-				entry.Name() == "vendor" || entry.Name() == "testdata") {
+				entry.Name() == "vendor" || entry.Name() == "testdata" ||
+				// A patched copy of a dependency, its own module; go list
+				// above still checks what the control plane imports from it.
+				path == "third_party") {
 				return filepath.SkipDir
 			}
 			return nil
