@@ -130,8 +130,10 @@ enum class V3ReleasePath {
     REVOKED,
     /** The native start refused it and returned ownership (current ABI). */
     REJECTED,
-    /** The native call was never entered (library missing). */
+    /** The native call was never entered (library missing, or the start was abandoned before it). */
     NOT_ENTERED,
+    /** Still Kotlin's when the service was destroyed. */
+    DESTROYED,
 }
 
 /** One recorded release; [error] is set when close itself failed. */
@@ -178,6 +180,7 @@ sealed class V3StartOutcome {
 class V3VpnGate(private val closeFd: (Int) -> Unit) {
     private var epoch = 0L
     private var revoked = false
+    private var destroyed = false
     private var nextInstance = 0L
     private val leases = mutableListOf<V3TunLease>()
     private val log = mutableListOf<V3FdRelease>()
@@ -186,6 +189,9 @@ class V3VpnGate(private val closeFd: (Int) -> Unit) {
 
     /** Leases still tracked by the gate; none once every start has returned. */
     internal val pendingLeases: Int @Synchronized get() = leases.size
+
+    /** Whether [destroy] ran; it is never undone. */
+    val isDestroyed: Boolean @Synchronized get() = destroyed
 
     /** The current epoch, whether or not consent is revoked. */
     @Synchronized
@@ -250,20 +256,35 @@ class V3VpnGate(private val closeFd: (Int) -> Unit) {
      * The system revoked consent: refuse later starts and close every
      * Kotlin-owned lease. Returns the new epoch to report to Go.
      */
-    fun revoke(): Long {
+    fun revoke(): Long = fence(V3ReleasePath.REVOKED)
+
+    /**
+     * The service is being destroyed: as [revoke], and for good, since no
+     * later [grant] reopens the gate. Never blocks on a start in flight.
+     */
+    fun destroy(): Long = fence(V3ReleasePath.DESTROYED)
+
+    private fun fence(path: V3ReleasePath): Long {
         val (next, owned) = synchronized(this) {
             revoked = true
+            if (path == V3ReleasePath.DESTROYED) destroyed = true
             ++epoch to leases.toList().also { leases.clear() }
         }
-        owned.forEach { release(it, V3ReleasePath.REVOKED) }
+        owned.forEach { release(it, path) }
         return next
     }
 
     /** New consent; starts admitted before it stay invalid. Returns the new epoch. */
     @Synchronized
     fun grant(): Long {
-        revoked = false
+        if (!destroyed) revoked = false
         return ++epoch
+    }
+
+    /** Closes a Kotlin-owned [lease] whose start was given up before the native call. */
+    fun abandon(lease: V3TunLease) {
+        release(lease, V3ReleasePath.NOT_ENTERED)
+        forget(lease)
     }
 
     @Synchronized

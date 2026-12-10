@@ -980,13 +980,22 @@ class CoreVpnService : VpnService() {
         session = null
         main.removeCallbacksAndMessages(null)
         unregisterNetworkCallback()
-        // The bridge and the host stop block and must never run on the main
-        // thread (ANR). They queue on v3Worker behind any V3 task in flight;
-        // v3Worker.shutdown() below lets this task run to the end.
+        // Fence the V3 host first, here and without blocking: a V3 start in
+        // flight on a Go thread can no longer turn the core, the foreground
+        // service or the network callback on, and no later start is admitted.
+        val v3Host = v3HostInstance
+        v3Host?.markDestroyed()
+        // Releasing blocks and must never run on the main thread (ANR). It
+        // queues on v3Worker behind any V3 task in flight; shutdown() below
+        // lets it run to the end. destroy() waits for a start in flight to
+        // return before the bridge stops, so the bridge never waits on a Go
+        // call that is itself waiting on the host.
         v3Worker.execute {
+            v3Host?.let { host ->
+                runCatching { host.destroy() }.onFailure { Log.w(TAG, "V3 host release on destroy: $it") }
+            }
             if (v3ControlPlaneStarted) {
                 v3ControlPlaneStarted = false
-                runCatching { v3HostInstance?.stop() }
                 val res = runCatching { V3ControlPlaneBridge.stop() }.getOrNull()
                 if (res != null && res !is V3BridgeResult.Ok) {
                     Log.w(TAG, "V3 control plane stop on destroy: $res")
