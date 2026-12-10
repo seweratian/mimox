@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func (f *fakePrivilegedAdapter) hold(fact *ResourceFact, err error) {
@@ -211,5 +212,60 @@ func TestCoupledRepairKeepsTheEngineFaultAndTheCaptureFault(t *testing.T) {
 	}
 	if s := status(t, c); s.Status != Degraded {
 		t.Fatalf("session = %s", s.Status)
+	}
+}
+
+// reopen shuts c down as SIGTERM would and opens its journal again.
+func reopen(t *testing.T, c *Coordinator, j *memoryJournal, engine *fakeEngine, capture CaptureAdapter, epoch *atomic.Int64) *Coordinator {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return openWithCapture(t, j, engine, capture, epoch)
+}
+
+func TestRepairThatStopsACoupledHostForgetsTheReconnect(t *testing.T) {
+	var epoch atomic.Int64
+	j, engine := &memoryJournal{}, &fakeEngine{}
+	capture := &coupledCapture{fakeCaptureAdapter: newFakeCaptureAdapter(), engine: engine}
+	c := openWithCapture(t, j, engine, capture, &epoch)
+	on := true
+	execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on}))
+	if c.ReconnectIntent() == nil {
+		t.Fatal("no reconnect intent after start")
+	}
+	got := execute(t, c, Request{ClientID: "u", RequestID: "repair", ExpectedGeneration: status(t, c).Generation,
+		Command: "repairSystemProxy", Payload: Payload{Action: "restoreOriginal"}})
+	if got.Status != Succeeded || c.ReconnectIntent() != nil {
+		t.Fatalf("repair = %+v, intent %+v", got, c.ReconnectIntent())
+	}
+	if again := reopen(t, c, j, engine, capture, &epoch); again.ReconnectIntent() != nil {
+		t.Fatalf("a restart would reconnect: %+v", again.ReconnectIntent())
+	}
+}
+
+func TestRepairThatKeepsTheEngineKeepsTheReconnect(t *testing.T) {
+	for _, action := range []string{"restoreOriginal", "keepCurrent"} {
+		t.Run(action, func(t *testing.T) {
+			var epoch atomic.Int64
+			j, engine, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
+			c := openWithCapture(t, j, engine, capture, &epoch)
+			on := true
+			execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on}))
+			want := c.ReconnectIntent()
+			if want == nil {
+				t.Fatal("no reconnect intent after start")
+			}
+			execute(t, c, Request{ClientID: "u", RequestID: "repair", ExpectedGeneration: status(t, c).Generation,
+				Command: "repairSystemProxy", Payload: Payload{Action: action}})
+			if s := status(t, c); s.Active == nil || s.Resources.Core.Observed != ResourceOn {
+				t.Fatalf("the desktop repair stopped the engine: %+v", s)
+			}
+			if got := reopen(t, c, j, engine, capture, &epoch).ReconnectIntent(); got == nil || got.ProfileID != want.ProfileID {
+				t.Fatalf("intent after repair and restart = %+v, want %+v", got, want)
+			}
+		})
 	}
 }

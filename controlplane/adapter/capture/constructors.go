@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -19,7 +20,9 @@ func NewMac(dataDir string, runner command.Runner) (*Adapter, error) {
 	services := receiptServices(dataDir)
 	if len(services) == 0 {
 		var err error
-		if services, err = DiscoverNetworkServices(runner); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), networksetupTimeout)
+		defer cancel()
+		if services, err = DiscoverNetworkServices(ctx, runner); err != nil {
 			return Unavailable(dataDir, "no usable macOS network service: "+err.Error())
 		}
 	}

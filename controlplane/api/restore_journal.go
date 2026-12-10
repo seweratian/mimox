@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -28,6 +29,42 @@ type restoreJournal struct {
 	BeforeEpoch    int64          `json:"beforeEpoch"`
 	BeforeSettings catalog.Config `json:"beforeSettings"`
 	TargetSettings catalog.Config `json:"targetSettings"`
+}
+
+type recoveryError struct{ reason string }
+
+func (e *recoveryError) Error() string { return "recovery required: " + e.reason }
+
+func recoveryRequired(w http.ResponseWriter, reason string) {
+	fail(w, http.StatusServiceUnavailable, "RecoveryRequired", reason+"; restart the daemon to finish the restore")
+}
+
+func (s *Server) recoveryReason() string {
+	if reason := s.recovery.Load(); reason != nil {
+		return *reason
+	}
+	return ""
+}
+
+// quarantine stops this process serving anything but hello and shutdown.
+// The catalog, settings.json and the restore journal no longer agree, and
+// only RecoverRestore at the next start may settle them: compiling,
+// connecting, editing, exporting or restoring again would build on, or
+// overwrite, the record it needs.
+func (s *Server) quarantine(w http.ResponseWriter, reason string) {
+	s.recovery.CompareAndSwap(nil, &reason)
+	recoveryRequired(w, s.recoveryReason())
+}
+
+// restorePending refuses, inside the gate, an operation that would move
+// the catalog epoch or replace the journal while a restore record is on
+// disk: RecoverRestore decides by that epoch which side the record keeps.
+func (s *Server) restorePending(w http.ResponseWriter) bool {
+	if _, err := os.Lstat(s.settings.journalPath()); errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	s.quarantine(w, "an unfinished restore record is on disk")
+	return true
 }
 
 // restoreCrashPoint, when set by a test, ends a restore at the named stage

@@ -42,6 +42,9 @@ func (s *Server) migrateLegacy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
+	if s.restorePending(w) {
+		return
+	}
 
 	snap, err := s.coordinator.Inspect(ctx)
 	if err != nil {

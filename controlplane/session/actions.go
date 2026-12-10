@@ -512,6 +512,11 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 		switch {
 		case r.Command == "stop" && res.failure == nil:
 			s.Reconnect = nil // the user chose to stop
+		case r.Command == "repairSystemProxy" && res.deployment == nil &&
+			res.resources.Core.Observed == ResourceOff && res.resources.Core.Owner == OwnerNone:
+			// A coupled capture took the engine down with it: nothing the
+			// user left running remains to come back to.
+			s.Reconnect = nil
 		case res.deployment != nil && (res.status == Active ||
 			res.status == Degraded && res.resources.Core.Observed == ResourceOn):
 			s.Reconnect = &ReconnectIntent{CatalogEpoch: r.CatalogEpoch, ProfileID: res.deployment.ProfileID,
