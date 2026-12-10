@@ -844,3 +844,51 @@ func receiptDetail(r session.Receipt) string {
 	}
 	return detail
 }
+
+var _ session.CoupledCaptureAdapter = (*Capture)(nil)
+
+// The VPN and the core are one host stack: turning the VPN off alone is
+// refused and leaves the running session untouched.
+func TestVPNCannotBeTurnedOffApartFromTheCore(t *testing.T) {
+	h := newHarness(t)
+	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	before := h.inspect()
+	_, stopsBefore := h.host.counts()
+	off := false
+	_, err := h.coord.Submit(t.Context(), session.Request{ClientID: "test", RequestID: "off", CatalogEpoch: 1,
+		ExpectedGeneration: before.Generation, Command: "setSystemProxy", Payload: session.Payload{SystemProxy: &off}})
+	var protocol *session.ProtocolError
+	if !errors.As(err, &protocol) || protocol.Code != "UnsupportedOperation" {
+		t.Fatalf("turning the VPN off alone = %v", err)
+	}
+	after := h.inspect()
+	if _, stops := h.host.counts(); stops != stopsBefore || after.Status != session.Active || after.Generation != before.Generation ||
+		after.Resources.Core.Observed != session.ResourceOn {
+		t.Fatalf("refused turn-off changed the host or session: %+v", after)
+	}
+}
+
+// A repair that releases the VPN takes the core with it: the session ends
+// Idle when all three stopped and Degraded when any is left.
+func TestRepairThatStopsTheHostIsNeverReportedActive(t *testing.T) {
+	for name, leave := range map[string]string{"all stop": "", "VPN left": "vpnInterface", "service left": "foregroundService"} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+			if leave != "" {
+				h.host.mu.Lock()
+				h.host.leave = map[string]bool{leave: true}
+				h.host.mu.Unlock()
+			}
+			h.submit("repairSystemProxy", session.Payload{Action: "restoreOriginal"})
+			snap := h.inspect()
+			want := session.Idle
+			if leave != "" {
+				want = session.Degraded
+			}
+			if snap.Status != want || snap.Active != nil || snap.Resources.Core.Observed != session.ResourceOff {
+				t.Fatalf("after repair: %s active=%v core=%s, want %s", snap.Status, snap.Active, snap.Resources.Core.Observed, want)
+			}
+		})
+	}
+}

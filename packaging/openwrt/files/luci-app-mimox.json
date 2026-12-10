@@ -24,7 +24,7 @@
 			},
 			"cgi-io": [ "download", "upload" ],
 			"file": {
-				"/tmp/mimox-backup/backup.mimoxbak": [ "read", "write" ]
+				"/var/run/mimox/backup/backup.mimoxbak": [ "read", "write" ]
 			}
 		}
 	},

@@ -980,15 +980,20 @@ class CoreVpnService : VpnService() {
         session = null
         main.removeCallbacksAndMessages(null)
         unregisterNetworkCallback()
-        if (v3ControlPlaneStarted) {
-            v3ControlPlaneStarted = false
-            runCatching { v3HostInstance?.stop() }
-            val res = runCatching { V3ControlPlaneBridge.stop() }.getOrNull()
-            if (res != null && res !is V3BridgeResult.Ok) {
-                Log.w(TAG, "V3 control plane stop on destroy: $res")
+        // The bridge and the host stop block and must never run on the main
+        // thread (ANR). They queue on v3Worker behind any V3 task in flight;
+        // v3Worker.shutdown() below lets this task run to the end.
+        v3Worker.execute {
+            if (v3ControlPlaneStarted) {
+                v3ControlPlaneStarted = false
+                runCatching { v3HostInstance?.stop() }
+                val res = runCatching { V3ControlPlaneBridge.stop() }.getOrNull()
+                if (res != null && res !is V3BridgeResult.Ok) {
+                    Log.w(TAG, "V3 control plane stop on destroy: $res")
+                }
             }
+            runCatching { stopV3XrayProcess() }
         }
-        runCatching { stopV3XrayProcess() }
         if (foregroundServiceState == ResourceStopState.RUNNING) {
             leaveForeground(STOP_FOREGROUND_REMOVE)
         }

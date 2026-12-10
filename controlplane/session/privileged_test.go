@@ -19,6 +19,9 @@ type fakePrivilegedAdapter struct {
 	applyErr error
 	events   *[]string
 	applied  []string
+	// held, when set, is what every Release leaves behind, with releaseErr.
+	held       *ResourceFact
+	releaseErr error
 }
 
 func newFakePrivilegedAdapter() *fakePrivilegedAdapter {
@@ -78,6 +81,10 @@ func (f *fakePrivilegedAdapter) Release(context.Context) (ResourceFact, error) {
 	defer f.mu.Unlock()
 	if f.events != nil {
 		*f.events = append(*f.events, "privileged.release")
+	}
+	if f.held != nil {
+		f.fact = cloneResourceFact(*f.held)
+		return cloneResourceFact(f.fact), f.releaseErr
 	}
 	if !f.caps.ServiceAvailable {
 		f.fact = ResourceFact{

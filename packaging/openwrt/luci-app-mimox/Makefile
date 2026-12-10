@@ -41,13 +41,19 @@ define Package/luci-app-mimox/postinst
 exit 0
 endef
 
-# Removes only what the bridge created: the exported backup file.
+# Removes only what the bridge created: the staged backup file and its
+# directory, and only while both directories are real, root-owned ones.
 define Package/luci-app-mimox/postrm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 /etc/init.d/rpcd reload
-rm -f /tmp/mimox-backup/backup.mimoxbak
-rmdir /tmp/mimox-backup 2>/dev/null
+run=/var/run/mimox
+backup=$$run/backup
+root_owned() { [ -d "$$1" ] && [ ! -L "$$1" ] && [ "$$(ls -ldn "$$1" | awk '{print $$3}')" = 0 ]; }
+if root_owned "$$run" && root_owned "$$backup" && [ ! -L "$$backup/backup.mimoxbak" ]; then
+	rm -f "$$backup/backup.mimoxbak"
+	rmdir "$$backup" 2>/dev/null
+fi
 exit 0
 endef
 

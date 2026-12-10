@@ -42,6 +42,12 @@ jobs:
           GOOS: darwin
           GOARCH: arm64
         run: go vet ./...
+      - name: Go vet (Android arm64)
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+        run: go vet ./...
       - name: Go test without cgo
         env:
           CGO_ENABLED: '0'
@@ -172,6 +178,23 @@ jobs:
         run: go vet ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy ./cmd/mimox-core
       - name: Go test
         run: go test -count=1 ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy
+      # Windows-only desktop pieces: the process proxy, the installer and
+      # mimox-svc (same build tags as tools/build_v3_desktop.ps1).
+      - name: Go vet (Windows desktop)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          go vet ./proxifier ./cmd/mimox-setup
+          go vet -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp ./cmd/mimox-svc
+      - name: Go test (Windows desktop)
+        if: runner.os == 'Windows'
+        run: go test -count=1 ./proxifier ./cmd/mimox-setup
+      - name: Go build (Windows desktop)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          go build -trimpath -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp -o "$RUNNER_TEMP/mimox-svc.exe" ./cmd/mimox-svc
+          go build -trimpath -o "$RUNNER_TEMP/mimox-setup.exe" ./cmd/mimox-setup
       # The system proxy receipt is shared by concurrent operations
       # (sysproxy_lock_test.go); the race detector needs cgo (gcc on Linux).
       - name: Go race (sysproxy)
@@ -192,6 +215,11 @@ jobs:
       - name: Go race (engine, M2-ENG-01 paths)
         if: runner.os == 'Linux'
         run: go test -race -count=1 -run '^(TestPreflightReportsAMissingPluginWithItsCode|TestCodedFailures|TestPluginProbe|TestValidateChecksXrayInboundsAndApplyManaged|TestValidateWithXrayExplicitBinary|TestReloadRefusesAnAndroidTunChangeBeforeTouchingXrayMihomoOrWireGuard|TestStartWhileRunningIsRefusedBeforeChangingAnything)$' ./engine
+      # The WireGuard dual-stack wrapper races DNS families, endpoint dials
+      # and late answers on separate goroutines; its tests start no mihomo.
+      - name: Go race (engine, WireGuard dual-stack)
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 -run '^(TestDualStackWG_|TestOrderWGCandidates)' ./engine
 
   xray-real:
     name: Real Xray acceptance (Linux)

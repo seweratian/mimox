@@ -4,15 +4,16 @@
 
 ## 1. 交付能力矩阵
 
-“CI”指 `.github/workflows/ci.yml` 每次运行都验证；“待签收”指只能在真实设备或真实系统资源上确认。
+“已由 CI 验证”逐项对应 `.github/workflows/ci.yml` 的作业（括号内为作业名与运行器），每次推送都执行；未列出的一律不算 CI 已验证。“待签收”指只能在真实设备或真实系统资源上确认。
 
 | 平台 | 已由 CI 验证 | 待真机签收 | 已知限制 |
 |---|---|---|---|
-| Windows | 控制面单测与 vet；`mimoxd`／`mimoxctl` 构建；core（含 `mimox-svc` v6）单测；Flutter analyze 与测试 | 安装、升级、卸载；系统代理接管与恢复；`mimox-svc` v6 TUN／进程代理；托盘与退出；`mimox://`、`clash://` 协议 | `mimox-svc` 须为 v6；旧 UI 不能驱动 v6 服务的 TUN（见第 3 节） |
-| Android | Kotlin 编译与 JVM 单测；控制面 android/arm64 vet | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
-| Linux | 控制面单测与竞态测试；原版 mihomo、Xray 端到端（`TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`）；linux/amd64、arm64 交叉编译 | GNOME／KDE 系统代理接管；桌面运行 | 无图形会话或会话总线时只提供本地代理端口 |
-| macOS | 控制面 vet；darwin/arm64 交叉编译 | 全部运行行为 | 尚无签名、公证或安装包 |
-| OpenWrt | 打包脚本语法、ACL 校验；linux amd64／arm64 构建；命名空间内真实 nftables 规则 | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
+| Windows | 控制面 vet、darwin/arm64 vet、android/arm64 vet、无 cgo 单测（`go-controlplane`，windows-latest）；core 的 `engine`、`tools`、`xrayplug`、`svc`、`procmatch`、`sysproxy` vet 与单测，`cmd/mimox-core` vet；`proxifier`、`cmd/mimox-setup` vet 与单测；`cmd/mimox-svc` 按发布标签 vet 与构建；`cmd/mimox-setup` 构建（`go-core`，windows-latest） | 安装、升级、卸载；系统代理接管与恢复；`mimox-svc` v6 TUN／进程代理；托盘与退出；`mimox://`、`clash://` 协议 | `mimox-svc` 须为 v6；旧 UI 不能驱动 v6 服务的 TUN（见第 3 节）；`mimox-svc` 只面向单交互桌面用户（见第 4 节） |
+| Android | Kotlin 编译与 JVM 单测（`android-kotlin`，ubuntu-latest）；控制面 android/arm64 vet（`go-controlplane`） | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
+| Linux | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，`sysproxy`、`xrayplug` 竞态测试，`engine` 的 M2-ENG-01 路径与 WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；真实 Xray 验收，不允许跳过（`xray-real`） | GNOME／KDE 系统代理接管；桌面运行 | 无图形会话或会话总线时只提供本地代理端口 |
+| macOS | 控制面 darwin/arm64 vet（`go-controlplane`）；`mimoxd`／`mimoxctl` darwin/arm64 交叉编译（`go-controlplane-cross`） | 全部运行行为 | 尚无签名、公证或安装包 |
+| 共享界面（Dart） | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `v3_daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
+| OpenWrt | `packaging/openwrt/check.sh`：脚本语法、ACL JSON 与备份暂存路径校验、linux amd64／arm64 构建；私有网络命名空间内真实 nftables 规则（`openwrt-packaging`，ubuntu-latest） | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
 
 上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.34`（GPL-3.0）、Xray-core `v1.260327.0`（MPL-2.0），零补丁。CI 用同一来源、提交与参数构建，`TestUpstreamManifestMatchesCI` 防止两者漂移。
 
@@ -104,6 +105,8 @@ mimoxctl remote pair --role operator --name "test phone"
 ## 4. Windows 真机签收
 
 记录机型、Windows 版本、安装包版本与 SHA-256：________
+
+3.0.0 范围：mimox-svc 面向单交互桌面用户场景，暂不承诺多用户并发跨会话仲裁（P2-01 后续路线图）。同一台机器上多个已登录用户同时使用 TUN 或进程代理不在本次签收内。
 
 - [ ] 全新安装：开始菜单与桌面快捷方式可用；首次启动自动拉起 `mimoxd`
 - [ ] 覆盖升级：运行中的 `mimox.exe`、`mimoxd.exe`、`mihomo.exe`、`xray.exe` 都被提示退出，旧文件被替换

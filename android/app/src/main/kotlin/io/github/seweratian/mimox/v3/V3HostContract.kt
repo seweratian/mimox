@@ -160,6 +160,12 @@ sealed class V3StartOutcome {
     object StartedAfterRevocation : V3StartOutcome()
     data class Refused(val reason: String) : V3StartOutcome()
     data class Failed(val error: String) : V3StartOutcome()
+    /**
+     * The native call threw after it was entered: whether the core kept the
+     * fd is unknown, so Kotlin never closes it. The caller must force-stop
+     * the core (which closes it if it holds it) and every other resource.
+     */
+    data class FailedInNative(val error: String) : V3StartOutcome()
 }
 
 /**
@@ -177,6 +183,9 @@ class V3VpnGate(private val closeFd: (Int) -> Unit) {
     private val log = mutableListOf<V3FdRelease>()
 
     val releases: List<V3FdRelease> @Synchronized get() = log.toList()
+
+    /** Leases still tracked by the gate; none once every start has returned. */
+    internal val pendingLeases: Int @Synchronized get() = leases.size
 
     /** The current epoch, whether or not consent is revoked. */
     @Synchronized
@@ -220,6 +229,11 @@ class V3VpnGate(private val closeFd: (Int) -> Unit) {
             release(lease, V3ReleasePath.NOT_ENTERED)
             forget(lease)
             return V3StartOutcome.Failed("native core unavailable: ${e.message}")
+        } catch (e: Throwable) {
+            // The call was entered: ownership of the fd is uncertain, so it
+            // stays native and is never closed here (no double close).
+            forget(lease)
+            return V3StartOutcome.FailedInNative("native start threw: $e")
         }
         if (error != null) {
             lease.take(V3TunLease.Owner.NATIVE, V3TunLease.Owner.KOTLIN)

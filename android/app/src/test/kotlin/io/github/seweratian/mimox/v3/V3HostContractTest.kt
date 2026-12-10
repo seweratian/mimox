@@ -35,6 +35,23 @@ class V3HostContractTest {
     }
 
     @Test
+    fun aNativeStartThatThrowsLeavesTheFdNativeAndForgetsTheLease() {
+        for (thrown in listOf<Throwable>(IllegalStateException("go panic"), OutOfMemoryError("jni"))) {
+            val lease = gate.adopt(gate.admit()!!, fd = 45)!!
+            val outcome = gate.start(lease) { throw thrown }
+            assertTrue("$thrown -> $outcome", outcome is V3StartOutcome.FailedInNative)
+            assertTrue((outcome as V3StartOutcome.FailedInNative).error.contains(thrown.message!!))
+            // Ownership is uncertain: Kotlin never closes it, now or on a revocation.
+            assertTrue(lease.ownedByNative)
+            assertEquals(0, gate.pendingLeases)
+            gate.revoke()
+            gate.grant()
+        }
+        assertEquals(emptyList<Int>(), closed)
+        assertEquals(emptyList<V3FdRelease>(), gate.releases)
+    }
+
+    @Test
     fun aMissingLibraryMeansNativeWasNotEnteredSoKotlinCloses() {
         val lease = gate.adopt(gate.admit()!!, fd = 42)!!
         val outcome = gate.start(lease) { throw UnsatisfiedLinkError("no libmimox_core.so") }

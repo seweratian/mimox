@@ -37,6 +37,8 @@ type fakeEngine struct {
 	activate func(context.Context, Deployment) error
 	prepare  func(context.Context, Candidate) error
 	stopErr  error
+	// observeErr makes Observe fail.
+	observeErr error
 }
 
 func (f *fakeEngine) Prepare(ctx context.Context, p Candidate) (Deployment, error) {
@@ -65,6 +67,9 @@ func (f *fakeEngine) Activate(ctx context.Context, d Deployment) error {
 func (f *fakeEngine) Observe(context.Context) (Observation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.observeErr != nil {
+		return Observation{}, f.observeErr
+	}
 	if f.active == nil {
 		return Observation{}, nil
 	}

@@ -21,13 +21,13 @@ var (
 )
 
 const (
-	afInet                       = 2
-	afInet6                      = 23
-	tcpTableOwnerPIDConnections  = 4
-	errInsufficientBufferWin     = 122
-	mibTCPStateListen            = 2
-	mibTCPStateSynRcvd           = 4
-	mibTCPStateEstab             = 5
+	afInet                      = 2
+	afInet6                     = 23
+	tcpTableOwnerPIDConnections = 4
+	errInsufficientBufferWin    = 122
+	mibTCPStateListen           = 2
+	mibTCPStateSynRcvd          = 4
+	mibTCPStateEstab            = 5
 )
 
 type mibTCPRowOwnerPID struct {

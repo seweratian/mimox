@@ -55,10 +55,10 @@ func generateKeyPair(t *testing.T) wgKeyPair {
 // trackingDialer wraps real UDP dialing so tests can verify outer sockets are
 // actually created and closed when the Tunnel closes or fails initialization.
 type trackingDialer struct {
-	mu      sync.Mutex
-	opened  atomic.Int32
-	closed  atomic.Int32
-	conns   []*trackedConn
+	mu     sync.Mutex
+	opened atomic.Int32
+	closed atomic.Int32
+	conns  []*trackedConn
 }
 
 type trackedConn struct {

@@ -50,15 +50,15 @@ function main(config, profileName) {
 
 func TestScriptErrors(t *testing.T) {
 	cases := map[string]string{
-		"no main":      `var x = 1`,
-		"syntax":       `function main(c) { return c `,
-		"throws":       `function main(c) { throw new Error("boom") }`,
-		"no return":    `function main(c) { c.x = 1 }`,
-		"array":        `function main(c) { return [] }`,
-		"timeout":      `function main(c) { while (true) {} }`,
-		"no fs":        `function main(c) { require("fs"); return c }`,
-		"no timers":    `function main(c) { setTimeout(()=>{}, 1); return c }`,
-		"no fetch":     `function main(c) { fetch("http://x"); return c }`,
+		"no main":   `var x = 1`,
+		"syntax":    `function main(c) { return c `,
+		"throws":    `function main(c) { throw new Error("boom") }`,
+		"no return": `function main(c) { c.x = 1 }`,
+		"array":     `function main(c) { return [] }`,
+		"timeout":   `function main(c) { while (true) {} }`,
+		"no fs":     `function main(c) { require("fs"); return c }`,
+		"no timers": `function main(c) { setTimeout(()=>{}, 1); return c }`,
+		"no fetch":  `function main(c) { fetch("http://x"); return c }`,
 	}
 	for name, js := range cases {
 		r := run(t, js, `{}`)
