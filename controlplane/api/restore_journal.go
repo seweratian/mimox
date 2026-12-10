@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/archive"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 )
@@ -23,12 +24,15 @@ const restoreJournalName = "restore-journal.json"
 
 // restoreJournal records both sides of a restore. The SQLite commit, which
 // moves the catalog epoch past BeforeEpoch, is the single dividing line:
-// before it the previous settings stand, after it the target settings do.
+// before it the previous settings and files stand, after it the target
+// ones do. Stage, once the restore named its files, says which; journals
+// written before it existed have none.
 type restoreJournal struct {
-	Version        int            `json:"version"`
-	BeforeEpoch    int64          `json:"beforeEpoch"`
-	BeforeSettings catalog.Config `json:"beforeSettings"`
-	TargetSettings catalog.Config `json:"targetSettings"`
+	Version        int                   `json:"version"`
+	BeforeEpoch    int64                 `json:"beforeEpoch"`
+	BeforeSettings catalog.Config        `json:"beforeSettings"`
+	TargetSettings catalog.Config        `json:"targetSettings"`
+	Stage          *archive.RestoreStage `json:"stage,omitempty"`
 }
 
 type recoveryError struct{ reason string }
@@ -131,6 +135,12 @@ func RecoverRestore(ctx context.Context, store *catalog.Store, settings *Setting
 	p, err := decodePreferences(keep)
 	if err != nil {
 		return fmt.Errorf("restore journal %s holds invalid settings: %w", path, err)
+	}
+	if j.Stage != nil {
+		// The files follow the catalog: undone before the commit, finished after.
+		if err := archive.RecoverStage(store.DataDir(), "", *j.Stage, epoch > j.BeforeEpoch); err != nil {
+			return fmt.Errorf("restore journal %s: settle the restored files: %w", path, err)
+		}
 	}
 	if err := settings.replace(p); err != nil {
 		return err

@@ -116,7 +116,19 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 	if crashed(w, "journaled") {
 		return
 	}
-	committed, applyErr := prepared.Apply(ctx, s.store, archive.Options{})
+	committed, applyErr := prepared.Apply(ctx, s.store, archive.Options{
+		// The staged names join the journal before any file is created,
+		// so a crash at any point leaves nothing RecoverRestore misses.
+		OnStage: func(stage archive.RestoreStage) error {
+			journal.Stage = &stage
+			return s.settings.writeJournal(journal)
+		},
+		CrashPoint: restoreCrashPoint,
+	})
+	if errors.Is(applyErr, archive.ErrSimulatedCrash) {
+		fail(w, http.StatusServiceUnavailable, "TestCrash", applyErr.Error())
+		return
+	}
 	if applyErr != nil && committed == nil {
 		// Nothing changed: settings.json was never written.
 		if err := s.settings.removeJournal(); err != nil {

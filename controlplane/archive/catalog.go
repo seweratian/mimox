@@ -47,6 +47,14 @@ var booleanColumns = map[string]bool{
 type Options struct {
 	Passphrase, MihomoHome string
 	Settings               map[string]any
+	// OnStage, when set, gets the names a restore will stage before it
+	// creates any of them; an error ends the restore with nothing changed.
+	// The caller records them for RecoverStage after a crash.
+	OnStage func(RestoreStage) error
+	// CrashPoint is for tests: when it returns true for a point, Apply
+	// ends there with ErrSimulatedCrash as a killed process would, with
+	// no rollback or cleanup.
+	CrashPoint func(point string) bool
 }
 
 // Cache writes during restore share this gate with backup reads. Source files
@@ -145,12 +153,19 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 		profiles[i] = maps.Clone(row)
 	}
 	c.tables["profiles"] = profiles
-	files, err := stageRestore(ctx, store.DataDir(), opts.MihomoHome, &c)
+	files, err := stageRestore(ctx, store.DataDir(), opts.MihomoHome, &c, opts.OnStage)
 	if err != nil {
 		return nil, err
 	}
+	files.crash = opts.CrashPoint
 	committed := false
-	defer func() { err = errors.Join(err, files.finish(committed)) }()
+	defer func() {
+		if errors.Is(err, ErrSimulatedCrash) {
+			err = errors.Join(err, files.close()) // killed: nothing is settled
+			return
+		}
+		err = errors.Join(err, files.finish(committed))
+	}()
 	err = store.Write(ctx, func(tx *sql.Tx) error {
 		if err := restoreRows(ctx, tx, c.tables); err != nil {
 			return err
@@ -164,6 +179,9 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 		return nil, err
 	}
 	committed = true
+	if files.crashed("committed") {
+		return nil, ErrSimulatedCrash
+	}
 	return p.Settings(), nil
 }
 

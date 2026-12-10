@@ -32,7 +32,7 @@ func NewMac(dataDir string, runner command.Runner) (*Adapter, error) {
 // NewDesktop builds the Linux desktop adapter, or an unavailable one with the
 // reason on a headless host or an unsupported desktop.
 func NewDesktop(dataDir string, env func(string) string, runner command.Runner) (*Adapter, error) {
-	store, schema, why := DetectDesktop(env, runner)
+	store, schema, why := DetectDesktop(context.Background(), env, runner)
 	if store == nil {
 		return Unavailable(dataDir, why)
 	}

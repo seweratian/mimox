@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -115,85 +117,136 @@ func collectFiles(ctx context.Context, dataDir, mihomoHome string, c *backupCont
 	})
 }
 
-type cacheMove struct {
-	name             string
-	saved, published bool
+// RestoreStage names what a restore stages on disk, so that a restore a
+// crash interrupted can be finished or undone by RecoverStage. Every name
+// is fixed before anything is created: a caller records it first.
+type RestoreStage struct {
+	// RawPrefix is raw/restore-<hex> under the data directory: the
+	// restored source files, which the restored catalog points at.
+	RawPrefix string `json:"rawPrefix,omitempty"`
+	// CacheStage is .mimox-restore-<hex> in the provider cache directory.
+	// It holds new/<cache> until published, old/<cache> for each cache a
+	// publish replaced, and publishingMarker once publishing began.
+	CacheStage string `json:"cacheStage,omitempty"`
+	// Caches are the provider cache files the restore publishes.
+	Caches []string `json:"caches,omitempty"`
+}
+
+// publishingMarker in the cache stage says live caches may have moved:
+// until it exists, no file outside the stage was touched.
+const publishingMarker = "publishing"
+
+// ErrSimulatedCrash is what Apply returns when Options.CrashPoint ended it.
+var ErrSimulatedCrash = errors.New("restore ended by a simulated crash")
+
+var (
+	rawPrefixPattern  = regexp.MustCompile(`^raw/restore-[0-9a-f]{32}$`)
+	cacheStagePattern = regexp.MustCompile(`^\.mimox-restore-[0-9a-f]{32}$`)
+)
+
+// valid refuses a stage that would reach outside its directories, as a
+// damaged or forged journal could.
+func (s RestoreStage) valid() error {
+	if s.RawPrefix != "" && !rawPrefixPattern.MatchString(s.RawPrefix) {
+		return fmt.Errorf("restore stage raw prefix %q is not a restore directory", s.RawPrefix)
+	}
+	if s.CacheStage != "" && !cacheStagePattern.MatchString(s.CacheStage) {
+		return fmt.Errorf("restore stage cache directory %q is not a restore directory", s.CacheStage)
+	}
+	if len(s.Caches) > 0 && s.CacheStage == "" {
+		return errors.New("restore stage lists caches without a cache directory")
+	}
+	for _, name := range s.Caches {
+		if !safePath(name) || excludedCache(name) {
+			return fmt.Errorf("restore stage cache %q is not a provider cache file", name)
+		}
+	}
+	return nil
 }
 
 type restoreFiles struct {
-	raw, cache            *os.Root
-	rawPrefix, cacheStage string
-	caches                []string
-	moves                 []cacheMove
+	raw, cache *os.Root
+	stage      RestoreStage
+	crash      func(point string) bool
 }
 
-func stageRestore(ctx context.Context, dataDir, mihomoHome string, c *backupContents) (_ *restoreFiles, err error) {
+// planRestore names the stage for c's files without creating anything.
+func planRestore(c *backupContents) (RestoreStage, error) {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
+		return RestoreStage{}, err
 	}
 	suffix := hex.EncodeToString(nonce[:])
-	f := &restoreFiles{}
+	var st RestoreStage
+	for _, name := range slices.Sorted(maps.Keys(c.files)) {
+		if strings.HasPrefix(name, "raw/") {
+			st.RawPrefix = "raw/restore-" + suffix
+		} else if local, ok := strings.CutPrefix(name, "mihomo/"); ok && !excludedCache(local) {
+			st.CacheStage = ".mimox-restore-" + suffix
+			st.Caches = append(st.Caches, local)
+		}
+	}
+	return st, nil
+}
+
+// stageRestore writes c's files under the stage, after onStage (when set)
+// recorded its names, and points the restored profiles at them.
+func stageRestore(ctx context.Context, dataDir, mihomoHome string, c *backupContents, onStage func(RestoreStage) error) (_ *restoreFiles, err error) {
+	st, err := planRestore(c)
+	if err != nil {
+		return nil, err
+	}
+	if onStage != nil {
+		if err := onStage(st); err != nil {
+			return nil, err
+		}
+	}
+	f := &restoreFiles{stage: st}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, f.finish(false))
 		}
 	}()
-	names := slices.Sorted(func(yield func(string) bool) {
-		for k := range c.files {
-			if !yield(k) {
-				return
-			}
+	if st.RawPrefix != "" {
+		if f.raw, err = os.OpenRoot(dataDir); err != nil {
+			return nil, err
 		}
-	})
-	for _, name := range names {
+		if err := f.raw.MkdirAll("raw", 0700); err != nil {
+			return nil, err
+		}
+		if err := f.raw.Mkdir(st.RawPrefix, 0700); err != nil {
+			return nil, err
+		}
+	}
+	if st.CacheStage != "" {
+		dir := cacheDir(dataDir, mihomoHome)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+		if f.cache, err = os.OpenRoot(dir); err != nil {
+			return nil, err
+		}
+		if err := f.cache.Mkdir(st.CacheStage, 0700); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.files)) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		body := c.files[name]
 		if local, ok := strings.CutPrefix(name, "raw/"); ok {
-			if f.raw == nil {
-				f.raw, err = os.OpenRoot(dataDir)
-				if err != nil {
-					return nil, err
-				}
-				if err := f.raw.MkdirAll("raw", 0700); err != nil {
-					return nil, err
-				}
-				prefix := "raw/restore-" + suffix
-				if err := f.raw.Mkdir(prefix, 0700); err != nil {
-					return nil, err
-				}
-				f.rawPrefix = prefix
-			}
-			if err := stageFile(f.raw, path.Join(f.rawPrefix, local), body); err != nil {
-				return nil, err
-			}
+			err = stageFile(f.raw, path.Join(st.RawPrefix, local), body)
 		} else if local, ok := strings.CutPrefix(name, "mihomo/"); ok && !excludedCache(local) {
-			if f.cache == nil {
-				dir := cacheDir(dataDir, mihomoHome)
-				if err := os.MkdirAll(dir, 0700); err != nil {
-					return nil, err
-				}
-				f.cache, err = os.OpenRoot(dir)
-				if err != nil {
-					return nil, err
-				}
-				stage := ".mimox-restore-" + suffix
-				if err := f.cache.Mkdir(stage, 0700); err != nil {
-					return nil, err
-				}
-				f.cacheStage = stage
-			}
-			if err := stageFile(f.cache, path.Join(f.cacheStage, "new", local), body); err != nil {
-				return nil, err
-			}
-			f.caches = append(f.caches, local)
+			err = stageFile(f.cache, path.Join(st.CacheStage, "new", local), body)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	for _, p := range c.tables["profiles"] {
 		if rel, ok := p["rawRelPath"].(string); ok && rel != "" {
-			p["rawRelPath"] = path.Join(f.rawPrefix, strings.TrimPrefix(rel, "raw/"))
+			p["rawRelPath"] = path.Join(st.RawPrefix, strings.TrimPrefix(rel, "raw/"))
 		}
 	}
 	return f, nil
@@ -214,13 +267,21 @@ func stageFile(root *os.Root, name string, data []byte) error {
 	return errors.Join(err, file.Close())
 }
 
+// crashed reports whether a test ends the restore at point.
+func (f *restoreFiles) crashed(point string) bool { return f.crash != nil && f.crash(point) }
+
+// publishCaches moves each cache to old/ and its new copy into place.
 func (f *restoreFiles) publishCaches(ctx context.Context) error {
-	for _, name := range f.caches {
+	if len(f.stage.Caches) == 0 {
+		return nil
+	}
+	if err := stageFile(f.cache, path.Join(f.stage.CacheStage, publishingMarker), nil); err != nil {
+		return err
+	}
+	for _, name := range f.stage.Caches {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		f.moves = append(f.moves, cacheMove{name: name})
-		m := &f.moves[len(f.moves)-1]
 		if err := f.cache.MkdirAll(path.Dir(name), 0700); err != nil {
 			return err
 		}
@@ -232,48 +293,140 @@ func (f *restoreFiles) publishCaches(ctx context.Context) error {
 			if !info.Mode().IsRegular() {
 				return errors.New("provider cache conflicts with a non-regular file")
 			}
-			saved := path.Join(f.cacheStage, "old", name)
+			saved := path.Join(f.stage.CacheStage, "old", name)
 			if err := f.cache.MkdirAll(path.Dir(saved), 0700); err != nil {
 				return err
 			}
 			if err := f.cache.Rename(name, saved); err != nil {
 				return err
 			}
-			m.saved = true
 		}
-		if err := f.cache.Rename(path.Join(f.cacheStage, "new", name), name); err != nil {
+		if f.crashed("cache:" + name + ":saved") {
+			return ErrSimulatedCrash
+		}
+		if err := f.cache.Rename(path.Join(f.stage.CacheStage, "new", name), name); err != nil {
 			return err
 		}
-		m.published = true
+		if f.crashed("cache:" + name + ":published") {
+			return ErrSimulatedCrash
+		}
 	}
 	return nil
 }
 
+// finish settles the stage and closes the directories.
 func (f *restoreFiles) finish(committed bool) error {
+	return errors.Join(settle(f.cache, f.raw, f.stage, committed), f.close())
+}
+
+func (f *restoreFiles) close() error {
 	var err error
 	if f.cache != nil {
-		var undo error
-		if !committed {
-			for _, m := range slices.Backward(f.moves) {
-				if m.published {
-					undo = errors.Join(undo, f.cache.Remove(m.name))
-				}
-				if m.saved {
-					undo = errors.Join(undo, f.cache.Rename(path.Join(f.cacheStage, "old", m.name), m.name))
-				}
-			}
-		}
-		// A failed rollback keeps saved copies in place for recovery.
-		if undo == nil && f.cacheStage != "" {
-			err = errors.Join(err, f.cache.RemoveAll(f.cacheStage))
-		}
-		err = errors.Join(err, undo, f.cache.Close())
+		err = f.cache.Close()
 	}
 	if f.raw != nil {
-		if !committed && f.rawPrefix != "" {
-			err = errors.Join(err, f.raw.RemoveAll(f.rawPrefix))
-		}
 		err = errors.Join(err, f.raw.Close())
 	}
 	return err
+}
+
+// settle ends a stage from what is on disk, so a process that crashed can
+// do it as well as the one that staged. Not committed: every cache goes
+// back to what it was and both stage directories go. Committed: every
+// cache still staged is published, the cache stage goes and the raw files
+// stay, since the catalog points at them. Running it again changes
+// nothing. A failure keeps the cache stage, which holds the saved copies.
+func settle(cache, raw *os.Root, st RestoreStage, committed bool) error {
+	var err error
+	if cache != nil && st.CacheStage != "" {
+		err = settleCaches(cache, st, committed)
+		if err == nil {
+			err = cache.RemoveAll(st.CacheStage)
+		}
+	}
+	if raw != nil && st.RawPrefix != "" && !committed {
+		err = errors.Join(err, raw.RemoveAll(st.RawPrefix))
+	}
+	return err
+}
+
+func settleCaches(cache *os.Root, st RestoreStage, committed bool) error {
+	exists := func(name string) (bool, error) {
+		_, err := cache.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	replace := func(from, to string) error {
+		if err := cache.Remove(to); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := cache.MkdirAll(path.Dir(to), 0700); err != nil {
+			return err
+		}
+		return cache.Rename(from, to)
+	}
+	publishing, err := exists(path.Join(st.CacheStage, publishingMarker))
+	if err != nil || !publishing && !committed {
+		return err // nothing outside the stage was touched
+	}
+	for _, name := range st.Caches {
+		saved, staged := path.Join(st.CacheStage, "old", name), path.Join(st.CacheStage, "new", name)
+		hasSaved, err := exists(saved)
+		if err != nil {
+			return err
+		}
+		hasStaged, err := exists(staged)
+		if err != nil {
+			return err
+		}
+		switch {
+		case committed && hasStaged:
+			err = replace(staged, name)
+		case committed:
+		case hasSaved:
+			err = replace(saved, name)
+		case !hasStaged:
+			// Published, and there was nothing before it.
+			if err = cache.Remove(name); errors.Is(err, os.ErrNotExist) {
+				err = nil
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("settle provider cache %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// RecoverStage finishes (committed) or undoes a restore stage a crash
+// left behind, as settle does, under dataDir and the provider cache
+// directory (mihomoHome, or <dataDir>/mihomo when empty). A stage whose
+// names are not restore directories and provider caches is refused before
+// anything is touched. A stage already settled is left as it is.
+func RecoverStage(dataDir, mihomoHome string, st RestoreStage, committed bool) (err error) {
+	if err := st.valid(); err != nil {
+		return err
+	}
+	open := func(dir string) (*os.Root, error) {
+		root, err := os.OpenRoot(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return root, err
+	}
+	f := &restoreFiles{stage: st}
+	defer func() { err = errors.Join(err, f.close()) }()
+	if st.CacheStage != "" {
+		if f.cache, err = open(cacheDir(dataDir, mihomoHome)); err != nil {
+			return err
+		}
+	}
+	if st.RawPrefix != "" {
+		if f.raw, err = open(dataDir); err != nil {
+			return err
+		}
+	}
+	return settle(f.cache, f.raw, st, committed)
 }

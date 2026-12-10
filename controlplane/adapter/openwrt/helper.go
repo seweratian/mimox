@@ -69,7 +69,9 @@ func readMessage(r io.Reader, v any) error {
 	if err := decoder.Decode(v); err != nil {
 		return fmt.Errorf("decode helper message: %w", err)
 	}
-	if decoder.More() {
+	// One value per line: anything after it but whitespace, even a stray
+	// closing bracket that More would not report, is refused.
+	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
 		return errors.New("helper message has trailing data")
 	}
 	return nil
@@ -83,8 +85,19 @@ func writeMessage(w io.Writer, v any) error {
 	if len(data) > maxHelperMessage {
 		return errors.New("helper message exceeds size limit")
 	}
-	_, err = w.Write(append(data, '\n'))
-	return err
+	// A short write is not a failure to io.Writer's callers here: a socket
+	// may take a message in pieces, and each piece must follow.
+	for data = append(data, '\n'); len(data) > 0; {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
 }
 
 // HelperClient is the capture adapter of an unprivileged mimoxd: every
