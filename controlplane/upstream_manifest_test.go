@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 type upstreamManifest struct {
@@ -32,10 +35,8 @@ type upstreamManifest struct {
 	} `json:"engines"`
 }
 
-// The manifest is the one record of which upstream engines MimoX ships;
-// CI builds them from the same repository, tag, commit and flags, so the
-// two cannot drift apart.
-func TestUpstreamManifestMatchesCI(t *testing.T) {
+func readUpstreamManifest(t *testing.T) upstreamManifest {
+	t.Helper()
 	data, err := os.ReadFile("upstream-manifest.json")
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,14 @@ func TestUpstreamManifestMatchesCI(t *testing.T) {
 	if m.Schema != 1 {
 		t.Fatalf("schema = %d", m.Schema)
 	}
+	return m
+}
+
+// The manifest is the one record of which upstream engines MimoX ships;
+// CI builds them from the same repository, tag, commit and flags, so the
+// two cannot drift apart.
+func TestUpstreamManifestMatchesCI(t *testing.T) {
+	m := readUpstreamManifest(t)
 
 	goMod, err := os.ReadFile("go.mod")
 	if err != nil {
@@ -111,5 +120,86 @@ func TestUpstreamManifestMatchesCI(t *testing.T) {
 		if _, ok := e.Artifacts["windows/amd64"]; !ok {
 			t.Errorf("%s: no windows/amd64 artifact", name)
 		}
+	}
+}
+
+// The release build of the engines reads everything from the manifest: a
+// version, commit or Go release written into the workflow would let the
+// two drift. Pinned hashes are enforced by the workflow and by
+// tools/build_v3_desktop.ps1 -VerifyChecksums.
+func TestUpstreamEngineWorkflowBuildsFromTheManifest(t *testing.T) {
+	m := readUpstreamManifest(t)
+	for name, e := range m.Engines {
+		targets := slices.Sorted(func(yield func(string) bool) {
+			for target := range e.Artifacts {
+				if !yield(target) {
+					return
+				}
+			}
+		})
+		if want := []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}; !slices.Equal(targets, want) {
+			t.Errorf("%s builds %v, want %v", name, targets, want)
+		}
+	}
+
+	data, err := os.ReadFile("../.github/workflows/build-upstream-engines.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		On struct {
+			Dispatch struct {
+				Inputs map[string]struct {
+					Type    string `yaml:"type"`
+					Default any    `yaml:"default"`
+				} `yaml:"inputs"`
+			} `yaml:"workflow_dispatch"`
+		} `yaml:"on"`
+		Env  map[string]string         `yaml:"env"`
+		Jobs map[string]map[string]any `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatalf("workflow: %v", err)
+	}
+	var triggers struct {
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(data, &triggers); err != nil || len(triggers.On) != 1 || triggers.On["workflow_dispatch"] == nil {
+		t.Errorf("triggers %v (%v): the engine build runs only when a maintainer starts it", triggers.On, err)
+	}
+	if in := wf.On.Dispatch.Inputs["require_pinned"]; in.Type != "boolean" || in.Default != false {
+		t.Errorf("require_pinned input = %+v, want a boolean defaulting to false", in)
+	}
+	if wf.Env["MANIFEST"] != "controlplane/upstream-manifest.json" {
+		t.Errorf("workflow reads %q, not the manifest", wf.Env["MANIFEST"])
+	}
+	for _, job := range []string{"plan", "build", "collect"} {
+		if wf.Jobs[job] == nil {
+			t.Errorf("workflow has no %s job", job)
+		}
+	}
+	text := string(data)
+	for _, read := range []string{".toolchain.go", ".build.flags", ".build.env", ".build.entry", ".commit", ".tag", ".repository",
+		".artifacts", "GOTOOLCHAIN: local", "SHA256SUMS.txt", "upstream-manifest.pinned.json", "MISMATCH", "REQUIRE_PINNED"} {
+		if !strings.Contains(text, read) {
+			t.Errorf("workflow no longer has %q", read)
+		}
+	}
+	written := []string{m.Toolchain.Go}
+	for _, e := range m.Engines {
+		written = append(written, e.Repository, e.Tag, e.Commit, e.Commit[:12])
+	}
+	for _, literal := range written {
+		if strings.Contains(text, literal) {
+			t.Errorf("workflow hard-codes %q; read it from the manifest", literal)
+		}
+	}
+
+	script, err := os.ReadFile("../tools/build_v3_desktop.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), "if (($pin -and $pin -ne $hash) -or ($VerifyChecksums -and -not $pin)) { $bad += $artifact.file }") {
+		t.Error("build_v3_desktop.ps1 no longer refuses a mismatching pin, or an empty one under -VerifyChecksums")
 	}
 }

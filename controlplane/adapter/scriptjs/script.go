@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -51,32 +53,57 @@ func Run(ctx context.Context, source string, config catalog.Config, profileName 
 		return reject("script input is larger than 16 MB")
 	}
 
+	if err := acquireScriptSlot(ctx); err != nil {
+		return out, err
+	}
+	defer releaseScriptSlot()
+
 	vm := goja.New()
 	// The default parser can read local source maps, including from eval.
 	vm.SetParserOptions(parser.WithDisableSourceMaps)
 	vm.SetMaxCallStackSize(1024)
 	// Capture trusted built-ins before a script can shadow them.
 	parse, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("parse"))
-	stringify, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
+	rawStringify, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
 	isArray, _ := goja.AssertFunction(vm.Get("Array").ToObject(vm).Get("isArray"))
+	same, err := installMemoryGuards(vm)
+	if err != nil {
+		return out, err
+	}
+	// With a replacer the host's own serialization runs script code for
+	// every value, so the memory monitor can stop it too.
+	stringify := func(this goja.Value, args ...goja.Value) (goja.Value, error) {
+		return rawStringify(this, args[0], same)
+	}
 	if err := installConsole(vm, stringify, &out.Logs); err != nil {
 		return out, err
+	}
+	// Parsed before any script runs, so the input is not charged to it.
+	jsConfig, err := parse(goja.Undefined(), vm.ToValue(string(input)))
+	if err != nil {
+		return compiler.ScriptOutcome{}, fmt.Errorf("decode script config: %w", err)
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, scriptTimeout)
 	defer cancel()
 	stop := context.AfterFunc(runCtx, func() { vm.Interrupt(runCtx.Err()) })
 	defer stop()
+	var overBudget atomic.Bool
 	defer func() {
 		if recover() != nil {
 			out, err = reject("script execution failed")
 		}
 		if ctx.Err() != nil {
 			out.Config, out.Error, err = nil, nil, ctx.Err()
+		} else if overBudget.Load() {
+			out, err = reject(fmt.Sprintf("%v (%d MiB)", errScriptMemoryLimit, maxScriptAllocBytes>>20))
 		} else if runCtx.Err() != nil {
 			out, err = reject(fmt.Sprintf("script ran longer than %v", scriptTimeout))
 		}
 	}()
+	// Deferred last, so the monitor has exited before the outcome is settled.
+	stopWatch := watchAllocations(vm, &overBudget)
+	defer stopWatch()
 
 	if _, err := vm.RunScript("override.js", source); err != nil {
 		return reject(scriptError(err))
@@ -84,10 +111,6 @@ func Run(ctx context.Context, source string, config catalog.Config, profileName 
 	main, ok := goja.AssertFunction(vm.Get("main"))
 	if !ok {
 		return reject("script must define function main(config, profileName)")
-	}
-	jsConfig, err := parse(goja.Undefined(), vm.ToValue(string(input)))
-	if err != nil {
-		return reject(scriptError(err))
 	}
 	value, err := main(goja.Undefined(), jsConfig, vm.ToValue(profileName))
 	if err != nil {
@@ -119,6 +142,7 @@ func Run(ctx context.Context, source string, config catalog.Config, profileName 
 		return reject(badResult)
 	}
 	encoded, err := stringify(goja.Undefined(), value)
+	stopWatch() // script code has finished; decoding below is the host's
 	if err != nil {
 		return reject(scriptError(err))
 	}
@@ -215,6 +239,10 @@ func jsText(value goja.Value, limit int) string {
 	if !ok {
 		// Symbols expose their description through String, as in the legacy runner.
 		return truncateUTF8(value.String(), limit)
+	}
+	if s.Length() > maxConfigBytes {
+		// A concatenated string that long would be built whole to take a prefix.
+		return truncateUTF8("[string of "+strconv.Itoa(s.Length())+" characters]", limit)
 	}
 	if s.Length() > limit {
 		s = s.Substring(0, limit)

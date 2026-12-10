@@ -1,21 +1,34 @@
 # V3 发布与真机验收清单
 
-本清单用于打包 V3.0.0（`pubspec.yaml` 版本 `3.0.0+300`）正式版、记录真机签收。V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/`、`lib/domain/`、`lib/m0/` 与旧页面），也移除了 `--dart-define=MIMOX_V3_DAEMON=false` 回退开关；应用只有 V3 入口。架构依据见[五平台架构设计书](ARCHITECTURE.md)、[运行时契约](architecture/runtime-contract.md)与[原版内核契约](architecture/upstream-engines.md)。
+本清单用于打包 V3.0.0（`pubspec.yaml` 版本 `3.0.0+300`）正式版、记录真机签收。
+
+**3.0.0 发行范围**
+
+- **正式发行**：Windows（x64）；Android（arm64-v8a、armeabi-v7a、x86_64）；OpenWrt（x86_64 与指定的一款 ARM64 机型）。
+- **不随 3.0.0 发行**（实验性控制面／CLI 预览，目标 3.1+）：
+  - macOS：尚无 Flutter runner、签名、公证与安装包。
+  - Linux 桌面 GUI：尚无 Flutter runner。Linux 无头控制面（`mimoxd`／`mimoxctl`）与 CI 端到端仍持续验证。
+
+V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/`、`lib/domain/`、`lib/m0/` 与旧页面），也移除了 `--dart-define=MIMOX_V3_DAEMON=false` 回退开关；应用只有 V3 入口。架构依据见[五平台架构设计书](ARCHITECTURE.md)、[运行时契约](architecture/runtime-contract.md)与[原版内核契约](architecture/upstream-engines.md)。
 
 ## 1. 交付能力矩阵
 
 “已由 CI 验证”逐项对应 `.github/workflows/ci.yml` 的作业（括号内为作业名与运行器），每次推送都执行；未列出的一律不算 CI 已验证。“待签收”指只能在真实设备或真实系统资源上确认。
 
-| 平台 | 已由 CI 验证 | 待真机签收 | 已知限制 |
-|---|---|---|---|
-| Windows | 控制面 vet、darwin/arm64 vet、android/arm64 vet、无 cgo 单测（`go-controlplane`，windows-latest）；core 的 `engine`、`tools`、`xrayplug`、`svc`、`procmatch`、`sysproxy` vet 与单测，`cmd/mimox-core` vet；`proxifier`、`cmd/mimox-setup` vet 与单测；`cmd/mimox-svc` 按发布标签 vet 与构建；`cmd/mimox-setup` 构建（`go-core`，windows-latest） | 安装、升级、卸载；系统代理接管与恢复；`mimox-svc` v6 TUN／进程代理；托盘与退出；`mimox://`、`clash://` 协议 | `mimox-svc` 须为 v6；旧 UI 不能驱动 v6 服务的 TUN（见第 3 节）；`mimox-svc` 只面向单交互桌面用户（见第 4 节） |
-| Android | Kotlin 编译与 JVM 单测（`android-kotlin`，ubuntu-latest）；控制面 android/arm64 vet（`go-controlplane`） | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
-| Linux | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，`sysproxy`、`xrayplug` 竞态测试，`engine` 的 M2-ENG-01 路径与 WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；真实 Xray 验收，不允许跳过（`xray-real`） | GNOME／KDE 系统代理接管；桌面运行 | 无图形会话或会话总线时只提供本地代理端口 |
-| macOS | 控制面 darwin/arm64 vet（`go-controlplane`）；`mimoxd`／`mimoxctl` darwin/arm64 交叉编译（`go-controlplane-cross`） | 全部运行行为 | 尚无签名、公证或安装包 |
-| 共享界面（Dart） | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `v3_daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
-| OpenWrt | `packaging/openwrt/check.sh`：脚本语法、ACL JSON 与备份暂存路径校验、linux amd64／arm64 构建；私有网络命名空间内真实 nftables 规则（`openwrt-packaging`，ubuntu-latest） | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
+| 平台 | 3.0.0 | 已由 CI 验证 | 待真机签收 | 已知限制 |
+|---|---|---|---|---|
+| Windows | 正式发行（x64） | 控制面 vet、darwin/arm64 vet、android/arm64 vet、无 cgo 单测（`go-controlplane`，windows-latest）；core 的 `engine`、`tools`、`xrayplug`、`svc`、`procmatch`、`sysproxy` vet 与单测，`cmd/mimox-core` vet；`proxifier`、`cmd/mimox-setup` vet 与单测；`cmd/mimox-svc` 按发布标签 vet 与构建；`cmd/mimox-setup` 构建（`go-core`，windows-latest） | 安装、升级、卸载；系统代理接管与恢复；`mimox-svc` v6 TUN／进程代理；托盘与退出；`mimox://`、`clash://` 协议 | `mimox-svc` 须为 v6；旧 UI 不能驱动 v6 服务的 TUN（见第 3 节）；`mimox-svc` 只面向单交互桌面用户（见第 4 节） |
+| Android | 正式发行（arm64-v8a、armeabi-v7a、x86_64） | Kotlin 编译与 JVM 单测（`android-kotlin`，ubuntu-latest）；控制面 android/arm64 vet（`go-controlplane`） | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
+| Linux | 无头控制面预览；桌面 GUI 3.1+ | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，`sysproxy`、`xrayplug` 竞态测试，`engine` 的 M2-ENG-01 路径与 WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；真实 Xray 验收，不允许跳过（`xray-real`） | GNOME／KDE 系统代理接管；桌面运行 | 无图形会话或会话总线时只提供本地代理端口 |
+| macOS | 实验性预览，3.1+ | 控制面 darwin/arm64 vet（`go-controlplane`）；`mimoxd`／`mimoxctl` darwin/arm64 交叉编译（`go-controlplane-cross`） | 全部运行行为 | 尚无签名、公证或安装包 |
+| 共享界面（Dart） | 随发行平台 | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `v3_daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
+| OpenWrt | 正式发行（x86_64、指定 ARM64 机型） | `packaging/openwrt/check.sh`：脚本语法、ACL JSON 与备份暂存路径校验、linux amd64／arm64 构建；私有网络命名空间内真实 nftables 规则（`openwrt-packaging`，ubuntu-latest） | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
 
-上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.34`（GPL-3.0）、Xray-core `v1.260327.0`（MPL-2.0），零补丁。CI 用同一来源、提交与参数构建，`TestUpstreamManifestMatchesCI` 防止两者漂移。
+上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.34`（GPL-3.0）、Xray-core `v1.260327.0`（MPL-2.0），零补丁。
+
+- CI 用同一来源、提交与参数构建，`TestUpstreamManifestMatchesCI` 防止两者漂移。
+- 发行用的 8 个制品（4 个平台 × mihomo、xray）由手动运行的 `Build upstream engines`（`.github/workflows/build-upstream-engines.yml`）构建。它只从清单读取参数，`TestUpstreamEngineWorkflowBuildsFromTheManifest` 防止工作流写死版本。
+- 锁版步骤见第 8 节。
 
 ## 2. 构建与打包命令
 
@@ -36,7 +49,7 @@ powershell -File tools\build_v3_desktop.ps1 -OutDir build\windows\x64\runner\Rel
 powershell -File tools\build_installer.ps1
 ```
 
-`-VerifyChecksums` 要求清单里已填 `windows/amd64` 的 `sha256`；本地临时验证可用 `-Manifest <另一份清单>` 覆盖。产物为 `dist\MimoX-<版本>-setup.exe`。
+`<mihomo.exe>`、`<xray.exe>` 取自第 8 节 `Build upstream engines` 产物的 `windows-amd64` 目录。`-VerifyChecksums` 要求清单里已填 `windows/amd64` 的 `sha256`，空值或不一致都拒绝通过；本地临时验证可用 `-Manifest <另一份清单>` 覆盖。产物为 `dist\MimoX-<版本>-setup.exe`。
 
 ### Android
 
@@ -65,7 +78,7 @@ pwsh tools/build_v3_android.ps1 -Abis arm64-v8a -Release
 
 改动 JNI 签名后须重编所有 ABI 的 `libmimox_controlplane.so`，避免旧库被打进 APK。
 
-### Linux 与 macOS
+### Linux 与 macOS（实验性，不随 3.0.0 发行）
 
 ```sh
 cd controlplane
@@ -184,12 +197,22 @@ mimoxctl remote pair --role operator --name "test phone"
 ## 8. 发版步骤
 
 1. 第 4、5、6、7 节签收全部打钩，发版分支的 CI 全绿。
-2. 经评审合入 `main`（不直接提交 `main`）。
-3. 在合入后的 `main` 提交上打标签并推送：
+2. 锁定上游内核哈希。只在清单的版本或提交变化后，或清单尚有空 `sha256` 时需要做；版本未变且已锁定的发版只需第 5 步复核。
+   1. 在 GitHub Actions 手动运行 `Build upstream engines`：分支选 `main`，`require_pinned` 保持 `false`。
+   2. 工作流在干净的 runner 上用清单的 Go 版本（`GOTOOLCHAIN=local`）、`CGO_ENABLED=0` 和清单 `flags`，在锁定提交上零补丁构建 8 个制品。已填的 `sha256` 与重建结果不一致时直接失败。
+   3. 下载产物 `upstream-engines`，内含二进制、`SHA256SUMS.txt` 与 `upstream-manifest.pinned.json`。
+3. 核对锁版候选：
+   - `upstream-manifest.pinned.json` 与清单只差各平台的 `sha256`（日志末尾打印差异）；
+   - `SHA256SUMS.txt` 与日志中每个 `go version -m` 的提交、`-trimpath` 一致。
+4. 用 `upstream-manifest.pinned.json` 替换 `controlplane/upstream-manifest.json`，单独提交（例如 `chore: pin upstream engine sha256`），经评审合入 `main`。
+5. 对合入后的 `main` 再运行一次 `Build upstream engines`，`require_pinned` 选 `true`。这次独立重建必须全部 `matches manifest`：任一平台为空或不一致，工作流都失败，就不能发版。
+6. 取本次产物的 `windows-amd64` 二进制（上传会丢失可执行位，Linux／macOS 使用前需 `chmod +x`），按第 2 节以 `-VerifyChecksums` 运行 `tools\build_v3_desktop.ps1`；空的或不一致的 `sha256` 都会让脚本拒绝。
+7. 经评审合入 `main`（不直接提交 `main`）。
+8. 在合入后的 `main` 提交上打标签并推送：
 
    ```powershell
    git tag -a v3.0.0 -m "MimoX 3.0.0"
    git push origin v3.0.0
    ```
 
-4. 按第 2 节构建 Windows 安装包与 Android release APK，发布时附上各产物的 SHA-256。
+9. 按第 2 节构建 Windows 安装包与 Android release APK，发布时附上各产物的 SHA-256 和上游内核的 `SHA256SUMS.txt`。
