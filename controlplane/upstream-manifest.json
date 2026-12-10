@@ -17,10 +17,10 @@
         "flags": ["-mod=readonly", "-trimpath"]
       },
       "artifacts": {
-        "windows/amd64": { "file": "mihomo.exe", "sha256": "" },
-        "linux/amd64": { "file": "mihomo", "sha256": "" },
-        "linux/arm64": { "file": "mihomo", "sha256": "" },
-        "darwin/arm64": { "file": "mihomo", "sha256": "" }
+        "windows/amd64": { "file": "mihomo.exe", "sha256": "4b28ce4e00f07ae9fcb5347d3cfebc4f0a4d07ed1602d02ede3953ef94dfb87c" },
+        "linux/amd64": { "file": "mihomo", "sha256": "45108a11b45db0c4fd0ff23efbc20f001b7e987944720afc5e473e0849d3f808" },
+        "linux/arm64": { "file": "mihomo", "sha256": "0abdd028dc6f962cf6bb966c5c9d72173022bb835c5c0c0205a5350ef9f6bb45" },
+        "darwin/arm64": { "file": "mihomo", "sha256": "d7f0970b56d4ea1ed18a9407aa690a81210a7efb4dbc198abd10d7d282c86e66" }
       }
     },
     "xray": {
@@ -34,10 +34,10 @@
         "flags": ["-mod=readonly", "-trimpath"]
       },
       "artifacts": {
-        "windows/amd64": { "file": "xray.exe", "sha256": "" },
-        "linux/amd64": { "file": "xray", "sha256": "" },
-        "linux/arm64": { "file": "xray", "sha256": "" },
-        "darwin/arm64": { "file": "xray", "sha256": "" }
+        "windows/amd64": { "file": "xray.exe", "sha256": "ece4267dc48ca520725da02c2455451b17bd0c73a840b4274c692f9cc3eb34a6" },
+        "linux/amd64": { "file": "xray", "sha256": "876c76fc50579c51533ceb97c86d899a223411aec1f726be6db7ecaaa06992af" },
+        "linux/arm64": { "file": "xray", "sha256": "78add5c83c6217ff70352248c22c368adc69650cdb32cfc189d804ca4d30bd54" },
+        "darwin/arm64": { "file": "xray", "sha256": "ad32dd66ba9bf8f5a0b83a4009ba633f5d0c4cb160d2c7bd00efd52aace3e1e0" }
       }
     }
   }
