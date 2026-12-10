@@ -28,6 +28,7 @@ type fakeHost struct {
 	gate      chan struct{}   // when set, Start waits for it to close
 	entered   chan struct{}   // closed when a gated Start is running
 	leave     map[string]bool // resources Stop fails to release
+	stopErr   error           // what Stop reports after releasing
 	starts    int
 	stops     int
 	requests  []StartRequest
@@ -85,7 +86,7 @@ func (h *fakeHost) Stop(context.Context) error {
 	if h.state.Core == session.ResourceOff {
 		h.state.DeploymentID = ""
 	}
-	return nil
+	return h.stopErr
 }
 
 func (h *fakeHost) Observe(context.Context) (HostState, error) {
@@ -469,6 +470,38 @@ func TestPartialStopStaysDegradedUntilAllThreeStop(t *testing.T) {
 	h.host.mu.Unlock()
 	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded || h.inspect().Status != session.Idle {
 		t.Fatalf("second stop = %s", receiptDetail(r))
+	}
+}
+
+// The host stopped all three resources but reported a cleanup it could
+// not finish (Kotlin's StopFailed for a network callback the system kept):
+// the stop fails and the session stays Degraded with that reason until a
+// stop goes through.
+func TestAStopErrorIsReportedEvenWithEverythingOff(t *testing.T) {
+	h := newHarness(t)
+	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	cleanup := errors.New("StopFailed: unregister network callback: binder busy")
+	h.host.mu.Lock()
+	h.host.stopErr = cleanup
+	h.host.mu.Unlock()
+
+	if err := h.a.Stop(t.Context()); !errors.Is(err, cleanup) {
+		t.Fatalf("Adapter.Stop = %v, want the host's cleanup error", err)
+	}
+	if !h.host.allOff() || h.a.active() != nil {
+		t.Fatal("the stopped deployment is still recorded as running")
+	}
+	r := h.submit("stop", session.Payload{})
+	if snap := h.inspect(); r.Status != session.Failed || snap.Status != session.Degraded ||
+		!strings.Contains(r.Failure.Message, "unregister network callback") {
+		t.Fatalf("stop with a cleanup error = %s / %+v", receiptDetail(r), snap)
+	}
+
+	h.host.mu.Lock()
+	h.host.stopErr = nil
+	h.host.mu.Unlock()
+	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded || h.inspect().Status != session.Idle {
+		t.Fatalf("stop once the host recovered = %s", receiptDetail(r))
 	}
 }
 

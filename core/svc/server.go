@@ -54,6 +54,10 @@ type Response struct {
 	// Process proxy (M6a): running, and its counters (§6.5.9).
 	Proxify bool             `json:"proxify,omitempty"`
 	Stats   map[string]int64 `json:"stats,omitempty"`
+	// ChildReload is why the TUN could not take the latest change of
+	// child programs: it keeps the rules it had. Cleared by the next
+	// reload that goes through.
+	ChildReload string `json:"child_reload,omitempty"`
 	// The TUN runs as the process proxy (TunRequest.Only).
 	Only bool `json:"only,omitempty"`
 	// Conns: the TUN's connections with their programs ("conns").
@@ -86,11 +90,17 @@ type Proxifier interface {
 type ConnLister interface{ Conns() []Conn }
 
 // Engine runs a config. The real one is core/engine with TUN allowed.
+// A Reload error that wraps ErrEngineStopped means the engine could not
+// go back to the config it ran and stopped.
 type Engine interface {
 	Start(cfg []byte) error
 	Reload(cfg []byte) error
 	Stop()
 }
+
+// ErrEngineStopped marks a Reload failure after which the engine no
+// longer runs.
+var ErrEngineStopped = errors.New("engine stopped")
 
 // Version of the pipe protocol.
 const Version = "6"
@@ -104,9 +114,14 @@ type Handler struct {
 	Engine Engine
 	// Proxy is nil where the process proxy is not available.
 	Proxy Proxifier
-	// Dial checks that the user core still listens (watchdog). Tests
-	// replace it.
+	// Probe checks that the user core still answers on the run's SOCKS5
+	// port with the run's account (watchdog). Nil: a SOCKS5 handshake
+	// (defaultProbe), or Dial when that is set. Tests replace them.
+	Probe func(req TunRequest) error
+	// Dial only connects to the port (older tests).
 	Dial func(port int) error
+	// WatchEvery: how often the watchdog probes (default 2 s).
+	WatchEvery time.Duration
 	// Snapshot lists running processes for rules with Children (nil: not
 	// available, those rules match only the program itself).
 	Snapshot func() ([]Proc, error)
@@ -123,8 +138,10 @@ type Handler struct {
 	req     *TunRequest
 	preq    *TunRequest // running process proxy
 	stopped string
-	stopDog chan struct{}
-	runID   string
+	// childReload: see Response.ChildReload.
+	childReload string
+	stopDog     chan struct{}
+	runID       string
 	// shuttingDown is final: once the service stops, no command starts or
 	// changes a run again.
 	shuttingDown bool
@@ -138,12 +155,51 @@ func newRunID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func defaultDial(port int) error {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
-	if err == nil {
-		c.Close()
+// defaultProbe proves that the run's core, not some other program that
+// took its port, answers on 127.0.0.1:CorePort: a SOCKS5 greeting (RFC
+// 1928) and, with an account, its username/password check (RFC 1929),
+// all within 2 s. Its errors never carry the account.
+func defaultProbe(req TunRequest) error {
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", req.CorePort), 2*time.Second)
+	if err != nil {
+		return err
 	}
-	return err
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	method := byte(0x00) // no authentication
+	if req.User != "" {
+		method = 0x02 // username/password
+	}
+	if err := exchange(c, []byte{0x05, 0x01, method}, []byte{0x05, method}); err != nil {
+		return fmt.Errorf("socks5 greeting: %w", err)
+	}
+	if req.User == "" {
+		return nil
+	}
+	if len(req.User) > 255 || len(req.Pass) > 255 {
+		return errors.New("socks5 account too long")
+	}
+	auth := append([]byte{0x01, byte(len(req.User))}, req.User...)
+	auth = append(append(auth, byte(len(req.Pass))), req.Pass...)
+	if err := exchange(c, auth, []byte{0x01, 0x00}); err != nil {
+		return fmt.Errorf("socks5 authentication: %w", err)
+	}
+	return nil
+}
+
+// exchange writes msg and requires the two-byte reply want.
+func exchange(c net.Conn, msg, want []byte) error {
+	if _, err := c.Write(msg); err != nil {
+		return err
+	}
+	got := make([]byte, 2)
+	if _, err := io.ReadFull(c, got); err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("answered %#x, want %#x", got, want)
+	}
+	return nil
 }
 
 // Handle runs one command.
@@ -151,7 +207,7 @@ func (h *Handler) Handle(r Request) Response {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	resp := func(err error) Response {
-		out := Response{OK: err == nil, Running: h.req != nil, Stopped: h.stopped, Version: Version, Build: BuildVersion, Proxify: h.preq != nil}
+		out := Response{OK: err == nil, Running: h.req != nil, Stopped: h.stopped, ChildReload: h.childReload, Version: Version, Build: BuildVersion, Proxify: h.preq != nil}
 		if h.req != nil {
 			out.Rules = len(h.req.Rules)
 			out.Only = h.req.Only
@@ -220,7 +276,7 @@ func (h *Handler) Handle(r Request) Response {
 			return resp(err)
 		}
 		if h.req != nil {
-			err = h.Engine.Reload(cfg)
+			err = h.reloadLocked(cfg, "start")
 		} else {
 			err = h.Engine.Start(cfg)
 		}
@@ -231,7 +287,8 @@ func (h *Handler) Handle(r Request) Response {
 		h.req = &t
 		h.runID = nextRunID
 		h.stopped = ""
-		h.watch(t.CorePort)
+		h.childReload = ""
+		h.watch(t)
 		h.watchChildren()
 		return resp(nil)
 	case "rules":
@@ -244,10 +301,11 @@ func (h *Handler) Handle(r Request) Response {
 		if err != nil {
 			return resp(err)
 		}
-		if err := h.Engine.Reload(cfg); err != nil {
+		if err := h.reloadLocked(cfg, "rules"); err != nil {
 			return resp(err)
 		}
 		h.req = &next
+		h.childReload = ""
 		h.watchChildren()
 		return resp(nil)
 	case "stop":
@@ -282,7 +340,7 @@ func (h *Handler) Handle(r Request) Response {
 		h.preq = &t
 		h.runID = nextRunID
 		h.stopped = ""
-		h.watch(t.CorePort)
+		h.watch(t)
 		h.watchChildren()
 		return resp(nil)
 	case "proxify_stop":
@@ -349,6 +407,18 @@ func (h *Handler) stopLocked(why string) {
 	h.preq = nil
 	h.runID = ""
 	h.stopped = why
+	h.childReload = ""
+}
+
+// reloadLocked hands the running TUN a new config. When the engine
+// stopped instead of going back to its previous config, the run ends here
+// too: nothing may go on reporting a TUN that no longer exists.
+func (h *Handler) reloadLocked(cfg []byte, why string) error {
+	err := h.Engine.Reload(cfg)
+	if errors.Is(err, ErrEngineStopped) {
+		h.stopLocked(fmt.Sprintf("%s: the reload failed and the core stopped: %v", why, err))
+	}
+	return err
 }
 
 // watchChildren follows the programs that rules with Children start
@@ -387,8 +457,15 @@ func (h *Handler) watchChildren() {
 		for i := range next.Rules {
 			next.Rules[i].Kids = kids[i]
 		}
-		if cfg, err := BuildTunConfig(next); err == nil {
-			h.Engine.Reload(cfg)
+		cfg, err := BuildTunConfig(next)
+		if err == nil {
+			err = h.reloadLocked(cfg, "child programs changed")
+		}
+		switch {
+		case err == nil:
+			h.childReload = ""
+		case h.req != nil: // still running: on the rules it had
+			h.childReload = err.Error()
 		}
 	})
 }
@@ -410,19 +487,30 @@ func WithKids(rules []Rule, kids map[int][]string) []Rule {
 // watch stops the TUN when the user core has not answered for a while:
 // without the core every program would lose the network, so the machine
 // falls back to its normal routing instead (fail open; SPEC §6.5.5 table).
-func (h *Handler) watch(port int) {
+// "Answered" means the core itself: a program that took its port after it
+// died fails the SOCKS5 check like a closed port does.
+func (h *Handler) watch(req TunRequest) {
 	if h.stopDog != nil {
 		close(h.stopDog)
 	}
 	done := make(chan struct{})
 	h.stopDog = done
-	dial := h.Dial
-	if dial == nil {
-		dial = defaultDial
+	probe := h.Probe
+	switch {
+	case probe != nil:
+	case h.Dial != nil:
+		dial := h.Dial
+		probe = func(r TunRequest) error { return dial(r.CorePort) }
+	default:
+		probe = defaultProbe
+	}
+	every := h.WatchEvery
+	if every <= 0 {
+		every = 2 * time.Second
 	}
 	go func() {
 		misses := 0
-		t := time.NewTicker(2 * time.Second)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -430,7 +518,8 @@ func (h *Handler) watch(port int) {
 				return
 			case <-t.C:
 			}
-			if dial(port) == nil {
+			err := probe(req)
+			if err == nil {
 				misses = 0
 				continue
 			}
@@ -438,7 +527,7 @@ func (h *Handler) watch(port int) {
 			if misses >= 4 {
 				h.mu.Lock()
 				if h.stopDog == done {
-					h.stopLocked(fmt.Sprintf("core on 127.0.0.1:%d stopped answering", port))
+					h.stopLocked(fmt.Sprintf("core on 127.0.0.1:%d stopped answering as the run's SOCKS5 proxy: %v", req.CorePort, err))
 				}
 				h.mu.Unlock()
 				return

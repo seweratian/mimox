@@ -222,7 +222,11 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
 }
 
 // release stops the host stack even if ctx is done, and succeeds only when
-// the readback proves all three resources stopped.
+// the readback proves all three resources stopped and the host's stop
+// itself raised nothing. Once the three are off the deployment is gone
+// either way; a stop error (a network callback the system kept, say) is
+// still returned, so the session stays Degraded with it until a stop
+// goes through.
 func (a *Adapter) release(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
@@ -237,7 +241,7 @@ func (a *Adapter) release(ctx context.Context) error {
 	a.mu.Lock()
 	a.current = nil
 	a.mu.Unlock()
-	return nil
+	return stopErr
 }
 
 // running lists the resources not proven stopped.
