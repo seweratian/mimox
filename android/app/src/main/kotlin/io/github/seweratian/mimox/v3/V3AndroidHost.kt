@@ -99,7 +99,16 @@ interface V3Platform {
  *
  * Threading: Go calls [validate], [start], [stop] and [observe] synchronously
  * from Go threads; [onRevoked] may arrive concurrently on an Android Binder
- * thread. Nothing here calls back into [V3ControlPlaneBridge].
+ * thread and [markDestroyed] on the main thread. Nothing here calls back into
+ * [V3ControlPlaneBridge].
+ *
+ * Two locks. [lifecycleLock] is held by [start], [stop] and [destroy] for the
+ * whole operation, so only one of them ever touches the native core, Xray,
+ * the foreground service or the network callback: a stop that arrives while
+ * nativeStart blocks waits for it, then finds what the start left. [stateLock]
+ * only guards the fields [observe] reads and is never held across a platform
+ * call. [onRevoked] and [markDestroyed] take neither lock for long: they fence
+ * the gate, which every start checks after each step.
  */
 class V3AndroidHost(
     private val platform: V3Platform,
@@ -107,6 +116,7 @@ class V3AndroidHost(
 
     val gate = V3VpnGate { fd -> platform.closeFd(fd) }
 
+    private val lifecycleLock = Any()
     private val stateLock = Any()
     private var grant: V3Grant = V3Grant.UNKNOWN
     /** The gate epoch [grant] was recorded under; an older event never overwrites it. */
@@ -117,6 +127,7 @@ class V3AndroidHost(
     private var core: V3Resource = V3Resource.OFF
     private var xrayRequired: Boolean = false
     private var xrayStarted: Boolean = false
+    private var networkCallbackRegistered: Boolean = false
 
     fun isActive(): Boolean = synchronized(stateLock) {
         vpnInterface != V3Resource.OFF ||
@@ -136,6 +147,28 @@ class V3AndroidHost(
         val epoch = gate.revoke()
         recordGrant(V3Grant.REVOKED, epoch)
         return epoch
+    }
+
+    /**
+     * First half of `Service.onDestroy`, safe on the main thread: fences the
+     * gate for good without waiting for anything. A start in flight, wherever
+     * it is, then stops before turning the core, the foreground service or
+     * the network callback on, and every later start is refused.
+     */
+    fun markDestroyed() {
+        val epoch = gate.destroy()
+        recordGrant(V3Grant.REVOKED, epoch)
+    }
+
+    /**
+     * Second half of `Service.onDestroy`, on a worker thread: waits for any
+     * lifecycle operation in flight, then releases what is still held.
+     */
+    fun destroy() {
+        markDestroyed()
+        synchronized(lifecycleLock) {
+            stopResources(forceStopCore = false)?.let { throw V3HostException("StopFailed", it) }
+        }
     }
 
     /** User granted VPN consent (`VpnService.prepare` succeeded). Returns the new epoch. */
@@ -178,8 +211,25 @@ class V3AndroidHost(
         }
     }
 
+    /** The refusal for a start the gate fenced off: destroyed, or revoked. */
+    private fun fenced(revoked: String, cleanup: String? = null): V3HostException =
+        if (gate.isDestroyed) {
+            withCleanup("HostDestroyed", "the VPN service was destroyed", cleanup)
+        } else {
+            withCleanup("Revoked", revoked, cleanup)
+        }
+
+    /** [message] with what the cleanup after it could not release. */
+    private fun withCleanup(code: String, message: String, cleanup: String?) =
+        V3HostException(code, if (cleanup == null) message else "$message; cleanup: $cleanup")
+
     override fun start(request: String) {
         val req = V3StartRequest.parse(request)
+        if (gate.isDestroyed) throw fenced("")
+        synchronized(lifecycleLock) { startLocked(req) }
+    }
+
+    private fun startLocked(req: V3StartRequest) {
         if (platform.isLegacyActive()) {
             throw V3HostException(
                 "LegacyCoreActive",
@@ -195,7 +245,7 @@ class V3AndroidHost(
             throw V3HostException("XrayMissing", "libxray.so is not available or not executable")
         }
         val epoch = gate.admit()
-            ?: throw V3HostException("Revoked", "VPN permission was revoked")
+            ?: throw fenced("VPN permission was revoked")
         if (req.grantEpoch != epoch.toULong()) {
             throw V3HostException(
                 "StaleGrantEpoch",
@@ -211,7 +261,7 @@ class V3AndroidHost(
                 throw V3HostException("CleanupFailed", stopErr)
             }
             if (gate.admit() != epoch) {
-                throw V3HostException("Revoked", "VPN permission was revoked")
+                throw fenced("VPN permission was revoked")
             }
         }
 
@@ -230,46 +280,49 @@ class V3AndroidHost(
                 e.message ?: e.toString()
             }
             if (xrayErr != null) {
-                clearFailedPreNativeStart()
-                throw V3HostException("XrayStartFailed", xrayErr)
+                throw withCleanup("XrayStartFailed", xrayErr, clearFailedPreNativeStart())
             }
             synchronized(stateLock) {
                 xrayStarted = true
             }
             if (gate.admit() != epoch) {
-                clearFailedPreNativeStart()
-                throw V3HostException("Revoked", "VPN permission was revoked while starting Xray")
+                val cleanup = clearFailedPreNativeStart()
+                throw fenced("VPN permission was revoked while starting Xray", cleanup)
             }
         }
 
         val established = try {
             platform.establishTun(req.configPath)
         } catch (e: Exception) {
-            clearFailedPreNativeStart()
-            throw V3HostException("VpnEstablishFailed", e.message ?: e.toString())
+            throw withCleanup("VpnEstablishFailed", e.message ?: e.toString(), clearFailedPreNativeStart())
         }
         if (established == null) {
-            clearFailedPreNativeStart()
+            val cleanup = clearFailedPreNativeStart()
             if (gate.admit() != epoch) {
-                throw V3HostException("Revoked", "VPN permission was revoked while establishing VPN")
+                throw fenced("VPN permission was revoked while establishing VPN", cleanup)
             }
-            throw V3HostException(
+            throw withCleanup(
                 "VpnEstablishFailed",
                 "VPN permission was revoked or another VPN is always-on",
+                cleanup,
             )
         }
 
         val lease = gate.adopt(epoch, established.fd)
         if (lease == null) {
-            clearFailedPreNativeStart()
-            throw V3HostException("Revoked", "VPN permission was revoked before TUN adoption")
+            throw fenced("VPN permission was revoked before TUN adoption", clearFailedPreNativeStart())
         }
         synchronized(stateLock) {
             vpnInterface = V3Resource.ON
         }
 
-        runCatching {
+        // The controller socket and the first DNS servers the core starts
+        // with: a core started without them would serve the wrong ones.
+        try {
             platform.prepareCoreStart(req.controllerSocket, established.initialDns)
+        } catch (e: Exception) {
+            gate.abandon(lease)
+            throw withCleanup("PrepareFailed", e.message ?: e.toString(), clearFailedPreNativeStart())
         }
 
         val outcome = gate.start(lease) { fd ->
@@ -289,25 +342,19 @@ class V3AndroidHost(
                 }
             }
             V3StartOutcome.StartedAfterRevocation -> {
-                stopResources(forceStopCore = true)
-                throw V3HostException("Revoked", "VPN permission was revoked while starting core")
+                val cleanup = stopResources(forceStopCore = true)
+                throw fenced("VPN permission was revoked while starting core", cleanup)
             }
             is V3StartOutcome.Refused -> {
-                clearFailedPreNativeStart()
-                throw V3HostException("Revoked", outcome.reason)
+                throw fenced(outcome.reason, clearFailedPreNativeStart())
             }
             is V3StartOutcome.Failed -> {
-                clearFailedPreNativeStart()
-                throw V3HostException("StartFailed", outcome.error)
+                throw withCleanup("StartFailed", outcome.error, clearFailedPreNativeStart())
             }
             is V3StartOutcome.FailedInNative -> {
                 // The core may hold the fd or be half started: stopping it is
                 // the only owner-safe release, and it also ends Xray.
-                val stopErr = stopResources(forceStopCore = true)
-                throw V3HostException(
-                    "StartFailed",
-                    if (stopErr == null) outcome.error else "${outcome.error}; cleanup: $stopErr",
-                )
+                throw withCleanup("StartFailed", outcome.error, stopResources(forceStopCore = true))
             }
         }
 
@@ -317,33 +364,34 @@ class V3AndroidHost(
         try {
             platform.enterForeground()
         } catch (e: Exception) {
-            stopResources(forceStopCore = true)
-            throw V3HostException("ForegroundFailed", e.message ?: e.toString())
+            throw withCleanup("ForegroundFailed", e.message ?: e.toString(), stopResources(forceStopCore = true))
         }
         synchronized(stateLock) {
             foregroundService = V3Resource.ON
         }
         if (gate.admit() != epoch) {
-            stopResources(forceStopCore = true)
-            throw V3HostException("Revoked", "VPN permission was revoked while entering foreground")
+            val cleanup = stopResources(forceStopCore = true)
+            throw fenced("VPN permission was revoked while entering foreground", cleanup)
         }
 
         try {
             platform.registerNetworkCallback()
         } catch (e: Exception) {
-            stopResources(forceStopCore = true)
-            throw V3HostException("NetworkCallbackFailed", e.message ?: e.toString())
+            throw withCleanup("NetworkCallbackFailed", e.message ?: e.toString(), stopResources(forceStopCore = true))
+        }
+        synchronized(stateLock) {
+            networkCallbackRegistered = true
         }
         if (gate.admit() != epoch) {
-            stopResources(forceStopCore = true)
-            throw V3HostException("Revoked", "VPN permission was revoked during startup")
+            val cleanup = stopResources(forceStopCore = true)
+            throw fenced("VPN permission was revoked during startup", cleanup)
         }
 
-        runCatching { platform.onStateChanged(running = true) }
+        notifyState(running = true)
     }
 
     override fun stop() {
-        val err = stopResources(forceStopCore = false)
+        val err = synchronized(lifecycleLock) { stopResources(forceStopCore = false) }
         if (err != null) {
             throw V3HostException("StopFailed", err)
         }
@@ -378,25 +426,60 @@ class V3AndroidHost(
         return platform.defaultXrayBinary()
     }
 
-    private fun clearFailedPreNativeStart() {
-        val stopXray = synchronized(stateLock) {
-            val need = xrayStarted || xrayRequired
-            vpnInterface = V3Resource.OFF
-            core = V3Resource.OFF
-            deploymentId = null
-            xrayRequired = false
-            xrayStarted = false
-            need
-        }
-        if (stopXray) {
-            runCatching { platform.stopXray() }
-        }
-        runCatching { platform.onStateChanged(running = false) }
+    /**
+     * Best-effort UI notification. It reports state and holds no resource, so
+     * a failure here changes nothing [observe] reads.
+     */
+    private fun notifyState(running: Boolean) {
+        runCatching { platform.onStateChanged(running) }
     }
 
+    /**
+     * Undoes a start that failed before the native core took the TUN. The
+     * descriptor is already closed by the gate; Xray is the one process left.
+     * Returns why it could not be stopped, in which case the core reads back
+     * [V3Resource.UNKNOWN] and a later stop tries again.
+     */
+    private fun clearFailedPreNativeStart(): String? {
+        val stopXray = synchronized(stateLock) {
+            vpnInterface = V3Resource.OFF
+            xrayStarted || xrayRequired
+        }
+        val error = if (!stopXray) {
+            null
+        } else {
+            try {
+                platform.stopXray()
+                null
+            } catch (e: Exception) {
+                "stop xray: ${e.message ?: e}"
+            }
+        }
+        synchronized(stateLock) {
+            if (error == null) {
+                core = V3Resource.OFF
+                deploymentId = null
+                xrayRequired = false
+                xrayStarted = false
+            } else {
+                core = V3Resource.UNKNOWN
+            }
+        }
+        notifyState(running = false)
+        return error
+    }
+
+    /** Must hold [lifecycleLock]. */
     private fun stopResources(forceStopCore: Boolean): String? {
         val errors = mutableListOf<String>()
-        runCatching { platform.unregisterNetworkCallback() }
+        if (synchronized(stateLock) { networkCallbackRegistered }) {
+            try {
+                platform.unregisterNetworkCallback()
+                synchronized(stateLock) { networkCallbackRegistered = false }
+            } catch (e: Exception) {
+                errors += "unregister network callback: ${e.message ?: e}"
+            }
+        }
 
         val needCoreStop: Boolean
         val needXrayStop: Boolean
@@ -468,7 +551,7 @@ class V3AndroidHost(
             }
         }
 
-        runCatching { platform.onStateChanged(running = false) }
+        notifyState(running = false)
         return if (errors.isEmpty()) null else errors.joinToString("; ")
     }
 }

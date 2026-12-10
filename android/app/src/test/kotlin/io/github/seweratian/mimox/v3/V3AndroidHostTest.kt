@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** V3-D3b: JVM unit tests for [V3AndroidHost] and [V3StartRequest] (no Robolectric). */
 class V3AndroidHostTest {
@@ -28,7 +29,22 @@ class V3AndroidHostTest {
         var leaveForegroundError: RuntimeException? = null
         var validateXrayError: String? = null
         var startXrayError: String? = null
-        var xrayAlive = false
+        var stopXrayError: RuntimeException? = null
+        var unregisterNetworkError: RuntimeException? = null
+        @Volatile var xrayAlive = false
+
+        /** Resource calls running right now, and the most ever at once. */
+        val inFlight = AtomicInteger()
+        val maxInFlight = AtomicInteger()
+
+        private fun <T> track(block: () -> T): T {
+            maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+            try {
+                return block()
+            } finally {
+                inFlight.decrementAndGet()
+            }
+        }
 
         val validatedCalls = mutableListOf<Triple<String, String, String>>()
         val validatedXrayCalls = mutableListOf<Pair<String, String>>()
@@ -36,13 +52,13 @@ class V3AndroidHostTest {
         val preparedSockets = mutableListOf<Pair<String, String>>()
         val startedFds = mutableListOf<Int>()
         val closedFds = mutableListOf<Int>()
-        val stateChanges = mutableListOf<Boolean>()
-        var nativeStops = 0
-        var xrayStops = 0
-        var enterForegroundCalls = 0
-        var leaveForegroundCalls = 0
-        var registerNetCalls = 0
-        var unregisterNetCalls = 0
+        val stateChanges: MutableList<Boolean> = java.util.Collections.synchronizedList(mutableListOf())
+        @Volatile var nativeStops = 0
+        @Volatile var xrayStops = 0
+        @Volatile var enterForegroundCalls = 0
+        @Volatile var leaveForegroundCalls = 0
+        @Volatile var registerNetCalls = 0
+        @Volatile var unregisterNetCalls = 0
 
         override fun isLegacyActive(): Boolean = legacyActive
         override fun hasVpnPermission(): Boolean = vpnPermission
@@ -73,10 +89,10 @@ class V3AndroidHostTest {
             xrayBin: String,
         ): String? {
             startedFds += tunFd
-            return onNativeStart?.invoke(tunFd)
+            return track { onNativeStart?.invoke(tunFd) }
         }
 
-        override fun nativeStop() {
+        override fun nativeStop(): Unit = track {
             nativeStops++
             stopCoreError?.let { throw it }
         }
@@ -86,15 +102,16 @@ class V3AndroidHostTest {
             return validateXrayError
         }
 
-        override fun startXray(xrayBin: String, xrayConfigPath: String): String? {
+        override fun startXray(xrayBin: String, xrayConfigPath: String): String? = track {
             startedXrayCalls += xrayBin to xrayConfigPath
-            if (startXrayError != null) return startXrayError
+            if (startXrayError != null) return@track startXrayError
             xrayAlive = true
-            return null
+            null
         }
 
-        override fun stopXray() {
+        override fun stopXray(): Unit = track {
             xrayStops++
+            stopXrayError?.let { throw it }
             xrayAlive = false
         }
 
@@ -104,23 +121,24 @@ class V3AndroidHostTest {
             closedFds += fd
         }
 
-        override fun enterForeground() {
+        override fun enterForeground(): Unit = track {
             enterForegroundCalls++
             foregroundError?.let { throw it }
         }
 
-        override fun leaveForeground() {
+        override fun leaveForeground(): Unit = track {
             leaveForegroundCalls++
             leaveForegroundError?.let { throw it }
         }
 
-        override fun registerNetworkCallback() {
+        override fun registerNetworkCallback(): Unit = track {
             registerNetCalls++
             networkCallbackError?.let { throw it }
         }
 
-        override fun unregisterNetworkCallback() {
+        override fun unregisterNetworkCallback(): Unit = track {
             unregisterNetCalls++
+            unregisterNetworkError?.let { throw it }
         }
 
         override fun onStateChanged(running: Boolean) {
@@ -654,5 +672,196 @@ class V3AndroidHostTest {
         val ex = assertHostError("StartFailed") { host.start(startJson()) }
         assertTrue(ex.message!!.contains("core still running"))
         assertEquals(V3Resource.UNKNOWN, host.observe().core)
+    }
+
+    // --- V3-F4b: one lifecycle operation at a time, and a destroyed host stays down ---
+
+    /** A start blocked in nativeStart until [release]; [entered] once it is there. */
+    private class BlockedStart(val host: V3AndroidHost, platform: FakeV3Platform, request: String) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        @Volatile var error: Throwable? = null
+        val thread: Thread
+
+        init {
+            platform.onNativeStart = {
+                entered.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                null
+            }
+            thread = Thread {
+                try {
+                    host.start(request)
+                } catch (e: Throwable) {
+                    error = e
+                }
+            }
+            thread.start()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+        }
+
+        fun finish(): Throwable? {
+            release.countDown()
+            thread.join(5_000)
+            assertFalse("start never returned", thread.isAlive)
+            return error
+        }
+    }
+
+    private fun background(block: () -> Unit): Thread = Thread {
+        runCatching(block)
+    }.also { it.start() }
+
+    /** [t] is still waiting after a short while: it did not run past the start. */
+    private fun assertWaiting(t: Thread) {
+        t.join(150)
+        assertTrue("$t ran while nativeStart was in flight", t.isAlive)
+    }
+
+    @Test
+    fun aStopDuringABlockedNativeStartWaitsAndNeverOverlapsIt() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        val start = BlockedStart(host, platform, startJson())
+        val stop = background { host.stop() }
+        assertWaiting(stop)
+        assertEquals("nativeStop ran beside nativeStart", 0, platform.nativeStops)
+
+        assertNull(start.finish())
+        stop.join(5_000)
+        assertEquals(1, platform.maxInFlight.get())
+        assertEquals(1, platform.nativeStops)
+        assertTrue(host.observe().allStopped)
+        assertEquals(1, platform.unregisterNetCalls)
+    }
+
+    @Test
+    fun aDestroyDuringABlockedNativeStartKeepsTheServiceDown() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        val start = BlockedStart(host, platform, startJson())
+
+        // onDestroy on the main thread: the fence returns at once.
+        val fenced = Thread { host.markDestroyed() }.also { it.start() }
+        fenced.join(1_000)
+        assertFalse("markDestroyed blocked on the start", fenced.isAlive)
+        val destroy = background { host.destroy() }
+        assertWaiting(destroy)
+
+        val error = start.finish()
+        destroy.join(5_000)
+        assertTrue("expected HostDestroyed, got $error", (error as? V3HostException)?.code == "HostDestroyed")
+        assertEquals("a late start entered the foreground", 0, platform.enterForegroundCalls)
+        assertEquals("a late start registered the network callback", 0, platform.registerNetCalls)
+        assertEquals("the core is stopped once, by the start that saw the fence", 1, platform.nativeStops)
+        assertEquals("native owns the fd; Kotlin never closes it", emptyList<Int>(), platform.closedFds)
+        assertTrue(host.observe().allStopped)
+        assertEquals(1, platform.maxInFlight.get())
+    }
+
+    @Test
+    fun aRevocationDuringABlockedNativeStartReleasesOnceWithoutClosingTheFd() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        val start = BlockedStart(host, platform, startJson())
+        // onRevoke: the Binder thread fences, the worker releases.
+        host.onRevoked()
+        val release = background { host.stop() }
+        assertWaiting(release)
+
+        val error = start.finish()
+        release.join(5_000)
+        assertEquals("Revoked", (error as? V3HostException)?.code)
+        assertEquals(emptyList<Int>(), platform.closedFds)
+        assertEquals(1, platform.nativeStops)
+        assertTrue(host.observe().allStopped)
+        assertEquals(1, platform.maxInFlight.get())
+    }
+
+    @Test
+    fun stopDestroyAndRevokeArrivingTogetherNeverOverlapNativeCalls() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        val start = BlockedStart(host, platform, startJson())
+        val ops = listOf(
+            background { host.stop() },
+            background { host.onRevoked(); host.stop() },
+            background { host.markDestroyed(); host.destroy() },
+            background { host.stop() },
+        )
+        ops.forEach(::assertWaiting)
+
+        val error = start.finish()
+        ops.forEach { it.join(5_000) }
+        assertTrue((error as? V3HostException)?.code in setOf("Revoked", "HostDestroyed"))
+        assertEquals("resource calls overlapped", 1, platform.maxInFlight.get())
+        assertEquals("the core was stopped more than once", 1, platform.nativeStops)
+        assertEquals(0, platform.enterForegroundCalls)
+        assertTrue(host.observe().allStopped)
+    }
+
+    @Test
+    fun aDestroyedHostRefusesEveryLaterStart() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        host.destroy()
+        val xray = startJson(xrayPath = "/data/files/v3/deployments/dep-1/xray.json")
+        assertHostError("HostDestroyed") { host.start(xray) }
+        // A grant after onDestroy does not reopen the gate.
+        val epoch = host.onGranted()
+        assertHostError("HostDestroyed") { host.start(startJson(grantEpoch = epoch.toString())) }
+        assertEquals("no TUN was established", 100, platform.nextFd)
+        assertEquals(emptyList<Pair<String, String>>(), platform.startedXrayCalls)
+        assertEquals(emptyList<Int>(), platform.startedFds)
+        assertTrue(host.observe().allStopped)
+    }
+
+    @Test
+    fun aNetworkCallbackThatCannotBeUnregisteredIsReported() {
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform)
+        host.start(startJson())
+        platform.unregisterNetworkError = RuntimeException("callback busy")
+        val ex = assertHostError("StopFailed") { host.stop() }
+        assertTrue(ex.message!!.contains("unregister network callback: callback busy"))
+        // Still registered, so the next stop tries again.
+        platform.unregisterNetworkError = null
+        host.stop()
+        assertEquals(2, platform.unregisterNetCalls)
+        host.stop()
+        assertEquals("unregistered only while registered", 2, platform.unregisterNetCalls)
+    }
+
+    @Test
+    fun anXrayThatCannotBeStoppedAfterAFailedStartReadsUnknown() {
+        val platform = FakeV3Platform().apply {
+            establishReturnsNull = true
+            stopXrayError = RuntimeException("xray will not exit")
+        }
+        val host = V3AndroidHost(platform)
+        val ex = assertHostError("VpnEstablishFailed") {
+            host.start(startJson(xrayPath = "/data/files/v3/deployments/dep-1/xray.json"))
+        }
+        assertTrue(ex.message!!.contains("stop xray: xray will not exit"))
+        assertEquals(V3Resource.UNKNOWN, host.observe().core)
+        assertFalse(host.observe().allStopped)
+        // Once Xray exits, a stop settles everything.
+        platform.stopXrayError = null
+        host.stop()
+        assertTrue(host.observe().allStopped)
+    }
+
+    @Test
+    fun aFailedPrepareStopsBeforeTheNativeStartAndClosesTheTun() {
+        val platform = FakeV3Platform().apply {
+            onPrepareCoreStart = { throw IllegalStateException("controller socket in use") }
+        }
+        val host = V3AndroidHost(platform)
+        val ex = assertHostError("PrepareFailed") { host.start(startJson()) }
+        assertTrue(ex.message!!.contains("controller socket in use"))
+        assertEquals("the core never started", emptyList<Int>(), platform.startedFds)
+        assertEquals("the TUN went back to Kotlin and was closed", listOf(100), platform.closedFds)
+        assertEquals(V3ReleasePath.NOT_ENTERED, host.gate.releases.single().path)
+        assertTrue(host.observe().allStopped)
     }
 }

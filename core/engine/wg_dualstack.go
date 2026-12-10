@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,9 +50,11 @@ type wgInnerResolveFunc func(ctx context.Context, host string) (netip.Addr, erro
 //
 //  1. Outer endpoint IP family & handshake failover: resolves BOTH A and AAAA
 //     records for single-peer domain endpoints, orders them by preference
-//     (interleaving families per RFC 8305), runs staggered failover so an
-//     unreachable or blackholed address family automatically switches to the
-//     other family, caches the working endpoint, and resets on network switch.
+//     (interleaving families per RFC 8305) and tries them one device at a
+//     time, each for a bounded probe, so an unreachable or blackholed
+//     address family switches to the other. The working endpoint's device
+//     is the only one alive; it is replaced on repeated failures and
+//     dropped on a network switch.
 //  2. Inner tunnel IP family isolation: derives tunnel capability from local
 //     `ip` / `ipv6` prefixes so an IPv4-only tunnel never stalls on IPv6
 //     destinations — WITHOUT locking the outer endpoint to IPv4 (so an
@@ -79,12 +84,21 @@ type dualStackWG struct {
 	innerResolveV4 wgInnerResolveFunc
 	innerResolveV6 wgInnerResolveFunc
 
+	// switchMu serializes every change to the slot: at most one device
+	// exists at any time. mu guards the fields below and is never held
+	// across a dial or a Close.
+	switchMu sync.Mutex
+	// life ends with Close and cancels a switch still walking candidates.
+	life     context.Context
+	stopLife context.CancelFunc
+
 	mu               sync.Mutex
 	closed           bool
+	generation       uint64
 	activeAddr       netip.Addr
 	activeChild      C.ProxyAdapter
 	consecutiveFails int
-	children         map[netip.Addr]C.ProxyAdapter
+	packets          map[*wgPacketConn]struct{}
 }
 
 // installWireGuardDualStack wraps every WireGuard proxy in cfg.Proxies with
@@ -164,8 +178,8 @@ func newDualStackWG(base C.ProxyAdapter, raw map[string]any) *dualStackWG {
 		innerPolicy:        innerPolicy,
 		failoverDelay:      defaultWGFailoverDelay,
 		resolutionDelay:    defaultWGResolutionDelay,
-		children:           make(map[netip.Addr]C.ProxyAdapter),
 	}
+	w.life, w.stopLife = context.WithCancel(context.Background())
 	w.lookupOuter = defaultLookupOuter
 	w.buildChild = w.defaultBuildChild
 	w.innerResolveV4 = func(ctx context.Context, host string) (netip.Addr, error) {
@@ -526,95 +540,67 @@ func (w *dualStackWG) prepareInnerMetadata(ctx context.Context, metadata *C.Meta
 	return &md, nil
 }
 
-func (w *dualStackWG) getOrCreateChild(addr netip.Addr) (C.ProxyAdapter, error) {
-	addr = addr.Unmap()
+// The slot holds the only device this proxy runs. Every change to it
+// happens under switchMu, and the old device is closed, synchronously,
+// before the next one is built: two WireGuard devices of one peer never
+// exist at the same time, not even for a moment during a switch.
+
+var errWGClosed = errors.New("wireguard proxy closed")
+
+// active returns the device in the slot, if any, and its generation.
+func (w *dualStackWG) active() (uint64, netip.Addr, C.ProxyAdapter) {
 	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		return nil, errors.New("wireguard proxy closed")
-	}
-	if ch, ok := w.children[addr]; ok {
-		w.mu.Unlock()
-		return ch, nil
-	}
-	w.mu.Unlock()
-
-	created, err := w.buildChild(addr)
-	if err != nil {
-		return nil, err
-	}
-
-	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		_ = created.Close()
-		return nil, errors.New("wireguard proxy closed")
-	}
-	if existing, ok := w.children[addr]; ok {
-		w.mu.Unlock()
-		_ = created.Close()
-		return existing, nil
-	}
-	w.children[addr] = created
-	w.mu.Unlock()
-	return created, nil
-}
-
-func (w *dualStackWG) promoteActive(addr netip.Addr, child C.ProxyAdapter) {
-	addr = addr.Unmap()
-	var toClose []C.ProxyAdapter
-
-	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		return
-	}
-	prev := w.activeAddr
-	w.activeAddr = addr
-	w.activeChild = child
-	w.consecutiveFails = 0
-	w.children[addr] = child
-	for k, ch := range w.children {
-		if k != addr {
-			toClose = append(toClose, ch)
-			delete(w.children, k)
-		}
-	}
-	w.mu.Unlock()
-
-	if prev != addr {
-		if prev.IsValid() {
-			log.Infoln("[WG-DualStack](%s) switched endpoint %s -> %s", w.name, prev, addr)
-		} else {
-			log.Infoln("[WG-DualStack](%s) selected endpoint %s", w.name, addr)
-		}
-	}
-	for _, ch := range toClose {
-		go func(c C.ProxyAdapter) { _ = c.Close() }(ch)
-	}
+	defer w.mu.Unlock()
+	return w.generation, w.activeAddr, w.activeChild
 }
 
 func (w *dualStackWG) activeEndpoint() netip.Addr {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.activeAddr
+	_, addr, _ := w.active()
+	return addr
 }
 
-func (w *dualStackWG) ResetEndpoints() {
-	var toClose []C.ProxyAdapter
+// install puts child in the empty slot under a new generation. Must hold switchMu.
+func (w *dualStackWG) install(addr netip.Addr, child C.ProxyAdapter) error {
 	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		_ = child.Close()
+		return errWGClosed
+	}
+	w.generation++
+	w.activeAddr = addr
+	w.activeChild = child
+	w.consecutiveFails = 0
+	w.mu.Unlock()
+	log.Infoln("[WG-DualStack](%s) endpoint %s", w.name, addr)
+	return nil
+}
+
+// evict empties the slot and closes its device and the packet conns opened
+// on it before returning. Must hold switchMu.
+func (w *dualStackWG) evict() {
+	w.mu.Lock()
+	child, packets := w.activeChild, w.packets
+	w.generation++
 	w.activeAddr = netip.Addr{}
 	w.activeChild = nil
 	w.consecutiveFails = 0
-	for k, ch := range w.children {
-		toClose = append(toClose, ch)
-		delete(w.children, k)
-	}
+	w.packets = nil
 	w.mu.Unlock()
-
-	for _, ch := range toClose {
-		go func(c C.ProxyAdapter) { _ = c.Close() }(ch)
+	for pc := range packets {
+		_ = pc.PacketConn.Close()
 	}
+	if child != nil {
+		_ = child.Close()
+	}
+}
+
+// ResetEndpoints drops the device after a network change; the next dial
+// resolves and elects again.
+func (w *dualStackWG) ResetEndpoints() {
+	w.switchMu.Lock()
+	defer w.switchMu.Unlock()
+	w.evict()
 }
 
 func (w *dualStackWG) effectiveStagger(ctx context.Context) time.Duration {
@@ -650,27 +636,22 @@ func targetAnswered(err error) bool {
 	return strings.Contains(text, "connection refused") || strings.Contains(text, "connection was refused")
 }
 
-func (w *dualStackWG) active() (netip.Addr, C.ProxyAdapter) {
+// healthy records evidence that generation gen's tunnel works.
+func (w *dualStackWG) healthy(gen uint64) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.activeAddr, w.activeChild
-}
-
-// healthy records evidence that addr's tunnel works.
-func (w *dualStackWG) healthy(addr netip.Addr) {
-	w.mu.Lock()
-	if w.activeAddr == addr {
+	if w.generation == gen {
 		w.consecutiveFails = 0
 	}
 	w.mu.Unlock()
 }
 
-// suspect counts a failure through addr and reports when enough have
-// accumulated to compare it with the other endpoints.
-func (w *dualStackWG) suspect(addr netip.Addr) bool {
+// suspect counts a failure through generation gen and reports when enough
+// have accumulated to try another endpoint. A failure on a device that was
+// already replaced counts for nothing.
+func (w *dualStackWG) suspect(gen uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.activeAddr != addr {
+	if w.generation != gen || w.activeChild == nil {
 		return false
 	}
 	w.consecutiveFails++
@@ -690,66 +671,149 @@ func (w *dualStackWG) DialContext(ctx context.Context, metadata *C.Metadata) (C.
 	if !w.isSinglePeerDomain {
 		return w.base.DialContext(ctx, md)
 	}
-	addr, child := w.active()
+	gen, addr, child := w.active()
 	if child == nil {
-		return w.elect(ctx, md, netip.Addr{})
+		return w.dialSwitch(ctx, md, gen, netip.Addr{})
 	}
 	conn, err := child.DialContext(ctx, md)
 	switch {
 	case err == nil:
-		w.healthy(addr)
+		w.healthy(gen)
 		return conn, nil
 	case ctx.Err() != nil:
 		return nil, err
 	case targetAnswered(err):
-		w.healthy(addr)
+		w.healthy(gen)
 		return nil, err
-	case !w.suspect(addr):
+	case !w.suspect(gen):
 		return nil, err
 	}
-	// Repeated failures may be the endpoint or only the destinations.
-	// Compare: the same destination through another endpoint. Only if one
-	// gets through is the active endpoint replaced.
-	conn, peerErr := w.elect(ctx, md, addr)
-	if peerErr == nil {
-		log.Warnln("[WG-DualStack](%s) endpoint %s failed where another succeeded; switched", w.name, addr)
-		return conn, nil
+	// Repeated failures may be the endpoint or only the destinations: the
+	// same destination is tried through the other endpoints, one device at
+	// a time, and addr comes back if none of them gets through either.
+	conn, peerErr := w.dialSwitch(ctx, md, gen, addr)
+	if peerErr != nil {
+		return nil, fmt.Errorf("%w (no other endpoint reached it either: %v)", err, peerErr)
 	}
-	w.healthy(addr)
-	w.closeIdle()
-	return nil, fmt.Errorf("%w (no other endpoint reached it either: %v)", err, peerErr)
+	log.Warnln("[WG-DualStack](%s) endpoint %s failed where another succeeded; switched", w.name, addr)
+	return conn, nil
 }
 
-// closeIdle closes the children a lost comparison built, keeping the active one.
-func (w *dualStackWG) closeIdle() {
-	var idle []C.ProxyAdapter
-	w.mu.Lock()
-	for addr, child := range w.children {
-		if addr != w.activeAddr {
-			idle = append(idle, child)
-			delete(w.children, addr)
+// dialSwitch replaces the device generation seen ran on, unless another
+// caller already did while this one waited for switchMu.
+func (w *dualStackWG) dialSwitch(ctx context.Context, md *C.Metadata, seen uint64, prev netip.Addr) (C.Conn, error) {
+	w.switchMu.Lock()
+	defer w.switchMu.Unlock()
+	if gen, _, child := w.active(); gen != seen && child != nil {
+		return child.DialContext(ctx, md)
+	}
+	return handoff(w, ctx, prev, func(ctx context.Context, child C.ProxyAdapter) (C.Conn, error) {
+		mdCopy := *md
+		return child.DialContext(ctx, &mdCopy)
+	})
+}
+
+// handoff replaces the device in the slot. Must hold switchMu.
+//
+// It closes the current device, resolves the endpoint and walks its
+// candidates other than prev one at a time: build, probe for at most
+// effectiveStagger, and on failure close that device before building the
+// next. A family that resolves late joins the walk. The first candidate
+// whose probe passes, or whose destination answers, is installed; probe nil
+// installs the first that builds. If none does and prev is set, prev is
+// built again and installed, so that a destination no endpoint reaches does
+// not leave the proxy without a tunnel.
+func handoff[T io.Closer](w *dualStackWG, ctx context.Context, prev netip.Addr, probe func(context.Context, C.ProxyAdapter) (T, error)) (T, error) {
+	var zero T
+	if w.life.Err() != nil {
+		return zero, errWGClosed
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // also ends a slow family's lookup
+	defer context.AfterFunc(w.life, cancel)()
+	w.evict()
+
+	var errs []string
+	candidates, late, err := w.resolveCandidates(ctx)
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	candidates = without(candidates, prev)
+	timeout := w.effectiveStagger(ctx)
+walk:
+	for i := 0; i < len(candidates) || late != nil; i++ {
+		if i == len(candidates) {
+			select {
+			case f := <-late:
+				late = nil
+				candidates = w.mergeLate(candidates, i, f, prev)
+				i--
+				continue
+			case <-ctx.Done():
+				break walk
+			}
+		}
+		addr := candidates[i]
+		result, err := tryCandidate(w, ctx, addr, timeout, probe)
+		if err == nil || targetAnswered(err) || errors.Is(err, errWGClosed) {
+			return result, err
+		}
+		errs = append(errs, fmt.Sprintf("%s: %v", addr, err))
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case f := <-late:
+			late = nil
+			candidates = w.mergeLate(candidates, i+1, f, prev)
+		default:
 		}
 	}
-	w.mu.Unlock()
-	for _, child := range idle {
-		go func(c C.ProxyAdapter) { _ = c.Close() }(child)
+	if len(errs) == 0 {
+		errs = append(errs, "no endpoint other than "+prev.String())
 	}
+	failed := fmt.Errorf("wireguard %s: %s", w.outerHost, strings.Join(errs, "; "))
+	if prev.IsValid() {
+		child, err := w.buildChild(prev)
+		if err == nil {
+			err = w.install(prev, child)
+		}
+		if err != nil {
+			return zero, fmt.Errorf("%w; endpoint %s not restored: %v", failed, prev, err)
+		}
+		return zero, fmt.Errorf("%w; kept endpoint %s", failed, prev)
+	}
+	return zero, failed
 }
 
-// elect resolves the endpoint and races its candidates other than exclude,
-// promoting the winner.
-func (w *dualStackWG) elect(ctx context.Context, md *C.Metadata, exclude netip.Addr) (C.Conn, error) {
-	lookupCtx, cancelLookup := context.WithCancel(ctx)
-	defer cancelLookup() // ends a slow family's lookup
-	candidates, late, err := w.resolveCandidates(lookupCtx)
+// tryCandidate builds one device for addr and probes it. A device that
+// fails is closed before this returns.
+func tryCandidate[T io.Closer](w *dualStackWG, ctx context.Context, addr netip.Addr, timeout time.Duration, probe func(context.Context, C.ProxyAdapter) (T, error)) (T, error) {
+	var zero T
+	child, err := w.buildChild(addr)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	candidates = without(candidates, exclude)
-	if len(candidates) == 0 && late == nil {
-		return nil, fmt.Errorf("wireguard endpoint %s: no other endpoint than %s", w.outerHost, exclude)
+	if probe == nil {
+		return zero, w.install(addr, child)
 	}
-	return w.dialWithStaggeredFailover(ctx, md, candidates, late, exclude)
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	result, err := probe(probeCtx, child)
+	cancel()
+	if err != nil && !targetAnswered(err) {
+		_ = child.Close()
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			err = fmt.Errorf("no answer within %s: %w", timeout, err)
+		}
+		return zero, err
+	}
+	if ierr := w.install(addr, child); ierr != nil {
+		if err == nil {
+			_ = result.Close()
+		}
+		return zero, ierr
+	}
+	return result, err
 }
 
 func without(candidates []netip.Addr, exclude netip.Addr) []netip.Addr {
@@ -765,113 +829,10 @@ func without(candidates []netip.Addr, exclude netip.Addr) []netip.Addr {
 	return out
 }
 
-func (w *dualStackWG) dialWithStaggeredFailover(ctx context.Context, md *C.Metadata, candidates []netip.Addr, late <-chan wgFamily, exclude netip.Addr) (C.Conn, error) {
-	raceCtx, cancelRace := context.WithCancel(ctx)
-	defer cancelRace()
-
-	type attemptResult struct {
-		addr  netip.Addr
-		child C.ProxyAdapter
-		conn  C.Conn
-		err   error
-	}
-
-	resCh := make(chan attemptResult, wgMaxCandidates+1)
-	launch := func(addr netip.Addr) {
-		mdCopy := *md
-		go func() {
-			ch, err := w.getOrCreateChild(addr)
-			if err != nil {
-				resCh <- attemptResult{addr: addr, err: err}
-				return
-			}
-			conn, err := ch.DialContext(raceCtx, &mdCopy)
-			if err != nil {
-				resCh <- attemptResult{addr: addr, child: ch, err: err}
-				return
-			}
-			select {
-			case <-raceCtx.Done():
-				_ = conn.Close()
-				resCh <- attemptResult{addr: addr, child: ch, err: raceCtx.Err()}
-			default:
-				resCh <- attemptResult{addr: addr, child: ch, conn: conn}
-			}
-		}()
-	}
-	drain := func(rem int) {
-		if rem > 0 {
-			go func() {
-				for i := 0; i < rem; i++ {
-					if r := <-resCh; r.conn != nil {
-						_ = r.conn.Close()
-					}
-				}
-			}()
-		}
-	}
-
-	stagger := w.effectiveStagger(ctx)
-	timer := time.NewTimer(stagger)
-	defer timer.Stop()
-	next, inFlight := 0, 0
-	var errs []string
-	start := func() {
-		launch(candidates[next])
-		next++
-		inFlight++
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-		timer.Reset(stagger)
-	}
-	if len(candidates) > 0 {
-		start()
-	}
-	for inFlight > 0 || late != nil {
-		var timerCh <-chan time.Time
-		if next < len(candidates) && inFlight > 0 {
-			timerCh = timer.C
-		}
-		select {
-		case r := <-resCh:
-			inFlight--
-			if r.err == nil && r.conn != nil {
-				cancelRace()
-				w.promoteActive(r.addr, r.child)
-				drain(inFlight)
-				return r.conn, nil
-			}
-			errs = append(errs, fmt.Sprintf("%s: %v", r.addr, r.err))
-			// An immediate failure starts the next candidate at once.
-			if inFlight == 0 && next < len(candidates) {
-				start()
-			}
-		case f := <-late:
-			late = nil
-			if len(f.ips) > 0 {
-				candidates = w.mergeLate(candidates, next, f, exclude)
-			}
-			if inFlight == 0 && next < len(candidates) {
-				start()
-			}
-		case <-timerCh:
-			start()
-		case <-ctx.Done():
-			cancelRace()
-			drain(inFlight)
-			return nil, fmt.Errorf("wireguard %s dial canceled: %w", w.outerHost, ctx.Err())
-		}
-	}
-	return nil, fmt.Errorf("wireguard %s all endpoints failed (%s)", w.outerHost, strings.Join(errs, "; "))
-}
-
-// ListenPacketContext implements C.ProxyAdapter. UDP follows the same
-// endpoint as TCP; when the active endpoint cannot open a session, the
-// other candidates are tried in order and the first that can is promoted.
+// ListenPacketContext implements C.ProxyAdapter. UDP runs on the same
+// device as TCP. A device that cannot open a session is replaced as a
+// dial would be; one that opens sessions which never hear back (a QUIC
+// black hole) is replaced once its packet conns have reported it.
 func (w *dualStackWG) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
 	md, err := w.prepareInnerMetadata(ctx, metadata)
 	if err != nil {
@@ -880,64 +841,146 @@ func (w *dualStackWG) ListenPacketContext(ctx context.Context, metadata *C.Metad
 	if !w.isSinglePeerDomain {
 		return w.base.ListenPacketContext(ctx, md)
 	}
-	addr, child := w.active()
+	gen, addr, child := w.active()
 	if child == nil {
-		return w.listenElect(ctx, md, netip.Addr{})
+		return w.listenSwitch(ctx, md, gen, netip.Addr{})
 	}
 	pc, err := child.ListenPacketContext(ctx, md)
-	if err == nil || ctx.Err() != nil {
-		return pc, err
+	if err == nil {
+		return w.track(gen, pc)
 	}
-	pc, peerErr := w.listenElect(ctx, md, addr)
+	if ctx.Err() != nil {
+		return nil, err
+	}
+	pc, peerErr := w.listenSwitch(ctx, md, gen, addr)
 	if peerErr != nil {
-		w.closeIdle()
 		return nil, fmt.Errorf("wireguard %s udp failed on %s: %w (others: %v)", w.outerHost, addr, err, peerErr)
 	}
 	log.Warnln("[WG-DualStack](%s) endpoint %s could not open UDP; switched", w.name, addr)
 	return pc, nil
 }
 
-func (w *dualStackWG) listenElect(ctx context.Context, md *C.Metadata, exclude netip.Addr) (C.PacketConn, error) {
-	lookupCtx, cancelLookup := context.WithCancel(ctx)
-	defer cancelLookup()
-	candidates, late, err := w.resolveCandidates(lookupCtx)
+func (w *dualStackWG) listenSwitch(ctx context.Context, md *C.Metadata, seen uint64, prev netip.Addr) (C.PacketConn, error) {
+	w.switchMu.Lock()
+	defer w.switchMu.Unlock()
+	if gen, _, child := w.active(); gen != seen && child != nil {
+		pc, err := child.ListenPacketContext(ctx, md)
+		if err != nil {
+			return nil, err
+		}
+		return w.track(gen, pc)
+	}
+	pc, err := handoff(w, ctx, prev, func(ctx context.Context, child C.ProxyAdapter) (C.PacketConn, error) {
+		mdCopy := *md
+		return child.ListenPacketContext(ctx, &mdCopy)
+	})
 	if err != nil {
 		return nil, err
 	}
-	candidates = without(candidates, exclude)
-	var errs []string
-	for i := 0; i < len(candidates) || late != nil; i++ {
-		if i >= len(candidates) {
-			// Out of candidates: the slower family is the last chance.
-			select {
-			case f := <-late:
-				late = nil
-				candidates = w.mergeLate(candidates, i, f, exclude)
-				i--
-				continue
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		addr := candidates[i]
-		child, err := w.getOrCreateChild(addr)
-		if err == nil {
-			mdCopy := *md
-			var pc C.PacketConn
-			if pc, err = child.ListenPacketContext(ctx, &mdCopy); err == nil {
-				w.promoteActive(addr, child)
-				return pc, nil
-			}
-		}
-		errs = append(errs, fmt.Sprintf("%s: %v", addr, err))
-		if ctx.Err() != nil {
-			break
-		}
+	gen, _, _ := w.active()
+	return w.track(gen, pc)
+}
+
+// track wraps pc, opened on generation gen, so that its failures count
+// against that device and a switch closes it. evict bumps the generation
+// and takes the conns under mu, so a conn is either closed by it or
+// refused here.
+func (w *dualStackWG) track(gen uint64, pc C.PacketConn) (C.PacketConn, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.generation != gen || w.activeChild == nil {
+		_ = pc.Close()
+		return nil, fmt.Errorf("wireguard %s: endpoint switched while opening udp", w.outerHost)
 	}
-	if len(errs) == 0 {
-		return nil, fmt.Errorf("wireguard %s udp: no other endpoint than %s", w.outerHost, exclude)
+	wpc := &wgPacketConn{PacketConn: pc, w: w, gen: gen}
+	if w.packets == nil {
+		w.packets = make(map[*wgPacketConn]struct{})
 	}
-	return nil, fmt.Errorf("wireguard %s udp failed (%s)", w.outerHost, strings.Join(errs, "; "))
+	w.packets[wpc] = struct{}{}
+	return wpc, nil
+}
+
+// packetFault counts a failed UDP exchange on generation gen and, at the
+// threshold, moves the proxy to another endpoint. There is no destination
+// to probe from a read, so the next device that builds is installed; if
+// it is dark too, its own packet conns report it in turn.
+func (w *dualStackWG) packetFault(gen uint64) {
+	if !w.suspect(gen) {
+		return
+	}
+	w.switchMu.Lock()
+	defer w.switchMu.Unlock()
+	cur, addr, child := w.active()
+	if cur != gen || child == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(w.life, w.effectiveStagger(context.Background())*wgMaxCandidates)
+	defer cancel()
+	if _, err := handoff[C.PacketConn](w, ctx, addr, nil); err != nil {
+		log.Warnln("[WG-DualStack](%s) endpoint %s lost UDP replies: %v", w.name, addr, err)
+		return
+	}
+	log.Warnln("[WG-DualStack](%s) endpoint %s lost UDP replies; switched to %s", w.name, addr, w.activeEndpoint())
+}
+
+// wgPacketConn is a packet conn on one device generation. A read that
+// times out after a write was never answered, as in a black hole, counts
+// as a failure of that device; a timeout with nothing sent is just idle.
+type wgPacketConn struct {
+	C.PacketConn
+	w        *dualStackWG
+	gen      uint64
+	awaiting atomic.Bool
+}
+
+func (c *wgPacketConn) Upstream() any { return c.PacketConn }
+
+func (c *wgPacketConn) read(err error) {
+	switch {
+	case err == nil:
+		c.awaiting.Store(false)
+		c.w.healthy(c.gen)
+	case errors.Is(err, net.ErrClosed):
+	case isTimeout(err) && !c.awaiting.Load():
+	default:
+		c.awaiting.Store(false)
+		c.w.packetFault(c.gen)
+	}
+}
+
+func (c *wgPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	n, addr, err := c.PacketConn.ReadFrom(p)
+	c.read(err)
+	return n, addr, err
+}
+
+func (c *wgPacketConn) WaitReadFrom() ([]byte, func(), net.Addr, error) {
+	data, put, addr, err := c.PacketConn.WaitReadFrom()
+	c.read(err)
+	return data, put, addr, err
+}
+
+func (c *wgPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	n, err := c.PacketConn.WriteTo(p, addr)
+	switch {
+	case err == nil:
+		c.awaiting.Store(true)
+	case !errors.Is(err, net.ErrClosed):
+		c.w.packetFault(c.gen)
+	}
+	return n, err
+}
+
+func (c *wgPacketConn) Close() error {
+	c.w.mu.Lock()
+	delete(c.w.packets, c)
+	c.w.mu.Unlock()
+	return c.PacketConn.Close()
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // Metadata & lifecycle delegation to base C.ProxyAdapter.
@@ -952,24 +995,17 @@ func (w *dualStackWG) IsL3Protocol(m *C.Metadata) bool      { return w.base.IsL3
 func (w *dualStackWG) Unwrap(m *C.Metadata, t bool) C.Proxy { return w.base.Unwrap(m, t) }
 
 func (w *dualStackWG) Close() error {
-	var toClose []C.ProxyAdapter
+	w.stopLife()
+	w.switchMu.Lock()
+	defer w.switchMu.Unlock()
 	w.mu.Lock()
 	if w.closed {
 		w.mu.Unlock()
 		return nil
 	}
 	w.closed = true
-	w.activeAddr = netip.Addr{}
-	w.activeChild = nil
-	for k, ch := range w.children {
-		toClose = append(toClose, ch)
-		delete(w.children, k)
-	}
 	w.mu.Unlock()
-
-	for _, ch := range toClose {
-		_ = ch.Close()
-	}
+	w.evict()
 	return w.base.Close()
 }
 

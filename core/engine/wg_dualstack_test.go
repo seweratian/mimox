@@ -3,7 +3,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,25 +63,240 @@ func (f *fakeAdapter) ListenPacketContext(ctx context.Context, md *C.Metadata) (
 	return nil, errors.New("not implemented")
 }
 
-func newTestDualStackWG(raw map[string]any, resolve wgResolveFunc, children map[netip.Addr]*fakeAdapter) *dualStackWG {
-	base := &fakeAdapter{name: stringVal(raw["name"])}
-	w := newDualStackWG(base, raw)
+var (
+	f3V4 = netip.MustParseAddr("198.51.100.1")
+	f3V6 = netip.MustParseAddr("2001:db8::1")
+	dst  = netip.MustParseAddr("203.0.113.9")
+)
+
+func f3Raw(extra map[string]any) map[string]any {
+	raw := map[string]any{"name": "wg-he", "type": "wireguard", "server": "he.example.com", "port": 51820, "ip": "10.14.0.2/16"}
+	for k, v := range extra {
+		raw[k] = v
+	}
+	return raw
+}
+
+func bothFamilies(context.Context, string) ([]netip.Addr, []netip.Addr, error) {
+	return []netip.Addr{f3V4}, []netip.Addr{f3V6}, nil
+}
+
+// wgRig builds a fresh fake WireGuard device for every buildChild and
+// records each build and close. Its cleanup, run for every test, fails
+// the test if two devices were ever alive at once or if a device or a
+// packet conn is still open after Close.
+type wgRig struct {
+	w       *dualStackWG
+	dial    func(ep netip.Addr, ctx context.Context, md *C.Metadata) (C.Conn, error)
+	listen  func(ep netip.Addr, ctx context.Context, md *C.Metadata) (C.PacketConn, error)
+	live    atomic.Int32
+	maxLive atomic.Int32
+	packets atomic.Int32
+
+	mu      sync.Mutex
+	events  []string
+	devices map[netip.Addr]*rigDevice
+}
+
+type rigDevice struct {
+	fakeAdapter
+	r    *wgRig
+	ep   netip.Addr
+	once sync.Once
+}
+
+func (d *rigDevice) Close() error {
+	d.once.Do(func() {
+		d.closed.Store(true)
+		d.r.live.Add(-1)
+		d.r.event("close " + d.ep.String())
+	})
+	return nil
+}
+
+func newWGRig(t *testing.T, raw map[string]any, resolve wgResolveFunc) *wgRig {
+	r := &wgRig{devices: map[netip.Addr]*rigDevice{}}
+	r.dial = func(ep netip.Addr, _ context.Context, _ *C.Metadata) (C.Conn, error) {
+		return &fakeConn{endpoint: ep}, nil
+	}
+	r.listen = func(ep netip.Addr, _ context.Context, _ *C.Metadata) (C.PacketConn, error) {
+		return r.packet(ep, false), nil
+	}
+	w := newDualStackWG(&fakeAdapter{name: stringVal(raw["name"])}, raw)
 	w.failoverDelay = 40 * time.Millisecond
 	w.resolveOuter = resolve
-	w.buildChild = func(addr netip.Addr) (C.ProxyAdapter, error) {
-		ch, ok := children[addr]
-		if !ok {
-			return nil, errors.New("unexpected candidate: " + addr.String())
-		}
-		return ch, nil
-	}
-	w.innerResolveV4 = func(ctx context.Context, host string) (netip.Addr, error) {
+	w.buildChild = r.build
+	w.innerResolveV4 = func(context.Context, string) (netip.Addr, error) {
 		return netip.MustParseAddr("93.184.216.34"), nil
 	}
-	w.innerResolveV6 = func(ctx context.Context, host string) (netip.Addr, error) {
+	w.innerResolveV6 = func(context.Context, string) (netip.Addr, error) {
 		return netip.MustParseAddr("2606:2800:220:1:248:1893:25c8:1946"), nil
 	}
-	return w
+	r.w = w
+	t.Cleanup(func() {
+		_ = w.Close()
+		if n := r.maxLive.Load(); n > 1 {
+			t.Errorf("%d WireGuard devices were alive at once; events %v", n, r.log())
+		}
+		if n := r.live.Load(); n != 0 {
+			t.Errorf("%d devices still open after Close", n)
+		}
+		if n := r.packets.Load(); n != 0 {
+			t.Errorf("%d packet conns still open after Close", n)
+		}
+	})
+	return r
+}
+
+func (r *wgRig) build(ep netip.Addr) (C.ProxyAdapter, error) {
+	n := r.live.Add(1)
+	for m := r.maxLive.Load(); n > m && !r.maxLive.CompareAndSwap(m, n); m = r.maxLive.Load() {
+	}
+	r.event("build " + ep.String())
+	d := &rigDevice{fakeAdapter: fakeAdapter{name: ep.String()}, r: r, ep: ep}
+	d.dialFn = func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
+		if d.closed.Load() {
+			return nil, net.ErrClosed
+		}
+		return r.dial(ep, ctx, md)
+	}
+	d.packetFn = func(ctx context.Context, md *C.Metadata) (C.PacketConn, error) {
+		if d.closed.Load() {
+			return nil, net.ErrClosed
+		}
+		return r.listen(ep, ctx, md)
+	}
+	r.mu.Lock()
+	r.devices[ep] = d
+	r.mu.Unlock()
+	return d, nil
+}
+
+func (r *wgRig) event(e string) {
+	r.mu.Lock()
+	r.events = append(r.events, e)
+	r.mu.Unlock()
+}
+
+func (r *wgRig) log() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.events...)
+}
+
+func (r *wgRig) device(ep netip.Addr) *rigDevice {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.devices[ep]
+}
+
+func (r *wgRig) assertEvents(t *testing.T, want ...string) {
+	t.Helper()
+	if got := r.log(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("device events %v, want %v", got, want)
+	}
+}
+
+func (r *wgRig) tcp(port uint16) (C.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return r.w.DialContext(ctx, &C.Metadata{DstIP: dst, DstPort: port})
+}
+
+func (r *wgRig) udp() (C.PacketConn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return r.w.ListenPacketContext(ctx, &C.Metadata{DstIP: dst, DstPort: 443, NetWork: C.UDP})
+}
+
+// rigPacketConn answers every read, or, when dark, lets every read time
+// out like a QUIC session whose replies are black-holed.
+type rigPacketConn struct {
+	C.PacketConn
+	r        *wgRig
+	endpoint netip.Addr
+	dark     bool
+	closed   atomic.Bool
+}
+
+func (r *wgRig) packet(ep netip.Addr, dark bool) *rigPacketConn {
+	r.packets.Add(1)
+	return &rigPacketConn{r: r, endpoint: ep, dark: dark}
+}
+
+func (c *rigPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	_, _, addr, err := c.WaitReadFrom()
+	return len(p), addr, err
+}
+
+func (c *rigPacketConn) WaitReadFrom() ([]byte, func(), net.Addr, error) {
+	switch {
+	case c.closed.Load():
+		return nil, nil, nil, net.ErrClosed
+	case c.dark:
+		return nil, nil, nil, os.ErrDeadlineExceeded
+	}
+	return []byte{1}, func() {}, net.UDPAddrFromAddrPort(netip.AddrPortFrom(dst, 443)), nil
+}
+
+func (c *rigPacketConn) WriteTo(p []byte, _ net.Addr) (int, error) {
+	if c.closed.Load() {
+		return 0, net.ErrClosed
+	}
+	return len(p), nil
+}
+
+func (c *rigPacketConn) Close() error {
+	if c.closed.CompareAndSwap(false, true) {
+		c.r.packets.Add(-1)
+	}
+	return nil
+}
+
+func endpointOf(pc C.PacketConn) netip.Addr {
+	return pc.(*wgPacketConn).PacketConn.(*rigPacketConn).endpoint
+}
+
+// stagedLookup answers A after a and AAAA after aaaa (or when its context
+// ends), counting lookups still running.
+type stagedLookup struct {
+	a, aaaa time.Duration
+	running atomic.Int32
+}
+
+func (l *stagedLookup) lookup(ctx context.Context, _ string, v6 bool) ([]netip.Addr, error) {
+	l.running.Add(1)
+	defer l.running.Add(-1)
+	wait, addr := l.a, f3V4
+	if v6 {
+		wait, addr = l.aaaa, f3V6
+	}
+	select {
+	case <-time.After(wait):
+		return []netip.Addr{addr}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (r *wgRig) useLookup(l *stagedLookup) {
+	r.w.resolveOuter, r.w.lookupOuter = nil, l.lookup
+}
+
+func waitNoLookups(t *testing.T, l *stagedLookup) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for l.running.Load() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d lookups still running after the dial returned", l.running.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func blackHole(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func TestOrderWGCandidatesInterleavesFamilies(t *testing.T) {
@@ -107,349 +325,392 @@ func TestOrderWGCandidatesInterleavesFamilies(t *testing.T) {
 	}
 }
 
-// Scenario 1: IPv4 OK + IPv6 OK -> prefers configured family without touching the secondary, and caches endpoint.
-func TestDualStackWG_BothHealthyPrefersConfiguredFamily(t *testing.T) {
-	v4Addr := netip.MustParseAddr("198.51.100.1")
-	v6Addr := netip.MustParseAddr("2001:db8::1")
+// RFC 8305: a slow AAAA never holds up the first connection.
+func TestDualStackWG_SlowAAAANeverBlocksTheFirstDial(t *testing.T) {
+	for _, pref := range []string{"", "ipv6-prefer"} {
+		t.Run("ip-version="+pref, func(t *testing.T) {
+			extra := map[string]any{}
+			if pref != "" {
+				extra["ip-version"] = pref
+				extra["ipv6"] = "fd00::2/64"
+			}
+			r := newWGRig(t, f3Raw(extra), nil)
+			l := &stagedLookup{a: 10 * time.Millisecond, aaaa: 3 * time.Second}
+			r.useLookup(l)
 
-	c4 := &fakeAdapter{
-		name: "v4",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			return &fakeConn{endpoint: v4Addr}, nil
-		},
-	}
-	c6 := &fakeAdapter{
-		name: "v6",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			return &fakeConn{endpoint: v6Addr}, nil
-		},
-	}
-
-	var resolveCount atomic.Int32
-	w := newTestDualStackWG(
-		map[string]any{
-			"name":   "wg-dual",
-			"type":   "wireguard",
-			"server": "wg.example.com",
-			"port":   51820,
-			"ip":     "10.14.0.2/16",
-			"ipv6":   "fd00::2/64",
-		},
-		func(ctx context.Context, host string) ([]netip.Addr, []netip.Addr, error) {
-			resolveCount.Add(1)
-			return []netip.Addr{v4Addr}, []netip.Addr{v6Addr}, nil
-		},
-		map[netip.Addr]*fakeAdapter{v4Addr: c4, v6Addr: c6},
-	)
-	defer w.Close()
-
-	conn, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	if err != nil {
-		t.Fatalf("first dial failed: %v", err)
-	}
-	if conn.RemoteDestination() != v4Addr.String() {
-		t.Fatalf("got endpoint %s, want %s", conn.RemoteDestination(), v4Addr)
-	}
-	if c6.dialCalls.Load() != 0 {
-		t.Fatalf("expected IPv6 not to be dialed when IPv4 succeeds immediately, got %d calls", c6.dialCalls.Load())
-	}
-
-	// Second dial must reuse cached endpoint without re-resolving DNS.
-	conn2, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("8.8.8.8"), DstPort: 443})
-	if err != nil {
-		t.Fatalf("second dial failed: %v", err)
-	}
-	if conn2.RemoteDestination() != v4Addr.String() {
-		t.Fatalf("second dial endpoint %s, want %s", conn2.RemoteDestination(), v4Addr)
-	}
-	if resolveCount.Load() != 1 {
-		t.Fatalf("expected cached endpoint to avoid repeat DNS resolve, got %d resolves", resolveCount.Load())
+			start := time.Now()
+			conn, err := r.tcp(443)
+			took := time.Since(start)
+			if err != nil || conn.RemoteDestination() != f3V4.String() {
+				t.Fatalf("dial = %v, %v", conn, err)
+			}
+			if took > 300*time.Millisecond {
+				t.Fatalf("first dial took %s behind a slow AAAA", took)
+			}
+			if pref == "ipv6-prefer" && took < r.w.resolutionDelay {
+				t.Fatalf("A was used after %s, before the %s resolution delay for the preferred AAAA", took, r.w.resolutionDelay)
+			}
+			r.assertEvents(t, "build "+f3V4.String())
+			waitNoLookups(t, l)
+		})
 	}
 }
 
-// Scenario 2: IPv4 blackholed (silent hang) + IPv6 healthy -> staggered failover switches to IPv6, caches it, closes v4.
-func TestDualStackWG_IPv4BlackholedFailsOverToIPv6(t *testing.T) {
-	v4Addr := netip.MustParseAddr("198.51.100.1")
-	v6Addr := netip.MustParseAddr("2001:db8::1")
-
-	c4 := &fakeAdapter{
-		name: "v4-blackhole",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		},
+// An IPv4 endpoint that swallows the handshake costs one bounded probe;
+// its device is closed before the IPv6 one is built.
+func TestDualStackWG_IPv4BlackHoleSwitchesToIPv6(t *testing.T) {
+	r := newWGRig(t, f3Raw(nil), bothFamilies)
+	r.dial = func(ep netip.Addr, ctx context.Context, _ *C.Metadata) (C.Conn, error) {
+		if ep == f3V4 {
+			return nil, blackHole(ctx)
+		}
+		return &fakeConn{endpoint: ep}, nil
 	}
-	c6 := &fakeAdapter{
-		name: "v6-ok",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			return &fakeConn{endpoint: v6Addr}, nil
-		},
-	}
-
-	w := newTestDualStackWG(
-		map[string]any{
-			"name":   "wg-surfshark",
-			"type":   "wireguard",
-			"server": "mo-mfm.prod.surfshark.com",
-			"port":   51820,
-			"ip":     "10.14.0.2/16",
-		},
-		func(ctx context.Context, host string) ([]netip.Addr, []netip.Addr, error) {
-			return []netip.Addr{v4Addr}, []netip.Addr{v6Addr}, nil
-		},
-		map[netip.Addr]*fakeAdapter{v4Addr: c4, v6Addr: c6},
-	)
-	defer w.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	conn, err := w.DialContext(ctx, &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	if err != nil {
-		t.Fatalf("expected failover to IPv6 to succeed, got err: %v", err)
-	}
-	if conn.RemoteDestination() != v6Addr.String() {
-		t.Fatalf("got endpoint %s, want %s", conn.RemoteDestination(), v6Addr)
-	}
-	if w.activeEndpoint() != v6Addr {
-		t.Fatalf("activeEndpoint=%s, want %s", w.activeEndpoint(), v6Addr)
-	}
-
-	// Wait briefly for async loser close.
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for !c4.closed.Load() && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !c4.closed.Load() {
-		t.Fatal("losing IPv4 child was not closed after IPv6 won")
-	}
-}
-
-// Scenario 3: IPv6 unreachable (instant error) + IPv4 healthy under ipv6-prefer -> immediate failover to IPv4.
-func TestDualStackWG_IPv6UnreachableFailsOverToIPv4(t *testing.T) {
-	v4Addr := netip.MustParseAddr("198.51.100.1")
-	v6Addr := netip.MustParseAddr("2001:db8::1")
-
-	c4 := &fakeAdapter{
-		name: "v4-ok",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			return &fakeConn{endpoint: v4Addr}, nil
-		},
-	}
-	c6 := &fakeAdapter{
-		name: "v6-fail",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			return nil, errors.New("network is unreachable")
-		},
-	}
-
-	w := newTestDualStackWG(
-		map[string]any{
-			"name":       "wg-v6pref",
-			"type":       "wireguard",
-			"server":     "wg.example.com",
-			"port":       51820,
-			"ip":         "10.14.0.2/16",
-			"ipv6":       "fd00::2/64",
-			"ip-version": "ipv6-prefer",
-		},
-		func(ctx context.Context, host string) ([]netip.Addr, []netip.Addr, error) {
-			return []netip.Addr{v4Addr}, []netip.Addr{v6Addr}, nil
-		},
-		map[netip.Addr]*fakeAdapter{v4Addr: c4, v6Addr: c6},
-	)
-	w.failoverDelay = 2 * time.Second // prove instant error does NOT wait for stagger timer
-	defer w.Close()
-
 	start := time.Now()
-	conn, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatalf("expected immediate failover to IPv4, got err: %v", err)
+	conn, err := r.tcp(443)
+	if err != nil || conn.RemoteDestination() != f3V6.String() || r.w.activeEndpoint() != f3V6 {
+		t.Fatalf("dial = %v, %v; active %s", conn, err, r.w.activeEndpoint())
 	}
-	if conn.RemoteDestination() != v4Addr.String() {
-		t.Fatalf("got endpoint %s, want %s", conn.RemoteDestination(), v4Addr)
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("the black hole held the dial for %s", took)
 	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("failover after instant IPv6 error took %v; expected fast failover without waiting for stagger", elapsed)
+	r.assertEvents(t, "build "+f3V4.String(), "close "+f3V4.String(), "build "+f3V6.String())
+}
+
+// An unreachable IPv6 endpoint fails over to an A record that resolved
+// after the walk had started.
+func TestDualStackWG_IPv6UnreachableSwitchesToALateIPv4(t *testing.T) {
+	r := newWGRig(t, f3Raw(map[string]any{"ip-version": "ipv6-prefer", "ipv6": "fd00::2/64"}), nil)
+	l := &stagedLookup{a: 120 * time.Millisecond, aaaa: 5 * time.Millisecond}
+	r.useLookup(l)
+	r.dial = func(ep netip.Addr, _ context.Context, _ *C.Metadata) (C.Conn, error) {
+		if ep == f3V6 {
+			return nil, errors.New("connect: network is unreachable")
+		}
+		return &fakeConn{endpoint: ep}, nil
+	}
+	conn, err := r.tcp(443)
+	if err != nil || conn.RemoteDestination() != f3V4.String() || r.w.activeEndpoint() != f3V4 {
+		t.Fatalf("dial = %v, %v; active %s", conn, err, r.w.activeEndpoint())
+	}
+	r.assertEvents(t, "build "+f3V6.String(), "close "+f3V6.String(), "build "+f3V4.String())
+	waitNoLookups(t, l)
+}
+
+// A destination that fails through every endpoint, or refuses, never costs
+// the endpoint; a dead endpoint is replaced, its device closed at once.
+func TestDualStackWG_OnlyARealEndpointFailureSwitches(t *testing.T) {
+	const badPort, refusedPort = 81, 82
+	r := newWGRig(t, f3Raw(nil), bothFamilies)
+	var deadV4 atomic.Bool
+	r.dial = func(ep netip.Addr, _ context.Context, md *C.Metadata) (C.Conn, error) {
+		switch {
+		case ep == f3V4 && deadV4.Load(), md.DstPort == badPort:
+			return nil, errors.New("i/o timeout")
+		case md.DstPort == refusedPort:
+			return nil, fmt.Errorf("connect: %w", errors.New("connection refused"))
+		}
+		return &fakeConn{endpoint: ep}, nil
+	}
+	if _, err := r.tcp(443); err != nil || r.w.activeEndpoint() != f3V4 {
+		t.Fatalf("first dial: %v, active %s", err, r.w.activeEndpoint())
+	}
+
+	before := len(r.log())
+	for i := 0; i < 6; i++ {
+		_, _ = r.tcp(refusedPort)
+	}
+	if len(r.log()) != before || r.w.activeEndpoint() != f3V4 {
+		t.Fatalf("refusals were blamed on the endpoint: %v", r.log()[before:])
+	}
+
+	for i := 0; i < 4; i++ {
+		_, err := r.tcp(badPort)
+		if err == nil {
+			t.Fatal("bad destination connected")
+		}
+		if r.w.activeEndpoint() != f3V4 {
+			t.Fatalf("a bad destination evicted the endpoint after %d dials: %v", i+1, err)
+		}
+		if i == 1 && !strings.Contains(err.Error(), "kept endpoint "+f3V4.String()) {
+			t.Fatalf("the comparison's failure is not reported clearly: %v", err)
+		}
+	}
+	if conn, err := r.tcp(443); err != nil || conn.RemoteDestination() != f3V4.String() {
+		t.Fatalf("endpoint unusable after bad destinations: %v, %v", conn, err)
+	}
+
+	deadV4.Store(true)
+	old := r.device(f3V4)
+	if _, err := r.tcp(443); err == nil {
+		t.Fatal("first failure through a dead endpoint succeeded")
+	}
+	conn, err := r.tcp(443)
+	if err != nil || conn.RemoteDestination() != f3V6.String() || r.w.activeEndpoint() != f3V6 {
+		t.Fatalf("second failure did not switch: %v, %v, active %s", conn, err, r.w.activeEndpoint())
+	}
+	if !old.closed.Load() {
+		t.Fatal("the dead endpoint's device was still open when the switch returned")
 	}
 }
 
-// Scenario 4: Both IPv4 and IPv6 fail -> returns clear aggregated error reporting both endpoints.
-func TestDualStackWG_BothEndpointsFailReportsClearError(t *testing.T) {
-	v4Addr := netip.MustParseAddr("198.51.100.1")
-	v6Addr := netip.MustParseAddr("2001:db8::1")
-
-	c4 := &fakeAdapter{
-		name: "v4-fail",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			return nil, errors.New("v4 handshake timeout")
-		},
+// A first UDP candidate that never answers is given up after one probe,
+// and the AAAA that resolved meanwhile is used.
+func TestDualStackWG_UDPBlockedCandidateYieldsToALateAAAA(t *testing.T) {
+	r := newWGRig(t, f3Raw(nil), nil)
+	l := &stagedLookup{a: 5 * time.Millisecond, aaaa: 100 * time.Millisecond}
+	r.useLookup(l)
+	r.listen = func(ep netip.Addr, ctx context.Context, _ *C.Metadata) (C.PacketConn, error) {
+		if ep == f3V4 {
+			return nil, blackHole(ctx)
+		}
+		return r.packet(ep, false), nil
 	}
-	c6 := &fakeAdapter{
-		name: "v6-fail",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			return nil, errors.New("v6 network unreachable")
-		},
+	start := time.Now()
+	pc, err := r.udp()
+	if err != nil || endpointOf(pc) != f3V6 || r.w.activeEndpoint() != f3V6 {
+		t.Fatalf("udp = %v, %v; active %s", pc, err, r.w.activeEndpoint())
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("a blocked candidate held UDP for %s", took)
+	}
+	r.assertEvents(t, "build "+f3V4.String(), "close "+f3V4.String(), "build "+f3V6.String())
+	waitNoLookups(t, l)
+}
+
+// QUIC over a black hole: sessions open, but what is sent is never
+// answered. Unanswered reads count against the device; at the threshold
+// it is replaced and its packet conns are closed with it.
+func TestDualStackWG_UDPBlackHoleSwitchesTheEndpoint(t *testing.T) {
+	r := newWGRig(t, f3Raw(nil), bothFamilies)
+	r.listen = func(ep netip.Addr, _ context.Context, _ *C.Metadata) (C.PacketConn, error) {
+		return r.packet(ep, ep == f3V4), nil
+	}
+	pc, err := r.udp()
+	if err != nil || endpointOf(pc) != f3V4 {
+		t.Fatalf("udp = %v, %v", pc, err)
+	}
+	inner := pc.(*wgPacketConn).PacketConn.(*rigPacketConn)
+	buf := make([]byte, 16)
+
+	// Idle: a timeout with nothing sent is not a failure.
+	for i := 0; i < 3; i++ {
+		if _, _, err := pc.ReadFrom(buf); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("read = %v", err)
+		}
+	}
+	if r.w.activeEndpoint() != f3V4 || len(r.log()) != 1 {
+		t.Fatalf("idle timeouts switched the endpoint: %v", r.log())
 	}
 
-	w := newTestDualStackWG(
-		map[string]any{
-			"name":   "wg-dead",
-			"type":   "wireguard",
-			"server": "dead.example.com",
-			"port":   51820,
-			"ip":     "10.14.0.2/16",
-		},
-		func(ctx context.Context, host string) ([]netip.Addr, []netip.Addr, error) {
-			return []netip.Addr{v4Addr}, []netip.Addr{v6Addr}, nil
-		},
-		map[netip.Addr]*fakeAdapter{v4Addr: c4, v6Addr: c6},
-	)
-	defer w.Close()
-
-	_, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	if err == nil {
-		t.Fatal("expected error when both IPv4 and IPv6 endpoints fail")
+	for i := 0; i < wgEvictAfterConsecutiveFail; i++ {
+		if _, err := pc.WriteTo(buf, net.UDPAddrFromAddrPort(netip.AddrPortFrom(dst, 443))); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		_, _, _ = pc.ReadFrom(buf)
 	}
-	msg := err.Error()
-	if !strings.Contains(msg, v4Addr.String()) || !strings.Contains(msg, v6Addr.String()) {
-		t.Fatalf("error %q should mention both failed endpoint IPs", msg)
+	if r.w.activeEndpoint() != f3V6 {
+		t.Fatalf("unanswered reads did not switch: active %s, events %v", r.w.activeEndpoint(), r.log())
+	}
+	if !inner.closed.Load() || !r.device(f3V4).closed.Load() {
+		t.Fatal("the black-holed packet conn or device is still open")
+	}
+	r.assertEvents(t, "build "+f3V4.String(), "close "+f3V4.String(), "build "+f3V6.String())
+
+	next, err := r.udp()
+	if err != nil || endpointOf(next) != f3V6 {
+		t.Fatalf("udp after the switch = %v, %v", next, err)
+	}
+	if _, err := next.WriteTo(buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := next.ReadFrom(buf); err != nil {
+		t.Fatalf("the new endpoint does not answer: %v", err)
 	}
 }
 
-// Decoupling test: IPv4-only inner tunnel + IPv6-only (AAAA) outer endpoint.
-// Outer MUST connect via IPv6; inner IPv6 destination MUST fail fast; inner domain MUST resolve to IPv4.
+// A network change while an election walks its candidates drops what the
+// election finds: it resolved and probed on the old network.
+func TestDualStackWG_ResetDuringAnElectionDropsItsResult(t *testing.T) {
+	r := newWGRig(t, f3Raw(nil), bothFamilies)
+	probing := make(chan struct{}, 1)
+	r.dial = func(ep netip.Addr, ctx context.Context, _ *C.Metadata) (C.Conn, error) {
+		if ep == f3V4 {
+			probing <- struct{}{}
+			return nil, blackHole(ctx)
+		}
+		return &fakeConn{endpoint: ep}, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.tcp(443)
+		done <- err
+	}()
+	<-probing
+	r.w.ResetEndpoints()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if ep := r.w.activeEndpoint(); ep.IsValid() {
+		t.Fatalf("the election from before the reset left %s in the slot", ep)
+	}
+	if r.live.Load() != 0 {
+		t.Fatal("the dropped device is still open")
+	}
+}
+
+// TCP and UDP from many goroutines, endpoints failing and recovering, the
+// network changing and the proxy closing: never two devices, nothing left.
+func TestDualStackWG_ConcurrentDialsResetAndCloseKeepOneDevice(t *testing.T) {
+	r := newWGRig(t, f3Raw(nil), bothFamilies)
+	var down [2]atomic.Bool
+	isDown := func(ep netip.Addr) bool { return down[map[bool]int{false: 0, true: 1}[ep.Is6()]].Load() }
+	r.dial = func(ep netip.Addr, _ context.Context, _ *C.Metadata) (C.Conn, error) {
+		time.Sleep(time.Millisecond)
+		if isDown(ep) {
+			return nil, errors.New("i/o timeout")
+		}
+		return &fakeConn{endpoint: ep}, nil
+	}
+	r.listen = func(ep netip.Addr, _ context.Context, _ *C.Metadata) (C.PacketConn, error) {
+		return r.packet(ep, isDown(ep)), nil
+	}
+
+	stop := make(chan struct{})
+	var chaos, workers sync.WaitGroup
+	chaos.Add(2)
+	go func() {
+		defer chaos.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(3 * time.Millisecond):
+				down[i%2].Store(i%3 == 0)
+			}
+		}
+	}()
+	go func() {
+		defer chaos.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(7 * time.Millisecond):
+				r.w.ResetEndpoints()
+			}
+		}
+	}()
+	for g := 0; g < 6; g++ {
+		workers.Add(2)
+		go func() {
+			defer workers.Done()
+			for i := 0; i < 25; i++ {
+				if conn, err := r.tcp(443); err == nil {
+					_ = conn.Close()
+				}
+			}
+		}()
+		go func(keep bool) {
+			defer workers.Done()
+			buf := make([]byte, 8)
+			for i := 0; i < 25; i++ {
+				pc, err := r.udp()
+				if err != nil {
+					continue
+				}
+				_, _ = pc.WriteTo(buf, nil)
+				_, _, _ = pc.ReadFrom(buf)
+				if !keep {
+					_ = pc.Close()
+				}
+			}
+		}(g%2 == 0)
+	}
+	workers.Wait()
+	close(stop)
+	chaos.Wait()
+	if err := r.w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tcp(443); err == nil {
+		t.Fatal("a closed proxy dialed")
+	}
+	// newWGRig's cleanup checks the device count and that nothing is open.
+}
+
+// More than one peer, or an address literal: Mihomo's own adapter runs
+// it unchanged and no device of ours is ever built.
+func TestDualStackWG_MultiPeerPassesThrough(t *testing.T) {
+	for name, raw := range map[string]map[string]any{
+		"two peers": f3Raw(map[string]any{"peers": []any{
+			map[string]any{"server": "a.example.com", "port": 51820},
+			map[string]any{"server": "b.example.com", "port": 51820},
+		}}),
+		"literal": f3Raw(map[string]any{"server": "198.51.100.7"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWGRig(t, raw, func(context.Context, string) ([]netip.Addr, []netip.Addr, error) {
+				t.Error("a pass-through proxy resolved its endpoint")
+				return nil, nil, errors.New("unexpected")
+			})
+			base := r.w.base.(*fakeAdapter)
+			base.dialFn = func(context.Context, *C.Metadata) (C.Conn, error) { return &fakeConn{}, nil }
+			var listened atomic.Int32
+			base.packetFn = func(context.Context, *C.Metadata) (C.PacketConn, error) {
+				listened.Add(1)
+				return &rigPacketConn{}, nil
+			}
+			if r.w.isSinglePeerDomain {
+				t.Fatal("treated as a single-peer domain")
+			}
+			if _, err := r.tcp(443); err != nil {
+				t.Fatal(err)
+			}
+			pc, err := r.udp()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, wrapped := pc.(*wgPacketConn); wrapped || listened.Load() != 1 || base.dialCalls.Load() != 1 {
+				t.Fatalf("not passed through: %T, %d listens, %d dials", pc, listened.Load(), base.dialCalls.Load())
+			}
+			if got := r.log(); len(got) != 0 {
+				t.Fatalf("devices built: %v", got)
+			}
+		})
+	}
+}
+
+// IPv4-only inner tunnel over an AAAA-only outer endpoint: the outer side
+// connects over IPv6, an inner IPv6 destination fails at once, and an
+// inner name resolves to IPv4.
 func TestDualStackWG_DecouplesInnerIPv4TunnelFromOuterIPv6Endpoint(t *testing.T) {
 	v6Addr := netip.MustParseAddr("2001:db8::42")
+	r := newWGRig(t, map[string]any{
+		"name": "wg-v4-tunnel-v6-outer", "type": "wireguard", "server": "v6only.example.com",
+		"port": 51820, "ip": "10.14.0.2/16",
+	}, func(context.Context, string) ([]netip.Addr, []netip.Addr, error) {
+		return nil, []netip.Addr{v6Addr}, nil
+	})
 	var seenInnerIP netip.Addr
-	c6 := &fakeAdapter{
-		name: "v6-outer",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			seenInnerIP = md.DstIP
-			return &fakeConn{endpoint: v6Addr}, nil
-		},
+	r.dial = func(ep netip.Addr, _ context.Context, md *C.Metadata) (C.Conn, error) {
+		seenInnerIP = md.DstIP
+		return &fakeConn{endpoint: ep}, nil
 	}
 
-	w := newTestDualStackWG(
-		map[string]any{
-			"name":   "wg-v4-tunnel-v6-outer",
-			"type":   "wireguard",
-			"server": "v6only.example.com",
-			"port":   51820,
-			"ip":     "10.14.0.2/16",
-		},
-		func(ctx context.Context, host string) ([]netip.Addr, []netip.Addr, error) {
-			// Domain publishes ONLY AAAA!
-			return nil, []netip.Addr{v6Addr}, nil
-		},
-		map[netip.Addr]*fakeAdapter{v6Addr: c6},
-	)
-	defer w.Close()
-
-	// 1. Inner IPv6 literal destination fails fast immediately without dialing outer.
-	_, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("2606:4700:4700::1111"), DstPort: 443})
+	_, err := r.w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("2606:4700:4700::1111"), DstPort: 443})
 	if !errors.Is(err, ErrWGTunnelIPv4Only) {
 		t.Fatalf("inner IPv6 dst on IPv4-only tunnel got err=%v, want ErrWGTunnelIPv4Only", err)
 	}
-	if c6.dialCalls.Load() != 0 {
-		t.Fatal("inner IPv6 reject must fail fast before dialing outer endpoint")
+	if len(r.log()) != 0 {
+		t.Fatal("inner IPv6 reject must fail before any device is built")
 	}
-
-	// 2. Inner domain destination resolves IPv4-only and connects over the IPv6 outer endpoint.
-	conn, err := w.DialContext(context.Background(), &C.Metadata{Host: "example.com", DstPort: 443})
-	if err != nil {
-		t.Fatalf("inner domain over AAAA-only outer endpoint failed: %v", err)
-	}
-	if conn.RemoteDestination() != v6Addr.String() {
-		t.Fatalf("outer endpoint=%s, want %s", conn.RemoteDestination(), v6Addr)
+	conn, err := r.w.DialContext(context.Background(), &C.Metadata{Host: "example.com", DstPort: 443})
+	if err != nil || conn.RemoteDestination() != v6Addr.String() {
+		t.Fatalf("inner domain over AAAA-only outer endpoint = %v, %v", conn, err)
 	}
 	if !seenInnerIP.Is4() {
 		t.Fatalf("inner destination should be resolved to IPv4, got %s", seenInnerIP)
-	}
-}
-
-// Network switch & consecutive failure eviction test.
-func TestDualStackWG_ResetAndEvictReProbesEndpoints(t *testing.T) {
-	v4Addr := netip.MustParseAddr("198.51.100.1")
-	v6Addr := netip.MustParseAddr("2001:db8::1")
-
-	var mu sync.Mutex
-	v4Healthy := true
-	v6Healthy := false
-
-	c4 := &fakeAdapter{
-		name: "v4",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			mu.Lock()
-			ok := v4Healthy
-			mu.Unlock()
-			if !ok {
-				return nil, errors.New("v4 down")
-			}
-			return &fakeConn{endpoint: v4Addr}, nil
-		},
-	}
-	c6 := &fakeAdapter{
-		name: "v6",
-		dialFn: func(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-			mu.Lock()
-			ok := v6Healthy
-			mu.Unlock()
-			if !ok {
-				return nil, errors.New("v6 down")
-			}
-			return &fakeConn{endpoint: v6Addr}, nil
-		},
-	}
-
-	w := newTestDualStackWG(
-		map[string]any{
-			"name":   "wg-roam",
-			"type":   "wireguard",
-			"server": "roam.example.com",
-			"port":   51820,
-			"ip":     "10.14.0.2/16",
-		},
-		func(ctx context.Context, host string) ([]netip.Addr, []netip.Addr, error) {
-			return []netip.Addr{v4Addr}, []netip.Addr{v6Addr}, nil
-		},
-		map[netip.Addr]*fakeAdapter{v4Addr: c4, v6Addr: c6},
-	)
-	defer w.Close()
-
-	// Initially IPv4 wins.
-	conn, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	if err != nil || conn.RemoteDestination() != v4Addr.String() {
-		t.Fatalf("initial dial got (%v, %v), want v4", conn, err)
-	}
-
-	// Simulate network switch to IPv6-only cellular: v4 breaks, v6 works.
-	mu.Lock()
-	v4Healthy = false
-	v6Healthy = true
-	mu.Unlock()
-
-	w.ResetEndpoints()
-
-	conn2, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	if err != nil || conn2.RemoteDestination() != v6Addr.String() {
-		t.Fatalf("post-reset dial got (%v, %v), want v6", conn2, err)
-	}
-
-	// Now simulate runtime degradation on v6 without explicit ResetEndpoints (v6 breaks, v4 recovers).
-	mu.Lock()
-	v6Healthy = false
-	v4Healthy = true
-	mu.Unlock()
-
-	// First failure keeps cached v6 (avoids flapping on a single dead destination).
-	if _, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443}); err == nil {
-		t.Fatal("expected first failure on degraded v6")
-	}
-	// Second consecutive failure evicts cached v6 and immediately fails over to v4.
-	conn3, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	if err != nil || conn3.RemoteDestination() != v4Addr.String() {
-		t.Fatalf("expected eviction failover to v4, got (%v, %v)", conn3, err)
 	}
 }
 
@@ -508,236 +769,4 @@ rules:
 		t.Fatalf("defaultBuildChild(v6) failed: %v", err)
 	}
 	defer ch6.Close()
-}
-
-type fakePacketConn struct {
-	C.PacketConn
-	endpoint netip.Addr
-}
-
-var (
-	f3V4 = netip.MustParseAddr("198.51.100.1")
-	f3V6 = netip.MustParseAddr("2001:db8::1")
-)
-
-func f3Raw(extra map[string]any) map[string]any {
-	raw := map[string]any{"name": "wg-he", "type": "wireguard", "server": "he.example.com", "port": 51820, "ip": "10.14.0.2/16"}
-	for k, v := range extra {
-		raw[k] = v
-	}
-	return raw
-}
-
-// stagedLookup answers A after fastA and AAAA after slowAAAA (or when its
-// context ends), counting lookups still running.
-type stagedLookup struct {
-	fastA, slowAAAA time.Duration
-	running         atomic.Int32
-}
-
-func (l *stagedLookup) lookup(ctx context.Context, _ string, v6 bool) ([]netip.Addr, error) {
-	l.running.Add(1)
-	defer l.running.Add(-1)
-	wait, addr := l.fastA, f3V4
-	if v6 {
-		wait, addr = l.slowAAAA, f3V6
-	}
-	select {
-	case <-time.After(wait):
-		return []netip.Addr{addr}, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-func okAdapter(name string, endpoint netip.Addr) *fakeAdapter {
-	return &fakeAdapter{name: name, dialFn: func(context.Context, *C.Metadata) (C.Conn, error) {
-		return &fakeConn{endpoint: endpoint}, nil
-	}}
-}
-
-func waitNoLookups(t *testing.T, l *stagedLookup) {
-	t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for l.running.Load() != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d lookups still running after the dial returned", l.running.Load())
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-// RFC 8305: a slow AAAA never holds up the first connection.
-func TestDualStackWG_SlowAAAANeverBlocksTheFirstDial(t *testing.T) {
-	for _, pref := range []string{"", "ipv6-prefer"} {
-		t.Run("ip-version="+pref, func(t *testing.T) {
-			l := &stagedLookup{fastA: 10 * time.Millisecond, slowAAAA: 3 * time.Second}
-			c4, c6 := okAdapter("v4", f3V4), okAdapter("v6", f3V6)
-			extra := map[string]any{}
-			if pref != "" {
-				extra["ip-version"] = pref
-				extra["ipv6"] = "fd00::2/64"
-			}
-			w := newTestDualStackWG(f3Raw(extra), nil, map[netip.Addr]*fakeAdapter{f3V4: c4, f3V6: c6})
-			w.resolveOuter, w.lookupOuter = nil, l.lookup
-			defer w.Close()
-
-			start := time.Now()
-			conn, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-			took := time.Since(start)
-			if err != nil || conn.RemoteDestination() != f3V4.String() {
-				t.Fatalf("dial = %v, %v", conn, err)
-			}
-			if took > 300*time.Millisecond {
-				t.Fatalf("first dial took %s behind a slow AAAA", took)
-			}
-			if pref == "ipv6-prefer" && took < w.resolutionDelay {
-				t.Fatalf("A was used after %s, before the %s resolution delay for the preferred AAAA", took, w.resolutionDelay)
-			}
-			waitNoLookups(t, l)
-		})
-	}
-}
-
-// A family that answers late still joins the race when the early one fails.
-func TestDualStackWG_LateFamilyJoinsTheFailover(t *testing.T) {
-	l := &stagedLookup{fastA: 5 * time.Millisecond, slowAAAA: 120 * time.Millisecond}
-	c4 := &fakeAdapter{name: "v4-down", dialFn: func(context.Context, *C.Metadata) (C.Conn, error) {
-		return nil, errors.New("handshake did not complete")
-	}}
-	c6 := okAdapter("v6", f3V6)
-	w := newTestDualStackWG(f3Raw(nil), nil, map[netip.Addr]*fakeAdapter{f3V4: c4, f3V6: c6})
-	w.resolveOuter, w.lookupOuter = nil, l.lookup
-	defer w.Close()
-	conn, err := w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443})
-	if err != nil || conn.RemoteDestination() != f3V6.String() || w.activeEndpoint() != f3V6 {
-		t.Fatalf("dial = %v, %v; active %s", conn, err, w.activeEndpoint())
-	}
-	waitNoLookups(t, l)
-}
-
-// targetRig: both endpoints work, except for the "bad" destination port,
-// which fails through every endpoint; dead marks an endpoint as down.
-type targetRig struct {
-	w      *dualStackWG
-	c4, c6 *fakeAdapter
-	dead   map[netip.Addr]*atomic.Bool
-}
-
-const badPort = 81
-
-func newTargetRig(t *testing.T) *targetRig {
-	r := &targetRig{dead: map[netip.Addr]*atomic.Bool{f3V4: {}, f3V6: {}}}
-	through := func(endpoint netip.Addr) *fakeAdapter {
-		return &fakeAdapter{name: endpoint.String(), dialFn: func(_ context.Context, md *C.Metadata) (C.Conn, error) {
-			if r.dead[endpoint].Load() {
-				return nil, errors.New("i/o timeout")
-			}
-			if md.DstPort == badPort {
-				return nil, errors.New("i/o timeout")
-			}
-			if md.DstPort == 82 {
-				return nil, errors.New("connect: connection refused")
-			}
-			return &fakeConn{endpoint: endpoint}, nil
-		}}
-	}
-	r.c4, r.c6 = through(f3V4), through(f3V6)
-	r.w = newTestDualStackWG(f3Raw(nil),
-		func(context.Context, string) ([]netip.Addr, []netip.Addr, error) {
-			return []netip.Addr{f3V4}, []netip.Addr{f3V6}, nil
-		}, map[netip.Addr]*fakeAdapter{f3V4: r.c4, f3V6: r.c6})
-	t.Cleanup(func() { _ = r.w.Close() })
-	return r
-}
-
-func (r *targetRig) dial(port uint16) (C.Conn, error) {
-	return r.w.DialContext(context.Background(), &C.Metadata{DstIP: netip.MustParseAddr("203.0.113.9"), DstPort: port})
-}
-
-func TestDualStackWG_BadDestinationNeverEvictsAHealthyEndpoint(t *testing.T) {
-	r := newTargetRig(t)
-	if _, err := r.dial(443); err != nil || r.w.activeEndpoint() != f3V4 {
-		t.Fatalf("first dial: %v, active %s", err, r.w.activeEndpoint())
-	}
-	for i := 0; i < 5; i++ {
-		if _, err := r.dial(badPort); err == nil {
-			t.Fatal("bad destination connected")
-		}
-		if r.w.activeEndpoint() != f3V4 {
-			t.Fatalf("a bad destination evicted the healthy endpoint after %d dials", i+1)
-		}
-	}
-	// A refusal proves the tunnel works and is never counted.
-	calls6 := r.c6.dialCalls.Load()
-	for i := 0; i < 4; i++ {
-		_, _ = r.dial(82)
-	}
-	if r.w.activeEndpoint() != f3V4 || r.c6.dialCalls.Load() != calls6 {
-		t.Fatal("refused connections were blamed on the endpoint")
-	}
-	if conn, err := r.dial(443); err != nil || conn.RemoteDestination() != f3V4.String() {
-		t.Fatalf("healthy endpoint unusable after bad destinations: %v, %v", conn, err)
-	}
-}
-
-func TestDualStackWG_DeadEndpointIsReplacedByTheHealthyOne(t *testing.T) {
-	r := newTargetRig(t)
-	if _, err := r.dial(443); err != nil {
-		t.Fatal(err)
-	}
-	r.dead[f3V4].Store(true)
-	if _, err := r.dial(443); err == nil {
-		t.Fatal("first failure through a dead endpoint succeeded")
-	}
-	conn, err := r.dial(443)
-	if err != nil || conn.RemoteDestination() != f3V6.String() || r.w.activeEndpoint() != f3V6 {
-		t.Fatalf("second failure did not switch: %v, %v, active %s", conn, err, r.w.activeEndpoint())
-	}
-	// The replaced adapter is closed in the background.
-	for deadline := time.Now().Add(time.Second); !r.c4.closed.Load(); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the dead endpoint's adapter was not closed")
-		}
-	}
-}
-
-func TestDualStackWG_UDPFollowsAHealthyEndpoint(t *testing.T) {
-	udpDown := map[netip.Addr]*atomic.Bool{f3V4: {}, f3V6: {}}
-	adapters := map[netip.Addr]*fakeAdapter{}
-	for _, ep := range []netip.Addr{f3V4, f3V6} {
-		ep := ep
-		a := okAdapter(ep.String(), ep)
-		a.packetFn = func(context.Context, *C.Metadata) (C.PacketConn, error) {
-			if udpDown[ep].Load() {
-				return nil, errors.New("udp session failed")
-			}
-			return &fakePacketConn{endpoint: ep}, nil
-		}
-		adapters[ep] = a
-	}
-	w := newTestDualStackWG(f3Raw(nil), func(context.Context, string) ([]netip.Addr, []netip.Addr, error) {
-		return []netip.Addr{f3V4}, []netip.Addr{f3V6}, nil
-	}, adapters)
-	defer w.Close()
-	md := &C.Metadata{DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 53, NetWork: C.UDP}
-
-	// No endpoint yet: the first that opens UDP becomes the endpoint.
-	udpDown[f3V4].Store(true)
-	pc, err := w.ListenPacketContext(context.Background(), md)
-	if err != nil || pc.(*fakePacketConn).endpoint != f3V6 || w.activeEndpoint() != f3V6 {
-		t.Fatalf("first UDP = %v, %v, active %s", pc, err, w.activeEndpoint())
-	}
-	// The active endpoint fails UDP: switch to the other one.
-	udpDown[f3V4].Store(false)
-	udpDown[f3V6].Store(true)
-	pc, err = w.ListenPacketContext(context.Background(), md)
-	if err != nil || pc.(*fakePacketConn).endpoint != f3V4 || w.activeEndpoint() != f3V4 {
-		t.Fatalf("UDP after the active endpoint failed = %v, %v, active %s", pc, err, w.activeEndpoint())
-	}
-	// Both down: a clear error, and the endpoint stays.
-	udpDown[f3V4].Store(true)
-	if _, err := w.ListenPacketContext(context.Background(), md); err == nil || w.activeEndpoint() != f3V4 {
-		t.Fatalf("both down = %v, active %s", err, w.activeEndpoint())
-	}
 }
