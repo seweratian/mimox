@@ -18,8 +18,10 @@ import (
 	"github.com/seweratian/mimox/controlplane/compiler"
 )
 
+// scriptTimeout is a variable only so tests can lengthen it.
+var scriptTimeout = time.Second
+
 const (
-	scriptTimeout   = time.Second
 	maxSourceBytes  = 1 << 20
 	maxConfigBytes  = 16 << 20
 	maxLogLines     = 200

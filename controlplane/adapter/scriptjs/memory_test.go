@@ -131,10 +131,11 @@ func TestScriptStringsCannotOutgrowTheOutputLimit(t *testing.T) {
 	if err != nil || got.Error == nil || !strings.HasPrefix(*got.Error, "RangeError: Invalid string length") {
 		t.Fatalf("doubling profileName: %+v (%s), %v", got.Config, deref(got.Error), err)
 	}
-	// The bound, not the allocation budget, is what this checks.
-	budget := maxScriptAllocBytes
-	maxScriptAllocBytes = 1 << 30
-	defer func() { maxScriptAllocBytes = budget }()
+	// The bound, not the budget or the timeout, is what this checks; under
+	// -race building a string near it can take most of a second.
+	budget, timeout := maxScriptAllocBytes, scriptTimeout
+	maxScriptAllocBytes, scriptTimeout = 1<<30, 10*time.Second
+	defer func() { maxScriptAllocBytes, scriptTimeout = budget, timeout }()
 	for _, body := range []string{
 		`let s = "x".repeat(1024); for (let i = 0; i < 30; i++) s += s`,
 		`let s = "é".repeat(1024); for (let i = 0; i < 30; i++) s = s + s`,
@@ -149,10 +150,10 @@ func TestScriptStringsCannotOutgrowTheOutputLimit(t *testing.T) {
 		`"é".padEnd(1 << 28, "xy")`,
 		`new Array(1000).join("x".repeat(1 << 20))`,
 		`Array(20).fill("x".repeat(1 << 20)).join()`,
-		`"x".repeat(1 << 12).replace(/x/g, "y".repeat(1 << 12))`,
+		`"x".repeat(65).replace(/x/g, "y".repeat(1 << 18))`,
 		`JSON.stringify(Array(20).fill("x".repeat(1 << 20)))`,
 	} {
-		if reason := runRejected(t, body, promptly); !strings.HasPrefix(reason, "RangeError: Invalid string length") {
+		if reason := runRejected(t, body, scriptTimeout); !strings.HasPrefix(reason, "RangeError: Invalid string length") {
 			t.Errorf("%s: reason %q", body, reason)
 		}
 	}
@@ -186,7 +187,10 @@ func TestScriptSerializingASparseArrayIsInterruptible(t *testing.T) {
 		if took := time.Since(start); took > promptly {
 			t.Fatalf("%s: took %s", script, took)
 		}
-		if !strings.Contains(*got.Error, "memory limit") && !strings.Contains(*got.Error, "Invalid string length") {
+		// Whichever bound comes first: the budget, the string bound, or the
+		// timeout, which stops JSON.stringify too.
+		if !strings.Contains(*got.Error, "memory limit") && !strings.Contains(*got.Error, "Invalid string length") &&
+			!strings.Contains(*got.Error, "ran longer than") {
 			t.Fatalf("%s: reason %q", script, *got.Error)
 		}
 		t.Logf("%-70.70s %8s  %s", script, time.Since(start).Round(time.Millisecond), *got.Error)
