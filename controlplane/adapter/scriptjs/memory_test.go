@@ -122,6 +122,15 @@ func TestScriptGradualGrowthHitsTheAllocationBudget(t *testing.T) {
 // otherwise makes a rope of any length for free and builds it whole on
 // first read, or by a built-in that sizes its result in one Go call.
 func TestScriptStringsCannotOutgrowTheOutputLimit(t *testing.T) {
+	// A Go string past 16 bytes reaches the script unscanned, and two such
+	// strings are joined in Go, not as a rope.
+	profile := strings.Repeat("p", 17)
+	got, err := Run(t.Context(), `function main(c, profileName) {
+		let s = profileName; for (let i = 0; i < 30; i++) s += s; return c
+	}`, catalog.Config{}, profile)
+	if err != nil || got.Error == nil || !strings.HasPrefix(*got.Error, "RangeError: Invalid string length") {
+		t.Fatalf("doubling profileName: %+v (%s), %v", got.Config, deref(got.Error), err)
+	}
 	// The bound, not the allocation budget, is what this checks.
 	budget := maxScriptAllocBytes
 	maxScriptAllocBytes = 1 << 30
@@ -149,7 +158,7 @@ func TestScriptStringsCannotOutgrowTheOutputLimit(t *testing.T) {
 	}
 	// The script can catch it and carry on. What it kept is within the
 	// bound, so reading it whole (==, a property key, an index) is too.
-	got, err := Run(t.Context(), `function main(c) {
+	got, err = Run(t.Context(), `function main(c) {
 		let s = "x".repeat(1024);
 		try { for (;;) s += s } catch (e) { c.caught = e instanceof RangeError; c.length = s.length }
 		c.read = s === "a" || ({[s]: 1})[s] === 1 && s[5] === "x";

@@ -78,6 +78,16 @@
  	if totalLen <= concatThreshold {
  		return s.flatten().Concat(other)
  	}
+--- a/string_imported.go
++++ b/string_imported.go
+@@ -165,6 +165,7 @@
+ 	if !i.scanned {
+ 		if v, ok := v.(*importedString); ok {
+ 			if !v.scanned {
++				toStringLen(len(i.s) + len(v.s)) // MimoX patch
+ 				return &importedString{s: i.s + v.s}
+ 			}
+ 		}
 --- a/string_unicode.go
 +++ b/string_unicode.go
 @@ -242,7 +242,14 @@

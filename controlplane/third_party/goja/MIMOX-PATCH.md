@@ -30,7 +30,9 @@ Past it, these throw `RangeError: Invalid string length`:
 - `toStringLen`, which already guarded negative lengths, also refuses
   lengths over the bound; its callers include template literals and
   `String.prototype.concat`;
-- all three `Concat` implementations, before a rope is made;
+- all four `Concat` implementations, before a rope is made, and before
+  two strings passed in from Go (`importedString`, not yet scanned) are
+  joined in Go;
 - every `StringBuilder` write and `Grow`, which is how `join`, `replace`,
   rope flattening and most other built-ins build strings (the
   `unicodeStringBuilder` that `repeat` and `pad` use directly is sized

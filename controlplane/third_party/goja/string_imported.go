@@ -165,6 +165,7 @@ func (i *importedString) Concat(v String) String {
 	if !i.scanned {
 		if v, ok := v.(*importedString); ok {
 			if !v.scanned {
+				toStringLen(len(i.s) + len(v.s)) // MimoX patch
 				return &importedString{s: i.s + v.s}
 			}
 		}
