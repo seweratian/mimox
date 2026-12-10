@@ -1,0 +1,191 @@
+--- a/builtin_json.go
++++ b/builtin_json.go
+@@ -287,6 +287,8 @@
+ }
+ 
+ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
++	toStringLen(ctx.buf.Len()) // MimoX patch: output so far within MaxStringLength
++	ctx.r.vm.checkInterrupt()  // MimoX patch: a sparse array is one long Go loop
+ 	value := nilSafe(holder.get(key, nil))
+ 
+ 	switch value.(type) {
+--- a/builtin_string.go
++++ b/builtin_string.go
+@@ -266,7 +266,7 @@
+ 		return asciiString(buf.String())
+ 	}
+ 
+-	buf := make([]uint16, totalLen+1)
++	buf := make([]uint16, toStringLen(totalLen)+1) // MimoX patch
+ 	buf[0] = unistring.BOM
+ 	pos := 1
+ 	for _, s := range strs {
+@@ -515,7 +515,7 @@
+ 	if fillerUnicode == nil && strUnicode == nil {
+ 		fl := fillerAscii.Length()
+ 		var sb strings.Builder
+-		sb.Grow(toIntStrict(maxLength))
++		sb.Grow(toStringLen(toIntStrict(maxLength))) // MimoX patch
+ 		if !start {
+ 			sb.WriteString(string(strAscii))
+ 		}
+@@ -577,7 +577,7 @@
+ 	a, u := devirtualizeString(s)
+ 	if u == nil {
+ 		var sb strings.Builder
+-		sb.Grow(safeMul(len(a), num))
++		sb.Grow(toStringLen(safeMul(len(a), num))) // MimoX patch
+ 		for i := 0; i < num; i++ {
+ 			sb.WriteString(string(a))
+ 		}
+--- a/runtime.go
++++ b/runtime.go
+@@ -1320,8 +1320,15 @@
+ 	panic(rangeError("Integer overflow"))
+ }
+ 
++// MaxStringLength is the longest string, in UTF-16 code units, a script
++// may build. Concatenation, string builders and the built-ins that size
++// their result up front throw RangeError "Invalid string length" past it,
++// as V8 does, instead of allocating it in one Go call. MimoX patch: see
++// MIMOX-PATCH.md. Set it before any Runtime runs.
++var MaxStringLength = 1 << 29
++
+ func toStringLen(n int) int {
+-	if n < 0 {
++	if n < 0 || n > MaxStringLength { // MimoX patch: upper bound
+ 		panic(rangeError("Invalid string length"))
+ 	}
+ 	return n
+--- a/string_ascii.go
++++ b/string_ascii.go
+@@ -310,6 +310,7 @@
+ }
+ 
+ func (s asciiString) Concat(other String) String {
++	toStringLen(len(s) + other.Length()) // MimoX patch
+ 	switch o := other.(type) {
+ 	case asciiString:
+ 		totalLen := len(s) + len(o)
+--- a/string_concat.go
++++ b/string_concat.go
+@@ -179,7 +179,7 @@
+ }
+ 
+ func (s *concatString) Concat(other String) String {
+-	totalLen := s.length + other.Length()
++	totalLen := toStringLen(s.length + other.Length()) // MimoX patch
+ 	if totalLen <= concatThreshold {
+ 		return s.flatten().Concat(other)
+ 	}
+--- a/string_imported.go
++++ b/string_imported.go
+@@ -165,6 +165,7 @@
+ 	if !i.scanned {
+ 		if v, ok := v.(*importedString); ok {
+ 			if !v.scanned {
++				toStringLen(len(i.s) + len(v.s)) // MimoX patch
+ 				return &importedString{s: i.s + v.s}
+ 			}
+ 		}
+--- a/string_unicode.go
++++ b/string_unicode.go
+@@ -242,7 +242,14 @@
+ 	return len(b.unicodeBuilder.buf) == 0
+ }
+ 
++// reserve refuses a write that would take the builder past
++// MaxStringLength. MimoX patch.
++func (b *StringBuilder) reserve(n int) {
++	toStringLen(b.asciiBuilder.Len() + len(b.unicodeBuilder.buf) + n)
++}
++
+ func (b *StringBuilder) WriteString(s String) {
++	b.reserve(s.Length())
+ 	a, u := devirtualizeString(s)
+ 	if u != nil {
+ 		b.switchToUnicode(u.Length())
+@@ -257,6 +264,7 @@
+ }
+ 
+ func (b *StringBuilder) WriteUTF8String(s string) {
++	b.reserve(len(s))
+ 	firstUnicodeIdx := 0
+ 	if b.ascii() {
+ 		for i := 0; i < len(s); i++ {
+@@ -277,6 +285,7 @@
+ }
+ 
+ func (b *StringBuilder) writeASCII(s string) {
++	b.reserve(len(s))
+ 	if b.ascii() {
+ 		b.asciiBuilder.WriteString(s)
+ 	} else {
+@@ -285,6 +294,7 @@
+ }
+ 
+ func (b *StringBuilder) WriteRune(r rune) {
++	b.reserve(2)
+ 	if r < utf8.RuneSelf {
+ 		if b.ascii() {
+ 			b.asciiBuilder.WriteByte(byte(r))
+@@ -311,6 +321,7 @@
+ }
+ 
+ func (b *StringBuilder) Grow(n int) {
++	b.reserve(n)
+ 	if b.ascii() {
+ 		b.asciiBuilder.Grow(toStringLen(n))
+ 	} else {
+@@ -341,6 +352,7 @@
+ }
+ 
+ func (b *StringBuilder) WriteSubstring(source String, start int, end int) {
++	b.reserve(end - start)
+ 	a, us := devirtualizeString(source)
+ 	if us == nil {
+ 		if b.ascii() {
+@@ -540,6 +552,7 @@
+ }
+ 
+ func (s unicodeString) Concat(other String) String {
++	toStringLen(s.Length() + other.Length()) // MimoX patch
+ 	switch o := other.(type) {
+ 	case asciiString:
+ 		totalLen := s.Length() + len(o)
+--- a/vm.go
++++ b/vm.go
+@@ -791,16 +791,26 @@
+ 	}
+ 
+ 	if interrupted {
+-		vm.interruptLock.Lock()
+-		v := &InterruptedError{
+-			iface: vm.interruptVal,
+-		}
+-		v.stack = vm.captureStack(nil, 0)
+-		vm.interruptLock.Unlock()
+-		panic(v)
++		vm.checkInterrupt() // MimoX patch: shared with native loops
+ 	}
+ }
+ 
++// checkInterrupt ends the run, as the VM loop does, once Interrupt was
++// called. Native loops that can run long without returning to the VM call
++// it so that they stop too. MimoX patch.
++func (vm *vm) checkInterrupt() {
++	if atomic.LoadUint32(&vm.interrupted) == 0 {
++		return
++	}
++	vm.interruptLock.Lock()
++	v := &InterruptedError{
++		iface: vm.interruptVal,
++	}
++	v.stack = vm.captureStack(nil, 0)
++	vm.interruptLock.Unlock()
++	panic(v)
++}
++
+ func (vm *vm) runWithProfiler() bool {
+ 	pt := vm.profTracker
+ 	if pt == nil {

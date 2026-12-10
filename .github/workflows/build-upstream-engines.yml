@@ -1,0 +1,160 @@
+# Builds the unmodified upstream engines that controlplane/upstream-manifest.json
+# records, for every platform it lists, and reports their SHA-256.
+#
+# The manifest is the only input: repositories, tags, commits, entry
+# packages, environment, flags, Go version and platforms are all read from
+# it, so this workflow cannot build anything the manifest does not say.
+#
+# A sha256 already pinned in the manifest must match the rebuild, or the run
+# fails. With require_pinned, an empty one fails too. The artifact carries
+# the binaries, SHA256SUMS.txt and upstream-manifest.pinned.json: the
+# manifest with every sha256 filled in from this run, to review and commit.
+# See docs/V3-RELEASE-CHECKLIST.md, section 8.
+name: Build upstream engines
+
+on:
+  workflow_dispatch:
+    inputs:
+      require_pinned:
+        description: Fail when any artifact sha256 in the manifest is empty (release check)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  MANIFEST: controlplane/upstream-manifest.json
+
+jobs:
+  plan:
+    name: Read the manifest
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.read.outputs.go }}
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ${{ env.MANIFEST }}
+          sparse-checkout-cone-mode: false
+      - id: read
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '.schema == 1' "$MANIFEST" >/dev/null
+          echo "go=$(jq -r '.toolchain.go' "$MANIFEST")" >> "$GITHUB_OUTPUT"
+          # One entry per engine and platform.
+          matrix=$(jq -c '{include: [.engines | to_entries[] | .key as $engine | .value as $e
+            | $e.artifacts | to_entries[] | {
+                engine: $engine, target: .key, file: .value.file,
+                goos: (.key | split("/")[0]), goarch: (.key | split("/")[1]),
+                repository: $e.repository, tag: $e.tag, commit: $e.commit, entry: $e.build.entry,
+                env: ($e.build.env | to_entries | map("\(.key)=\(.value)") | join(" ")),
+                flags: ($e.build.flags | join(" "))}]}' "$MANIFEST")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          jq . <<<"$matrix"
+
+  build:
+    name: ${{ matrix.engine }} ${{ matrix.target }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ needs.plan.outputs.go }}
+          cache: false
+      - name: Build at the pinned commit
+        shell: bash
+        env:
+          # The manifest's Go and nothing else: an upstream toolchain line
+          # must not swap the compiler, and no runner setting may add flags.
+          GOTOOLCHAIN: local
+          GOFLAGS: ''
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GO_WANT: ${{ needs.plan.outputs.go }}
+          REPOSITORY: ${{ matrix.repository }}
+          TAG: ${{ matrix.tag }}
+          COMMIT: ${{ matrix.commit }}
+          ENTRY: ${{ matrix.entry }}
+          BUILD_ENV: ${{ matrix.env }}
+          BUILD_FLAGS: ${{ matrix.flags }}
+          OUT: ${{ runner.temp }}/out/${{ matrix.engine }}/${{ matrix.goos }}-${{ matrix.goarch }}/${{ matrix.file }}
+        run: |
+          set -euo pipefail
+          test "$(go env GOVERSION)" = "go$GO_WANT"
+          source="$RUNNER_TEMP/source"
+          git clone --quiet --depth 1 --branch "$TAG" "$REPOSITORY" "$source"
+          test "$(git -C "$source" rev-parse HEAD)" = "$COMMIT"
+          test -z "$(git -C "$source" status --porcelain)"
+          mkdir -p "$(dirname "$OUT")"
+          read -ra build_env <<<"$BUILD_ENV"
+          read -ra flags <<<"$BUILD_FLAGS"
+          (cd "$source" && env "${build_env[@]}" go build "${flags[@]}" -o "$OUT" "$ENTRY")
+          test -z "$(git -C "$source" status --porcelain)" # zero patches, before and after
+          go version -m "$OUT"
+          sha256sum "$OUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.engine }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+
+  collect:
+    name: Checksums and pinned manifest
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ${{ env.MANIFEST }}
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          merge-multiple: true
+          path: upstream-engines
+      - name: Compare with the manifest and write the pinned candidate
+        shell: bash
+        env:
+          REQUIRE_PINNED: ${{ inputs.require_pinned }}
+        run: |
+          set -euo pipefail
+          pinned=$(cat "$MANIFEST")
+          failed=0
+          : > upstream-engines/SHA256SUMS.txt
+          while IFS=$'\t' read -r engine target file want; do
+            path="$engine/${target/\//-}/$file"
+            got=$(sha256sum "upstream-engines/$path" | cut -d' ' -f1)
+            echo "$got  $path" >> upstream-engines/SHA256SUMS.txt
+            if [ -z "$want" ] && [ "$REQUIRE_PINNED" = true ]; then
+              state="NOT PINNED (require_pinned)"
+              failed=1
+            elif [ -z "$want" ]; then
+              state="not pinned"
+            elif [ "$want" = "$got" ]; then
+              state="matches manifest"
+            else
+              state="MISMATCH (manifest $want)"
+              failed=1
+            fi
+            echo "$engine $target $got  $state"
+            pinned=$(jq --arg e "$engine" --arg t "$target" --arg h "$got" '.engines[$e].artifacts[$t].sha256 = $h' <<<"$pinned")
+          done < <(jq -r '.engines | to_entries[] | .key as $e | .value.artifacts | to_entries[]
+                          | [$e, .key, .value.file, .value.sha256] | @tsv' "$MANIFEST")
+          jq --indent 2 . <<<"$pinned" > upstream-engines/upstream-manifest.pinned.json
+          test "$(wc -l < upstream-engines/SHA256SUMS.txt)" -eq "$(jq '[.engines[].artifacts[]] | length' "$MANIFEST")"
+          cat upstream-engines/SHA256SUMS.txt
+          echo '--- changes to commit to controlplane/upstream-manifest.json'
+          diff <(jq --indent 2 . "$MANIFEST") upstream-engines/upstream-manifest.pinned.json || true
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: upstream-engines
+          path: upstream-engines
+          if-no-files-found: error
