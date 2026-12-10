@@ -791,14 +791,24 @@ func (vm *vm) run() {
 	}
 
 	if interrupted {
-		vm.interruptLock.Lock()
-		v := &InterruptedError{
-			iface: vm.interruptVal,
-		}
-		v.stack = vm.captureStack(nil, 0)
-		vm.interruptLock.Unlock()
-		panic(v)
+		vm.checkInterrupt() // MimoX patch: shared with native loops
 	}
+}
+
+// checkInterrupt ends the run, as the VM loop does, once Interrupt was
+// called. Native loops that can run long without returning to the VM call
+// it so that they stop too. MimoX patch.
+func (vm *vm) checkInterrupt() {
+	if atomic.LoadUint32(&vm.interrupted) == 0 {
+		return
+	}
+	vm.interruptLock.Lock()
+	v := &InterruptedError{
+		iface: vm.interruptVal,
+	}
+	v.stack = vm.captureStack(nil, 0)
+	vm.interruptLock.Unlock()
+	panic(v)
 }
 
 func (vm *vm) runWithProfiler() bool {

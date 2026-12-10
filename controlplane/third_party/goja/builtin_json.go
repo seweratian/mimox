@@ -288,6 +288,7 @@ func (ctx *_builtinJSON_stringifyContext) do(v Value) bool {
 
 func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 	toStringLen(ctx.buf.Len()) // MimoX patch: output so far within MaxStringLength
+	ctx.r.vm.checkInterrupt()  // MimoX patch: a sparse array is one long Go loop
 	value := nilSafe(holder.get(key, nil))
 
 	switch value.(type) {

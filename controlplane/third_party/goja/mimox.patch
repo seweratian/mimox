@@ -1,10 +1,11 @@
 --- a/builtin_json.go
 +++ b/builtin_json.go
-@@ -287,6 +287,7 @@
+@@ -287,6 +287,8 @@
  }
  
  func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 +	toStringLen(ctx.buf.Len()) // MimoX patch: output so far within MaxStringLength
++	ctx.r.vm.checkInterrupt()  // MimoX patch: a sparse array is one long Go loop
  	value := nilSafe(holder.get(key, nil))
  
  	switch value.(type) {
@@ -142,3 +143,39 @@
  	switch o := other.(type) {
  	case asciiString:
  		totalLen := s.Length() + len(o)
+--- a/vm.go
++++ b/vm.go
+@@ -791,16 +791,26 @@
+ 	}
+ 
+ 	if interrupted {
+-		vm.interruptLock.Lock()
+-		v := &InterruptedError{
+-			iface: vm.interruptVal,
+-		}
+-		v.stack = vm.captureStack(nil, 0)
+-		vm.interruptLock.Unlock()
+-		panic(v)
++		vm.checkInterrupt() // MimoX patch: shared with native loops
+ 	}
+ }
+ 
++// checkInterrupt ends the run, as the VM loop does, once Interrupt was
++// called. Native loops that can run long without returning to the VM call
++// it so that they stop too. MimoX patch.
++func (vm *vm) checkInterrupt() {
++	if atomic.LoadUint32(&vm.interrupted) == 0 {
++		return
++	}
++	vm.interruptLock.Lock()
++	v := &InterruptedError{
++		iface: vm.interruptVal,
++	}
++	v.stack = vm.captureStack(nil, 0)
++	vm.interruptLock.Unlock()
++	panic(v)
++}
++
+ func (vm *vm) runWithProfiler() bool {
+ 	pt := vm.profTracker
+ 	if pt == nil {

@@ -9,8 +9,8 @@ carries a `MimoX patch` comment.
 ## Why
 
 Override scripts are untrusted input to `mimoxd`. Upstream Goja has no
-bound on string length, and two of its designs let one statement allocate
-without limit before an interrupt can be served:
+bound on string length, and three of its designs let one statement run or
+allocate without limit before an interrupt can be served:
 
 - `a + b` builds a rope that records only its length. Thirty doublings of
   a 1 KiB string make a 1 TiB rope from thirty small nodes; the first
@@ -18,6 +18,8 @@ without limit before an interrupt can be served:
   allocates all of it in one Go call, and the process dies of OOM.
 - `repeat`, `padStart`, `padEnd`, `concat`, `join`, `replace` and
   `JSON.stringify` build their result in one Go call.
+- `JSON.stringify` walks an array in one Go loop, holes included, without
+  looking at `Runtime.Interrupt`: a timeout waits for it to finish.
 
 ## What
 
@@ -36,6 +38,11 @@ Past it, these throw `RangeError: Invalid string length`:
 - `repeat`, `padStart`/`padEnd` and `concat` on ASCII strings, which use a
   `strings.Builder` sized up front;
 - `JSON.stringify`, before each value, on the output written so far.
+
+`JSON.stringify` also stops on `Runtime.Interrupt` before each value
+(`vm.checkInterrupt`, which the VM loop now shares). Its walk over an array
+is one Go loop that visits every index, holes included, so a script's
+timeout or memory monitor would otherwise wait for it to finish.
 
 ## Upgrading Goja
 

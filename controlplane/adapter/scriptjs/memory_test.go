@@ -16,6 +16,11 @@ import (
 	"github.com/seweratian/mimox/controlplane/catalog"
 )
 
+// promptly bounds how long a rejection may take under -race on a slow
+// runner. It is past scriptTimeout on purpose: each test checks the reason,
+// which is never the timeout, so the reason proves what stopped the script.
+const promptly = 2 * time.Second
+
 func runRejected(t *testing.T, body string, within time.Duration) string {
 	t.Helper()
 	start := time.Now()
@@ -57,7 +62,7 @@ func TestScriptHugeAllocationsAreRefusedUpFront(t *testing.T) {
 		`Uint8Array.from({length: 1 << 30})`,
 	} {
 		// The guard's own error: refused before allocating, not caught after.
-		if reason := runRejected(t, body, 250*time.Millisecond); !strings.HasPrefix(reason, "RangeError: script memory limit exceeded") {
+		if reason := runRejected(t, body, promptly); !strings.HasPrefix(reason, "RangeError: script memory limit exceeded") {
 			t.Errorf("%s: reason %q", body, reason)
 		}
 	}
@@ -85,13 +90,20 @@ func TestScriptGuardsConvertArgumentsOnce(t *testing.T) {
 // monitor well before the one-second timeout, and the monitor has exited
 // when Run returns.
 func TestScriptGradualGrowthHitsTheAllocationBudget(t *testing.T) {
+	if maxScriptAllocBytes != 64<<20 {
+		t.Fatalf("default budget %d, want 64 MiB", maxScriptAllocBytes)
+	}
+	// A small budget, so even a slow -race build reaches it long before the
+	// timeout.
+	maxScriptAllocBytes = 8 << 20
+	defer func() { maxScriptAllocBytes = 64 << 20 }()
 	before := runtime.NumGoroutine()
 	for _, body := range []string{
 		`let s = ""; for (;;) s = (s + "x".repeat(4096)).slice(0)`,
 		`const a = []; while (true) a.push({k: "x".repeat(4096), n: a.length})`,
 		`const m = {}; for (let i = 0; ; i++) m["key" + i] = [i, i + 1, i + 2]`,
 	} {
-		reason := runRejected(t, body, scriptTimeout/2)
+		reason := runRejected(t, body, promptly)
 		if !strings.Contains(reason, "script exceeded memory limit") {
 			t.Errorf("%s: reason %q, want the memory limit", body, reason)
 		}
@@ -131,7 +143,7 @@ func TestScriptStringsCannotOutgrowTheOutputLimit(t *testing.T) {
 		`"x".repeat(1 << 12).replace(/x/g, "y".repeat(1 << 12))`,
 		`JSON.stringify(Array(20).fill("x".repeat(1 << 20)))`,
 	} {
-		if reason := runRejected(t, body, 250*time.Millisecond); !strings.HasPrefix(reason, "RangeError: Invalid string length") {
+		if reason := runRejected(t, body, promptly); !strings.HasPrefix(reason, "RangeError: Invalid string length") {
 			t.Errorf("%s: reason %q", body, reason)
 		}
 	}
@@ -162,13 +174,34 @@ func TestScriptSerializingASparseArrayIsInterruptible(t *testing.T) {
 		if err != nil || got.Error == nil {
 			t.Fatalf("%s: %+v, %v", script, got, err)
 		}
-		if took := time.Since(start); took > scriptTimeout+500*time.Millisecond {
+		if took := time.Since(start); took > promptly {
 			t.Fatalf("%s: took %s", script, took)
 		}
 		if !strings.Contains(*got.Error, "memory limit") && !strings.Contains(*got.Error, "Invalid string length") {
 			t.Fatalf("%s: reason %q", script, *got.Error)
 		}
 		t.Logf("%-70.70s %8s  %s", script, time.Since(start).Round(time.Millisecond), *got.Error)
+	}
+}
+
+// JSON.stringify stops on Interrupt: with the string bound and the budget
+// out of the way, only the caller's deadline can end a walk over a billion
+// holes, and it does so at once rather than after tens of seconds.
+func TestScriptSerializationStopsOnInterrupt(t *testing.T) {
+	bound, budget := goja.MaxStringLength, maxScriptAllocBytes
+	goja.MaxStringLength, maxScriptAllocBytes = 1<<27, 1<<30
+	defer func() { goja.MaxStringLength, maxScriptAllocBytes = bound, budget }()
+	for _, script := range []string{
+		`function main(c) { const a = []; a.length = 1e9; JSON.stringify(a); return c }`,
+		`function main(c) { c.a = []; c.a.length = 1e9; return c }`, // the host's own serialization
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		start := time.Now()
+		_, err := Run(ctx, script, catalog.Config{}, "sample")
+		cancel()
+		if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > promptly {
+			t.Fatalf("%s: %v after %s, want the caller's deadline at once", script, err, took)
+		}
 	}
 }
 
