@@ -338,8 +338,10 @@ class CoreVpnService : VpnService() {
     private var lastError: String? = null
     private var secret: String = ""
 
-    private val networkCallbackLock = Any()
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkCallback = NetworkCallbackSlot<ConnectivityManager.NetworkCallback>(
+        systemRegister = { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(it) },
+        systemUnregister = { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) },
+    )
     private var activeNetwork: Network? = null
     @Volatile private var lastSystemDns: String? = null
     /** The card's node (its group's choice), read every few seconds. */
@@ -616,7 +618,7 @@ class CoreVpnService : VpnService() {
                 if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@post
                 if (err == null) {
                     setState(State.RUNNING)
-                    registerNetworkCallback()
+                    registerNetworkCallbackOrLog()
                     main.removeCallbacks(trafficTick)
                     main.post(trafficTick)
                 } else {
@@ -910,7 +912,7 @@ class CoreVpnService : VpnService() {
         notifiedRunning = false
         setState(State.STOPPING)
         main.removeCallbacks(trafficTick)
-        unregisterNetworkCallback()
+        unregisterNetworkCallbackOrLog()
         worker.execute {
             stopCoreOnWorker()
             main.post {
@@ -979,7 +981,7 @@ class CoreVpnService : VpnService() {
         session?.release()
         session = null
         main.removeCallbacksAndMessages(null)
-        unregisterNetworkCallback()
+        unregisterNetworkCallbackOrLog()
         // Fence the V3 host first, here and without blocking: a V3 start in
         // flight on a Go thread can no longer turn the core, the foreground
         // service or the network callback on, and no later start is admitted.
@@ -1068,9 +1070,9 @@ class CoreVpnService : VpnService() {
     private fun isAnyCoreRunning(): Boolean =
         coreRunning || (v3HostInstance?.isCoreRunning() == true)
 
+    /** Throws when the system refuses the callback; nothing is registered then. */
     private fun registerNetworkCallback() {
-        synchronized(networkCallbackLock) {
-            if (networkCallback != null) return
+        networkCallback.register {
             val cm = getSystemService(ConnectivityManager::class.java)
             activeNetwork = findUnderlyingNetwork(cm)
             val cb = object : ConnectivityManager.NetworkCallback() {
@@ -1122,18 +1124,23 @@ class CoreVpnService : VpnService() {
             }
             // Our uid is excluded from our own VPN in every AppMode, so the default
             // network seen here is the real underlying network (Wi-Fi / cellular).
-            runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
+            cb
         }
     }
 
+    /** Throws when the system refuses; the callback stays registered for a retry. */
     private fun unregisterNetworkCallback() {
-        val cb = synchronized(networkCallbackLock) {
-            val current = networkCallback ?: return
-            networkCallback = null
-            activeNetwork = null
-            current
-        }
-        runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
+        networkCallback.unregister()
+        activeNetwork = null
+    }
+
+    /** The legacy session follows the network on a best-effort basis. */
+    private fun registerNetworkCallbackOrLog() {
+        runCatching { registerNetworkCallback() }.onFailure { Log.w(TAG, "network callback: $it") }
+    }
+
+    private fun unregisterNetworkCallbackOrLog() {
+        runCatching { unregisterNetworkCallback() }.onFailure { Log.w(TAG, "network callback unregister: $it") }
     }
 
     // --- state fan-out ---

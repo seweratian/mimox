@@ -217,8 +217,14 @@ type realEngine struct{}
 func (realEngine) Start(cfg []byte) error {
 	return engine.Start(engine.Options{HomeDir: dataDir(), AllowConfigTun: true}, cfg)
 }
-func (realEngine) Reload(cfg []byte) error { return engine.Reload(cfg) }
-func (realEngine) Stop()                   { engine.Stop() }
+func (realEngine) Reload(cfg []byte) error {
+	err := engine.Reload(cfg)
+	if errors.Is(err, engine.ErrEngineStopped) {
+		return fmt.Errorf("%w: %w", msvc.ErrEngineStopped, err)
+	}
+	return err
+}
+func (realEngine) Stop() { engine.Stop() }
 
 // realProxy is the process proxy without TUN on Windows Packet Filter
 // (core/proxifier, M6c).

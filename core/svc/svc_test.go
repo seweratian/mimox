@@ -193,7 +193,7 @@ func TestWatchdogStopsWhenCoreGone(t *testing.T) {
 	e := &fakeEngine{}
 	var mu sync.Mutex
 	alive := true
-	h := &Handler{Engine: e, Dial: func(int) error {
+	h := &Handler{Engine: e, WatchEvery: 5 * time.Millisecond, Dial: func(int) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if alive {

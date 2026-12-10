@@ -824,12 +824,36 @@ class V3AndroidHostTest {
         platform.unregisterNetworkError = RuntimeException("callback busy")
         val ex = assertHostError("StopFailed") { host.stop() }
         assertTrue(ex.message!!.contains("unregister network callback: callback busy"))
-        // Still registered, so the next stop tries again.
+        // Everything else stopped; the callback is still registered, so the
+        // next stop tries again and settles everything.
+        assertTrue(host.observe().allStopped)
         platform.unregisterNetworkError = null
         host.stop()
         assertEquals(2, platform.unregisterNetCalls)
+        assertTrue(host.observe().allStopped)
         host.stop()
         assertEquals("unregistered only while registered", 2, platform.unregisterNetCalls)
+    }
+
+    @Test
+    fun aNetworkCallbackTheSystemRefusesUndoesTheStart() {
+        val platform = FakeV3Platform().apply {
+            networkCallbackError = IllegalStateException("too many callbacks")
+        }
+        val host = V3AndroidHost(platform)
+        val ex = assertHostError("NetworkCallbackFailed") {
+            host.start(startJson(xrayPath = "/data/files/v3/deployments/dep-1/xray.json"))
+        }
+        assertTrue(ex.message!!.contains("too many callbacks"))
+        assertEquals(1, platform.nativeStops)
+        assertEquals(1, platform.xrayStops)
+        assertEquals(1, platform.leaveForegroundCalls)
+        assertEquals("a callback the system never took is not unregistered", 0, platform.unregisterNetCalls)
+        assertTrue(host.observe().allStopped)
+        // Nothing is left to retry: a later stop touches nothing.
+        host.stop()
+        assertEquals(1, platform.nativeStops)
+        assertEquals(0, platform.unregisterNetCalls)
     }
 
     @Test

@@ -8,6 +8,7 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -62,7 +63,18 @@ var (
 	currentTun        = config.General{}.Tun
 	activeWGs         []*dualStackWG
 	mixedPortVerified bool
+	// lastConfigYAML is the config now running: a failed Reload goes back to it.
+	lastConfigYAML []byte
 )
+
+// verifyListener proves the mixed-port listener is this core's (tests
+// replace it to fail on cue).
+var verifyListener = verifyMixedPort
+
+// ErrEngineStopped is wrapped into a Reload error when the engine could not
+// return to the config it ran before and stopped instead: it is no longer
+// running, and its callers must not report it as such.
+var ErrEngineStopped = errors.New("engine stopped")
 
 // ErrNotRunning is returned by Reload when Start has not succeeded.
 var ErrNotRunning = errors.New("engine is not running")
@@ -116,14 +128,8 @@ func Start(opts Options, configYAML []byte) error {
 	applySelections(cfg, sel)
 	verified := false
 	if shouldVerifyDesktopMixedPort(opts, cfg.General.MixedPort) {
-		if err := verifyMixedPort(cfg.General.MixedPort, cfg.Users); err != nil {
-			empty, eErr := config.Parse([]byte("mode: direct\n"))
-			if eErr == nil {
-				empty.General.Tun.Enable = false
-				hub.ApplyConfig(empty)
-			}
-			executor.Shutdown()
-			xrayplug.Default.Stop()
+		if err := verifyListener(cfg.General.MixedPort, cfg.Users); err != nil {
+			shutdown()
 			return err
 		}
 		verified = true
@@ -133,12 +139,17 @@ func Start(opts Options, configYAML []byte) error {
 	currentTun = cfg.General.Tun
 	activeWGs = wgs
 	mixedPortVerified = verified
+	lastConfigYAML = bytes.Clone(configYAML)
 	running = true
 	return nil
 }
 
 // Reload re-applies a new config with the options of the last Start: the
-// only way a running engine takes a new config.
+// only way a running engine takes a new config. It is all or nothing: a
+// config refused before anything changed leaves the engine as it was; one
+// that fails after mihomo took it is rolled back to the config that ran
+// before. If even that fails the engine stops and the error wraps
+// [ErrEngineStopped].
 func Reload(configYAML []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -146,13 +157,56 @@ func Reload(configYAML []byte) error {
 	if !running {
 		return ErrNotRunning
 	}
-	cfg, err := parse(configYAML)
+	next, err := prepare(configYAML)
 	if err != nil {
 		return err
 	}
+	if next.verifyMixed && next.cfg.General.MixedPort != listener.GetPorts().MixedPort {
+		if err := checkMixedPortFree(next.cfg.General.MixedPort); err != nil {
+			return err
+		}
+	}
+	if err := applyXray(current, configYAML); err != nil {
+		// Apply put the previous Xray back, unless a RestoreError says it
+		// could not: then the engine runs half its config.
+		var restore *xrayplug.RestoreError
+		if errors.As(err, &restore) {
+			shutdown()
+			return fmt.Errorf("%w: %w", ErrEngineStopped, err)
+		}
+		return err
+	}
+	wgs, err := next.apply()
+	if err == nil {
+		commit(configYAML, wgs, next.verifyMixed)
+		return nil
+	}
+	closeWGs(wgs)
+	if rbErr := rollback(); rbErr != nil {
+		shutdown()
+		return errors.Join(err, fmt.Errorf("%w: rollback failed: %w", ErrEngineStopped, rbErr))
+	}
+	return err
+}
+
+// prepared is a parsed config with the managed layer applied, ready to run.
+type prepared struct {
+	yaml        []byte
+	cfg         *config.Config
+	sel         map[string]string
+	verifyMixed bool
+}
+
+// prepare parses configYAML for the running engine and runs every check
+// that needs nothing changed: parse, selections and the Android TUN shape.
+func prepare(configYAML []byte) (prepared, error) {
+	cfg, err := parse(configYAML)
+	if err != nil {
+		return prepared{}, err
+	}
 	sel, err := extractSelections(configYAML)
 	if err != nil {
-		return err
+		return prepared{}, err
 	}
 	applyManaged(cfg, current)
 	// On Android VpnService (TunFd > 0), changing any TUN field causes mihomo's
@@ -163,37 +217,60 @@ func Reload(configYAML []byte) error {
 	// Xray plugin, mihomo and WireGuard as they were (runtime contract).
 	if current.TunFd > 0 {
 		if tunIPv6Changed(currentTun.Inet6Address, cfg.General.Tun.Inet6Address) {
-			return ErrTunRestartRequired
+			return prepared{}, ErrTunRestartRequired
 		}
 		cfg.General.Tun = currentTun
 	}
-	prevMixed := listener.GetPorts().MixedPort
-	verifyDesktopMixed := shouldVerifyDesktopMixedPort(current, cfg.General.MixedPort)
-	if verifyDesktopMixed && cfg.General.MixedPort != prevMixed {
-		if err := checkMixedPortFree(cfg.General.MixedPort); err != nil {
-			return err
-		}
-	}
-	if err := applyXray(current, configYAML); err != nil {
-		return err
-	}
-	wgs := installWireGuardDualStack(cfg, configYAML)
-	applySelections(cfg, sel)
+	return prepared{yaml: configYAML, cfg: cfg, sel: sel, verifyMixed: shouldVerifyDesktopMixedPort(current, cfg.General.MixedPort)}, nil
+}
+
+// apply hands p to mihomo, the Xray plugin already matching it, and proves
+// the mixed-port listener is ours. On error the WireGuard wrappers it made
+// are returned with it, for the caller to close.
+func (p prepared) apply() ([]*dualStackWG, error) {
+	wgs := installWireGuardDualStack(p.cfg, p.yaml)
+	applySelections(p.cfg, p.sel)
 	// Keep the managed controller servers running instead of tearing down and
 	// recreating them asynchronously on every reload.
-	executor.ApplyConfig(cfg, true)
-	applySelections(cfg, sel)
-	verified := false
-	if verifyDesktopMixed {
-		if err := verifyMixedPort(cfg.General.MixedPort, cfg.Users); err != nil {
-			mixedPortVerified = false
-			return err
+	executor.ApplyConfig(p.cfg, true)
+	applySelections(p.cfg, p.sel)
+	if p.verifyMixed {
+		if err := verifyListener(p.cfg.General.MixedPort, p.cfg.Users); err != nil {
+			return wgs, err
 		}
-		verified = true
 	}
+	return wgs, nil
+}
+
+// rollback runs the last config that ran again, Xray plugin included.
+func rollback() error {
+	prev, err := prepare(lastConfigYAML)
+	if err != nil {
+		return err
+	}
+	if err := applyXray(current, lastConfigYAML); err != nil {
+		return err
+	}
+	wgs, err := prev.apply()
+	if err != nil {
+		closeWGs(wgs)
+		return err
+	}
+	commit(lastConfigYAML, wgs, prev.verifyMixed)
+	return nil
+}
+
+// commit records configYAML as the config now running.
+func commit(configYAML []byte, wgs []*dualStackWG, verified bool) {
 	activeWGs = wgs
 	mixedPortVerified = verified
-	return nil
+	lastConfigYAML = bytes.Clone(configYAML)
+}
+
+func closeWGs(wgs []*dualStackWG) {
+	for _, w := range wgs {
+		_ = w.Close()
+	}
 }
 
 // applyXray starts, restarts or stops the Xray plugin so it matches the
@@ -265,6 +342,12 @@ func Stop() {
 	if !running {
 		return
 	}
+	shutdown()
+}
+
+// shutdown tears every listener (TUN included), the controller and the
+// Xray plugin down and forgets the running config. Must hold mu.
+func shutdown() {
 	// An empty config with no controller tears the REST servers down too.
 	empty, err := config.Parse([]byte("mode: direct\n"))
 	if err == nil {
@@ -275,6 +358,7 @@ func Stop() {
 	xrayplug.Default.Stop()
 	activeWGs = nil
 	mixedPortVerified = false
+	lastConfigYAML = nil
 	running = false
 }
 
