@@ -597,7 +597,19 @@ internal fun routeV3Revoke(
  * `org.json` is an unimplemented stub under local JVM tests).
  */
 internal class V3JsonObject private constructor(private val fields: Map<String, Any?>) {
+    /** A string, or a number's literal text. */
     fun string(key: String): String? = fields[key] as? String
+
+    fun bool(key: String): Boolean? = fields[key] as? Boolean
+
+    @Suppress("UNCHECKED_CAST")
+    fun obj(key: String): V3JsonObject? = (fields[key] as? Map<String, Any?>)?.let(::V3JsonObject)
+
+    /** Array elements: strings, booleans, objects as [V3JsonObject], or null. */
+    @Suppress("UNCHECKED_CAST")
+    fun list(key: String): List<Any?>? = (fields[key] as? List<Any?>)?.map { v ->
+        if (v is Map<*, *>) V3JsonObject(v as Map<String, Any?>) else v
+    }
 
     companion object {
         fun parse(input: String): V3JsonObject {

@@ -11,11 +11,14 @@ import android.util.Log
 import io.github.seweratian.mimox.MainActivity
 import io.github.seweratian.mimox.R
 import io.github.seweratian.mimox.core.CoreProtocol.State
+import io.github.seweratian.mimox.v3.V3AndroidFiles
 
 /**
- * Quick settings tile: connect / disconnect without opening MimoX. Runs in
- * `:core` with the VPN service, so it reads the live state directly. A
- * start uses the last config and options (CoreVpnService ACTION_START_LAST).
+ * Quick settings tile: connect / disconnect the V3 session without opening
+ * MimoX. Runs in `:core` with the VPN service, so it reads the live state
+ * directly. A connect starts the profile the last V3 session ran
+ * (CoreVpnService ACTION_V3_CONNECT); a disconnect is the control plane's
+ * `stop` (ACTION_STOP).
  *
  * Vendor systems (HyperOS / MIUI, ColorOS, OriginOS, …) may refuse a
  * foreground service started from the background, or need the VPN consent
@@ -52,12 +55,14 @@ class CoreTileService : TileService() {
     }
 
     private fun connect() {
-        if (VpnService.prepare(this) != null || !CoreProtocol.configFile(this).exists()) {
-            openApp(connect = CoreProtocol.configFile(this).exists())
+        // No consent: MimoX asks for it, then connects. No V3 session yet: MimoX opens.
+        val known = V3AndroidFiles.lastProfile(filesDir) != null
+        if (VpnService.prepare(this) != null || !known) {
+            openApp(connect = known)
             return
         }
         runCatching {
-            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST))
+            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_V3_CONNECT))
         }.onFailure {
             // ForegroundServiceStartNotAllowedException and vendor variants.
             Log.w(TAG, "start from tile refused, opening MimoX: $it")

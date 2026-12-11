@@ -12,10 +12,17 @@ import 'theme.dart';
 /// One second of traffic for [RateChart]: bytes per second each way.
 typedef RateSample = ({int up, int down});
 
-/// Endless ambient motion (the orb's glow and arc, the globe's drift). Off
-/// under `flutter test`, where an animation that never ends would keep
-/// every pumpAndSettle waiting; everything is drawn, only still.
-final ambientMotion = !Platform.environment.containsKey('FLUTTER_TEST');
+/// Whether this build animates at all: not under `flutter test`, where an
+/// animation that never ends would keep every pumpAndSettle waiting.
+final motionAllowed = !Platform.environment.containsKey('FLUTTER_TEST');
+
+/// The app's switch for endless ambient motion: off in light mode and while
+/// the app is in the background. Widgets with such motion listen to it.
+final ambientMotionEnabled = ValueNotifier<bool>(true);
+
+/// Endless ambient motion (the orb's glow and arc, the globe's drift) runs
+/// now; when it does not, everything is drawn, only still.
+bool get ambientMotion => motionAllowed && ambientMotionEnabled.value;
 
 /// Rounded surface with a hairline border: the building block of every page.
 class Panel extends StatelessWidget {
@@ -225,6 +232,7 @@ class _PowerOrbState extends State<PowerOrb>
   @override
   void initState() {
     super.initState();
+    ambientMotionEnabled.addListener(_sync);
     _sync();
   }
 
@@ -234,9 +242,10 @@ class _PowerOrbState extends State<PowerOrb>
     _sync();
   }
 
-  /// Spins only while there is something to show: connected or working.
+  /// Spins while working (progress, even in light mode) and glows while
+  /// connected (ambient).
   void _sync() {
-    final want = ambientMotion && (widget.on || widget.busy);
+    final want = (motionAllowed && widget.busy) || (ambientMotion && widget.on);
     if (want && !_spin.isAnimating) {
       _spin.repeat();
     } else if (!want && _spin.isAnimating) {
@@ -246,6 +255,7 @@ class _PowerOrbState extends State<PowerOrb>
 
   @override
   void dispose() {
+    ambientMotionEnabled.removeListener(_sync);
     _spin.dispose();
     super.dispose();
   }

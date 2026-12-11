@@ -141,9 +141,33 @@ class V3Controller extends ChangeNotifier {
     }
   }
 
+  /// The app is in the background (Android): no periodic refresh or live
+  /// telemetry until it is back, then one refresh at once.
+  void setPaused(bool paused) {
+    if (_paused == paused || _disposed) return;
+    _paused = paused;
+    // Only a started controller refreshes on its own.
+    final started = _timer != null || _pausedStarted;
+    _timer?.cancel();
+    _timer = null;
+    _pausedStarted = paused && started;
+    if (!paused && started) {
+      _timer = Timer.periodic(refreshEvery, (_) => refreshSession());
+      unawaited(refreshSession());
+    }
+    _syncTelemetryTimer();
+  }
+
+  bool _paused = false;
+  bool _pausedStarted = false;
+
+  @visibleForTesting
+  bool get hasRefreshTimer => _timer != null;
+
   void _syncTelemetryTimer() {
     final want =
         !_disposed &&
+        !_paused &&
         serving &&
         ((_pollTraffic && _supportsTraffic) ||
             (_pollConnections && _supportsConnections));

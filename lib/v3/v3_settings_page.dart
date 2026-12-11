@@ -16,6 +16,7 @@ import '../ui/theme.dart';
 import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
 import '../ui/common.dart' show Tag;
 import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
+import 'v3_android_settings.dart';
 import 'v3_client.dart' show V3PrivilegedCapabilities;
 import 'v3_controller.dart';
 import 'v3_home_widgets.dart' show V3TakeoverModes;
@@ -558,6 +559,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
       if (widget.prefs case final prefs?) _Appearance(prefs),
       general,
       ?integration,
+      V3AndroidSettingsSection(controller: c, prefs: widget.prefs),
     ];
     final right = <Widget>[
       if (widget.remoteTargets != null)
