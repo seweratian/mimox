@@ -1,4 +1,4 @@
-// V3-D4b: deep link import previews and the first-run migration banner.
+// V3-D4b: deep link import previews; the workbench offers no legacy migration.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,9 +10,6 @@ import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_deep_link.dart';
 
 class _Api implements V3Api {
-  _Api({this.profileList = const []});
-
-  final List<V3Profile> profileList;
   final imports = <(String?, String?)>[];
 
   @override
@@ -23,7 +20,7 @@ class _Api implements V3Api {
   });
 
   @override
-  Future<List<V3Profile>> profiles() async => profileList;
+  Future<List<V3Profile>> profiles() async => const [];
 
   @override
   Future<V3ProfileDetail> profileDetail(String profileId) async =>
@@ -83,15 +80,9 @@ Future<V3Controller> _controller(WidgetTester tester, _Api api) async {
   return controller;
 }
 
-const _legacy = V3LegacyCandidate(
-  dbPath: r'C:\Users\demo\Documents\mimox.sqlite',
-  legacyDataDir: r'C:\Users\demo\AppData\Roaming\mimox',
-);
-
 Future<void> _pumpWorkbench(
   WidgetTester tester,
   V3Controller controller,
-  V3LegacyDetector detector,
 ) async {
   tester.view.physicalSize = const Size(1200, 560);
   tester.view.devicePixelRatio = 1;
@@ -99,7 +90,7 @@ Future<void> _pumpWorkbench(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildMimoTheme(Brightness.light),
-      home: V3Workbench(controller: controller, legacyDetector: detector),
+      home: V3Workbench(controller: controller),
     ),
   );
   await tester.pumpAndSettle();
@@ -183,45 +174,15 @@ void main() {
     expect(find.byKey(const Key('v3-link-dialog')), findsNothing);
   });
 
-  testWidgets('first run with old data offers the migration card', (
+  testWidgets('neither the overview nor settings offers a legacy migration', (
     tester,
   ) async {
     final controller = await _controller(tester, _Api());
-    await _pumpWorkbench(tester, controller, () async => const [_legacy]);
-
-    expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('v3-legacy-banner-open')));
+    await _pumpWorkbench(tester, controller);
+    expect(find.textContaining('旧版'), findsNothing);
+    await tester.tap(find.byKey(const Key('v3-nav-settings')));
     await tester.pumpAndSettle();
-
-    // The settings page opened with the migration card scrolled into view.
-    final path = find.byKey(const Key('v3-legacy-db-path'));
-    expect(tester.getRect(path).bottom, lessThanOrEqualTo(560));
-    expect(tester.widget<TextField>(path).controller?.text, _legacy.dbPath);
-
-    // Back on the overview, a dismissed banner stays closed.
-    await tester.tap(find.byKey(const Key('v3-nav-overview')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('v3-legacy-banner-dismiss')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('v3-legacy-banner')), findsNothing);
-  });
-
-  testWidgets('no banner without old data or once V3 has profiles', (
-    tester,
-  ) async {
-    final empty = await _controller(tester, _Api());
-    await _pumpWorkbench(tester, empty, () async => const []);
-    expect(find.byKey(const Key('v3-legacy-banner')), findsNothing);
-
-    final withProfiles = await _controller(
-      tester,
-      _Api(
-        profileList: const [
-          V3Profile(id: '7', name: 'Office', kind: 'subscription'),
-        ],
-      ),
-    );
-    await _pumpWorkbench(tester, withProfiles, () async => const [_legacy]);
-    expect(find.byKey(const Key('v3-legacy-banner')), findsNothing);
+    expect(find.text('备份'), findsOneWidget);
+    expect(find.textContaining('旧版'), findsNothing);
   });
 }

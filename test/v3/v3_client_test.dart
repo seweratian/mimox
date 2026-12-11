@@ -281,45 +281,6 @@ void main() {
     );
   });
 
-  test('legacy migration sends replace only when confirmed', () async {
-    daemon.handlers['/v1/migration/legacy'] = (j) => j['replace'] == true
-        ? (
-            200,
-            {
-              'catalogEpoch': '4',
-              'profiles': '1',
-              'backupPath': 'backups/pre-migration-x.zip',
-            },
-          )
-        : (
-            409,
-            {
-              'code': 'CatalogNotEmpty',
-              'message': 'the V3 catalog already has data',
-              'profiles': '2',
-            },
-          );
-    await expectLater(
-      client.migrateLegacy(dbPath: '/legacy.sqlite'),
-      throwsA(
-        isA<V3ApiException>().having(
-          (e) => e.catalogNotEmpty,
-          'catalog not empty',
-          isTrue,
-        ),
-      ),
-    );
-    final result = await client.migrateLegacy(
-      dbPath: '/legacy.sqlite',
-      replace: true,
-    );
-    expect(result.backupPath, 'backups/pre-migration-x.zip');
-    expect(daemon.requests['/v1/migration/legacy'], [
-      {'dbPath': '/legacy.sqlite'},
-      {'dbPath': '/legacy.sqlite', 'replace': true},
-    ]);
-  });
-
   test(
     'session mode posts the mode and keeps a failed live switch typed',
     () async {

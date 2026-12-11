@@ -448,11 +448,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildMimoTheme(Brightness.light),
-          home: V3Workbench(
-            controller: controller,
-            legacyDetector: () async => const [],
-            remoteTargets: targets,
-          ),
+          home: V3Workbench(controller: controller, remoteTargets: targets),
         ),
       );
       await tester.pumpAndSettle();

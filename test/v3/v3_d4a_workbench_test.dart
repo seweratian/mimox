@@ -1,7 +1,6 @@
 // Widget and controller tests for V3-D4a:
 // - Live connections, search filtering, single/all close, traffic rates & polling lifecycle
 // - Profile overrides CRUD, rule source / borrow switching, node favorite/hide
-// - Legacy Drift v6 read-only migration UI (auto-detect, confirm, summary, error)
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,13 +23,6 @@ class _D4aFakeApi implements V3Api {
   final updatedProfiles = <(String, Map<String, Object?>)>[];
   final updatedNodes = <(String, Map<String, Object?>)>[];
   final borrowCalls = <Map<String, Object?>>[];
-  final migrateCalls = <(String, String?)>[];
-  final migrateReplace = <bool>[];
-  V3ApiException? migrateError;
-
-  /// The catalog holds data a migration would overwrite.
-  bool catalogHasData = true;
-  bool noProfiles = false;
 
   String? ruleSource;
   bool nodeFav = false;
@@ -95,12 +87,10 @@ class _D4aFakeApi implements V3Api {
   });
 
   @override
-  Future<List<V3Profile>> profiles() async => noProfiles
-      ? const []
-      : const [
-          V3Profile(id: '1', name: 'MainSub', kind: 'subscription'),
-          V3Profile(id: '2', name: 'LenderSub', kind: 'local_yaml'),
-        ];
+  Future<List<V3Profile>> profiles() async => const [
+    V3Profile(id: '1', name: 'MainSub', kind: 'subscription'),
+    V3Profile(id: '2', name: 'LenderSub', kind: 'local_yaml'),
+  ];
 
   @override
   Future<V3ProfileDetail> profileDetail(String profileId) async =>
@@ -301,32 +291,6 @@ class _D4aFakeApi implements V3Api {
   }
 
   @override
-  Future<V3LegacyMigrationResult> migrateLegacy({
-    required String dbPath,
-    String? legacyDataDir,
-    bool replace = false,
-  }) async {
-    migrateCalls.add((dbPath, legacyDataDir));
-    migrateReplace.add(replace);
-    if (migrateError != null) throw migrateError!;
-    if (catalogHasData && !replace) {
-      throw V3ApiException(
-        409,
-        'CatalogNotEmpty',
-        'the V3 catalog already has data',
-      );
-    }
-    return V3LegacyMigrationResult(
-      backupPath: replace ? 'backups/pre-migration-20261209-101500.zip' : null,
-      catalogEpoch: '5',
-      profiles: '2',
-      nodes: '12',
-      overrides: '3',
-      rules: '9',
-    );
-  }
-
-  @override
   Future<V3Receipt> submit(
     String command, [
     V3Payload payload = const V3Payload(),
@@ -350,7 +314,6 @@ class _D4aFakeApi implements V3Api {
 Future<V3Controller> _pumpD4a(
   WidgetTester tester,
   _D4aFakeApi api, {
-  V3LegacyDetector? detector,
   bool showCloseToTray = false,
 }) async {
   L10n.english = false;
@@ -369,7 +332,6 @@ Future<V3Controller> _pumpD4a(
       theme: buildMimoTheme(Brightness.light),
       home: V3Workbench(
         controller: controller,
-        legacyDetector: detector ?? () async => const [],
         showCloseToTray: showCloseToTray,
       ),
     ),
@@ -499,97 +461,5 @@ void main() {
     await tester.tap(find.byKey(const Key('v3-node-hide-101')));
     await tester.pumpAndSettle();
     expect(api.updatedNodes.last.$2['hidden'], isTrue);
-  });
-
-  testWidgets('legacy migration auto-detects, confirms, and surfaces errors', (
-    tester,
-  ) async {
-    final api = _D4aFakeApi(active: false);
-    await _pumpD4a(
-      tester,
-      api,
-      detector: () async => const [
-        V3LegacyCandidate(
-          dbPath: r'C:\Users\demo\Documents\mimox.sqlite',
-          legacyDataDir: r'C:\Users\demo\AppData\Roaming\mimox',
-        ),
-      ],
-    );
-
-    await tester.tap(find.byKey(const Key('v3-nav-settings')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const Key('v3-legacy-notice')), findsOneWidget);
-    final field = tester.widget<TextField>(
-      find.byKey(const Key('v3-legacy-db-path')),
-    );
-    expect(field.controller?.text, r'C:\Users\demo\Documents\mimox.sqlite');
-
-    // Confirm migration succeeds and renders counts.
-    await tester.ensureVisible(find.byKey(const Key('v3-legacy-migrate')));
-    await tester.tap(find.byKey(const Key('v3-legacy-migrate')));
-    await tester.pumpAndSettle();
-    // V3 already has profiles: the dialog warns that they are replaced.
-    expect(find.byKey(const Key('v3-legacy-replace-warning')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('v3-legacy-confirm')));
-    await tester.pumpAndSettle();
-
-    expect(api.migrateReplace, [true]);
-    expect(find.textContaining('backups/pre-migration-'), findsOneWidget);
-    expect(api.migrateCalls.single.$1, r'C:\Users\demo\Documents\mimox.sqlite');
-    expect(api.migrateCalls.single.$2, r'C:\Users\demo\AppData\Roaming\mimox');
-    expect(find.byKey(const Key('v3-legacy-result')), findsOneWidget);
-    expect(find.textContaining('2 个配置'), findsWidgets);
-
-    // Surface error when daemon rejects migration (e.g. SessionActive).
-    api.migrateError = V3ApiException(
-      409,
-      'SessionActive',
-      'stop the active session before migrating legacy data',
-    );
-    await tester.ensureVisible(find.byKey(const Key('v3-legacy-migrate')));
-    await tester.tap(find.byKey(const Key('v3-legacy-migrate')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('v3-legacy-confirm')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('SessionActive'), findsOneWidget);
-  });
-
-  testWidgets('CatalogNotEmpty without profiles asks again before replacing', (
-    tester,
-  ) async {
-    // Overrides or rules but no profile: the first dialog cannot know.
-    final api = _D4aFakeApi(active: false)..noProfiles = true;
-    await _pumpD4a(
-      tester,
-      api,
-      detector: () async => const [
-        V3LegacyCandidate(dbPath: '/legacy/mimox.sqlite', legacyDataDir: ''),
-      ],
-    );
-    await tester.tap(find.byKey(const Key('v3-nav-settings')));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('v3-legacy-migrate')));
-    await tester.tap(find.byKey(const Key('v3-legacy-migrate')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('v3-legacy-replace-warning')), findsNothing);
-    await tester.tap(find.byKey(const Key('v3-legacy-confirm')));
-    await tester.pumpAndSettle();
-
-    // The daemon refused; nothing was replaced until the user confirms.
-    expect(api.migrateReplace, [false]);
-    expect(find.byKey(const Key('v3-legacy-replace-warning')), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(api.migrateReplace, [false]);
-
-    await tester.tap(find.byKey(const Key('v3-legacy-migrate')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('v3-legacy-confirm')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('v3-legacy-confirm')));
-    await tester.pumpAndSettle();
-    expect(api.migrateReplace, [false, false, true]);
-    expect(find.textContaining('backups/pre-migration-'), findsOneWidget);
   });
 }

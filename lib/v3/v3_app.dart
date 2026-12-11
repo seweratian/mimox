@@ -27,9 +27,6 @@ import 'v3_settings_page.dart';
 import 'v3_url_scheme.dart';
 import 'v3_widgets.dart';
 
-export 'v3_settings_page.dart'
-    show V3LegacyCandidate, V3LegacyDetector, detectLegacyCandidates;
-
 /// Connects to (or starts) mimoxd for [dataDir] and shows the workbench.
 class V3DesktopApp extends StatefulWidget {
   const V3DesktopApp({
@@ -421,7 +418,6 @@ class V3Workbench extends StatefulWidget {
   const V3Workbench({
     super.key,
     required this.controller,
-    this.legacyDetector = detectLegacyCandidates,
     this.showCloseToTray = false,
     this.onCloseToTrayChanged,
     this.remoteTargets,
@@ -429,7 +425,6 @@ class V3Workbench extends StatefulWidget {
 
   /// This device's controller, or a router's ([V3Controller.remote]).
   final V3Controller controller;
-  final V3LegacyDetector legacyDetector;
   final bool showCloseToTray;
   final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
 
@@ -441,38 +436,12 @@ class V3Workbench extends StatefulWidget {
 }
 
 class _V3WorkbenchState extends State<V3Workbench> {
-  static const _settingsPage = 4;
-
   var _page = 0;
-
-  /// Probed once and shared by the overview banner and the settings card.
-  late final Future<List<V3LegacyCandidate>> _legacy = _probeLegacy();
-  var _legacyFound = false;
-  var _legacyBannerDismissed = false;
-  var _focusMigration = false;
 
   @override
   void initState() {
     super.initState();
     _syncTelemetry();
-    unawaited(
-      _legacy.then((found) {
-        if (mounted && found.isNotEmpty) setState(() => _legacyFound = true);
-      }),
-    );
-  }
-
-  Future<List<V3LegacyCandidate>> _probeLegacy() async {
-    try {
-      return await widget.legacyDetector();
-    } on Object {
-      return const [];
-    }
-  }
-
-  void _openMigration() {
-    _selectPage(_settingsPage);
-    _focusMigration = true;
   }
 
   @override
@@ -499,7 +468,6 @@ class _V3WorkbenchState extends State<V3Workbench> {
 
   void _selectPage(int index) {
     if (_page == index) return;
-    _focusMigration = false;
     setState(() => _page = index);
     _syncTelemetry();
   }
@@ -523,26 +491,14 @@ class _V3WorkbenchState extends State<V3Workbench> {
             : null;
         final remoteDevice = c.remote ? targets?.current : null;
         final page = switch (_page) {
-          0 => V3OverviewPage(
-            c,
-            showLegacyBanner:
-                !c.remote &&
-                _legacyFound &&
-                !_legacyBannerDismissed &&
-                c.profiles.isEmpty,
-            onMigrateLegacy: _openMigration,
-            onDismissLegacy: () =>
-                setState(() => _legacyBannerDismissed = true),
-          ),
+          0 => V3OverviewPage(c),
           1 => V3ProfilesPage(c),
           2 => V3ProxiesPage(c),
           3 => V3ConnectionsPage(c),
           _ => V3SettingsPage(
             c,
-            legacyDetector: () => _legacy,
             showCloseToTray: widget.showCloseToTray,
             onCloseToTrayChanged: widget.onCloseToTrayChanged,
-            focusMigration: _focusMigration,
             remoteTargets: targets,
           ),
         };

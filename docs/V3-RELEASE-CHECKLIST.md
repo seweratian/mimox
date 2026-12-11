@@ -129,7 +129,7 @@ mimoxctl remote pair --role operator --name "test phone"
 - **升级前的运行。** 旧回执没有 `run_id`；升级时若 TUN 正在运行，V3 报 `OwnershipUnverified`，且不会停止它。先在旧版里断开，或在升级后手动停一次服务。
 - **应急回退。** 源码已不含旧 UI，回退只能安装上一版（1.0.x）安装包或 APK。v6 服务拒绝不带 `expected_run_id` 的命令，而旧 UI 不发这个字段：回退后只能用系统代理；需要 TUN 或进程代理时，必须同时重装旧版 `mimox-svc`。
 - **Android 签名切换。** 1.0.x 用 debug 签名，3.0.0 起用正式 keystore，签名不同无法覆盖安装：首次升级须先卸载旧版（应用数据随之清除，先在旧版导出备份）。此后的版本用同一 keystore 覆盖升级。
-- **资料。** V3 数据在 `<应用数据>/v3`，不与旧库共用。旧库迁移遇到非空目录时，会先备份到 `backups/pre-migration-*.zip` 再覆盖。
+- **资料。** V3 数据在 `<应用数据>/v3`，不与旧库共用，按全新安装使用：界面不提供旧版迁移，订阅需重新添加。守护进程的 `/v1/migration/legacy` 与 `mimoxctl` 仍保留只读导入，遇到非空目录先备份到 `backups/pre-migration-*.zip` 再覆盖。
 
 ## 4. Windows 真机签收
 
@@ -147,7 +147,6 @@ mimoxctl remote pair --role operator --name "test phone"
 - [ ] 其他客户端占用 `mimox-svc` 时，V3 报外部接管且不停止它
 - [ ] 托盘：关闭到托盘、托盘菜单切换、退出时释放全部资源
 - [ ] `mimox://` 链接导入；安装器接管 `clash://` 前备份其他客户端的注册，卸载时还原；应用启动时自行补注册，但不抢占其他客户端的 `clash://`
-- [ ] 旧库迁移（空目录直接迁移；非空目录先备份再覆盖）
 - [ ] 回退到上一版安装包后系统代理可用
 
 签收人／日期：________

@@ -159,27 +159,9 @@ const en = <String, String>{
   '活跃连接 {0} · 累计 ↑ {1} · ↓ {2}': 'Active {0} · Total ↑ {1} · ↓ {2}',
   '暂无匹配连接': 'No matching connections',
   '断开连接': 'Close connection',
-  '选择旧版数据库文件': 'Choose legacy database file',
-  '请先选择或填写旧版数据库路径': 'Select or enter a legacy database path first',
-  '从旧版 MimoX 迁移': 'Migrate from legacy MimoX',
-  '将只读导入旧版配置、节点、规则与覆写到 V3（不会修改或删除旧版文件）。继续？': 'Read-only import legacy profiles, nodes, rules, and overrides into V3 (legacy files will not be modified or deleted). Continue?',
-  '开始只读迁移': 'Start read-only migration',
-  '将覆盖当前 V3 中的现有数据（覆盖前会自动备份），并只读导入旧版配置、节点、规则与覆写（不会修改或删除旧版文件）。继续？': 'This replaces the data currently in V3 (it is backed up first) with a read-only import of legacy profiles, nodes, rules, and overrides (legacy files will not be modified or deleted). Continue?',
-  '备份并覆盖迁移': 'Back up and replace',
-  '原有数据已备份到 {0}': 'Previous data backed up to {0}',
-  '已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则':
-      'Migrated {0} profiles, {1} nodes, {2} overrides, and {3} rules',
   '桌面行为': 'Desktop behavior',
   '关闭窗口时最小化到托盘': 'Minimize to tray on window close',
   '开启后点击窗口关闭按钮会隐藏到系统托盘；可在托盘菜单中选择退出': 'When enabled, clicking the close button hides to the system tray; quit from the tray menu',
-  '只读导入，不会修改或删除旧版数据；如当前已连接请先断开': 'Read-only import; legacy data will not be modified or deleted. Disconnect first if currently active.',
-  '正在探测旧版数据库...': 'Detecting legacy database...',
-  '旧版数据库路径（mimox.sqlite / mimox.db）':
-      'Legacy database path (mimox.sqlite / mimox.db)',
-  '检测到旧版 MimoX 数据': 'Found data from the old MimoX',
-  '支持只读一键迁移，不会改动旧数据':
-      'Migrate it read-only in one step; the old data is left untouched',
-  '去迁移': 'Migrate',
   '名称：{0}': 'Name: {0}',
   '确认后才会下载并保存这个订阅':
       'The subscription is downloaded and saved only after you confirm',

@@ -55,7 +55,6 @@ class V3Controller extends ChangeNotifier {
   List<V3ProxyGroup> proxyGroups = const [];
   V3ConnectionsSnapshot? connectionsSnapshot;
   V3TrafficSnapshot? trafficSnapshot;
-  V3LegacyMigrationResult? lastMigrationResult;
 
   /// The daemon's code for [lastError] from the last guarded action.
   String? lastErrorCode;
@@ -603,29 +602,6 @@ class V3Controller extends ChangeNotifier {
       ok = true;
     });
     return ok;
-  }
-
-  /// Null on failure, with [lastErrorCode] `CatalogNotEmpty` when the
-  /// catalog has data and [replace] was not confirmed.
-  Future<V3LegacyMigrationResult?> migrateLegacy({
-    required String dbPath,
-    String? legacyDataDir,
-    bool replace = false,
-  }) async {
-    V3LegacyMigrationResult? result;
-    await _guard(() async {
-      result = await api.migrateLegacy(
-        dbPath: dbPath,
-        legacyDataDir: legacyDataDir,
-        replace: replace,
-      );
-      lastMigrationResult = result;
-      selectedProfileId = null;
-      selectedProfileDetail = null;
-      preview = null;
-      await Future.wait([_loadProfiles(), _loadSnapshot(), _loadSettings()]);
-    });
-    return result;
   }
 
   Future<void> _command(
