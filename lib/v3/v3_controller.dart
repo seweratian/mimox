@@ -270,10 +270,6 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> _loadProfiles() async {
     profiles = await api.profiles();
-    if (library == null && supports('library.ensure')) {
-      await api.ensureLibrary();
-      profiles = await api.profiles();
-    }
     final selected = selectedProfileId;
     if (selected == null || !profiles.any((p) => p.id == selected)) {
       selectedProfileId = _defaultProfile()?.id;
@@ -442,6 +438,18 @@ class V3Controller extends ChangeNotifier {
         preview = null;
         selectedProfileDetail = await api.profileDetail(profileId);
       });
+
+  /// Makes the node library if there is none yet and selects it, so its
+  /// rule source can be set before it has nodes. Only on the user's
+  /// request: a fresh install keeps an empty catalog until then (the first
+  /// pick or own-node import makes the library on the daemon's side).
+  Future<void> ensureLibrary() => _guard(() async {
+    final id = await api.ensureLibrary();
+    selectedProfileId = id;
+    selectedProfileDetail = null;
+    preview = null;
+    await _loadProfiles();
+  });
 
   /// Shows the nodes of [profileId]'s card, or hides them.
   Future<void> toggleNodeList(String profileId) async {

@@ -255,8 +255,10 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     final libDetail = c.libraryDetail;
     final subs = c.profiles.where((p) => !p.isLibrary).toList();
     final own = libDetail?.ownNodes ?? const <V3Node>[];
+    // The library card shows before the library exists: the daemon makes
+    // it with the first pick or own node, not on load.
     final list = <Widget>[
-      if (lib != null) ...[
+      if (lib != null || c.supports('library.ensure')) ...[
         _Section(tr('节点库'), hint: tr('你自己的节点集合，规则可以自由选择；长按自建或订阅里的节点拖到这里即可加入')),
         _libraryCard(lib, libDetail),
         _Section(tr('自建节点'), hint: tr('单独导入的节点，点一下就只用这一个节点')),
@@ -275,7 +277,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   nodes: own,
                   activeId: _soloInUse(lib),
                   canDrag: _canPick,
-                  onTap: c.allows('profile.update')
+                  onTap: lib != null && c.allows('profile.update')
                       ? (n) => c.useProfile(lib.id, soloNode: n.id)
                       : null,
                   onDrag: (d) => setState(() => _dragging = d),
@@ -397,18 +399,32 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
 
   /// The own node the library runs alone, when the library is the one in
   /// use (or chosen for the next connect).
-  String? _soloInUse(V3Profile lib) => _current == lib.id ? lib.soloNode : null;
+  String? _soloInUse(V3Profile? lib) =>
+      lib != null && _current == lib.id ? lib.soloNode : null;
 
   String? get _current =>
       c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
 
-  Widget _libraryCard(V3Profile lib, V3ProfileDetail? d) {
+  /// The library, or before it exists an empty one with the rules it will
+  /// start with.
+  Widget _libraryCard(V3Profile? lib, V3ProfileDetail? d) {
     final m = Mimo.of(context);
-    final whole = _current == lib.id && lib.soloNode == null;
-    final picks = d?.nodes;
+    final whole = lib != null && _current == lib.id && lib.soloNode == null;
+    final picks = lib == null ? const <V3Node>[] : d?.nodes;
     final ownCount = picks?.where((n) => n.source == 'user').length;
     final subCount = picks == null ? null : picks.length - ownCount!;
-    final rule = _ruleSourceLabel(c, d?.ruleSource);
+    final rule = _ruleSourceLabel(
+      c,
+      lib == null ? 'template:bypass_cn' : d?.ruleSource,
+    );
+    // An empty library cannot run: a tap opens it to set its rules.
+    final VoidCallback? tap = c.busy || whole
+        ? null
+        : picks != null && picks.isNotEmpty
+        ? () => c.useProfile(lib!.id)
+        : c.supports('library.ensure')
+        ? c.ensureLibrary
+        : null;
     return DragTarget<_Drag>(
       onWillAcceptWithDetails: (x) => _canDropOnLibrary(x.data),
       onAcceptWithDetails: (x) => _addToLibrary(x.data.node),
@@ -416,9 +432,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         key: const Key('v3-library-card'),
         active: whole,
         highlight: cand.isNotEmpty,
-        onTap: c.busy || whole || (picks?.isEmpty ?? true)
-            ? null
-            : () => c.useProfile(lib.id),
+        onTap: tap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -495,7 +509,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       // Only an own node can run alone.
                       onTap: c.allows('profile.update')
                           ? (n) => n.source == 'user'
-                                ? c.useProfile(lib.id, soloNode: n.id)
+                                ? c.useProfile(lib!.id, soloNode: n.id)
                                 : null
                           : null,
                       onReorder: c.supports('library.reorder')

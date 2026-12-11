@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,46 @@ func TestImportOwnNodesDoesNotDuplicateAndPicksOnRequest(t *testing.T) {
 	}
 	if len(d.OwnNodes) != 1 || len(d.Nodes) != 1 || d.OwnNodes[0].Source != "user" || !d.OwnNodes[0].InLibrary {
 		t.Fatalf("library detail: %+v", d)
+	}
+}
+
+func TestFirstPickMakesTheLibrary(t *testing.T) {
+	s := openTestStore(t)
+	var nodeID int64
+	err := s.Write(t.Context(), func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(t.Context(), `INSERT INTO profiles(kind,name,url) VALUES('subscription','Airport','https://example.invalid/s')`)
+		if err != nil {
+			return err
+		}
+		sub, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		res, err = tx.ExecContext(t.Context(), `INSERT INTO nodes(owner_profile,source,type,upstream_name,fp_full,fp_core)
+            VALUES(?,'subscription','ss','A','f1','c1')`, sub)
+		if err != nil {
+			return err
+		}
+		nodeID, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddLibraryPick(t.Context(), nodeID); err != nil {
+		t.Fatal(err)
+	}
+	var libraries, picked int
+	err = s.Read(t.Context(), func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM profiles WHERE kind='library'`).Scan(&libraries); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM library_picks WHERE node_id=?`, nodeID).Scan(&picked)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if libraries != 1 || picked != 1 {
+		t.Fatalf("after the first pick: %d libraries, %d picks", libraries, picked)
 	}
 }

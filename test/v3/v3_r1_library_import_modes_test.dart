@@ -16,15 +16,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 const _sub = '42';
 const _lib = '900';
 
-/// A daemon with one subscription (nodes 1 and 2) and, once ensured, the
-/// node library with one own node (7).
+/// A daemon with one subscription (nodes 1 and 2) and the node library
+/// with one own node (7); [fresh], no library yet: the first pick or
+/// own-node import makes it, as mimoxd does.
 class _Api implements V3Api {
-  _Api({this.privileged});
+  _Api({this.privileged, this.fresh = false, this.subscription = true})
+    : libraryMade = !fresh {
+    if (!fresh) own.add('7');
+  }
 
   final Map<String, dynamic>? privileged;
-  var libraryMade = false;
+  final bool fresh;
+
+  /// Whether the catalog holds the subscription.
+  final bool subscription;
+  bool libraryMade;
   final picks = <String>[];
-  final own = <String>['7'];
+  final own = <String>[];
   String? solo;
   var active = false;
   final calls = <String>[];
@@ -79,19 +87,20 @@ class _Api implements V3Api {
         'nodeCount': '${picks.length}',
         'soloNode': solo,
       }),
-    V3Profile.fromJson({
-      'id': _sub,
-      'name': 'Airport',
-      'kind': 'subscription',
-      'nodeCount': '2',
-      'infoUpload': '${1 << 30}',
-      'infoDownload': '${3 << 30}',
-      'infoTotal': '${10 << 30}',
-      // 2001-09-09: long past.
-      'infoExpire': '1000000000',
-      'lastUpdatedAt': '1700000000000',
-      'lastError': 'FetchFailed',
-    }),
+    if (subscription)
+      V3Profile.fromJson({
+        'id': _sub,
+        'name': 'Airport',
+        'kind': 'subscription',
+        'nodeCount': '2',
+        'infoUpload': '${1 << 30}',
+        'infoDownload': '${3 << 30}',
+        'infoTotal': '${10 << 30}',
+        // 2001-09-09: long past.
+        'infoExpire': '1000000000',
+        'lastUpdatedAt': '1700000000000',
+        'lastError': 'FetchFailed',
+      }),
   ];
 
   @override
@@ -113,6 +122,7 @@ class _Api implements V3Api {
   @override
   Future<void> addLibraryPick(String nodeId) async {
     calls.add('pick $nodeId');
+    libraryMade = true;
     picks.add(nodeId);
   }
 
@@ -136,6 +146,7 @@ class _Api implements V3Api {
     required bool pick,
   }) async {
     imported.add((content, pick));
+    libraryMade = true;
     own.add('8');
     if (pick) picks.add('8');
     return V3OwnImport.fromJson({
@@ -268,11 +279,12 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('the library is made on first load; stars, removal and a '
-      'solo node go to the daemon', (tester) async {
+  testWidgets('stars, removal and a solo node go to the daemon', (
+    tester,
+  ) async {
     final api = _Api();
     final c = await _start(api);
-    expect(api.calls, ['ensure']);
+    expect(api.calls, isEmpty);
     await _pump(tester, c);
     await _open(tester, 'profiles');
 
@@ -314,6 +326,91 @@ void main() {
     await _tap(tester, find.byKey(const Key('v3-node-star-1')));
     expect(api.picks, ['7']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a fresh install keeps an empty catalog until the first own '
+      'node; the library card shows meanwhile', (tester) async {
+    final api = _Api(fresh: true, subscription: false);
+    final c = await _start(api);
+    expect(api.calls, isEmpty);
+    expect(c.profiles, isEmpty);
+    expect(c.library, isNull);
+
+    tester.view
+      ..physicalSize = const Size(1280, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = V3UiPrefs();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMimoTheme(Brightness.light, palette: prefs.palette),
+        home: V3Workbench(
+          controller: c,
+          legacyDetector: () async => const [
+            V3LegacyCandidate(
+              dbPath: '/legacy/mimox.sqlite',
+              legacyDataDir: '',
+            ),
+          ],
+          prefs: prefs,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
+
+    await _open(tester, 'profiles');
+    final card = find.byKey(const Key('v3-library-card'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('0')),
+      findsNWidgets(2),
+    );
+    expect(api.calls, isEmpty);
+
+    await tester.tap(find.byKey(const Key('v3-import-dial')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v3-import-links')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('v3-import-links-field')),
+      'ss://YWVzLTEyOC1nY206eA@a.invalid:1#Paste',
+    );
+    await tester.tap(find.byKey(const Key('v3-import-links-pick')));
+    await tester.pumpAndSettle();
+    expect(api.calls, isEmpty, reason: 'the daemon makes the library');
+    expect(c.library?.id, _lib);
+    expect(find.byKey(const Key('v3-lib-node-8')), findsNothing);
+    await _tap(tester, find.byKey(const Key('v3-library-expand')));
+    expect(find.byKey(const Key('v3-lib-node-8')), findsOneWidget);
+  });
+
+  testWidgets('starring a subscription node makes the library; tapping the '
+      'empty card makes it on request', (tester) async {
+    final api = _Api(fresh: true);
+    final c = await _start(api);
+    expect(c.library, isNull);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    await _tap(tester, find.byKey(const Key('v3-profile-expand-42')));
+    await _tap(tester, find.byKey(const Key('v3-node-star-1')));
+    expect(api.calls, ['pick 1']);
+    expect(c.library?.id, _lib);
+
+    final fresh = _Api(fresh: true, subscription: false);
+    final c2 = await _start(fresh);
+    await _pump(tester, c2);
+    await _open(tester, 'profiles');
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byKey(const Key('v3-library-card')),
+        matching: find.text(tr('节点库')),
+      ),
+    );
+    expect(fresh.calls, ['ensure']);
+    expect(c2.selectedProfileId, _lib);
+    expect(find.byKey(const Key('v3-rule-source-dropdown')), findsOneWidget);
   });
 
   testWidgets('dragging a library node onto another reorders the library', (

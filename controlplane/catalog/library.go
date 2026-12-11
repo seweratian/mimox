@@ -37,8 +37,8 @@ func ensureLibrary(ctx context.Context, tx *sql.Tx) (int64, error) {
 	return id, nil
 }
 
-// AddLibraryPick appends an existing node to the library's members. A node
-// already there keeps its place.
+// AddLibraryPick appends an existing node to the library, making the
+// library on the first pick. A node already there keeps its place.
 func (s *Store) AddLibraryPick(ctx context.Context, nodeID int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		var exists bool
@@ -47,6 +47,10 @@ func (s *Store) AddLibraryPick(ctx context.Context, nodeID int64) error {
 		}
 		if !exists {
 			return fmt.Errorf("library pick node: %w", sql.ErrNoRows)
+		}
+		// The first pick makes the library, as an own-node import does.
+		if _, err := ensureLibrary(ctx, tx); err != nil {
+			return err
 		}
 		return addPick(ctx, tx, nodeID)
 	})
