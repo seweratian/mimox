@@ -106,9 +106,11 @@ extension V3Home on V3Controller {
     if (s != null && (s.active != null || s.status != 'Idle')) {
       return disconnect;
     }
-    final target = selectedProfileId;
+    final target = profiles
+        .where((p) => p.id == selectedProfileId && isRunnable(p))
+        .firstOrNull;
     if (target == null) return null;
-    return () => connect(target);
+    return () => connect(target.id);
   }
 
   /// A node's delay as the pills show it: null untested, -1 failed.

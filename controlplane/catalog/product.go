@@ -259,10 +259,11 @@ func (s *Store) PatchProfile(ctx context.Context, id int64, edit ProfilePatch) e
 			}
 			if solo != nil {
 				var owner int64
-				if err := tx.QueryRowContext(ctx, `SELECT owner_profile FROM nodes WHERE id=?`, *solo).Scan(&owner); err != nil {
+				var source string
+				if err := tx.QueryRowContext(ctx, `SELECT owner_profile,source FROM nodes WHERE id=?`, *solo).Scan(&owner, &source); err != nil {
 					return fmt.Errorf("read solo node: %w", err)
 				}
-				if owner != id {
+				if owner != id || source != "user" {
 					return fmt.Errorf("%w: a single node must be an own node of the library", ErrInvalidEdit)
 				}
 			}

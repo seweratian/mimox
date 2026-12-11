@@ -132,6 +132,9 @@ func (f HTTPFetcher) Fetch(ctx context.Context, r FetchRequest) (FetchResult, er
 			}
 			n = int64(f)
 		}
+		if n < 0 { // a negative count or expiry is unknown, not stored
+			continue
+		}
 		switch strings.ToLower(strings.TrimSpace(key)) {
 		case "upload":
 			out.Upload = &n

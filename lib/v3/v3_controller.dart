@@ -117,6 +117,31 @@ class V3Controller extends ChangeNotifier {
 
   V3Profile? get library => profiles.where((p) => p.isLibrary).firstOrNull;
 
+  /// Whether [p] has something to run: a library needs a member or a
+  /// single own node; an empty library only holds rule choices.
+  bool isRunnable(V3Profile p) =>
+      !p.isLibrary || (p.nodeCount ?? 0) > 0 || p.soloNode != null;
+
+  /// Something the power button or the tray could start.
+  bool get hasRunnableProfile => profiles.any(isRunnable);
+
+  /// The catalog holds something of the user's; an empty library does not
+  /// count, so it hides no migration prompt and needs no overwrite warning.
+  bool get hasUserData =>
+      hasRunnableProfile || (libraryDetail?.ownNodes.isNotEmpty ?? false);
+
+  /// Whether this client may make [p] (with [soloNode] for the library)
+  /// the profile in use: it must be runnable then, a live session needs
+  /// `session.submit` for the switch, and changing the library's single
+  /// node needs `profile.update`.
+  bool canActivateProfile(V3Profile p, {String? soloNode}) {
+    if (p.isLibrary && soloNode == null && (p.nodeCount ?? 0) == 0) {
+      return false;
+    }
+    if (live && !allows('session.submit')) return false;
+    return !p.isLibrary || p.soloNode == soloNode || allows('profile.update');
+  }
+
   /// The system proxy chosen: what the session requests while live, the
   /// pre-selection otherwise.
   bool get wantSystemProxy => live
@@ -269,16 +294,16 @@ class V3Controller extends ChangeNotifier {
   String? _transportError;
 
   Future<void> _loadProfiles() async {
+    // The detail shown may be the library's without it being selected.
+    final shown = selectedProfileDetail?.profile.id;
     profiles = await api.profiles();
     final selected = selectedProfileId;
     if (selected == null || !profiles.any((p) => p.id == selected)) {
       selectedProfileId = _defaultProfile()?.id;
-      selectedProfileDetail = null;
       preview = null;
     }
-    if (selectedProfileId != null && selectedProfileDetail == null) {
-      selectedProfileDetail = await api.profileDetail(selectedProfileId!);
-    }
+    final show = profiles.any((p) => p.id == shown) ? shown : selectedProfileId;
+    selectedProfileDetail = show == null ? null : await api.profileDetail(show);
     final lib = library;
     libraryDetail = lib == null ? null : await api.profileDetail(lib.id);
     nodeLists.removeWhere((id, _) => !profiles.any((p) => p.id == id));
@@ -288,12 +313,13 @@ class V3Controller extends ChangeNotifier {
   }
 
   /// What the power button starts with nothing chosen: the profile in use,
-  /// else the first subscription or file, else a library with nodes.
+  /// else the first subscription or file, else a library that can run
+  /// (members, or a single own node).
   V3Profile? _defaultProfile() {
     final active = sessionSnapshot?.active?.profileId;
     return profiles.where((p) => p.id == active).firstOrNull ??
         profiles.where((p) => !p.isLibrary).firstOrNull ??
-        profiles.where((p) => (p.nodeCount ?? 0) > 0).firstOrNull;
+        profiles.where(isRunnable).firstOrNull;
   }
 
   /// A refresh tick and a command can read the session at once; only the
@@ -421,17 +447,27 @@ class V3Controller extends ChangeNotifier {
     );
   }
 
-  /// Tapping a profile card: switches to it while connected; otherwise it
-  /// becomes what the power button starts. For the library, [soloNode]
-  /// runs one own node alone, and null the whole library.
+  /// Tapping a profile card: switches to it while a deployment is live
+  /// (also while it is being repaired); otherwise it becomes what the power
+  /// button starts. For the library, [soloNode] runs one own node alone,
+  /// and null the whole library. Refused, with nothing changed, when
+  /// [canActivateProfile] says no: a stored single node never differs from
+  /// what runs.
   Future<void> useProfile(String profileId, {String? soloNode}) =>
       _guard(() async {
         final p = profiles.where((x) => x.id == profileId).firstOrNull;
+        if (p != null && !canActivateProfile(p, soloNode: soloNode)) {
+          throw V3ApiException(
+            0,
+            'Forbidden',
+            'this profile cannot be used from this client now',
+          );
+        }
         if (p != null && p.isLibrary && p.soloNode != soloNode) {
           await api.updateProfile(profileId, {'soloNode': soloNode});
           await _loadProfiles();
         }
-        if (serving) {
+        if (live) {
           await _connect(profileId);
         }
         selectedProfileId = profileId;
@@ -439,15 +475,15 @@ class V3Controller extends ChangeNotifier {
         selectedProfileDetail = await api.profileDetail(profileId);
       });
 
-  /// Makes the node library if there is none yet and selects it, so its
-  /// rule source can be set before it has nodes. Only on the user's
-  /// request: a fresh install keeps an empty catalog until then (the first
-  /// pick or own-node import makes the library on the daemon's side).
+  /// Makes the node library if there is none yet and shows it, so its
+  /// rule source can be set before it has nodes. It is not selected: an
+  /// empty library is not something to start. Only on the user's request:
+  /// a fresh install keeps an empty catalog until then (the first pick or
+  /// own-node import makes the library on the daemon's side).
   Future<void> ensureLibrary() => _guard(() async {
     final id = await api.ensureLibrary();
-    selectedProfileId = id;
-    selectedProfileDetail = null;
     preview = null;
+    selectedProfileDetail = await api.profileDetail(id);
     await _loadProfiles();
   });
 
@@ -463,29 +499,54 @@ class V3Controller extends ChangeNotifier {
   }
 
   Future<void> addToLibrary(String nodeId) =>
-      _catalogEdit(() => api.addLibraryPick(nodeId));
+      _libraryEdit(() => api.addLibraryPick(nodeId));
 
   Future<void> removeFromLibrary(String nodeId) =>
-      _catalogEdit(() => api.removeLibraryPick(nodeId));
+      _libraryEdit(() => api.removeLibraryPick(nodeId));
 
   Future<void> reorderLibrary(List<String> nodeIds) =>
-      _catalogEdit(() => api.reorderLibraryPicks(nodeIds));
+      _libraryEdit(() => api.reorderLibraryPicks(nodeIds));
 
   /// Stores share links as own nodes ([pick]: also in the library). Null
   /// when the daemon refused them all.
   Future<V3OwnImport?> importLinks(String text, {required bool pick}) async {
     V3OwnImport? result;
-    await _catalogEdit(() async {
+    Future<void> edit() async {
       result = await api.importOwnNodes(text, pick: pick);
-    });
+    }
+
+    await (pick ? _libraryEdit(edit) : _catalogEdit(edit));
     return result;
   }
 
   /// A catalog change, then every list the profiles page shows.
   Future<void> _catalogEdit(Future<void> Function() edit) => _guard(() async {
     await edit();
-    selectedProfileDetail = null;
     await _loadProfiles();
+  });
+
+  /// A change to the library's members. When the whole library is what
+  /// runs, the running deployment follows it with a switch; a library left
+  /// empty is not compiled, and the user is told to add a node or
+  /// disconnect.
+  Future<void> _libraryEdit(Future<void> Function() edit) => _guard(() async {
+    await edit();
+    await _loadProfiles();
+    final lib = library;
+    if (lib == null ||
+        !live ||
+        sessionSnapshot?.active?.profileId != lib.id ||
+        lib.soloNode != null) {
+      return;
+    }
+    if ((lib.nodeCount ?? 0) == 0) {
+      throw V3ApiException(
+        0,
+        'LibraryEmpty',
+        'the node library is now empty; add a node or disconnect',
+      );
+    }
+    if (allows('session.submit')) await _connect(lib.id);
   });
 
   /// Applies a finished subscription refresh to the live deployment.
@@ -686,9 +747,7 @@ class V3Controller extends ChangeNotifier {
         enabled: enabled,
         priority: priority,
       );
-      if (selectedProfileId != null) {
-        selectedProfileDetail = await api.profileDetail(selectedProfileId!);
-      }
+      await _reloadShown();
       ok = true;
     });
     return ok;
@@ -698,9 +757,7 @@ class V3Controller extends ChangeNotifier {
     var ok = false;
     await _guard(() async {
       await api.deleteOverride(id);
-      if (selectedProfileId != null) {
-        selectedProfileDetail = await api.profileDetail(selectedProfileId!);
-      }
+      await _reloadShown();
       ok = true;
     });
     return ok;
@@ -713,8 +770,8 @@ class V3Controller extends ChangeNotifier {
     var ok = false;
     await _guard(() async {
       await api.updateProfile(profileId, {'ruleSource': ruleSource});
-      if (selectedProfileId == profileId) {
-        selectedProfileDetail = await api.profileDetail(profileId);
+      if (selectedProfileDetail?.profile.id == profileId) {
+        await _reloadShown();
       }
       ok = true;
     });
@@ -741,8 +798,8 @@ class V3Controller extends ChangeNotifier {
         userSet: userSet,
         remove: remove,
       );
-      if (selectedProfileId == profileId) {
-        selectedProfileDetail = await api.profileDetail(profileId);
+      if (selectedProfileDetail?.profile.id == profileId) {
+        await _reloadShown();
       }
       ok = true;
     });
@@ -765,9 +822,7 @@ class V3Controller extends ChangeNotifier {
         favorite: favorite,
         hidden: hidden,
       );
-      if (selectedProfileId != null) {
-        selectedProfileDetail = await api.profileDetail(selectedProfileId!);
-      }
+      await _reloadShown();
       ok = true;
     });
     return ok;
@@ -794,6 +849,12 @@ class V3Controller extends ChangeNotifier {
       await Future.wait([_loadProfiles(), _loadSnapshot(), _loadSettings()]);
     });
     return result;
+  }
+
+  /// Re-reads the profile the details show.
+  Future<void> _reloadShown() async {
+    final id = selectedProfileDetail?.profile.id ?? selectedProfileId;
+    selectedProfileDetail = id == null ? null : await api.profileDetail(id);
   }
 
   Future<void> _command(

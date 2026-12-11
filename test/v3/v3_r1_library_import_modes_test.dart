@@ -10,6 +10,7 @@ import 'package:mimox/ui/theme.dart';
 import 'package:mimox/v3/v3_app.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_home_model.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,13 +21,29 @@ const _lib = '900';
 /// with one own node (7); [fresh], no library yet: the first pick or
 /// own-node import makes it, as mimoxd does.
 class _Api implements V3Api {
-  _Api({this.privileged, this.fresh = false, this.subscription = true})
-    : libraryMade = !fresh {
+  _Api({
+    this.privileged,
+    this.fresh = false,
+    this.subscription = true,
+    this.operations,
+    this.usage = const {},
+  }) : libraryMade = !fresh {
     if (!fresh) own.add('7');
   }
 
   final Map<String, dynamic>? privileged;
   final bool fresh;
+
+  /// What hello offers; null: every library operation.
+  final List<String>? operations;
+
+  /// Replaces the subscription's usage and expiry fields.
+  final Map<String, String> usage;
+
+  /// A deployment runs but its core is down: live, not serving.
+  var degraded = false;
+  var activeProfile = _sub;
+  final migrations = <bool>[];
 
   /// Whether the catalog holds the subscription.
   final bool subscription;
@@ -60,13 +77,15 @@ class _Api implements V3Api {
   @override
   Future<V3Hello> hello() async => V3Hello.fromJson({
     'version': 'v1',
-    'operations': [
-      'library.ensure',
-      'library.import',
-      'library.pick',
-      'library.unpick',
-      'library.reorder',
-    ],
+    'operations':
+        operations ??
+        [
+          'library.ensure',
+          'library.import',
+          'library.pick',
+          'library.unpick',
+          'library.reorder',
+        ],
     'capabilities': {'systemProxySupported': true, 'privileged': ?privileged},
   });
 
@@ -100,6 +119,7 @@ class _Api implements V3Api {
         'infoExpire': '1000000000',
         'lastUpdatedAt': '1700000000000',
         'lastError': 'FetchFailed',
+        ...usage,
       }),
   ];
 
@@ -181,17 +201,24 @@ class _Api implements V3Api {
     'eventSeq': '1',
     'generation': '1',
     'catalogEpoch': '1',
-    'status': active ? 'Active' : 'Idle',
+    'status': !active
+        ? 'Idle'
+        : degraded
+        ? 'Degraded'
+        : 'Active',
     if (active)
       'active': {
         'deploymentId': 'd1',
         'planId': 'p1',
-        'profileId': _sub,
+        'profileId': activeProfile,
         'mixedPort': 43001,
       },
     'capabilities': {'systemProxySupported': true, 'privileged': ?privileged},
     'resources': {
-      'core': {'requested': active, 'observed': active ? 'on' : 'off'},
+      'core': {
+        'requested': active,
+        'observed': active && !degraded ? 'on' : 'off',
+      },
       'systemProxy': {'requested': false, 'observed': 'off'},
     },
   });
@@ -202,7 +229,10 @@ class _Api implements V3Api {
     V3Payload payload = const V3Payload(),
   ]) async {
     payloads.add((command, payload));
-    if (command == 'start' || command == 'switch') active = true;
+    if (command == 'start' || command == 'switch') {
+      active = true;
+      activeProfile = payload.profileId ?? activeProfile;
+    }
     if (command == 'stop') active = false;
     return V3Receipt.fromJson({
       'clientId': 'c',
@@ -212,6 +242,16 @@ class _Api implements V3Api {
       'generation': '2',
       'catalogEpoch': '1',
     });
+  }
+
+  @override
+  Future<V3LegacyMigrationResult> migrateLegacy({
+    required String dbPath,
+    String? legacyDataDir,
+    bool replace = false,
+  }) async {
+    migrations.add(replace);
+    return V3LegacyMigrationResult.fromJson({'catalogEpoch': '2'});
   }
 
   @override
@@ -233,8 +273,12 @@ class _Api implements V3Api {
       throw UnimplementedError('${invocation.memberName}');
 }
 
-Future<V3Controller> _start(_Api api) async {
-  final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+Future<V3Controller> _start(_Api api, {bool remote = false}) async {
+  final c = V3Controller(
+    api,
+    refreshEvery: const Duration(hours: 1),
+    remote: remote,
+  );
   addTearDown(c.dispose);
   await c.start();
   return c;
@@ -245,6 +289,7 @@ Future<void> _pump(
   V3Controller c, {
   V3UiPrefs? prefs,
   Size size = const Size(1280, 900),
+  bool legacy = false,
 }) async {
   tester.view
     ..physicalSize = size
@@ -256,7 +301,13 @@ Future<void> _pump(
       theme: buildMimoTheme(Brightness.light, palette: p.palette),
       home: V3Workbench(
         controller: c,
-        legacyDetector: () async => const [],
+        legacyDetector: () async => [
+          if (legacy)
+            const V3LegacyCandidate(
+              dbPath: '/legacy/mimox.sqlite',
+              legacyDataDir: '',
+            ),
+        ],
         prefs: p,
       ),
     ),
@@ -336,27 +387,7 @@ void main() {
     expect(c.profiles, isEmpty);
     expect(c.library, isNull);
 
-    tester.view
-      ..physicalSize = const Size(1280, 900)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final prefs = V3UiPrefs();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildMimoTheme(Brightness.light, palette: prefs.palette),
-        home: V3Workbench(
-          controller: c,
-          legacyDetector: () async => const [
-            V3LegacyCandidate(
-              dbPath: '/legacy/mimox.sqlite',
-              legacyDataDir: '',
-            ),
-          ],
-          prefs: prefs,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await _pump(tester, c, legacy: true);
     expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
 
     await _open(tester, 'profiles');
@@ -409,8 +440,177 @@ void main() {
       ),
     );
     expect(fresh.calls, ['ensure']);
-    expect(c2.selectedProfileId, _lib);
+    expect(c2.selectedProfileDetail?.profile.id, _lib);
     expect(find.byKey(const Key('v3-rule-source-dropdown')), findsOneWidget);
+  });
+
+  testWidgets('an empty library made on request starts nothing and keeps '
+      'the migration prompt', (tester) async {
+    final api = _Api(fresh: true, subscription: false);
+    final c = await _start(api);
+    await _pump(tester, c, legacy: true);
+    await _open(tester, 'profiles');
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byKey(const Key('v3-library-card')),
+        matching: find.text(tr('节点库')),
+      ),
+    );
+    expect(api.calls, ['ensure']);
+    expect(c.library?.id, _lib);
+    // Shown for its rules, not chosen as what the power button starts.
+    expect(c.selectedProfileId, isNull);
+    expect(c.hasRunnableProfile, isFalse);
+    expect(c.hasUserData, isFalse);
+    expect(c.togglePower, isNull);
+
+    await _open(tester, 'overview');
+    expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('v3-power')).first);
+    await tester.pumpAndSettle();
+    expect(api.payloads, isEmpty);
+
+    // Migrating over it needs no overwrite: the daemon backs nothing up.
+    await _open(tester, 'settings');
+    await tester.enterText(
+      find.byKey(const Key('v3-legacy-db-path')),
+      '/legacy/mimox.sqlite',
+    );
+    await _tap(tester, find.byKey(const Key('v3-legacy-migrate')));
+    expect(find.byKey(const Key('v3-legacy-replace-warning')), findsNothing);
+    await _tap(tester, find.byKey(const Key('v3-legacy-confirm')));
+    expect(api.migrations, [false]);
+  });
+
+  test(
+    'a library that runs one own node is chosen again after a restart',
+    () async {
+      final api = _Api(fresh: true, subscription: false)
+        ..libraryMade = true
+        ..own.add('7')
+        ..solo = '7';
+      final c = await _start(api);
+      expect(c.library?.nodeCount, 0);
+      expect(c.selectedProfileId, _lib);
+      expect(c.hasRunnableProfile, isTrue);
+      c.togglePower!();
+      await pumpEventQueue();
+      expect(api.payloads.single.$1, 'start');
+      expect(api.payloads.single.$2.profileId, _lib);
+    },
+  );
+
+  test('while a deployment is being repaired, a profile change switches it; '
+      'without the right to switch nothing is stored', () async {
+    final api = _Api()
+      ..active = true
+      ..degraded = true;
+    final c = await _start(api);
+    expect(c.live, isTrue);
+    expect(c.serving, isFalse);
+    await c.useProfile(_lib, soloNode: '7');
+    expect(api.calls, ['update $_lib 7']);
+    expect(api.payloads.single.$1, 'switch');
+    expect(api.payloads.single.$2.profileId, _lib);
+
+    final remote = _Api(operations: ['profile.update'])
+      ..active = true
+      ..degraded = true;
+    final r = await _start(remote, remote: true);
+    await r.useProfile(_lib, soloNode: '7');
+    expect(remote.calls, isEmpty);
+    expect(remote.solo, isNull);
+    expect(remote.payloads, isEmpty);
+    expect(r.lastErrorCode, 'Forbidden');
+  });
+
+  testWidgets('a remote viewer cannot use a card while connected; an '
+      'operator cannot clear the single node', (tester) async {
+    InkWell libraryTap() => tester.widget<InkWell>(
+      find
+          .descendant(
+            of: find.byKey(const Key('v3-library-card')),
+            matching: find.byType(InkWell),
+          )
+          .first,
+    );
+
+    final viewer = _Api()
+      ..picks.add('7')
+      ..active = true;
+    final v = await _start(viewer, remote: true);
+    expect(v.canActivateProfile(v.library!), isFalse);
+    await _pump(tester, v);
+    await _open(tester, 'profiles');
+    expect(libraryTap().onTap, isNull);
+    await tester.pumpWidget(const SizedBox());
+
+    final operator = _Api(operations: ['session.submit'])
+      ..picks.add('7')
+      ..solo = '7';
+    final o = await _start(operator, remote: true);
+    expect(o.canActivateProfile(o.library!), isFalse);
+    expect(o.canActivateProfile(o.library!, soloNode: '7'), isTrue);
+    await _pump(tester, o);
+    await _open(tester, 'profiles');
+    expect(libraryTap().onTap, isNull);
+    await o.useProfile(_lib);
+    expect(operator.calls, isEmpty);
+    expect(operator.solo, '7');
+  });
+
+  test('edits to the running library switch the deployment; emptying it '
+      'asks for a node or a disconnect', () async {
+    final api = _Api()
+      ..picks.addAll(['1', '7'])
+      ..active = true
+      ..activeProfile = _lib;
+    final c = await _start(api);
+    int switches() => api.payloads.where((p) => p.$1 == 'switch').length;
+
+    await c.addToLibrary('2');
+    expect(switches(), 1);
+    expect(api.payloads.last.$2.profileId, _lib);
+    await c.reorderLibrary(['7', '1', '2']);
+    expect(switches(), 2);
+    await c.removeFromLibrary('2');
+    expect(switches(), 3);
+    await c.importLinks(
+      'ss://YWVzLTEyOC1nY206eA@a.invalid:1#Paste',
+      pick: true,
+    );
+    expect(switches(), 4);
+    for (final id in ['1', '7', '8']) {
+      await c.removeFromLibrary(id);
+    }
+    expect(switches(), 6);
+    expect(c.lastErrorCode, 'LibraryEmpty');
+    expect(api.picks, isEmpty);
+  });
+
+  testWidgets('an out-of-range expiry and huge usage still draw the card', (
+    tester,
+  ) async {
+    final c = await _start(
+      _Api(
+        usage: {
+          'infoExpire': '10000000000000',
+          'infoUpload': '9223372036854775807',
+          'infoDownload': '9223372036854775807',
+          'infoTotal': '${10 << 30}',
+        },
+      ),
+    );
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    final card = find.byKey(const Key('v3-profile-card-42'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text(tr('未提供'))),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('dragging a library node onto another reorders the library', (

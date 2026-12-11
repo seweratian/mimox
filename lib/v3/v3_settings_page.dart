@@ -159,7 +159,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
     }
     // The daemon refuses to overwrite a catalog with data (CatalogNotEmpty)
     // unless replace is confirmed; it backs the catalog up first.
-    var replace = widget.c.profiles.isNotEmpty;
+    var replace = widget.c.hasUserData;
     if (await _confirmMigration(replace) != true || !mounted) return;
     var res = await widget.c.migrateLegacy(
       dbPath: dbPath,

@@ -215,7 +215,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
         if (!c.remote &&
             _legacyFound &&
             !_legacyBannerDismissed &&
-            c.profiles.isEmpty)
+            !c.hasUserData)
           V3LegacyBanner(
             onMigrate: _openMigration,
             onDismiss: () => setState(() => _legacyBannerDismissed = true),

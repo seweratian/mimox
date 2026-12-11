@@ -212,3 +212,37 @@ func TestRestoreRollsBackEarlierCacheReplacements(t *testing.T) {
 		t.Fatalf("previous cache was lost: %v", err)
 	}
 }
+
+func TestPrepareRestoreChecksTheLibraryAndItsSingleNode(t *testing.T) {
+	lib := func(id int, solo any) map[string]any {
+		return map[string]any{"id": id, "kind": "library", "name": "节点库", "soloNode": solo}
+	}
+	sub := map[string]any{"id": 2, "kind": "subscription", "name": "Sub"}
+	node := func(id, owner int, source string) map[string]any {
+		return map[string]any{"id": id, "ownerProfile": owner, "source": source, "type": "ss", "upstreamName": "n", "fpFull": "f", "fpCore": "c"}
+	}
+	cases := []struct {
+		name     string
+		profiles []map[string]any
+		nodes    []map[string]any
+		ok       bool
+	}{
+		{"own single node", []map[string]any{lib(1, 10), sub}, []map[string]any{node(10, 1, "user")}, true},
+		{"two libraries", []map[string]any{lib(1, nil), lib(3, nil)}, nil, false},
+		{"single node on a subscription", []map[string]any{lib(1, nil), {"id": 2, "kind": "subscription", "name": "Sub", "soloNode": 10}}, []map[string]any{node(10, 2, "subscription")}, false},
+		{"missing single node", []map[string]any{lib(1, 11)}, []map[string]any{node(10, 1, "user")}, false},
+		{"single node of another profile", []map[string]any{lib(1, 10), sub}, []map[string]any{node(10, 2, "user")}, false},
+		{"single node not the user's", []map[string]any{lib(1, 10)}, []map[string]any{node(10, 1, "subscription")}, false},
+	}
+	for _, c := range cases {
+		tables := fixtureTables()
+		tables["profiles"] = c.profiles
+		if c.nodes != nil {
+			tables["nodes"] = c.nodes
+		}
+		_, err := PrepareRestore(legacyZIP(t, tables, nil), "")
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}

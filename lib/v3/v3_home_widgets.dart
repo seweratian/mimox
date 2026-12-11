@@ -41,7 +41,7 @@ class V3ProfileChip extends StatelessWidget {
       ),
       child: InkWell(
         customBorder: const StadiumBorder(),
-        onTap: c.profiles.isEmpty ? null : () => _pick(context),
+        onTap: c.hasRunnableProfile ? () => _pick(context) : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(
@@ -98,17 +98,17 @@ class V3ProfileChip extends StatelessWidget {
                 size: 20,
               ),
               title: Text(p.name, overflow: TextOverflow.ellipsis),
+              enabled: c.canActivateProfile(p, soloNode: p.soloNode),
               onTap: () => Navigator.pop(context, p.id),
             ),
         ],
       ),
     );
     if (id == null || id == current) return;
-    if (c.sessionSnapshot?.active != null) {
-      if (c.allows('session.submit')) await c.connect(id);
-    } else {
-      await c.selectProfile(id);
-    }
+    // Switches while live, as a profile card does; the library keeps the
+    // single node it runs.
+    final p = c.profiles.where((p) => p.id == id).firstOrNull;
+    await c.useProfile(id, soloNode: p?.soloNode);
   }
 }
 

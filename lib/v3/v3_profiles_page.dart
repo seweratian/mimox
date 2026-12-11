@@ -172,6 +172,12 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   Future<void> _importFile() async {
     final file = await FilePicker.pickFile(dialogTitle: tr('选择 Clash YAML 文件'));
     if (file == null) return;
+    // A file past the daemon's limit is refused before it is read.
+    final limit = c.hello?.maxSourceBytes ?? 0;
+    if (limit > 0 && (await file.length() ?? 0) > limit) {
+      if (mounted) snack(context, tr('文件超过 {0}，无法导入', [fmtBytes(limit)]));
+      return;
+    }
     final bytes = await file.readAsBytes();
     if (!mounted) return;
     await c.importFile(bytes, name: file.name);
@@ -277,9 +283,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   nodes: own,
                   activeId: _soloInUse(lib),
                   canDrag: _canPick,
-                  onTap: lib != null && c.allows('profile.update')
-                      ? (n) => c.useProfile(lib.id, soloNode: n.id)
-                      : null,
+                  onTap: lib == null ? null : (n) => _runAlone(lib, n),
                   onDrag: (d) => setState(() => _dragging = d),
                   onAdd: _canPick ? (n) => _addToLibrary(n) : null,
                   onRemove: _canPick ? _removeFromLibrary : null,
@@ -397,6 +401,13 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     );
   }
 
+  /// A tap on own node [n]: the library runs it alone, when this client
+  /// may make that change now.
+  VoidCallback? _runAlone(V3Profile lib, V3Node n) =>
+      c.busy || !c.canActivateProfile(lib, soloNode: n.id)
+      ? null
+      : () => c.useProfile(lib.id, soloNode: n.id);
+
   /// The own node the library runs alone, when the library is the one in
   /// use (or chosen for the next connect).
   String? _soloInUse(V3Profile? lib) =>
@@ -420,8 +431,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     // An empty library cannot run: a tap opens it to set its rules.
     final VoidCallback? tap = c.busy || whole
         ? null
-        : picks != null && picks.isNotEmpty
-        ? () => c.useProfile(lib!.id)
+        : lib != null && (lib.nodeCount ?? 0) > 0
+        ? (c.canActivateProfile(lib) ? () => c.useProfile(lib.id) : null)
         : c.supports('library.ensure')
         ? c.ensureLibrary
         : null;
@@ -507,11 +518,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       activeId: _soloInUse(lib),
                       canDrag: c.supports('library.reorder'),
                       // Only an own node can run alone.
-                      onTap: c.allows('profile.update')
-                          ? (n) => n.source == 'user'
-                                ? c.useProfile(lib!.id, soloNode: n.id)
-                                : null
-                          : null,
+                      onTap: (n) =>
+                          n.source == 'user' ? _runAlone(lib!, n) : null,
                       onReorder: c.supports('library.reorder')
                           ? c.reorderLibrary
                           : null,
@@ -875,10 +883,13 @@ class _SubscriptionCard extends StatelessWidget {
     final inUse = c.sessionSnapshot?.active?.profileId == p.id;
     final selected = p.id == c.selectedProfileId;
     final open = nodes != null;
-    final used = p.infoUpload == null && p.infoDownload == null
+    // A negative figure is unknown; a sum past the 64-bit range saturates.
+    int? known(int? v) => v == null || v < 0 ? null : v;
+    final up = known(p.infoUpload), down = known(p.infoDownload);
+    final used = up == null && down == null
         ? null
-        : (p.infoUpload ?? 0) + (p.infoDownload ?? 0);
-    final total = p.infoTotal;
+        : _addSaturating(up ?? 0, down ?? 0);
+    final total = known(p.infoTotal);
     final ratio = used != null && total != null && total > 0
         ? (used / total).clamp(0.0, 1.0)
         : null;
@@ -891,7 +902,8 @@ class _SubscriptionCard extends StatelessWidget {
     String? expireSub;
     Color? expireColor;
     final e = p.infoExpire;
-    if (e == null) {
+    // Seconds; beyond what a date can hold it is unknown, as is a negative.
+    if (e == null || e < 0 || e > _maxExpireSeconds) {
       expireValue = tr('未提供');
     } else if (e == 0) {
       expireValue = tr('长期有效');
@@ -907,7 +919,8 @@ class _SubscriptionCard extends StatelessWidget {
     return _ActiveBorder(
       key: Key('v3-profile-card-${p.id}'),
       active: inUse || selected,
-      onTap: c.busy || (selected && (inUse || !c.serving))
+      onTap:
+          c.busy || (selected && (inUse || !c.live)) || !c.canActivateProfile(p)
           ? null
           : () => c.useProfile(p.id),
       child: Padding(
@@ -1107,7 +1120,9 @@ class _NodeList extends StatelessWidget {
   final List<V3Node> nodes;
   final ValueChanged<_Drag?> onDrag;
   final bool canDrag;
-  final ValueChanged<V3Node>? onTap;
+
+  /// What a tap on a node does; null for none.
+  final VoidCallback? Function(V3Node)? onTap;
   final ValueChanged<List<String>>? onReorder;
 
   /// Adds a node outside the library to it, or takes a member out.
@@ -1254,7 +1269,7 @@ class _NodeList extends StatelessWidget {
               ),
           ],
         ),
-        onTap: onTap == null ? null : () => onTap!(n),
+        onTap: onTap?.call(n),
       ),
     );
   }
@@ -1752,6 +1767,11 @@ List<(String, String)> _ruleTemplates() => [
 ];
 
 /// How [source] reads to the user.
+/// The latest moment a [DateTime] can hold, in seconds since the epoch.
+const _maxExpireSeconds = 8640000000000;
+
+int _addSaturating(int a, int b) => a > (-1 >>> 1) - b ? -1 >>> 1 : a + b;
+
 String _ruleSourceLabel(V3Controller c, String? source) {
   if (source == null) return tr('使用配置自身规则');
   for (final (value, label) in _ruleTemplates()) {

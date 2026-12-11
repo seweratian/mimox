@@ -121,10 +121,12 @@ class _TrayFakeApi implements V3Api {
     return V3ModeResult(mode: next, appliedLive: active);
   }
 
-  @override
-  Future<List<V3Profile>> profiles() async => const [
+  var profileList = const [
     V3Profile(id: '7', name: 'Office', kind: 'subscription'),
   ];
+
+  @override
+  Future<List<V3Profile>> profiles() async => profileList;
 
   @override
   Future<V3ProfileDetail> profileDetail(String profileId) async =>
@@ -265,6 +267,32 @@ void main() {
     expect(api.submitted.last.$1, 'stop');
     expect(tray.toolTip, 'MimoX · 未连接');
     expect(released, 0);
+  });
+
+  test('an empty node library is never started from the tray', () async {
+    final api = _TrayFakeApi()
+      ..profileList = const [
+        V3Profile(id: '900', name: '节点库', kind: 'library', nodeCount: 0),
+      ];
+    final controller = V3Controller(
+      api,
+      refreshEvery: const Duration(hours: 1),
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+    final tray = _FakeTrayBackend();
+    final shell = V3DesktopShell(
+      controller: controller,
+      onRelease: () async {},
+      window: _FakeWindowBackend(),
+      tray: tray,
+    );
+    addTearDown(shell.dispose);
+    await shell.init();
+    expect(tray.menu.firstWhere((e) => e.key == 'toggle').disabled, isTrue);
+    tray.onMenuItemClick?.call('toggle');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.submitted, isEmpty);
   });
 
   test('window close hides when closeToTray is true, and quits cleanly when false or via tray quit', () async {

@@ -274,7 +274,7 @@ class V3DesktopShell {
     final serving = controller.serving;
     final profileName = controller.activeProfileName;
     final mode = controller.runMode;
-    final hasProfiles = controller.profiles.isNotEmpty;
+    final hasProfiles = controller.hasRunnableProfile;
     if (serving != _lastServing ||
         profileName != _lastProfileName ||
         mode != _lastMode ||
@@ -288,7 +288,7 @@ class V3DesktopShell {
     final serving = controller.serving;
     final profileName = controller.activeProfileName;
     final mode = controller.runMode;
-    final hasProfiles = controller.profiles.isNotEmpty;
+    final hasProfiles = controller.hasRunnableProfile;
     _lastServing = serving;
     _lastProfileName = profileName;
     _lastMode = mode;
@@ -360,13 +360,15 @@ class V3DesktopShell {
       if (controller.serving) {
         unawaited(controller.disconnect());
       } else {
+        // An empty library is never started from the tray.
+        final runnable = controller.profiles.where(controller.isRunnable);
         final target =
-            controller.selectedProfileId ??
-            (controller.profiles.isNotEmpty
-                ? controller.profiles.first.id
-                : null);
+            runnable
+                .where((p) => p.id == controller.selectedProfileId)
+                .firstOrNull ??
+            runnable.firstOrNull;
         if (target != null) {
-          unawaited(controller.connect(target));
+          unawaited(controller.connect(target.id));
         }
       }
       return;

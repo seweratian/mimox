@@ -292,6 +292,18 @@ func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
+	// The library is refused as such, whether or not it is running.
+	profiles, err := s.store.Profiles(r.Context())
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	for _, p := range profiles {
+		if p.ID == int64(id) && p.Kind == "library" {
+			editError(w, catalog.ErrLibraryProtected)
+			return
+		}
+	}
 	state, err := s.coordinator.Inspect(r.Context())
 	if err != nil {
 		transportError(w, err)

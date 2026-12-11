@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/base64"
 	"errors"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -112,30 +113,47 @@ func parseWireGuardLink(body string) (Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u.userInfo == "" {
-		return nil, errors.New("missing private key")
-	}
 	q := u.query
 	p := nativeLinkBase("wireguard", u)
-	p["private-key"], p["udp"] = u.userInfo, true
-	pub := fallbackString(q["publickey"], fallbackString(q["public-key"], q["peer_public_key"]))
-	if pub == "" {
-		return nil, errors.New("missing peer public key")
+	private, err := wireGuardKey(u.userInfo)
+	if err != nil {
+		return nil, errors.New("invalid private key")
+	}
+	p["private-key"], p["udp"] = private, true
+	pub, err := wireGuardKey(fallbackString(q["publickey"], fallbackString(q["public-key"], q["peer_public_key"])))
+	if err != nil {
+		return nil, errors.New("invalid peer public key")
 	}
 	p["public-key"] = pub
-	copyNonempty(p, "pre-shared-key", fallbackString(q["presharedkey"], q["pre-shared-key"]))
-	for _, addr := range subscriptionCSV(fallbackString(q["address"], q["ip"])) {
-		ip, _, _ := strings.Cut(addr.(string), "/")
-		if strings.Contains(ip, ":") {
-			p["ipv6"] = ip
-		} else {
-			p["ip"] = ip
+	if raw := fallbackString(q["presharedkey"], q["pre-shared-key"]); raw != "" {
+		psk, err := wireGuardKey(raw)
+		if err != nil {
+			return nil, errors.New("invalid pre-shared key")
 		}
+		p["pre-shared-key"] = psk
+	}
+	for _, addr := range subscriptionCSV(fallbackString(q["address"], q["ip"])) {
+		ip, err := wireGuardAddress(addr.(string))
+		if err != nil {
+			return nil, err
+		}
+		key := "ip"
+		if ip.Is6() {
+			key = "ipv6"
+		}
+		if p[key] != nil {
+			return nil, errors.New("more than one interface address of a family")
+		}
+		p[key] = ip.String()
 	}
 	if p["ip"] == nil && p["ipv6"] == nil {
 		return nil, errors.New("missing interface address")
 	}
-	if mtu, err := strconv.ParseInt(q["mtu"], 10, 64); err == nil {
+	if raw := q["mtu"]; raw != "" {
+		mtu, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || mtu < 576 || mtu > 65535 {
+			return nil, errors.New("invalid MTU")
+		}
 		p["mtu"] = mtu
 	}
 	if raw := q["reserved"]; raw != "" {
@@ -146,6 +164,37 @@ func parseWireGuardLink(body string) (Config, error) {
 		p["reserved"] = reserved
 	}
 	return p, nil
+}
+
+// wireGuardKey reads a 32-byte Curve25519 key in standard base64, or the
+// URL-safe form a link may carry, and returns it in standard base64.
+func wireGuardKey(raw string) (string, error) {
+	raw = strings.ReplaceAll(raw, " ", "+") // a query decodes + as a space
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		decoded, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(raw, "="))
+	}
+	if err != nil || len(decoded) != 32 {
+		return "", errors.New("invalid key")
+	}
+	return base64.StdEncoding.EncodeToString(decoded), nil
+}
+
+// wireGuardAddress reads an interface address, with or without a prefix.
+func wireGuardAddress(raw string) (netip.Addr, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.Contains(raw, "/") {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return netip.Addr{}, errors.New("invalid interface address")
+		}
+		return prefix.Addr(), nil
+	}
+	ip, err := netip.ParseAddr(raw)
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, errors.New("invalid interface address")
+	}
+	return ip, nil
 }
 
 func wireGuardReserved(raw string) ([]any, error) {
