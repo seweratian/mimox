@@ -12,14 +12,15 @@ import (
 	"github.com/dop251/goja"
 )
 
-// A script's memory is bounded four ways. One script runs at a time, so
-// the process-wide allocation count below is, in practice, the script's.
-// No string may grow past the output limit: the patched Goja in
-// third_party/goja throws RangeError instead of building it. Built-ins
-// that allocate a large array or buffer in one Go call, where Interrupt
-// cannot reach, refuse sizes past fixed caps before allocating. Everything
-// else is caught by the monitor, which interrupts the script once it has
-// allocated maxScriptAllocBytes.
+// A script's memory is bounded four ways. The patched Goja in
+// third_party/goja throws RangeError rather than build a string past the
+// output limit or an array past maxArrayLength in one Go call. The guards
+// below do the same for buffers and for the Go loops that walk every index
+// of an array, holes included. Everything else is caught by the monitor,
+// which interrupts the script once maxScriptAllocBytes have been allocated.
+// The monitor reads the process-wide allocation count, shared with the rest
+// of mimoxd: one script runs at a time, so it is mostly the script's, and
+// other work can only end a script early, never let it allocate more.
 var (
 	// maxScriptAllocBytes is what one script, its output serialization
 	// included, may allocate. A variable only so tests can lower it.
@@ -29,12 +30,16 @@ var (
 
 const (
 	maxBufferBytes = 8 << 20 // bytes one ArrayBuffer or typed array may hold
-	maxArrayLength = 1 << 20 // elements one Array(n), Array.from, fill or join may cover
+	maxArrayLength = 1 << 20 // elements a built-in may build, fill, join or walk
 )
 
 // A string longer than the output may hold is of no use to a script, and
-// at two bytes a code unit stays well inside the allocation budget.
-func init() { goja.MaxStringLength = maxConfigBytes }
+// at two bytes a code unit stays well inside the allocation budget; so is
+// an array of maxArrayLength values.
+func init() {
+	goja.MaxStringLength = maxConfigBytes
+	goja.MaxArrayLength = maxArrayLength
+}
 
 var errScriptMemoryLimit = errors.New("script exceeded memory limit")
 
@@ -91,7 +96,7 @@ func watchAllocations(vm *goja.Runtime, over *atomic.Bool) (stop func()) {
 }
 
 // memoryGuards replaces, before any script runs, the built-ins that can
-// allocate a large array or buffer in a single Go call. Each converts its
+// allocate a large buffer, or walk a long array, in a single Go call. Each converts its
 // arguments once, checks the size and hands the converted values on, so a
 // valueOf cannot pass the check with one size and allocate with another.
 // The originals stay reachable only inside this closure.
@@ -124,7 +129,7 @@ const guardJoin = (proto, lengthOf, hold) => {
 		return apply(toLocale, this, args);
 	}}.toLocaleString);
 };
-const arrays = Array.prototype, from = Array.from;
+const arrays = Array.prototype;
 guardJoin(arrays, o => o == null ? 0 : length(ObjectCtor(o).length),
 	(o, n) => isArray(o) || o == null ? o : fixed(ObjectCtor(o), n));
 method(arrays, "fill", {fill(value, start, end) {
@@ -137,14 +142,6 @@ method(arrays, "fill", {fill(value, start, end) {
 	for (; k < last; k++) o[k] = value;
 	return o;
 }}.fill);
-method(Array, "from", {from(items, ...rest) {
-	if (items != null && typeof ObjectCtor(items)[iterator] !== "function") {
-		const n = length(ObjectCtor(items).length);
-		if (n > maxLength) throw limit();
-		items = fixed(ObjectCtor(items), n);
-	}
-	return apply(from, this, [items, ...rest]);
-}}.from);
 
 // Constructors become proxies that check their arguments; each prototype's
 // constructor points at the proxy, so no instance leads back to the original.
@@ -161,10 +158,6 @@ const guard = (Target, check) => {
 		return (typeof v === "object" && v !== null || typeof v === "function") && apply(isPrototypeOf, this.prototype, [v]);
 	}}[hasInstance], configurable: true});
 };
-guard(Array, args => {
-	if (args.length === 1 && typeof args[0] === "number" && args[0] > maxLength) throw limit();
-	return args;
-});
 const index = v => v === undefined ? 0 : integer(v);
 guard(ArrayBuffer, args => {
 	const n = index(args[0]);

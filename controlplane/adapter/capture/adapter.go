@@ -110,6 +110,16 @@ type boundStore struct {
 func (b boundStore) Read() (Snapshot, error)           { return b.ReadContext(b.ctx) }
 func (b boundStore) Write(field string, v Value) error { return b.WriteContext(b.ctx, field, v) }
 
+// Notify follows the call's context too when the store can, so a canceled
+// or spent operation does not wait out a notify timeout of its own.
+func (b boundStore) Notify() {
+	if n, ok := b.ContextStore.(interface{ NotifyContext(context.Context) }); ok {
+		n.NotifyContext(b.ctx)
+		return
+	}
+	b.ContextStore.Notify()
+}
+
 // operationBudget bounds one whole Observe, Apply, Release or Repair:
 // the lock wait and every read and write it makes share one deadline, so
 // a slow settings tool cannot stretch an operation call by call. A caller

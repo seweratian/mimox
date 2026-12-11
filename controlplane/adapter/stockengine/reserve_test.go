@@ -77,10 +77,14 @@ func TestReservePortSharesTCPAndUDPUnderLoad(t *testing.T) {
 }
 
 // faultyListener binds real sockets but refuses the second protocol on a
-// port picked for the first, and counts what stays open.
+// port picked for the first, and counts what stays open. With
+// excludeTCPPicks, only UDP on a port the system picked for TCP is refused,
+// as if every such port sat in a UDP exclusion.
 type faultyListener struct {
 	net.ListenConfig
 	refuseUDPOnPort, refuseTCPOnPort error
+	excludeTCPPicks                  error
+	tcpPicks                         sync.Map // port string → true
 	open                             atomic.Int32
 }
 
@@ -117,6 +121,9 @@ func (f *faultyListener) Listen(ctx context.Context, network, addr string) (net.
 	if err != nil {
 		return nil, err
 	}
+	if _, port, _ := net.SplitHostPort(addr); port == "0" {
+		f.tcpPicks.Store(strconv.Itoa(l.Addr().(*net.TCPAddr).Port), true)
+	}
 	f.open.Add(1)
 	return countedListener{l, &counted{Closer: l, count: &f.open}}, nil
 }
@@ -124,6 +131,8 @@ func (f *faultyListener) Listen(ctx context.Context, network, addr string) (net.
 func (f *faultyListener) ListenPacket(ctx context.Context, network, addr string) (net.PacketConn, error) {
 	if _, port, _ := net.SplitHostPort(addr); port != "0" && f.refuseUDPOnPort != nil {
 		return nil, f.refuseUDPOnPort
+	} else if _, picked := f.tcpPicks.Load(port); picked && f.excludeTCPPicks != nil {
+		return nil, f.excludeTCPPicks
 	}
 	p, err := f.ListenConfig.ListenPacket(ctx, network, addr)
 	if err != nil {
@@ -134,9 +143,9 @@ func (f *faultyListener) ListenPacket(ctx context.Context, network, addr string)
 }
 
 // Windows excludes UDP ranges apart from TCP ones: a TCP-first pair never
-// works, so the UDP-first order has to.
+// works, so another order has to.
 func TestReservePortBindsUDPFirstWhenTCPFirstKeepsFailing(t *testing.T) {
-	f := &faultyListener{refuseUDPOnPort: errors.New("udp port excluded")}
+	f := &faultyListener{excludeTCPPicks: errors.New("udp port excluded")}
 	port, held, err := reservePort(t.Context(), f, true)
 	if err != nil || port == 0 {
 		t.Fatalf("reservePort = %d, %v", port, err)
@@ -169,5 +178,117 @@ func TestReservePortKeepsTheSystemErrorAndClosesWhatItHeld(t *testing.T) {
 	}
 	if n := f.open.Load(); n != 0 {
 		t.Fatalf("%d sockets left open after cancel", n)
+	}
+}
+
+// fakeNet hands out ports for ":0" in order from one block per protocol,
+// as Windows does from its dynamic range, and refuses each protocol in the
+// block the other protocol's picks come from: TCP picks sit in a UDP
+// exclusion and UDP picks in a TCP one. No real socket is opened.
+type fakeNet struct {
+	mu       sync.Mutex
+	next     map[string]int  // network → next ":0" port
+	excluded map[string]int  // network → first port of its excluded block
+	bound    map[string]bool // network/port
+	open     int
+}
+
+func newFakeNet() *fakeNet {
+	return &fakeNet{
+		next:     map[string]int{"tcp4": 50700, "udp4": 49700},
+		excluded: map[string]int{"tcp4": 49700, "udp4": 50700},
+		bound:    map[string]bool{},
+	}
+}
+
+func (f *fakeNet) bind(network, addr string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, p, _ := net.SplitHostPort(addr)
+	port, _ := strconv.Atoi(p)
+	if port == 0 {
+		port = f.next[network]
+		f.next[network]++
+	}
+	if low := f.excluded[network]; port >= low && port < low+100 {
+		return 0, errExcluded
+	}
+	key := network + "/" + strconv.Itoa(port)
+	if f.bound[key] {
+		return 0, errors.New("address in use")
+	}
+	f.bound[key] = true
+	f.open++
+	return port, nil
+}
+
+func (f *fakeNet) release(network string, port int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := network + "/" + strconv.Itoa(port)
+	if !f.bound[key] {
+		return errors.New("closed twice")
+	}
+	delete(f.bound, key)
+	f.open--
+	return nil
+}
+
+type fakeTCP struct {
+	f    *fakeNet
+	port int
+}
+
+func (l fakeTCP) Accept() (net.Conn, error) { return nil, errors.New("fake") }
+func (l fakeTCP) Close() error              { return l.f.release("tcp4", l.port) }
+func (l fakeTCP) Addr() net.Addr            { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: l.port} }
+
+type fakeUDP struct {
+	net.PacketConn // nil: only LocalAddr and Close are used
+	f              *fakeNet
+	port           int
+}
+
+func (p fakeUDP) Close() error        { return p.f.release("udp4", p.port) }
+func (p fakeUDP) LocalAddr() net.Addr { return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: p.port} }
+
+func (f *fakeNet) Listen(_ context.Context, network, addr string) (net.Listener, error) {
+	port, err := f.bind(network, addr)
+	if err != nil {
+		return nil, err
+	}
+	return fakeTCP{f, port}, nil
+}
+
+func (f *fakeNet) ListenPacket(_ context.Context, network, addr string) (net.PacketConn, error) {
+	port, err := f.bind(network, addr)
+	if err != nil {
+		return nil, err
+	}
+	return fakeUDP{f: f, port: port}, nil
+}
+
+// When every port the system picks sits in the other protocol's excluded
+// block, the attempts that take the system's pick all fail, and a random
+// port below the dynamic range gets out of the block.
+func TestReservePortEscapesContiguousExcludedBlock(t *testing.T) {
+	f := newFakeNet()
+	port, held, err := reservePort(t.Context(), f, true)
+	if err != nil {
+		t.Fatalf("reservePort = %v", err)
+	}
+	if port < randomPortLow || port >= randomPortHigh || len(held) != 2 {
+		t.Fatalf("reservePort = %d with %d sockets, want a random port held twice", port, len(held))
+	}
+	if f.open != 2 {
+		t.Fatalf("%d sockets open, want only the 2 held", f.open)
+	}
+	for _, c := range held {
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.open != 0 {
+		t.Fatalf("%d sockets left open", f.open)
 	}
 }

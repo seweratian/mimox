@@ -36,6 +36,7 @@ func setArrayLength(a *arrayObject, l int64) *arrayObject {
 }
 
 func arraySpeciesCreate(obj *Object, size int64) *Object {
+	toArrayAllocLen(size) // MimoX patch: map, slice, splice, whatever the species
 	if isArray(obj) {
 		v := obj.self.getStr("constructor", nil)
 		if constructObj, ok := v.(*Object); ok {
@@ -70,6 +71,7 @@ func (r *Runtime) newArrayValues(values []Value) *Object {
 }
 
 func (r *Runtime) newArrayLength(l int64) *Object {
+	toArrayAllocLen(l) // MimoX patch
 	return setArrayLength(r.newArrayObject(), l).val
 }
 
@@ -77,6 +79,9 @@ func (r *Runtime) builtin_newArray(args []Value, proto *Object) *Object {
 	l := len(args)
 	if l == 1 {
 		if al, ok := args[0].(valueInt); ok {
+			if al >= 0 {
+				toArrayAllocLen(int64(al)) // MimoX patch
+			}
 			return setArrayLength(r.newArray(proto), int64(al)).val
 		} else if f, ok := args[0].(valueFloat); ok {
 			al := int64(f)
@@ -311,6 +316,7 @@ func (r *Runtime) arrayproto_concat_append(a *Object, item Value) {
 		if aLength+length >= maxInt {
 			panic(r.NewTypeError("Invalid array length"))
 		}
+		toArrayAllocLen(aLength + length) // MimoX patch
 		for i := int64(0); i < length; i++ {
 			v := obj.self.getIdx(valueInt(i), nil)
 			if v != nil {
@@ -404,7 +410,7 @@ func (r *Runtime) arrayproto_sort(call FunctionCall) Value {
 		sort.Stable(&ctx)
 	} else {
 		length := toLength(o.self.getStr("length", nil))
-		a := make([]Value, 0, length)
+		a := make([]Value, 0, toArrayAllocLen(length)) // MimoX patch
 		for i := int64(0); i < length; i++ {
 			idx := valueInt(i)
 			if o.self.hasPropertyIdx(idx) {
@@ -445,6 +451,7 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 	if newLength >= maxInt {
 		panic(r.NewTypeError("Invalid array length"))
 	}
+	toArrayAllocLen(newLength) // MimoX patch
 	a := arraySpeciesCreate(o, actualDeleteCount)
 	if src := r.checkStdArrayObj(o); src != nil {
 		if dst := r.checkStdArrayObjWithProto(a); dst != nil {
@@ -539,6 +546,7 @@ func (r *Runtime) arrayproto_unshift(call FunctionCall) Value {
 		if newSize >= maxInt {
 			panic(r.NewTypeError("Invalid array length"))
 		}
+		toArrayAllocLen(newSize) // MimoX patch
 		if arr := r.checkStdArrayObjWithProto(o); arr != nil && newSize < math.MaxUint32 {
 			if int64(cap(arr.values)) >= newSize {
 				arr.values = arr.values[:newSize]
@@ -827,6 +835,7 @@ func (r *Runtime) arrayproto_filter(call FunctionCall) Value {
 	length := toLength(o.self.getStr("length", nil))
 	callbackFn := call.Argument(0).ToObject(r)
 	if callbackFn, ok := callbackFn.self.assertCallable(); ok {
+		toArrayAllocLen(length) // MimoX patch
 		a := arraySpeciesCreate(o, 0)
 		fc := FunctionCall{
 			This:      call.Argument(1),
@@ -1213,6 +1222,7 @@ func (r *Runtime) arrayproto_flat(call FunctionCall) Value {
 }
 
 func (r *Runtime) flattenIntoArray(target, source *Object, sourceLen, start, depth int64, mapperFunction func(FunctionCall) Value, thisArg Value) int64 {
+	toArrayAllocLen(start + sourceLen) // MimoX patch
 	targetIndex, sourceIndex := start, int64(0)
 	for sourceIndex < sourceLen {
 		p := intToValue(sourceIndex)
@@ -1351,7 +1361,7 @@ func (r *Runtime) arrayproto_toSorted(call FunctionCall) Value {
 		a = make([]Value, length)
 		copy(a, src.values)
 	} else {
-		a = make([]Value, 0, length)
+		a = make([]Value, 0, toArrayAllocLen(length)) // MimoX patch
 		for i := int64(0); i < length; i++ {
 			idx := valueInt(i)
 			a = append(a, nilSafe(o.self.getIdx(idx, nil)))
@@ -1528,6 +1538,7 @@ func (r *Runtime) array_from(call FunctionCall) Value {
 	} else {
 		arrayLike := items.ToObject(r)
 		l := toLength(arrayLike.self.getStr("length", nil))
+		toArrayAllocLen(l) // MimoX patch
 		if ctor != nil {
 			arr = ctor([]Value{intToValue(l)}, nil)
 		} else {

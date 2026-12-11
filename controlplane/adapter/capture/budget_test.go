@@ -165,6 +165,22 @@ func TestKDENotifyIsBounded(t *testing.T) {
 	})
 }
 
+// It follows the operation's context as well: once that is canceled, the
+// signal gives up at once instead of waiting out its own timeout.
+func TestKDENotifyFollowsTheOperationContext(t *testing.T) {
+	shorten(t, time.Minute, time.Minute, 5*time.Second)
+	r := &slowRunner{fakeRunner: kdeRunner(newFakeKDE(), "6"),
+		hold: func(name string, _ []string) bool { return name == "dbus-send" }}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	within(t, time.Second, "notify after the operation was canceled", func() {
+		boundStore{KDEStore{Runner: r}, ctx}.Notify()
+	})
+	if r.calls.Load() != 1 {
+		t.Fatalf("%d dbus-send calls, want 1", r.calls.Load())
+	}
+}
+
 // An authenticated GNOME HTTP proxy is never taken over: MimoX would leave
 // its account switched on over the local port and cannot restore it.
 func TestGnomeRefusesAnAuthenticatedProxyWithoutWriting(t *testing.T) {

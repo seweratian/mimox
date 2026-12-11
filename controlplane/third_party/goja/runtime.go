@@ -1327,6 +1327,21 @@ func safeMul(left, right int) int {
 // MIMOX-PATCH.md. Set it before any Runtime runs.
 var MaxStringLength = 1 << 29
 
+// MaxArrayLength bounds the elements a built-in may build or walk from an
+// array length a script controls: past it, RangeError instead of a Go slice
+// of that size or a Go loop over that many indices. Set it before any
+// Runtime runs. MimoX patch.
+var MaxArrayLength = 1 << 29
+
+// toArrayAllocLen checks a length taken from script against MaxArrayLength.
+// MimoX patch.
+func toArrayAllocLen(n int64) int {
+	if n < 0 || n > int64(MaxArrayLength) {
+		panic(rangeError("Invalid array length"))
+	}
+	return int(n)
+}
+
 func toStringLen(n int) int {
 	if n < 0 || n > MaxStringLength { // MimoX patch: upper bound
 		panic(rangeError("Invalid string length"))
@@ -2986,6 +3001,7 @@ func (ir *iteratorRecord) iterate(step func(Value)) {
 		if ir.next == nil {
 			panic(r.NewTypeError("iterator.next is missing or not a function"))
 		}
+		r.vm.checkInterrupt() // MimoX patch: spread, Array.from, new Set(...) loop here
 		value, valid := ir.stepValue()
 		if !valid {
 			break

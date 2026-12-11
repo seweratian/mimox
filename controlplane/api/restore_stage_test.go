@@ -199,3 +199,63 @@ func itoa(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+// A restore whose rollback cannot put a cache back keeps the journal and
+// refuses everything until a restart; once the obstacle is gone, the
+// restart puts every cache back and clears the stage and the journal.
+func TestRestoreRollbackFailureKeepsTheJournal(t *testing.T) {
+	srv, cacheDir, backup, before := cacheFixture(t)
+	block := func(name string) {
+		if err := os.MkdirAll(filepath.Join(cacheDir, name, "obstacle"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Once a.yaml is published, a directory takes its place, so the
+	// rollback cannot move the live a.yaml back, and another at c.yaml
+	// fails the publish, so the restore rolls back.
+	restoreCrashPoint = func(point string) bool {
+		if point == "cache:a.yaml:published" {
+			if err := os.Remove(filepath.Join(cacheDir, "a.yaml")); err != nil {
+				t.Error(err)
+			}
+			block("a.yaml")
+			block("c.yaml")
+		}
+		return false
+	}
+	t.Cleanup(func() { restoreCrashPoint = nil })
+	var refused Error
+	call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusServiceUnavailable, &refused)
+	restoreCrashPoint = nil
+	if refused.Code != "RecoveryRequired" {
+		t.Fatalf("import = %+v, want RecoveryRequired", refused)
+	}
+	stage := journalStage(t, srv)
+	if _, err := os.Stat(filepath.Join(cacheDir, stage.CacheStage, "old", "a.yaml")); err != nil {
+		t.Fatalf("the saved a.yaml is gone with the journal kept: %v", err)
+	}
+	if _, err := restart(t, srv, srv.store); err == nil {
+		t.Fatal("a restart with the obstacle in place reported success")
+	}
+	journalStage(t, srv) // still there
+
+	for _, name := range []string{"a.yaml", "c.yaml"} {
+		if err := os.RemoveAll(filepath.Join(cacheDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings, err := restart(t, srv, srv.store)
+	if err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
+	if got, want := readCaches(t, cacheDir), map[string]string{"a.yaml": "a live", "b.yaml": "b live"}; !mapsEqual(got, want) {
+		t.Fatalf("caches %v, want %v", got, want)
+	}
+	if left := leftovers(t, cacheDir, ".mimox-restore-"); len(left) != 0 {
+		t.Fatalf("recovery left %v", left)
+	}
+	if _, err := os.Lstat(srv.settings.journalPath()); !os.IsNotExist(err) {
+		t.Fatalf("journal after recovery: %v", err)
+	}
+	assertRestoreState(t, srv.store, settings, 23333, 2, before)
+}

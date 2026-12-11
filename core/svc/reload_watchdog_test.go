@@ -77,6 +77,45 @@ func TestReloadFailuresForChildProgramsAreReported(t *testing.T) {
 	}
 }
 
+// A process list that cannot be read is reported, not skipped, and the
+// report goes once the list can be read and the rules follow it again.
+func TestProcessListFailuresForChildProgramsAreReported(t *testing.T) {
+	e := &fakeEngine{}
+	var broken, game atomic.Bool
+	snap := func() ([]Proc, error) {
+		if broken.Load() {
+			return nil, errors.New("snapshot: access denied")
+		}
+		ps := []Proc{{PID: 10, PPID: 1, Created: 1, Path: `C:\L\Launcher.exe`}}
+		if game.Load() {
+			ps = append(ps, Proc{PID: 11, PPID: 10, Created: 2, Path: `E:\Game\game.exe`})
+		}
+		return ps, nil
+	}
+	h := &Handler{Engine: e, Dial: func(int) error { return nil }, Snapshot: snap, ChildEvery: 5 * time.Millisecond}
+	req := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Rules: []Rule{
+		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true},
+	}}
+	if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK {
+		t.Fatal(r.Error)
+	}
+	defer do(h, Request{Cmd: "stop"})
+
+	broken.Store(true)
+	r := waitStatus(t, h, "a failed process list is reported", func(r Response) bool { return r.ChildReload != "" })
+	if !r.Running || !strings.Contains(r.ChildReload, "access denied") {
+		t.Fatalf("status while the list fails %+v", r)
+	}
+	broken.Store(false) // the same programs as before it failed
+	waitStatus(t, h, "a list that works again clears it", func(r Response) bool { return r.ChildReload == "" && r.Running })
+	game.Store(true)
+	waitStatus(t, h, "the rules follow the child again", func(Response) bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return strings.Contains(e.last, "game.exe")
+	})
+}
+
 func TestReloadThatStopsTheEngineEndsTheRun(t *testing.T) {
 	for _, cmd := range []string{"start", "rules"} {
 		t.Run(cmd, func(t *testing.T) {
