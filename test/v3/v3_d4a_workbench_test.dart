@@ -388,9 +388,14 @@ void main() {
       // Overview enables live telemetry and displays traffic + totals.
       expect(controller.hasActiveTelemetryTimer, isTrue);
       expect(find.byKey(const Key('v3-overview-traffic')), findsOneWidget);
-      expect(find.textContaining('1.0 KB/s'), findsOneWidget);
-      expect(find.textContaining('20.0 KB/s'), findsOneWidget);
-      expect(find.textContaining('16.0 KB'), findsOneWidget);
+      // The rates also show in the hero and the sidebar card: read the
+      // session details' own traffic card.
+      final traffic = find.byKey(const Key('v3-overview-traffic'));
+      Finder inTraffic(String text) =>
+          find.descendant(of: traffic, matching: find.textContaining(text));
+      expect(inTraffic('1.0 KB/s'), findsOneWidget);
+      expect(inTraffic('20.0 KB/s'), findsOneWidget);
+      expect(inTraffic('16.0 KB'), findsOneWidget);
 
       // Switch to Connections tab.
       await tester.tap(find.byKey(const Key('v3-nav-connections')));

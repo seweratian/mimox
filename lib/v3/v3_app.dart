@@ -10,23 +10,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/desktop_frame.dart';
 import '../ui/theme.dart';
 import 'v3_client.dart';
-import 'v3_connections_page.dart';
 import 'v3_controller.dart';
 import 'v3_daemon_process.dart';
 import 'v3_deep_link.dart';
 import 'v3_desktop_shell.dart';
+import 'v3_home_shell.dart';
 import 'v3_host_bridge.dart';
-import 'v3_overview_page.dart';
-import 'v3_profiles_page.dart';
-import 'v3_proxies_page.dart';
 import 'v3_remote_devices.dart';
 import 'v3_remote_ui.dart';
-import 'v3_settings_page.dart';
+import 'v3_ui_prefs.dart';
 import 'v3_url_scheme.dart';
-import 'v3_widgets.dart';
 
+export 'v3_home_shell.dart' show V3Workbench;
 export 'v3_settings_page.dart'
     show V3LegacyCandidate, V3LegacyDetector, detectLegacyCandidates;
 
@@ -114,6 +112,9 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   V3RemoteDevice? _remoteDevice;
   V3Controller? _remoteController;
 
+  /// Theme, palette and home view; the defaults until read.
+  V3UiPrefs _prefs = V3UiPrefs();
+
   bool get _shouldUseDesktopShell =>
       widget.enableDesktopShell ??
       (V3DesktopShell.supported &&
@@ -154,6 +155,18 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     }
     unawaited(_connect());
     unawaited(_loadDevices());
+    unawaited(_loadPrefs());
+  }
+
+  Future<void> _loadPrefs() async {
+    final prefs = await V3UiPrefs.load();
+    if (!mounted) {
+      prefs.dispose();
+      return;
+    }
+    final old = _prefs;
+    setState(() => _prefs = prefs);
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 
   Future<void> _loadDevices() async {
@@ -323,6 +336,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     _links.dispose();
     _devices?.removeListener(_onDevicesChanged);
     unawaited(_release());
+    _prefs.dispose();
     super.dispose();
   }
 
@@ -340,11 +354,34 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
             onRemove: _removeRemote,
             tester: widget.remoteTester ?? testV3Remote,
           );
+    return ListenableBuilder(
+      listenable: _prefs,
+      builder: (context, _) => _app(controller, targets),
+    );
+  }
+
+  Widget _app(V3Controller? controller, V3RemoteTargets? targets) {
+    final prefs = _prefs;
+    final shell = _desktopShell;
     return MaterialApp(
       title: 'MimoX',
       debugShowCheckedModeBanner: false,
-      theme: buildMimoTheme(Brightness.light),
-      darkTheme: buildMimoTheme(Brightness.dark),
+      // Earth: every page in the globe's space colours, so the pages behind
+      // it match; the other homes follow the chosen theme.
+      themeMode: prefs.space ? ThemeMode.dark : prefs.themeMode,
+      theme: buildMimoTheme(Brightness.light, palette: prefs.palette),
+      darkTheme: buildMimoTheme(
+        Brightness.dark,
+        palette: prefs.palette,
+        space: prefs.space,
+      ),
+      // Windows: MimoX's own title bar over the pages, while the shell has
+      // hidden the system's.
+      builder: (context, child) => DesktopFrame(
+        enabled: shell != null,
+        onClose: () => shell?.requestClose(),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: controller != null
           ? V3LinkImporter(
               controller: controller,
@@ -357,6 +394,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
                 showCloseToTray: !widget.attachOnly && V3DesktopShell.supported,
                 onCloseToTrayChanged: _onCloseToTrayChanged,
                 remoteTargets: targets,
+                prefs: prefs,
               ),
             )
           : Scaffold(
@@ -414,201 +452,4 @@ class _LaunchError extends StatelessWidget {
       ],
     ),
   );
-}
-
-/// The workbench pages around one [V3Controller].
-class V3Workbench extends StatefulWidget {
-  const V3Workbench({
-    super.key,
-    required this.controller,
-    this.legacyDetector = detectLegacyCandidates,
-    this.showCloseToTray = false,
-    this.onCloseToTrayChanged,
-    this.remoteTargets,
-  });
-
-  /// This device's controller, or a router's ([V3Controller.remote]).
-  final V3Controller controller;
-  final V3LegacyDetector legacyDetector;
-  final bool showCloseToTray;
-  final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
-
-  /// Saved routers. The target switcher appears only while there is one.
-  final V3RemoteTargets? remoteTargets;
-
-  @override
-  State<V3Workbench> createState() => _V3WorkbenchState();
-}
-
-class _V3WorkbenchState extends State<V3Workbench> {
-  static const _settingsPage = 4;
-
-  var _page = 0;
-
-  /// Probed once and shared by the overview banner and the settings card.
-  late final Future<List<V3LegacyCandidate>> _legacy = _probeLegacy();
-  var _legacyFound = false;
-  var _legacyBannerDismissed = false;
-  var _focusMigration = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncTelemetry();
-    unawaited(
-      _legacy.then((found) {
-        if (mounted && found.isNotEmpty) setState(() => _legacyFound = true);
-      }),
-    );
-  }
-
-  Future<List<V3LegacyCandidate>> _probeLegacy() async {
-    try {
-      return await widget.legacyDetector();
-    } on Object {
-      return const [];
-    }
-  }
-
-  void _openMigration() {
-    _selectPage(_settingsPage);
-    _focusMigration = true;
-  }
-
-  @override
-  void didUpdateWidget(covariant V3Workbench oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.setLiveTelemetry(traffic: false, connections: false);
-      _syncTelemetry();
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.setLiveTelemetry(traffic: false, connections: false);
-    super.dispose();
-  }
-
-  void _syncTelemetry() {
-    widget.controller.setLiveTelemetry(
-      traffic: _page == 0,
-      connections: _page == 0 || _page == 3,
-    );
-  }
-
-  void _selectPage(int index) {
-    if (_page == index) return;
-    _focusMigration = false;
-    setState(() => _page = index);
-    _syncTelemetry();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final destinations = [
-      (Icons.dashboard_outlined, tr('总览'), const Key('v3-nav-overview')),
-      (Icons.description_outlined, tr('配置'), const Key('v3-nav-profiles')),
-      (Icons.hub_outlined, tr('策略组'), const Key('v3-nav-proxies')),
-      (Icons.swap_vert, tr('连接'), const Key('v3-nav-connections')),
-      (Icons.settings_outlined, tr('设置'), const Key('v3-nav-settings')),
-    ];
-    return ListenableBuilder(
-      listenable: widget.controller,
-      builder: (context, _) {
-        final c = widget.controller;
-        final targets = widget.remoteTargets;
-        final switcher = targets != null && targets.devices.isNotEmpty
-            ? V3TargetSwitcher(targets)
-            : null;
-        final remoteDevice = c.remote ? targets?.current : null;
-        final page = switch (_page) {
-          0 => V3OverviewPage(
-            c,
-            showLegacyBanner:
-                !c.remote &&
-                _legacyFound &&
-                !_legacyBannerDismissed &&
-                c.profiles.isEmpty,
-            onMigrateLegacy: _openMigration,
-            onDismissLegacy: () =>
-                setState(() => _legacyBannerDismissed = true),
-          ),
-          1 => V3ProfilesPage(c),
-          2 => V3ProxiesPage(c),
-          3 => V3ConnectionsPage(c),
-          _ => V3SettingsPage(
-            c,
-            legacyDetector: () => _legacy,
-            showCloseToTray: widget.showCloseToTray,
-            onCloseToTrayChanged: widget.onCloseToTrayChanged,
-            focusMigration: _focusMigration,
-            remoteTargets: targets,
-          ),
-        };
-        final body = Column(
-          children: [
-            if (switcher != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: switcher,
-                ),
-              ),
-            if (remoteDevice != null)
-              V3RemoteBanner(
-                device: remoteDevice,
-                role: c.hello?.role,
-                onBack: () => targets!.onSelect(null),
-              ),
-            if (c.busy) const LinearProgressIndicator(minHeight: 2),
-            if (c.lastError != null) V3ErrorBanner(c),
-            Expanded(child: page),
-          ],
-        );
-        return LayoutBuilder(
-          builder: (context, box) {
-            if (box.maxWidth >= 720) {
-              return Scaffold(
-                body: Row(
-                  children: [
-                    NavigationRail(
-                      selectedIndex: _page,
-                      labelType: NavigationRailLabelType.all,
-                      onDestinationSelected: _selectPage,
-                      destinations: [
-                        for (final (icon, label, key) in destinations)
-                          NavigationRailDestination(
-                            icon: Icon(icon, key: key),
-                            label: Text(label),
-                          ),
-                      ],
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(child: body),
-                  ],
-                ),
-              );
-            }
-            return Scaffold(
-              body: SafeArea(child: body),
-              bottomNavigationBar: NavigationBar(
-                selectedIndex: _page,
-                onDestinationSelected: _selectPage,
-                destinations: [
-                  for (final (icon, label, key) in destinations)
-                    NavigationDestination(
-                      key: key,
-                      icon: Icon(icon),
-                      label: label,
-                    ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
 }

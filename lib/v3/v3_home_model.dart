@@ -1,0 +1,121 @@
+// What the home views read from a V3Controller: the exit group, the node it
+// leads to, and the connect toggle. Read-only, except [selectLeaf] and
+// [togglePower], which go through the controller's own commands.
+
+import 'v3_client.dart';
+import 'v3_controller.dart';
+
+/// mihomo's own outbounds: never shown as nodes.
+const _builtin = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'};
+
+extension V3Home on V3Controller {
+  /// Connected and serving (the system proxy may still be degraded).
+  bool get running => serving;
+
+  /// A command is running, or the daemon is starting or stopping one.
+  bool get working => busy || sessionSnapshot?.operation != null;
+
+  /// The group the home page shows as the exit: the first one the user can
+  /// choose in, after mihomo's synthetic GLOBAL.
+  V3ProxyGroup? get primaryGroup {
+    final groups = proxyGroups.where((g) => g.name != 'GLOBAL');
+    return groups.where((g) => g.selectable).firstOrNull ?? groups.firstOrNull;
+  }
+
+  Map<String, V3ProxyGroup> get _groupsByName => {
+    for (final g in proxyGroups) g.name: g,
+  };
+
+  /// Follows [group]'s current choice down to a node
+  /// ("节点选择 → 自动选择 → 香港 01").
+  List<String> chainOf(String group) {
+    final byName = _groupsByName;
+    final out = <String>[];
+    String? cur = byName[group]?.current;
+    while (cur != null && cur.isNotEmpty && !out.contains(cur)) {
+      out.add(cur);
+      cur = byName[cur]?.current;
+    }
+    return out;
+  }
+
+  /// The node the primary group leads to, if connected.
+  String? get exitNode {
+    final g = primaryGroup;
+    if (g == null) return null;
+    final chain = chainOf(g.name);
+    return chain.isEmpty ? null : chain.last;
+  }
+
+  /// Every node (not a group, not DIRECT / REJECT) reachable from [group].
+  List<String> leavesOf(String group) {
+    final byName = _groupsByName;
+    final out = <String>[];
+    final seen = <String>{};
+    void walk(String name) {
+      if (!seen.add(name)) return;
+      final g = byName[name];
+      if (g == null) {
+        if (!_builtin.contains(name)) out.add(name);
+        return;
+      }
+      g.options.forEach(walk);
+    }
+
+    walk(group);
+    return out;
+  }
+
+  /// Makes [leaf] the primary group's exit, choosing along the shortest path
+  /// of groups that leads to it ("节点选择 → 香港 → HK 01"). Groups that take
+  /// no manual choice are left as they are.
+  Future<void> selectLeaf(String leaf) async {
+    final root = primaryGroup;
+    if (root == null) return;
+    final byName = _groupsByName;
+    final prev = <String, String>{};
+    final queue = [root.name];
+    final seen = {root.name};
+    while (queue.isNotEmpty) {
+      final cur = queue.removeAt(0);
+      if (cur == leaf) break;
+      for (final m in byName[cur]?.options ?? const <String>[]) {
+        if (!seen.add(m)) continue;
+        prev[m] = cur;
+        if (byName.containsKey(m) || m == leaf) queue.add(m);
+      }
+    }
+    if (!prev.containsKey(leaf)) return;
+    final steps = <(String, String)>[];
+    for (var n = leaf; prev[n] != null; n = prev[n]!) {
+      steps.add((prev[n]!, n));
+    }
+    // Innermost first, so the outer group switches to a group already set.
+    for (final (g, m) in steps) {
+      final grp = byName[g];
+      if (grp == null || !grp.selectable || grp.current == m) continue;
+      await selectProxy(g, m);
+    }
+  }
+
+  /// Null while it cannot act: a command runs, nothing to start, or this
+  /// client's role may not submit.
+  void Function()? get togglePower {
+    if (working || !allows('session.submit')) return null;
+    final s = sessionSnapshot;
+    if (s != null && (s.active != null || s.status != 'Idle')) {
+      return disconnect;
+    }
+    final target = selectedProfileId;
+    if (target == null) return null;
+    return () => connect(target);
+  }
+
+  /// A node's delay as the pills show it: null untested, -1 failed.
+  int? delayOf(String name) =>
+      delays.containsKey(name) ? (delays[name] ?? -1) : null;
+
+  /// Probes every node in [names].
+  Future<void> testMany(Iterable<String> names) =>
+      Future.wait(names.toSet().map(testDelay));
+}
