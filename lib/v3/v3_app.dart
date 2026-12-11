@@ -124,8 +124,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   @override
   void initState() {
     super.initState();
-    final locale = WidgetsBinding.instance.platformDispatcher.locale;
-    L10n.english = locale.languageCode != 'zh';
+    _applyLanguage();
     _exit = AppLifecycleListener(
       onExitRequested: () async {
         await _release();
@@ -166,6 +165,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     }
     final old = _prefs;
     setState(() => _prefs = prefs);
+    _applyLanguage();
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 
@@ -360,10 +360,20 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     );
   }
 
+  /// The chosen language, else the system's.
+  void _applyLanguage() {
+    L10n.english = _prefs.englishFor(
+      WidgetsBinding.instance.platformDispatcher.locale,
+    );
+  }
+
   Widget _app(V3Controller? controller, V3RemoteTargets? targets) {
     final prefs = _prefs;
     final shell = _desktopShell;
+    _applyLanguage();
     return MaterialApp(
+      // Every text is translated when built: a new language builds afresh.
+      key: ValueKey('lang:${L10n.english}'),
       title: 'MimoX',
       debugShowCheckedModeBanner: false,
       // Earth: every page in the globe's space colours, so the pages behind

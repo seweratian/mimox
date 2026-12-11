@@ -49,8 +49,8 @@ class Mimo extends ThemeExtension<Mimo> {
   Color delay(int? ms) {
     if (ms == null) return muted;
     if (ms < 0) return bad;
-    if (ms < 300) return good;
-    if (ms < 800) return fair;
+    if (ms < 150) return good;
+    if (ms <= 400) return fair;
     return bad;
   }
 

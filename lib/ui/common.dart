@@ -167,9 +167,9 @@ class DelayText extends StatelessWidget {
     if (v == null) return const SizedBox.shrink();
     final color = v < 0
         ? Theme.of(context).colorScheme.error
-        : v < 300
+        : v < 150
         ? Colors.green.shade600
-        : v < 800
+        : v <= 400
         ? Colors.orange.shade700
         : Colors.red.shade400;
     return Text(

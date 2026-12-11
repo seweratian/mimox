@@ -13,11 +13,15 @@ import '../ui/mimo_dropdown.dart';
 import '../ui/palettes.dart';
 import '../ui/segments.dart';
 import '../ui/theme.dart';
-import '../ui/widgets.dart' show IconBadge, SettingsGroup;
+import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
+import '../ui/common.dart' show Tag;
+import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
+import 'v3_client.dart' show V3PrivilegedCapabilities;
 import 'v3_controller.dart';
+import 'v3_home_widgets.dart' show V3TakeoverModes;
 import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
-import 'v3_widgets.dart';
+import 'v3_url_scheme.dart' show V3UrlSchemes;
 
 /// A detected legacy MimoX SQLite database candidate.
 class V3LegacyCandidate {
@@ -282,81 +286,96 @@ class _SettingsPageState extends State<V3SettingsPage> {
       _shown = s;
       _port.text = '${s['mixedPort'] ?? ''}';
     }
-    final mode = s['mode'] is String ? s['mode'] as String : 'rule';
-    Widget toggle(String key, String title) => SwitchListTile(
-      contentPadding: EdgeInsets.zero,
+    final m = Mimo.of(context);
+    final note = TextStyle(fontSize: 12, color: m.muted);
+    Widget icon(IconData i, [Color? color]) =>
+        IconBadge(i, size: 32, color: color);
+    Widget toggle(String key, String title, IconData i) => SwitchListTile(
+      secondary: icon(i),
       title: Text(title),
       value: s[key] == true,
       onChanged: c.busy || !c.allows('settings.set')
           ? null
           : (v) => c.saveSettings({key: v}),
     );
-    // Every card is built eagerly, so the overview banner can scroll the
-    // migration card into view.
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.prefs case final prefs?) _Appearance(prefs),
-          V3Section(
-            title: tr('网络'),
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _port,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(labelText: tr('混合端口')),
-                      onSubmitted: (_) => _savePort(),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.tonal(
-                    onPressed: c.busy || !c.allows('settings.set')
-                        ? null
-                        : _savePort,
-                    child: Text(tr('保存')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Text(tr('代理模式')),
-                  const SizedBox(width: 16),
-                  DropdownButton<String>(
-                    value: const ['rule', 'global', 'direct'].contains(mode)
-                        ? mode
-                        : 'rule',
-                    onChanged: c.busy || !c.allows('session.mode')
-                        ? null
-                        : (v) => c.setRunMode(v!),
-                    items: [
-                      DropdownMenuItem(value: 'rule', child: Text(tr('规则'))),
-                      DropdownMenuItem(value: 'global', child: Text(tr('全局'))),
-                      DropdownMenuItem(value: 'direct', child: Text(tr('直连'))),
-                    ],
-                  ),
-                ],
-              ),
-              toggle('allowLan', tr('允许局域网连接')),
-              toggle('ipv6', 'IPv6'),
-              toggle('sniffer', tr('域名嗅探')),
-              Text(
-                tr('代理模式立即生效，其他设置在下次连接或切换时生效'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-          if (widget.showCloseToTray && !c.remote)
-            V3Section(
-              title: tr('桌面行为'),
+    final mode = s['mode'] is String ? s['mode'] as String : 'rule';
+    final caps = c.remote ? null : c.capabilities.privileged;
+
+    final general = SettingsGroup(
+      title: tr('常规'),
+      margin: _groupMargin,
+      children: [
+        ListTile(
+          leading: icon(Icons.lan_rounded, Mimo.cyan),
+          title: Text(tr('混合端口')),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(
               children: [
+                Expanded(
+                  child: TextField(
+                    controller: _port,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(isDense: true),
+                    onSubmitted: (_) => _savePort(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  onPressed: c.busy || !c.allows('settings.set')
+                      ? null
+                      : _savePort,
+                  child: Text(tr('保存')),
+                ),
+              ],
+            ),
+          ),
+        ),
+        ListTile(
+          leading: icon(Icons.alt_route_rounded, Mimo.violet),
+          title: Text(tr('代理模式')),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 4),
+            child: SlidingSegments<String>(
+              key: const Key('v3-settings-mode'),
+              height: 36,
+              radius: 12,
+              fontSize: 12.5,
+              segments: [
+                Segment('rule', tr('规则')),
+                Segment('global', tr('全局')),
+                Segment('direct', tr('直连')),
+              ],
+              selected: const ['rule', 'global', 'direct'].contains(mode)
+                  ? mode
+                  : 'rule',
+              onChanged: c.busy || !c.allows('session.mode')
+                  ? null
+                  : (v) => v == mode ? null : c.setRunMode(v),
+            ),
+          ),
+        ),
+        toggle('allowLan', tr('允许局域网连接'), Icons.wifi_tethering_rounded),
+        toggle('ipv6', 'IPv6', Icons.six_ft_apart_rounded),
+        toggle('sniffer', tr('域名嗅探'), Icons.travel_explore_rounded),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 8, 16, 12),
+          child: Text(tr('代理模式立即生效，其他设置在下次连接或切换时生效'), style: note),
+        ),
+      ],
+    );
+
+    final showTray = widget.showCloseToTray && !c.remote;
+    final links = V3UrlSchemes.supported && !c.remote;
+    final integration = showTray || caps != null || links
+        ? SettingsGroup(
+            title: tr('系统集成'),
+            margin: _groupMargin,
+            children: [
+              if (showTray)
                 SwitchListTile(
                   key: const Key('v3-close-to-tray-switch'),
-                  contentPadding: EdgeInsets.zero,
+                  secondary: icon(Icons.minimize_rounded),
                   title: Text(tr('关闭窗口时最小化到托盘')),
                   subtitle: Text(tr('开启后点击窗口关闭按钮会隐藏到系统托盘；可在托盘菜单中选择退出')),
                   value: c.closeToTray,
@@ -366,191 +385,342 @@ class _SettingsPageState extends State<V3SettingsPage> {
                     if (cb != null) unawaited(Future.value(cb(v)));
                   },
                 ),
-              ],
-            ),
-          if (c.allows('backup.export') || c.allows('backup.import'))
-            V3Section(
-              title: tr('备份'),
-              children: [
-                TextField(
-                  controller: _pass,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: tr('口令（可选，加密为 .mimoxbak）'),
+              if (links)
+                ListTile(
+                  leading: icon(Icons.link_rounded, Mimo.cyan),
+                  title: Text(tr('订阅链接')),
+                  subtitle: Text(
+                    tr('mimox:// 与 clash:// 链接由 MimoX 打开，导入前先预览确认'),
                   ),
                 ),
-                const SizedBox(height: 8),
-                Wrap(
+              if (caps != null) _PrivilegedTile(c: c, caps: caps),
+            ],
+          )
+        : null;
+
+    final backup = c.allows('backup.export') || c.allows('backup.import')
+        ? SettingsGroup(
+            title: tr('备份'),
+            margin: _groupMargin,
+            children: [
+              ListTile(
+                leading: icon(Icons.backup_rounded, m.fair),
+                title: Text(tr('口令（可选，加密为 .mimoxbak）')),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: TextField(
+                    controller: _pass,
+                    obscureText: true,
+                    decoration: const InputDecoration(isDense: true),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FilledButton(
-                      onPressed: c.busy || !c.allows('backup.export')
-                          ? null
-                          : _export,
-                      child: Text(tr('导出备份')),
-                    ),
-                    OutlinedButton(
+                    OutlinedButton.icon(
                       onPressed: c.busy || !c.allows('backup.import')
                           ? null
                           : _import,
-                      child: Text(tr('恢复备份')),
+                      icon: const Icon(Icons.settings_backup_restore, size: 18),
+                      label: Text(tr('恢复备份')),
+                    ),
+                    FilledButton.icon(
+                      onPressed: c.busy || !c.allows('backup.export')
+                          ? null
+                          : _export,
+                      icon: const Icon(Icons.save_alt_rounded, size: 18),
+                      label: Text(tr('导出备份')),
                     ),
                   ],
                 ),
-              ],
-            ),
-          if (!c.remote)
-            V3Section(
-              key: _migrationCard,
-              title: tr('从旧版 MimoX 迁移'),
-              children: [
-                Text(
-                  tr('只读导入，不会修改或删除旧版数据；如当前已连接请先断开'),
-                  key: const Key('v3-legacy-notice'),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 8),
-                if (_detectingLegacy)
-                  Text(tr('正在探测旧版数据库...'))
-                else if (_legacyCandidates.isNotEmpty)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final cand in _legacyCandidates)
-                        ActionChip(
-                          label: Text(cand.dbPath),
-                          onPressed: c.busy
-                              ? null
-                              : () => setState(() {
-                                  _legacyPath.text = cand.dbPath;
-                                  _legacyDataDir = cand.legacyDataDir;
-                                }),
-                        ),
-                    ],
-                  ),
-                const SizedBox(height: 8),
-                TextField(
-                  key: const Key('v3-legacy-db-path'),
-                  controller: _legacyPath,
-                  decoration: InputDecoration(
-                    labelText: tr('旧版数据库路径（mimox.sqlite / mimox.db）'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton(
-                      key: const Key('v3-legacy-pick'),
-                      onPressed: c.busy ? null : _pickLegacyFile,
-                      child: Text(tr('选择旧版数据库文件')),
-                    ),
-                    FilledButton(
-                      key: const Key('v3-legacy-migrate'),
-                      onPressed: c.busy ? null : _migrateLegacy,
-                      child: Text(tr('开始只读迁移')),
-                    ),
-                  ],
-                ),
-                if (c.lastMigrationResult != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
-                      c.lastMigrationResult!.profiles,
-                      c.lastMigrationResult!.nodes,
-                      c.lastMigrationResult!.overrides,
-                      c.lastMigrationResult!.rules,
-                    ]),
-                    key: const Key('v3-legacy-result'),
-                  ),
-                ],
-              ],
-            ),
-          V3Section(
-            title: tr('关于'),
+              ),
+            ],
+          )
+        : null;
+
+    final migration = c.remote
+        ? null
+        : SettingsGroup(
+            key: _migrationCard,
+            title: tr('从旧版 MimoX 迁移'),
+            margin: _groupMargin,
             children: [
-              Text(
-                tr('守护进程协议 {0}', [c.hello?.version ?? '?']),
-                style: Theme.of(context).textTheme.bodySmall,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        icon(Icons.move_down_rounded, Mimo.indigo),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            tr('只读导入，不会修改或删除旧版数据；如当前已连接请先断开'),
+                            key: const Key('v3-legacy-notice'),
+                            style: note,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (_detectingLegacy)
+                      Text(tr('正在探测旧版数据库...'), style: note)
+                    else if (_legacyCandidates.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final cand in _legacyCandidates)
+                            ActionChip(
+                              label: Text(cand.dbPath),
+                              onPressed: c.busy
+                                  ? null
+                                  : () => setState(() {
+                                      _legacyPath.text = cand.dbPath;
+                                      _legacyDataDir = cand.legacyDataDir;
+                                    }),
+                            ),
+                        ],
+                      ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      key: const Key('v3-legacy-db-path'),
+                      controller: _legacyPath,
+                      decoration: InputDecoration(
+                        labelText: tr('旧版数据库路径（mimox.sqlite / mimox.db）'),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton(
+                          key: const Key('v3-legacy-pick'),
+                          onPressed: c.busy ? null : _pickLegacyFile,
+                          child: Text(tr('选择旧版数据库文件')),
+                        ),
+                        FilledButton(
+                          key: const Key('v3-legacy-migrate'),
+                          onPressed: c.busy ? null : _migrateLegacy,
+                          child: Text(tr('开始只读迁移')),
+                        ),
+                      ],
+                    ),
+                    if (c.lastMigrationResult != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        tr('已迁移 {0} 个配置、{1} 个节点、{2} 条覆写、{3} 条规则', [
+                          c.lastMigrationResult!.profiles,
+                          c.lastMigrationResult!.nodes,
+                          c.lastMigrationResult!.overrides,
+                          c.lastMigrationResult!.rules,
+                        ]),
+                        key: const Key('v3-legacy-result'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+
+    final about = SettingsGroup(
+      title: tr('关于'),
+      margin: _groupMargin,
+      children: [
+        ListTile(
+          leading: const LogoMark(size: 32),
+          title: const Text('MimoX'),
+          subtitle: Text(tr('守护进程协议 {0}', [c.hello?.version ?? '?'])),
+        ),
+        ListTile(
+          leading: icon(Icons.public_rounded, Mimo.cyan),
+          title: Text(tr('地球贴图')),
+          subtitle: Text(
+            tr(
+              'NASA Blue Marble / Black Marble（公有领域）· 云图：Solar System Scope（CC BY 4.0）',
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final left = <Widget>[
+      if (widget.prefs case final prefs?) _Appearance(prefs),
+      general,
+      ?integration,
+    ];
+    final right = <Widget>[
+      if (widget.remoteTargets != null)
+        Padding(
+          padding: _groupMargin,
+          child: V3RemoteDevicesCard(widget.remoteTargets!),
+        ),
+      ?backup,
+      ?migration,
+      about,
+    ];
+    // Every group is built eagerly (no lazy list), so the overview banner
+    // can scroll the migration card into view.
+    return LayoutBuilder(
+      builder: (context, box) {
+        final two = twoColumns(box.maxWidth);
+        Widget col(List<Widget> w) =>
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: w);
+        return LayoutSwitchFade(
+          layout: two,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            child: two
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: col(left)),
+                      const SizedBox(width: 16),
+                      Expanded(child: col(right)),
+                    ],
+                  )
+                : col([...left, ...right]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+const _groupMargin = EdgeInsets.only(bottom: 16);
+
+/// The Windows privileged service (mimox-svc): whether it answers, its
+/// protocol and what it can do, and the takeover in use. The detailed
+/// choices (stack, rules) are in the home page's session details.
+class _PrivilegedTile extends StatelessWidget {
+  const _PrivilegedTile({required this.c, required this.caps});
+  final V3Controller c;
+  final V3PrivilegedCapabilities caps;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final ok = caps.serviceAvailable;
+    return Padding(
+      key: const Key('v3-settings-privileged'),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              IconBadge(
+                Icons.admin_panel_settings_rounded,
+                size: 32,
+                color: ok ? m.good : m.fair,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr('特权模式'),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        Tag(
+                          ok ? 'mimox-svc' : tr('服务未就绪'),
+                          color: ok ? m.good : m.fair,
+                        ),
+                        if (ok && caps.serviceVersion.isNotEmpty)
+                          Tag(tr('协议 v{0}', [caps.serviceVersion])),
+                        if (caps.tunSupported) Tag('TUN', color: Mimo.cyan),
+                        if (caps.proxifierSupported)
+                          Tag(
+                            caps.ndisAvailable ? 'NDIS' : tr('NDIS 未就绪'),
+                            color: caps.ndisAvailable ? Mimo.violet : m.muted,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-          if (widget.remoteTargets != null)
-            V3RemoteDevicesCard(widget.remoteTargets!),
+          if (V3TakeoverModes.available(c)) ...[
+            const SizedBox(height: 12),
+            V3TakeoverModes(c),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            tr('关闭 / TUN / 进程代理；再点一次已选的模式即关闭。规则与网络栈在首页「会话详情」中设置'),
+            style: TextStyle(fontSize: 12, color: m.muted),
+          ),
         ],
       ),
     );
   }
 }
 
-/// 外观: theme mode, palette and the home view; this device's own choice,
-/// also while a router is shown.
+/// 外观: theme mode, palette, home view and language; this device's own
+/// choice, also while a router is shown.
 class _Appearance extends StatelessWidget {
   const _Appearance(this.prefs);
   final V3UiPrefs prefs;
 
   @override
   Widget build(BuildContext context) {
-    Widget icon(IconData i, Color c) => IconBadge(i, color: c, size: 34);
+    Widget icon(IconData i, Color c) => IconBadge(i, color: c, size: 32);
     return SettingsGroup(
       key: const Key('v3-appearance'),
       title: tr('外观'),
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: _groupMargin,
       children: [
         ListTile(
           leading: icon(Icons.dark_mode_rounded, Mimo.indigo),
           title: Text(tr('主题模式')),
-          subtitle: prefs.space ? Text(tr('地球模式下所有页面使用太空深色')) : null,
-          trailing: SizedBox(
-            width: 240,
-            child: SlidingSegments<ThemeMode>(
-              key: const Key('v3-theme-mode'),
-              height: 34,
-              radius: 12,
-              fontSize: 12.5,
-              segments: [
-                Segment(ThemeMode.system, tr('跟随系统')),
-                Segment(ThemeMode.light, tr('浅色')),
-                Segment(ThemeMode.dark, tr('深色')),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SlidingSegments<ThemeMode>(
+                  key: const Key('v3-theme-mode'),
+                  height: 34,
+                  radius: 12,
+                  fontSize: 12.5,
+                  segments: [
+                    Segment(ThemeMode.system, tr('跟随系统')),
+                    Segment(ThemeMode.light, tr('浅色')),
+                    Segment(ThemeMode.dark, tr('深色')),
+                  ],
+                  selected: prefs.themeMode,
+                  onChanged: (v) => prefs.themeMode = v,
+                ),
+                if (prefs.space) ...[
+                  const SizedBox(height: 6),
+                  Text(tr('地球模式下所有页面使用太空深色')),
+                ],
               ],
-              selected: prefs.themeMode,
-              onChanged: (v) => prefs.themeMode = v,
             ),
           ),
         ),
         ListTile(
           leading: icon(Icons.color_lens_rounded, Mimo.violet),
           title: Text(tr('配色方案')),
-          trailing: MimoDropdown<String>(
-            key: const Key('v3-palette'),
-            value: prefs.palette.id,
-            items: [
-              for (final p in palettes)
-                DropdownMenuItem(
-                  value: p.id,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 34,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(colors: p.accent),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Flexible(
-                        child: Text(p.name, overflow: TextOverflow.ellipsis),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-            onChanged: (v) => prefs.palette = paletteById(v!),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            child: _PaletteSwatches(prefs),
           ),
         ),
         ListTile(
@@ -577,6 +747,80 @@ class _Appearance extends StatelessWidget {
             ),
           ),
         ),
+        ListTile(
+          leading: icon(Icons.translate_rounded, Mimo.cyan),
+          title: Text(tr('语言')),
+          trailing: MimoDropdown<String>(
+            key: const Key('v3-language'),
+            value: prefs.language,
+            items: [
+              DropdownMenuItem(value: 'system', child: Text(tr('跟随系统'))),
+              DropdownMenuItem(value: 'zh', child: Text(tr('中文'))),
+              const DropdownMenuItem(value: 'en', child: Text('English')),
+            ],
+            onChanged: (v) => prefs.language = v!,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Every palette as a round gradient swatch; the chosen one ringed.
+class _PaletteSwatches extends StatelessWidget {
+  const _PaletteSwatches(this.prefs);
+  final V3UiPrefs prefs;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Wrap(
+      key: const Key('v3-palette'),
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        for (final p in palettes)
+          Tooltip(
+            message: p.name,
+            child: InkWell(
+              key: Key('v3-palette-${p.id}'),
+              customBorder: const CircleBorder(),
+              onTap: () => prefs.palette = p,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: 34,
+                height: 34,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: p.id == prefs.palette.id
+                        ? cs.primary
+                        : Colors.transparent,
+                    width: 2,
+                  ),
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: p.accent,
+                    ),
+                  ),
+                  child: p.id == prefs.palette.id
+                      ? const Icon(
+                          Icons.check_rounded,
+                          size: 16,
+                          color: Colors.white,
+                        )
+                      : null,
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

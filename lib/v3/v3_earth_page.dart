@@ -260,13 +260,17 @@ class _TopBar extends StatelessWidget {
                 children: [
                   StatusDot(on: c.running),
                   const SizedBox(width: 8),
-                  Text(
-                    c.running ? tr('已连接') : tr('未连接'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.4,
+                  Flexible(
+                    child: Text(
+                      c.running ? tr('已连接') : tr('未连接'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                      ),
                     ),
                   ),
                 ],
@@ -954,12 +958,21 @@ class _StatsCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 5),
-              Text(label, style: TextStyle(color: m.muted, fontSize: 11.5)),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: m.muted, fontSize: 11.5),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 2),
           Text(
             v,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,
