@@ -29,6 +29,21 @@ func profileView(p catalog.Profile) Profile {
 	return Profile{ID: ID(p.ID), Name: p.Name, Kind: p.Kind}
 }
 
+// profileListView is a listed source with its card's metadata. Byte counts
+// and times are decimal strings; expiry is Unix seconds (0 = never),
+// lastUpdatedAt Unix milliseconds.
+type profileListView struct {
+	Profile
+	NodeCount     ID     `json:"nodeCount"`
+	InfoUpload    *ID    `json:"infoUpload"`
+	InfoDownload  *ID    `json:"infoDownload"`
+	InfoTotal     *ID    `json:"infoTotal"`
+	InfoExpire    *ID    `json:"infoExpire"`
+	LastUpdatedAt *ID    `json:"lastUpdatedAt"`
+	LastError     string `json:"lastError,omitempty"`
+	SoloNode      *ID    `json:"soloNode"`
+}
+
 func (s *Server) profiles(w http.ResponseWriter, r *http.Request) {
 	if err := s.acquire(r.Context()); err != nil {
 		transportError(w, err)
@@ -40,9 +55,14 @@ func (s *Server) profiles(w http.ResponseWriter, r *http.Request) {
 		transportError(w, err)
 		return
 	}
-	out := make([]Profile, 0, len(rows))
+	out := make([]profileListView, 0, len(rows))
 	for _, p := range rows {
-		out = append(out, profileView(p))
+		out = append(out, profileListView{
+			Profile: profileView(p.Profile), NodeCount: ID(p.NodeCount),
+			InfoUpload: wireID(p.InfoUpload), InfoDownload: wireID(p.InfoDownload), InfoTotal: wireID(p.InfoTotal),
+			InfoExpire: wireID(p.InfoExpire), LastUpdatedAt: wireID(p.LastUpdatedAt), LastError: p.LastError,
+			SoloNode: wireID(p.SoloNode),
+		})
 	}
 	respond(w, http.StatusOK, out)
 }

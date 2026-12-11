@@ -39,6 +39,11 @@ class V3Controller extends ChangeNotifier {
   bool allows(String operation) =>
       !remote || (hello?.operations.contains(operation) ?? false);
 
+  /// Whether the daemon offers [operation] to this client at all: a newer
+  /// operation that an older daemon or a lesser remote role lacks.
+  bool supports(String operation) =>
+      hello?.operations.contains(operation) ?? false;
+
   /// How often the session is re-inspected; inspection is what notices an
   /// external program changing the system proxy.
   final Duration refreshEvery;
@@ -50,6 +55,17 @@ class V3Controller extends ChangeNotifier {
   List<V3Profile> profiles = const [];
   String? selectedProfileId;
   V3ProfileDetail? selectedProfileDetail;
+
+  /// The node library's members and own nodes, while there is a library.
+  V3ProfileDetail? libraryDetail;
+
+  /// Nodes of the profiles whose cards are open, by profile ID.
+  final Map<String, V3ProfileDetail> nodeLists = {};
+
+  /// Takeover chosen while disconnected, sent with the next start; null
+  /// until the user picks one (the daemon's default then applies).
+  bool? _preSystemProxy;
+  String? _prePrivileged;
   V3Preview? preview;
   V3Snapshot? sessionSnapshot;
   List<V3ProxyGroup> proxyGroups = const [];
@@ -95,6 +111,35 @@ class V3Controller extends ChangeNotifier {
       const V3Capabilities();
 
   bool get serving => sessionSnapshot?.serving ?? false;
+
+  /// A deployment runs (or is being repaired): takeover changes act on it.
+  bool get live => sessionSnapshot?.active != null;
+
+  V3Profile? get library => profiles.where((p) => p.isLibrary).firstOrNull;
+
+  /// The system proxy chosen: what the session requests while live, the
+  /// pre-selection otherwise.
+  bool get wantSystemProxy => live
+      ? sessionSnapshot?.systemProxy.requested ?? false
+      : _preSystemProxy ?? false;
+
+  /// The privileged mode chosen while disconnected (`off`, `tun`,
+  /// `tun_only` or `proxify`).
+  String get preselectedPrivileged => _prePrivileged ?? 'off';
+
+  /// Chooses the system proxy for the next start.
+  void preselectSystemProxy(bool on) {
+    if (live) return;
+    _preSystemProxy = on;
+    _notify();
+  }
+
+  /// Chooses the privileged takeover for the next start.
+  void preselectPrivileged(String mode) {
+    if (live) return;
+    _prePrivileged = mode;
+    _notify();
+  }
 
   String get runMode => managedSettings['mode'] is String
       ? managedSettings['mode'] as String
@@ -225,15 +270,34 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> _loadProfiles() async {
     profiles = await api.profiles();
+    if (library == null && supports('library.ensure')) {
+      await api.ensureLibrary();
+      profiles = await api.profiles();
+    }
     final selected = selectedProfileId;
     if (selected == null || !profiles.any((p) => p.id == selected)) {
-      selectedProfileId = profiles.isEmpty ? null : profiles.first.id;
+      selectedProfileId = _defaultProfile()?.id;
       selectedProfileDetail = null;
       preview = null;
     }
     if (selectedProfileId != null && selectedProfileDetail == null) {
       selectedProfileDetail = await api.profileDetail(selectedProfileId!);
     }
+    final lib = library;
+    libraryDetail = lib == null ? null : await api.profileDetail(lib.id);
+    nodeLists.removeWhere((id, _) => !profiles.any((p) => p.id == id));
+    for (final id in nodeLists.keys.toList()) {
+      nodeLists[id] = await api.profileDetail(id);
+    }
+  }
+
+  /// What the power button starts with nothing chosen: the profile in use,
+  /// else the first subscription or file, else a library with nodes.
+  V3Profile? _defaultProfile() {
+    final active = sessionSnapshot?.active?.profileId;
+    return profiles.where((p) => p.id == active).firstOrNull ??
+        profiles.where((p) => !p.isLibrary).firstOrNull ??
+        profiles.where((p) => (p.nodeCount ?? 0) > 0).firstOrNull;
   }
 
   /// A refresh tick and a command can read the session at once; only the
@@ -305,7 +369,7 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> refreshProfile(String id) => _guard(() async {
     await api.refreshProfile(id);
-    if (id == selectedProfileId) selectedProfileDetail = null;
+    selectedProfileDetail = null;
     await _loadProfiles();
     await _loadSnapshot();
   });
@@ -329,20 +393,92 @@ class V3Controller extends ChangeNotifier {
     bool? systemProxy,
     V3PrivilegedIntent? privileged,
   }) {
-    final live = sessionSnapshot?.active != null;
-    final effectiveProxy = forceSystemProxy ? true : systemProxy;
-    return _guard(() async {
-      await _ensureVpnConsent();
-      await _submitCommand(
-        live ? 'switch' : 'start',
-        V3Payload(
-          profileId: profileId,
-          systemProxy: effectiveProxy,
-          privileged: privileged,
-        ),
-      );
+    return _guard(
+      () =>
+          _connect(profileId, systemProxy: systemProxy, privileged: privileged),
+    );
+  }
+
+  /// A start carries the takeover chosen beforehand unless the caller
+  /// names one; a switch keeps the running takeover.
+  Future<void> _connect(
+    String profileId, {
+    bool? systemProxy,
+    V3PrivilegedIntent? privileged,
+  }) async {
+    final start = !live;
+    final pre = _prePrivileged;
+    await _ensureVpnConsent();
+    await _submitCommand(
+      start ? 'start' : 'switch',
+      V3Payload(
+        profileId: profileId,
+        systemProxy: forceSystemProxy
+            ? true
+            : systemProxy ?? (start ? _preSystemProxy : null),
+        privileged:
+            privileged ??
+            (start && pre != null && pre != 'off'
+                ? V3PrivilegedIntent(mode: pre)
+                : null),
+      ),
+    );
+  }
+
+  /// Tapping a profile card: switches to it while connected; otherwise it
+  /// becomes what the power button starts. For the library, [soloNode]
+  /// runs one own node alone, and null the whole library.
+  Future<void> useProfile(String profileId, {String? soloNode}) =>
+      _guard(() async {
+        final p = profiles.where((x) => x.id == profileId).firstOrNull;
+        if (p != null && p.isLibrary && p.soloNode != soloNode) {
+          await api.updateProfile(profileId, {'soloNode': soloNode});
+          await _loadProfiles();
+        }
+        if (serving) {
+          await _connect(profileId);
+        }
+        selectedProfileId = profileId;
+        preview = null;
+        selectedProfileDetail = await api.profileDetail(profileId);
+      });
+
+  /// Shows the nodes of [profileId]'s card, or hides them.
+  Future<void> toggleNodeList(String profileId) async {
+    if (nodeLists.remove(profileId) != null) {
+      _notify();
+      return;
+    }
+    await _guard(() async {
+      nodeLists[profileId] = await api.profileDetail(profileId);
     });
   }
+
+  Future<void> addToLibrary(String nodeId) =>
+      _catalogEdit(() => api.addLibraryPick(nodeId));
+
+  Future<void> removeFromLibrary(String nodeId) =>
+      _catalogEdit(() => api.removeLibraryPick(nodeId));
+
+  Future<void> reorderLibrary(List<String> nodeIds) =>
+      _catalogEdit(() => api.reorderLibraryPicks(nodeIds));
+
+  /// Stores share links as own nodes ([pick]: also in the library). Null
+  /// when the daemon refused them all.
+  Future<V3OwnImport?> importLinks(String text, {required bool pick}) async {
+    V3OwnImport? result;
+    await _catalogEdit(() async {
+      result = await api.importOwnNodes(text, pick: pick);
+    });
+    return result;
+  }
+
+  /// A catalog change, then every list the profiles page shows.
+  Future<void> _catalogEdit(Future<void> Function() edit) => _guard(() async {
+    await edit();
+    selectedProfileDetail = null;
+    await _loadProfiles();
+  });
 
   /// Applies a finished subscription refresh to the live deployment.
   Future<void> applyPending() {

@@ -94,6 +94,13 @@ func sameString(a, b *string) bool {
 // DeleteProfile removes a source and releases references from other profiles.
 func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		var kind string
+		if err := tx.QueryRowContext(ctx, `SELECT kind FROM profiles WHERE id=?`, id).Scan(&kind); err != nil {
+			return err
+		}
+		if kind == "library" {
+			return ErrLibraryProtected
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET rule_source='template:bypass_cn' WHERE rule_source=?`, fmt.Sprintf("borrow:%d", id)); err != nil {
 			return fmt.Errorf("reset deleted lender: %w", err)
 		}

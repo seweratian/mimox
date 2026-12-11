@@ -27,6 +27,8 @@ type ProfilePatch struct {
 	URL, UserAgent, RuleSource **string
 	AutoUpdate, UseProxyUpdate *bool
 	UpdateIntervalMin          **int64
+	// SoloNode runs the library with one own node only; nil inside clears it.
+	SoloNode **int64
 }
 
 // NodePatch changes user-owned node fields atomically. A nil userPatch or
@@ -45,6 +47,8 @@ type NodeSummary struct {
 	Name, Type, Source, Engine                         string
 	Remark                                             *string
 	Favorite, Hidden, Stale, NeedsReview, HasUserPatch bool
+	// InLibrary tells whether the node is one of the library's members.
+	InLibrary bool
 }
 
 // GroupSummary is a stored group with ordered member references.
@@ -65,8 +69,11 @@ type BorrowMapping struct {
 // ProfileDetail is a consistent catalog snapshot for profile editing.
 // Override summaries contain metadata only.
 type ProfileDetail struct {
-	Profile    ProfileMetadata
-	Nodes      []NodeSummary
+	Profile ProfileMetadata
+	// Nodes are the profile's own nodes; for the library, its members.
+	Nodes []NodeSummary
+	// OwnNodes are the library's own nodes (自建节点), in or out of it.
+	OwnNodes   []NodeSummary
 	Groups     []GroupSummary
 	Selections map[string]Selection
 	Overrides  []OverrideSummary
@@ -140,24 +147,28 @@ func (s *Store) Detail(ctx context.Context, id int64) (ProfileDetail, error) {
 }
 
 func detailNodes(ctx context.Context, tx *sql.Tx, d *ProfileDetail) error {
-	q := `SELECT n.id,n.owner_profile,n.upstream_name,n.type,n.source,n.engine,n.remark,
-         n.favorite,n.hidden,n.stale,n.needs_review,n.user_patch IS NOT NULL FROM nodes n`
-	var args []any
-	if d.Profile.Kind == "library" {
-		q += ` JOIN library_picks p ON p.node_id=n.id ORDER BY p.sort_order,n.id`
-	} else {
-		q += ` WHERE n.owner_profile=? ORDER BY n.sort_order,n.id`
-		args = []any{d.Profile.ID}
+	const columns = `SELECT n.id,n.owner_profile,n.upstream_name,n.type,n.source,n.engine,n.remark,
+         n.favorite,n.hidden,n.stale,n.needs_review,n.user_patch IS NOT NULL,
+         EXISTS(SELECT 1 FROM library_picks l WHERE l.node_id=n.id) FROM nodes n`
+	read := func(what, q string, args []any, into *[]NodeSummary) error {
+		return each(ctx, tx, what, q, args, func(r *sql.Rows) error {
+			var n NodeSummary
+			if err := r.Scan(&n.ID, &n.OwnerProfile, &n.Name, &n.Type, &n.Source, &n.Engine, &n.Remark,
+				&n.Favorite, &n.Hidden, &n.Stale, &n.NeedsReview, &n.HasUserPatch, &n.InLibrary); err != nil {
+				return err
+			}
+			*into = append(*into, n)
+			return nil
+		})
 	}
-	return each(ctx, tx, "profile nodes", q, args, func(r *sql.Rows) error {
-		var n NodeSummary
-		if err := r.Scan(&n.ID, &n.OwnerProfile, &n.Name, &n.Type, &n.Source, &n.Engine, &n.Remark,
-			&n.Favorite, &n.Hidden, &n.Stale, &n.NeedsReview, &n.HasUserPatch); err != nil {
-			return err
-		}
-		d.Nodes = append(d.Nodes, n)
-		return nil
-	})
+	own := columns + ` WHERE n.owner_profile=? ORDER BY n.sort_order,n.id`
+	if d.Profile.Kind != "library" {
+		return read("profile nodes", own, []any{d.Profile.ID}, &d.Nodes)
+	}
+	if err := read("library nodes", columns+` JOIN library_picks p ON p.node_id=n.id ORDER BY p.sort_order,n.id`, nil, &d.Nodes); err != nil {
+		return err
+	}
+	return read("own nodes", own, []any{d.Profile.ID}, &d.OwnNodes)
 }
 
 func detailGroups(ctx context.Context, tx *sql.Tx, d *ProfileDetail) error {
@@ -240,6 +251,22 @@ func (s *Store) PatchProfile(ctx context.Context, id int64, edit ProfilePatch) e
 		if edit.UseProxyUpdate != nil {
 			p.UseProxyUpdate = *edit.UseProxyUpdate
 		}
+		solo := current.SoloNode
+		if edit.SoloNode != nil {
+			solo = *edit.SoloNode
+			if p.Kind != "library" {
+				return fmt.Errorf("%w: only the node library runs a single node", ErrInvalidEdit)
+			}
+			if solo != nil {
+				var owner int64
+				if err := tx.QueryRowContext(ctx, `SELECT owner_profile FROM nodes WHERE id=?`, *solo).Scan(&owner); err != nil {
+					return fmt.Errorf("read solo node: %w", err)
+				}
+				if owner != id {
+					return fmt.Errorf("%w: a single node must be an own node of the library", ErrInvalidEdit)
+				}
+			}
+		}
 		if p.Kind == "library" {
 			if edit.URL != nil || edit.UserAgent != nil || edit.AutoUpdate != nil || edit.UseProxyUpdate != nil || edit.UpdateIntervalMin != nil {
 				return fmt.Errorf("%w: library does not have subscription settings", ErrInvalidEdit)
@@ -273,7 +300,7 @@ func (s *Store) PatchProfile(ctx context.Context, id int64, edit ProfilePatch) e
 			}
 		}
 		if err := changeRow(ctx, tx, `UPDATE profiles SET name=?,url=?,user_agent=?,auto_update=?,use_proxy_update=?,rule_source=?,
-            update_interval_min=? WHERE id=?`, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, interval, id); err != nil {
+            update_interval_min=?,solo_node=? WHERE id=?`, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, interval, solo, id); err != nil {
 			return err
 		}
 		if !sameString(p.RuleSource, current.RuleSource) {

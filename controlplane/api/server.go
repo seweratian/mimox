@@ -123,6 +123,12 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 			s.closeConnectionByID(w, r.WithContext(ctx), rawID)
 			return
 		}
+		if id, match := strings.CutPrefix(r.URL.Path, libraryPicksPath); match {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+			defer cancel()
+			s.removeLibraryPick(w, r.WithContext(ctx), id)
+			return
+		}
 		if id, match := strings.CutPrefix(r.URL.Path, "/v1/remote/tokens/"); match && s.remoteTokens != nil && callerRole(r.Context()) == "" {
 			s.revokeRemoteToken(w, r, id)
 			return
@@ -185,7 +191,8 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 	operations := []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
 		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
-		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set"}
+		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set",
+		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder"}
 	if _, ok := s.routes[shutdownPath]; ok {
 		operations = append(operations, "daemon.shutdown")
 	}

@@ -1,14 +1,18 @@
-// The profiles page, as 1.0.x drew it: an import bar, one card per
-// profile (the one in use outlined, the selected one with its numbers),
-// and the selected profile's rule source, overrides and nodes beside the
-// list on wide screens, below it on phones.
+// The profiles page, as 1.0.x drew it: the node library, the own nodes,
+// then the subscriptions and files, with the import button and its menu in
+// the bottom right. The selected profile's rule source, overrides and nodes
+// sit beside the list on wide screens, below it on phones. Long-press a
+// node outside the library and drop it on the library to add it.
+
+import 'dart:convert' show utf8;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
-import '../ui/common.dart' show Tag, fmtTime;
+import '../ui/common.dart' show Tag, fmtBytes, fmtTime, snack;
 import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_client.dart';
@@ -23,20 +27,146 @@ class V3ProfilesPage extends StatefulWidget {
   State<V3ProfilesPage> createState() => _ProfilesPageState();
 }
 
-class _ProfilesPageState extends State<V3ProfilesPage> {
-  final _url = TextEditingController();
+/// A node being dragged, and the list it was lifted from (`lib`, `own` or
+/// `sub:<id>`).
+class _Drag {
+  const _Drag(this.node, this.list);
+  final V3Node node;
+  final String list;
+}
 
-  @override
-  void dispose() {
-    _url.dispose();
-    super.dispose();
+enum _Source { clipboard, url, links, file }
+
+class _ProfilesPageState extends State<V3ProfilesPage> {
+  bool _libraryOpen = false;
+  bool _dial = false;
+  _Drag? _dragging;
+
+  V3Controller get c => widget.c;
+
+  // The daemon lists what this client may do: the role's operations for a
+  // remote, everything a local daemon of this version offers.
+  bool get _canImportLinks => c.supports('library.import');
+
+  bool get _canPick => c.supports('library.pick');
+
+  /// Own or subscription nodes that are not in the library yet.
+  bool _canDropOnLibrary(_Drag? d) =>
+      d != null && d.list != 'lib' && !d.node.inLibrary && _canPick;
+
+  Future<void> _addToLibrary(V3Node n) async {
+    setState(() => _dragging = null);
+    await c.addToLibrary(n.id);
+    if (mounted && c.lastError == null) {
+      snack(context, tr('已加入节点库：{0}', [n.label]));
+    }
   }
 
-  Future<void> _importUrl() async {
-    final url = _url.text.trim();
-    if (url.isEmpty) return;
-    await widget.c.importUrl(url);
-    if (mounted && widget.c.lastError == null) _url.clear();
+  Future<void> _removeFromLibrary(V3Node n) async {
+    await c.removeFromLibrary(n.id);
+    if (mounted && c.lastError == null) {
+      snack(context, tr('已移出节点库：{0}', [n.label]));
+    }
+  }
+
+  Future<void> _pick(_Source src) async {
+    setState(() => _dial = false);
+    switch (src) {
+      case _Source.clipboard:
+        await _fromClipboard();
+      case _Source.url:
+        await _askUrl();
+      case _Source.links:
+        await _askLinks('');
+      case _Source.file:
+        await _importFile();
+    }
+  }
+
+  /// Whatever the clipboard holds: a Clash 配置, a subscription address,
+  /// share links; a lone http(s) address that could be either a
+  /// subscription or an HTTP proxy is put to the user first.
+  Future<void> _fromClipboard() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    if (!mounted) return;
+    switch (_classify(text.trim())) {
+      case _Guess.yaml:
+        await c.importFile(utf8.encode(text), name: tr('剪贴板'));
+      case _Guess.subscription:
+        await c.importUrl(text.trim());
+      case _Guess.links:
+        await _askLinks(text.trim());
+      case _Guess.ambiguousHttp:
+        final asNode = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            key: const Key('v3-import-http-choice'),
+            title: Text(tr('这是订阅还是 HTTP 代理？')),
+            content: Text(tr('剪贴板里是一个 http(s) 地址，它可能是订阅地址，也可能是一个 HTTP 代理节点。')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('取消')),
+              ),
+              if (_canImportLinks)
+                TextButton(
+                  key: const Key('v3-import-as-node'),
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(tr('作为 HTTP 代理节点')),
+                ),
+              FilledButton(
+                key: const Key('v3-import-as-subscription'),
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('作为订阅导入')),
+              ),
+            ],
+          ),
+        );
+        if (asNode == null || !mounted) return;
+        if (asNode) {
+          await _importLinks(text.trim(), pick: false);
+        } else {
+          await c.importUrl(text.trim());
+        }
+      case _Guess.unknown:
+        snack(
+          context,
+          text.trim().isEmpty ? tr('剪贴板里没有文本') : tr('无法识别剪贴板里的内容'),
+        );
+    }
+  }
+
+  Future<void> _askUrl() async {
+    final url = await showDialog<String>(
+      context: context,
+      builder: (_) => const _UrlDialog(),
+    );
+    if (url == null || url.isEmpty || !mounted) return;
+    await c.importUrl(url);
+  }
+
+  Future<void> _askLinks(String initial) async {
+    if (!_canImportLinks) return;
+    final r = await showDialog<(String, bool)>(
+      context: context,
+      builder: (_) => _LinksDialog(initial: initial),
+    );
+    if (r == null || r.$1.trim().isEmpty || !mounted) return;
+    await _importLinks(r.$1, pick: r.$2);
+  }
+
+  Future<void> _importLinks(String text, {required bool pick}) async {
+    final r = await c.importLinks(text, pick: pick);
+    if (r == null || !mounted) return;
+    final msg = pick
+        ? tr('已导入 {0} 个节点并加入节点库', [r.nodeIds.length])
+        : tr('已导入 {0} 个节点', [r.nodeIds.length]);
+    snack(
+      context,
+      r.warnings.isEmpty
+          ? msg
+          : '$msg${tr('，{0} 行无法识别：{1}', [r.warnings.length, r.warnings.first])}',
+    );
   }
 
   Future<void> _importFile() async {
@@ -44,13 +174,13 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     if (file == null) return;
     final bytes = await file.readAsBytes();
     if (!mounted) return;
-    await widget.c.importFile(bytes, name: file.name);
+    await c.importFile(bytes, name: file.name);
   }
 
   Future<void> _refreshAll() async {
-    for (final p in widget.c.profiles.where((p) => p.kind == 'subscription')) {
+    for (final p in c.profiles.where((p) => p.kind == 'subscription')) {
       if (!mounted) return;
-      await widget.c.refreshProfile(p.id);
+      await c.refreshProfile(p.id);
     }
   }
 
@@ -72,7 +202,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         ],
       ),
     );
-    if (ok == true && mounted) await widget.c.deleteProfile(p.id);
+    if (ok == true && mounted) await c.deleteProfile(p.id);
   }
 
   Future<void> _editOverride({
@@ -84,7 +214,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       builder: (_) => _OverrideEditorDialog(existing: existing),
     );
     if (result == null || !mounted || result.name.isEmpty) return;
-    await widget.c.upsertOverride(
+    await c.upsertOverride(
       id: existing?.id,
       profileId: existing == null ? profileId : existing.profileId,
       name: result.name,
@@ -97,43 +227,69 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     );
   }
 
-  List<DropdownMenuItem<String?>> _ruleSourceItems(
-    V3Controller c,
-    V3ProfileDetail detail,
-  ) {
+  List<DropdownMenuItem<String?>> _ruleSourceItems(V3ProfileDetail detail) {
     final items = <DropdownMenuItem<String?>>[
-      DropdownMenuItem(value: null, child: Text(tr('使用配置自身规则'))),
-      DropdownMenuItem(
-        value: 'template:bypass_cn',
-        child: Text(tr('内置模板：绕过中国大陆')),
-      ),
-      DropdownMenuItem(value: 'template:global', child: Text(tr('内置模板：全局代理'))),
+      if (!detail.profile.isLibrary)
+        DropdownMenuItem(value: null, child: Text(tr('使用配置自身规则'))),
+      for (final (value, label) in _ruleTemplates())
+        DropdownMenuItem(value: value, child: Text(label)),
       for (final other in c.profiles)
-        if (other.id != detail.profile.id)
+        if (other.id != detail.profile.id && !other.isLibrary)
           DropdownMenuItem(
             value: 'borrow:${other.id}',
             child: Text(tr('借用：{0}', [other.name])),
           ),
     ];
     final current = detail.ruleSource;
-    if (current != null && !items.any((e) => e.value == current)) {
-      items.add(DropdownMenuItem(value: current, child: Text(current)));
+    if (!items.any((e) => e.value == current)) {
+      items.add(DropdownMenuItem(value: current, child: Text(current ?? '')));
     }
     return items;
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.c;
+    final m = Mimo.of(context);
     final detail = c.selectedProfileDetail;
+    final lib = c.library;
+    final libDetail = c.libraryDetail;
+    final subs = c.profiles.where((p) => !p.isLibrary).toList();
+    final own = libDetail?.ownNodes ?? const <V3Node>[];
     final list = <Widget>[
-      if (c.allows('profile.import')) _importBar(c),
+      if (lib != null) ...[
+        _Section(tr('节点库'), hint: tr('你自己的节点集合，规则可以自由选择；长按自建或订阅里的节点拖到这里即可加入')),
+        _libraryCard(lib, libDetail),
+        _Section(tr('自建节点'), hint: tr('单独导入的节点，点一下就只用这一个节点')),
+        own.isEmpty
+            ? Panel(
+                child: Text(
+                  tr('还没有自建节点。点右下角「导入」粘贴 vless:// ss:// 等分享链接。'),
+                  style: TextStyle(color: m.muted),
+                ),
+              )
+            : Panel(
+                padding: EdgeInsets.zero,
+                child: _NodeList(
+                  key: const Key('v3-own-nodes'),
+                  list: 'own',
+                  nodes: own,
+                  activeId: _soloInUse(lib),
+                  canDrag: _canPick,
+                  onTap: c.allows('profile.update')
+                      ? (n) => c.useProfile(lib.id, soloNode: n.id)
+                      : null,
+                  onDrag: (d) => setState(() => _dragging = d),
+                  onAdd: _canPick ? (n) => _addToLibrary(n) : null,
+                  onRemove: _canPick ? _removeFromLibrary : null,
+                ),
+              ),
+      ],
       _Section(
-        tr('订阅与配置'),
-        hint: tr('机场订阅和本地 Clash 配置，点卡片查看详情'),
+        tr('订阅'),
+        hint: tr('机场订阅和本地 Clash 配置，点卡片切换'),
         action:
             c.allows('profile.refresh') &&
-                c.profiles.any((p) => p.kind == 'subscription')
+                subs.any((p) => p.kind == 'subscription')
             ? TextButton.icon(
                 key: const Key('v3-profiles-refresh-all'),
                 onPressed: c.busy ? null : _refreshAll,
@@ -142,28 +298,33 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
               )
             : null,
       ),
-      if (c.profiles.isEmpty)
+      if (subs.isEmpty)
         Panel(
           child: Text(
-            tr('还没有配置'),
-            style: TextStyle(color: Mimo.of(context).muted),
+            tr('还没有订阅。点右下角「导入」粘贴订阅地址、分享链接或整篇 Clash 配置。'),
+            style: TextStyle(color: m.muted),
           ),
         ),
-      for (final p in c.profiles)
+      for (final p in subs)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: _ProfileCard(
+          child: _SubscriptionCard(
             c: c,
             p: p,
-            detail: detail?.profile.id == p.id ? detail : null,
+            nodes: c.nodeLists[p.id]?.nodes,
+            canPick: _canPick,
+            onDrag: (d) => setState(() => _dragging = d),
+            onAdd: _addToLibrary,
+            onRemove: _removeFromLibrary,
             onDelete: () => _delete(p),
           ),
         ),
     ];
-    final details = detail == null ? const <Widget>[] : _details(c, detail);
+    final details = detail == null ? const <Widget>[] : _details(detail);
+    final dropping = _canDropOnLibrary(_dragging);
     // Every part is built at once (no lazy list), so a scroll to any card
     // finds it.
-    return LayoutBuilder(
+    final page = LayoutBuilder(
       builder: (context, box) {
         final two = twoColumns(box.maxWidth) && details.isNotEmpty;
         Widget col(List<Widget> w) =>
@@ -171,7 +332,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         return LayoutSwitchFade(
           layout: two,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
             child: two
                 ? Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -186,53 +347,163 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         );
       },
     );
-  }
-
-  Widget _importBar(V3Controller c) {
-    final off = c.busy || !c.allows('profile.import');
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Panel(
-        key: const Key('v3-import-bar'),
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const IconBadge(Icons.add_link_rounded, size: 34),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _url,
-                    decoration: InputDecoration(
-                      labelText: tr('订阅链接'),
-                      hintText: 'https://',
-                      isDense: true,
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          page,
+          // While a node outside the library is dragged, a floating drop
+          // zone keeps the library in reach.
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 10,
+            child: Center(
+              child: IgnorePointer(
+                ignoring: !dropping,
+                child: AnimatedSlide(
+                  offset: dropping ? Offset.zero : const Offset(0, -1.6),
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutBack,
+                  child: AnimatedOpacity(
+                    curve: Curves.easeOutCubic,
+                    opacity: dropping ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: DragTarget<_Drag>(
+                      onWillAcceptWithDetails: (d) => _canDropOnLibrary(d.data),
+                      onAcceptWithDetails: (d) => _addToLibrary(d.data.node),
+                      builder: (context, cand, _) =>
+                          _DropPill(hover: cand.isNotEmpty),
                     ),
-                    onSubmitted: (_) => _importUrl(),
                   ),
                 ),
-              ],
+              ),
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: off ? null : _importFile,
-                  icon: const Icon(Icons.description_outlined, size: 18),
-                  label: Text(tr('导入本地文件')),
-                ),
-                FilledButton.icon(
-                  onPressed: off ? null : _importUrl,
-                  icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                  label: Text(tr('导入订阅')),
-                ),
-              ],
+          ),
+        ],
+      ),
+      floatingActionButton: c.allows('profile.import')
+          ? _ImportDial(
+              open: _dial,
+              busy: c.busy,
+              onToggle: () => setState(() => _dial = !_dial),
+              onPick: _pick,
+              links: _canImportLinks,
+            )
+          : null,
+    );
+  }
+
+  /// The own node the library runs alone, when the library is the one in
+  /// use (or chosen for the next connect).
+  String? _soloInUse(V3Profile lib) => _current == lib.id ? lib.soloNode : null;
+
+  String? get _current =>
+      c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
+
+  Widget _libraryCard(V3Profile lib, V3ProfileDetail? d) {
+    final m = Mimo.of(context);
+    final whole = _current == lib.id && lib.soloNode == null;
+    final picks = d?.nodes;
+    final ownCount = picks?.where((n) => n.source == 'user').length;
+    final subCount = picks == null ? null : picks.length - ownCount!;
+    final rule = _ruleSourceLabel(c, d?.ruleSource);
+    return DragTarget<_Drag>(
+      onWillAcceptWithDetails: (x) => _canDropOnLibrary(x.data),
+      onAcceptWithDetails: (x) => _addToLibrary(x.data.node),
+      builder: (context, cand, _) => _ActiveBorder(
+        key: const Key('v3-library-card'),
+        active: whole,
+        highlight: cand.isNotEmpty,
+        onTap: c.busy || whole || (picks?.isEmpty ?? true)
+            ? null
+            : () => c.useProfile(lib.id),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 6),
+              child: Row(
+                children: [
+                  const IconBadge(
+                    Icons.inventory_2_rounded,
+                    filled: true,
+                    size: 38,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tr('节点库'),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          tr('规则：{0}', [rule]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: m.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (whole) Tag(tr('当前')),
+                ],
+              ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 6),
+              child: Row(
+                children: [
+                  _Stat(tr('自建节点'), '${ownCount ?? '…'}'),
+                  _Stat(tr('订阅收藏'), '${subCount ?? '…'}'),
+                  TextButton.icon(
+                    key: const Key('v3-library-expand'),
+                    onPressed: () =>
+                        setState(() => _libraryOpen = !_libraryOpen),
+                    icon: Icon(
+                      _libraryOpen
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      size: 20,
+                    ),
+                    label: Text(_libraryOpen ? tr('收起') : tr('查看节点')),
+                  ),
+                ],
+              ),
+            ),
+            if (_libraryOpen)
+              (picks?.isEmpty ?? true)
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                      child: Text(
+                        tr('节点库是空的。长按自建或订阅里的节点拖到这张卡片上，或点订阅节点旁的星标。'),
+                        style: TextStyle(color: m.muted, fontSize: 12.5),
+                      ),
+                    )
+                  : _NodeList(
+                      key: const Key('v3-library-nodes'),
+                      list: 'lib',
+                      nodes: picks!,
+                      activeId: _soloInUse(lib),
+                      canDrag: c.supports('library.reorder'),
+                      // Only an own node can run alone.
+                      onTap: c.allows('profile.update')
+                          ? (n) => n.source == 'user'
+                                ? c.useProfile(lib.id, soloNode: n.id)
+                                : null
+                          : null,
+                      onReorder: c.supports('library.reorder')
+                          ? c.reorderLibrary
+                          : null,
+                      onDrag: (x) => setState(() => _dragging = x),
+                      onRemove: _canPick ? _removeFromLibrary : null,
+                    ),
           ],
         ),
       ),
@@ -241,7 +512,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
 
   /// The selected profile: compile preview, rule source and borrowing,
   /// overrides, nodes.
-  List<Widget> _details(V3Controller c, V3ProfileDetail detail) {
+  List<Widget> _details(V3ProfileDetail detail) {
     final cs = Theme.of(context).colorScheme;
     final m = Mimo.of(context);
     final preview = c.preview;
@@ -291,7 +562,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             onChanged: off('profile.update')
                 ? null
                 : (v) => c.setProfileRuleSource(detail.profile.id, v),
-            items: _ruleSourceItems(c, detail),
+            items: _ruleSourceItems(detail),
           ),
           if (detail.borrow.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -521,18 +792,65 @@ class _Group extends StatelessWidget {
   );
 }
 
-/// A profile: outlined while in use, tinted while selected; the selected
-/// one shows its numbers.
-class _ProfileCard extends StatelessWidget {
-  const _ProfileCard({
+/// A card's frame: accent outline and tint while it is the one in use,
+/// a stronger outline while a node is dragged over it.
+class _ActiveBorder extends StatelessWidget {
+  const _ActiveBorder({
+    super.key,
+    required this.active,
+    required this.child,
+    this.onTap,
+    this.highlight = false,
+  });
+  final bool active, highlight;
+  final Widget child;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final cs = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      curve: Curves.easeOutCubic,
+      duration: const Duration(milliseconds: 150),
+      decoration: BoxDecoration(
+        color: m.panel,
+        gradient: active || highlight ? m.accentSoft : null,
+        borderRadius: BorderRadius.circular(kRadius),
+        border: Border.all(
+          color: highlight
+              ? cs.primary
+              : (active ? cs.primary.withValues(alpha: 0.7) : m.border),
+          width: active || highlight ? 1.5 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(onTap: onTap, child: child),
+      ),
+    );
+  }
+}
+
+/// A subscription or local file: its usage, expiry and last update; tap
+/// to use it, open to see its nodes and star them into the library.
+class _SubscriptionCard extends StatelessWidget {
+  const _SubscriptionCard({
     required this.c,
     required this.p,
-    required this.detail,
+    required this.nodes,
+    required this.canPick,
+    required this.onDrag,
+    required this.onAdd,
+    required this.onRemove,
     required this.onDelete,
   });
   final V3Controller c;
   final V3Profile p;
-  final V3ProfileDetail? detail;
+  final List<V3Node>? nodes;
+  final bool canPick;
+  final ValueChanged<_Drag?> onDrag;
+  final ValueChanged<V3Node> onAdd, onRemove;
   final VoidCallback onDelete;
 
   @override
@@ -542,144 +860,902 @@ class _ProfileCard extends StatelessWidget {
     final local = p.kind != 'subscription';
     final inUse = c.sessionSnapshot?.active?.profileId == p.id;
     final selected = p.id == c.selectedProfileId;
-    final d = detail;
-    final updated = int.tryParse(d?.lastUpdatedAt ?? '');
-    return AnimatedContainer(
+    final open = nodes != null;
+    final used = p.infoUpload == null && p.infoDownload == null
+        ? null
+        : (p.infoUpload ?? 0) + (p.infoDownload ?? 0);
+    final total = p.infoTotal;
+    final ratio = used != null && total != null && total > 0
+        ? (used / total).clamp(0.0, 1.0)
+        : null;
+    final left = used != null && total != null && total > 0
+        ? (total - used).clamp(0, total)
+        : null;
+
+    // Expiry: date and days left; never shown as 0 when unknown.
+    String expireValue;
+    String? expireSub;
+    Color? expireColor;
+    final e = p.infoExpire;
+    if (e == null) {
+      expireValue = tr('未提供');
+    } else if (e == 0) {
+      expireValue = tr('长期有效');
+    } else {
+      final d = DateTime.fromMillisecondsSinceEpoch(e * 1000).toLocal();
+      final days = d.difference(DateTime.now()).inDays;
+      expireValue = _date(d);
+      expireSub = days < 0 ? tr('已过期') : tr('剩 {0} 天', [days]);
+      if (days < 7) expireColor = days < 0 ? m.bad : m.fair;
+    }
+    final leftColor = ratio != null && ratio > 0.9 ? m.bad : null;
+
+    return _ActiveBorder(
       key: Key('v3-profile-card-${p.id}'),
-      curve: Curves.easeOutCubic,
-      duration: const Duration(milliseconds: 150),
-      decoration: BoxDecoration(
-        color: m.panel,
-        gradient: inUse || selected ? m.accentSoft : null,
-        borderRadius: BorderRadius.circular(kRadius),
-        border: Border.all(
-          color: inUse
-              ? cs.primary
-              : (selected ? cs.primary.withValues(alpha: 0.5) : m.border),
-          width: inUse ? 1.5 : 1,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: c.busy || selected ? null : () => c.selectProfile(p.id),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      active: inUse || selected,
+      onTap: c.busy || (selected && (inUse || !c.serving))
+          ? null
+          : () => c.useProfile(p.id),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 4, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Badge(
-                      isLabelVisible: d != null && d.lastError.isNotEmpty,
-                      child: IconBadge(
-                        local ? Icons.description_rounded : Icons.cloud_rounded,
-                        size: 34,
-                        color: local ? Mimo.cyan : null,
+                Badge(
+                  key: Key('v3-profile-error-${p.id}'),
+                  isLabelVisible: p.lastError.isNotEmpty,
+                  child: IconBadge(
+                    local ? Icons.description_rounded : Icons.cloud_rounded,
+                    size: 34,
+                    color: local ? Mimo.cyan : null,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Text(
+                        [
+                          if (local) tr('本地配置'),
+                          tr('{0} 个节点', [p.nodeCount ?? '…']),
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: m.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (inUse) Tag(tr('当前')),
+                if (!local && c.allows('profile.refresh'))
+                  IconButton(
+                    tooltip: tr('更新订阅'),
+                    onPressed: c.busy ? null : () => c.refreshProfile(p.id),
+                    icon: Icon(Icons.refresh_rounded, color: m.muted, size: 20),
+                  ),
+                if (c.allows('profile.delete'))
+                  PopupMenuButton<String>(
+                    key: Key('v3-profile-menu-${p.id}'),
+                    icon: Icon(Icons.more_vert_rounded, color: m.muted),
+                    enabled: !c.busy,
+                    onSelected: (_) => onDelete(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: 'delete', child: Text(tr('删除'))),
+                    ],
+                  )
+                else
+                  const SizedBox(width: 8),
+              ],
+            ),
+            if (!local) ...[
+              const SizedBox(height: 12),
+              if (ratio != null) ...[
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: SizedBox(
+                      key: Key('v3-profile-usage-${p.id}'),
+                      height: 6,
+                      child: Stack(
                         children: [
-                          Text(
-                            p.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
+                          Container(color: m.panelHigh),
+                          FractionallySizedBox(
+                            widthFactor: ratio,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: ratio > 0.9 ? null : m.accent,
+                                color: ratio > 0.9 ? m.bad : null,
+                              ),
                             ),
-                          ),
-                          Text(
-                            local ? tr('本地文件') : tr('订阅'),
-                            style: TextStyle(fontSize: 12, color: m.muted),
                           ),
                         ],
                       ),
                     ),
-                    if (inUse) Tag(tr('当前')),
-                    if (!local && c.allows('profile.refresh'))
-                      IconButton(
-                        tooltip: tr('更新订阅'),
-                        onPressed: c.busy ? null : () => c.refreshProfile(p.id),
-                        icon: Icon(
-                          Icons.refresh_rounded,
-                          color: m.muted,
-                          size: 20,
-                        ),
-                      ),
-                    _menu(context, inUse),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _Stat(
+                      tr('剩余流量'),
+                      fmtBytes(left),
+                      sub: total == null
+                          ? null
+                          : tr('共 {0}', [fmtBytes(total)]),
+                      color: leftColor,
+                    ),
+                    _Stat(
+                      tr('到期'),
+                      expireValue,
+                      sub: expireSub,
+                      color: expireColor,
+                    ),
+                    _Stat(tr('更新于'), fmtTime(p.lastUpdatedAt)),
                   ],
                 ),
-                if (d != null) ...[
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _Stat(tr('节点'), '${d.nodes.length}'),
-                        _Stat(tr('策略组'), '${d.groups.length}'),
-                        _Stat(
-                          local ? tr('修改于') : tr('更新于'),
-                          fmtTime(updated),
-                          sub: local
-                              ? null
-                              : (d.autoUpdate ? tr('自动更新') : tr('手动更新')),
-                        ),
-                      ],
-                    ),
+              ),
+            ] else
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  tr('修改于 {0}', [fmtTime(p.lastUpdatedAt)]),
+                  style: TextStyle(fontSize: 12, color: m.muted),
+                ),
+              ),
+            if (p.lastError.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, right: 12),
+                child: Text(
+                  tr('上次更新失败（仍在用旧数据）：{0}', [p.lastError]),
+                  style: TextStyle(color: cs.error, fontSize: 12),
+                ),
+              ),
+            Row(
+              children: [
+                const Spacer(),
+                TextButton.icon(
+                  key: Key('v3-profile-expand-${p.id}'),
+                  onPressed: () => c.toggleNodeList(p.id),
+                  icon: Icon(
+                    open
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 20,
                   ),
-                  if (d.lastError.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8, right: 12),
-                      child: Text(
-                        tr('上次更新失败：{0}', [d.lastError]),
-                        style: TextStyle(color: cs.error, fontSize: 12),
-                      ),
-                    ),
-                ],
+                  label: Text(open ? tr('收起') : tr('查看节点')),
+                ),
               ],
             ),
+            if (open)
+              Padding(
+                padding: const EdgeInsets.only(right: 12, bottom: 6),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: m.panelHigh.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(kRadiusSmall),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: _NodeList(
+                    list: 'sub:${p.id}',
+                    nodes: nodes!,
+                    canDrag: canPick,
+                    onDrag: onDrag,
+                    onAdd: canPick ? onAdd : null,
+                    onRemove: canPick ? onRemove : null,
+                    star: true,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _date(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// Nodes of one list. Long-press lifts a row: drop it on another row of the
+/// same list to move it there ([onReorder]), or on the library to add it.
+class _NodeList extends StatelessWidget {
+  const _NodeList({
+    super.key,
+    required this.list,
+    required this.nodes,
+    required this.onDrag,
+    required this.canDrag,
+    this.onTap,
+    this.onReorder,
+    this.onAdd,
+    this.onRemove,
+    this.activeId,
+    this.star = false,
+  });
+  final String list;
+  final List<V3Node> nodes;
+  final ValueChanged<_Drag?> onDrag;
+  final bool canDrag;
+  final ValueChanged<V3Node>? onTap;
+  final ValueChanged<List<String>>? onReorder;
+
+  /// Adds a node outside the library to it, or takes a member out.
+  final ValueChanged<V3Node>? onAdd, onRemove;
+  final String? activeId;
+
+  /// A star beside each node puts it in the library or takes it out.
+  final bool star;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    return Column(
+      children: [
+        for (final (i, n) in nodes.indexed) ...[
+          if (i > 0) Divider(height: 1, indent: 60, color: m.border),
+          DragTarget<_Drag>(
+            onWillAcceptWithDetails: (d) =>
+                onReorder != null &&
+                d.data.list == list &&
+                d.data.node.id != n.id,
+            onAcceptWithDetails: (d) {
+              final ids = [
+                for (final x in nodes)
+                  if (x.id != d.data.node.id) x.id,
+              ];
+              ids.insert(ids.indexOf(n.id), d.data.node.id);
+              onReorder!(ids);
+            },
+            builder: (context, cand, _) => LongPressDraggable<_Drag>(
+              key: Key('v3-node-drag-$list-${n.id}'),
+              data: _Drag(n, list),
+              maxSimultaneousDrags: canDrag ? 1 : 0,
+              onDragStarted: () => onDrag(_Drag(n, list)),
+              onDragEnd: (_) => onDrag(null),
+              feedback: Material(
+                elevation: 10,
+                borderRadius: BorderRadius.circular(kRadiusSmall),
+                color: m.panelHigh,
+                child: SizedBox(
+                  width: 300,
+                  child: ListTile(
+                    leading: const IconBadge(
+                      Icons.drag_indicator_rounded,
+                      size: 30,
+                      filled: true,
+                    ),
+                    title: Text(
+                      n.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              childWhenDragging: Opacity(
+                opacity: 0.35,
+                child: _row(context, n),
+              ),
+              child: Container(
+                decoration: BoxDecoration(
+                  border: cand.isNotEmpty
+                      ? Border(
+                          top: BorderSide(
+                            color: Theme.of(context).colorScheme.primary,
+                            width: 2.5,
+                          ),
+                        )
+                      : null,
+                ),
+                child: _row(context, n),
+              ),
+            ),
           ),
+        ],
+      ],
+    );
+  }
+
+  Widget _row(BuildContext context, V3Node n) {
+    final m = Mimo.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final active = n.id == activeId;
+    final menu = <PopupMenuEntry<String>>[
+      if (list != 'lib' && !n.inLibrary && onAdd != null)
+        PopupMenuItem(value: 'lib', child: Text(tr('加入节点库'))),
+      if (n.inLibrary && onRemove != null)
+        PopupMenuItem(value: 'unlib', child: Text(tr('移出节点库'))),
+    ];
+    return Material(
+      key: Key('v3-$list-node-${n.id}'),
+      color: active ? cs.primary.withValues(alpha: 0.12) : Colors.transparent,
+      child: ListTile(
+        dense: true,
+        leading: IconBadge(
+          active ? Icons.radio_button_checked_rounded : Icons.dns_rounded,
+          size: 30,
+          color: n.stale ? m.muted : null,
+        ),
+        title: Text(
+          n.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            color: n.stale ? m.muted : null,
+          ),
+        ),
+        subtitle: Text(
+          [
+            n.type,
+            if (n.source == 'user' && list == 'lib') tr('自建'),
+          ].join(' · '),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (list == 'own' && !n.inLibrary) Tag(tr('不在库中'), color: m.muted),
+            if (n.stale) ...[
+              const SizedBox(width: 4),
+              Tag(tr('已移除'), color: m.muted),
+            ],
+            if (star)
+              IconButton(
+                key: Key('v3-node-star-${n.id}'),
+                tooltip: n.inLibrary ? tr('移出节点库') : tr('加入节点库'),
+                onPressed: n.inLibrary
+                    ? (onRemove == null ? null : () => onRemove!(n))
+                    : (onAdd == null ? null : () => onAdd!(n)),
+                icon: Icon(
+                  n.inLibrary ? Icons.star_rounded : Icons.star_border_rounded,
+                  color: n.inLibrary ? cs.primary : m.muted,
+                  size: 20,
+                ),
+              )
+            else if (menu.isNotEmpty)
+              PopupMenuButton<String>(
+                key: Key('v3-node-menu-$list-${n.id}'),
+                icon: Icon(Icons.more_vert_rounded, color: m.muted, size: 20),
+                onSelected: (v) => v == 'lib' ? onAdd!(n) : onRemove!(n),
+                itemBuilder: (_) => menu,
+              ),
+          ],
+        ),
+        onTap: onTap == null ? null : () => onTap!(n),
+      ),
+    );
+  }
+}
+
+/// Floating drop zone shown while a node outside the library is dragged.
+class _DropPill extends StatelessWidget {
+  const _DropPill({required this.hover});
+  final bool hover;
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    return AnimatedScale(
+      key: const Key('v3-library-drop'),
+      scale: hover ? 1.08 : 1,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+        decoration: BoxDecoration(
+          gradient: m.accent,
+          borderRadius: BorderRadius.circular(40),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: hover ? 0.95 : 0.35),
+            width: hover ? 2.5 : 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Theme.of(context).colorScheme.primary
+                  .withValues(alpha: hover ? 0.55 : 0.35),
+              blurRadius: hover ? 28 : 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              hover ? Icons.move_to_inbox_rounded : Icons.inventory_2_rounded,
+              color: Colors.white,
+              size: 22,
+            ),
+            const SizedBox(width: 10),
+            Text(
+              hover ? tr('松手加入节点库') : tr('拖到这里加入节点库'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 14.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The import button and its menu. Opening, the entries rise out of the
+/// button one after another (nearest first), growing and fading in;
+/// closing plays it backwards. Open, the menu and its scrim are drawn in
+/// the window's overlay, so the whole window dims.
+class _ImportDial extends StatefulWidget {
+  const _ImportDial({
+    required this.open,
+    required this.busy,
+    required this.onToggle,
+    required this.onPick,
+    required this.links,
+  });
+  final bool open, busy;
+  final VoidCallback onToggle;
+  final ValueChanged<_Source> onPick;
+
+  /// Share links can be imported (the daemon offers it to this client).
+  final bool links;
+  @override
+  State<_ImportDial> createState() => _ImportDialState();
+}
+
+class _ImportDialState extends State<_ImportDial>
+    with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 380),
+    reverseDuration: const Duration(milliseconds: 220),
+    value: widget.open ? 1 : 0,
+  );
+
+  final _portal = OverlayPortalController();
+  final _anchor = GlobalKey();
+  bool _portalSyncScheduled = false;
+
+  void _schedulePortalSync() {
+    if (_portalSyncScheduled) return;
+    _portalSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _portalSyncScheduled = false;
+      if (!mounted) return;
+      if (widget.open) {
+        if (!_portal.isShowing) setState(_portal.show);
+      } else if (_c.status == AnimationStatus.dismissed && _portal.isShowing) {
+        setState(_portal.hide);
+      }
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _c.addStatusListener((st) {
+      if (st == AnimationStatus.dismissed &&
+          !widget.open &&
+          _portal.isShowing &&
+          mounted) {
+        setState(_portal.hide);
+      }
+    });
+    if (widget.open) _schedulePortalSync();
+  }
+
+  @override
+  void didUpdateWidget(_ImportDial old) {
+    super.didUpdateWidget(old);
+    if (widget.open != old.open) {
+      if (widget.open) {
+        _schedulePortalSync();
+        _c.forward();
+      } else {
+        _c.reverse();
+        if (_c.status == AnimationStatus.dismissed && _portal.isShowing) {
+          _schedulePortalSync();
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  /// One entry's own 0..1 progress: entry [j] counted from the button.
+  double _t(int j, int n) {
+    const span = 0.55;
+    final start = n <= 1 ? 0.0 : j * (1 - span) / (n - 1);
+    final v = ((_c.value - start) / span).clamp(0.0, 1.0);
+    return (_c.status == AnimationStatus.reverse
+            ? Curves.easeInCubic
+            : Curves.easeOutBack)
+        .transform(v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final items = [
+      (_Source.clipboard, Icons.content_paste_rounded, tr('剪贴板导入')),
+      (_Source.url, Icons.link_rounded, tr('订阅链接')),
+      if (widget.links)
+        (_Source.links, Icons.edit_note_rounded, tr('粘贴分享链接/文本')),
+      (_Source.file, Icons.file_open_rounded, tr('本地文件')),
+    ];
+    return LayoutBuilder(
+      builder: (context, c) => OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: (overlayContext) =>
+            _overlay(overlayContext, m, items, c.maxHeight),
+        child: Opacity(
+          opacity: _portal.isShowing ? 0 : 1,
+          child: KeyedSubtree(key: _anchor, child: _button(m)),
         ),
       ),
     );
   }
 
-  Widget _menu(BuildContext context, bool inUse) {
-    final m = Mimo.of(context);
-    final canUse = !inUse && c.allows('session.submit');
-    final canDelete = c.allows('profile.delete');
-    if (!canUse && !canDelete) return const SizedBox(width: 8);
-    return PopupMenuButton<String>(
-      key: Key('v3-profile-menu-${p.id}'),
-      icon: Icon(Icons.more_vert_rounded, color: m.muted),
-      enabled: !c.busy,
-      onSelected: (v) {
-        if (v == 'delete') return onDelete();
-        // Connected: switch over now; otherwise it is used next connect.
-        c.serving ? c.connect(p.id) : c.selectProfile(p.id);
-      },
-      itemBuilder: (_) => [
-        if (canUse)
-          PopupMenuItem(
-            value: 'use',
-            child: Text(c.serving ? tr('切换到此配置') : tr('设为当前')),
+  Widget _button(Mimo m) => AnimatedBuilder(
+    animation: _c,
+    builder: (context, _) => DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: m.accent,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: FloatingActionButton.extended(
+        key: const Key('v3-import-dial'),
+        heroTag: null,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        hoverElevation: 0,
+        focusElevation: 0,
+        highlightElevation: 0,
+        onPressed: widget.busy ? null : widget.onToggle,
+        icon: Transform.rotate(
+          angle: Curves.easeOutCubic.transform(_c.value) * 0.785398,
+          child: const Icon(Icons.add),
+        ),
+        label: AnimatedSwitcher(
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          duration: const Duration(milliseconds: 180),
+          child: Text(
+            widget.open ? tr('关闭') : tr('导入'),
+            key: ValueKey(widget.open),
           ),
-        if (canDelete) PopupMenuItem(value: 'delete', child: Text(tr('删除'))),
-      ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _overlay(
+    BuildContext context,
+    Mimo m,
+    List<(_Source, IconData, String)> items,
+    double height,
+  ) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final box = _anchor.currentContext?.findRenderObject() as RenderBox?;
+        final ov =
+            Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+        if (box == null || ov == null || !box.attached || !box.hasSize) {
+          return const SizedBox.shrink();
+        }
+        final br = box.localToGlobal(
+          box.size.bottomRight(Offset.zero),
+          ancestor: ov,
+        );
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                key: const Key('v3-import-scrim'),
+                onTap: widget.open ? widget.onToggle : null,
+                child: ColoredBox(
+                  color: Colors.black.withValues(
+                    alpha: 0.4 * Curves.easeOut.transform(_c.value),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: ov.size.width - br.dx,
+              bottom: ov.size.height - br.dy,
+              child: _menu(context, m, items, height),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _menu(
+    BuildContext context,
+    Mimo m,
+    List<(_Source, IconData, String)> items,
+    double height,
+  ) {
+    const step = 50.0; // one entry's height with its gap
+    // A short page has no room for every entry above the button: they then
+    // form columns side by side, each rising from the button.
+    final room = height - 56 - 24;
+    final perColumn = (room / step).floor().clamp(1, items.length);
+    final fromButton = items.reversed.toList(); // nearest first
+    final columns = <List<(int, int, (_Source, IconData, String))>>[];
+    for (final (j, it) in fromButton.indexed) {
+      final c = j ~/ perColumn;
+      if (columns.length <= c) columns.add([]);
+      columns[c].add((j, j % perColumn, it));
+    }
+
+    Widget entry(int j, int row, (_Source, IconData, String) it) {
+      final (src, icon, label) = it;
+      final t = _t(j, items.length);
+      return IgnorePointer(
+        ignoring: !widget.open,
+        child: Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            // Starts inside the import button and rises to its place.
+            offset: Offset(0, (1 - t) * step * (row + 1)),
+            child: Transform.scale(
+              scale: 0.5 + 0.5 * t,
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10, left: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: m.panel,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: m.border),
+                      ),
+                      child: Text(
+                        label,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FloatingActionButton.small(
+                      key: Key('v3-import-${src.name}'),
+                      heroTag: null,
+                      backgroundColor: m.panel,
+                      foregroundColor: Theme.of(context).colorScheme.primary,
+                      onPressed: () => widget.onPick(src),
+                      child: Icon(icon),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (_c.value > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final col in columns.reversed)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final (j, row, it) in col.reversed)
+                        entry(j, row, it),
+                    ],
+                  ),
+              ],
+            ),
+          _button(m),
+        ],
+      ),
     );
   }
 }
 
+enum _Guess { yaml, subscription, ambiguousHttp, links, unknown }
+
+/// What pasted text is, without touching the network: a Clash config, a
+/// subscription address, share links, or a lone http(s) address that may
+/// be either a subscription or an HTTP proxy.
+_Guess _classify(String text) {
+  if (text.isEmpty) return _Guess.unknown;
+  if (RegExp(
+    r'^(proxies|proxy-providers|proxy-groups):',
+    multiLine: true,
+  ).hasMatch(text)) {
+    return _Guess.yaml;
+  }
+  final lines = [
+    for (final l in text.split('\n'))
+      if (l.trim().isNotEmpty && !l.trim().startsWith('#')) l.trim(),
+  ];
+  if (lines.length == 1 &&
+      RegExp(r'^https?://', caseSensitive: false).hasMatch(lines.first)) {
+    return _httpIntent(lines.first);
+  }
+  if (lines.any((l) => l.contains('://'))) return _Guess.links;
+  // A base64 body of share links, as subscriptions send them.
+  if (RegExp(r'^[A-Za-z0-9+/=_-]{16,}$').hasMatch(text)) return _Guess.links;
+  return _Guess.unknown;
+}
+
+/// 1.0.x's rule: a fragment and no path is a proxy (its name); user info,
+/// or no path or query, could be either; a path or query is a subscription.
+_Guess _httpIntent(String line) {
+  final hasFragment = line.contains('#');
+  final rest = line.substring(line.indexOf('://') + 3).split('#').first;
+  final authorityEnd = rest.indexOf(RegExp(r'[/?]'));
+  final authority = authorityEnd < 0 ? rest : rest.substring(0, authorityEnd);
+  final tail = authorityEnd < 0 ? '' : rest.substring(authorityEnd);
+  final hasPathOrQuery = tail.isNotEmpty && tail != '/';
+  if (hasFragment && !hasPathOrQuery) return _Guess.links;
+  if (authority.contains('@') || !hasPathOrQuery) return _Guess.ambiguousHttp;
+  return _Guess.subscription;
+}
+
+class _UrlDialog extends StatefulWidget {
+  const _UrlDialog();
+  @override
+  State<_UrlDialog> createState() => _UrlDialogState();
+}
+
+class _UrlDialogState extends State<_UrlDialog> {
+  final _url = TextEditingController();
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('订阅链接')),
+    content: TextField(
+      key: const Key('v3-import-url-field'),
+      controller: _url,
+      autofocus: true,
+      decoration: const InputDecoration(hintText: 'https://'),
+      onSubmitted: (v) => Navigator.pop(context, v.trim()),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('取消')),
+      ),
+      FilledButton(
+        key: const Key('v3-import-url-ok'),
+        onPressed: () => Navigator.pop(context, _url.text.trim()),
+        child: Text(tr('导入订阅')),
+      ),
+    ],
+  );
+}
+
+/// Share links, one per line: 仅导入 keeps them as own nodes only;
+/// 导入并加入节点库 also adds them to the library.
+class _LinksDialog extends StatefulWidget {
+  const _LinksDialog({required this.initial});
+  final String initial;
+  @override
+  State<_LinksDialog> createState() => _LinksDialogState();
+}
+
+class _LinksDialogState extends State<_LinksDialog> {
+  late final _text = TextEditingController(text: widget.initial);
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    key: const Key('v3-import-links-dialog'),
+    title: Text(tr('粘贴分享链接/文本')),
+    content: SizedBox(
+      width: 480,
+      child: TextField(
+        key: const Key('v3-import-links-field'),
+        controller: _text,
+        autofocus: widget.initial.isEmpty,
+        minLines: 4,
+        maxLines: 10,
+        decoration: InputDecoration(
+          hintText: tr('每行一个：vless:// vmess:// trojan:// ss:// hysteria2:// …'),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('取消')),
+      ),
+      OutlinedButton(
+        key: const Key('v3-import-links-only'),
+        onPressed: () => Navigator.pop(context, (_text.text, false)),
+        child: Text(tr('仅导入')),
+      ),
+      FilledButton(
+        key: const Key('v3-import-links-pick'),
+        onPressed: () => Navigator.pop(context, (_text.text, true)),
+        child: Text(tr('导入并加入节点库')),
+      ),
+    ],
+  );
+}
+
+/// The built-in rule templates a profile or the library can use instead of
+/// its own rules.
+List<(String, String)> _ruleTemplates() => [
+  ('template:bypass_cn', tr('内置模板：绕过中国大陆')),
+  ('template:fine', tr('精细分流（DustinWin）')),
+  ('template:global', tr('内置模板：全局代理')),
+];
+
+/// How [source] reads to the user.
+String _ruleSourceLabel(V3Controller c, String? source) {
+  if (source == null) return tr('使用配置自身规则');
+  for (final (value, label) in _ruleTemplates()) {
+    if (value == source) return label;
+  }
+  if (source.startsWith('borrow:')) {
+    final id = source.substring('borrow:'.length);
+    final p = c.profiles.where((p) => p.id == id).firstOrNull;
+    return tr('借用：{0}', [p?.name ?? id]);
+  }
+  return source;
+}
+
 class _Stat extends StatelessWidget {
-  const _Stat(this.label, this.value, {this.sub});
+  const _Stat(this.label, this.value, {this.sub, this.color});
   final String label, value;
   final String? sub;
+  final Color? color;
   @override
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
@@ -693,14 +1769,18 @@ class _Stat extends StatelessWidget {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
           ),
           if (sub != null)
             Text(
               sub!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: m.muted),
+              style: TextStyle(fontSize: 11, color: color ?? m.muted),
             ),
         ],
       ),

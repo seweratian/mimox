@@ -34,6 +34,8 @@ var operationRoles = map[string]remote.Role{
 	"compile.preview": remote.Admin, "settings.set": remote.Admin, "node.update": remote.Admin,
 	"override.upsert": remote.Admin, "override.delete": remote.Admin, "borrow.set": remote.Admin,
 	"backup.export": remote.Admin, "backup.import": remote.Admin, "session.set_privileged": remote.Admin,
+	"library.ensure": remote.Admin, "library.import": remote.Admin, "library.pick": remote.Admin,
+	"library.unpick": remote.Admin, "library.reorder": remote.Admin,
 }
 
 // routeOperations names the operation of each remotely reachable route.
@@ -66,6 +68,10 @@ var routeOperations = map[string]string{
 	"POST /v1/borrow/set":            "borrow.set",
 	"POST /v1/backup/export":         "backup.export",
 	"POST /v1/backup/import":         "backup.import",
+	"POST /v1/library/ensure":        "library.ensure",
+	"POST /v1/library/import":        "library.import",
+	"POST /v1/library/picks":         "library.pick",
+	"PUT /v1/library/picks/order":    "library.reorder",
 }
 
 type callerKey struct{}
@@ -202,6 +208,9 @@ func remoteOperation(w http.ResponseWriter, r *http.Request) (string, bool) {
 	path := r.URL.Path
 	if r.Method == http.MethodDelete && strings.HasPrefix(path, "/v1/session/connections/") {
 		return "session.closeConnection", true
+	}
+	if r.Method == http.MethodDelete && strings.HasPrefix(path, libraryPicksPath) {
+		return "library.unpick", true
 	}
 	operation := routeOperations[r.Method+" "+path]
 	if operation != "session.submit" {

@@ -1,0 +1,207 @@
+package catalog
+
+import (
+	"encoding/base64"
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// ParseShareLinks reads the share links a user pasted or imported, one per
+// line or base64-wrapped like a subscription body. A bad line becomes a
+// warning naming its line number, without the link or its credentials, and
+// does not stop the others. Besides the subscription schemes it reads
+// anytls, WireGuard, SOCKS5 and HTTP(S) proxy links, as 1.0.x did for its
+// own nodes; subscriptions keep their narrower set.
+func ParseShareLinks(text string) ([]SubscriptionNode, []string, error) {
+	text = strings.TrimSpace(strings.ToValidUTF8(strings.TrimPrefix(text, "\uFEFF"), "\uFFFD"))
+	if text == "" {
+		return nil, nil, errors.New("no share links")
+	}
+	if !strings.Contains(text, "://") {
+		if decoded, ok := subscriptionBase64(text); ok && strings.Contains(decoded, "://") {
+			text = decoded
+		}
+	}
+	nodes, warnings := parseLinkLines(text, parseUserLink)
+	if len(nodes) == 0 {
+		if len(warnings) > 0 {
+			return nil, warnings, errors.New("no usable share link: " + warnings[0])
+		}
+		return nil, nil, errors.New("no share links")
+	}
+	return nodes, warnings, nil
+}
+
+// parseLinkLines parses each non-comment line, collecting the accepted
+// nodes and a warning for every rejected line.
+func parseLinkLines(text string, parse func(string) (SubscriptionNode, error)) ([]SubscriptionNode, []string) {
+	var nodes []SubscriptionNode
+	var warnings []string
+	for i, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
+			continue
+		}
+		node, err := parse(line)
+		if err != nil {
+			warnings = append(warnings, "line "+strconv.Itoa(i+1)+": "+err.Error())
+			continue
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes, warnings
+}
+
+func parseUserLink(line string) (SubscriptionNode, error) {
+	rawScheme, body, ok := strings.Cut(line, "://")
+	if !ok {
+		return SubscriptionNode{}, errors.New("unrecognized share link")
+	}
+	scheme := strings.ToLower(rawScheme)
+	var spec Config
+	var err error
+	switch scheme {
+	case "anytls":
+		spec, err = parseAnyTLSLink(body)
+	case "wireguard", "wg":
+		spec, err = parseWireGuardLink(body)
+	case "socks", "socks5", "http", "https":
+		spec, err = parseSocksHTTPLink(scheme, body)
+	default:
+		return parseSubscriptionLink(line)
+	}
+	if err != nil {
+		return SubscriptionNode{}, err
+	}
+	return nativeSubscriptionNode(spec, nil), nil
+}
+
+func hostPortLink(body string) (subscriptionURL, error) {
+	u, err := parseSubscriptionURL(body)
+	if err == nil && (u.host == "" || u.port == 0) {
+		err = errors.New("missing server or port")
+	}
+	return u, err
+}
+
+func parseAnyTLSLink(body string) (Config, error) {
+	u, err := hostPortLink(body)
+	if err != nil {
+		return nil, err
+	}
+	if u.userInfo == "" {
+		return nil, errors.New("missing password")
+	}
+	p := nativeLinkBase("anytls", u)
+	p["password"], p["udp"] = u.userInfo, true
+	q := u.query
+	copyNonempty(p, "sni", q["sni"])
+	if subscriptionTruthy(q["insecure"]) {
+		p["skip-cert-verify"] = true
+	}
+	if alpn := subscriptionCSV(q["alpn"]); alpn != nil {
+		p["alpn"] = alpn
+	}
+	copyNonempty(p, "client-fingerprint", q["fp"])
+	return p, nil
+}
+
+func parseWireGuardLink(body string) (Config, error) {
+	u, err := hostPortLink(body)
+	if err != nil {
+		return nil, err
+	}
+	if u.userInfo == "" {
+		return nil, errors.New("missing private key")
+	}
+	q := u.query
+	p := nativeLinkBase("wireguard", u)
+	p["private-key"], p["udp"] = u.userInfo, true
+	pub := fallbackString(q["publickey"], fallbackString(q["public-key"], q["peer_public_key"]))
+	if pub == "" {
+		return nil, errors.New("missing peer public key")
+	}
+	p["public-key"] = pub
+	copyNonempty(p, "pre-shared-key", fallbackString(q["presharedkey"], q["pre-shared-key"]))
+	for _, addr := range subscriptionCSV(fallbackString(q["address"], q["ip"])) {
+		ip, _, _ := strings.Cut(addr.(string), "/")
+		if strings.Contains(ip, ":") {
+			p["ipv6"] = ip
+		} else {
+			p["ip"] = ip
+		}
+	}
+	if p["ip"] == nil && p["ipv6"] == nil {
+		return nil, errors.New("missing interface address")
+	}
+	if mtu, err := strconv.ParseInt(q["mtu"], 10, 64); err == nil {
+		p["mtu"] = mtu
+	}
+	if raw := q["reserved"]; raw != "" {
+		reserved, err := wireGuardReserved(raw)
+		if err != nil {
+			return nil, err
+		}
+		p["reserved"] = reserved
+	}
+	return p, nil
+}
+
+func wireGuardReserved(raw string) ([]any, error) {
+	bad := errors.New("invalid reserved bytes")
+	if strings.Contains(raw, ",") {
+		parts := strings.Split(raw, ",")
+		if len(parts) != 3 {
+			return nil, bad
+		}
+		out := make([]any, 3)
+		for i, part := range parts {
+			n, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+			if err != nil || n < 0 || n > 255 {
+				return nil, bad
+			}
+			out[i] = n
+		}
+		return out, nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		decoded, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(raw, "="))
+	}
+	if err != nil || len(decoded) != 3 {
+		return nil, bad
+	}
+	return []any{int64(decoded[0]), int64(decoded[1]), int64(decoded[2])}, nil
+}
+
+func parseSocksHTTPLink(scheme, body string) (Config, error) {
+	u, err := hostPortLink(body)
+	if err != nil {
+		return nil, err
+	}
+	isHTTP := scheme == "http" || scheme == "https"
+	proto := "socks5"
+	if isHTTP {
+		proto = "http"
+	}
+	p := nativeLinkBase(proto, u)
+	user, password, hasPassword := strings.Cut(u.userInfo, ":")
+	// v2rayN writes SOCKS user info as base64(user:pass).
+	if !isHTTP && !hasPassword && user != "" {
+		if decoded, ok := subscriptionBase64(user); ok {
+			if du, dp, found := strings.Cut(decoded, ":"); found {
+				user, password = du, dp
+			}
+		}
+	}
+	copyNonempty(p, "username", user)
+	copyNonempty(p, "password", password)
+	if scheme == "https" {
+		p["tls"] = true
+	}
+	if !isHTTP {
+		p["udp"] = true
+	}
+	return p, nil
+}

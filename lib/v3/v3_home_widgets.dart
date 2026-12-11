@@ -303,7 +303,10 @@ Future<void> showV3NodePicker(BuildContext context, V3Controller c) =>
 /// The privileged takeover this device runs: off, tun, tun_only or proxify.
 String v3PrivilegedMode(V3Resource? r) {
   if (r == null || r.observed != 'on') return 'off';
-  final target = r.target;
+  return _modeOf(r.target);
+}
+
+String _modeOf(String target) {
   for (final mode in const ['tun_only', 'tun', 'proxify']) {
     if (target == mode || target.startsWith('$mode:')) return mode;
   }
@@ -311,8 +314,10 @@ String v3PrivilegedMode(V3Resource? r) {
 }
 
 /// What this device takes over: 系统代理 apart, 进程 and TUN sharing one
-/// track (only one of them can run). Outlined = chosen, not in effect yet;
-/// filled = in effect. Hidden for a router and where nothing applies.
+/// track (only one of them can run). Outlined with a light tint = chosen,
+/// not in effect (also before connecting: the choice goes with the start);
+/// accent gradient with white text = in effect. Hidden for a router and
+/// where nothing applies.
 class V3TakeoverModes extends StatelessWidget {
   const V3TakeoverModes(this.c, {super.key, this.dense = false});
   final V3Controller c;
@@ -332,12 +337,16 @@ class V3TakeoverModes extends StatelessWidget {
     final m = Mimo.of(context);
     final cs = Theme.of(context).colorScheme;
     final s = c.sessionSnapshot;
-    final live = s?.active != null;
+    final live = c.live;
+    final idle = !c.busy && (s?.operation == null);
     final proxy = s?.systemProxy;
     final caps = c.capabilities.privileged;
-    final priv = v3PrivilegedMode(s?.privileged);
-    final canPriv =
-        live && !c.busy && c.allows('session.set_privileged') && caps != null;
+    final active = v3PrivilegedMode(s?.privileged);
+    final r = s?.privileged;
+    final want = live
+        ? (r != null && r.requested ? _modeOf(r.target) : 'off')
+        : c.preselectedPrivileged;
+    final canPriv = idle && c.allows('session.set_privileged') && caps != null;
     final showSys = c.capabilities.systemProxySupported && !c.forceSystemProxy;
     final h = dense ? 24.0 : 34.0;
 
@@ -353,59 +362,79 @@ class V3TakeoverModes extends StatelessWidget {
       key: Key('v3-takeover-$key'),
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        height: framed ? h : h - 2,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient: want && active ? m.accent : null,
-          color: want && active
-              ? null
-              : (want
-                    ? cs.primary.withValues(alpha: 0.08)
-                    : Colors.transparent),
-          borderRadius: radius ?? BorderRadius.circular(dense ? 8 : 12),
-          border: want && !active
-              ? Border.all(color: cs.primary, width: 1.2)
-              : framed
-              ? Border.all(color: want ? Colors.transparent : m.border)
-              : null,
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.fade,
-          softWrap: false,
-          style: TextStyle(
-            fontSize: dense ? 11 : 13,
-            fontWeight: FontWeight.w700,
-            color: want ? (active ? Colors.white : cs.primary) : m.muted,
+      child: Semantics(
+        button: true,
+        selected: want,
+        label: label,
+        value: active ? tr('生效中') : (want ? tr('已选') : null),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: framed ? h : h - 2,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: want && active ? m.accent : null,
+            color: want && active
+                ? null
+                : (want
+                      ? cs.primary.withValues(alpha: 0.08)
+                      : Colors.transparent),
+            borderRadius: radius ?? BorderRadius.circular(dense ? 8 : 12),
+            border: want && !active
+                ? Border.all(color: cs.primary, width: 1.2)
+                : framed
+                ? Border.all(color: want ? Colors.transparent : m.border)
+                : null,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.fade,
+            softWrap: false,
+            style: TextStyle(
+              fontSize: dense ? 11 : 13,
+              fontWeight: FontWeight.w700,
+              color: want ? (active ? Colors.white : cs.primary) : m.muted,
+            ),
           ),
         ),
       ),
     );
 
+    final sysWant = c.wantSystemProxy;
     final sys = showSys
         ? pill(
             'sys',
             tr('系统代理'),
-            proxy?.requested ?? false,
-            proxy?.observed == 'on',
-            live && !c.busy && c.allows('session.setSystemProxy')
-                ? () => c.setSystemProxy(!(proxy?.requested ?? false))
-                : null,
+            sysWant,
+            live && proxy?.observed == 'on',
+            !idle || !c.allows('session.setSystemProxy')
+                ? null
+                : live
+                ? () => c.setSystemProxy(!sysWant)
+                : () => c.preselectSystemProxy(!sysWant),
           )
         : null;
     Widget? capture;
     if (caps != null) {
-      final procMode = caps.ndisAvailable && caps.proxifierSupported
-          ? 'proxify'
-          : 'tun_only';
+      // Windows runs 进程 through the Packet Filter driver: without it the
+      // pill explains what to install rather than falling back silently.
+      final procMode = caps.proxifierSupported ? 'proxify' : 'tun_only';
       final procOk = procMode == 'proxify'
-          ? caps.serviceAvailable && caps.proxifierSupported
+          ? caps.serviceAvailable && caps.ndisAvailable
           : caps.serviceAvailable && caps.tunSupported;
       final tunOk = caps.serviceAvailable && caps.tunSupported;
-      final procOn = priv == 'proxify' || priv == 'tun_only';
+      final procWant = want == 'proxify' || want == 'tun_only';
+      final procOn = active == 'proxify' || active == 'tun_only';
+      void choose(String mode) =>
+          live ? c.setPrivilegedMode(mode) : c.preselectPrivileged(mode);
+      VoidCallback? tap(bool chosen, bool ok, String mode, bool process) =>
+          !canPriv
+          ? null
+          : chosen
+          ? () => choose('off')
+          : ok
+          ? () => choose(mode)
+          : () => showV3CaptureGuide(context, caps, process: process);
       final inner = BorderRadius.circular(dense ? 7 : 11);
       capture = Container(
         height: h,
@@ -420,11 +449,9 @@ class V3TakeoverModes extends StatelessWidget {
               child: pill(
                 'proc',
                 tr('进程'),
+                procWant,
                 procOn,
-                procOn,
-                canPriv && (procOn || procOk)
-                    ? () => c.setPrivilegedMode(procOn ? 'off' : procMode)
-                    : null,
+                tap(procWant, procOk, procMode, true),
                 radius: inner,
                 framed: false,
               ),
@@ -433,11 +460,9 @@ class V3TakeoverModes extends StatelessWidget {
               child: pill(
                 'tun',
                 'TUN',
-                priv == 'tun',
-                priv == 'tun',
-                canPriv && (priv == 'tun' || tunOk)
-                    ? () => c.setPrivilegedMode(priv == 'tun' ? 'off' : 'tun')
-                    : null,
+                want == 'tun',
+                active == 'tun',
+                tap(want == 'tun', tunOk, 'tun', false),
                 radius: inner,
                 framed: false,
               ),
@@ -454,4 +479,46 @@ class V3TakeoverModes extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Why 进程 or TUN cannot be chosen on this PC, and what to install.
+Future<void> showV3CaptureGuide(
+  BuildContext context,
+  V3PrivilegedCapabilities caps, {
+  required bool process,
+}) {
+  final (title, body) = !caps.serviceAvailable
+      ? (
+          tr('需要安装 MimoX 服务'),
+          tr(
+            'TUN 和进程代理由一个受限的 Windows 服务（mimox-svc）运行，它只接受你这个账户的几条固定命令。请重新运行 MimoX 安装程序并保留「特权服务」，安装时 Windows 会弹出一次管理员授权；装好后回到这里再选。',
+          ),
+        )
+      : process && caps.proxifierSupported && !caps.ndisAvailable
+      ? (
+          tr('进程代理需要 Windows Packet Filter 驱动'),
+          tr(
+            '进程代理用 Windows Packet Filter 驱动（ProxiFyre 也用它）接管选中的程序，不建虚拟网卡，其他程序照常直连。请从官方发布页 https://github.com/wiresock/ndisapi/releases 下载安装，装好后重新打开 MimoX。',
+          ),
+        )
+      : (
+          process ? tr('此设备不支持进程代理') : tr('此设备不支持 TUN'),
+          caps.reason.isEmpty
+              ? tr('已安装的服务不提供这种接管方式，请更新 MimoX 服务。')
+              : caps.reason,
+        );
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const Key('v3-capture-guide'),
+      title: Text(title),
+      content: SelectableText(body),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('知道了')),
+        ),
+      ],
+    ),
+  );
 }

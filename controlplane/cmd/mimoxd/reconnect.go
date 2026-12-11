@@ -42,7 +42,7 @@ func autoReconnect(ctx context.Context, coordinator *session.Coordinator, store 
 		note("not started: %v", err)
 		return
 	}
-	if !slices.ContainsFunc(profiles, func(p catalog.Profile) bool { return p.ID == intent.ProfileID }) {
+	if !slices.ContainsFunc(profiles, func(p catalog.ProfileSummary) bool { return p.ID == intent.ProfileID }) {
 		note("not started: profile %d no longer exists", intent.ProfileID)
 		return
 	}
