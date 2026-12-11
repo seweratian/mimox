@@ -23,9 +23,11 @@ run or allocate without limit before an interrupt can be served:
   one call, whatever `constructor` or `Symbol.species` the array claims.
   `Function.prototype.apply` and a `JSON.stringify` replacer array do the
   same with an array-like's `length`.
-- `JSON.stringify` and every iterator loop (spread, `Array.from`,
-  `new Set(...)`) run in Go without looking at `Runtime.Interrupt`: a
-  timeout waits for them to finish.
+- `JSON.stringify`, every iterator loop (spread, `Array.from`,
+  `new Set(...)`) and the array built-ins that walk indices one by one
+  run in Go without looking at `Runtime.Interrupt`: a timeout waits for
+  them to finish. On `a.length = 1e9` a sparse `a.forEach(f)` or
+  `a.indexOf(x)` spins through a billion holes that way.
 
 ## What
 
@@ -65,9 +67,28 @@ sets it to 1 Mi. Past it, `toArrayAllocLen` throws
 A plain array may still have a longer `length`; only building or walking
 it is refused.
 
-`JSON.stringify` before each value, and `iteratorRecord.iterate` before
-each step, also stop on `Runtime.Interrupt` (`vm.checkInterrupt`, which the
-VM loop now shares), so a script's timeout or memory monitor ends them.
+`JSON.stringify` before each value, `iteratorRecord.iterate` before each
+step, and these array built-ins before each index they walk on an array
+that is not a plain dense one also stop on `Runtime.Interrupt`
+(`vm.checkInterrupt`, which the VM loop now shares), so a script's timeout
+or memory monitor ends them:
+
+- `indexOf`, `includes` and `lastIndexOf` (their dense fast paths are
+  bounded by the slice the array already holds);
+- `every`, `some` and `forEach`;
+- `reduce` and `reduceRight`, both in the search for the first element
+  when no initial value is given and in the main loop;
+- `find`, `findIndex`, `findLast` and `findLastIndex`, which call the
+  predicate on holes too, but a native predicate such as `Boolean` never
+  enters the VM loop;
+- the generic `reverse`, `shift` and `copyWithin`.
+
+Holes, call order, return values and exceptions are unchanged; the
+check only adds a way out. One upstream bug is fixed on the way: the
+`find` family handed a hole to the predicate as a Go `nil`, so a native
+predicate such as `Boolean` crashed on it; it now gets `undefined`, as
+the standard says and as a JavaScript predicate already saw. A sparse array that is merely read is still
+walked to its full `length`, not refused at `MaxArrayLength`.
 
 ## Upgrading Goja
 

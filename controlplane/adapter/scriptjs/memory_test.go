@@ -267,6 +267,119 @@ func TestScriptNativeLoopsStopOnInterrupt(t *testing.T) {
 	}
 }
 
+// Array built-ins that walk a sparse array index by index stop on the
+// caller's deadline, and the script slot is free again right after.
+func TestScriptSparseArrayLoopsStopOnInterrupt(t *testing.T) {
+	for _, call := range []string{
+		"a.forEach(() => {})", "a.indexOf(1)", "a.lastIndexOf(1)", "a.includes(1)",
+		"a.every(() => true)", "a.some(() => false)",
+		"a.reduce((x, y) => x + y, 0)", "a.reduce((x, y) => x + y)",
+		"a.reduceRight((x, y) => x + y, 0)", "a.reduceRight((x, y) => x + y)",
+		"a.find(Boolean)", "a.findIndex(Boolean)", "a.findLast(Boolean)", "a.findLastIndex(Boolean)",
+		"a.reverse()", "a.shift()", "a.copyWithin(0, 1)",
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		start := time.Now()
+		got, err := Run(ctx, "function main(c) { const a = []; a.length = 1e9; "+call+"; return c }", catalog.Config{}, "sample")
+		took := time.Since(start)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || got.Error != nil || took > promptly {
+			t.Fatalf("%s: %v (script error %q) after %s, want the caller's deadline at once", call, err, deref(got.Error), took)
+		}
+		start = time.Now()
+		next, err := Run(t.Context(), `function main(c) { c.ok = true; return c }`, catalog.Config{}, "sample")
+		freed := time.Since(start)
+		if err != nil || next.Error != nil || next.Config["ok"] != true || freed > promptly {
+			t.Fatalf("after %s: next script %+v, %v after %s", call, next, err, freed)
+		}
+		t.Logf("%-36s interrupted after %8s; next script ran in %8s", call, took.Round(time.Microsecond), freed.Round(time.Microsecond))
+	}
+}
+
+// The interrupt checks leave the standard behavior of those built-ins as
+// it was: holes, order, return values and exceptions.
+func TestScriptSparseArrayLoopsKeepStandardBehavior(t *testing.T) {
+	got, err := Run(t.Context(), `function main(c) {
+		const fails = [];
+		let checks = 0;
+		const str = v => JSON.stringify(v) ?? "undefined";
+		const check = (name, got, want) => { checks++; if (str(got) !== str(want)) fails.push(name + ": " + str(got) + " != " + str(want)); };
+		const sparse = () => { const s = []; s[0] = 1; s[5000] = 5; s.length = 10001; return s; };
+		const thrown = f => { try { f(); return "none" } catch (e) { return e.name + ":" + e.message } };
+		const h = [1, , 3], s = sparse(), o = {length: 4, 0: "a", 2: "c", 3: "a"};
+		const empty = []; empty.length = 5;
+		const AP = Array.prototype;
+
+		let seen = []; h.forEach((x, i) => seen.push([x, i])); check("forEach holey", seen, [[1, 0], [3, 2]]);
+		seen = []; s.forEach((x, i) => seen.push(i)); check("forEach sparse", seen, [0, 5000]);
+		seen = []; check("forEach throws", thrown(() => s.forEach(x => { seen.push(x); if (x === 1) throw new Error("stop") })), "Error:stop");
+		check("forEach stopped", seen, [1]);
+
+		check("indexOf hole", h.indexOf(undefined), -1);
+		check("indexOf sparse", s.indexOf(5), 5000);
+		check("indexOf sparse undefined", s.indexOf(undefined), -1);
+		check("indexOf generic", AP.indexOf.call(o, "a", 1), 3);
+		check("lastIndexOf sparse", s.lastIndexOf(1), 0);
+		check("lastIndexOf generic", AP.lastIndexOf.call(o, "a"), 3);
+		check("lastIndexOf hole", h.lastIndexOf(undefined), -1);
+		check("includes hole", h.includes(undefined), true);
+		check("includes sparse undefined", s.includes(undefined), true);
+		check("includes sparse", [s.includes(5), s.includes(7)], [true, false]);
+		check("includes generic", AP.includes.call(o, "c"), true);
+
+		seen = []; check("every", s.every((x, i) => { seen.push(i); return true }), true); check("every order", seen, [0, 5000]);
+		check("every false", s.every(x => x < 5), false);
+		check("every holey", h.every(x => x !== undefined), true);
+		check("some", s.some(x => x === 5), true);
+		check("some holey", h.some(x => x === undefined), false);
+
+		check("reduce", s.reduce((a, b) => a + b), 6);
+		check("reduce order", s.reduce((a, b, i) => a + "|" + i, ""), "|0|5000");
+		check("reduce holey", h.reduce((a, b) => a + b), 4);
+		check("reduce no initial", thrown(() => empty.reduce(a => a)), "TypeError:No initial value");
+		check("reduce throws", thrown(() => s.reduce(() => { throw new RangeError("r") })), "RangeError:r");
+		check("reduceRight order", s.reduceRight((a, b, i) => a + "|" + i, ""), "|5000|0");
+		check("reduceRight", s.reduceRight((a, b) => a + "-" + b), "5-1");
+		check("reduceRight no initial", thrown(() => empty.reduceRight(a => a)), "TypeError:No initial value");
+
+		check("findIndex hole", h.findIndex(x => x === undefined), 1);
+		check("find", h.find(x => x > 1), 3);
+		check("find hole", s.find((x, i) => i === 3), undefined);
+		check("find native", s.find(Boolean), 1);
+		check("findIndex native", s.findIndex(Boolean), 0);
+		check("findLast native", s.findLast(Boolean), 5);
+		check("findLastIndex", s.findLastIndex(x => x === 1), 0);
+		check("findLastIndex none", empty.findLastIndex(Boolean), -1);
+		check("findIndex native sees undefined", empty.findIndex(String), 0);
+		check("findLastIndex native sees undefined", empty.findLastIndex(String), 4);
+
+		check("reverse generic", AP.reverse.call({length: 3, 0: "a", 2: "c"}), {0: "c", 2: "a", length: 3});
+		check("reverse one-sided", AP.reverse.call({length: 3, 0: "a"}), {2: "a", length: 3});
+		const r = sparse(); r.reverse();
+		check("reverse sparse", [r[10000], r[5000], 0 in r, r.length], [1, 5, false, 10001]);
+
+		const so = {length: 3, 0: "a", 2: "c"};
+		check("shift generic", AP.shift.call(so), "a"); check("shift generic rest", so, {1: "c", length: 2});
+		const sh = sparse();
+		check("shift sparse", sh.shift(), 1);
+		check("shift sparse rest", [sh[4999], 5000 in sh, sh.length], [5, false, 10000]);
+
+		check("copyWithin generic", AP.copyWithin.call({length: 5, 0: "a", 3: "d"}, 0, 3), {0: "d", 3: "d", length: 5});
+		const cw = sparse(); cw.copyWithin(0, 5000);
+		check("copyWithin sparse", [cw[0], 5000 in cw, cw.length], [5, false, 10001]);
+
+		c.checks = checks;
+		c.fails = fails;
+		return c;
+	}`, catalog.Config{}, "sample")
+	if err != nil || got.Error != nil {
+		t.Fatalf("script: %v, %v", deref(got.Error), err)
+	}
+	if fails := got.Config["fails"].([]any); len(fails) != 0 || got.Config["checks"] != int64(48) {
+		t.Fatalf("%v checks, failures: %v", got.Config["checks"], fails)
+	}
+}
+
 // A large, ordinary override is untouched by the guards and the budget.
 func TestScriptLargeOrdinaryOverrideSucceeds(t *testing.T) {
 	proxies := make([]any, 2000)

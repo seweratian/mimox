@@ -79,7 +79,55 @@
  		if arr := r.checkStdArrayObjWithProto(o); arr != nil && newSize < math.MaxUint32 {
  			if int64(cap(arr.values)) >= newSize {
  				arr.values = arr.values[:newSize]
-@@ -827,6 +835,7 @@
+@@ -616,6 +624,7 @@
+ 	}
+ 
+ 	for ; n < length; n++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(n)
+ 		if o.self.hasPropertyIdx(idx) {
+ 			if val := o.self.getIdx(idx, nil); val != nil {
+@@ -670,6 +679,7 @@
+ 	}
+ 
+ 	for ; n < length; n++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(n)
+ 		val := nilSafe(o.self.getIdx(idx, nil))
+ 		if searchElement.SameAs(val) || zero && searchElement.StrictEquals(val) {
+@@ -713,6 +723,7 @@
+ 	}
+ 
+ 	for k := fromIndex; k >= 0; k-- {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+ 		if o.self.hasPropertyIdx(idx) {
+ 			if val := o.self.getIdx(idx, nil); val != nil {
+@@ -735,6 +746,7 @@
+ 		Arguments: []Value{nil, nil, o},
+ 	}
+ 	for k := int64(0); k < length; k++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+ 		if val := o.self.getIdx(idx, nil); val != nil {
+ 			fc.Arguments[0] = val
+@@ -756,6 +768,7 @@
+ 		Arguments: []Value{nil, nil, o},
+ 	}
+ 	for k := int64(0); k < length; k++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+ 		if val := o.self.getIdx(idx, nil); val != nil {
+ 			fc.Arguments[0] = val
+@@ -777,6 +790,7 @@
+ 		Arguments: []Value{nil, nil, o},
+ 	}
+ 	for k := int64(0); k < length; k++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+ 		if val := o.self.getIdx(idx, nil); val != nil {
+ 			fc.Arguments[0] = val
+@@ -827,6 +841,7 @@
  	length := toLength(o.self.getStr("length", nil))
  	callbackFn := call.Argument(0).ToObject(r)
  	if callbackFn, ok := callbackFn.self.assertCallable(); ok {
@@ -87,7 +135,107 @@
  		a := arraySpeciesCreate(o, 0)
  		fc := FunctionCall{
  			This:      call.Argument(1),
-@@ -1213,6 +1222,7 @@
+@@ -885,6 +900,7 @@
+ 			fc.Arguments[0] = call.Argument(1)
+ 		} else {
+ 			for ; k < length; k++ {
++				r.vm.checkInterrupt() // MimoX patch
+ 				idx := valueInt(k)
+ 				if val := o.self.getIdx(idx, nil); val != nil {
+ 					fc.Arguments[0] = val
+@@ -899,6 +915,7 @@
+ 		}
+ 
+ 		for ; k < length; k++ {
++			r.vm.checkInterrupt() // MimoX patch
+ 			idx := valueInt(k)
+ 			if val := o.self.getIdx(idx, nil); val != nil {
+ 				fc.Arguments[1] = val
+@@ -929,6 +946,7 @@
+ 			fc.Arguments[0] = call.Argument(1)
+ 		} else {
+ 			for ; k >= 0; k-- {
++				r.vm.checkInterrupt() // MimoX patch
+ 				idx := valueInt(k)
+ 				if val := o.self.getIdx(idx, nil); val != nil {
+ 					fc.Arguments[0] = val
+@@ -943,6 +961,7 @@
+ 		}
+ 
+ 		for ; k >= 0; k-- {
++			r.vm.checkInterrupt() // MimoX patch
+ 			idx := valueInt(k)
+ 			if val := o.self.getIdx(idx, nil); val != nil {
+ 				fc.Arguments[1] = val
+@@ -985,6 +1004,7 @@
+ 	l := toLength(o.self.getStr("length", nil))
+ 	middle := l / 2
+ 	for lower := start; lower != middle; lower++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		arrayproto_reverse_generic_step(o, lower, l-lower-1)
+ 	}
+ }
+@@ -1028,6 +1048,7 @@
+ 	}
+ 	first := o.self.getIdx(valueInt(0), nil)
+ 	for i := int64(1); i < length; i++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idxFrom := valueInt(i)
+ 		idxTo := valueInt(i - 1)
+ 		if o.self.hasPropertyIdx(idxFrom) {
+@@ -1079,6 +1100,7 @@
+ 		dir = 1
+ 	}
+ 	for count > 0 {
++		r.vm.checkInterrupt() // MimoX patch
+ 		if o.self.hasPropertyIdx(valueInt(from)) {
+ 			o.self.setOwnIdx(valueInt(to), nilSafe(o.self.getIdx(valueInt(from), nil)), true)
+ 		} else {
+@@ -1129,8 +1151,9 @@
+ 		Arguments: []Value{nil, nil, o},
+ 	}
+ 	for k := int64(0); k < l; k++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+-		kValue := o.self.getIdx(idx, nil)
++		kValue := nilSafe(o.self.getIdx(idx, nil)) // MimoX patch: a hole is undefined, not a nil a native predicate dereferences
+ 		fc.Arguments[0], fc.Arguments[1] = kValue, idx
+ 		if predicate(fc).ToBoolean() {
+ 			return kValue
+@@ -1149,8 +1172,9 @@
+ 		Arguments: []Value{nil, nil, o},
+ 	}
+ 	for k := int64(0); k < l; k++ {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+-		kValue := o.self.getIdx(idx, nil)
++		kValue := nilSafe(o.self.getIdx(idx, nil)) // MimoX patch: a hole is undefined, not a nil a native predicate dereferences
+ 		fc.Arguments[0], fc.Arguments[1] = kValue, idx
+ 		if predicate(fc).ToBoolean() {
+ 			return idx
+@@ -1169,8 +1193,9 @@
+ 		Arguments: []Value{nil, nil, o},
+ 	}
+ 	for k := int64(l - 1); k >= 0; k-- {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+-		kValue := o.self.getIdx(idx, nil)
++		kValue := nilSafe(o.self.getIdx(idx, nil)) // MimoX patch: a hole is undefined, not a nil a native predicate dereferences
+ 		fc.Arguments[0], fc.Arguments[1] = kValue, idx
+ 		if predicate(fc).ToBoolean() {
+ 			return kValue
+@@ -1189,8 +1214,9 @@
+ 		Arguments: []Value{nil, nil, o},
+ 	}
+ 	for k := int64(l - 1); k >= 0; k-- {
++		r.vm.checkInterrupt() // MimoX patch
+ 		idx := valueInt(k)
+-		kValue := o.self.getIdx(idx, nil)
++		kValue := nilSafe(o.self.getIdx(idx, nil)) // MimoX patch: a hole is undefined, not a nil a native predicate dereferences
+ 		fc.Arguments[0], fc.Arguments[1] = kValue, idx
+ 		if predicate(fc).ToBoolean() {
+ 			return idx
+@@ -1213,6 +1239,7 @@
  }
  
  func (r *Runtime) flattenIntoArray(target, source *Object, sourceLen, start, depth int64, mapperFunction func(FunctionCall) Value, thisArg Value) int64 {
@@ -95,7 +243,7 @@
  	targetIndex, sourceIndex := start, int64(0)
  	for sourceIndex < sourceLen {
  		p := intToValue(sourceIndex)
-@@ -1351,7 +1361,7 @@
+@@ -1351,7 +1378,7 @@
  		a = make([]Value, length)
  		copy(a, src.values)
  	} else {
@@ -104,7 +252,7 @@
  		for i := int64(0); i < length; i++ {
  			idx := valueInt(i)
  			a = append(a, nilSafe(o.self.getIdx(idx, nil)))
-@@ -1528,6 +1538,7 @@
+@@ -1528,6 +1555,7 @@
  	} else {
  		arrayLike := items.ToObject(r)
  		l := toLength(arrayLike.self.getStr("length", nil))
