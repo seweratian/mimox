@@ -540,6 +540,7 @@ void main() {
       addTearDown(controller.dispose);
       await controller.start();
       await pump(tester, controller, targetsOf([device], device));
+      await tester.ensureVisible(find.byKey(const Key('v3-connect')));
       await tester.tap(find.byKey(const Key('v3-connect')));
       await tester.pumpAndSettle();
       expect(api.submitted, ['start']);
@@ -620,6 +621,8 @@ void main() {
         await tester.pump();
       }
       expect(saved.readAsStringSync(), contains('"role":"operator"'));
+
+      await tester.ensureVisible(find.byKey(const Key('v3-connect')));
 
       await tester.tap(find.byKey(const Key('v3-connect')));
       await tester.runAsync(

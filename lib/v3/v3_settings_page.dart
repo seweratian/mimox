@@ -1,5 +1,5 @@
-// The settings page: network and mode, desktop behaviour, backups and the
-// read-only migration from the old app's database.
+// The settings page: appearance, network and mode, desktop behaviour,
+// backups and the read-only migration from the old app's database.
 
 import 'dart:async';
 import 'dart:io' show Directory, File, Platform;
@@ -9,8 +9,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/mimo_dropdown.dart';
+import '../ui/palettes.dart';
+import '../ui/segments.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart' show IconBadge, SettingsGroup;
 import 'v3_controller.dart';
 import 'v3_remote_ui.dart';
+import 'v3_ui_prefs.dart';
 import 'v3_widgets.dart';
 
 /// A detected legacy MimoX SQLite database candidate.
@@ -62,6 +68,7 @@ class V3SettingsPage extends StatefulWidget {
     this.onCloseToTrayChanged,
     this.focusMigration = false,
     this.remoteTargets,
+    this.prefs,
   });
 
   final V3Controller c;
@@ -74,6 +81,9 @@ class V3SettingsPage extends StatefulWidget {
 
   /// Saved routers: the remote devices card at the bottom, when given.
   final V3RemoteTargets? remoteTargets;
+
+  /// Theme, palette and home view: the appearance group, when given.
+  final V3UiPrefs? prefs;
 
   @override
   State<V3SettingsPage> createState() => _SettingsPageState();
@@ -288,6 +298,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.prefs case final prefs?) _Appearance(prefs),
           V3Section(
             title: tr('网络'),
             children: [
@@ -471,6 +482,102 @@ class _SettingsPageState extends State<V3SettingsPage> {
             V3RemoteDevicesCard(widget.remoteTargets!),
         ],
       ),
+    );
+  }
+}
+
+/// 外观: theme mode, palette and the home view; this device's own choice,
+/// also while a router is shown.
+class _Appearance extends StatelessWidget {
+  const _Appearance(this.prefs);
+  final V3UiPrefs prefs;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget icon(IconData i, Color c) => IconBadge(i, color: c, size: 34);
+    return SettingsGroup(
+      key: const Key('v3-appearance'),
+      title: tr('外观'),
+      margin: const EdgeInsets.only(bottom: 12),
+      children: [
+        ListTile(
+          leading: icon(Icons.dark_mode_rounded, Mimo.indigo),
+          title: Text(tr('主题模式')),
+          subtitle: prefs.space ? Text(tr('地球模式下所有页面使用太空深色')) : null,
+          trailing: SizedBox(
+            width: 240,
+            child: SlidingSegments<ThemeMode>(
+              key: const Key('v3-theme-mode'),
+              height: 34,
+              radius: 12,
+              fontSize: 12.5,
+              segments: [
+                Segment(ThemeMode.system, tr('跟随系统')),
+                Segment(ThemeMode.light, tr('浅色')),
+                Segment(ThemeMode.dark, tr('深色')),
+              ],
+              selected: prefs.themeMode,
+              onChanged: (v) => prefs.themeMode = v,
+            ),
+          ),
+        ),
+        ListTile(
+          leading: icon(Icons.color_lens_rounded, Mimo.violet),
+          title: Text(tr('配色方案')),
+          trailing: MimoDropdown<String>(
+            key: const Key('v3-palette'),
+            value: prefs.palette.id,
+            items: [
+              for (final p in palettes)
+                DropdownMenuItem(
+                  value: p.id,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(colors: p.accent),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(p.name, overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            onChanged: (v) => prefs.palette = paletteById(v!),
+          ),
+        ),
+        ListTile(
+          leading: icon(Icons.space_dashboard_rounded, Mimo.cyan),
+          title: Text(tr('首页视图')),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 4),
+            child: SlidingSegments<V3HomeView>(
+              key: const Key('v3-home-view-segments'),
+              height: 36,
+              radius: 12,
+              fontSize: 12.5,
+              segments: [
+                Segment(V3HomeView.simple, tr('简洁'), icon: Icons.crop_square),
+                Segment(
+                  V3HomeView.pro,
+                  tr('专业仪表盘'),
+                  icon: Icons.space_dashboard_outlined,
+                ),
+                Segment(V3HomeView.earth, tr('3D 地球'), icon: Icons.public),
+              ],
+              selected: prefs.homeView,
+              onChanged: (v) => prefs.homeView = v,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

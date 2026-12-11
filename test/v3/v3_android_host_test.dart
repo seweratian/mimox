@@ -264,6 +264,7 @@ void main() {
     expect(find.text(tr('同时设为系统代理')), findsNothing);
 
     // Declined VPN consent: shows error and never calls api.submit.
+    await tester.ensureVisible(find.byKey(const Key('v3-connect')));
     await tester.tap(find.byKey(const Key('v3-connect')));
     await tester.pumpAndSettle();
     expect(bridge.prepareCalls, 1);
@@ -273,6 +274,7 @@ void main() {
 
     // Granted VPN consent: sends start with systemProxy: true.
     bridge.grantVpn = true;
+    await tester.ensureVisible(find.byKey(const Key('v3-connect')));
     await tester.tap(find.byKey(const Key('v3-connect')));
     await tester.pumpAndSettle();
     expect(bridge.prepareCalls, 2);
@@ -285,6 +287,7 @@ void main() {
     expect(controller.lastError, isNull);
 
     // Switching while live also checks prepareVpn and sends systemProxy: true.
+    await tester.ensureVisible(find.byKey(const Key('v3-connect')));
     await tester.tap(find.byKey(const Key('v3-connect')));
     await tester.pumpAndSettle();
     expect(bridge.prepareCalls, 3);
@@ -324,6 +327,7 @@ void main() {
 
     // Desktop keeps the optional system-proxy chip and sends no systemProxy when unchecked.
     expect(find.text(tr('同时设为系统代理')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('v3-connect')));
     await tester.tap(find.byKey(const Key('v3-connect')));
     await tester.pumpAndSettle();
 

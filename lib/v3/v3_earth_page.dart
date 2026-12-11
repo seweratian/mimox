@@ -1,0 +1,1013 @@
+// Earth home (restored from 1.0.x): the globe, the exit group's nodes as
+// landmarks by region, the connect orb and the rule mode over space. Regions
+// come from node names only.
+
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/l10n.dart';
+import '../ui/common.dart' show fmtBytes, fmtRate;
+import '../ui/earth/flip.dart';
+import '../ui/earth/geo_region.dart';
+import '../ui/earth/globe.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'v3_controller.dart';
+import 'v3_home_model.dart';
+import 'v3_home_widgets.dart';
+
+/// Nodes grouped by the region their name points at.
+class RegionNodes {
+  RegionNodes(this.region, this.nodes);
+  final Region? region;
+  final List<String> nodes;
+  String get id => region?.code ?? '?';
+  String get name =>
+      region == null ? tr('未识别地区') : (L10n.english ? region!.en : region!.zh);
+}
+
+List<RegionNodes> groupByRegion(List<String> nodes) {
+  final by = <String, RegionNodes>{};
+  for (final n in nodes) {
+    final r = regionOf(n);
+    by.putIfAbsent(r?.code ?? '?', () => RegionNodes(r, [])).nodes.add(n);
+  }
+  return by.values.toList()..sort((a, b) {
+    if (a.region == null) return 1;
+    if (b.region == null) return -1;
+    return b.nodes.length.compareTo(a.nodes.length);
+  });
+}
+
+class V3EarthPage extends StatefulWidget {
+  const V3EarthPage({super.key, required this.c, required this.onBack});
+  final V3Controller c;
+
+  /// Back to the panel home.
+  final VoidCallback onBack;
+
+  @override
+  State<V3EarthPage> createState() => _V3EarthPageState();
+}
+
+class _V3EarthPageState extends State<V3EarthPage> {
+  ({double lat, double lon})? _focus;
+  String? _lastLeaf;
+  final _globeKey = GlobalKey();
+  final _pageKey = GlobalKey();
+
+  V3Controller get c => widget.c;
+
+  ({double lat, double lon}) get _home {
+    final loc = WidgetsBinding.instance.platformDispatcher.locale;
+    final cc = loc.countryCode ?? (loc.languageCode == 'zh' ? 'CN' : null);
+    return homeGuess(cc, DateTime.now().timeZoneOffset);
+  }
+
+  int? _best(List<String> nodes) {
+    int? best;
+    for (final n in nodes) {
+      final d = c.delayOf(n);
+      if (d == null || d < 0) continue;
+      if (best == null || d < best) best = d;
+    }
+    return best;
+  }
+
+  void _openRegion(RegionNodes r) {
+    if (r.region != null) {
+      setState(() => _focus = (lat: r.region!.lat, lon: r.region!.lon));
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      // A light scrim: the globe turning to the region stays visible.
+      barrierColor: Colors.black.withValues(alpha: 0.15),
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (_) => _RegionSheet(c: c, regionId: r.id),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = c.primaryGroup;
+    final leaves = g == null ? const <String>[] : c.leavesOf(g.name);
+    final regions = groupByRegion(leaves);
+    final leaf = c.exitNode;
+    final selRegion = leaf == null ? null : regionOf(leaf);
+    // Turn to the current exit whenever it changes.
+    if (leaf != _lastLeaf) {
+      _lastLeaf = leaf;
+      if (selRegion != null) _focus = (lat: selRegion.lat, lon: selRegion.lon);
+    }
+    final m = Mimo.of(context);
+    final pins = [
+      for (final r in regions)
+        if (r.region != null)
+          GlobePin(
+            id: r.id,
+            lat: r.region!.lat,
+            lon: r.region!.lon,
+            label: '${r.name} ${r.nodes.length}',
+            color: _best(r.nodes) == null ? null : m.delay(_best(r.nodes)),
+            selected: selRegion?.code == r.id,
+          ),
+    ];
+    final size = MediaQuery.sizeOf(context);
+    final short = size.height < 560;
+    final wide = size.width >= 900 || size.width > size.height;
+    final panelWidth = size.width >= 1000
+        ? 360.0
+        : (size.width * 0.42).clamp(280.0, 360.0);
+    // Same globe in both layouts (GlobalKey): turning the phone keeps it and
+    // glides it to its new place.
+    final globe = FlipOnLayout(
+      key: _globeKey,
+      layout: wide,
+      anchor: _pageKey,
+      builder: (context, overlay) => Globe(
+        pins: pins,
+        home: _home,
+        focus: _focus,
+        showArc: c.running,
+        overlayOpacity: overlay,
+        onPinTap: (id) => _openRegion(regions.firstWhere((r) => r.id == id)),
+      ),
+    );
+    final top = _TopBar(c: c, region: selRegion, onBack: widget.onBack);
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      key: _pageKey,
+      // Light status bar icons over space.
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+      child: Theme(
+        // Space is always dark, whatever the app theme.
+        data: buildMimoTheme(Brightness.dark, space: true),
+        child: Builder(
+          builder: (context) {
+            final bg = Container(
+              decoration: const BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(0, -0.1),
+                  radius: 1.1,
+                  colors: [Color(0xFF0B0E18), Color(0xFF000000)],
+                ),
+              ),
+              child: const StarField(),
+            );
+            final pad = MediaQuery.paddingOf(context);
+            if (wide) {
+              return Row(
+                key: const Key('v3-earth'),
+                children: [
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: bg),
+                        Positioned.fill(child: globe),
+                        Positioned(
+                          left: short ? 16 : 28,
+                          top: (short ? 10 : 22) + pad.top,
+                          right: short ? 16 : 28,
+                          child: top,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    width: panelWidth,
+                    child: _SidePanel(
+                      c: c,
+                      regions: regions,
+                      leaf: leaf,
+                      best: _best,
+                      onRegion: _openRegion,
+                      compact: short,
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Stack(
+              key: const Key('v3-earth'),
+              children: [
+                Positioned.fill(child: bg),
+                Column(
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(20, pad.top + 12, 16, 0),
+                      child: top,
+                    ),
+                    if (size.height >= 700)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: _StatsStrip(c),
+                      ),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, k) {
+                          final h = k.maxHeight;
+                          final min = math.min(k.maxWidth - 48, 220.0);
+                          // At least 55 % of the globe stays above the panel.
+                          final d = h >= min ? h : math.min(min, h / 0.55);
+                          return OverflowBox(
+                            alignment: Alignment.topCenter,
+                            minHeight: d,
+                            maxHeight: d,
+                            child: globe,
+                          );
+                        },
+                      ),
+                    ),
+                    _BottomPanel(
+                      c: c,
+                      regions: regions,
+                      leaf: leaf,
+                      best: _best,
+                      onRegion: _openRegion,
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({required this.c, required this.region, required this.onBack});
+  final V3Controller c;
+  final Region? region;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  StatusDot(on: c.running),
+                  const SizedBox(width: 8),
+                  Text(
+                    c.running ? tr('已连接') : tr('未连接'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                // Fixed line height: different glyphs must not move the
+                // globe below by a pixel or two.
+                strutStyle: const StrutStyle(
+                  fontSize: 13,
+                  height: 1.4,
+                  forceStrutHeight: true,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                c.working
+                    ? tr('正在应用配置…')
+                    : c.running && region != null
+                    ? tr('正在经由 {0}', [L10n.english ? region!.en : region!.zh])
+                    : tr('拖动地球，点地标选择节点'),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.6),
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          key: const Key('v3-earth-back'),
+          tooltip: tr('返回面板'),
+          onPressed: onBack,
+          icon: const Icon(Icons.dashboard_outlined, color: Colors.white70),
+        ),
+        const SizedBox(width: 4),
+        Flexible(child: V3ProfileChip(c, onDark: true)),
+      ],
+    );
+  }
+}
+
+/// Stacked layout: frosted panel with the current node, the connect orb,
+/// the mode, the takeover and the region chips.
+class _BottomPanel extends StatelessWidget {
+  const _BottomPanel({
+    required this.c,
+    required this.regions,
+    required this.leaf,
+    required this.best,
+    required this.onRegion,
+  });
+  final V3Controller c;
+  final List<RegionNodes> regions;
+  final String? leaf;
+  final int? Function(List<String>) best;
+  final ValueChanged<RegionNodes> onRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    const radius = BorderRadius.vertical(top: Radius.circular(28));
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            16,
+            18,
+            14 + MediaQuery.paddingOf(context).bottom,
+          ),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0C0E15).withValues(alpha: 0.78),
+            borderRadius: radius,
+            border: Border(
+              top: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _CurrentNode(c: c, leaf: leaf),
+                  ),
+                  const SizedBox(width: 12),
+                  _Orb(c: c, size: 84),
+                ],
+              ),
+              const SizedBox(height: 12),
+              V3ModeSwitch(
+                c,
+                height: 40,
+                radius: 14,
+                fontSize: 13,
+                onDark: true,
+              ),
+              if (V3TakeoverModes.available(c)) ...[
+                const SizedBox(height: 10),
+                V3TakeoverModes(c),
+              ],
+              const SizedBox(height: 12),
+              _RegionChips(
+                c: c,
+                regions: regions,
+                best: best,
+                onRegion: onRegion,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Orb extends StatelessWidget {
+  const _Orb({required this.c, required this.size});
+  final V3Controller c;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => PowerOrb(
+    key: const Key('v3-power'),
+    on: c.running,
+    busy: c.working,
+    onTap: c.togglePower,
+    size: size,
+  );
+}
+
+class _CurrentNode extends StatelessWidget {
+  const _CurrentNode({required this.c, required this.leaf});
+  final V3Controller c;
+  final String? leaf;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final r = leaf == null ? null : regionOf(leaf!);
+    return Row(
+      children: [
+        _CodeBadge(r?.code ?? '··'),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(tr('当前节点'), style: TextStyle(color: m.muted, fontSize: 12)),
+              Text(
+                leaf ?? (c.running ? '-' : tr('连接后显示')),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              // The delay line keeps its height while disconnected, so the
+              // panel (and the globe above it) never changes size.
+              SizedBox(
+                height: 26,
+                child: leaf == null
+                    ? null
+                    : Align(
+                        alignment: Alignment.centerLeft,
+                        child: DelayPill(
+                          c.delayOf(leaf!),
+                          testing: c.testing.contains(leaf),
+                          onTap: c.allows('session.delay')
+                              ? () => c.testDelay(leaf!)
+                              : null,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Two-letter region code in a gradient tile (flag emoji do not render on
+/// Windows, so codes are used everywhere).
+class _CodeBadge extends StatelessWidget {
+  const _CodeBadge(this.code, {this.size = 44});
+  final String code;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      gradient: Mimo.of(context).accent,
+      borderRadius: BorderRadius.circular(size * 0.3),
+    ),
+    child: Text(
+      code,
+      style: TextStyle(
+        color: Colors.white,
+        fontWeight: FontWeight.w800,
+        fontSize: size * 0.32,
+        letterSpacing: 0.5,
+      ),
+    ),
+  );
+}
+
+class _RegionChips extends StatelessWidget {
+  const _RegionChips({
+    required this.c,
+    required this.regions,
+    required this.best,
+    required this.onRegion,
+  });
+  final V3Controller c;
+  final List<RegionNodes> regions;
+  final int? Function(List<String>) best;
+  final ValueChanged<RegionNodes> onRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    // Same height with and without chips, so connecting does not resize the
+    // panel and shrink the globe.
+    return SizedBox(
+      height: 40,
+      child: regions.isEmpty
+          ? Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                c.running ? tr('默认出口组里没有节点') : tr('连接后，节点会按地区出现在地球上'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: m.muted, fontSize: 13),
+              ),
+            )
+          : ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: regions.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, i) {
+                final r = regions[i];
+                final b = best(r.nodes);
+                return Material(
+                  color: Colors.white.withValues(alpha: 0.07),
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.12),
+                    ),
+                  ),
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: () => onRegion(r),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: b == null ? m.muted : m.delay(b),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            r.name,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '${r.nodes.length}',
+                            style: TextStyle(color: m.muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// Side by side: the connection card and the region list on the right.
+class _SidePanel extends StatelessWidget {
+  const _SidePanel({
+    required this.c,
+    required this.regions,
+    required this.leaf,
+    required this.best,
+    required this.onRegion,
+    this.compact = false,
+  });
+
+  /// A short screen (phone on its side): smaller orb and spacing.
+  final bool compact;
+  final V3Controller c;
+  final List<RegionNodes> regions;
+  final String? leaf;
+  final int? Function(List<String>) best;
+  final ValueChanged<RegionNodes> onRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final pad = MediaQuery.paddingOf(context);
+    final mode = V3ModeSwitch(
+      c,
+      height: 40,
+      radius: 14,
+      fontSize: 13,
+      onDark: true,
+    );
+    final takeover = V3TakeoverModes.available(c)
+        ? [const SizedBox(height: 10), V3TakeoverModes(c)]
+        : const <Widget>[];
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF07080D),
+        border: Border(left: BorderSide(color: m.border)),
+      ),
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          compact ? 12 : 20,
+          (compact ? 12 : 20) + pad.top,
+          compact ? 12 : 20,
+          (compact ? 12 : 20) + pad.bottom,
+        ),
+        children: [
+          Panel(
+            padding: EdgeInsets.all(compact ? 14 : 20),
+            child: compact
+                ? Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CurrentNode(c: c, leaf: leaf),
+                          ),
+                          const SizedBox(width: 8),
+                          _Orb(c: c, size: 72),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      mode,
+                      ...takeover,
+                    ],
+                  )
+                : Column(
+                    children: [
+                      _Orb(c: c, size: 120),
+                      const SizedBox(height: 16),
+                      _CurrentNode(c: c, leaf: leaf),
+                      const SizedBox(height: 16),
+                      mode,
+                      ...takeover,
+                    ],
+                  ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Text(
+                tr('地区'),
+                style: TextStyle(
+                  color: m.muted,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                  letterSpacing: 0.4,
+                ),
+              ),
+              const Spacer(),
+              if (regions.isNotEmpty && c.allows('session.delay'))
+                TextButton.icon(
+                  onPressed: () =>
+                      c.testMany([for (final r in regions) ...r.nodes]),
+                  icon: const Icon(Icons.bolt_rounded, size: 16),
+                  label: Text(tr('全部测速')),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          if (regions.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                c.running ? tr('默认出口组里没有节点') : tr('连接后，节点会按地区出现在地球上'),
+                style: TextStyle(color: m.muted),
+              ),
+            ),
+          for (final r in regions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Panel(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                onTap: () => onRegion(r),
+                gradient: leaf != null && r.nodes.contains(leaf)
+                    ? m.accentSoft
+                    : null,
+                child: Row(
+                  children: [
+                    _CodeBadge(r.region?.code ?? '?', size: 34),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            r.name,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            tr('{0} 个节点', [r.nodes.length]),
+                            style: TextStyle(color: m.muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    DelayPill(best(r.nodes)),
+                  ],
+                ),
+              ),
+            ),
+          // Traffic last: the switch, the mode and the nodes come first.
+          const SizedBox(height: 12),
+          _StatsCard(c),
+        ],
+      ),
+    );
+  }
+}
+
+/// Nodes of one region; tap to use it as the exit.
+class _RegionSheet extends StatelessWidget {
+  const _RegionSheet({required this.c, required this.regionId});
+  final V3Controller c;
+  final String regionId;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: c,
+    builder: (context, _) {
+      final m = Mimo.of(context);
+      final g = c.primaryGroup;
+      final regions = groupByRegion(g == null ? const [] : c.leavesOf(g.name));
+      final r = regions.where((x) => x.id == regionId).firstOrNull;
+      if (r == null) return const SizedBox(height: 120);
+      final leaf = c.exitNode;
+      final canSelect = c.allows('session.submit') && !c.busy;
+      return ConstrainedBox(
+        // Leave most of the globe visible so its turn to the region shows.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.42,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+              child: Row(
+                children: [
+                  _CodeBadge(r.region?.code ?? '?', size: 40),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          r.name,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        Text(
+                          tr('{0} 个节点', [r.nodes.length]),
+                          style: TextStyle(color: m.muted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (c.allows('session.delay'))
+                    TextButton.icon(
+                      onPressed: () => c.testMany(r.nodes),
+                      icon: const Icon(Icons.bolt_rounded, size: 18),
+                      label: Text(tr('测速')),
+                    ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+                itemCount: r.nodes.length,
+                itemBuilder: (context, i) {
+                  final n = r.nodes[i];
+                  final sel = n == leaf;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Panel(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      gradient: sel ? m.accentSoft : null,
+                      onTap: canSelect
+                          ? () async {
+                              await c.selectLeaf(n);
+                              if (context.mounted) Navigator.pop(context);
+                            }
+                          : null,
+                      child: Row(
+                        children: [
+                          Icon(
+                            sel
+                                ? Icons.radio_button_checked_rounded
+                                : Icons.radio_button_off_rounded,
+                            size: 20,
+                            color: sel
+                                ? Theme.of(context).colorScheme.primary
+                                : m.muted,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              n,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: sel
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          DelayPill(
+                            c.delayOf(n),
+                            testing: c.testing.contains(n),
+                            onTap: c.allows('session.delay')
+                                ? () => c.testDelay(n)
+                                : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Stacked layout: four glass chips under the status line.
+class _StatsStrip extends StatelessWidget {
+  const _StatsStrip(this.c);
+  final V3Controller c;
+
+  @override
+  Widget build(BuildContext context) {
+    final conns = c.connectionsSnapshot;
+    Widget chip(IconData icon, Color color, String v, String label) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 12, color: color),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.fade,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Colors.white.withValues(alpha: 0.55),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              v,
+              maxLines: 1,
+              overflow: TextOverflow.fade,
+              softWrap: false,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return Row(
+      children: [
+        chip(
+          Icons.arrow_upward_rounded,
+          Mimo.cyan,
+          fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+          tr('上传'),
+        ),
+        const SizedBox(width: 8),
+        chip(
+          Icons.arrow_downward_rounded,
+          Mimo.violet,
+          fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+          tr('下载'),
+        ),
+        const SizedBox(width: 8),
+        chip(
+          Icons.data_usage_rounded,
+          Mimo.indigo,
+          fmtBytes(
+            (conns?.uploadTotalBytes ?? 0) + (conns?.downloadTotalBytes ?? 0),
+          ),
+          tr('本次流量'),
+        ),
+        const SizedBox(width: 8),
+        chip(
+          Icons.swap_vert_rounded,
+          Mimo.of(context).good,
+          '${conns?.connections.length ?? 0}',
+          tr('连接'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Side by side: rate chart and session totals.
+class _StatsCard extends StatelessWidget {
+  const _StatsCard(this.c);
+  final V3Controller c;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final conns = c.connectionsSnapshot;
+    Widget metric(String label, String v, Color color) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Text(label, style: TextStyle(color: m.muted, fontSize: 11.5)),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            v,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+    return Panel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              metric(
+                tr('上传'),
+                fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+                Mimo.cyan,
+              ),
+              metric(
+                tr('下载'),
+                fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+                Mimo.violet,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          RateChart(c.trafficHistory, height: 64, showGrid: false),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              metric(
+                tr('本次上传'),
+                fmtBytes(conns?.uploadTotalBytes ?? 0),
+                Mimo.cyan,
+              ),
+              metric(
+                tr('本次下载'),
+                fmtBytes(conns?.downloadTotalBytes ?? 0),
+                Mimo.violet,
+              ),
+              metric(tr('连接'), '${conns?.connections.length ?? 0}', m.good),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -55,6 +55,13 @@ class V3Controller extends ChangeNotifier {
   List<V3ProxyGroup> proxyGroups = const [];
   V3ConnectionsSnapshot? connectionsSnapshot;
   V3TrafficSnapshot? trafficSnapshot;
+
+  /// The last minute of [trafficSnapshot]s, oldest first, for rate charts.
+  /// Only what this client sampled; cleared with the deployment.
+  List<({int up, int down})> trafficHistory = const [];
+
+  /// When this client first saw the current deployment serving.
+  DateTime? servingSince;
   V3LegacyMigrationResult? lastMigrationResult;
 
   /// The daemon's code for [lastError] from the last guarded action.
@@ -163,11 +170,11 @@ class V3Controller extends ChangeNotifier {
         try {
           final sample = await api.traffic();
           if (!_disposed && sessionSnapshot?.active?.id == deploymentId) {
-            trafficSnapshot = sample;
+            _setTraffic(sample);
           }
         } on V3ApiException catch (e) {
           if (e.sessionInactive || e.runtimeChanged) {
-            trafficSnapshot = null;
+            _setTraffic(null);
           }
         }
       }
@@ -240,16 +247,22 @@ class V3Controller extends ChangeNotifier {
         ? await _groupsOrEmpty()
         : const <V3ProxyGroup>[];
     if (read != _snapshotReads) return;
-    if (snapshot.active?.id != sessionSnapshot?.active?.id) {
+    final moved = snapshot.active?.id != sessionSnapshot?.active?.id;
+    if (moved) {
       delays.clear();
       connectionsSnapshot = null;
-      trafficSnapshot = null;
+      _setTraffic(null);
+    }
+    if (!snapshot.serving) {
+      servingSince = null;
+    } else if (moved || servingSince == null) {
+      servingSince = DateTime.now();
     }
     sessionSnapshot = snapshot;
     proxyGroups = groups;
     if (!snapshot.serving) {
       connectionsSnapshot = null;
-      trafficSnapshot = null;
+      _setTraffic(null);
     }
     _syncTelemetryTimer();
   }
@@ -475,13 +488,24 @@ class V3Controller extends ChangeNotifier {
   Future<void> refreshTraffic() async {
     if (_disposed || !serving) return;
     try {
-      trafficSnapshot = await api.traffic();
+      _setTraffic(await api.traffic());
     } on V3ApiException catch (e) {
       if (e.sessionInactive || e.runtimeChanged) {
-        trafficSnapshot = null;
+        _setTraffic(null);
       }
     }
     _notify();
+  }
+
+  /// A new sample joins [trafficHistory]; null clears both.
+  void _setTraffic(V3TrafficSnapshot? sample) {
+    trafficSnapshot = sample;
+    trafficHistory = sample == null
+        ? const []
+        : [
+            ...trafficHistory.skip(trafficHistory.length >= 60 ? 1 : 0),
+            (up: sample.upBytes, down: sample.downBytes),
+          ];
   }
 
   Future<void> closeConnection(String id) => _guard(() async {

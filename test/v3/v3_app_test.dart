@@ -175,6 +175,7 @@ void main() {
     expect(find.text('已连接'), findsWidgets);
     expect(find.text('本机代理：127.0.0.1:43001'), findsOneWidget);
     expect(find.text('切换'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('v3-disconnect')));
     await tester.tap(find.byKey(const Key('v3-disconnect')));
     await tester.pumpAndSettle();
     expect(api.submitted.single.$1, 'stop');
@@ -213,7 +214,7 @@ void main() {
   ) async {
     final api = FakeV3Api(_snapshot('Active'));
     await _pump(tester, api);
-    await tester.tap(find.text('策略组'));
+    await tester.tap(find.byKey(const Key('v3-nav-proxies')));
     await tester.pumpAndSettle();
     expect(find.text('Selector · 当前：A'), findsOneWidget);
 
@@ -241,11 +242,18 @@ void main() {
       ),
       size: const Size(360, 640),
     );
-    expect(find.byType(NavigationBar), findsOneWidget);
-    for (final label in ['配置', '策略组', '连接', '设置', '总览']) {
-      await tester.tap(find.text(label).last);
+    // The floating capsule tab bar, not a rail or a sidebar.
+    expect(find.byKey(const Key('v3-tab-bar')), findsOneWidget);
+    for (final page in [
+      'profiles',
+      'proxies',
+      'connections',
+      'settings',
+      'overview',
+    ]) {
+      await tester.tap(find.byKey(Key('v3-nav-$page')));
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: label);
+      expect(tester.takeException(), isNull, reason: page);
     }
   });
 

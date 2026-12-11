@@ -170,15 +170,19 @@ class _PairingDialogState extends State<_PairingDialog> {
 /// Chooses between this device and the saved routers. Only shown while at
 /// least one router is saved.
 class V3TargetSwitcher extends StatelessWidget {
-  const V3TargetSwitcher(this.targets, {super.key});
+  const V3TargetSwitcher(this.targets, {super.key, this.expanded = false});
 
   final V3RemoteTargets targets;
+
+  /// Fills a fixed width (the sidebar), eliding long router names.
+  final bool expanded;
 
   @override
   Widget build(BuildContext context) => DropdownButton<String>(
     key: const Key('v3-target-switcher'),
     value: targets.current?.id ?? '',
     isDense: true,
+    isExpanded: expanded,
     underline: const SizedBox.shrink(),
     onChanged: (id) => targets.onSelect(id == null || id.isEmpty ? null : id),
     items: [
@@ -189,7 +193,7 @@ class V3TargetSwitcher extends StatelessWidget {
           children: [
             const Icon(Icons.computer, size: 18),
             const SizedBox(width: 6),
-            Text(tr('本机')),
+            Flexible(child: Text(tr('本机'), overflow: TextOverflow.ellipsis)),
           ],
         ),
       ),
@@ -201,9 +205,11 @@ class V3TargetSwitcher extends StatelessWidget {
             children: [
               const Icon(Icons.router_outlined, size: 18),
               const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 160),
-                child: Text(d.name, overflow: TextOverflow.ellipsis),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 160),
+                  child: Text(d.name, overflow: TextOverflow.ellipsis),
+                ),
               ),
             ],
           ),

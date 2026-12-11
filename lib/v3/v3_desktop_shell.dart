@@ -77,8 +77,13 @@ class PluginV3DesktopWindowBackend
   VoidCallback? _onClose;
   var _listening = false;
 
+  /// Also hides the system title bar: MimoX draws its own (DesktopFrame),
+  /// whose close button still ends in [onWindowClose].
   @override
-  Future<void> ensureInitialized() => windowManager.ensureInitialized();
+  Future<void> ensureInitialized() async {
+    await windowManager.ensureInitialized();
+    await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
+  }
 
   @override
   Future<void> setPreventClose(bool prevent) =>
@@ -331,6 +336,10 @@ class V3DesktopShell {
     await window.show();
     await window.focus();
   }
+
+  /// MimoX's own title bar close button (DesktopFrame): the same as the
+  /// system's, hidden to the tray or quit by [V3Controller.closeToTray].
+  void requestClose() => _onWindowClose();
 
   void _onWindowClose() {
     if (_quitting != null || _disposed) return;

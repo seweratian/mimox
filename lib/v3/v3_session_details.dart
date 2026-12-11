@@ -1,29 +1,60 @@
-// The overview page: connection controls, traffic, and the system proxy
-// and privileged capture cards.
+// The session in detail, under the dashboard: connection controls, the
+// resources, the privileged capture and the system proxy with its repair.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_home_widgets.dart' show v3PrivilegedMode;
 import 'v3_widgets.dart';
 
-class V3OverviewPage extends StatelessWidget {
-  const V3OverviewPage(
-    this.c, {
+/// Offers the read-only migration when the old app's database exists and
+/// V3 has no profiles yet.
+class V3LegacyBanner extends StatelessWidget {
+  const V3LegacyBanner({
     super.key,
-    this.showLegacyBanner = false,
-    this.onMigrateLegacy,
-    this.onDismissLegacy,
+    required this.onMigrate,
+    required this.onDismiss,
   });
 
-  final V3Controller c;
+  final VoidCallback onMigrate;
+  final VoidCallback onDismiss;
 
-  /// Offers the read-only migration when the old app's database exists and
-  /// V3 has no profiles yet.
-  final bool showLegacyBanner;
-  final VoidCallback? onMigrateLegacy;
-  final VoidCallback? onDismissLegacy;
+  @override
+  Widget build(BuildContext context) => Card(
+    key: const Key('v3-legacy-banner'),
+    margin: const EdgeInsets.only(bottom: 12),
+    color: Theme.of(context).colorScheme.secondaryContainer,
+    child: ListTile(
+      leading: const Icon(Icons.move_up),
+      title: Text(tr('检测到旧版 MimoX 数据')),
+      subtitle: Text(tr('支持只读一键迁移，不会改动旧数据')),
+      onTap: onMigrate,
+      trailing: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          FilledButton.tonal(
+            key: const Key('v3-legacy-banner-open'),
+            onPressed: onMigrate,
+            child: Text(tr('去迁移')),
+          ),
+          IconButton(
+            key: const Key('v3-legacy-banner-dismiss'),
+            tooltip: tr('关闭'),
+            icon: const Icon(Icons.close),
+            onPressed: onDismiss,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class V3SessionDetails extends StatelessWidget {
+  const V3SessionDetails(this.c, {super.key});
+
+  final V3Controller c;
 
   @override
   Widget build(BuildContext context) {
@@ -35,37 +66,9 @@ class V3OverviewPage extends StatelessWidget {
     final privCaps = c.capabilities.privileged;
     final supported = c.capabilities.systemProxySupported;
     final profile = c.profiles.where((p) => p.id == active?.profileId);
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showLegacyBanner)
-          Card(
-            key: const Key('v3-legacy-banner'),
-            margin: const EdgeInsets.only(bottom: 12),
-            color: Theme.of(context).colorScheme.secondaryContainer,
-            child: ListTile(
-              leading: const Icon(Icons.move_up),
-              title: Text(tr('检测到旧版 MimoX 数据')),
-              subtitle: Text(tr('支持只读一键迁移，不会改动旧数据')),
-              onTap: onMigrateLegacy,
-              trailing: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton.tonal(
-                    key: const Key('v3-legacy-banner-open'),
-                    onPressed: onMigrateLegacy,
-                    child: Text(tr('去迁移')),
-                  ),
-                  IconButton(
-                    key: const Key('v3-legacy-banner-dismiss'),
-                    tooltip: tr('关闭'),
-                    icon: const Icon(Icons.close),
-                    onPressed: onDismissLegacy,
-                  ),
-                ],
-              ),
-            ),
-          ),
         V3Section(
           title: tr('连接'),
           children: [
@@ -234,18 +237,6 @@ class _PrivilegedSection extends StatelessWidget {
   final V3Resource? resource;
   final bool active;
 
-  String _currentMode() {
-    final r = resource;
-    if (r == null || r.observed != 'on') return 'off';
-    final target = r.target;
-    if (target.startsWith('tun_only:') || target == 'tun_only') {
-      return 'tun_only';
-    }
-    if (target.startsWith('tun:') || target == 'tun') return 'tun';
-    if (target.startsWith('proxify:') || target == 'proxify') return 'proxify';
-    return 'off';
-  }
-
   String _reasonHint(String code) => switch (code) {
     'ServiceNotInstalled' => tr('未安装或未运行 mimox-svc 特权服务'),
     'AccessDenied' => tr('无权访问 mimox-svc 管道（请以安装服务的账户运行）'),
@@ -256,7 +247,7 @@ class _PrivilegedSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final current = _currentMode();
+    final current = v3PrivilegedMode(resource);
     final scheme = Theme.of(context).colorScheme;
     final canTun = caps.serviceAvailable && caps.tunSupported && active;
     final canProxify =

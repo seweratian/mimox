@@ -63,8 +63,13 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # App and tray icons.
+  # Earth home: the globe's shader and its textures (assets/earth/README.md).
+  shaders:
+    - shaders/earth.frag
+
+  # App and tray icons, and the globe's textures.
   assets:
+    - assets/earth/
     - assets/icon/icon_1024.png
     - assets/icon/tray.ico
 
