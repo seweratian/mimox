@@ -3,6 +3,7 @@ package stockengine
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -255,8 +256,15 @@ type loopbackListener interface {
 	ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error)
 }
 
-// reserveAttempts bounds the search for a port free on both TCP and UDP.
-const reserveAttempts = 32
+// reserveAttempts bounds the search for a port free on both TCP and UDP;
+// the first systemAttempts take the port the system picks, the rest a
+// random one in [randomPortLow, randomPortHigh).
+const (
+	reserveAttempts = 32
+	systemAttempts  = 16
+	randomPortLow   = 20000
+	randomPortHigh  = 49000
+)
 
 // reservePort binds a loopback port, on UDP as well when udp is set, and
 // returns the sockets that hold it. For a shared port it alternates which
@@ -264,6 +272,10 @@ const reserveAttempts = 32
 // WinNAT), so a TCP port the system picks can sit in a UDP exclusion and
 // the other way round. Every half that found its partner taken is kept
 // open until the search ends, so the system never hands the same port back.
+// Those exclusions are blocks of 100 ports in the dynamic range, and the
+// system hands out ports from it in order, so it can keep picking from one
+// block; the later attempts then pick at random below that range, which
+// one step takes out of any block.
 func reservePort(ctx context.Context, lc loopbackListener, udp bool) (int, []io.Closer, error) {
 	if !udp {
 		l, err := lc.Listen(ctx, "tcp4", address(0))
@@ -287,7 +299,16 @@ func reservePort(ctx context.Context, lc loopbackListener, udp bool) (int, []io.
 		var packet net.PacketConn
 		var port int
 		var err error
-		if i%2 == 0 {
+		if i >= systemAttempts {
+			if port, err = randomPort(); err != nil {
+				return 0, nil, fmt.Errorf("allocate shared TCP and UDP loopback port: %w", err)
+			}
+			if tcp, err = lc.Listen(ctx, "tcp4", address(port)); err == nil {
+				if packet, err = lc.ListenPacket(ctx, "udp4", address(port)); err != nil {
+					_ = tcp.Close() // a random port is not handed out again anyway
+				}
+			}
+		} else if i%2 == 0 {
 			if tcp, err = lc.Listen(ctx, "tcp4", address(0)); err == nil {
 				port = tcp.Addr().(*net.TCPAddr).Port
 				if packet, err = lc.ListenPacket(ctx, "udp4", address(port)); err != nil {
@@ -308,6 +329,14 @@ func reservePort(ctx context.Context, lc loopbackListener, udp bool) (int, []io.
 		lastErr = err
 	}
 	return 0, nil, fmt.Errorf("allocate shared TCP and UDP loopback port in %d attempts: %w", reserveAttempts, lastErr)
+}
+
+func randomPort() (int, error) {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0, err
+	}
+	return randomPortLow + int(binary.BigEndian.Uint32(b[:])%(randomPortHigh-randomPortLow)), nil
 }
 
 func address(port int) string {
