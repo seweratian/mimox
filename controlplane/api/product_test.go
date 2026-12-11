@@ -153,6 +153,38 @@ func TestV1ManagedSettingsPatchPersistsAndKeepsSecretsPrivate(t *testing.T) {
 	}
 }
 
+func TestDeletingTheRunningLibraryIsLibraryProtected(t *testing.T) {
+	s, store := testAPI(t)
+	lib, err := store.EnsureLibrary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{}, store.Epoch, func(context.Context, int64) (session.Candidate, error) {
+		return session.Candidate{PlanID: "fixture"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.coordinator = coord
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := coord.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	request := session.Request{ClientID: "test", RequestID: "start", Command: "start", Payload: session.Payload{ProfileID: ID(lib)}}
+	call(t, s, http.MethodPost, "/v1/session/submit", request, http.StatusAccepted, nil)
+	if receipt := getTerminal(t, s, request); receipt.Status != session.Succeeded {
+		t.Fatalf("start failed: %+v", receipt)
+	}
+	var fault Error
+	call(t, s, http.MethodPost, "/v1/profiles/delete", ProfileRequest{ProfileID: ID(lib)}, http.StatusConflict, &fault)
+	if fault.Code != "LibraryProtected" {
+		t.Fatalf("deleting the running library: %+v", fault)
+	}
+}
+
 func TestV1RefusesDeletingUnsettledOrActiveProfile(t *testing.T) {
 	s, store := testAPI(t)
 	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "local_yaml", Name: "active"})

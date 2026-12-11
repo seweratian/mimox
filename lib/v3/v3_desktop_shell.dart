@@ -227,6 +227,8 @@ class V3DesktopShell {
   String? _lastProfileName;
   String? _lastMode;
   bool? _lastHasProfiles;
+  bool? _lastLive;
+  bool? _lastBusy;
 
   /// Sets up the window and tray once. Concurrent calls share one attempt;
   /// a failed attempt is undone and may be retried.
@@ -274,11 +276,13 @@ class V3DesktopShell {
     final serving = controller.serving;
     final profileName = controller.activeProfileName;
     final mode = controller.runMode;
-    final hasProfiles = controller.profiles.isNotEmpty;
+    final hasProfiles = controller.hasRunnableProfile;
     if (serving != _lastServing ||
         profileName != _lastProfileName ||
         mode != _lastMode ||
-        hasProfiles != _lastHasProfiles) {
+        hasProfiles != _lastHasProfiles ||
+        controller.live != _lastLive ||
+        controller.busy != _lastBusy) {
       unawaited(syncTray());
     }
   }
@@ -288,11 +292,17 @@ class V3DesktopShell {
     final serving = controller.serving;
     final profileName = controller.activeProfileName;
     final mode = controller.runMode;
-    final hasProfiles = controller.profiles.isNotEmpty;
+    final hasProfiles = controller.hasRunnableProfile;
+    // A deployment that runs, also one being repaired, can be stopped
+    // whatever the catalog holds; only an idle session starts one.
+    final live = controller.live;
+    final busy = controller.busy;
     _lastServing = serving;
     _lastProfileName = profileName;
     _lastMode = mode;
     _lastHasProfiles = hasProfiles;
+    _lastLive = live;
+    _lastBusy = busy;
 
     final tooltip = serving
         ? tr('MimoX · 已连接 · {0}', [
@@ -306,8 +316,10 @@ class V3DesktopShell {
         const V3TrayMenuEntry.separator(),
         V3TrayMenuEntry(
           key: 'toggle',
-          label: serving ? tr('断开') : tr('连接'),
-          disabled: !serving && !hasProfiles,
+          label: live ? tr('断开') : tr('连接'),
+          disabled: live
+              ? busy || !controller.allows('session.submit')
+              : busy || !hasProfiles,
         ),
         const V3TrayMenuEntry.separator(),
         V3TrayMenuEntry.checkbox(
@@ -357,16 +369,18 @@ class V3DesktopShell {
       return;
     }
     if (key == 'toggle') {
-      if (controller.serving) {
+      if (controller.live) {
         unawaited(controller.disconnect());
       } else {
+        // An empty library is never started from the tray.
+        final runnable = controller.profiles.where(controller.isRunnable);
         final target =
-            controller.selectedProfileId ??
-            (controller.profiles.isNotEmpty
-                ? controller.profiles.first.id
-                : null);
+            runnable
+                .where((p) => p.id == controller.selectedProfileId)
+                .firstOrNull ??
+            runnable.firstOrNull;
         if (target != null) {
-          unawaited(controller.connect(target));
+          unawaited(controller.connect(target.id));
         }
       }
       return;

@@ -47,6 +47,17 @@ String _counter(Object? raw, String field) {
 String? _optCounter(Object? raw, String field) =>
     raw == null ? null : _counter(raw, field);
 
+/// An optional count, byte size or time sent as a 64-bit decimal string.
+/// Display numbers only: IDs stay strings.
+int? _optInt(Object? raw, String field) {
+  if (raw == null) return null;
+  if (raw is String && RegExp(r'^-?(0|[1-9][0-9]{0,18})$').hasMatch(raw)) {
+    final v = int.tryParse(raw);
+    if (v != null) return v;
+  }
+  throw FormatException('$field must be a decimal string', raw);
+}
+
 Map<String, dynamic> _object(Object? raw, String what) {
   if (raw is Map<String, dynamic>) return raw;
   throw FormatException('$what must be a JSON object', raw);
@@ -205,22 +216,64 @@ class V3Capabilities {
 }
 
 class V3Profile {
-  const V3Profile({required this.id, required this.name, required this.kind});
+  const V3Profile({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.nodeCount,
+    this.infoUpload,
+    this.infoDownload,
+    this.infoTotal,
+    this.infoExpire,
+    this.lastUpdatedAt,
+    this.lastError = '',
+    this.soloNode,
+  });
   V3Profile.fromJson(Map<String, dynamic> j)
     : id = _counter(j['id'], 'id'),
       name = _string(j['name']),
-      kind = _string(j['kind']);
+      kind = _string(j['kind']),
+      nodeCount = _optInt(j['nodeCount'], 'nodeCount'),
+      infoUpload = _optInt(j['infoUpload'], 'infoUpload'),
+      infoDownload = _optInt(j['infoDownload'], 'infoDownload'),
+      infoTotal = _optInt(j['infoTotal'], 'infoTotal'),
+      infoExpire = _optInt(j['infoExpire'], 'infoExpire'),
+      lastUpdatedAt = _optInt(j['lastUpdatedAt'], 'lastUpdatedAt'),
+      lastError = _string(j['lastError']),
+      soloNode = _optCounter(j['soloNode'], 'soloNode');
 
   final String id;
   final String name;
 
-  /// `subscription` or `local_yaml`.
+  /// `subscription`, `local_yaml` or `library` (the node library).
   final String kind;
+
+  /// Nodes it runs: its own, or for the library its members. Null from a
+  /// daemon that does not list it.
+  final int? nodeCount;
+
+  /// The provider's usage in bytes and expiry in Unix seconds (0 = never),
+  /// from the subscription's `Subscription-Userinfo`.
+  final int? infoUpload, infoDownload, infoTotal, infoExpire;
+
+  /// Unix milliseconds of the last successful update.
+  final int? lastUpdatedAt;
+
+  /// The last refresh failure's code; empty when the last one worked.
+  final String lastError;
+
+  /// The library's single own node it runs alone, if any.
+  final String? soloNode;
+
+  bool get isLibrary => kind == 'library';
 }
 
 class V3Node {
   V3Node.fromJson(Map<String, dynamic> j)
     : id = _counter(j['id'], 'node id'),
+      ownerProfileId = _optCounter(j['ownerProfileId'], 'ownerProfileId'),
+      source = _string(j['source']),
+      inLibrary = j['inLibrary'] == true,
       name = _string(j['name']),
       type = _string(j['type']),
       engine = _string(j['engine']),
@@ -230,6 +283,13 @@ class V3Node {
       hidden = j['hidden'] == true;
 
   final String id;
+  final String? ownerProfileId;
+
+  /// `subscription`, or `user` for an own node (自建节点).
+  final String source;
+
+  /// One of the node library's members.
+  final bool inLibrary;
   final String name;
   final String type;
   final String engine;
@@ -237,6 +297,9 @@ class V3Node {
   final bool favorite;
   final bool stale;
   final bool hidden;
+
+  /// The name the user sees: the remark, or the upstream name.
+  String get label => remark != null && remark!.isNotEmpty ? remark! : name;
 }
 
 class V3Override {
@@ -313,6 +376,10 @@ class V3ProfileDetail {
       nodes = [
         for (final n in _list(j['nodes'])) V3Node.fromJson(_object(n, 'node')),
       ],
+      ownNodes = [
+        for (final n in _list(j['ownNodes']))
+          V3Node.fromJson(_object(n, 'node')),
+      ],
       groups = [
         for (final g in _list(j['groups']))
           _string(_object(g, 'group')['name']),
@@ -334,10 +401,28 @@ class V3ProfileDetail {
   /// Unix milliseconds as a decimal string.
   final String? lastUpdatedAt;
   final String lastError;
+
+  /// The profile's nodes; for the library, its members in order.
   final List<V3Node> nodes;
+
+  /// For the library: its own nodes (自建节点), in or out of it.
+  final List<V3Node> ownNodes;
   final List<String> groups;
   final List<V3Override> overrides;
   final List<V3BorrowEntry> borrow;
+}
+
+/// What `/v1/library/import` stored: the nodes in input order, and the
+/// lines it could not read (line number and reason, never the link).
+class V3OwnImport {
+  V3OwnImport.fromJson(Map<String, dynamic> j)
+    : libraryId = _counter(j['libraryId'], 'libraryId'),
+      nodeIds = [for (final id in _list(j['nodeIds'])) _counter(id, 'nodeId')],
+      warnings = _list(j['warnings']).whereType<String>().toList();
+
+  final String libraryId;
+  final List<String> nodeIds;
+  final List<String> warnings;
 }
 
 class V3Preview {
@@ -831,6 +916,18 @@ abstract interface class V3Api {
     bool? userSet,
     bool remove = false,
   });
+
+  /// The node library's ID, creating the library on first use.
+  Future<String> ensureLibrary();
+
+  /// Stores share links as own nodes; [pick] also adds them to the library.
+  Future<V3OwnImport> importOwnNodes(String content, {required bool pick});
+  Future<void> addLibraryPick(String nodeId);
+  Future<void> removeLibraryPick(String nodeId);
+
+  /// [nodeIds] lists every member once, in the new order.
+  Future<void> reorderLibraryPicks(List<String> nodeIds);
+
   Future<void> updateNode(
     String nodeId, {
     String? remark,
@@ -1322,6 +1419,52 @@ class V3Client implements V3Api {
         if (clearRemark) 'remark': null else 'remark': ?remark,
         'favorite': ?favorite,
         'hidden': ?hidden,
+      },
+    );
+  }
+
+  @override
+  Future<String> ensureLibrary() async => _counter(
+    _object(await _json('POST', '/v1/library/ensure'), 'library')['libraryId'],
+    'libraryId',
+  );
+
+  @override
+  Future<V3OwnImport> importOwnNodes(
+    String content, {
+    required bool pick,
+  }) async => V3OwnImport.fromJson(
+    _object(
+      await _json(
+        'POST',
+        '/v1/library/import',
+        body: {'content': content, 'pick': pick},
+      ),
+      'own node import',
+    ),
+  );
+
+  @override
+  Future<void> addLibraryPick(String nodeId) async {
+    await _json(
+      'POST',
+      '/v1/library/picks',
+      body: {'nodeId': _counter(nodeId, 'nodeId')},
+    );
+  }
+
+  @override
+  Future<void> removeLibraryPick(String nodeId) async {
+    await _json('DELETE', '/v1/library/picks/${_counter(nodeId, 'nodeId')}');
+  }
+
+  @override
+  Future<void> reorderLibraryPicks(List<String> nodeIds) async {
+    await _json(
+      'PUT',
+      '/v1/library/picks/order',
+      body: {
+        'nodeIds': [for (final id in nodeIds) _counter(id, 'nodeId')],
       },
     );
   }

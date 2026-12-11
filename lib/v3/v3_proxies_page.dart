@@ -87,7 +87,7 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
   }
 
   Widget _empty(V3Controller c) {
-    final noProfile = c.profiles.isEmpty;
+    final noProfile = !c.hasRunnableProfile;
     final power = c.togglePower;
     return Empty(
       Icons.hub_outlined,

@@ -109,6 +109,11 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/borrow/set", `{}`, remote.Admin},
 		{"POST", "/v1/backup/export", `{}`, remote.Admin},
 		{"POST", "/v1/backup/import", `{}`, remote.Admin},
+		{"POST", "/v1/library/ensure", `{}`, remote.Admin},
+		{"POST", "/v1/library/import", `{}`, remote.Admin},
+		{"POST", "/v1/library/picks", `{}`, remote.Admin},
+		{"DELETE", "/v1/library/picks/1", "", remote.Admin},
+		{"PUT", "/v1/library/picks/order", `{}`, remote.Admin},
 
 		{"POST", "/v1/daemon/shutdown", "", ""},
 		{"POST", "/v1/migration/legacy", `{"dbPath":"/etc/passwd"}`, ""},

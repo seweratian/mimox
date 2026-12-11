@@ -97,6 +97,9 @@ class _FakeTrayBackend implements V3DesktopTrayBackend {
 
 class _TrayFakeApi implements V3Api {
   bool active = false;
+
+  /// Active, but its core is down: live, not serving.
+  bool degraded = false;
   String mode = 'rule';
   final submitted = <(String, Map<String, dynamic>)>[];
   final settingsPatches = <Map<String, Object?>>[];
@@ -121,10 +124,12 @@ class _TrayFakeApi implements V3Api {
     return V3ModeResult(mode: next, appliedLive: active);
   }
 
-  @override
-  Future<List<V3Profile>> profiles() async => const [
+  var profileList = const [
     V3Profile(id: '7', name: 'Office', kind: 'subscription'),
   ];
+
+  @override
+  Future<List<V3Profile>> profiles() async => profileList;
 
   @override
   Future<V3ProfileDetail> profileDetail(String profileId) async =>
@@ -140,7 +145,11 @@ class _TrayFakeApi implements V3Api {
     'eventSeq': '1',
     'generation': '1',
     'catalogEpoch': '1',
-    'status': active ? 'Active' : 'Idle',
+    'status': !active
+        ? 'Idle'
+        : degraded
+        ? 'Degraded'
+        : 'Active',
     if (active)
       'active': {
         'deploymentId': 'd1',
@@ -153,7 +162,7 @@ class _TrayFakeApi implements V3Api {
     'resources': {
       'core': {
         'requested': active,
-        'observed': active ? 'on' : 'off',
+        'observed': active && !degraded ? 'on' : 'off',
         'owner': active ? 'mimox' : 'none',
         'target': '',
       },
@@ -265,6 +274,66 @@ void main() {
     expect(api.submitted.last.$1, 'stop');
     expect(tray.toolTip, 'MimoX · 未连接');
     expect(released, 0);
+  });
+
+  test('an empty node library is never started from the tray', () async {
+    final api = _TrayFakeApi()
+      ..profileList = const [
+        V3Profile(id: '900', name: '节点库', kind: 'library', nodeCount: 0),
+      ];
+    final controller = V3Controller(
+      api,
+      refreshEvery: const Duration(hours: 1),
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+    final tray = _FakeTrayBackend();
+    final shell = V3DesktopShell(
+      controller: controller,
+      onRelease: () async {},
+      window: _FakeWindowBackend(),
+      tray: tray,
+    );
+    addTearDown(shell.dispose);
+    await shell.init();
+    expect(tray.menu.firstWhere((e) => e.key == 'toggle').disabled, isTrue);
+    tray.onMenuItemClick?.call('toggle');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.submitted, isEmpty);
+  });
+
+  test('a degraded session with an empty library can still be stopped '
+      'from the tray', () async {
+    final api = _TrayFakeApi()
+      ..active = true
+      ..degraded = true
+      ..profileList = const [
+        V3Profile(id: '900', name: '节点库', kind: 'library', nodeCount: 0),
+      ];
+    final controller = V3Controller(
+      api,
+      refreshEvery: const Duration(hours: 1),
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+    expect(controller.serving, isFalse);
+    expect(controller.live, isTrue);
+    expect(controller.hasRunnableProfile, isFalse);
+    final tray = _FakeTrayBackend();
+    final shell = V3DesktopShell(
+      controller: controller,
+      onRelease: () async {},
+      window: _FakeWindowBackend(),
+      tray: tray,
+    );
+    addTearDown(shell.dispose);
+    await shell.init();
+    final toggle = tray.menu.firstWhere((e) => e.key == 'toggle');
+    expect(toggle.label, '断开');
+    expect(toggle.disabled, isFalse);
+    tray.onMenuItemClick?.call('toggle');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(api.submitted.single.$1, 'stop');
   });
 
   test('window close hides when closeToTray is true, and quits cleanly when false or via tray quit', () async {

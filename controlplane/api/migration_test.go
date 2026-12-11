@@ -339,3 +339,38 @@ func TestMigrationTreatsAStandaloneProviderAsData(t *testing.T) {
 		t.Fatal("backup misses the standalone provider")
 	}
 }
+
+// An empty node library holds nothing to lose, so it does not block a
+// migration; anything the user put in it does.
+func TestMigrationOverAnEmptyLibrary(t *testing.T) {
+	for _, withOverride := range []bool{true, false} {
+		srv, store := testAPI(t)
+		setCoordinator(t, srv, store, &testDriver{}, session.State{})
+		lib, err := store.EnsureLibrary(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if withOverride {
+			call(t, srv, http.MethodPost, "/v1/overrides/upsert", map[string]any{"profileId": ID(lib), "name": "mine", "kind": "yaml_merge", "content": "log-level: warning"}, http.StatusOK, nil)
+		}
+		legacyDir := t.TempDir()
+		dbPath := seedLegacyDBForAPI(t, legacyDir, 6)
+		if withOverride {
+			var notEmpty struct {
+				Code      string `json:"code"`
+				Profiles  ID     `json:"profiles"`
+				Overrides ID     `json:"overrides"`
+			}
+			call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}, http.StatusConflict, &notEmpty)
+			if notEmpty.Code != "CatalogNotEmpty" || notEmpty.Profiles != 1 || notEmpty.Overrides != 1 {
+				t.Fatalf("migration over a library with an override = %+v", notEmpty)
+			}
+			continue
+		}
+		var res LegacyMigrationResponse
+		call(t, srv, http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir}, http.StatusOK, &res)
+		if res.Profiles != 1 || res.BackupPath != "" {
+			t.Fatalf("migration over an empty library = %+v", res)
+		}
+	}
+}

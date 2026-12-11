@@ -93,6 +93,17 @@ func (s *Server) migrateLegacy(w http.ResponseWriter, r *http.Request) {
 	for _, n := range present {
 		rows += n
 	}
+	// An empty node library is the only row: it holds nothing to lose.
+	if rows == 1 && present["profiles"] == 1 {
+		profiles, err := s.store.Profiles(ctx)
+		if err != nil {
+			transportError(w, err)
+			return
+		}
+		if len(profiles) == 1 && profiles[0].Kind == "library" {
+			rows = 0
+		}
+	}
 	backup := ""
 	if rows > 0 {
 		if !input.Replace {
