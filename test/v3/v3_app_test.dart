@@ -224,11 +224,16 @@ void main() {
     expect(api.submitted.single.$2, {'group': 'Main', 'member': 'B'});
     expect(find.text('Selector · 当前：B'), findsOneWidget);
 
-    await tester.tap(find.text('测速'));
+    await tester.tap(find.byKey(const Key('v3-proxy-test-Main')));
     await tester.pumpAndSettle();
     expect(api.delayed, unorderedEquals(['A', 'B']));
-    expect(find.text('A · 42 ms'), findsOneWidget);
-    expect(find.text('B · 87 ms'), findsOneWidget);
+    // Each node tile carries its own delay badge.
+    Finder delayOf(String node, String ms) => find.descendant(
+      of: find.byKey(Key('v3-proxy-Main-$node')),
+      matching: find.text(ms),
+    );
+    expect(delayOf('A', '42'), findsOneWidget);
+    expect(delayOf('B', '87'), findsOneWidget);
   });
 
   testWidgets('every page fits a narrow window', (tester) async {

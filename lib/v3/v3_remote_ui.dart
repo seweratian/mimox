@@ -6,6 +6,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/common.dart' show Tag;
+import '../ui/widgets.dart' show IconBadge;
 import 'v3_client.dart';
 import 'v3_remote_devices.dart';
 import 'v3_widgets.dart';
@@ -295,8 +297,16 @@ class V3RemoteDevicesCard extends StatelessWidget {
       for (final d in targets.devices)
         ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.router_outlined),
-          title: Text(d.name),
+          leading: const IconBadge(Icons.router_rounded, size: 32),
+          title: Row(
+            children: [
+              Flexible(child: Text(d.name, overflow: TextOverflow.ellipsis)),
+              if (targets.current?.id == d.id) ...[
+                const SizedBox(width: 6),
+                Tag(tr('当前')),
+              ],
+            ],
+          ),
           subtitle: Text('${d.address} · ${v3RoleLabel(d.role)}'),
           trailing: IconButton(
             key: Key('v3-remote-remove-${d.id}'),

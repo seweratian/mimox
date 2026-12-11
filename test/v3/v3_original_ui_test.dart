@@ -1,11 +1,14 @@
 // V3-UI1: the restored 1.0.x shell, themes and home views over a fake
 // daemon.
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/l10n/l10n.dart';
 import 'package:mimox/ui/palettes.dart';
 import 'package:mimox/ui/theme.dart';
+import 'package:mimox/ui/widgets.dart' show SettingsGroup;
 import 'package:mimox/v3/v3_app.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
@@ -52,7 +55,9 @@ class _Api implements V3Api {
   final bool remote;
   var active = false;
   var mode = 'rule';
+  var current = 'A';
   final submitted = <String>[];
+  final delayed = <String>[];
 
   @override
   Future<V3Hello> hello() async => V3Hello.fromJson({
@@ -73,9 +78,19 @@ class _Api implements V3Api {
   @override
   Future<V3ProfileDetail> profileDetail(String profileId) async =>
       V3ProfileDetail.fromJson({
-        'profile': {'id': profileId, 'name': 'Home', 'kind': 'subscription'},
-        'nodes': <Object>[],
-        'groups': <Object>[],
+        'profile': {
+          'id': profileId,
+          'name': 'Home',
+          'kind': 'subscription',
+          'lastUpdatedAt': '1700000000000',
+        },
+        'nodes': [
+          {'id': '1', 'name': 'A', 'type': 'Shadowsocks', 'engine': 'mihomo'},
+          {'id': '2', 'name': 'B', 'type': 'VLESS', 'engine': 'xray'},
+        ],
+        'groups': [
+          {'name': 'Main'},
+        ],
       });
 
   @override
@@ -89,6 +104,7 @@ class _Api implements V3Api {
     submitted.add(command);
     if (command == 'start' || command == 'switch') active = true;
     if (command == 'stop') active = false;
+    if (command == 'select') current = payload.member!;
     return V3Receipt.fromJson({
       'clientId': 'c',
       'requestId': 'r',
@@ -104,7 +120,7 @@ class _Api implements V3Api {
     V3ProxyGroup.fromJson({
       'name': 'Main',
       'type': 'Selector',
-      'current': 'A',
+      'current': current,
       'options': ['A', 'B'],
     }),
   ];
@@ -134,8 +150,33 @@ class _Api implements V3Api {
       const V3TrafficSnapshot(deploymentId: 'd1', up: '1024', down: '2048');
 
   @override
+  Future<int> delay(String name, {String url = '', int timeoutMs = 0}) async {
+    delayed.add(name);
+    return name == 'B' ? 520 : 88;
+  }
+
+  @override
   Future<V3ConnectionsSnapshot> connections() async =>
-      const V3ConnectionsSnapshot(deploymentId: 'd1');
+      V3ConnectionsSnapshot.fromJson({
+        'deploymentId': 'd1',
+        'uploadTotal': '4096',
+        'downloadTotal': '8192',
+        'connections': [
+          {
+            'id': 'c1',
+            'network': 'tcp',
+            'type': 'HTTPS',
+            'host': 'api.github.com',
+            'destinationPort': '443',
+            'processPath': r'C:\Apps\browser.exe',
+            'chains': ['A', 'Main'],
+            'rule': 'DomainSuffix',
+            'rulePayload': 'github.com',
+            'upload': '1024',
+            'download': '2048',
+          },
+        ],
+      });
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -285,6 +326,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       V3UiPrefs.themeKey: 'light',
       V3UiPrefs.paletteKey: 'aurora',
+      V3UiPrefs.homeKey: 'advanced',
     });
     final prefs = await V3UiPrefs.load();
     expect(prefs.themeMode, ThemeMode.light);
@@ -308,9 +350,8 @@ void main() {
     expect(brightness(), Brightness.dark);
 
     final other = palettes.firstWhere((p) => p.id != 'aurora');
-    await tester.tap(find.byKey(const Key('v3-palette')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(other.name).last);
+    await tester.ensureVisible(find.byKey(Key('v3-palette-${other.id}')));
+    await tester.tap(find.byKey(Key('v3-palette-${other.id}')));
     await tester.pumpAndSettle();
     expect(prefs.palette.id, other.id);
     final m = Mimo.of(tester.element(find.byKey(const Key('v3-appearance'))));
@@ -329,15 +370,17 @@ void main() {
   });
 
   testWidgets('the home view is saved and read back', (tester) async {
+    // A first run (no ui.mode yet) opens on the globe, as 1.0.x did.
     final prefs = await V3UiPrefs.load();
-    expect(prefs.homeView, V3HomeView.pro);
-    prefs.homeView = V3HomeView.earth;
+    expect(prefs.homeView, V3HomeView.earth);
+    expect(prefs.space, isTrue);
+    prefs.homeView = V3HomeView.simple;
     await tester.pump();
     final saved = await SharedPreferences.getInstance();
-    expect(saved.getString(V3UiPrefs.homeKey), 'earth');
+    expect(saved.getString(V3UiPrefs.homeKey), 'standard');
     final again = await V3UiPrefs.load();
-    expect(again.homeView, V3HomeView.earth);
-    expect(again.space, isTrue);
+    expect(again.homeView, V3HomeView.simple);
+    expect(again.space, isFalse);
     again.dispose();
     prefs.dispose();
   });
@@ -417,5 +460,122 @@ void main() {
     expect(find.byKey(const Key('v3-remote-banner')), findsNothing);
     expect(find.byKey(const Key('v3-target-switcher')), findsNothing);
     expect(find.byKey(const Key('v3-takeover-sys')), findsWidgets);
+  });
+
+  /// Connected, with a profile chosen: every inner page has content.
+  Future<(_Api, V3Controller)> serving(WidgetTester tester, Size size) async {
+    _size(tester, size);
+    final api = _Api()..active = true;
+    final c = await _start(api);
+    await c.selectProfile(_profileId);
+    await _pump(tester, c, V3UiPrefs());
+    return (api, c);
+  }
+
+  for (final size in const [Size(1280, 800), Size(390, 844)]) {
+    testWidgets('the four inner pages draw the 1.0.x cards at $size', (
+      tester,
+    ) async {
+      final (_, c) = await serving(tester, size);
+      Future<void> open(String page) async {
+        await tester.tap(find.byKey(Key('v3-nav-$page')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: page);
+      }
+
+      await open('proxies');
+      expect(find.byKey(const Key('v3-proxy-group-Main')), findsOneWidget);
+      expect(find.byKey(const Key('v3-proxy-Main-A')), findsOneWidget);
+      // The node's protocol from the profile, beside its name.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('v3-proxy-Main-A')),
+          matching: find.text('Shadowsocks'),
+        ),
+        findsOneWidget,
+      );
+
+      await open('profiles');
+      expect(find.byKey(const Key('v3-profile-card-42')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('v3-profile-card-42')),
+          matching: find.text(tr('当前')),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('v3-rule-source-dropdown')), findsOneWidget);
+      expect(find.byKey(const Key('v3-node-fav-1')), findsOneWidget);
+
+      await open('connections');
+      await c.refreshConnections();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('v3-conn-summary')), findsOneWidget);
+      expect(find.text('api.github.com:443'), findsOneWidget);
+      expect(find.text(tr('出口：{0}', ['Main → A'])), findsOneWidget);
+      expect(find.byKey(const Key('v3-conn-close-c1')), findsOneWidget);
+
+      await open('settings');
+      expect(find.byType(SettingsGroup), findsAtLeastNWidgets(4));
+      for (final key in ['v3-appearance', 'v3-palette', 'v3-language']) {
+        expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+      }
+      await tester.ensureVisible(find.byKey(const Key('v3-legacy-migrate')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a node tile selects the node and probes the group', (
+    tester,
+  ) async {
+    final (api, c) = await serving(tester, const Size(1280, 800));
+    await tester.tap(find.byKey(const Key('v3-nav-proxies')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('v3-proxy-Main-B')));
+    await tester.pumpAndSettle();
+    expect(api.submitted, ['select']);
+    expect(c.proxyGroups.single.current, 'B');
+    expect(find.text(tr('{0} · 当前：{1}', ['Selector', 'B'])), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('v3-proxy-test-Main')));
+    await tester.pumpAndSettle();
+    expect(api.delayed, unorderedEquals(['A', 'B']));
+    Finder badge(String node, String ms) => find.descendant(
+      of: find.byKey(Key('v3-proxy-Main-$node')),
+      matching: find.text(ms),
+    );
+    expect(badge('A', '88'), findsOneWidget);
+    expect(badge('B', '520'), findsOneWidget);
+    // Green under 150 ms, red over 400 ms.
+    final m = Mimo.of(tester.element(find.byKey(const Key('v3-proxy-Main-A'))));
+    expect(tester.widget<Text>(badge('A', '88')).style?.color, m.good);
+    expect(tester.widget<Text>(badge('B', '520')).style?.color, m.bad);
+
+    // One tile's own badge probes just that node.
+    api.delayed.clear();
+    await tester.tap(badge('A', '88'));
+    await tester.pumpAndSettle();
+    expect(api.delayed, ['A']);
+  });
+
+  test('the globe shader has a single exit (flutter#190809)', () {
+    final src = File('shaders/earth.frag').readAsStringSync();
+    final start = src.indexOf('void main()');
+    expect(start, isNonNegative);
+    var depth = 0;
+    var end = src.indexOf('{', start);
+    for (var i = end; i < src.length; i++) {
+      if (src[i] == '{') depth++;
+      if (src[i] == '}' && --depth == 0) {
+        end = i;
+        break;
+      }
+    }
+    final body = src.substring(start, end).replaceAll(RegExp(r'//[^\n]*'), '');
+    // impellerc warns when main() returns early beside texture samples.
+    expect(RegExp(r'\breturn\b').hasMatch(body), isFalse);
+    expect(body, contains('texture('));
   });
 }

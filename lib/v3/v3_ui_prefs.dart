@@ -1,5 +1,5 @@
-// Appearance preferences of the workbench: theme mode, palette and which
-// home the overview shows. Kept in SharedPreferences under the 1.0.x keys,
+// Appearance preferences of the workbench: theme mode, palette, language
+// and which home the overview shows. Kept in SharedPreferences under the 1.0.x keys,
 // so an earlier choice carries over.
 
 import 'dart:async';
@@ -33,14 +33,17 @@ class V3UiPrefs extends ChangeNotifier {
     this._themeMode = ThemeMode.system,
     String palette = 'aurora',
     V3HomeView homeView = V3HomeView.pro,
+    String language = 'system',
     this.persist = false,
-  }) : _palette = paletteById(palette).id,
+  }) : _language = const ['zh', 'en'].contains(language) ? language : 'system',
+       _palette = paletteById(palette).id,
        _homeView = homeView,
        _panelView = homeView == V3HomeView.earth ? V3HomeView.pro : homeView;
 
   static const themeKey = 'ui.theme';
   static const paletteKey = 'ui.palette';
   static const homeKey = 'ui.mode';
+  static const languageKey = 'ui.lang';
 
   /// Reads the saved choices; every later change is saved. An unreadable
   /// store leaves the defaults.
@@ -52,10 +55,16 @@ class V3UiPrefs extends ChangeNotifier {
             ThemeMode.values.asNameMap()[p.getString(themeKey)] ??
             ThemeMode.system,
         palette: p.getString(paletteKey) ?? 'aurora',
-        homeView: V3HomeView.parse(p.getString(homeKey)),
+        // A first run opens on the globe, as 1.0.x did.
+        homeView: switch (p.getString(homeKey)) {
+          null => V3HomeView.earth,
+          final v => V3HomeView.parse(v),
+        },
+        language: p.getString(languageKey) ?? 'system',
         persist: true,
       );
     } on Object {
+      // Unreadable is not a first run: the plain defaults.
       return V3UiPrefs(persist: true);
     }
   }
@@ -65,6 +74,7 @@ class V3UiPrefs extends ChangeNotifier {
   String _palette;
   V3HomeView _homeView;
   V3HomeView _panelView;
+  String _language;
 
   ThemeMode get themeMode => _themeMode;
   Palette get palette => paletteById(_palette);
@@ -75,6 +85,16 @@ class V3UiPrefs extends ChangeNotifier {
 
   /// The globe's dark space colours on every page.
   bool get space => _homeView == V3HomeView.earth;
+
+  /// `system`, `zh` or `en`.
+  String get language => _language;
+
+  /// English text for [locale], unless a language was chosen.
+  bool englishFor(Locale locale) => switch (_language) {
+    'zh' => false,
+    'en' => true,
+    _ => locale.languageCode != 'zh',
+  };
 
   set themeMode(ThemeMode v) => _set(() => _themeMode = v, themeKey, v.name);
 
@@ -88,6 +108,8 @@ class V3UiPrefs extends ChangeNotifier {
     homeKey,
     v.stored,
   );
+
+  set language(String v) => _set(() => _language = v, languageKey, v);
 
   void _set(void Function() apply, String key, String value) {
     apply();

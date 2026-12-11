@@ -139,7 +139,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
 
   void _syncTelemetry() {
     widget.controller.setLiveTelemetry(
-      traffic: _page == _homePage,
+      traffic: _page == _homePage || _page == _connectionsPage,
       connections: _page == _homePage || _page == _connectionsPage,
     );
   }
@@ -207,7 +207,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
       ],
       onOpenConnections: () => _selectPage(_connectionsPage),
     ),
-    1 => V3ProxiesPage(c),
+    1 => V3ProxiesPage(c, onOpenProfiles: () => _selectPage(2)),
     2 => V3ProfilesPage(c),
     _connectionsPage => V3ConnectionsPage(c),
     _ => V3SettingsPage(
