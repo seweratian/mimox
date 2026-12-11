@@ -218,9 +218,12 @@ func (s KDEStore) WriteContext(ctx context.Context, field string, value Value) e
 }
 
 // Notify asks running KDE applications to reload their proxy settings.
-func (s KDEStore) Notify() {
+func (s KDEStore) Notify() { s.NotifyContext(context.Background()) }
+
+// NotifyContext is Notify within ctx as well as desktopNotifyTimeout.
+func (s KDEStore) NotifyContext(ctx context.Context) {
 	// Best effort, and briefly: applications started later read the file anyway.
-	ctx, cancel := context.WithTimeout(context.Background(), desktopNotifyTimeout)
+	ctx, cancel := context.WithTimeout(ctx, desktopNotifyTimeout)
 	defer cancel()
 	_, _ = s.Runner.Run(ctx, "dbus-send", []string{"--type=signal", "/KIO/Scheduler",
 		"org.kde.KIO.Scheduler.reparseSlaveConfiguration", "string:"}, nil)

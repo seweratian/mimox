@@ -198,7 +198,7 @@ func (r *Runtime) builtinJSON_stringify(call FunctionCall) Value {
 		if isArray(replacer) {
 			length := toLength(replacer.self.getStr("length", nil))
 			seen := map[string]bool{}
-			propertyList := make([]Value, length)
+			propertyList := make([]Value, toArrayAllocLen(length)) // MimoX patch
 			length = 0
 			for index := range propertyList {
 				var name string

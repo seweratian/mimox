@@ -120,8 +120,11 @@ func TestSubscriptionYAMLIntegerRange(t *testing.T) {
 		"9223372036854775807":     int64(math.MaxInt64),
 		"-9223372036854775808":    int64(math.MinInt64),
 		"!!int 42":                int64(42),
-		"9223372036854775808":     9223372036854775808.0, // untagged: YAML's float
-		"0xzz":                    "0xzz",                // not a number at all
+		"1.5":                     1.5, // a point or an exponent: a float
+		"1e20":                    1e20,
+		"-2.5E3":                  -2500.0,
+		"9223372036854775808.0":   9223372036854775808.0,
+		"0xzz":                    "0xzz", // not a number at all
 	} {
 		m, err := decodeSubscriptionYAML("v: " + raw + "\n")
 		if err != nil || m.plain()["v"] != want {
@@ -131,6 +134,10 @@ func TestSubscriptionYAMLIntegerRange(t *testing.T) {
 	for _, raw := range []string{
 		"0x8000000000000000", "0xffffffffffffffff", "0x10000000000000000",
 		"0o1000000000000000000000", "!!int 9223372036854775808", "!!int -9223372036854775809",
+		// Untagged too: read as a float, 9223372036854775809 would come
+		// back as ...808.
+		"9223372036854775808", "9223372036854775809", "-9223372036854775809", "+9223372036854775808",
+		"123456789012345678901234567890",
 	} {
 		if _, err := decodeSubscriptionYAML("v: " + raw + "\n"); err == nil || !strings.Contains(err.Error(), "exceeds catalog range") {
 			t.Errorf("%s accepted: %v", raw, err)

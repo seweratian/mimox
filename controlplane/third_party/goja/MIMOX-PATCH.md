@@ -9,8 +9,8 @@ carries a `MimoX patch` comment.
 ## Why
 
 Override scripts are untrusted input to `mimoxd`. Upstream Goja has no
-bound on string length, and three of its designs let one statement run or
-allocate without limit before an interrupt can be served:
+bound on string or array length, and four of its designs let one statement
+run or allocate without limit before an interrupt can be served:
 
 - `a + b` builds a rope that records only its length. Thirty doublings of
   a 1 KiB string make a 1 TiB rope from thirty small nodes; the first
@@ -18,8 +18,14 @@ allocate without limit before an interrupt can be served:
   allocates all of it in one Go call, and the process dies of OOM.
 - `repeat`, `padStart`, `padEnd`, `concat`, `join`, `replace` and
   `JSON.stringify` build their result in one Go call.
-- `JSON.stringify` walks an array in one Go loop, holes included, without
-  looking at `Runtime.Interrupt`: a timeout waits for it to finish.
+- Array built-ins size a Go slice, or walk every index, from a `length`
+  the script sets: `a.length = 2 ** 30; a.map(f)` makes a 16 GiB slice in
+  one call, whatever `constructor` or `Symbol.species` the array claims.
+  `Function.prototype.apply` and a `JSON.stringify` replacer array do the
+  same with an array-like's `length`.
+- `JSON.stringify` and every iterator loop (spread, `Array.from`,
+  `new Set(...)`) run in Go without looking at `Runtime.Interrupt`: a
+  timeout waits for them to finish.
 
 ## What
 
@@ -41,10 +47,27 @@ Past it, these throw `RangeError: Invalid string length`:
   `strings.Builder` sized up front;
 - `JSON.stringify`, before each value, on the output written so far.
 
-`JSON.stringify` also stops on `Runtime.Interrupt` before each value
-(`vm.checkInterrupt`, which the VM loop now shares). Its walk over an array
-is one Go loop that visits every index, holes included, so a script's
-timeout or memory monitor would otherwise wait for it to finish.
+`MaxArrayLength` (default `1 << 29`) bounds, the same way, the elements a
+built-in may build or walk from a length the script controls; `scriptjs`
+sets it to 1 Mi. Past it, `toArrayAllocLen` throws
+`RangeError: Invalid array length`:
+
+- in `arraySpeciesCreate` (so `map`, `slice`, `splice` whatever the
+  species) and `newArrayLength` (`toReversed`, `toSpliced`, `with` on
+  non-standard arrays), and for `new Array(n)`;
+- in `filter`, `concat`, `flat`/`flatMap`, `splice`, `unshift`, the generic
+  `sort` and `toSorted`, and `Array.from` of an array-like, on the length
+  they walk;
+- in `Function.prototype.apply` and `Reflect.apply`/`construct`
+  (`createListFromArrayLike`), and for a `JSON.stringify` replacer array;
+- when a dense array grows (`expand`) or a sparse one becomes dense.
+
+A plain array may still have a longer `length`; only building or walking
+it is refused.
+
+`JSON.stringify` before each value, and `iteratorRecord.iterate` before
+each step, also stop on `Runtime.Interrupt` (`vm.checkInterrupt`, which the
+VM loop now shares), so a script's timeout or memory monitor ends them.
 
 ## Upgrading Goja
 

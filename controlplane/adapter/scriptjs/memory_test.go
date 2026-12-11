@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,8 +37,8 @@ func runRejected(t *testing.T, body string, within time.Duration) string {
 	return *got.Error
 }
 
-// A built-in that would allocate a large array or buffer in one Go call
-// refuses before allocating: the script is rejected in milliseconds.
+// A built-in that would allocate a large buffer, or walk a long array, in
+// one Go call refuses first: the script is rejected in milliseconds.
 func TestScriptHugeAllocationsAreRefusedUpFront(t *testing.T) {
 	for _, body := range []string{
 		`new ArrayBuffer(128 * 1024 * 1024)`,
@@ -45,19 +46,13 @@ func TestScriptHugeAllocationsAreRefusedUpFront(t *testing.T) {
 		`new Float64Array(16 * 1024 * 1024)`,
 		`new Float64Array(new Uint8Array(8 * 1024 * 1024))`,
 		`new Int32Array({length: 1 << 30})`,
-		`new Array(1 << 28)`,
-		`Array(1 << 28)`,
-		`Array.from({length: 1 << 30})`,
 		`const a = []; a.length = 1e9; a.fill(0)`,
 		`const a = []; a.length = 1e9; a.join()`,
 		`const a = []; a.length = 1e9; String(a)`,
 		`new Uint8Array(8 << 20).join("")`,
 		// No instance or helper leads back to an unguarded constructor.
-		`[].constructor(1 << 28)`,
 		`new (new Uint8Array(1).buffer.constructor)(128 << 20)`,
 		`new (Object.getPrototypeOf(new Uint8Array(1)).constructor)(128 << 20)`,
-		`Array.from.call(null, {length: 1 << 30})`,
-		`[1, 2, 3].map.call({length: 3, constructor: Array}, x => x); new ([].concat().constructor)(1 << 28)`,
 		`class Big extends Uint8Array {}; new Big(128 << 20)`,
 		`Uint8Array.from({length: 1 << 30})`,
 	} {
@@ -65,6 +60,58 @@ func TestScriptHugeAllocationsAreRefusedUpFront(t *testing.T) {
 		if reason := runRejected(t, body, promptly); !strings.HasPrefix(reason, "RangeError: script memory limit exceeded") {
 			t.Errorf("%s: reason %q", body, reason)
 		}
+	}
+}
+
+// No built-in builds a Go slice, or walks an array, past maxArrayLength:
+// Goja (third_party/goja) throws RangeError at the length a script
+// controls, whichever constructor or species the array claims.
+func TestScriptArraysCannotOutgrowMaxArrayLength(t *testing.T) {
+	species := map[string]string{
+		"constructor undefined": `a.constructor = undefined`,
+		"species object":        `a.constructor = {[Symbol.species]: function () { return {} }}`,
+		"species null":          `a.constructor = {[Symbol.species]: null}`,
+		"prototype constructor": `Array.prototype.constructor = undefined`,
+	}
+	for _, n := range []int{maxArrayLength + 1, 1 << 30} {
+		long := "const a = []; a.length = " + strconv.Itoa(n) + "; "
+		var bodies []string
+		for _, how := range species {
+			for _, call := range []string{"map(() => 0)", "slice()", "splice(0)", "filter(() => true)", "concat()",
+				"flat()", "flatMap(x => x)", "toReversed()", "toSorted()", "toSpliced(0, 0)", "with(0, 1)", "sort()"} {
+				bodies = append(bodies, long+how+"; a."+call)
+			}
+		}
+		bodies = append(bodies,
+			"new Array("+strconv.Itoa(n)+")",
+			"Array("+strconv.Itoa(n)+")",
+			"[].constructor("+strconv.Itoa(n)+")",
+			"Array.from({length: "+strconv.Itoa(n)+"})",
+			"Array.from.call(function () { return {} }, {length: "+strconv.Itoa(n)+"})",
+			"((...x) => x.length).apply(null, {length: "+strconv.Itoa(n)+"})",
+			"Reflect.apply(Math.max, null, {length: "+strconv.Itoa(n)+"})",
+			"const r = []; r.length = "+strconv.Itoa(n)+"; JSON.stringify({}, r)",
+			long+"[].concat(a)",
+			long+"a.unshift(1)",
+		)
+		for _, body := range bodies {
+			if reason := runRejected(t, body, promptly); !strings.HasPrefix(reason, "RangeError: Invalid array length") {
+				t.Errorf("%s: reason %q", body, reason)
+			}
+		}
+	}
+	// Up to the bound, and a long sparse array that is never walked, behave
+	// as before.
+	got, err := Run(t.Context(), `function main(c) {
+		c.full = new Array(`+strconv.Itoa(maxArrayLength)+`).length + Array.from({length: 1000}, (_, i) => i).map(x => x).length;
+		const a = []; a.length = 1e9; a[5] = 7;
+		c.sparse = [a.length, a[5], a.at(-1) === undefined];
+		return c
+	}`, catalog.Config{}, "sample")
+	if err != nil || got.Error != nil || !reflect.DeepEqual(got.Config, catalog.Config{
+		"full": int64(maxArrayLength + 1000), "sparse": []any{int64(1e9), int64(7), true},
+	}) {
+		t.Fatalf("within the bound: %+v (%s), %v", got.Config, deref(got.Error), err)
 	}
 }
 
@@ -197,16 +244,18 @@ func TestScriptSerializingASparseArrayIsInterruptible(t *testing.T) {
 	}
 }
 
-// JSON.stringify stops on Interrupt: with the string bound and the budget
-// out of the way, only the caller's deadline can end a walk over a billion
-// holes, and it does so at once rather than after tens of seconds.
-func TestScriptSerializationStopsOnInterrupt(t *testing.T) {
+// JSON.stringify and iterator loops (spread, new Set, Array.from) stop on
+// Interrupt: with the bounds and the budget out of the way, only the
+// caller's deadline can end a walk over a billion holes, and it does so at
+// once rather than after tens of seconds.
+func TestScriptNativeLoopsStopOnInterrupt(t *testing.T) {
 	bound, budget := goja.MaxStringLength, maxScriptAllocBytes
 	goja.MaxStringLength, maxScriptAllocBytes = 1<<27, 1<<30
 	defer func() { goja.MaxStringLength, maxScriptAllocBytes = bound, budget }()
 	for _, script := range []string{
 		`function main(c) { const a = []; a.length = 1e9; JSON.stringify(a); return c }`,
-		`function main(c) { c.a = []; c.a.length = 1e9; return c }`, // the host's own serialization
+		`function main(c) { c.a = []; c.a.length = 1e9; return c }`,               // the host's own serialization
+		`function main(c) { const a = []; a.length = 1e9; new Set(a); return c }`, // an iterator loop
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		start := time.Now()

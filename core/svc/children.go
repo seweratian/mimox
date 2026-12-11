@@ -122,26 +122,29 @@ func (t *childTracker) update(rules []Rule, procs []Proc) map[int][]string {
 }
 
 // childWatcher polls the process list while a TUN with children rules
-// runs, and calls apply when the set of descendant programs changes.
+// runs, and calls apply when the set of descendant programs changes, with
+// the error when the process list cannot be read, and again with the
+// programs on the first read that works after one that did not.
 type childWatcher struct {
 	stop chan struct{}
 	once sync.Once
 }
 
-func startChildWatcher(snapshot func() ([]Proc, error), rules []Rule, every time.Duration, apply func(map[int][]string)) *childWatcher {
+func startChildWatcher(snapshot func() ([]Proc, error), rules []Rule, every time.Duration, apply func(map[int][]string, error)) *childWatcher {
 	w := &childWatcher{stop: make(chan struct{})}
 	go func() {
 		var t childTracker
 		var last map[int][]string
+		failed := false
 		tick := time.NewTicker(every)
 		defer tick.Stop()
 		for {
-			if procs, err := snapshot(); err == nil {
-				kids := t.update(rules, procs)
-				if !sameKids(kids, last) {
-					last = kids
-					apply(kids)
-				}
+			if procs, err := snapshot(); err != nil {
+				failed = true
+				apply(nil, err)
+			} else if kids := t.update(rules, procs); failed || !sameKids(kids, last) {
+				last, failed = kids, false
+				apply(kids, nil)
 			}
 			select {
 			case <-w.stop:

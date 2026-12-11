@@ -55,8 +55,8 @@ type Response struct {
 	Proxify bool             `json:"proxify,omitempty"`
 	Stats   map[string]int64 `json:"stats,omitempty"`
 	// ChildReload is why the TUN could not take the latest change of
-	// child programs: it keeps the rules it had. Cleared by the next
-	// reload that goes through.
+	// child programs, or could not list the processes to see one: it keeps
+	// the rules it had. Cleared by the next reload that goes through.
 	ChildReload string `json:"child_reload,omitempty"`
 	// The TUN runs as the process proxy (TunRequest.Only).
 	Only bool `json:"only,omitempty"`
@@ -158,14 +158,15 @@ func newRunID() string {
 // defaultProbe proves that the run's core, not some other program that
 // took its port, answers on 127.0.0.1:CorePort: a SOCKS5 greeting (RFC
 // 1928) and, with an account, its username/password check (RFC 1929),
-// all within 2 s. Its errors never carry the account.
+// all within 2 s, dial included. Its errors never carry the account.
 func defaultProbe(req TunRequest) error {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", req.CorePort), 2*time.Second)
+	deadline := time.Now().Add(2 * time.Second)
+	c, err := (&net.Dialer{Deadline: deadline}).Dial("tcp", fmt.Sprintf("127.0.0.1:%d", req.CorePort))
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = c.SetDeadline(deadline)
 	method := byte(0x00) // no authentication
 	if req.User != "" {
 		method = 0x02 // username/password
@@ -439,18 +440,21 @@ func (h *Handler) watchChildren() {
 	if every <= 0 {
 		every = 700 * time.Millisecond
 	}
-	h.kids = startChildWatcher(h.Snapshot, slices.Clone(req.Rules), every, func(kids map[int][]string) {
+	h.kids = startChildWatcher(h.Snapshot, slices.Clone(req.Rules), every, func(kids map[int][]string, err error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if proxify {
-			if h.preq != req {
-				return
-			}
-			h.Proxy.SetRules(WithKids(req.Rules, kids))
+		if proxify && h.preq != req || !proxify && h.req != req {
+			return // stopped or replaced meanwhile
+		}
+		if err != nil {
+			// The rules stay as they were until the list can be read.
+			h.childReload = "list processes: " + err.Error()
 			return
 		}
-		if h.req != req {
-			return // stopped or replaced meanwhile
+		if proxify {
+			h.Proxy.SetRules(WithKids(req.Rules, kids))
+			h.childReload = ""
+			return
 		}
 		next := *req
 		next.Rules = slices.Clone(req.Rules)

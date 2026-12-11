@@ -125,8 +125,9 @@ type RestoreStage struct {
 	// restored source files, which the restored catalog points at.
 	RawPrefix string `json:"rawPrefix,omitempty"`
 	// CacheStage is .mimox-restore-<hex> in the provider cache directory.
-	// It holds new/<cache> until published, old/<cache> for each cache a
-	// publish replaced, and publishingMarker once publishing began.
+	// It holds new/<cache> until published, had/<cache> before and
+	// old/<cache> after a publish moves a live cache aside, and
+	// publishingMarker once publishing began.
 	CacheStage string `json:"cacheStage,omitempty"`
 	// Caches are the provider cache files the restore publishes.
 	Caches []string `json:"caches,omitempty"`
@@ -138,6 +139,10 @@ const publishingMarker = "publishing"
 
 // ErrSimulatedCrash is what Apply returns when Options.CrashPoint ended it.
 var ErrSimulatedCrash = errors.New("restore ended by a simulated crash")
+
+// ErrStageSettleFailed is wrapped in a restore's error when its staged files
+// could not be settled: the stage, and the record naming it, must be kept.
+var ErrStageSettleFailed = errors.New("restore stage could not be settled")
 
 var (
 	rawPrefixPattern  = regexp.MustCompile(`^raw/restore-[0-9a-f]{32}$`)
@@ -156,10 +161,15 @@ func (s RestoreStage) valid() error {
 	if len(s.Caches) > 0 && s.CacheStage == "" {
 		return errors.New("restore stage lists caches without a cache directory")
 	}
+	seen := make(map[string]bool, len(s.Caches))
 	for _, name := range s.Caches {
 		if !safePath(name) || excludedCache(name) {
 			return fmt.Errorf("restore stage cache %q is not a provider cache file", name)
 		}
+		if seen[name] {
+			return fmt.Errorf("restore stage lists cache %q twice", name)
+		}
+		seen[name] = true
 	}
 	return nil
 }
@@ -293,6 +303,11 @@ func (f *restoreFiles) publishCaches(ctx context.Context) error {
 			if !info.Mode().IsRegular() {
 				return errors.New("provider cache conflicts with a non-regular file")
 			}
+			// Recorded before the move: a rollback that finds neither old/
+			// nor had/ knows the live file is new and may delete it.
+			if err := stageFile(f.cache, path.Join(f.stage.CacheStage, "had", name), nil); err != nil {
+				return err
+			}
 			saved := path.Join(f.stage.CacheStage, "old", name)
 			if err := f.cache.MkdirAll(path.Dir(saved), 0700); err != nil {
 				return err
@@ -316,7 +331,10 @@ func (f *restoreFiles) publishCaches(ctx context.Context) error {
 
 // finish settles the stage and closes the directories.
 func (f *restoreFiles) finish(committed bool) error {
-	return errors.Join(settle(f.cache, f.raw, f.stage, committed), f.close())
+	if err := errors.Join(settle(f.cache, f.raw, f.stage, committed), f.close()); err != nil {
+		return fmt.Errorf("%w: %w", ErrStageSettleFailed, err)
+	}
+	return nil
 }
 
 func (f *restoreFiles) close() error {
@@ -335,7 +353,8 @@ func (f *restoreFiles) close() error {
 // back to what it was and both stage directories go. Committed: every
 // cache still staged is published, the cache stage goes and the raw files
 // stay, since the catalog points at them. Running it again changes
-// nothing. A failure keeps the cache stage, which holds the saved copies.
+// nothing, also after a crash cut an earlier run short. A failure keeps the
+// cache stage, which holds the saved copies.
 func settle(cache, raw *os.Root, st RestoreStage, committed bool) error {
 	var err error
 	if cache != nil && st.CacheStage != "" {
@@ -381,12 +400,19 @@ func settleCaches(cache *os.Root, st RestoreStage, committed bool) error {
 		if err != nil {
 			return err
 		}
+		had, err := exists(path.Join(st.CacheStage, "had", name))
+		if err != nil {
+			return err
+		}
 		switch {
 		case committed && hasStaged:
 			err = replace(staged, name)
 		case committed:
 		case hasSaved:
 			err = replace(saved, name)
+		case had:
+			// The live file is the one from before: never moved, or moved
+			// back by a rollback that a crash ended before the stage went.
 		case !hasStaged:
 			// Published, and there was nothing before it.
 			if err = cache.Remove(name); errors.Is(err, os.ErrNotExist) {

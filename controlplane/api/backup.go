@@ -129,6 +129,17 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "TestCrash", applyErr.Error())
 		return
 	}
+	if applyErr != nil && committed == nil && errors.Is(applyErr, archive.ErrStageSettleFailed) {
+		// The catalog was not replaced but some files may not be back:
+		// one more go from the journal, which removes it; failing that, the
+		// journal stays for the next start and nothing may run meanwhile.
+		if err := RecoverRestore(ctx, s.store, s.settings); err != nil {
+			s.quarantine(w, "archive was not restored and its staged files could not be put back")
+			return
+		}
+		fail(w, http.StatusUnprocessableEntity, "RestoreFailed", "archive was not restored")
+		return
+	}
 	if applyErr != nil && committed == nil {
 		// Nothing changed: settings.json was never written.
 		if err := s.settings.removeJournal(); err != nil {

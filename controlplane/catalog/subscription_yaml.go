@@ -152,30 +152,29 @@ func subscriptionScalar(n *yaml.Node) (any, error) {
 		}
 	}
 	if tag == "" || tag == "!!int" {
-		// Catalog integers are int64. Hex and octal are only ever integers,
-		// so past that range they are refused, never wrapped negative; so
-		// is a decimal tagged !!int. A long untagged decimal stays the
-		// float YAML also reads it as.
+		// Catalog integers are int64. An integer past that range, hex,
+		// octal or decimal ([+-]digits, the only form ParseInt reports out
+		// of range), is refused: never wrapped negative, and never read as
+		// a float that would lose its last digits. Only a number with a
+		// point or an exponent is a float.
 		var n int64
 		var err error
-		refuse := tag != ""
 		switch {
 		case strings.HasPrefix(raw, "0x"):
 			var u uint64
 			if u, err = strconv.ParseUint(raw[2:], 16, 64); err == nil && u > math.MaxInt64 {
 				err = strconv.ErrRange
 			}
-			n, refuse = int64(u), true
+			n = int64(u)
 		case strings.HasPrefix(raw, "0o"):
 			n, err = strconv.ParseInt(raw[2:], 8, 64)
-			refuse = true
 		default:
 			n, err = strconv.ParseInt(raw, 10, 64)
 		}
 		if err == nil {
 			return n, nil
 		}
-		if refuse && errors.Is(err, strconv.ErrRange) {
+		if errors.Is(err, strconv.ErrRange) {
 			return nil, errors.New("YAML integer exceeds catalog range")
 		}
 	}

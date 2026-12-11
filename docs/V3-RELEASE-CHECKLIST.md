@@ -53,7 +53,7 @@ powershell -File tools\build_installer.ps1
 
 ### Android
 
-开发用 debug APK：
+APK 内每个 ABI 含三个库，分三步构建，ABI 列表三步一致。本地或 Beta 单机型快测三步都传 `-Abis arm64-v8a`；开发用 debug APK 第 3 步不加 `-Release`：
 
 ```powershell
 pwsh tools/build_v3_android.ps1 -Abis arm64-v8a
@@ -70,11 +70,27 @@ keytool -genkeypair -v -keystore mimox-release.jks -keyalg RSA -keysize 4096 -va
 - 复制 `android/key.properties.example` 为 `android/key.properties` 并填写 `storeFile`（相对 `android/` 或绝对路径）、`storePassword`、`keyAlias`、`keyPassword`；
 - 不放该文件时设置环境变量 `MIMOX_KEYSTORE_PATH`、`MIMOX_KEYSTORE_PASSWORD`、`MIMOX_KEY_ALIAS`、`MIMOX_KEY_PASSWORD`（CI 用机密注入）。
 
-```powershell
-pwsh tools/build_v3_android.ps1 -Abis arm64-v8a -Release
-```
+正式发版三 ABI 完整构建，按顺序执行：
 
-脚本校验 `app-release.apk` 中每个 ABI 的 `libmimox_core.so`、`libmimox_controlplane.so`、`libxray.so`，并打印体积与 SHA-256。Gradle 在 release 打包任务（`assembleRelease`、`bundleRelease`、`packageRelease` 等）开始前检查：缺 `build/v3/android/jniLibs`、缺签名凭据或 keystore 文件不存在时直接失败，不会回退 debug 签名。debug 构建与单测不受影响。
+1. 内核 `libmimox_core.so`（写入 `android/app/src/main/jniLibs/<abi>/`）：
+
+   ```powershell
+   pwsh core/build_android.ps1 -Abis arm64-v8a,armeabi-v7a,x86_64
+   ```
+
+2. Xray 插件 `libxray.so`（写入 `android/app/src/main/jniLibs/<abi>/libxray.so`；只构建 Android，不加 `-Android` 时还会构建 Windows 的 `xray.exe`）：
+
+   ```powershell
+   pwsh plugins/xray/build.ps1 -Android -Abis arm64-v8a,armeabi-v7a,x86_64
+   ```
+
+3. 控制面 `libmimox_controlplane.so`，并打包正式签名的 APK：
+
+   ```powershell
+   pwsh tools/build_v3_android.ps1 -Abis arm64-v8a,armeabi-v7a,x86_64 -Release
+   ```
+
+第 3 步校验 `app-release.apk` 中每个 ABI 的 `libmimox_core.so`、`libmimox_controlplane.so`、`libxray.so`（三 ABI 共 9 个 `.so`，缺一个即失败），并打印体积与 SHA-256。Gradle 在 release 打包任务（`assembleRelease`、`bundleRelease`、`packageRelease` 等）开始前检查：缺 `build/v3/android/jniLibs`、缺签名凭据或 keystore 文件不存在时直接失败，不会回退 debug 签名。debug 构建与单测不受影响。
 
 改动 JNI 签名后须重编所有 ABI 的 `libmimox_controlplane.so`，避免旧库被打进 APK。
 

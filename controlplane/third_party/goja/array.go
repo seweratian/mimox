@@ -379,7 +379,7 @@ func (a *arrayObject) expand(idx uint32) bool {
 						panic(a.val.runtime.NewTypeError("Array index overflows int"))
 					}
 				}
-				tl := int(targetLen)
+				tl := toArrayAllocLen(int64(targetLen)) // MimoX patch
 				newValues := make([]Value, tl, growCap(tl, len(a.values), cap(a.values)))
 				copy(newValues, a.values)
 				a.values = newValues
@@ -566,7 +566,7 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 }
 
 func (a *arrayObject) setValuesFromSparse(items []sparseArrayItem, newMaxIdx int) {
-	a.values = make([]Value, newMaxIdx+1)
+	a.values = make([]Value, toArrayAllocLen(int64(newMaxIdx)+1)) // MimoX patch
 	for _, item := range items {
 		a.values[item.idx] = item.value
 	}
