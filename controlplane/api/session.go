@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +12,15 @@ import (
 )
 
 type ResultRequest = wire.ResultRequest
+
+// longPoll bounds how long a waiting result or watch request is held open
+// before it answers with the unchanged state; the client then asks again.
+var longPoll = 25 * time.Second
+
+// budgetSpent reports that the long-poll budget, not the client, ended a wait.
+func budgetSpent(r *http.Request, err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) && r.Context().Err() == nil
+}
 
 func (s *Server) sessionAvailable(w http.ResponseWriter) bool {
 	if s.coordinator != nil {
@@ -91,6 +99,7 @@ func (s *Server) result(w http.ResponseWriter, r *http.Request) {
 		ClientID     string `json:"clientId"`
 		RequestID    string `json:"requestId"`
 		CatalogEpoch *ID    `json:"catalogEpoch"`
+		Wait         bool   `json:"wait"`
 	}
 	if !readJSON(w, r, &input, maxJSON) {
 		return
@@ -103,6 +112,14 @@ func (s *Server) result(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	receipt, err := s.coordinator.Result(r.Context(), input.ClientID, input.RequestID, *input.CatalogEpoch)
+	if err == nil && input.Wait && receipt.Status == session.Accepted {
+		ctx, cancel := context.WithTimeout(r.Context(), longPoll)
+		receipt, err = s.coordinator.Settled(ctx, input.ClientID, input.RequestID, *input.CatalogEpoch)
+		cancel()
+		if budgetSpent(r, err) {
+			receipt, err = s.coordinator.Result(r.Context(), input.ClientID, input.RequestID, *input.CatalogEpoch)
+		}
+	}
 	if err != nil {
 		transportError(w, err)
 		return
@@ -122,7 +139,17 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "InvalidRequest", "instanceId and a nonnegative decimal after cursor are required")
 		return
 	}
-	events, err := s.coordinator.Watch(r.Context(), session.Cursor{InstanceID: instance, EventSeq: seq})
+	// Without wait the budget is zero: Watch answers from the events it has.
+	var budget time.Duration
+	if query.Get("wait") == "true" {
+		budget = longPoll
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
+	defer cancel()
+	events, err := s.coordinator.Watch(ctx, session.Cursor{InstanceID: instance, EventSeq: seq})
+	if budgetSpent(r, err) {
+		err = nil
+	}
 	if err != nil {
 		transportError(w, err)
 		return
@@ -131,59 +158,4 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 		events = []session.Event{}
 	}
 	respond(w, http.StatusOK, events)
-}
-
-func (s *Server) stopForRestore(ctx context.Context) error {
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	wait := func() error {
-		select {
-		case <-ticker.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	// The service gate blocks new user commands until restore finishes. A
-	// previously accepted command may still be settling when this runs.
-	const client = "mimoxd-backup"
-	request := rand.Text()
-	var receipt session.Receipt
-	for {
-		snapshot, err := s.coordinator.Inspect(ctx)
-		if err != nil {
-			return err
-		}
-		if snapshot.Status == session.Idle && snapshot.Operation == nil {
-			return nil
-		}
-		receipt, err = s.coordinator.Submit(ctx, session.Request{
-			ClientID: client, RequestID: request, CatalogEpoch: snapshot.CatalogEpoch,
-			ExpectedGeneration: snapshot.Generation, Command: "stop",
-		})
-		if err == nil {
-			break
-		}
-		var protocol *session.ProtocolError
-		if !errors.As(err, &protocol) || protocol.Code != "Busy" {
-			return err
-		}
-		if err := wait(); err != nil {
-			return err
-		}
-	}
-	for receipt.Status == session.Accepted {
-		if err := wait(); err != nil {
-			return err
-		}
-		updated, err := s.coordinator.Result(ctx, client, request, receipt.CatalogEpoch)
-		if err != nil {
-			return err
-		}
-		receipt = updated
-	}
-	if receipt.Status != session.Succeeded {
-		return errors.New("active session could not be stopped")
-	}
-	return nil
 }

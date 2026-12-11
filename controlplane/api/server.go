@@ -204,7 +204,10 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		// RecoveryRequired names why every other operation is refused
 		// until the daemon restarts.
 		RecoveryRequired string `json:"recoveryRequired,omitempty"`
-	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities, role != "", role, s.recoveryReason()})
+		// LongPoll says result and watch honour wait; a client of an older
+		// daemon has to pace its own re-reads.
+		LongPoll bool `json:"longPoll"`
+	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities, role != "", role, s.recoveryReason(), true})
 }
 
 const shutdownPath = "/v1/daemon/shutdown"

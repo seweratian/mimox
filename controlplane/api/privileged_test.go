@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -165,15 +164,10 @@ func TestAPIPrivilegedCommandsAndCredentialIsolation(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("start submit = %d %s", rec.Code, rec.Body.String())
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		res := doPrivRequest(t, srv, http.MethodPost, "/v1/session/result", ResultRequest{
-			ClientID: "cli", RequestID: "r1", CatalogEpoch: session.Counter(epoch),
-		})
-		if strings.Contains(res.Body.String(), `"Succeeded"`) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	if res := doPrivRequest(t, srv, http.MethodPost, "/v1/session/result", ResultRequest{
+		ClientID: "cli", RequestID: "r1", CatalogEpoch: session.Counter(epoch), Wait: true,
+	}); !strings.Contains(res.Body.String(), `"Succeeded"`) {
+		t.Fatalf("start result = %d %s", res.Code, res.Body.String())
 	}
 
 	// Inspect must show privileged resource and NEVER leak SOCKS5 credentials.

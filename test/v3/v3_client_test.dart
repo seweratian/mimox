@@ -198,18 +198,20 @@ void main() {
   });
 
   test(
-    'submit carries the inspected cursor and polls to a terminal receipt',
+    'submit carries the inspected cursor and waits for a terminal receipt',
     () async {
       daemon.handlers['/v1/session/inspect'] = (_) => (200, snapshot());
       daemon.handlers['/v1/session/submit'] = (_) => (202, receipt('Accepted'));
       var polls = 0;
       daemon.handlers['/v1/session/result'] = (_) =>
           (200, receipt(++polls < 3 ? 'Accepted' : 'Succeeded'));
-      final done = await V3Client(client.endpoint, pollInterval: Duration.zero)
-          .submit(
-            'start',
-            const V3Payload(profileId: bigProfile, systemProxy: true),
-          );
+      daemon.handlers['/v1/hello'] = (_) =>
+          (200, {'version': 'v1', 'operations': <String>[], 'longPoll': true});
+      expect((await client.hello()).longPoll, isTrue);
+      final done = await client.submit(
+        'start',
+        const V3Payload(profileId: bigProfile, systemProxy: true),
+      );
       expect(done.succeeded, isTrue);
       expect(done.active!.profileId, bigProfile);
       expect(done.systemProxy.target, '127.0.0.1:41000');
@@ -223,8 +225,24 @@ void main() {
       expect(poll['clientId'], sent['clientId']);
       expect(poll['requestId'], sent['requestId']);
       expect(poll['catalogEpoch'], bigEpoch);
+      expect(poll['wait'], isTrue);
     },
   );
+
+  test('a daemon without long polls is not asked to wait', () async {
+    daemon.handlers['/v1/session/inspect'] = (_) => (200, snapshot());
+    daemon.handlers['/v1/session/submit'] = (_) => (202, receipt('Accepted'));
+    var polls = 0;
+    daemon.handlers['/v1/session/result'] = (_) =>
+        (200, receipt(++polls < 2 ? 'Accepted' : 'Succeeded'));
+    daemon.handlers['/v1/hello'] = (_) =>
+        (200, {'version': 'v1', 'operations': <String>[]});
+    expect((await client.hello()).longPoll, isFalse);
+    expect((await client.submit('stop')).succeeded, isTrue);
+    for (final poll in daemon.requests['/v1/session/result']!) {
+      expect(poll.containsKey('wait'), isFalse);
+    }
+  });
 
   test('protocol errors keep their codes', () async {
     daemon.handlers['/v1/session/inspect'] = (_) => (200, snapshot());

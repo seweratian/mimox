@@ -633,8 +633,6 @@ func (c cli) submit(ctx context.Context, action string, payload session.Payload)
 	if err != nil {
 		return err
 	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		var receipt session.Receipt
 		if err := json.Unmarshal(data, &receipt); err != nil {
@@ -659,13 +657,8 @@ func (c cli) submit(ctx context.Context, action string, payload session.Payload)
 		default:
 			return errors.New("daemon returned an unknown receipt status")
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
 		data, err = c.request(ctx, http.MethodPost, "/v1/session/result",
-			wire.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch}, maxResponse)
+			wire.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch, Wait: true}, maxResponse)
 		if err != nil {
 			return err
 		}

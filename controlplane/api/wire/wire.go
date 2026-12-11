@@ -66,11 +66,14 @@ type BackupImportRequest struct {
 	Passphrase string `json:"passphrase,omitempty"`
 }
 
-// ResultRequest retrieves a durable receipt for a client request.
+// ResultRequest retrieves a durable receipt for a client request. With Wait
+// the daemon holds an Accepted receipt until it settles or a long-poll bound
+// passes, then answers with the receipt as it stands.
 type ResultRequest struct {
 	ClientID     string `json:"clientId"`
 	RequestID    string `json:"requestId"`
 	CatalogEpoch ID     `json:"catalogEpoch"`
+	Wait         bool   `json:"wait,omitempty"`
 }
 
 // LegacyMigrationRequest asks the daemon to read-only import a legacy Drift v6 SQLite database.

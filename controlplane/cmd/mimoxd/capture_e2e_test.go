@@ -124,10 +124,9 @@ func TestSystemProxyCaptureE2E(t *testing.T) {
 		var receipt session.Receipt
 		call("POST", "/v1/session/submit", request, 202, &receipt)
 		for receipt.Status == session.Accepted {
-			waitTick(t, ctx)
-			var current session.Receipt
-			call("POST", "/v1/session/result", api.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch}, 200, &current)
-			receipt = current
+			var settled session.Receipt
+			call("POST", "/v1/session/result", api.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch, Wait: true}, 200, &settled)
+			receipt = settled
 		}
 		return receipt
 	}

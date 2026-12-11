@@ -39,6 +39,8 @@ type fakeEngine struct {
 	stopErr  error
 	// observeErr makes Observe fail.
 	observeErr error
+	// stopGate, when set, holds Stop until it is closed.
+	stopGate chan struct{}
 }
 
 func (f *fakeEngine) Prepare(ctx context.Context, p Candidate) (Deployment, error) {
@@ -85,6 +87,9 @@ func (f *fakeEngine) Select(_ context.Context, group, member string) error {
 	return nil
 }
 func (f *fakeEngine) Stop(context.Context) error {
+	if f.stopGate != nil {
+		<-f.stopGate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.stopErr != nil {

@@ -150,7 +150,8 @@ class V3Hello {
       maxSourceBytes = (j['maxSourceBytes'] as num?)?.toInt() ?? 0,
       capabilities = V3Capabilities.fromJson(j['capabilities']),
       remote = j['remote'] == true,
-      role = j['role'] is String ? j['role'] as String : null;
+      role = j['role'] is String ? j['role'] as String : null,
+      longPoll = j['longPoll'] == true;
 
   final String version;
   final List<String> operations;
@@ -162,6 +163,9 @@ class V3Hello {
 
   /// `readonly`, `operator` or `admin` on a remote listener; null locally.
   final String? role;
+
+  /// The daemon holds a waiting result request until the receipt settles.
+  final bool longPoll;
 }
 
 class V3PrivilegedCapabilities {
@@ -843,16 +847,13 @@ abstract interface class V3Api {
 
 /// HTTP client for one discovered daemon.
 class V3Client implements V3Api {
-  V3Client(
-    this.endpoint, {
-    Duration pollInterval = const Duration(milliseconds: 100),
-  }) : _poll = pollInterval,
-       _clientId = 'mimox-desktop-${_randomHex(8)}',
-       // A remote endpoint trusts no CA: every certificate goes through
-       // badCertificateCallback, which accepts only the pinned one.
-       _http = endpoint.remote
-           ? HttpClient(context: SecurityContext(withTrustedRoots: false))
-           : HttpClient() {
+  V3Client(this.endpoint)
+    : _clientId = 'mimox-desktop-${_randomHex(8)}',
+      // A remote endpoint trusts no CA: every certificate goes through
+      // badCertificateCallback, which accepts only the pinned one.
+      _http = endpoint.remote
+          ? HttpClient(context: SecurityContext(withTrustedRoots: false))
+          : HttpClient() {
     if (endpoint.remote) {
       final pin = endpoint.certSha256;
       _http.badCertificateCallback = (cert, _, _) =>
@@ -878,8 +879,13 @@ class V3Client implements V3Api {
   }
 
   final V3Endpoint endpoint;
-  final Duration _poll;
   final String _clientId;
+
+  /// From the last hello: whether result requests may wait server-side.
+  bool _longPoll = false;
+
+  /// How often a daemon without long polls is asked again.
+  static const _legacyPoll = Duration(milliseconds: 100);
   final HttpClient _http;
 
   static const delayUrl = 'https://www.gstatic.com/generate_204';
@@ -972,8 +978,13 @@ class V3Client implements V3Api {
   }
 
   @override
-  Future<V3Hello> hello() async =>
-      V3Hello.fromJson(_object(await _json('GET', '/v1/hello'), 'hello'));
+  Future<V3Hello> hello() async {
+    final hello = V3Hello.fromJson(
+      _object(await _json('GET', '/v1/hello'), 'hello'),
+    );
+    _longPoll = hello.longPoll;
+    return hello;
+  }
 
   @override
   Future<List<V3Profile>> profiles() async => [
@@ -1091,7 +1102,9 @@ class V3Client implements V3Api {
       if (DateTime.now().isAfter(deadline)) {
         throw V3ApiException(0, 'RequestTimeout', 'command did not finish');
       }
-      await Future<void>.delayed(_poll);
+      // A long-polling daemon holds this request until the receipt
+      // settles or its bound passes; an Accepted answer means ask again.
+      if (!_longPoll) await Future<void>.delayed(_legacyPoll);
       receipt = V3Receipt.fromJson(
         _object(
           await _json(
@@ -1101,6 +1114,7 @@ class V3Client implements V3Api {
               'clientId': _clientId,
               'requestId': requestId,
               'catalogEpoch': epoch,
+              if (_longPoll) 'wait': true,
             },
           ),
           'receipt',

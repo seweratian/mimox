@@ -155,19 +155,14 @@ func setCoordinator(t *testing.T, srv *Server, store *catalog.Store, driver sess
 
 func getTerminal(t *testing.T, srv *Server, req session.Request) session.Receipt {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		var receipt session.Receipt
-		call(t, srv, http.MethodPost, "/v1/session/result", ResultRequest{
-			ClientID: req.ClientID, RequestID: req.RequestID, CatalogEpoch: req.CatalogEpoch,
-		}, http.StatusOK, &receipt)
-		if receipt.Status != session.Accepted {
-			return receipt
-		}
-		time.Sleep(5 * time.Millisecond)
+	var receipt session.Receipt
+	call(t, srv, http.MethodPost, "/v1/session/result", ResultRequest{
+		ClientID: req.ClientID, RequestID: req.RequestID, CatalogEpoch: req.CatalogEpoch, Wait: true,
+	}, http.StatusOK, &receipt)
+	if receipt.Status == session.Accepted {
+		t.Fatal("accepted operation did not settle")
 	}
-	t.Fatal("accepted operation did not settle")
-	return session.Receipt{}
+	return receipt
 }
 
 func call(t *testing.T, srv *Server, method, path string, payload any, status int, out any) []byte {
@@ -223,6 +218,8 @@ func (m *memoryJournal) Save(_ context.Context, state session.State) error {
 type testDriver struct {
 	mu     sync.Mutex
 	active session.Deployment
+	// stopGate, when set, holds Stop until it is closed.
+	stopGate chan struct{}
 }
 
 func (d *testDriver) Prepare(_ context.Context, c session.Candidate) (session.Deployment, error) {
@@ -241,6 +238,9 @@ func (d *testDriver) Observe(context.Context) (session.Observation, error) {
 }
 func (d *testDriver) Select(context.Context, string, string) error { return nil }
 func (d *testDriver) Stop(context.Context) error {
+	if d.stopGate != nil {
+		<-d.stopGate
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.active = session.Deployment{}

@@ -8,10 +8,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -202,73 +199,5 @@ func requestStop() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	return requestStopCoordinator(ctx, coord)
-}
-
-func requestStopCoordinator(ctx context.Context, coord *session.Coordinator) error {
-	var raw [12]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return err
-	}
-	const clientID = "android-host"
-	requestID := "tile-stop-" + hex.EncodeToString(raw[:])
-
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	wait := func() error {
-		select {
-		case <-ticker.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-
-	var receipt session.Receipt
-	for {
-		snap, err := coord.Inspect(ctx)
-		if err != nil {
-			return err
-		}
-		if snap.Status == session.Idle && snap.Operation == nil {
-			return nil
-		}
-		receipt, err = coord.Submit(ctx, session.Request{
-			ClientID:           clientID,
-			RequestID:          requestID,
-			CatalogEpoch:       snap.CatalogEpoch,
-			ExpectedGeneration: snap.Generation,
-			Command:            "stop",
-		})
-		if err == nil {
-			break
-		}
-		var proto *session.ProtocolError
-		if !errors.As(err, &proto) || (proto.Code != "Busy" && proto.Code != "StaleGeneration" && proto.Code != "StaleEpoch") {
-			return err
-		}
-		if err := wait(); err != nil {
-			return err
-		}
-	}
-	for receipt.Status == session.Accepted {
-		if err := wait(); err != nil {
-			return err
-		}
-		updated, err := coord.Result(ctx, clientID, requestID, receipt.CatalogEpoch)
-		if err != nil {
-			return err
-		}
-		receipt = updated
-	}
-	if receipt.Status != session.Succeeded {
-		if receipt.Failure != nil {
-			return fmt.Errorf("%s: %s", receipt.Failure.Code, receipt.Failure.Message)
-		}
-		if receipt.RecoveryFailure != nil {
-			return fmt.Errorf("%s: %s", receipt.RecoveryFailure.Code, receipt.RecoveryFailure.Message)
-		}
-		return errors.New("session stop did not succeed")
-	}
-	return nil
+	return coord.StopAndSettle(ctx, "android-host")
 }

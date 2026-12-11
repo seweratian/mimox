@@ -60,13 +60,8 @@ func autoReconnect(ctx context.Context, coordinator *session.Coordinator, store 
 		ExpectedGeneration: snapshot.Generation, Command: "start",
 		Payload: session.Payload{ProfileID: session.Counter(intent.ProfileID), SystemProxy: &systemProxy}}
 	receipt, err := coordinator.Submit(ctx, request)
-	for err == nil && receipt.Status == session.Accepted {
-		select {
-		case <-ctx.Done():
-			err = ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-			receipt, err = coordinator.Result(ctx, request.ClientID, request.RequestID, request.CatalogEpoch)
-		}
+	if err == nil {
+		receipt, err = coordinator.Settled(ctx, request.ClientID, request.RequestID, request.CatalogEpoch)
 	}
 	switch {
 	case errors.Is(err, context.Canceled):

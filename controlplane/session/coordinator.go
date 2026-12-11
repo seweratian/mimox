@@ -66,6 +66,9 @@ type Coordinator struct {
 	seq          Counter
 	events       []Event
 	journalFault *Fault
+	// changed is closed and replaced whenever published state changes, so
+	// a waiter that took it before reading state cannot miss a change.
+	changed chan struct{}
 }
 
 // Open loads a journal and reconciles interrupted operations before admitting
@@ -93,7 +96,7 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1), changed: make(chan struct{})}
 	// Journals written before V3-D1a carry no resource facts.
 	if state.Resources.Core.Observed == "" {
 		state.Resources.Core = coreOff()
@@ -228,6 +231,13 @@ func (c *Coordinator) publish(state State, epoch Counter, r *Receipt) {
 	if len(c.events) > eventLimit {
 		c.events = slices.Clone(c.events[len(c.events)-eventLimit:])
 	}
+	c.notifyLocked()
+}
+
+// notifyLocked wakes every waiter; c.mu must be held for writing.
+func (c *Coordinator) notifyLocked() {
+	close(c.changed)
+	c.changed = make(chan struct{})
 }
 
 func (c *Coordinator) save(ctx context.Context, s State) error {
@@ -514,30 +524,11 @@ func recordIndex(s State, client, request string, epoch Counter) int {
 	})
 }
 
-// Watch returns retained events immediately after the requested cursor.
-func (c *Coordinator) Watch(ctx context.Context, after Cursor) ([]Event, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if after.InstanceID != c.instance || after.EventSeq < 0 || after.EventSeq > c.seq ||
-		(len(c.events) > 0 && after.EventSeq < c.events[0].EventSeq-1) {
-		return nil, reject("SnapshotRequired", "watch cursor is outside the retained event window")
-	}
-	out := []Event{}
-	for _, e := range c.events {
-		if e.EventSeq > after.EventSeq {
-			out = append(out, cloneEvent(e))
-		}
-	}
-	return out, nil
-}
-
 func (c *Coordinator) setJournalFault(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.journalFault = makeFault("JournalFailed", "persist", err)
+	c.notifyLocked()
 }
 
 func validateRequest(r Request) error {

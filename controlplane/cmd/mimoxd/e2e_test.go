@@ -138,10 +138,9 @@ dns: {enable: false}
 		var receipt session.Receipt
 		call("POST", "/v1/session/submit", req, 202, &receipt)
 		for receipt.Status == session.Accepted {
-			waitTick(t, ctx)
-			var resolved session.Receipt
-			call("POST", "/v1/session/result", api.ResultRequest{ClientID: req.ClientID, RequestID: req.RequestID, CatalogEpoch: req.CatalogEpoch}, 200, &resolved)
-			receipt = resolved
+			var settled session.Receipt
+			call("POST", "/v1/session/result", api.ResultRequest{ClientID: req.ClientID, RequestID: req.RequestID, CatalogEpoch: req.CatalogEpoch, Wait: true}, 200, &settled)
+			receipt = settled
 		}
 		return receipt
 	}
