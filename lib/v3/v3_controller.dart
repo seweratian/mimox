@@ -127,8 +127,15 @@ class V3Controller extends ChangeNotifier {
 
   /// The catalog holds something of the user's; an empty library does not
   /// count, so it hides no migration prompt and needs no overwrite warning.
-  bool get hasUserData =>
-      hasRunnableProfile || (libraryDetail?.ownNodes.isNotEmpty ?? false);
+  bool get hasUserData {
+    final lib = libraryDetail;
+    return hasRunnableProfile ||
+        lib != null &&
+            (lib.ownNodes.isNotEmpty ||
+                lib.overrides.isNotEmpty ||
+                lib.groups.isNotEmpty ||
+                lib.borrow.isNotEmpty);
+  }
 
   /// Whether this client may make [p] (with [soloNode] for the library)
   /// the profile in use: it must be runnable then, a live session needs
@@ -270,7 +277,7 @@ class V3Controller extends ChangeNotifier {
   Future<void> start() async {
     await _guard(() async {
       hello = await api.hello();
-      await Future.wait([_loadProfiles(), _loadSnapshot(), _loadSettings()]);
+      await _loadAll();
     });
     _timer ??= Timer.periodic(refreshEvery, (_) => refreshSession());
   }
@@ -293,6 +300,13 @@ class V3Controller extends ChangeNotifier {
 
   String? _transportError;
 
+  /// The session before the profiles: the default selection looks at the
+  /// deployment in use, so it must not depend on which answer comes first.
+  Future<void> _loadAll() async {
+    await Future.wait([_loadSnapshot(), _loadSettings()]);
+    await _loadProfiles();
+  }
+
   Future<void> _loadProfiles() async {
     // The detail shown may be the library's without it being selected.
     final shown = selectedProfileDetail?.profile.id;
@@ -313,11 +327,12 @@ class V3Controller extends ChangeNotifier {
   }
 
   /// What the power button starts with nothing chosen: the profile in use,
-  /// else the first subscription or file, else a library that can run
-  /// (members, or a single own node).
+  /// else the library when it was left running one own node, else the
+  /// first subscription or file, else a library that can run.
   V3Profile? _defaultProfile() {
     final active = sessionSnapshot?.active?.profileId;
     return profiles.where((p) => p.id == active).firstOrNull ??
+        profiles.where((p) => p.isLibrary && p.soloNode != null).firstOrNull ??
         profiles.where((p) => !p.isLibrary).firstOrNull ??
         profiles.where(isRunnable).firstOrNull;
   }
@@ -669,7 +684,7 @@ class V3Controller extends ChangeNotifier {
     await _guard(() async {
       await api.importBackup(data, passphrase: passphrase);
       selectedProfileId = null;
-      await Future.wait([_loadProfiles(), _loadSnapshot(), _loadSettings()]);
+      await _loadAll();
       ok = true;
     });
     return ok;
@@ -846,7 +861,7 @@ class V3Controller extends ChangeNotifier {
       selectedProfileId = null;
       selectedProfileDetail = null;
       preview = null;
-      await Future.wait([_loadProfiles(), _loadSnapshot(), _loadSettings()]);
+      await _loadAll();
     });
     return result;
   }
@@ -878,8 +893,11 @@ class V3Controller extends ChangeNotifier {
     }
   }
 
+  /// Runs one user command at a time: a command while another runs is
+  /// dropped, never sent alongside it. Nothing inside an action calls
+  /// [_guard] again.
   Future<void> _guard(Future<void> Function() action) async {
-    if (_disposed) return;
+    if (_disposed || busy) return;
     busy = true;
     _notify();
     try {

@@ -127,7 +127,8 @@ func (f HTTPFetcher) Fetch(ctx context.Context, r FetchRequest) (FetchResult, er
 		n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		if err != nil {
 			f, e := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-			if e != nil || !(f >= -1<<63 && f < 1<<63) {
+			// Checked before truncation: -0.5 would otherwise become 0.
+			if e != nil || !(f >= 0 && f < 1<<63) {
 				continue
 			}
 			n = int64(f)

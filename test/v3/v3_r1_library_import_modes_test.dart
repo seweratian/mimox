@@ -2,6 +2,9 @@
 // takeover chosen before connecting, and the interface mode, over a fake
 // daemon that keeps the library in memory.
 
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +14,7 @@ import 'package:mimox/v3/v3_app.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_home_model.dart';
+import 'package:mimox/v3/v3_profiles_page.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -44,6 +48,9 @@ class _Api implements V3Api {
   var degraded = false;
   var activeProfile = _sub;
   final migrations = <bool>[];
+
+  /// Holds inspect, or the next pick, until completed.
+  Completer<void>? inspectGate, pickGate;
 
   /// Whether the catalog holds the subscription.
   final bool subscription;
@@ -142,6 +149,7 @@ class _Api implements V3Api {
   @override
   Future<void> addLibraryPick(String nodeId) async {
     calls.add('pick $nodeId');
+    await pickGate?.future;
     libraryMade = true;
     picks.add(nodeId);
   }
@@ -196,7 +204,12 @@ class _Api implements V3Api {
   }
 
   @override
-  Future<V3Snapshot> inspect() async => V3Snapshot.fromJson({
+  Future<V3Snapshot> inspect() async {
+    await inspectGate?.future;
+    return _snapshot();
+  }
+
+  V3Snapshot _snapshot() => V3Snapshot.fromJson({
     'instanceId': 'i',
     'eventSeq': '1',
     'generation': '1',
@@ -327,8 +340,83 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
   await tester.pumpAndSettle();
 }
 
+/// A picked file of [size] bytes, or of unknown size; counts its reads.
+final class _File extends PlatformFile {
+  _File(this.size, {this.known = true});
+  final int size;
+  final bool known;
+  var reads = 0;
+
+  @override
+  Future<int?> length() async => known ? size : null;
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    reads++;
+    return Uint8List(size);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('after a restart the library left on one own node is chosen, even '
+      'beside a subscription', () async {
+    final api = _Api()..solo = '7';
+    final c = await _start(api);
+    expect(c.library?.nodeCount, 0);
+    expect(c.selectedProfileId, _lib);
+  });
+
+  test('the profile in use is chosen however the answers arrive', () async {
+    final api = _Api()
+      ..picks.add('7')
+      ..active = true
+      ..activeProfile = _lib
+      ..inspectGate = Completer();
+    final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    final started = c.start();
+    // The profiles could answer now; the session has not.
+    await pumpEventQueue();
+    api.inspectGate!.complete();
+    await started;
+    expect(c.selectedProfileId, _lib);
+  });
+
+  test('a command while another runs is dropped, and busy holds', () async {
+    final api = _Api()..pickGate = Completer();
+    final c = await _start(api);
+    final first = c.addToLibrary('1');
+    await pumpEventQueue();
+    expect(c.busy, isTrue);
+    await c.addToLibrary('2');
+    await c.useProfile(_lib, soloNode: '7');
+    expect(api.calls, ['pick 1']);
+    expect(c.busy, isTrue);
+    api.pickGate!.complete();
+    await first;
+    expect(c.busy, isFalse);
+    expect(api.picks, ['1']);
+  });
+
+  test(
+    'an imported file past the limit or of unknown size is not read',
+    () async {
+      final big = _File(11);
+      expect(await readImportFile(big, 10), isNull);
+      expect(big.reads, 0);
+      final unknown = _File(5, known: false);
+      expect(await readImportFile(unknown, 10), isNull);
+      expect(unknown.reads, 0);
+      final ok = _File(10);
+      expect((await readImportFile(ok, 10))?.length, 10);
+    },
+  );
 
   testWidgets('stars, removal and a solo node go to the daemon', (
     tester,

@@ -41,7 +41,10 @@ class V3ProfileChip extends StatelessWidget {
       ),
       child: InkWell(
         customBorder: const StadiumBorder(),
-        onTap: c.hasRunnableProfile ? () => _pick(context) : null,
+        // Closed while a command runs or when nothing could be picked.
+        onTap: c.busy || !c.profiles.any((p) => _can(p))
+            ? null
+            : () => _pick(context),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(
@@ -81,6 +84,9 @@ class V3ProfileChip extends StatelessWidget {
     );
   }
 
+  /// The library keeps the single node it runs.
+  bool _can(V3Profile p) => c.canActivateProfile(p, soloNode: p.soloNode);
+
   Future<void> _pick(BuildContext context) async {
     final current = c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
     final id = await showDialog<String>(
@@ -98,7 +104,7 @@ class V3ProfileChip extends StatelessWidget {
                 size: 20,
               ),
               title: Text(p.name, overflow: TextOverflow.ellipsis),
-              enabled: c.canActivateProfile(p, soloNode: p.soloNode),
+              enabled: !c.busy && _can(p),
               onTap: () => Navigator.pop(context, p.id),
             ),
         ],

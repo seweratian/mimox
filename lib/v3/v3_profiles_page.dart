@@ -48,7 +48,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   // remote, everything a local daemon of this version offers.
   bool get _canImportLinks => c.supports('library.import');
 
-  bool get _canPick => c.supports('library.pick');
+  // Stars and drags wait while another command runs.
+  bool get _canPick => !c.busy && c.supports('library.pick');
+  bool get _canReorder => !c.busy && c.supports('library.reorder');
 
   /// Own or subscription nodes that are not in the library yet.
   bool _canDropOnLibrary(_Drag? d) =>
@@ -172,14 +174,14 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   Future<void> _importFile() async {
     final file = await FilePicker.pickFile(dialogTitle: tr('选择 Clash YAML 文件'));
     if (file == null) return;
-    // A file past the daemon's limit is refused before it is read.
-    final limit = c.hello?.maxSourceBytes ?? 0;
-    if (limit > 0 && (await file.length() ?? 0) > limit) {
-      if (mounted) snack(context, tr('文件超过 {0}，无法导入', [fmtBytes(limit)]));
+    final max = c.hello?.maxSourceBytes ?? 0;
+    final limit = max > 0 ? max : 32 << 20;
+    final bytes = await readImportFile(file, limit);
+    if (!mounted) return;
+    if (bytes == null) {
+      snack(context, tr('文件超过 {0} 或大小未知，无法导入', [fmtBytes(limit)]));
       return;
     }
-    final bytes = await file.readAsBytes();
-    if (!mounted) return;
     await c.importFile(bytes, name: file.name);
   }
 
@@ -516,13 +518,11 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       list: 'lib',
                       nodes: picks!,
                       activeId: _soloInUse(lib),
-                      canDrag: c.supports('library.reorder'),
+                      canDrag: _canReorder,
                       // Only an own node can run alone.
                       onTap: (n) =>
                           n.source == 'user' ? _runAlone(lib!, n) : null,
-                      onReorder: c.supports('library.reorder')
-                          ? c.reorderLibrary
-                          : null,
+                      onReorder: _canReorder ? c.reorderLibrary : null,
                       onDrag: (x) => setState(() => _dragging = x),
                       onRemove: _canPick ? _removeFromLibrary : null,
                     ),
@@ -1771,6 +1771,16 @@ List<(String, String)> _ruleTemplates() => [
 const _maxExpireSeconds = 8640000000000;
 
 int _addSaturating(int a, int b) => a > (-1 >>> 1) - b ? -1 >>> 1 : a + b;
+
+/// The bytes of a file to import, or null with nothing read when it is
+/// past [limit] or its length is unknown.
+@visibleForTesting
+Future<List<int>?> readImportFile(PlatformFile file, int limit) async {
+  final length = await file.length();
+  if (length == null || length > limit) return null;
+  final bytes = await file.readAsBytes();
+  return bytes.length > limit ? null : bytes;
+}
 
 String _ruleSourceLabel(V3Controller c, String? source) {
   if (source == null) return tr('使用配置自身规则');

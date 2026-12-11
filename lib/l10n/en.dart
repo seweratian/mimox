@@ -341,7 +341,7 @@ const en = <String, String>{
   '已加入节点库：{0}': 'Added to the library: {0}',
   '已安装的服务不提供这种接管方式，请更新 MimoX 服务。': 'The installed service does not offer this takeover. Update the MimoX service.',
   '已导入 {0} 个节点': 'Imported {0} nodes',
-  '文件超过 {0}，无法导入': 'The file is larger than {0} and cannot be imported',
+  '文件超过 {0} 或大小未知，无法导入': 'The file is larger than {0}, or its size is unknown, and cannot be imported',
   '已导入 {0} 个节点并加入节点库': 'Imported {0} nodes into the node library',
   '已移出节点库：{0}': 'Removed from the library: {0}',
   '已移除': 'Removed',

@@ -8,7 +8,7 @@ import (
 
 func TestFetchIgnoresNegativeSubscriptionUserinfo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Subscription-Userinfo", "upload=-5; download=7; total=-1e3; expire=-1")
+		w.Header().Set("Subscription-Userinfo", "upload=-5; download=7; total=-0.5; expire=-1")
 		_, _ = w.Write([]byte("proxies: []"))
 	}))
 	defer srv.Close()
