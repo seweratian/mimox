@@ -434,7 +434,7 @@ class V3NodeDraft {
         if (password.isEmpty) add(tr('请填写密码'));
         final hop = hopInterval.trim();
         if (hop.isNotEmpty) {
-          final m = RegExp(r'^(\d+)(?:-(\d+))?.firstMatch(hop);
+          final m = RegExp(r'^(\d+)(?:-(\d+))?$').firstMatch(hop);
           final low = int.tryParse(m?.group(1) ?? '');
           final high = m == null || m.group(2) == null
               ? low
