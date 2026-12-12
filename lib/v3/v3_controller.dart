@@ -146,12 +146,10 @@ class V3Controller extends ChangeNotifier {
   void setPaused(bool paused) {
     if (_paused == paused || _disposed) return;
     _paused = paused;
-    // Only a started controller refreshes on its own.
-    final started = _timer != null || _pausedStarted;
     _timer?.cancel();
     _timer = null;
-    _pausedStarted = paused && started;
-    if (!paused && started) {
+    // Only a started controller refreshes on its own.
+    if (!paused && _started) {
       _timer = Timer.periodic(refreshEvery, (_) => refreshSession());
       unawaited(refreshSession());
     }
@@ -159,7 +157,9 @@ class V3Controller extends ChangeNotifier {
   }
 
   bool _paused = false;
-  bool _pausedStarted = false;
+
+  /// [start] has loaded once; the periodic refresh runs whenever not [_paused].
+  bool _started = false;
 
   @visibleForTesting
   bool get hasRefreshTimer => _timer != null;
@@ -226,7 +226,12 @@ class V3Controller extends ChangeNotifier {
       hello = await api.hello();
       await Future.wait([_loadProfiles(), _loadSnapshot(), _loadSettings()]);
     });
-    _timer ??= Timer.periodic(refreshEvery, (_) => refreshSession());
+    // Disposed meanwhile: nothing more. Paused: the refresh starts on resume.
+    if (_disposed) return;
+    _started = true;
+    if (!_paused) {
+      _timer ??= Timer.periodic(refreshEvery, (_) => refreshSession());
+    }
   }
 
   /// Re-reads the session and, while serving, its live proxy groups. A tick

@@ -141,4 +141,50 @@ class V3AndroidVpnPrefsTest {
             assertEquals("42", V3AndroidFiles.lastProfile(dir))
         }
     }
+
+    // --- V3-R2 audit: bounded files (P2-02) ---
+
+    private fun write(name: String, text: String) {
+        val f = java.io.File(tmp.root, "v3/$name")
+        f.parentFile.mkdirs()
+        f.writeText(text)
+    }
+
+    @Test
+    fun anOversizedPrefsFileFallsBackWithoutBeingRead() {
+        val good = V3AndroidVpnPrefs(perAppMode = V3PerAppMode.BYPASS, packages = listOf("com.tencent.mm")).toJson()
+        // Valid JSON padded past 64 KiB: still refused, by its size alone.
+        write("android-vpn.json", good + " ".repeat(V3AndroidFiles.VPN_PREFS_LIMIT))
+        assertEquals(V3AndroidVpnPrefs(), V3AndroidFiles.readVpnPrefs(tmp.root))
+        // At the limit it is read.
+        write("android-vpn.json", good.padEnd(V3AndroidFiles.VPN_PREFS_LIMIT))
+        assertEquals(V3PerAppMode.BYPASS, V3AndroidFiles.readVpnPrefs(tmp.root).perAppMode)
+    }
+
+    @Test
+    fun deeplyNestedPrefsFallBackWithoutCrashing() {
+        write("android-vpn.json", "{\"packages\":" + "[".repeat(100) + "]".repeat(100) + "}")
+        assertEquals(V3AndroidVpnPrefs(), V3AndroidFiles.readVpnPrefs(tmp.root))
+        write("android-vpn.json", "{\"a\":".repeat(100) + "1" + "}".repeat(100))
+        assertEquals(V3AndroidVpnPrefs(), V3AndroidFiles.readVpnPrefs(tmp.root))
+    }
+
+    @Test
+    fun tooManyPackagesFallBackToEveryAppNotACutDownList() {
+        val names = List(V3AndroidVpnPrefs.MAX_PACKAGES + 1) { "\"a.b$it\"" }.joinToString(",")
+        val json = "{\"perAppMode\":\"only\",\"packages\":[$names]}"
+        assertTrue(json.length < V3AndroidFiles.VPN_PREFS_LIMIT)
+        write("android-vpn.json", json)
+        val read = V3AndroidFiles.readVpnPrefs(tmp.root)
+        assertEquals(V3PerAppMode.ALL, read.perAppMode)
+        assertTrue(read.packages.isEmpty())
+    }
+
+    @Test
+    fun anOversizedLastProfileFileIsIgnored() {
+        write("android-last-profile", "7".repeat(V3AndroidFiles.LAST_PROFILE_LIMIT + 1))
+        assertEquals(null, V3AndroidFiles.lastProfile(tmp.root))
+        write("android-last-profile", "42" + " ".repeat(V3AndroidFiles.LAST_PROFILE_LIMIT - 2))
+        assertEquals("42", V3AndroidFiles.lastProfile(tmp.root))
+    }
 }

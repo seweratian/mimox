@@ -44,15 +44,23 @@ class CoreTileService : TileService() {
     }
 
     override fun onClick() {
-        when (CoreVpnService.current) {
-            State.RUNNING, State.STARTING -> runCatching {
+        when {
+            stoppable() -> runCatching {
                 startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_STOP))
             }.onFailure { Log.w(TAG, "stop from tile: $it") }
-            State.STOPPING -> Unit
+            CoreVpnService.current == State.STOPPING -> Unit
             else -> if (isLocked) unlockAndRun { connect() } else connect()
         }
         update()
     }
+
+    /**
+     * Connected or connecting, or a V3 session a failed stop left holding
+     * the VPN (a resource UNKNOWN): a tap stops, and so retries the stop.
+     */
+    private fun stoppable(): Boolean =
+        CoreVpnService.current == State.RUNNING || CoreVpnService.current == State.STARTING ||
+            CoreVpnService.ownership.v3Holds
 
     private fun connect() {
         // No consent: MimoX asks for it, then connects. No V3 session yet: MimoX opens.
@@ -88,10 +96,7 @@ class CoreTileService : TileService() {
     private fun update() {
         val t = qsTile ?: return
         val s = CoreVpnService.current
-        t.state = when (s) {
-            State.RUNNING, State.STARTING -> Tile.STATE_ACTIVE
-            else -> Tile.STATE_INACTIVE
-        }
+        t.state = if (stoppable()) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         t.label = getString(R.string.tile_label)
         // Set every time: some vendor panels show a blank tile otherwise.
         t.icon = Icon.createWithResource(this, R.drawable.ic_tile)
@@ -99,7 +104,7 @@ class CoreTileService : TileService() {
             t.subtitle = when (s) {
                 State.RUNNING -> CoreVpnService.activeNode ?: getString(R.string.tile_on)
                 State.STARTING -> getString(R.string.core_connecting)
-                else -> getString(R.string.tile_off)
+                else -> getString(if (stoppable()) R.string.tile_on else R.string.tile_off)
             }
         }
         runCatching { t.updateTile() }

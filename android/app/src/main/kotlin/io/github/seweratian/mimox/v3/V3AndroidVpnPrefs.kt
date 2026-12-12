@@ -77,8 +77,11 @@ data class V3AndroidVpnPrefs(
         fun parseOrDefault(json: String?): V3AndroidVpnPrefs {
             val d = V3AndroidVpnPrefs()
             val o = json?.let { runCatching { V3JsonObject.parse(it) }.getOrNull() } ?: return d
-            val packages = o.list("packages")?.filterIsInstance<String>()?.filter(::isPackageName)
-                ?.distinct()?.take(MAX_PACKAGES) ?: emptyList()
+            val raw = o.list("packages")
+            // Not a list this app wrote: all of it falls back, never a cut-down list.
+            if (raw != null && raw.size > MAX_PACKAGES) return d
+            val packages = raw?.filterIsInstance<String>()?.filter(::isPackageName)
+                ?.distinct() ?: emptyList()
             var mode = V3PerAppMode.parse(o.string("perAppMode")) ?: d.perAppMode
             if (mode == V3PerAppMode.ONLY && packages.isEmpty()) mode = V3PerAppMode.ALL
             return V3AndroidVpnPrefs(
@@ -159,8 +162,12 @@ object V3AndroidFiles {
     /** The profile the last V3 session ran, for the tiles, the card and boot. */
     fun lastProfileFile(filesDir: File) = File(dir(filesDir), "android-last-profile")
 
+    /** Far above what [V3AndroidVpnPrefs.MAX_PACKAGES] names need; a larger file is not ours. */
+    const val VPN_PREFS_LIMIT = 64 * 1024
+    const val LAST_PROFILE_LIMIT = 4 * 1024
+
     fun readVpnPrefs(filesDir: File): V3AndroidVpnPrefs =
-        V3AndroidVpnPrefs.parseOrDefault(runCatching { vpnPrefsFile(filesDir).readText() }.getOrNull())
+        V3AndroidVpnPrefs.parseOrDefault(readBounded(vpnPrefsFile(filesDir), VPN_PREFS_LIMIT))
 
     fun writeVpnPrefs(filesDir: File, prefs: V3AndroidVpnPrefs) =
         replace(vpnPrefsFile(filesDir), prefs.toJson())
@@ -174,7 +181,7 @@ object V3AndroidFiles {
 
     /** A profile id is the control plane's decimal counter. */
     fun lastProfile(filesDir: File): String? =
-        runCatching { lastProfileFile(filesDir).readText().trim() }.getOrNull()?.takeIf(::isProfileId)
+        readBounded(lastProfileFile(filesDir), LAST_PROFILE_LIMIT)?.trim()?.takeIf(::isProfileId)
 
     fun setLastProfile(filesDir: File, id: String) {
         require(isProfileId(id)) { "invalid profile id" }
@@ -182,6 +189,25 @@ object V3AndroidFiles {
     }
 
     fun isProfileId(s: String): Boolean = s.length in 1..19 && s.all { it in '0'..'9' }
+
+    /**
+     * The file as text when it is at most [limit] bytes; null when missing,
+     * unreadable or larger. Never reads more than [limit] + 1 bytes, even
+     * if the file grows while it is read.
+     */
+    internal fun readBounded(file: File, limit: Int): String? = runCatching {
+        if (!file.isFile || file.length() > limit) return null
+        file.inputStream().use { input ->
+            val buf = ByteArray(limit + 1)
+            var n = 0
+            while (n < buf.size) {
+                val r = input.read(buf, n, buf.size - n)
+                if (r < 0) break
+                n += r
+            }
+            if (n > limit) null else String(buf, 0, n, Charsets.UTF_8)
+        }
+    }.getOrNull()
 
     private fun replace(target: File, text: String) {
         target.parentFile?.mkdirs()

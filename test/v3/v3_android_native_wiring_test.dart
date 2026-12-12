@@ -2,6 +2,8 @@
 // they run on every desktop: the per-app page, the settings section, the
 // tile guide per maker, light mode and the background UI sleep.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -113,6 +115,24 @@ class _Api implements V3Api {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('${invocation.memberName}');
+}
+
+/// A daemon whose `hello` waits for [gate]; every call is counted and
+/// refused the way an unreachable daemon is.
+class _BlockingApi implements V3Api {
+  final gate = Completer<void>();
+  var calls = 0;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    calls++;
+    if (invocation.memberName == #hello) {
+      return gate.future.then<V3Hello>(
+        (_) => throw V3ApiException(0, 'Transport', 'down'),
+      );
+    }
+    return Future<Never>.error(V3ApiException(0, 'Transport', 'down'));
+  }
 }
 
 V3Snapshot _serving() => V3Snapshot.fromJson({
@@ -568,6 +588,51 @@ void main() {
       expect(p.exits, 0);
       // A controller never started does not begin refreshing on resume.
       host.onLifecycle(AppLifecycleState.resumed);
+      expect(c.hasRefreshTimer, isFalse);
+    });
+  });
+
+  group('controller in the background', () {
+    testWidgets('a start that ends while paused refreshes only on resume', (
+      tester,
+    ) async {
+      final api = _BlockingApi();
+      final c = V3Controller(api, refreshEvery: const Duration(seconds: 3));
+      addTearDown(c.dispose);
+      final started = c.start();
+      c.setPaused(true);
+      api.gate.complete();
+      await started;
+      expect(c.hasRefreshTimer, isFalse);
+      final after = api.calls;
+      await tester.pump(const Duration(seconds: 30));
+      expect(api.calls, after);
+
+      c.setPaused(false);
+      expect(c.hasRefreshTimer, isTrue);
+      await tester.pump();
+      expect(api.calls, greaterThan(after));
+      final resumed = api.calls;
+      await tester.pump(const Duration(seconds: 3));
+      expect(api.calls, greaterThan(resumed));
+    });
+
+    testWidgets('a start that ends after dispose leaves no timer', (
+      tester,
+    ) async {
+      final api = _BlockingApi();
+      final c = V3Controller(api, refreshEvery: const Duration(seconds: 3));
+      final started = c.start();
+      c.dispose();
+      api.gate.complete();
+      await started;
+      expect(c.hasRefreshTimer, isFalse);
+      final after = api.calls;
+      await tester.pump(const Duration(seconds: 30));
+      expect(api.calls, after);
+      // Resuming a disposed controller does nothing either.
+      c.setPaused(true);
+      c.setPaused(false);
       expect(c.hasRefreshTimer, isFalse);
     });
   });

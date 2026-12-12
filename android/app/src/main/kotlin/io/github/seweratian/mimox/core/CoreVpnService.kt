@@ -46,6 +46,7 @@ import io.github.seweratian.mimox.v3.routeV3ActionStop
 import io.github.seweratian.mimox.v3.routeV3Revoke
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 
 /**
@@ -81,14 +82,11 @@ class CoreVpnService : VpnService() {
     private fun getOrCreateV3Host(): V3AndroidHost {
         v3HostInstance?.let { return it }
         return synchronized(this) {
-            v3HostInstance ?: V3AndroidHost(v3Platform).also { v3HostInstance = it }
+            v3HostInstance ?: V3AndroidHost(v3Platform, ownership).also { v3HostInstance = it }
         }
     }
 
     private val v3Platform = object : V3Platform {
-        override fun isLegacyActive(): Boolean =
-            coreRunning || (state != State.IDLE && state != State.ERROR)
-
         override fun hasVpnPermission(): Boolean =
             VpnService.prepare(this@CoreVpnService) == null
 
@@ -180,7 +178,7 @@ class CoreVpnService : VpnService() {
         override fun unregisterNetworkCallback() = this@CoreVpnService.unregisterNetworkCallback()
 
         override fun onStateChanged(running: Boolean) {
-            if (!isLegacyActive()) {
+            if (!isAnyLegacyActive()) {
                 if (!running) activeNode = null
                 current = if (running) State.RUNNING else State.IDLE
                 refreshTiles(this@CoreVpnService)
@@ -584,6 +582,7 @@ class CoreVpnService : VpnService() {
             if (vpnInterfaceState == ResourceStopState.RUNNING) {
                 vpnInterfaceState = ResourceStopState.STOPPED
             }
+            releaseLegacyIfStopped()
             return
         }
         val stoppedOk = runCatching { NativeCore.nativeStop() }.isSuccess
@@ -592,11 +591,22 @@ class CoreVpnService : VpnService() {
             coreRun = -1
             coreResourceState = ResourceStopState.STOPPED
             vpnInterfaceState = ResourceStopState.STOPPED
+            releaseLegacyIfStopped()
         } else {
             coreRunning = false
             coreRun = -1
             coreResourceState = ResourceStopState.UNKNOWN
             vpnInterfaceState = ResourceStopState.UNKNOWN
+        }
+    }
+
+    /**
+     * Gives the VPN back to V3 once the legacy TUN and core are known to be
+     * closed; an UNKNOWN one keeps it until the service goes. On [worker].
+     */
+    private fun releaseLegacyIfStopped() {
+        if (vpnInterfaceState != ResourceStopState.UNKNOWN && coreResourceState != ResourceStopState.UNKNOWN) {
+            ownership.releaseLegacy()
         }
     }
 
@@ -617,6 +627,7 @@ class CoreVpnService : VpnService() {
                 if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@execute
             }
             val err = runCatching { startCore(o, seq) }.getOrElse { it.message ?: it.toString() }
+            if (err != null && !coreRunning) releaseLegacyIfStopped()
             if (err == ABORTED_BY_NEWER_OP) return@execute
             main.post {
                 if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return@post
@@ -658,6 +669,8 @@ class CoreVpnService : VpnService() {
         if (builderErr != null) return builderErr
 
         if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) return ABORTED_BY_NEWER_OP
+        // Atomic with V3's claim: the loser never reaches establish().
+        if (!ownership.claimLegacy()) return "V3 VPN session is active; stop it first"
         val pfd: ParcelFileDescriptor = builder.establish()
             ?: return "VPN permission was revoked or another VPN is always-on"
         if (!VpnLifecycleGuard.canCommitStart(seq, runSeq, revoked)) {
@@ -703,6 +716,7 @@ class CoreVpnService : VpnService() {
             return ABORTED_BY_NEWER_OP
         }
         coreRun = seq
+        ownership.legacyRunning()
         return null
     }
 
@@ -959,20 +973,24 @@ class CoreVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        // Fence first, here and without blocking: a V3 start in flight on a Go
+        // thread can no longer turn the core, the foreground service, the
+        // network callback or a media session on, and no later start is
+        // admitted. Only then release what the card holds.
+        destroyed = true
+        val v3Host = v3HostInstance
+        v3Host?.markDestroyed()
+        synchronized(this) {
+            session?.release()
+            session = null
+        }
         ++runSeq
         showingNotification = false
         activeSecret = ""
         activeNode = null
         clients.clear()
-        session?.release()
-        session = null
         main.removeCallbacksAndMessages(null)
         unregisterNetworkCallbackOrLog()
-        // Fence the V3 host first, here and without blocking: a V3 start in
-        // flight on a Go thread can no longer turn the core, the foreground
-        // service or the network callback on, and no later start is admitted.
-        val v3Host = v3HostInstance
-        v3Host?.markDestroyed()
         // Releasing blocks and must never run on the main thread (ANR). It
         // queues on v3Worker behind any V3 task in flight; shutdown() below
         // lets it run to the end. destroy() waits for a start in flight to
@@ -994,10 +1012,13 @@ class CoreVpnService : VpnService() {
         if (foregroundServiceState == ResourceStopState.RUNNING) {
             leaveForeground(STOP_FOREGROUND_REMOVE)
         }
-        if (coreRunning) {
-            worker.execute { stopCoreOnWorker() }
+        worker.execute {
+            if (coreRunning) stopCoreOnWorker()
+            // The service goes: whatever the legacy path left goes with it.
+            ownership.releaseLegacy()
         }
         v3ApiWorker.shutdownNow()
+        v3PollWorker.shutdownNow()
         v3Worker.shutdown()
         worker.shutdown()
         super.onDestroy()
@@ -1198,6 +1219,7 @@ class CoreVpnService : VpnService() {
      * Safe to invoke from Go JNI threads.
      */
     private fun enterV3Foreground(busy: Boolean = false) {
+        check(!destroyed) { "the VPN service was destroyed" }
         ensureChannels()
         val n = buildV3Notification(busy, rates = null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -1244,9 +1266,18 @@ class CoreVpnService : VpnService() {
 
     @Volatile private var session: MediaSession? = null
 
-    /** The media card's session; the V3 card may build it on a Go thread. */
+    /** Set first thing in [onDestroy]: no media session or foreground card after it. */
+    @Volatile private var destroyed = false
+
+    /**
+     * The media card's session; the V3 card may build it on a Go thread.
+     * Refused once [destroyed], so none outlives the service.
+     */
     @Synchronized
-    private fun session(): MediaSession = (session ?: MediaSession(this, "MimoX").also { s ->
+    private fun session(): MediaSession = (session ?: run {
+        check(!destroyed) { "the VPN service was destroyed" }
+        MediaSession(this, "MimoX")
+    }.also { s ->
         // The card's controls: connect V3, disconnect, the previous / next node.
         s.setCallback(object : MediaSession.Callback() {
             override fun onPlay() = connectV3()
@@ -1287,10 +1318,33 @@ class CoreVpnService : VpnService() {
     @Volatile private var v3CardNodes = false
     private var v3Ticks = 0
     /** Product API calls of the card and connects; they block, apart from [v3Worker]'s bridge calls. */
+    /** The user's commands (connect, node steps): never queued behind the card's reads. */
     private val v3ApiWorker = Executors.newSingleThreadExecutor()
+
+    /** The card's periodic reads, one round at a time ([v3Polling]). */
+    private val v3PollWorker = Executors.newSingleThreadExecutor()
+    private val v3Polling = AtomicBoolean(false)
 
     /** Queues [block] for [v3ApiWorker]; false once the service is going away. */
     private fun onV3Api(block: () -> Unit): Boolean = runCatching { v3ApiWorker.execute(block) }.isSuccess
+
+    /**
+     * Runs one card read on [v3PollWorker], unless the last one is still
+     * running: a slow control plane skips rounds instead of piling them up.
+     */
+    private fun pollV3(block: () -> Unit) {
+        if (!v3Polling.compareAndSet(false, true)) return
+        val queued = runCatching {
+            v3PollWorker.execute {
+                try {
+                    block()
+                } finally {
+                    v3Polling.set(false)
+                }
+            }
+        }.isSuccess
+        if (!queued) v3Polling.set(false)
+    }
 
     private fun v3Api() = V3SessionApi(V3LocalSocketTransport(V3ControlPlaneBridge.socket(filesDir).absolutePath))
 
@@ -1434,7 +1488,7 @@ class CoreVpnService : VpnService() {
             val readNode = v3Ticks++ % 3 == 0
             val rates = cardMode != CoreProtocol.CARD_MODE_NATIVE
             if (readNode || rates) {
-                onV3Api {
+                pollV3 {
                     val api = v3Api()
                     var changed = false
                     if (readNode) {
@@ -1683,6 +1737,9 @@ class CoreVpnService : VpnService() {
     }
 
     companion object {
+        /** Which path builds the VPN; one per `:core` process, outliving a service instance. */
+        val ownership = VpnOwnership()
+
         /** Read by the tiles (same :core process). */
         @Volatile var current: State = State.IDLE
         @Volatile var activeSecret: String = ""

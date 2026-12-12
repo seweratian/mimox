@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import io.github.seweratian.mimox.core.VpnOwner
+import io.github.seweratian.mimox.core.VpnOwnership
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -13,7 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger
 class V3AndroidHostTest {
 
     private class FakeV3Platform : V3Platform {
-        var legacyActive = false
         var vpnPermission = true
         var defaultXray = "/data/app/lib/arm64/libxray.so"
         var validateError: String? = null
@@ -60,7 +61,6 @@ class V3AndroidHostTest {
         @Volatile var registerNetCalls = 0
         @Volatile var unregisterNetCalls = 0
 
-        override fun isLegacyActive(): Boolean = legacyActive
         override fun hasVpnPermission(): Boolean = vpnPermission
         override fun defaultXrayBinary(): String = defaultXray
 
@@ -251,12 +251,18 @@ class V3AndroidHostTest {
 
     @Test
     fun startRefusesWhenLegacyCoreIsActive() {
-        val platform = FakeV3Platform().apply { legacyActive = true }
-        val host = V3AndroidHost(platform)
+        val platform = FakeV3Platform()
+        val ownership = VpnOwnership().apply { assertTrue(claimLegacy()) }
+        var established = 0
+        platform.onEstablish = { established++ }
+        val host = V3AndroidHost(platform, ownership)
 
         assertHostError("LegacyCoreActive") { host.start(startJson()) }
+        assertEquals(0, established)
         assertEquals(emptyList<Int>(), platform.startedFds)
         assertTrue(host.observe().allStopped)
+        // The refusal leaves the legacy claim alone.
+        assertEquals(VpnOwner.LEGACY_STARTING, ownership.owner)
     }
 
     @Test
@@ -887,5 +893,171 @@ class V3AndroidHostTest {
         assertEquals("the TUN went back to Kotlin and was closed", listOf(100), platform.closedFds)
         assertEquals(V3ReleasePath.NOT_ENTERED, host.gate.releases.single().path)
         assertTrue(host.observe().allStopped)
+    }
+
+    // --- V3-R2 audit: one VPN owner for legacy and V3 (P1-01) ---
+
+    @Test
+    fun legacyAndV3RacingForTheVpnNeverBothReachEstablish() {
+        var legacyWins = 0
+        var v3Wins = 0
+        repeat(400) {
+            val ownership = VpnOwnership()
+            val platform = FakeV3Platform()
+            val establishes = AtomicInteger()
+            platform.onEstablish = { establishes.incrementAndGet() }
+            val host = V3AndroidHost(platform, ownership)
+            val ready = CountDownLatch(2)
+            val go = CountDownLatch(1)
+            var legacyWon = false
+            var v3Error: V3HostException? = null // read after join()
+            val legacy = Thread {
+                ready.countDown()
+                go.await()
+                // The legacy path's claim, right before its establish().
+                if (ownership.claimLegacy()) {
+                    establishes.incrementAndGet()
+                    legacyWon = true
+                }
+            }
+            val v3 = Thread {
+                ready.countDown()
+                go.await()
+                try {
+                    host.start(startJson())
+                } catch (e: V3HostException) {
+                    v3Error = e
+                }
+            }
+            legacy.start()
+            v3.start()
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            go.countDown()
+            legacy.join(5_000)
+            v3.join(5_000)
+
+            assertEquals(1, establishes.get())
+            if (legacyWon) {
+                legacyWins++
+                assertEquals("LegacyCoreActive", v3Error?.code)
+                assertEquals(VpnOwner.LEGACY_STARTING, ownership.owner)
+                assertTrue(platform.startedFds.isEmpty())
+                assertTrue(host.observe().allStopped)
+            } else {
+                v3Wins++
+                assertNull(v3Error)
+                assertEquals(VpnOwner.V3_RUNNING, ownership.owner)
+                assertTrue(host.isActive())
+            }
+        }
+        assertEquals(400, legacyWins + v3Wins)
+    }
+
+    @Test
+    fun aFailedOrStoppedOwnerHandsTheVpnToTheOtherPath() {
+        val ownership = VpnOwnership()
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform, ownership)
+
+        // V3 fails late: everything is undone and the slot is free again.
+        platform.foregroundError = RuntimeException("no foreground")
+        assertHostError("ForegroundFailed") { host.start(startJson()) }
+        assertFalse(host.isActive())
+        assertEquals(VpnOwner.NONE, ownership.owner)
+
+        // Legacy takes it; V3 is refused; legacy's release frees it.
+        assertTrue(ownership.claimLegacy())
+        assertTrue(ownership.legacyRunning())
+        platform.foregroundError = null
+        assertHostError("LegacyCoreActive") { host.start(startJson()) }
+        assertFalse(ownership.releaseV3())
+        assertEquals(VpnOwner.LEGACY_RUNNING, ownership.owner)
+        assertTrue(ownership.releaseLegacy())
+
+        // V3 runs; legacy cannot claim nor release it; stop frees it.
+        host.start(startJson())
+        assertEquals(VpnOwner.V3_RUNNING, ownership.owner)
+        assertFalse(ownership.claimLegacy())
+        assertFalse(ownership.releaseLegacy())
+        host.stop()
+        assertEquals(VpnOwner.NONE, ownership.owner)
+        assertTrue(ownership.claimLegacy())
+    }
+
+    @Test
+    fun destroyGivesTheVpnBackEvenWhenAResourceIsLeft() {
+        val ownership = VpnOwnership()
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform, ownership)
+        host.start(startJson())
+        platform.stopCoreError = RuntimeException("core stuck")
+        assertHostError("StopFailed") { host.destroy() }
+        assertEquals(VpnOwner.NONE, ownership.owner)
+    }
+
+    // --- V3-R2 audit: a failed stop is not reported as stopped (P2-04) ---
+
+    private fun assertFailedStopStaysStoppable(
+        xray: Boolean,
+        inject: FakeV3Platform.() -> Unit,
+        clear: FakeV3Platform.() -> Unit,
+    ) {
+        val ownership = VpnOwnership()
+        val platform = FakeV3Platform()
+        val host = V3AndroidHost(platform, ownership)
+        host.start(startJson(xrayPath = if (xray) "/data/files/v3/deployments/dep-1/xray.json" else null))
+        assertEquals(listOf(true), platform.stateChanges.toList())
+
+        platform.inject()
+        assertHostError("StopFailed") { host.stop() }
+        assertTrue(host.isActive())
+        assertFalse(platform.stateChanges.contains(false))
+        assertEquals(VpnOwner.V3_RUNNING, ownership.owner)
+
+        // Still failing: a second stop retries and keeps it stoppable.
+        assertHostError("StopFailed") { host.stop() }
+        assertTrue(host.isActive())
+        assertFalse(platform.stateChanges.contains(false))
+
+        platform.clear()
+        host.stop()
+        assertFalse(host.isActive())
+        assertTrue(host.observe().allStopped)
+        assertEquals(false, platform.stateChanges.last())
+        assertEquals(VpnOwner.NONE, ownership.owner)
+    }
+
+    @Test
+    fun aFailedCoreStopStaysStoppableUntilARetrySucceeds() = assertFailedStopStaysStoppable(
+        xray = false,
+        inject = { stopCoreError = RuntimeException("core still running") },
+        clear = { stopCoreError = null },
+    )
+
+    @Test
+    fun aFailedXrayStopStaysStoppableUntilARetrySucceeds() = assertFailedStopStaysStoppable(
+        xray = true,
+        inject = { stopXrayError = RuntimeException("xray will not exit") },
+        clear = { stopXrayError = null },
+    )
+
+    @Test
+    fun aFailedForegroundExitStaysStoppableUntilARetrySucceeds() = assertFailedStopStaysStoppable(
+        xray = false,
+        inject = { leaveForegroundError = RuntimeException("foreground stuck") },
+        clear = { leaveForegroundError = null },
+    )
+
+    // --- V3-R2 audit: bounded JSON (P2-02) ---
+
+    @Test
+    fun deeplyNestedJsonIsRefusedNotAStackOverflow() {
+        val arrays = "{\"a\":" + "[".repeat(100) + "]".repeat(100) + "}"
+        val objects = "{\"a\":".repeat(100) + "1" + "}".repeat(100)
+        assertHostError("InvalidRequest") { V3JsonObject.parse(arrays) }
+        assertHostError("InvalidRequest") { V3JsonObject.parse(objects) }
+        // Within the limit still parses.
+        val ok = "{\"a\":".repeat(V3JsonObject.MAX_DEPTH) + "1" + "}".repeat(V3JsonObject.MAX_DEPTH)
+        V3JsonObject.parse(ok)
     }
 }

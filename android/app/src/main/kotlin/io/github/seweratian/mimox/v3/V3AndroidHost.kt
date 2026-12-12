@@ -1,5 +1,7 @@
 package io.github.seweratian.mimox.v3
 
+import io.github.seweratian.mimox.core.VpnOwnership
+
 /**
  * Decoded Go `androidhost.StartRequest` payload sent over JNI.
  *
@@ -62,7 +64,6 @@ data class V3EstablishedTun(
  * process and faked in JVM unit tests without Android framework classes.
  */
 interface V3Platform {
-    fun isLegacyActive(): Boolean
     fun hasVpnPermission(): Boolean
     fun defaultXrayBinary(): String
     fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String?
@@ -94,7 +95,8 @@ interface V3Platform {
  * Android `:core` host implementation of [V3HostDelegate].
  *
  * Enforces R6 revocation precedence via [V3VpnGate], mutual exclusion with the
- * legacy core path, full resource cleanup on partial startup failures, and
+ * legacy core path through [VpnOwnership] (claimed before anything starts,
+ * given back only once nothing is left), full resource cleanup on partial startup failures, and
  * independent three-resource readback ([observe]).
  *
  * Threading: Go calls [validate], [start], [stop] and [observe] synchronously
@@ -112,6 +114,8 @@ interface V3Platform {
  */
 class V3AndroidHost(
     private val platform: V3Platform,
+    /** Shared with the legacy core in `:core`: only one path builds a VPN. */
+    private val ownership: VpnOwnership = VpnOwnership(),
 ) : V3HostDelegate {
 
     val gate = V3VpnGate { fd -> platform.closeFd(fd) }
@@ -167,7 +171,12 @@ class V3AndroidHost(
     fun destroy() {
         markDestroyed()
         synchronized(lifecycleLock) {
-            stopResources(forceStopCore = false)?.let { throw V3HostException("StopFailed", it) }
+            try {
+                stopResources(forceStopCore = false)?.let { throw V3HostException("StopFailed", it) }
+            } finally {
+                // The service goes: whatever is left goes with the process.
+                ownership.releaseV3()
+            }
         }
     }
 
@@ -226,11 +235,25 @@ class V3AndroidHost(
     override fun start(request: String) {
         val req = V3StartRequest.parse(request)
         if (gate.isDestroyed) throw fenced("")
-        synchronized(lifecycleLock) { startLocked(req) }
+        synchronized(lifecycleLock) {
+            try {
+                startLocked(req)
+            } catch (e: Throwable) {
+                releaseOwnershipIfIdle()
+                throw e
+            }
+            ownership.v3Running()
+        }
+    }
+
+    /** Gives the VPN back to the legacy path only once nothing of V3 is left. Must hold [lifecycleLock]. */
+    private fun releaseOwnershipIfIdle() {
+        if (!isActive()) ownership.releaseV3()
     }
 
     private fun startLocked(req: V3StartRequest) {
-        if (platform.isLegacyActive()) {
+        // Atomic with the legacy path's claim: the loser never reaches establish().
+        if (!ownership.claimV3()) {
             throw V3HostException(
                 "LegacyCoreActive",
                 "legacy VPN session is active; stop it before starting V3",
@@ -391,7 +414,9 @@ class V3AndroidHost(
     }
 
     override fun stop() {
-        val err = synchronized(lifecycleLock) { stopResources(forceStopCore = false) }
+        val err = synchronized(lifecycleLock) {
+            stopResources(forceStopCore = false).also { releaseOwnershipIfIdle() }
+        }
         if (err != null) {
             throw V3HostException("StopFailed", err)
         }
@@ -435,6 +460,15 @@ class V3AndroidHost(
     }
 
     /**
+     * Reports the stop only when nothing is left. A resource still ON or
+     * UNKNOWN keeps the service, the tile and the card stoppable, so the
+     * user can stop again and the next stop retries.
+     */
+    private fun notifyIdleIfStopped() {
+        if (!isActive()) notifyState(running = false)
+    }
+
+    /**
      * Undoes a start that failed before the native core took the TUN. The
      * descriptor is already closed by the gate; Xray is the one process left.
      * Returns why it could not be stopped, in which case the core reads back
@@ -465,7 +499,7 @@ class V3AndroidHost(
                 core = V3Resource.UNKNOWN
             }
         }
-        notifyState(running = false)
+        notifyIdleIfStopped()
         return error
     }
 
@@ -551,7 +585,7 @@ class V3AndroidHost(
             }
         }
 
-        notifyState(running = false)
+        notifyIdleIfStopped()
         return if (errors.isEmpty()) null else errors.joinToString("; ")
     }
 }
@@ -612,6 +646,8 @@ internal class V3JsonObject private constructor(private val fields: Map<String, 
     }
 
     companion object {
+        const val MAX_DEPTH = 32
+
         fun parse(input: String): V3JsonObject {
             val parser = Parser(input)
             val value = parser.parseObject()
@@ -625,6 +661,17 @@ internal class V3JsonObject private constructor(private val fields: Map<String, 
 
     private class Parser(private val s: String) {
         private var pos = 0
+        private var depth = 0
+
+        /** Objects and arrays nest at most [MAX_DEPTH] deep: a refusal, not a StackOverflowError. */
+        private inline fun <T> nested(block: () -> T): T {
+            if (++depth > MAX_DEPTH) fail("JSON nests deeper than $MAX_DEPTH")
+            try {
+                return block()
+            } finally {
+                depth--
+            }
+        }
 
         fun eof(): Boolean = pos >= s.length
 
@@ -634,7 +681,9 @@ internal class V3JsonObject private constructor(private val fields: Map<String, 
             }
         }
 
-        fun parseObject(): Map<String, Any?> {
+        fun parseObject(): Map<String, Any?> = nested { parseObjectBody() }
+
+        private fun parseObjectBody(): Map<String, Any?> {
             skipWhitespace()
             expect('{')
             val out = LinkedHashMap<String, Any?>()
@@ -676,7 +725,9 @@ internal class V3JsonObject private constructor(private val fields: Map<String, 
             }
         }
 
-        private fun parseArray(): List<Any?> {
+        private fun parseArray(): List<Any?> = nested { parseArrayBody() }
+
+        private fun parseArrayBody(): List<Any?> {
             expect('[')
             val out = mutableListOf<Any?>()
             skipWhitespace()
