@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -251,9 +252,15 @@ func TestCheckPatchKeepsUpstreamNodesRunnable(t *testing.T) {
 	ovpn := catalog.Config{"type": "openvpn", "name": "V", "server": "vpn.invalid", "port": int64(1194), "ca": m.CA,
 		"cert": m.Cert, "key": m.Key, "username": "u", "upstream-tuning": "x"}
 	ovpn["ca"] = m.Cert // an upstream CA the matrix refuses
-	certOnly := with(ovpn, "username", nil)
+	certOnly := maps.Clone(ovpn)
 	delete(certOnly, "username")
-	for _, base := range []catalog.Config{wg, reality, ovpn} {
+	userOnly := maps.Clone(ovpn)
+	delete(userOnly, "cert")
+	delete(userOnly, "key")
+	other := NewOpenVPNMaterial(t)
+	noReality := maps.Clone(reality)
+	delete(noReality, "reality-opts")
+	for _, base := range []catalog.Config{wg, dual, reality, noReality, ovpn, certOnly, userOnly} {
 		if catalog.CheckNodeSpec(base) == nil {
 			t.Fatalf("the base must fail the full matrix: %v", base["type"])
 		}
@@ -287,6 +294,29 @@ func TestCheckPatchKeepsUpstreamNodesRunnable(t *testing.T) {
 		{"openvpn username removed, pair kept", ovpn, catalog.Config{"username": nil}, true},
 		{"openvpn last auth removed", certOnly, catalog.Config{"cert": nil, "key": nil}, false},
 		{"openvpn unknown field edited", ovpn, catalog.Config{"upstream-tuning": "y"}, true},
+
+		{"ipv4 changed", wg, catalog.Config{"ip": "10.0.0.3"}, true},
+		{"ipv6 added", wg, catalog.Config{"ipv6": "fd00::3"}, true},
+		{"ipv6 removed, ipv4 kept", dual, catalog.Config{"ipv6": nil}, true},
+		{"ip emptied", wg, catalog.Config{"ip": ""}, false},
+		{"ipv6 emptied", dual, catalog.Config{"ipv6": ""}, false},
+		{"ip holds IPv6", wg, catalog.Config{"ip": "fd00::5"}, false},
+		{"ipv6 holds IPv4", dual, catalog.Config{"ipv6": "10.0.0.9"}, false},
+		{"ip not an address", wg, catalog.Config{"ip": "999.1.1.1"}, false},
+
+		{"openvpn last username emptied", userOnly, catalog.Config{"username": ""}, false},
+		{"openvpn last pair emptied", certOnly, catalog.Config{"cert": "", "key": ""}, false},
+		{"openvpn cert alone emptied", ovpn, catalog.Config{"cert": ""}, false},
+		{"openvpn username emptied, pair kept", ovpn, catalog.Config{"username": ""}, true},
+		{"openvpn pair emptied, username kept", ovpn, catalog.Config{"cert": "", "key": ""}, true},
+		{"openvpn pair replaced", ovpn, catalog.Config{"cert": other.Cert, "key": other.Key}, true},
+		{"openvpn pair mismatched", ovpn, catalog.Config{"cert": other.Cert}, false},
+
+		{"reality added empty", noReality, catalog.Config{"reality-opts": catalog.Config{}}, false},
+		{"reality added without key", noReality, catalog.Config{"reality-opts": catalog.Config{"short-id": "ab"}}, false},
+		{"reality added with key", noReality, catalog.Config{"reality-opts": catalog.Config{"public-key": auditWGPublic}}, true},
+		{"reality public key blank", reality, catalog.Config{"reality-opts": catalog.Config{"public-key": " "}}, false},
+		{"reality public key malformed", reality, catalog.Config{"reality-opts": catalog.Config{"public-key": "short"}}, false},
 	}
 	for _, key := range []string{"jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"} {
 		for label, v := range map[string]any{"text": "1", "bool": true, "negative": int64(-1), "too large": int64(1 << 40)} {
@@ -298,5 +328,54 @@ func TestCheckPatchKeepsUpstreamNodesRunnable(t *testing.T) {
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: err=%v, want ok=%v", tc.name, err, tc.ok)
 		}
+	}
+}
+
+func TestXrayOutboundSocketOptionBounds(t *testing.T) {
+	spec := auditBase("trojan")
+	spec["password"], spec["sni"] = "synthetic", "edge.invalid"
+	derived, _ := XrayFor(spec)
+	withSockopt := func(sockopt catalog.Config) catalog.Config {
+		out := maps.Clone(derived)
+		stream := maps.Clone(mapValue(out["streamSettings"]))
+		if stream == nil {
+			stream = catalog.Config{}
+		}
+		stream["sockopt"] = sockopt
+		out["streamSettings"] = stream
+		return out
+	}
+	for _, c := range []struct {
+		idle, interval int64
+		ok             bool
+	}{{-1, -1, true}, {-1, 0, true}, {0, -1, true}, {-1, 30, false}, {30, -1, false}, {30, 30, true}} {
+		err := CheckXrayOutbound(spec, withSockopt(catalog.Config{"tcpKeepAliveIdle": c.idle, "tcpKeepAliveInterval": c.interval}))
+		if (err == nil) != c.ok {
+			t.Errorf("keepalive idle %d interval %d: err=%v, want ok=%v", c.idle, c.interval, err, c.ok)
+		}
+	}
+	if err := CheckXrayOutbound(spec, withSockopt(catalog.Config{"tcpKeepAliveInterval": int64(-1)})); err != nil {
+		t.Errorf("a negative interval alone turns keepalive off: %v", err)
+	}
+	for _, key := range []string{"tcpUserTimeout", "tcpMaxSeg", "tcpWindowClamp", "tcpKeepAliveInterval", "tcpKeepAliveIdle", "tcpFastOpen"} {
+		if err := CheckXrayOutbound(spec, withSockopt(catalog.Config{key: int64(math.MaxInt32)})); err != nil {
+			t.Errorf("%s at MaxInt32: %v", key, err)
+		}
+		if err := CheckXrayOutbound(spec, withSockopt(catalog.Config{key: int64(math.MaxInt32) + 1})); err == nil {
+			t.Errorf("%s above MaxInt32 must be refused", key)
+		}
+	}
+	for key, value := range map[string]any{"tcpKeepAliveIdle": int64(math.MinInt32) - 1, "tcpFastOpen": int64(math.MinInt32) - 1} {
+		if err := CheckXrayOutbound(spec, withSockopt(catalog.Config{key: value})); err == nil {
+			t.Errorf("%s below MinInt32 must be refused", key)
+		}
+	}
+	for key, value := range map[string]any{"tcpFastOpen": int64(-1), "tcpKeepAliveIdle": int64(-1)} {
+		if err := CheckXrayOutbound(spec, withSockopt(catalog.Config{key: value})); err != nil {
+			t.Errorf("%s = -1 turns it off: %v", key, err)
+		}
+	}
+	if err := CheckXrayOutbound(spec, withSockopt(catalog.Config{"tcpFastOpen": true})); err != nil {
+		t.Errorf("tcpFastOpen as a boolean: %v", err)
 	}
 }

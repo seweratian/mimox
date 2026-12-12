@@ -310,10 +310,7 @@ func requiredFields(proto string) []string {
 // upstream nodes CheckNodeSpec does not pass as they came; it leaves
 // their other fields alone.
 func CheckPatchedFields(spec, patch Config) error {
-	proto := configString(spec, "type")
-	// reality-opts.public-key is required while reality-opts is kept; the
-	// walk reaches it only then.
-	required := append([]string{"server", "port", "reality-opts.public-key"}, requiredFields(proto)...)
+	required := append([]string{"server", "port"}, requiredFields(configString(spec, "type"))...)
 	var walk func(prefix string, patch, merged Config) error
 	walk = func(prefix string, patch, merged Config) error {
 		for key, written := range patch {
@@ -350,33 +347,8 @@ func CheckPatchedFields(spec, patch Config) error {
 			return err
 		}
 	}
-	removed := func(key string) bool { v, ok := patch[key]; return ok && v == nil }
-	switch proto {
-	case "wireguard":
-		if patch["amnezia-wg-option"] != nil {
-			if err := checkAmnezia(spec["amnezia-wg-option"]); err != nil {
-				return err
-			}
-		}
-		if patch["allowed-ips"] != nil {
-			if err := checkAllowedIPs(spec); err != nil {
-				return err
-			}
-		}
-		if removed("ip") || removed("ipv6") {
-			if err := checkInterfaceAddresses(spec); err != nil {
-				return err
-			}
-		}
-	case "openvpn":
-		if removed("username") || removed("cert") || removed("key") {
-			if (configString(spec, "cert") == "") != (configString(spec, "key") == "") {
-				return errors.New("OpenVPN cert and key go together")
-			}
-			if !OpenVPNHasAuth(spec) {
-				return errors.New("OpenVPN needs a username or a client certificate and key")
-			}
-		}
+	if err := checkPatchedEssentials(spec, patch); err != nil {
+		return err
 	}
 	if raw, ok := patch[FrontProxyKey]; ok && raw != nil {
 		if err := checkFrontProxy(spec[FrontProxyKey]); err != nil {
@@ -385,6 +357,62 @@ func CheckPatchedFields(spec, patch Config) error {
 	}
 	if spec[FrontProxyKey] != nil && spec["dialer-proxy"] != nil {
 		return errors.New("a node has either dialer-proxy or an embedded front proxy, not both")
+	}
+	return nil
+}
+
+// checkPatchedEssentials checks the edited node as a whole wherever patch
+// touched what it needs to reach its server: a kept REALITY block has a
+// valid public key, a WireGuard node a valid interface address, allowed
+// IPs and AmneziaWG values, and an OpenVPN node a username or a client
+// cert and key that belong together.
+func checkPatchedEssentials(spec, patch Config) error {
+	touched := func(keys ...string) bool {
+		for _, key := range keys {
+			if _, ok := patch[key]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	if touched("reality-opts") && spec["reality-opts"] != nil {
+		opts, isMap := spec["reality-opts"].(Config)
+		if !isMap {
+			return errors.New("reality-opts must be a mapping")
+		}
+		if err := checkRealityKey(configString(opts, "public-key")); err != nil {
+			return err
+		}
+	}
+	switch configString(spec, "type") {
+	case "wireguard":
+		if touched("ip", "ipv6") {
+			if err := checkInterfaceAddresses(spec); err != nil {
+				return err
+			}
+		}
+		if touched("allowed-ips") {
+			if err := checkAllowedIPs(spec); err != nil {
+				return err
+			}
+		}
+		if patch["amnezia-wg-option"] != nil {
+			return checkAmnezia(spec["amnezia-wg-option"])
+		}
+	case "openvpn":
+		if !touched("username", "cert", "key") {
+			return nil
+		}
+		cert, key := configString(spec, "cert"), configString(spec, "key")
+		if (cert == "") != (key == "") {
+			return errors.New("OpenVPN cert and key go together")
+		}
+		if !OpenVPNHasAuth(spec) {
+			return errors.New("OpenVPN needs a username or a client certificate and key")
+		}
+		if cert != "" && touched("cert", "key") {
+			return checkClientPair(cert, key)
+		}
 	}
 	return nil
 }

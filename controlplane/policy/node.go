@@ -77,7 +77,8 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 
 // xrayExtensions are the outbound paths an Xray outbound given by hand may
 // set or leave out apart from what mihomoSpec derives, with the kind of
-// value each takes (a negative keepalive turns it off): tuning that keeps
+// value each takes (Xray reads sockopt numbers as int32; a negative
+// keepalive or fast open turns it off): tuning that keeps
 // the node's endpoint, identity, security and network path. A "*" stands
 // for a list index; "tree" covers
 // everything under the path. Socket options are listed one by one, so
@@ -87,7 +88,7 @@ var xrayExtensions = map[string]string{
 	"streamSettings.realitySettings.spiderX": "text", "settings.vnext.*.users.*.level": "int", "settings.servers.*.level": "int",
 	"settings.noKernelTun":               "bool",
 	"streamSettings.sockopt.tcpFastOpen": "boolint", "streamSettings.sockopt.tcpNoDelay": "bool", "streamSettings.sockopt.tcpMptcp": "bool",
-	"streamSettings.sockopt.tcpKeepAliveInterval": "int", "streamSettings.sockopt.tcpKeepAliveIdle": "int",
+	"streamSettings.sockopt.tcpKeepAliveInterval": "int32", "streamSettings.sockopt.tcpKeepAliveIdle": "int32",
 	"streamSettings.sockopt.tcpUserTimeout": "uint", "streamSettings.sockopt.tcpMaxSeg": "uint", "streamSettings.sockopt.tcpWindowClamp": "uint",
 	"streamSettings.sockopt.tcpCongestion": "text", "streamSettings.sockopt.domainStrategy": "text",
 }
@@ -119,22 +120,36 @@ func CheckXrayOutbound(spec, given catalog.Config) error {
 			return fmt.Errorf("xrayOutbound %s has the wrong kind of value", path)
 		}
 	}
+	return checkKeepAlive(mapValue(mapValue(given["streamSettings"])["sockopt"]))
+}
+
+// checkKeepAlive refuses what Xray refuses: a negative keepalive value,
+// which turns keepalive off, next to a positive one. An absent value is 0.
+func checkKeepAlive(sockopt catalog.Config) error {
+	idle, _ := sockopt["tcpKeepAliveIdle"].(int64)
+	interval, _ := sockopt["tcpKeepAliveInterval"].(int64)
+	if idle < 0 && interval > 0 || interval < 0 && idle > 0 {
+		return errors.New("xrayOutbound sockopt tcpKeepAliveIdle and tcpKeepAliveInterval cannot be negative and positive together")
+	}
 	return nil
 }
 
 func valueOfKind(v any, kind string) bool {
 	_, isBool := v.(bool)
 	n, isInt := v.(int64)
+	inInt32 := isInt && n >= math.MinInt32 && n <= math.MaxInt32
 	_, isText := v.(string)
 	switch kind {
 	case "bool":
 		return isBool
 	case "int":
 		return isInt
+	case "int32":
+		return inInt32
 	case "uint":
-		return isInt && n >= 0
+		return inInt32 && n >= 0
 	case "boolint":
-		return isBool || isInt
+		return isBool || inInt32
 	case "text":
 		return isText
 	}
