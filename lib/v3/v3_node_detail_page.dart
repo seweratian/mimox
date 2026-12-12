@@ -74,7 +74,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       initial: n.remark ?? '',
       hint: n.name,
     );
-    if (v == null) return;
+    if (v == null || !mounted) return;
     await _apply(
       () => v.trim().isEmpty
           ? c.updateNode(n.id, clearRemark: true)

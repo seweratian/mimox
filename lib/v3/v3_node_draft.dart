@@ -30,7 +30,7 @@ enum NodeProto {
       values.where((p) => p.type == type).firstOrNull;
 }
 
-enum NodeNet { tcp, ws, httpupgrade, grpc, http, xhttp }
+enum NodeNet { tcp, ws, httpupgrade, grpc, http, h2, xhttp }
 
 enum NodeSec { none, tls, reality }
 
@@ -39,9 +39,11 @@ const ssCiphers = [
   '2022-blake3-aes-256-gcm',
   '2022-blake3-chacha20-poly1305',
   'aes-128-gcm',
+  'aes-192-gcm',
   'aes-256-gcm',
   'chacha20-ietf-poly1305',
   'xchacha20-ietf-poly1305',
+  'none',
 ];
 const vmessCiphers = ['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none'];
 const fingerprints = ['chrome', 'firefox', 'safari', 'ios', 'edge', 'random'];
@@ -49,7 +51,6 @@ const xhttpModes = ['auto', 'packet-up', 'stream-up', 'stream-one'];
 const httpMethods = ['', 'GET', 'POST', 'HEAD', 'PUT'];
 const tuicCongestion = ['bbr', 'cubic', 'new_reno'];
 const tuicUdpModes = ['native', 'quic'];
-const ssObfsModes = ['', 'http', 'tls'];
 const ovpnProtos = ['udp', 'tcp'];
 const ovpnCiphers = [
   'AES-256-GCM',
@@ -69,7 +70,23 @@ const frontProxyTypes = ['', 'http', 'https', 'socks5'];
 /// The WireGuard default: the whole tunnel.
 const wgFullTunnel = '0.0.0.0/0, ::/0';
 
-const _awgKeys = ['jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4'];
+/// AmneziaWG fields and their largest value, as mimoxd checks them.
+const _awgLimits = {
+  'jc': 128,
+  'jmin': 1280,
+  'jmax': 1280,
+  's1': 1280,
+  's2': 1280,
+  'h1': 4294967295,
+  'h2': 4294967295,
+  'h3': 4294967295,
+  'h4': 4294967295,
+};
+final _awgKeys = _awgLimits.keys.toList();
+
+/// The Shadowsocks plugin choice that keeps a plugin the form does not
+/// edit (v2ray-plugin, shadow-tls) as it is.
+const ssKeepPlugin = 'keep';
 
 /// Transports a protocol can use (empty: the protocol has its own).
 List<NodeNet> netsOf(NodeProto p) => switch (p) {
@@ -104,34 +121,6 @@ List<NodeSec> secsOf(NodeProto p, NodeNet n) {
 bool hasBuiltinTls(NodeProto p) =>
     p == NodeProto.hysteria2 || p == NodeProto.tuic || p == NodeProto.anytls;
 
-/// Nested mappings and the sub-fields the form writes; an edit keeps any
-/// other sub-field the node had.
-const _formSubFields = {
-  'ws-opts': ['path', 'headers', 'v2ray-http-upgrade'],
-  'grpc-opts': ['grpc-service-name'],
-  'http-opts': ['method', 'path', 'headers'],
-  'xhttp-opts': ['path', 'host', 'mode'],
-  'reality-opts': ['public-key', 'short-id'],
-  'ech-opts': ['enable', 'config', 'query-server-name'],
-  'plugin-opts': ['mode', 'host'],
-  'amnezia-wg-option': _awgKeys,
-  'x-front-proxy': ['type', 'server', 'port', 'username', 'password', 'tls'],
-};
-
-/// Every top-level field the form writes for some protocol.
-const _formFields = {
-  'name', 'type', 'server', 'port', 'udp', 'uuid', 'flow', //
-  'cipher', 'password', 'username', 'network', 'tls', 'servername', 'sni',
-  'client-fingerprint', 'alpn', 'skip-cert-verify', 'fingerprint',
-  'reality-opts', 'ech-opts', 'ws-opts', 'grpc-opts', 'http-opts',
-  'xhttp-opts', 'plugin', 'plugin-opts', 'ports', 'hop-interval', 'obfs',
-  'obfs-password', 'up', 'down', 'congestion-controller', 'udp-relay-mode',
-  'private-key', 'public-key', 'pre-shared-key', 'ip', 'ipv6',
-  'allowed-ips', 'reserved', 'mtu', 'persistent-keepalive',
-  'amnezia-wg-option', 'proto', 'auth', 'ca', 'cert', 'key', 'tls-auth',
-  'tls-crypt', 'tls-crypt-v2', 'key-direction', 'x-front-proxy',
-};
-
 class V3NodeDraft {
   V3NodeDraft();
 
@@ -140,14 +129,24 @@ class V3NodeDraft {
 
   // credentials
   String uuid = '', password = '', username = '';
-  String ssCipher = ssCiphers.first, vmessCipher = 'auto';
+  String ssCipher = ssCiphers.first, vmessCipher = 'auto', vmessAlterId = '';
+
+  /// '' (no plugin), obfs 'http' / 'tls', or [ssKeepPlugin].
   String ssObfs = '', ssObfsHost = '';
+
+  /// A plugin the form does not edit, kept as read.
+  String ssOtherPlugin = '';
+  Object? ssOtherOpts;
   bool vision = false;
 
   // transport
   NodeNet net = NodeNet.tcp;
   String path = '', host = '', serviceName = '', xhttpMode = 'auto';
   String httpMethod = '';
+
+  /// HTTP and HTTP/2 paths and hosts after the first, which the form
+  /// shows; kept as read.
+  List<String> morePaths = const [], moreHosts = const [];
 
   // security
   NodeSec sec = NodeSec.reality;
@@ -183,6 +182,14 @@ class V3NodeDraft {
   String frontType = '', frontServer = '', frontPort = '';
   String frontUser = '', frontPassword = '';
 
+  /// What the form wrote for the node as it was read; an edit changes
+  /// only what differs from it (see [applyTo]).
+  Map<String, Object?>? _origin;
+
+  /// The node's first problem as it was read, which an edit of an
+  /// upstream node leaves for mimoxd to judge.
+  String? originProblem;
+
   /// Reads a stored spec back into the form. Fields the form does not show
   /// stay in the spec and come back through [applyTo].
   factory V3NodeDraft.fromSpec(Map<String, dynamic> s) {
@@ -204,12 +211,20 @@ class V3NodeDraft {
       case NodeProto.shadowsocks:
         d.ssCipher = _str(s['cipher'], ssCiphers.first);
         final opts = _map(s['plugin-opts']);
-        if (s['plugin'] == 'obfs') {
+        final plugin = _str(s['plugin']);
+        if (plugin == 'obfs') {
           d.ssObfs = _str(opts['mode']);
           d.ssObfsHost = _str(opts['host']);
+        } else if (plugin.isNotEmpty) {
+          d
+            ..ssObfs = ssKeepPlugin
+            ..ssOtherPlugin = plugin
+            ..ssOtherOpts = s['plugin-opts'];
         }
       case NodeProto.vmess:
-        d.vmessCipher = _str(s['cipher'], 'auto');
+        d
+          ..vmessCipher = _str(s['cipher'], 'auto')
+          ..vmessAlterId = _str(s['alterId']);
       case NodeProto.hysteria2:
         d
           ..hopPorts = _str(s['ports'])
@@ -264,6 +279,7 @@ class V3NodeDraft {
         'ws' => NodeNet.ws,
         'grpc' => NodeNet.grpc,
         'http' => NodeNet.http,
+        'h2' => NodeNet.h2,
         'xhttp' => NodeNet.xhttp,
         _ => NodeNet.tcp,
       };
@@ -286,10 +302,21 @@ class V3NodeDraft {
           d.serviceName = _str(_map(s['grpc-opts'])['grpc-service-name']);
         case NodeNet.http:
           final o = _map(s['http-opts']);
+          final paths = _list(o['path']);
+          final hosts = _list(_map(o['headers'])['Host']);
           d
             ..httpMethod = _str(o['method'])
-            ..path = _list(o['path']).firstOrNull ?? ''
-            ..host = _list(_map(o['headers'])['Host']).firstOrNull ?? '';
+            ..path = paths.firstOrNull ?? ''
+            ..morePaths = paths.skip(1).toList()
+            ..host = hosts.firstOrNull ?? ''
+            ..moreHosts = hosts.skip(1).toList();
+        case NodeNet.h2:
+          final o = _map(s['h2-opts']);
+          final hosts = _list(o['host']);
+          d
+            ..path = _str(o['path'])
+            ..host = hosts.firstOrNull ?? ''
+            ..moreHosts = hosts.skip(1).toList();
         case NodeNet.xhttp:
           final o = _map(s['xhttp-opts']);
           d
@@ -316,6 +343,9 @@ class V3NodeDraft {
         ..frontPassword = _str(front['password']);
     }
     d.normalize();
+    d
+      .._origin = d.toSpec()
+      ..originProblem = d.problem;
     return d;
   }
 
@@ -359,6 +389,15 @@ class V3NodeDraft {
       ? 'servername'
       : 'sni';
 
+  /// [wgReserved] as three bytes; null when it is not that.
+  List<int>? get reserved {
+    final parts = wgReserved.split(',').map((b) => int.tryParse(b.trim()));
+    return parts.length == 3 &&
+            parts.every((b) => b != null && b >= 0 && b <= 255)
+        ? [for (final b in parts) b!]
+        : null;
+  }
+
   List<String> get allowedIps => [
     for (final e in wgAllowedIps.split(','))
       if (e.trim().isNotEmpty) e.trim(),
@@ -376,26 +415,54 @@ class V3NodeDraft {
       case NodeProto.tuic:
         if (!_uuid.hasMatch(uuid.trim())) return tr('UUID 格式不对');
         if (password.isEmpty) return tr('请填写密码');
-      case NodeProto.trojan ||
-          NodeProto.shadowsocks ||
-          NodeProto.hysteria2 ||
-          NodeProto.anytls:
+      case NodeProto.shadowsocks:
+        if (ssCipher != 'none' && password.isEmpty) return tr('请填写密码');
+      case NodeProto.trojan || NodeProto.anytls:
         if (password.isEmpty) return tr('请填写密码');
+      case NodeProto.hysteria2:
+        if (password.isEmpty) return tr('请填写密码');
+        final hop = hopInterval.trim();
+        if (hop.isNotEmpty) {
+          final m = RegExp(r'^(\d+)(?:-(\d+))?$').firstMatch(hop);
+          final low = int.tryParse(m?[1] ?? '') ?? 0;
+          final high = int.tryParse(m?[2] ?? '') ?? low;
+          if (low < 5 || high < low) {
+            return tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60');
+          }
+          if (hopPorts.trim().isEmpty) return tr('设置跳跃间隔时需要填写端口跳跃');
+        }
       case NodeProto.wireguard:
         if (wgPrivateKey.trim().isEmpty) return tr('请填写本机私钥');
         if (wgPeerPublicKey.trim().isEmpty) return tr('请填写对端公钥');
         if (wgAddress4.trim().isEmpty && wgAddress6.trim().isEmpty) {
           return tr('请填写本机 IPv4 或 IPv6 地址，例如 10.0.0.2');
         }
+        if (wgAddress4.trim().isNotEmpty &&
+            !_interfaceAddress(wgAddress4.trim(), v6: false)) {
+          return tr('本机 IPv4 地址不对，例如 10.0.0.2');
+        }
+        if (wgAddress6.trim().isNotEmpty &&
+            !_interfaceAddress(wgAddress6.trim(), v6: true)) {
+          return tr('本机 IPv6 地址不对，例如 fd00::2');
+        }
         if (allowedIps.isEmpty) return tr('请填写允许的 IP，例如 0.0.0.0/0, ::/0');
-        if (allowedIps.any((e) => !_cidr.hasMatch(e))) {
+        if (!allowedIps.every(_isCidr)) {
           return tr('允许的 IP 要写成 CIDR，例如 10.0.0.0/8');
         }
-        for (final k in _awgKeys) {
+        if (wgReserved.trim().isNotEmpty && reserved == null) {
+          return tr('Reserved 要写成 3 个 0–255 的整数，例如 1,2,3');
+        }
+        for (final MapEntry(key: k, value: limit) in _awgLimits.entries) {
           final v = awg[k]!.trim();
-          if (v.isNotEmpty && int.tryParse(v) == null) {
-            return tr('AmneziaWG {0} 必须填写整数', [k.toUpperCase()]);
+          final n = int.tryParse(v);
+          if (v.isNotEmpty && (n == null || n < 0 || n > limit)) {
+            return tr('AmneziaWG {0} 要填 0–{1} 的整数', [k.toUpperCase(), limit]);
           }
+        }
+        final jmin = int.tryParse(awg['jmin']!.trim());
+        final jmax = int.tryParse(awg['jmax']!.trim());
+        if (jmin != null && jmax != null && jmin > jmax) {
+          return tr('AmneziaWG JMIN 不能大于 JMAX');
         }
       case NodeProto.openvpn:
         if (!ovpnCa.contains('-----BEGIN')) {
@@ -448,6 +515,7 @@ class V3NodeDraft {
         s
           ..['uuid'] = uuid.trim()
           ..['cipher'] = vmessCipher;
+        integer('alterId', vmessAlterId);
       case NodeProto.trojan || NodeProto.anytls || NodeProto.hysteria2:
         s['password'] = password;
       case NodeProto.tuic:
@@ -460,7 +528,10 @@ class V3NodeDraft {
         s
           ..['cipher'] = ssCipher
           ..['password'] = password;
-        if (ssObfs.isNotEmpty) {
+        if (ssObfs == ssKeepPlugin) {
+          s['plugin'] = ssOtherPlugin;
+          if (ssOtherOpts != null) s['plugin-opts'] = ssOtherOpts;
+        } else if (ssObfs.isNotEmpty) {
           s
             ..['plugin'] = 'obfs'
             ..['plugin-opts'] = {
@@ -478,11 +549,7 @@ class V3NodeDraft {
         text('ipv6', wgAddress6);
         integer('mtu', wgMtu);
         integer('persistent-keepalive', wgKeepalive);
-        final reserved = [
-          for (final b in wgReserved.split(','))
-            if (b.trim().isNotEmpty) int.tryParse(b.trim()) ?? b.trim(),
-        ];
-        if (reserved.isNotEmpty) s['reserved'] = reserved;
+        if (reserved case final r?) s['reserved'] = r;
         final opts = {
           for (final k in _awgKeys) k: ?int.tryParse(awg[k]!.trim()),
         };
@@ -514,12 +581,14 @@ class V3NodeDraft {
         text('client-fingerprint', fingerprint);
       }
     }
-    if (usesTls) {
+    if (usesTls || usesReality) {
       final alpns = [
         for (final a in alpn.split(','))
           if (a.trim().isNotEmpty) a.trim(),
       ];
       if (alpns.isNotEmpty) s['alpn'] = alpns;
+    }
+    if (usesTls) {
       text('fingerprint', pinSha256.replaceAll(':', ''));
       if (insecure) s['skip-cert-verify'] = true;
       if (echEnable) {
@@ -533,7 +602,8 @@ class V3NodeDraft {
     }
     if (proto == NodeProto.hysteria2) {
       text('ports', hopPorts);
-      integer('hop-interval', hopInterval);
+      // mimoxd takes it as text: "30" or a range "30-60".
+      text('hop-interval', hopInterval);
       if (obfsPassword.isNotEmpty) {
         s
           ..['obfs'] = 'salamander'
@@ -581,12 +651,18 @@ class V3NodeDraft {
           ..['network'] = 'http'
           ..['http-opts'] = {
             if (httpMethod.isNotEmpty) 'method': httpMethod,
-            'path': [path.trim().isEmpty ? '/' : path.trim()],
+            'path': [path.trim().isEmpty ? '/' : path.trim(), ...morePaths],
             if (host.trim().isNotEmpty)
               'headers': {
-                'Host': [host.trim()],
+                'Host': [host.trim(), ...moreHosts],
               },
           };
+      case NodeNet.h2:
+        s['network'] = 'h2';
+        opts('h2-opts', {
+          if (host.trim().isNotEmpty) 'host': [host.trim(), ...moreHosts],
+          if (path.trim().isNotEmpty) 'path': path.trim(),
+        });
       case NodeNet.xhttp:
         s
           ..['network'] = 'xhttp'
@@ -606,35 +682,71 @@ class V3NodeDraft {
     }
   }
 
-  /// [effective] (the node as it runs) with the form's fields replaced by
-  /// [toSpec]: fields and sub-fields the form does not write are kept.
-  Map<String, Object?> applyTo(Map<String, dynamic> effective) {
-    final next = toSpec();
-    final out = <String, Object?>{
-      for (final e in effective.entries)
-        if (!_formFields.contains(e.key) ||
-            (e.key == 'udp' && !udpConfigurable) ||
-            (e.key == 'tls' && proto == NodeProto.trojan))
-          e.key: e.value,
-    };
-    for (final e in next.entries) {
-      final keep = _formSubFields[e.key];
-      final old = effective[e.key];
-      out[e.key] = keep != null && old is Map && e.value is Map
-          ? {
-              for (final o in old.entries)
-                if (!keep.contains(o.key)) o.key: o.value,
-              ...e.value! as Map,
-            }
-          : e.value;
-    }
-    return out;
-  }
+  /// [effective] (the node as it runs) with what the form changed since
+  /// it was read: a field the form writes as it read it keeps the node's
+  /// own value (an explicit false, an omitted default, a header or plugin
+  /// the form does not show), so an edit touches only what the user did.
+  Map<String, Object?> applyTo(Map<String, dynamic> effective) =>
+      _carry(effective, _origin ?? const {}, toSpec());
 
   static final _uuid = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
-  static final _cidr = RegExp(r'^[0-9A-Fa-f:.]+/\d{1,3}$');
+}
+
+/// An IP address of its family; with [prefix], one with a prefix length.
+bool _isAddress(String s, {required bool v6}) {
+  try {
+    v6 ? Uri.parseIPv6Address(s) : Uri.parseIPv4Address(s);
+    return v6 ? s.contains(':') : true;
+  } on FormatException {
+    return false;
+  }
+}
+
+/// A WireGuard interface address: a host of its family, with or without a
+/// prefix length (mimoxd reads the address of a prefix).
+bool _interfaceAddress(String s, {required bool v6}) {
+  final slash = s.indexOf('/');
+  if (slash < 0) return _isAddress(s, v6: v6);
+  final bits = int.tryParse(s.substring(slash + 1));
+  return bits != null &&
+      bits >= 0 &&
+      bits <= (v6 ? 128 : 32) &&
+      _isAddress(s.substring(0, slash), v6: v6);
+}
+
+/// A CIDR prefix of either family.
+bool _isCidr(String s) {
+  final slash = s.indexOf('/');
+  return slash > 0 &&
+      _interfaceAddress(s, v6: s.contains(':')) &&
+      s.substring(slash + 1).isNotEmpty;
+}
+
+/// [effective] with the changes from [origin] to [next]: a key the two
+/// agree on keeps [effective]'s value; a changed mapping is merged key by
+/// key, so keys the form never wrote survive.
+Map<String, Object?> _carry(Map effective, Map origin, Map next) {
+  final out = Map<String, Object?>.of(effective.cast<String, Object?>());
+  for (final k in {...origin.keys, ...next.keys}) {
+    final inOrigin = origin.containsKey(k), inNext = next.containsKey(k);
+    final o = origin[k], n = next[k], e = out[k];
+    if (inOrigin == inNext && _same(o, n)) continue;
+    if (e is Map && (o is Map || !inOrigin) && (n is Map || !inNext)) {
+      final merged = _carry(e, (o ?? const {}) as Map, (n ?? const {}) as Map);
+      if (merged.isEmpty && !inNext) {
+        out.remove(k);
+      } else {
+        out[k as String] = merged;
+      }
+    } else if (!inNext) {
+      out.remove(k);
+    } else {
+      out[k as String] = n;
+    }
+  }
+  return out;
 }
 
 String _str(Object? v, [String fallback = '']) =>

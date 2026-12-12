@@ -526,4 +526,178 @@ void main() {
     addTearDown(unix.close);
     expect((await unix.hello()).version, 'v1');
   }, skip: Platform.isWindows ? 'mimoxd uses loopback TCP on Windows' : false);
+
+  test('the node editor routes send and read exact 64-bit IDs and pass '
+      'refusals through', () async {
+    const big = '9223372036854775801';
+    const lib = '9007199254740997';
+    daemon.handlers['/v1/nodes/detail'] = (_) => (
+      200,
+      {
+        'id': big,
+        'ownerProfileId': lib,
+        'name': 'Tokyo',
+        'type': 'vless',
+        'source': 'user',
+        'engine': 'auto',
+        'needsReview': true,
+        'mihomoSpec': {'type': 'vless', 'server': 'a.invalid'},
+        'userPatch': {'port': 8443},
+        'usableEngines': ['mihomo', 'xray'],
+      },
+    );
+    final d = await client.nodeDetail(big);
+    expect(daemon.requests['/v1/nodes/detail']!.single, {'nodeId': big});
+    expect(d.node.id, big);
+    expect(d.node.ownerProfileId, lib);
+    expect(d.node.needsReview, isTrue);
+    expect(d.mihomoSpec, {'type': 'vless', 'server': 'a.invalid'});
+    expect(d.userPatch, {'port': 8443});
+    expect(d.usableEngines, ['mihomo', 'xray']);
+
+    daemon.handlers['/v1/library/node'] = (_) =>
+        (201, {'libraryId': lib, 'nodeId': big, 'engine': 'xray'});
+    final created = await client.createLibraryNode(
+      {'type': 'trojan', 'server': 't.invalid', 'port': 443},
+      engine: 'xray',
+      pick: true,
+    );
+    expect(daemon.requests['/v1/library/node']!.single, {
+      'mihomoSpec': {'type': 'trojan', 'server': 't.invalid', 'port': 443},
+      'engine': 'xray',
+      'pick': true,
+    });
+    expect(
+      (created.libraryId, created.nodeId, created.engine),
+      (lib, big, 'xray'),
+    );
+    // Automatic: no engine field at all.
+    await client.createLibraryNode(const {'type': 'ss'}, pick: false);
+    expect(daemon.requests['/v1/library/node']!.last, {
+      'mihomoSpec': {'type': 'ss'},
+      'pick': false,
+    });
+
+    daemon.handlers['/v1/nodes/update'] = (_) => (200, <String, Object?>{});
+    await client.updateNode(
+      big,
+      clearRemark: true,
+      userPatch: (value: null),
+      needsReview: false,
+    );
+    await client.updateNode(
+      big,
+      remark: 'Mine',
+      userPatch: (value: {'port': 8443, 'x-front-proxy': null}),
+      engine: 'mihomo',
+    );
+    final updates = daemon.requests['/v1/nodes/update']!;
+    // Explicit nulls reach the daemon: they clear.
+    expect(updates[0], {
+      'nodeId': big,
+      'remark': null,
+      'userPatch': null,
+      'needsReview': false,
+    });
+    expect(updates[0].containsKey('userPatch'), isTrue);
+    expect(updates[1], {
+      'nodeId': big,
+      'remark': 'Mine',
+      'userPatch': {'port': 8443, 'x-front-proxy': null},
+      'engine': 'mihomo',
+    });
+
+    daemon.handlers['/v1/nodes/delete'] = (_) => (200, <String, Object?>{});
+    await client.deleteNode(big);
+    expect(daemon.requests['/v1/nodes/delete']!.single, {'nodeId': big});
+
+    daemon.handlers['/v1/nodes/export'] = (_) => (
+      200,
+      {
+        'link': 'vless://redacted@a.invalid:443#Tokyo',
+        'yaml': 'type: vless\n',
+        'lostFields': ['ip-version'],
+      },
+    );
+    final e = await client.exportNode(big);
+    expect(daemon.requests['/v1/nodes/export']!.single, {'nodeId': big});
+    expect(e.link, 'vless://redacted@a.invalid:443#Tokyo');
+    expect(e.yaml, 'type: vless\n');
+    expect(e.lostFields, ['ip-version']);
+
+    daemon.handlers['/v1/profiles/refresh'] = (_) => (
+      200,
+      {
+        'matched': 2,
+        'inserted': 0,
+        'reviewCount': 2,
+        'reviewNodeIds': [big, '9007199254740999'],
+      },
+    );
+    final r = await client.refreshProfile(bigProfile);
+    expect(daemon.requests['/v1/profiles/refresh']!.single, {
+      'profileId': bigProfile,
+    });
+    expect(r.reviewNodeIds, [big, '9007199254740999']);
+    // A number would have lost digits: refused, not rounded.
+    daemon.handlers['/v1/profiles/refresh'] = (_) => (
+      200,
+      {
+        'reviewNodeIds': [9007199254740999],
+      },
+    );
+    await expectLater(client.refreshProfile(bigProfile), throwsFormatException);
+
+    Future<void> refused(
+      String path,
+      int status,
+      String code,
+      Future<void> Function() call,
+    ) async {
+      daemon.handlers[path] = (_) => (status, {'code': code, 'message': 'no'});
+      await expectLater(
+        call(),
+        throwsA(
+          isA<V3ApiException>()
+              .having((e) => e.status, 'status', status)
+              .having((e) => e.code, 'code', code),
+        ),
+      );
+    }
+
+    await refused('/v1/nodes/export', 409, 'NotExportable', () async {
+      try {
+        await client.exportNode(big);
+      } on V3ApiException catch (e) {
+        expect(e.notExportable, isTrue);
+        rethrow;
+      }
+    });
+    await refused('/v1/nodes/delete', 409, 'ProfileInUse', () async {
+      try {
+        await client.deleteNode(big);
+      } on V3ApiException catch (e) {
+        expect(e.profileInUse, isTrue);
+        rethrow;
+      }
+    });
+    await refused(
+      '/v1/nodes/delete',
+      409,
+      'NotOwnNode',
+      () => client.deleteNode(big),
+    );
+    await refused(
+      '/v1/library/node',
+      400,
+      'InvalidRequest',
+      () => client.createLibraryNode(const {'type': 'vless'}, pick: false),
+    );
+    await refused(
+      '/v1/nodes/update',
+      400,
+      'InvalidRequest',
+      () => client.updateNode(big, userPatch: (value: {'type': 'ss'})),
+    );
+  });
 }

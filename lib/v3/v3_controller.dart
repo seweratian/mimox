@@ -875,10 +875,6 @@ class V3Controller extends ChangeNotifier {
     bool? needsReview,
   }) async {
     var ok = false;
-    // A change to what a node runs reaches every list that shows it.
-    final reload = userPatch != null || engine != null || needsReview != null
-        ? _loadProfiles
-        : _reloadShown;
     await _guard(() async {
       await api.updateNode(
         nodeId,
@@ -890,7 +886,9 @@ class V3Controller extends ChangeNotifier {
         engine: engine,
         needsReview: needsReview,
       );
-      await reload();
+      // Every list that shows the node (the library, open subscription
+      // cards, the proxies page's favourites) reads it again.
+      await _loadProfiles();
       ok = true;
     });
     return ok;

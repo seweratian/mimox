@@ -486,7 +486,6 @@ const en = <String, String>{
   '需要安装 MimoX 服务': 'The MimoX service is needed',
   '高级': 'Advanced',
   '高级：显示全部开发和调试入口': 'Advanced: shows every development and debugging entry',
-  'AmneziaWG {0} 必须填写整数': 'AmneziaWG {0} must be an integer',
   'AmneziaWG 混淆参数（可选，仅 mihomo）':
       'AmneziaWG obfuscation (optional, mihomo only)',
   'Base64 密钥（{0} 字节）': 'Base64 key ({0} bytes)',
@@ -529,7 +528,6 @@ const en = <String, String>{
   '传输方式': 'Transport',
   '伪装域名': 'Camouflage domain',
   '伪装混淆': 'Camouflage',
-  '伪装类型（HTTP / TLS 混淆）': 'Camouflage type (HTTP / TLS obfs)',
   '保存后标记为已确认': 'Mark as confirmed on save',
   '保活间隔（秒，可不填）': 'Keepalive interval (seconds, optional)',
   '保留你对节点的修改？': 'Keep your edits to these nodes?',
@@ -639,7 +637,6 @@ const en = <String, String>{
       'Enter the local IPv4 or IPv6 address, e.g. 10.0.0.2',
   '请填写本机私钥': 'Enter the local private key',
   '路径': 'Path',
-  '跳跃间隔（秒）': 'Hop interval (seconds)',
   '跳过证书验证': 'Skip certificate verification',
   '运行内核': 'Core',
   '还原为订阅原始值': 'Restore the subscription values',
@@ -660,4 +657,26 @@ const en = <String, String>{
   '默认顺序': 'Default order',
   '（不使用）': '(none)',
   '（不设置）': '(not set)',
+  'AmneziaWG JMIN 不能大于 JMAX': 'AmneziaWG JMIN must not exceed JMAX',
+  'AmneziaWG {0} 要填 0–{1} 的整数':
+      'AmneziaWG {0} must be a whole number from 0 to {1}',
+  'Reserved 要写成 3 个 0–255 的整数，例如 1,2,3':
+      'Reserved must be three numbers from 0 to 255, e.g. 1,2,3',
+  'alterId（可不填，默认 0）': 'alterId (optional, 0 by default)',
+  '保留 {0}（参数不变）': 'Keep {0} (settings unchanged)',
+  '其余的路径和 Host 保持不变：{0}': 'The other paths and hosts stay as they are: {0}',
+  '如 30 或 30-60；需要端口跳跃': 'e.g. 30 or 30-60; needs port hopping',
+  '插件': 'Plugin',
+  '无插件': 'No plugin',
+  '显示': 'Show',
+  '隐藏': 'Hide',
+  '本机 IPv4 地址不对，例如 10.0.0.2':
+      'The local IPv4 address is not valid, e.g. 10.0.0.2',
+  '本机 IPv6 地址不对，例如 fd00::2':
+      'The local IPv6 address is not valid, e.g. fd00::2',
+  '设置跳跃间隔时需要填写端口跳跃': 'A hop interval needs port hopping',
+  '跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60': 'The hop interval must be at least 5 seconds, as a number or a range, e.g. 30 or 30-60',
+  '跳跃间隔（秒，可不填）': 'Hop interval (seconds, optional)',
+  '这次更新有 {0} 个节点待确认，需要管理员在节点编辑器里确认': 'This update left {0} nodes to review; an administrator confirms them in the node editor',
+  '需要管理员在节点编辑器里确认': 'An administrator confirms these in the node editor',
 };

@@ -44,6 +44,11 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
 
   V3Controller get c => widget.c;
 
+  String? get _problem => switch (_edit) {
+    final e? => e.problem,
+    null => d.problem,
+  };
+
   void _change(void Function() f) => setState(() {
     f();
     d.normalize();
@@ -51,7 +56,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
   });
 
   Future<void> _save() async {
-    final problem = d.problem;
+    final problem = _problem;
     if (problem != null) {
       setState(() => _showErrors = true);
       snack(context, problem);
@@ -89,7 +94,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    final problem = d.problem;
+    final problem = _problem;
     final error = _refused ?? (_showErrors ? problem : null);
     final editing = widget.editing;
     return Scaffold(
@@ -206,6 +211,15 @@ class V3NodeEdit {
   final V3NodeDetail detail;
   final Map<String, Object?> _effective;
   late final V3NodeDraft draft;
+
+  /// What blocks saving. A subscription node may carry a field the form
+  /// would refuse (a malformed UUID upstream); left as it was, that is for
+  /// mimoxd to judge, and only what the user broke blocks the save. A new
+  /// or own node is checked whole.
+  String? get problem {
+    final p = draft.problem;
+    return detail.node.source != 'user' && p == draft.originProblem ? null : p;
+  }
 
   /// The new userPatch; null when the edit gives back the upstream spec.
   Map<String, Object?>? patch() {

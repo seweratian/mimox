@@ -15,6 +15,7 @@ import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_node_builder_page.dart';
 import 'package:mimox/v3/v3_node_detail_page.dart';
 import 'package:mimox/v3/v3_node_draft.dart';
+import 'package:mimox/v3/v3_patch_review.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -52,6 +53,7 @@ class _Api implements V3Api {
   final engines = <String, String>{'1': 'auto', '2': 'mihomo', '7': 'mihomo'};
   final patches = <String, Map<String, Object?>?>{};
   final own = ['7', '9'];
+  final remarks = <String, String>{};
   var reviewOnRefresh = <String>[];
   var active = false;
 
@@ -123,6 +125,7 @@ class _Api implements V3Api {
     'type': _types[id],
     'engine': engines[id] ?? 'auto',
     'needsReview': review.contains(id),
+    'remark': ?remarks[id],
     'hasUserPatch': patches[id] != null,
   };
 
@@ -195,6 +198,7 @@ class _Api implements V3Api {
     if (userPatch != null) patches[nodeId] = userPatch.value;
     if (engine != null) engines[nodeId] = engine;
     if (needsReview == false) review.remove(nodeId);
+    if (remark != null) remarks[nodeId] = remark;
   }
 
   @override
@@ -379,7 +383,7 @@ void main() {
         ..port = '51820'
         ..wgPrivateKey = 'cHJpdmF0ZQ=='
         ..wgPeerPublicKey = 'cHVibGlj'
-        ..wgAddress4 = '10.0.0.2/32';
+        ..wgAddress4 = '10.0.0.2';
       d.normalize();
       expect(d.problem, isNull);
       expect(d.toSpec()['allowed-ips'], ['0.0.0.0/0', '::/0']);
@@ -513,6 +517,414 @@ void main() {
       edit.draft.frontType = '';
       expect(edit.patch(), isNull);
     });
+  });
+
+  group('editing keeps what the form does not show', () {
+    /// The patch an edit of [spec] makes after [change].
+    Map<String, Object?>? patchOf(
+      Map<String, Object?> spec, [
+      void Function(V3NodeDraft d)? change,
+      String source = 'subscription',
+    ]) {
+      final edit = V3NodeEdit(
+        V3NodeDetail.fromJson({
+          'id': '1',
+          'name': 'n',
+          'type': spec['type'],
+          'source': source,
+          'engine': 'auto',
+          'mihomoSpec': spec,
+        }),
+      );
+      change?.call(edit.draft);
+      return edit.patch();
+    }
+
+    const vless = {
+      'name': 'n',
+      'type': 'vless',
+      'server': 'a.invalid',
+      'port': 443,
+      'uuid': '3f6c2f6e-7b1a-4c6e-9d2a-1b2c3d4e5f60',
+    };
+
+    test('HTTP/2 is read as HTTP/2 and kept with its options', () {
+      const h2 = {
+        ...vless,
+        'tls': true,
+        'network': 'h2',
+        'h2-opts': {
+          'host': ['a.example', 'b.example'],
+          'path': '/h2',
+        },
+      };
+      expect(V3NodeDraft.fromSpec(h2).net, NodeNet.h2);
+      expect(patchOf(h2), isNull);
+      expect(patchOf(h2, (d) => d.server = 'b.invalid'), {
+        'server': 'b.invalid',
+      });
+      expect(patchOf(h2, (d) => d.path = '/new'), {
+        'h2-opts': {'path': '/new'},
+      });
+    });
+
+    test('a network the form does not know stays as it is', () {
+      const quic = {
+        ...vless,
+        'network': 'quic',
+        'quic-opts': {'key': 'k'},
+      };
+      expect(patchOf(quic), isNull);
+      expect(patchOf(quic, (d) => d.server = 'b.invalid'), {
+        'server': 'b.invalid',
+      });
+    });
+
+    test('v2ray-plugin and shadow-tls survive an edit and go only when the '
+        'user removes the plugin', () {
+      for (final (plugin, opts) in [
+        ('v2ray-plugin', {'mode': 'websocket', 'host': 'w.example'}),
+        ('shadow-tls', {'host': 's.example', 'password': 'p', 'version': 3}),
+      ]) {
+        final ss = {
+          'name': 'n',
+          'type': 'ss',
+          'server': 'a.invalid',
+          'port': 8388,
+          'cipher': 'aes-256-gcm',
+          'password': 'x',
+          'plugin': plugin,
+          'plugin-opts': opts,
+        };
+        expect(V3NodeDraft.fromSpec(ss).ssObfs, ssKeepPlugin, reason: plugin);
+        expect(patchOf(ss), isNull, reason: plugin);
+        expect(patchOf(ss, (d) => d.password = 'y'), {
+          'password': 'y',
+        }, reason: plugin);
+        expect(patchOf(ss, (d) => d.ssObfs = ''), {
+          'plugin': null,
+          'plugin-opts': null,
+        }, reason: plugin);
+      }
+    });
+
+    test('a Host edit keeps the other headers; HTTP keeps its other paths', () {
+      const ws = {
+        ...vless,
+        'network': 'ws',
+        'ws-opts': {
+          'path': '/ws',
+          'headers': {'Host': 'a.example', 'User-Agent': 'UA', 'X-Token': 't'},
+        },
+      };
+      expect(patchOf(ws), isNull);
+      expect(patchOf(ws, (d) => d.host = 'b.example'), {
+        'ws-opts': {
+          'headers': {'Host': 'b.example'},
+        },
+      });
+      expect(patchOf(ws, (d) => d.host = ''), {
+        'ws-opts': {
+          'headers': {'Host': null},
+        },
+      });
+
+      const http = {
+        ...vless,
+        'network': 'http',
+        'http-opts': {
+          'method': 'GET',
+          'path': ['/a', '/b'],
+          'headers': {
+            'Host': ['h1.example', 'h2.example'],
+            'X-Token': ['t'],
+          },
+        },
+      };
+      expect(patchOf(http), isNull);
+      expect(patchOf(http, (d) => d.path = '/c'), {
+        'http-opts': {
+          'path': ['/c', '/b'],
+        },
+      });
+      expect(patchOf(http, (d) => d.host = 'h3.example'), {
+        'http-opts': {
+          'headers': {
+            'Host': ['h3.example', 'h2.example'],
+          },
+        },
+      });
+    });
+
+    test('explicit false and omitted defaults make no patch', () {
+      for (final spec in <Map<String, Object?>>[
+        {...vless, 'udp': false, 'tls': false, 'skip-cert-verify': false},
+        {
+          ...vless,
+          'tls': true,
+          'skip-cert-verify': false,
+          'alpn': ['h2'],
+        },
+        {
+          'name': 'n',
+          'type': 'vmess',
+          'server': 'a.invalid',
+          'port': 443,
+          'uuid': '3f6c2f6e-7b1a-4c6e-9d2a-1b2c3d4e5f60',
+        },
+        {
+          'name': 'n',
+          'type': 'tuic',
+          'server': 'a.invalid',
+          'port': 443,
+          'uuid': '3f6c2f6e-7b1a-4c6e-9d2a-1b2c3d4e5f60',
+          'password': 'p',
+        },
+        {
+          'name': 'n',
+          'type': 'openvpn',
+          'server': 'a.invalid',
+          'port': 1194,
+          'ca': _pem,
+          'username': 'u',
+        },
+        {
+          'name': 'n',
+          'type': 'ss',
+          'server': 'a.invalid',
+          'port': 8388,
+          'cipher': 'none',
+        },
+        {
+          'name': 'n',
+          'type': 'hysteria2',
+          'server': 'a.invalid',
+          'port': 443,
+          'password': 'p',
+          'ports': '20000-30000',
+          'hop-interval': '30-60',
+          'udp': true,
+        },
+        {
+          'name': 'n',
+          'type': 'trojan',
+          'server': 'a.invalid',
+          'port': 443,
+          'password': 'p',
+          'tls': true,
+        },
+      ]) {
+        expect(patchOf(spec), isNull, reason: '${spec['type']} $spec');
+      }
+    });
+
+    test('REALITY keeps and writes its ALPN', () {
+      const reality = {
+        ...vless,
+        'tls': true,
+        'servername': 'www.microsoft.com',
+        'reality-opts': {'public-key': 'PBK'},
+        'alpn': ['h2', 'http/1.1'],
+      };
+      expect(patchOf(reality), isNull);
+      expect(patchOf(reality, (d) => d.server = 'b.invalid'), {
+        'server': 'b.invalid',
+      });
+      expect(patchOf(reality, (d) => d.alpn = 'h2'), {
+        'alpn': ['h2'],
+      });
+      final d = V3NodeDraft.fromSpec(reality);
+      expect(d.toSpec()['alpn'], ['h2', 'http/1.1']);
+    });
+
+    test('VMess alterId is edited, and left out when it was', () {
+      const vmess = {
+        'name': 'n',
+        'type': 'vmess',
+        'server': 'a.invalid',
+        'port': 443,
+        'uuid': '3f6c2f6e-7b1a-4c6e-9d2a-1b2c3d4e5f60',
+        'cipher': 'auto',
+      };
+      expect(patchOf(vmess), isNull);
+      expect(patchOf(vmess, (d) => d.vmessAlterId = '2'), {'alterId': 2});
+      expect(patchOf({...vmess, 'alterId': 0}), isNull);
+    });
+
+    test('a subscription node with a malformed field saves an unrelated '
+        'edit; an own node is checked whole', () {
+      final bad = {...vless, 'uuid': 'upstream-id-not-a-uuid'};
+      V3NodeEdit edit(String source) => V3NodeEdit(
+        V3NodeDetail.fromJson({
+          'id': '1',
+          'name': 'n',
+          'type': 'vless',
+          'source': source,
+          'engine': 'auto',
+          'mihomoSpec': bad,
+        }),
+      );
+      final sub = edit('subscription')..draft.server = 'b.invalid';
+      expect(sub.problem, isNull);
+      expect(sub.patch(), {'server': 'b.invalid'});
+      // Something the user broke still blocks.
+      sub.draft.server = '';
+      expect(sub.problem, tr('请填写服务器地址'));
+      final own = edit('user')..draft.server = 'b.invalid';
+      expect(own.problem, tr('UUID 格式不对'));
+    });
+  });
+
+  group('the node draft checks', () {
+    test('Hysteria2 hop-interval is text: a number or a range, with ports', () {
+      final d = V3NodeDraft()
+        ..proto = NodeProto.hysteria2
+        ..server = 'h.invalid'
+        ..port = '443'
+        ..password = 'p'
+        ..hopInterval = '30';
+      d.normalize();
+      expect(d.problem, tr('设置跳跃间隔时需要填写端口跳跃'));
+      d.hopPorts = '20000-30000';
+      expect(d.problem, isNull);
+      expect(d.toSpec()['hop-interval'], '30');
+      d.hopInterval = '30-60';
+      expect(d.problem, isNull);
+      expect(d.toSpec()['hop-interval'], '30-60');
+      for (final bad in ['3', '60-30', 'x', '30s', '-5']) {
+        d.hopInterval = bad;
+        expect(d.problem, tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'), reason: bad);
+      }
+    });
+
+    test('Shadowsocks offers every cipher mimoxd takes; none needs no '
+        'password', () {
+      expect(ssCiphers, containsAll(['aes-192-gcm', 'none']));
+      final d = V3NodeDraft()
+        ..proto = NodeProto.shadowsocks
+        ..server = 's.invalid'
+        ..port = '8388'
+        ..ssCipher = 'aes-128-gcm';
+      expect(d.problem, tr('请填写密码'));
+      d.ssCipher = 'none';
+      expect(d.problem, isNull);
+    });
+
+    test('WireGuard addresses, allowed IPs, reserved and AmneziaWG follow '
+        'mimoxd', () {
+      V3NodeDraft wg() => V3NodeDraft()
+        ..proto = NodeProto.wireguard
+        ..server = 'wg.invalid'
+        ..port = '51820'
+        ..wgPrivateKey = 'cHJpdmF0ZQ=='
+        ..wgPeerPublicKey = 'cHVibGlj'
+        ..wgAddress4 = '10.0.0.2';
+      expect(wg().problem, isNull);
+      // mimoxd reads the address of a prefix, as .conf files write it.
+      expect((wg()..wgAddress4 = '10.0.0.2/32').problem, isNull);
+      for (final bad in ['10.0.0.300', 'fd00::2', '10.0.0.2/33', 'host']) {
+        expect(
+          (wg()..wgAddress4 = bad).problem,
+          tr('本机 IPv4 地址不对，例如 10.0.0.2'),
+          reason: bad,
+        );
+      }
+      expect((wg()..wgAddress6 = 'fd00::2').problem, isNull);
+      expect(
+        (wg()..wgAddress6 = '10.0.0.3').problem,
+        tr('本机 IPv6 地址不对，例如 fd00::2'),
+      );
+      for (final bad in ['10.0.0.0/33', '10.0.0.0', '::/129', '300.0.0.0/8']) {
+        expect(
+          (wg()..wgAllowedIps = bad).problem,
+          tr('允许的 IP 要写成 CIDR，例如 10.0.0.0/8'),
+          reason: bad,
+        );
+      }
+      for (final bad in ['1,2', '1,2,256', '1,2,x', '1,2,3,4']) {
+        expect(
+          (wg()..wgReserved = bad).problem,
+          tr('Reserved 要写成 3 个 0–255 的整数，例如 1,2,3'),
+          reason: bad,
+        );
+      }
+      expect((wg()..wgReserved = '1, 2, 3').toSpec()['reserved'], [1, 2, 3]);
+      expect(
+        (wg()..awg['jc'] = '129').problem,
+        tr('AmneziaWG {0} 要填 0–{1} 的整数', ['JC', 128]),
+      );
+      expect(
+        (wg()..awg['s1'] = '1281').problem,
+        tr('AmneziaWG {0} 要填 0–{1} 的整数', ['S1', 1280]),
+      );
+      expect(
+        (wg()
+              ..awg['jmin'] = '10'
+              ..awg['jmax'] = '5')
+            .problem,
+        tr('AmneziaWG JMIN 不能大于 JMAX'),
+      );
+      expect((wg()..awg['h1'] = '4294967295').problem, isNull);
+      expect(
+        (wg()..awg['h1'] = '4294967296').problem,
+        tr('AmneziaWG {0} 要填 0–{1} 的整数', ['H1', 4294967295]),
+      );
+    });
+  });
+
+  test(
+    'a remark or favourite reaches every list that shows the node',
+    () async {
+      final api = _Api();
+      final c = await _start(api);
+      await c.toggleNodeList(_sub);
+      await c.selectProfile(_sub);
+      expect(await c.updateNode('7', remark: 'Mine'), isTrue);
+      expect(
+        c.libraryDetail!.ownNodes.firstWhere((n) => n.id == '7').remark,
+        'Mine',
+      );
+      expect(await c.updateNode('1', remark: 'Sub'), isTrue);
+      expect(c.nodeLists[_sub]!.nodes.first.remark, 'Sub');
+      expect(c.selectedProfileDetail!.nodes.first.remark, 'Sub');
+    },
+  );
+
+  testWidgets('a remote operator\'s refresh that leaves nodes to review '
+      'only says so, and sends no node request', (tester) async {
+    final api = _Api(operations: const ['profile.import', 'profile.refresh'])
+      ..reviewOnRefresh = ['1'];
+    final c = await _start(api, remote: true);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    await _tap(tester, find.byKey(Key('v3-profile-refresh-$_sub')));
+    expect(api.calls, contains('refresh $_sub'));
+    expect(find.byKey(const Key('v3-patch-review')), findsNothing);
+    expect(
+      find.text(tr('这次更新有 {0} 个节点待确认，需要管理员在节点编辑器里确认', [1])),
+      findsOneWidget,
+    );
+    expect(api.calls.where((c) => c.startsWith('detail')), isEmpty);
+    expect(api.updates, isEmpty);
+
+    // The dialog itself offers nothing to such a client either.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMimoTheme(Brightness.light, palette: V3UiPrefs().palette),
+        home: Builder(
+          builder: (context) => V3PatchReviewDialog(
+            c: c,
+            nodes: [
+              V3Node.fromJson({'id': '1', 'name': 'Tokyo', 'type': 'vless'}),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v3-patch-review-readonly')), findsOneWidget);
+    expect(find.byKey(const Key('v3-review-confirm-1')), findsNothing);
+    expect(find.byKey(const Key('v3-review-edit-1')), findsNothing);
   });
 
   group('permissions', () {
@@ -690,6 +1102,12 @@ void main() {
       expect(find.byKey(const Key('v3-node-review-confirm')), findsNothing);
       await _tap(tester, find.byKey(const Key('v3-node-review-edit')));
       await _reveal(tester, find.byKey(const Key('v3-node-confirm')));
+      // The private key is masked until shown.
+      final key = find.byKey(const Key('v3-node-ovpn-key-input'));
+      await _reveal(tester, key);
+      expect(tester.widget<TextField>(key).obscureText, isTrue);
+      await _tap(tester, find.byKey(const Key('v3-node-ovpn-key-reveal')));
+      expect(tester.widget<TextField>(key).obscureText, isFalse);
       await _tap(tester, find.byKey(const Key('v3-node-save')));
       expect(find.byKey(const Key('v3-node-error')), findsOneWidget);
       expect(api.updates, isEmpty);

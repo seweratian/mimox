@@ -103,17 +103,30 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
 
   /// Updates [p]; nodes the update left waiting for review are put to the
   /// user at once.
-  Future<void> _refresh(V3Profile p) async {
-    final review = await _refreshOne(p);
-    if (review.isNotEmpty && mounted) {
-      await showV3PatchReview(context, c, review);
+  Future<void> _refresh(V3Profile p) => _review(_refreshOne(p));
+
+  /// The nodes [p]'s update left waiting for review; just their count where
+  /// this client cannot confirm them (a remote operator).
+  Future<(int, List<V3Node>)> _refreshOne(V3Profile p) async {
+    final r = await c.refreshProfile(p.id);
+    if (!mounted || r == null || r.reviewNodeIds.isEmpty) {
+      return (0, const <V3Node>[]);
     }
+    if (!c.canEditNodes) return (r.reviewNodeIds.length, const <V3Node>[]);
+    final nodes = await c.nodesOf(p.id, r.reviewNodeIds);
+    return (nodes.length, nodes);
   }
 
-  Future<List<V3Node>> _refreshOne(V3Profile p) async {
-    final r = await c.refreshProfile(p.id);
-    if (r == null || r.reviewNodeIds.isEmpty) return const [];
-    return c.nodesOf(p.id, r.reviewNodeIds);
+  /// Puts the nodes to review to the user: to confirm here, or, without the
+  /// right to, a note that an administrator confirms them.
+  Future<void> _review(Future<(int, List<V3Node>)> refreshed) async {
+    final (count, nodes) = await refreshed;
+    if (count == 0 || !mounted) return;
+    if (nodes.isEmpty) {
+      snack(context, tr('这次更新有 {0} 个节点待确认，需要管理员在节点编辑器里确认', [count]));
+      return;
+    }
+    await showV3PatchReview(context, c, nodes);
   }
 
   /// Whatever the clipboard holds: a Clash 配置, a subscription address,
@@ -273,16 +286,17 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
 
   static const _ownNodeFiles = {'json', 'conf', 'ovpn', 'txt'};
 
-  Future<void> _refreshAll() async {
-    final review = <V3Node>[];
+  Future<void> _refreshAll() => _review(() async {
+    var count = 0;
+    final nodes = <V3Node>[];
     for (final p in c.profiles.where((p) => p.kind == 'subscription')) {
-      if (!mounted) return;
-      review.addAll(await _refreshOne(p));
+      if (!mounted) break;
+      final (n, list) = await _refreshOne(p);
+      count += n;
+      nodes.addAll(list);
     }
-    if (review.isNotEmpty && mounted) {
-      await showV3PatchReview(context, c, review);
-    }
-  }
+    return (count, nodes);
+  }());
 
   Future<void> _delete(V3Profile p) async {
     final ok = await showDialog<bool>(

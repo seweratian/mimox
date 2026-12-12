@@ -216,6 +216,14 @@ class V3NodeFields extends StatelessWidget {
         _drop('vmess-cipher', tr('加密方式'), d.vmessCipher, [
           for (final c in vmessCiphers) (c, c),
         ], (v) => d.vmessCipher = v),
+      if (p == NodeProto.vmess)
+        _text(
+          'alter-id',
+          tr('alterId（可不填，默认 0）'),
+          d.vmessAlterId,
+          (v) => d.vmessAlterId = v,
+          number: true,
+        ),
       if (optional)
         _text(
           'username',
@@ -228,7 +236,9 @@ class V3NodeFields extends StatelessWidget {
           p != NodeProto.wireguard)
         _text(
           'password',
-          optional ? tr('密码（可不填）') : tr('密码'),
+          optional || (p == NodeProto.shadowsocks && d.ssCipher == 'none')
+              ? tr('密码（可不填）')
+              : tr('密码'),
           d.password,
           (v) => d.password = v,
           secret: true,
@@ -279,6 +289,20 @@ class V3NodeFields extends StatelessWidget {
         for (final m in xhttpModes) (m, m),
       ], (v) => d.xhttpMode = v),
     ],
+    if (d.net == NodeNet.h2) ...[
+      _text('path', tr('路径'), d.path, (v) => d.path = v, hint: '/'),
+      _text('host', 'Host', d.host, (v) => d.host = v, hint: tr('可不填')),
+    ],
+    if (d.morePaths.isNotEmpty || d.moreHosts.isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+        child: Text(
+          tr('其余的路径和 Host 保持不变：{0}', [
+            [...d.morePaths, ...d.moreHosts].join(tr('、')),
+          ]),
+          style: const TextStyle(fontSize: 12.5),
+        ),
+      ),
   ];
 
   static String _netLabel(NodeNet n) => switch (n) {
@@ -287,6 +311,7 @@ class V3NodeFields extends StatelessWidget {
     NodeNet.httpupgrade => 'HTTPUpgrade',
     NodeNet.grpc => 'gRPC',
     NodeNet.http => tr('HTTP 伪装'),
+    NodeNet.h2 => 'HTTP/2',
     NodeNet.xhttp => 'XHTTP',
   };
 
@@ -343,7 +368,7 @@ class V3NodeFields extends StatelessWidget {
           hint: tr('十六进制，可不填'),
         ),
       ],
-      if (d.usesTls) ...[
+      if (d.usesTls || d.usesReality)
         _text(
           'alpn',
           'ALPN',
@@ -353,6 +378,7 @@ class V3NodeFields extends StatelessWidget {
               ? tr('可不填，默认 h3')
               : tr('可不填，如 h2,http/1.1'),
         ),
+      if (d.usesTls) ...[
         _text(
           'pin',
           tr('证书指纹 SHA-256（自签证书用）'),
@@ -396,12 +422,14 @@ class V3NodeFields extends StatelessWidget {
   }
 
   List<Widget> _ssObfs() => [
-    _drop('ss-obfs', tr('伪装类型（HTTP / TLS 混淆）'), d.ssObfs, [
-      ('', tr('无')),
+    _drop('ss-obfs', tr('插件'), d.ssObfs, [
+      ('', tr('无插件')),
       ('http', tr('HTTP 伪装（obfs-local / simple-obfs）')),
       ('tls', tr('TLS 伪装（obfs-local / simple-obfs）')),
+      if (d.ssOtherPlugin.isNotEmpty)
+        (ssKeepPlugin, tr('保留 {0}（参数不变）', [d.ssOtherPlugin])),
     ], (v) => d.ssObfs = v),
-    if (d.ssObfs.isNotEmpty)
+    if (d.ssObfs.isNotEmpty && d.ssObfs != ssKeepPlugin)
       _text(
         'ss-obfs-host',
         tr('伪装域名'),
@@ -421,10 +449,10 @@ class V3NodeFields extends StatelessWidget {
     ),
     _text(
       'hop-interval',
-      tr('跳跃间隔（秒）'),
+      tr('跳跃间隔（秒，可不填）'),
       d.hopInterval,
       (v) => d.hopInterval = v,
-      number: true,
+      hint: tr('如 30 或 30-60；需要端口跳跃'),
     ),
     _text(
       'obfs-password',
@@ -546,14 +574,12 @@ class V3NodeFields extends StatelessWidget {
       multiline: true,
       hint: tr('仅证书认证需要；账号密码认证可留空'),
     ),
-    _text(
-      'ovpn-key',
-      tr('客户端私钥（PEM）'),
-      d.ovpnKey,
-      (v) => d.ovpnKey = v,
-      multiline: true,
-      secret: false,
+    _HiddenPem(
+      key: ValueKey('v3-node-field-ovpn-key-${d.proto.name}-$gen'),
+      label: tr('客户端私钥（PEM）'),
       hint: tr('仅证书认证需要；账号密码认证可留空'),
+      value: d.ovpnKey,
+      onChanged: (v) => onChange(() => d.ovpnKey = v),
     ),
     Padding(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
@@ -631,4 +657,60 @@ class V3NodeFields extends StatelessWidget {
       ),
     ),
   ];
+}
+
+/// A private key in PEM: masked on one line until shown, then the whole
+/// text.
+class _HiddenPem extends StatefulWidget {
+  const _HiddenPem({
+    super.key,
+    required this.label,
+    required this.hint,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label, hint, value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_HiddenPem> createState() => _HiddenPemState();
+}
+
+class _HiddenPemState extends State<_HiddenPem> {
+  late final _text = TextEditingController(text: widget.value);
+  var _shown = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+    child: TextField(
+      key: const Key('v3-node-ovpn-key-input'),
+      controller: _text,
+      obscureText: !_shown,
+      keyboardType: _shown ? TextInputType.multiline : null,
+      minLines: _shown ? 3 : 1,
+      maxLines: _shown ? 6 : 1,
+      autocorrect: false,
+      enableSuggestions: false,
+      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+      decoration: InputDecoration(
+        labelText: widget.label,
+        hintText: widget.hint,
+        suffixIcon: IconButton(
+          key: const Key('v3-node-ovpn-key-reveal'),
+          tooltip: _shown ? tr('隐藏') : tr('显示'),
+          icon: Icon(_shown ? Icons.visibility_off : Icons.visibility),
+          onPressed: () => setState(() => _shown = !_shown),
+        ),
+      ),
+      onChanged: widget.onChanged,
+    ),
+  );
 }

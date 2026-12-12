@@ -53,7 +53,7 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
     ).push(MaterialPageRoute<void>(builder: (_) => V3NodeDetailPage(c, n.id)));
     // It may have been confirmed or edited there.
     final owner = n.ownerProfileId;
-    if (owner == null) return;
+    if (owner == null || !mounted) return;
     final List<V3Node> now;
     try {
       now = await c.nodesOf(owner, [n.id]);
@@ -70,6 +70,8 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
     final left = widget.nodes.where((n) => !_confirmed.contains(n.id)).length;
+    // Confirming is an administrator's: anyone else only sees the list.
+    final canEdit = c.canEditNodes;
     return AlertDialog(
       key: const Key('v3-patch-review'),
       title: Text(tr('保留你对节点的修改？')),
@@ -84,6 +86,14 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
                 widget.nodes.length,
               ]),
             ),
+            if (!canEdit) ...[
+              const SizedBox(height: 8),
+              Text(
+                tr('需要管理员在节点编辑器里确认'),
+                key: const Key('v3-patch-review-readonly'),
+                style: TextStyle(color: m.fair),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: TextStyle(color: m.bad)),
@@ -105,6 +115,8 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
                       subtitle: Text(n.type),
                       trailing: _confirmed.contains(n.id)
                           ? Tag(tr('已确认'), color: m.good)
+                          : !canEdit
+                          ? Tag(tr('待确认'), color: m.fair)
                           : Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
