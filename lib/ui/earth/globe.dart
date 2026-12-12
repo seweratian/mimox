@@ -13,7 +13,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
-import '../widgets.dart' show ambientMotion;
+import '../widgets.dart'
+    show ambientMotion, ambientMotionEnabled, motionAllowed;
 import 'world_land.dart';
 
 /// A landmark on the globe: one region with nodes in it.
@@ -133,13 +134,27 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
       _v.lat = f.lat.clamp(-50.0, 50.0) * 0.6;
     }
     _ticker = createTicker(_onTick);
-    if (ambientMotion) _ticker.start();
+    ambientMotionEnabled.addListener(_syncTicker);
+    _syncTicker();
     _loadGpu().then((g) {
       if (mounted && g != null) setState(() => _gpu = g);
     });
   }
 
   _Gpu? _gpu;
+
+  /// The globe moves on its own (drift) only with ambient motion; a drag,
+  /// a fling or a focus change animates in light mode too, then it stops.
+  void _syncTicker() {
+    final moving = _dragging || _anim != null || _spinLon.abs() > 0.5;
+    final want = motionAllowed && (ambientMotion || moving);
+    if (want && !_ticker.isActive) {
+      _last = Duration.zero;
+      _ticker.start();
+    } else if (!want && _ticker.isActive) {
+      _ticker.stop();
+    }
+  }
 
   @override
   void didUpdateWidget(covariant Globe old) {
@@ -163,6 +178,7 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
       );
       _idleFor = 0;
       _spinLon = 0;
+      _syncTicker();
     }
   }
 
@@ -190,15 +206,17 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
       if (_spinLon.abs() > 0.5) {
         _v.lon -= _spinLon * dt;
         _spinLon *= math.pow(0.08, dt).toDouble();
-      } else if (_idleFor > 6) {
+      } else if (_idleFor > 6 && ambientMotion) {
         _v.lon += 3.5 * dt; // idle drift, west to east
       }
     }
     _v.tick();
+    if (!ambientMotion) _syncTicker();
   }
 
   @override
   void dispose() {
+    ambientMotionEnabled.removeListener(_syncTicker);
     _ticker.dispose();
     _v.dispose();
     super.dispose();
@@ -234,6 +252,7 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
             _dragging = true;
             _anim = null;
             _spinLon = 0;
+            _syncTicker();
           },
           onPanUpdate: (d) {
             final k = 180 / (math.pi * _radius(size));
@@ -245,6 +264,7 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
             _idleFor = 0;
             _spinLon =
                 d.velocity.pixelsPerSecond.dx * 180 / (math.pi * _radius(size));
+            _syncTicker();
           },
           child: CustomPaint(
             size: size,

@@ -1,0 +1,256 @@
+// The Android app's native features for V3 over MethodChannel("mimox/v3"):
+// VPN options and the per-app list, the quick settings tiles, the
+// notification card, boot connect, background UI sleep and the system
+// accent colour. The `:core` process reads what is saved here when it next
+// builds the VPN; connecting stays with the control plane.
+
+import 'dart:io' show Platform;
+
+import 'package:flutter/services.dart';
+
+/// Which apps the VPN takes.
+enum V3PerAppMode {
+  /// Every app (MimoX itself always stays outside).
+  all,
+
+  /// The chosen apps go direct; every other app through the VPN.
+  bypass,
+
+  /// Only the chosen apps go through the VPN.
+  only;
+
+  static V3PerAppMode parse(Object? v) =>
+      values.asNameMap()[v] ?? V3PerAppMode.all;
+}
+
+/// The V3 VPN options, as `:core` keeps them (`<filesDir>/v3/android-vpn.json`).
+class V3AndroidVpnPrefs {
+  const V3AndroidVpnPrefs({
+    this.perAppMode = V3PerAppMode.all,
+    this.packages = const [],
+    this.allowBypass = false,
+    this.bypassLan = false,
+    this.appendHttpProxy = false,
+    this.ipv6 = true,
+  });
+
+  factory V3AndroidVpnPrefs.fromMap(Map<Object?, Object?> m) =>
+      V3AndroidVpnPrefs(
+        perAppMode: V3PerAppMode.parse(m['perAppMode']),
+        packages: [
+          for (final p in (m['packages'] as List?) ?? const [])
+            if (p is String) p,
+        ],
+        allowBypass: m['allowBypass'] == true,
+        bypassLan: m['bypassLan'] == true,
+        appendHttpProxy: m['appendHttpProxy'] == true,
+        ipv6: m['ipv6'] != false,
+      );
+
+  final V3PerAppMode perAppMode;
+  final List<String> packages;
+  final bool allowBypass;
+  final bool bypassLan;
+
+  /// Adds the local mixed port as the VPN's HTTP proxy (Android 10+).
+  final bool appendHttpProxy;
+
+  /// IPv6 in the TUN; only when the profile's config enables it too.
+  final bool ipv6;
+
+  Map<String, Object> toMap() => {
+    'perAppMode': perAppMode.name,
+    'packages': packages,
+    'allowBypass': allowBypass,
+    'bypassLan': bypassLan,
+    'appendHttpProxy': appendHttpProxy,
+    'ipv6': ipv6,
+  };
+
+  V3AndroidVpnPrefs copyWith({
+    V3PerAppMode? perAppMode,
+    List<String>? packages,
+    bool? allowBypass,
+    bool? bypassLan,
+    bool? appendHttpProxy,
+    bool? ipv6,
+  }) => V3AndroidVpnPrefs(
+    perAppMode: perAppMode ?? this.perAppMode,
+    packages: packages ?? this.packages,
+    allowBypass: allowBypass ?? this.allowBypass,
+    bypassLan: bypassLan ?? this.bypassLan,
+    appendHttpProxy: appendHttpProxy ?? this.appendHttpProxy,
+    ipv6: ipv6 ?? this.ipv6,
+  );
+}
+
+class V3InstalledApp {
+  const V3InstalledApp(this.package, this.label, {this.system = false});
+  final String package;
+  final String label;
+  final bool system;
+}
+
+/// The quick settings tiles and the phone's maker, for the guide.
+class V3TileInfo {
+  const V3TileInfo({
+    this.added = false,
+    this.nodeAdded = false,
+    this.brand = 'other',
+    this.sdk = 0,
+  });
+  final bool added;
+  final bool nodeAdded;
+
+  /// xiaomi | oppo | vivo | huawei | samsung | other.
+  final String brand;
+  final int sdk;
+}
+
+/// The notification while connected: plain speed only, the native control
+/// card, or the media player card.
+enum V3CardMode {
+  plain,
+  card,
+  media;
+
+  static V3CardMode parse(Object? v) =>
+      values.asNameMap()[v] ?? V3CardMode.card;
+}
+
+/// What the Android settings and the per-app page need from the native
+/// side. [current] is null off Android; widget tests put a fake there.
+abstract interface class V3AndroidPlatform {
+  static V3AndroidPlatform? current = Platform.isAndroid
+      ? const MethodChannelV3AndroidPlatform()
+      : null;
+
+  Future<V3AndroidVpnPrefs> getVpnPrefs();
+  Future<void> setVpnPrefs(V3AndroidVpnPrefs prefs);
+  Future<List<V3InstalledApp>> listApps();
+
+  /// A small PNG of the app's icon; null when it has none or is busy.
+  Future<Uint8List?> appIcon(String package);
+
+  Future<V3TileInfo> tileInfo();
+
+  /// added | already | declined | manual (the system did not ask).
+  Future<String> requestTile();
+  Future<String> requestNodeTile();
+  Future<bool> openNotificationSettings();
+  Future<bool> openAutostart();
+  Future<bool> openVpnSettings();
+  Future<V3CardMode> getCardMode();
+  Future<void> setCardMode(V3CardMode mode);
+  Future<bool> getBootConnect();
+  Future<void> setBootConnect(bool on);
+
+  /// The profile the tiles, the card and boot connect next.
+  Future<void> rememberProfile(String profileId);
+
+  /// Closes the UI process and leaves `:core` serving; false when refused.
+  Future<bool> exitUiKeepCore();
+
+  /// Material You accent colours (Android 12+); null before.
+  Future<({Color light, Color dark})?> systemAccent();
+}
+
+class MethodChannelV3AndroidPlatform implements V3AndroidPlatform {
+  const MethodChannelV3AndroidPlatform([
+    this._channel = const MethodChannel('mimox/v3'),
+  ]);
+
+  final MethodChannel _channel;
+
+  @override
+  Future<V3AndroidVpnPrefs> getVpnPrefs() async => V3AndroidVpnPrefs.fromMap(
+    await _channel.invokeMapMethod<Object?, Object?>('getVpnPrefs') ?? {},
+  );
+
+  @override
+  Future<void> setVpnPrefs(V3AndroidVpnPrefs prefs) =>
+      _channel.invokeMethod<void>('setVpnPrefs', prefs.toMap());
+
+  @override
+  Future<List<V3InstalledApp>> listApps() async => [
+    for (final a
+        in await _channel.invokeListMethod<Map<Object?, Object?>>('listApps') ??
+            const <Map<Object?, Object?>>[])
+      if (a['package'] case final String package)
+        V3InstalledApp(
+          package,
+          a['label'] is String ? a['label'] as String : package,
+          system: a['system'] == true,
+        ),
+  ];
+
+  @override
+  Future<Uint8List?> appIcon(String package) =>
+      _channel.invokeMethod<Uint8List>('appIcon', {'package': package});
+
+  @override
+  Future<V3TileInfo> tileInfo() async {
+    final m =
+        await _channel.invokeMapMethod<Object?, Object?>('tileInfo') ?? {};
+    return V3TileInfo(
+      added: m['added'] == true,
+      nodeAdded: m['nodeAdded'] == true,
+      brand: m['brand'] is String ? m['brand'] as String : 'other',
+      sdk: m['sdk'] is int ? m['sdk'] as int : 0,
+    );
+  }
+
+  @override
+  Future<String> requestTile() async =>
+      await _channel.invokeMethod<String>('requestTile') ?? 'manual';
+
+  @override
+  Future<String> requestNodeTile() async =>
+      await _channel.invokeMethod<String>('requestNodeTile') ?? 'manual';
+
+  @override
+  Future<bool> openNotificationSettings() => _bool('openNotificationSettings');
+
+  @override
+  Future<bool> openAutostart() => _bool('openAutostart');
+
+  @override
+  Future<bool> openVpnSettings() => _bool('vpnSettings');
+
+  @override
+  Future<V3CardMode> getCardMode() async =>
+      V3CardMode.parse(await _channel.invokeMethod<String>('getCardMode'));
+
+  @override
+  Future<void> setCardMode(V3CardMode mode) =>
+      _channel.invokeMethod<void>('setCardMode', {'mode': mode.name});
+
+  @override
+  Future<bool> getBootConnect() => _bool('getBootConnect');
+
+  @override
+  Future<void> setBootConnect(bool on) =>
+      _channel.invokeMethod<void>('setBootConnect', {'on': on});
+
+  @override
+  Future<void> rememberProfile(String profileId) =>
+      _channel.invokeMethod<void>('rememberProfile', {'profileId': profileId});
+
+  @override
+  Future<bool> exitUiKeepCore() => _bool('exitUiKeepCore');
+
+  @override
+  Future<({Color light, Color dark})?> systemAccent() async {
+    final m = await _channel.invokeMapMethod<Object?, Object?>('systemAccent');
+    return switch (m) {
+      {'light': final int light, 'dark': final int dark} => (
+        light: Color(light),
+        dark: Color(dark),
+      ),
+      _ => null,
+    };
+  }
+
+  Future<bool> _bool(String method) async =>
+      await _channel.invokeMethod<bool>(method) == true;
+}

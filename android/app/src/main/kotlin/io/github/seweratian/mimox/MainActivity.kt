@@ -26,6 +26,8 @@ import io.github.seweratian.mimox.core.CoreProtocol
 import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
 import io.github.seweratian.mimox.core.NodeTileService
+import io.github.seweratian.mimox.v3.V3AndroidFiles
+import io.github.seweratian.mimox.v3.V3AndroidVpnPrefs
 import java.util.concurrent.Executors
 
 /**
@@ -46,6 +48,10 @@ class MainActivity : FlutterActivity() {
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+    /** App icons for the per-app list: two at a time, a bounded queue. */
+    private val icons = java.util.concurrent.ThreadPoolExecutor(
+        2, 2, 0L, java.util.concurrent.TimeUnit.MILLISECONDS, java.util.concurrent.ArrayBlockingQueue(64),
+    )
 
     private var nextReqId = 1
     private val pending = mutableMapOf<Int, MethodChannel.Result>()
@@ -175,6 +181,8 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         inForeground = true
+        // In front again: nothing this activity opened is over it any more.
+        awaitingResult = false
     }
 
     override fun onStop() {
@@ -203,28 +211,28 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * The tile could not start the VPN from the background (vendor
-     * restrictions, or the VPN consent is missing): connect from here, with
-     * the last config and options, asking for consent first if needed.
+     * A tile or the card could not connect from the background (vendor
+     * restrictions, or the VPN consent is missing): ask for consent here if
+     * needed, then `:core` connects V3 with the profile its last session ran.
+     * Without one the app just opens, for the user to connect.
      */
     private fun handleTileConnect(i: Intent?) {
         if (i?.action != CoreProtocol.ACTION_TILE_CONNECT) return
         i.action = Intent.ACTION_MAIN
-        if (!CoreProtocol.configFile(this).exists()) return
-        val cur = lastState["state"]
-        if (cur == CoreProtocol.State.RUNNING.name || cur == CoreProtocol.State.STARTING.name) return
-        val start = Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST)
+        if (V3AndroidFiles.lastProfile(filesDir) == null) return
         val consent = VpnService.prepare(this)
         if (consent == null) {
-            bindCore()
-            runCatching { startForegroundService(start) }
+            startV3Connect()
         } else {
-            pendingResult?.let { runCatching { it.success(false) } }
-            pendingResult = null
-            pendingStart = start
             @Suppress("DEPRECATION")
-            startActivityForResult(consent, REQ_VPN)
+            startActivityForResult(consent, REQ_TILE_VPN)
         }
+    }
+
+    private fun startV3Connect() {
+        runCatching {
+            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_V3_CONNECT))
+        }.onFailure { Log.w(SESSION_TAG, "V3 connect from a tile: $it") }
     }
     private var pendingResult: MethodChannel.Result? = null
     private var pendingV3VpnResult: MethodChannel.Result? = null
@@ -347,6 +355,7 @@ class MainActivity : FlutterActivity() {
         pendingV3VpnResult = null
         unbindCore()
         io.shutdown()
+        icons.shutdownNow()
         super.onDestroy()
     }
 
@@ -783,10 +792,29 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * An activity this one opened for a result (a file picker, a save
+     * dialog, the VPN consent) is still open: MimoX is in the background
+     * only because of it, and the UI must not sleep under it.
+     */
+    private var awaitingResult = false
+
+    @Deprecated("Deprecated in Java")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        awaitingResult = true
+        @Suppress("DEPRECATION")
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        awaitingResult = false
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_TILE_VPN) {
+            if (resultCode == RESULT_OK) startV3Connect()
+            return
+        }
         if (requestCode == REQ_V3_VPN) {
             val result = pendingV3VpnResult
             pendingV3VpnResult = null
@@ -820,8 +848,134 @@ class MainActivity : FlutterActivity() {
         when (call.method) {
             "ensureControlPlane" -> ensureV3ControlPlane(result)
             "prepareVpn" -> prepareV3Vpn(result)
+            // V3-R2: the Android settings. Files under <filesDir>/v3/ that :core reads.
+            "getVpnPrefs" -> onIo(result) { V3AndroidFiles.readVpnPrefs(filesDir).toMap() }
+            "setVpnPrefs" -> {
+                val prefs = try {
+                    V3AndroidVpnPrefs.fromChannel(call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
+                } catch (e: IllegalArgumentException) {
+                    return result.error("invalid_vpn_prefs", e.message, null)
+                }
+                onIo(result) { V3AndroidFiles.writeVpnPrefs(filesDir, prefs).let { null } }
+            }
+            "getBootConnect" -> onIo(result) { V3AndroidFiles.bootConnect(filesDir) }
+            "setBootConnect" -> {
+                val on = call.argument<Boolean>("on") ?: return result.error("bad_args", "on must be a boolean", null)
+                onIo(result) { V3AndroidFiles.setBootConnect(filesDir, on).let { null } }
+            }
+            "rememberProfile" -> {
+                val id = call.argument<String>("profileId")?.takeIf(V3AndroidFiles::isProfileId)
+                    ?: return result.error("bad_args", "invalid profile id", null)
+                onIo(result) { V3AndroidFiles.setLastProfile(filesDir, id).let { null } }
+            }
+            // The channel says "card" for the native control card.
+            "getCardMode" -> result.success(
+                when (val mode = CoreProtocol.readCardMode(this)) {
+                    CoreProtocol.CARD_MODE_NATIVE -> "card"
+                    else -> mode
+                },
+            )
+            "setCardMode" -> {
+                val mode = when (call.argument<String>("mode")) {
+                    "card" -> CoreProtocol.CARD_MODE_NATIVE
+                    "media" -> CoreProtocol.CARD_MODE_MEDIA
+                    "plain" -> CoreProtocol.CARD_MODE_PLAIN
+                    else -> return result.error("bad_args", "mode must be plain, card or media", null)
+                }
+                CoreProtocol.writeCardMode(this, mode)
+                // The live card takes the new style now (the native card's anti-fold rules included).
+                runCatching {
+                    startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_REFRESH_NOTIFICATION))
+                }
+                result.success(null)
+            }
+            "listApps" -> onIo(result) { listApps() }
+            "appIcon" -> {
+                val pkg = call.argument<String>("package")?.takeIf(V3AndroidVpnPrefs::isPackageName)
+                    ?: return result.success(null)
+                try {
+                    icons.execute {
+                        val png = appIcon(pkg)
+                        main.post { result.success(png) }
+                    }
+                } catch (e: java.util.concurrent.RejectedExecutionException) {
+                    // Too many at once (a fast scroll): the list asks again when the row is shown.
+                    result.success(null)
+                }
+            }
+            "tileInfo" -> result.success(
+                mapOf(
+                    "added" to CoreProtocol.tileFlag(this).exists(),
+                    "nodeAdded" to CoreProtocol.nodeTileFlag(this).exists(),
+                    "brand" to vendor(),
+                    "sdk" to Build.VERSION.SDK_INT,
+                )
+            )
+            "requestTile" -> requestTileService(
+                CoreTileService::class.java,
+                R.string.tile_label,
+                R.drawable.ic_tile,
+                CoreProtocol.tileFlag(this),
+                result,
+            )
+            "requestNodeTile" -> requestTileService(
+                NodeTileService::class.java,
+                R.string.node_tile_label,
+                R.drawable.ic_tile_node,
+                CoreProtocol.nodeTileFlag(this),
+                result,
+            )
+            "openNotificationSettings" -> result.success(openNotificationSettings())
+            "openAutostart" -> result.success(openAutostart())
+            "vpnSettings" -> result.success(
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }.isSuccess,
+            )
+            "exitUiKeepCore" -> result.success(exitV3UiKeepCore())
+            "systemAccent" -> result.success(systemAccent())
             else -> result.notImplemented()
         }
+    }
+
+    /** Runs [work] on [io] and answers with its value, or its failure. */
+    private fun onIo(result: MethodChannel.Result, work: () -> Any?) {
+        io.execute {
+            val r = runCatching(work)
+            main.post {
+                r.fold(
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.error("io", it.message ?: it.toString(), null) },
+                )
+            }
+        }
+    }
+
+    /**
+     * Background UI sleep for V3: closes the Flutter UI process and leaves
+     * `:core` serving the VPN, the card and the tiles. Refused while MimoX is
+     * in front again or something it opened for a result (a file picker, the
+     * VPN consent) is; the UI asks only while its session is serving.
+     */
+    private fun exitV3UiKeepCore(): Boolean {
+        if (inForeground || awaitingResult) return false
+        unbindCore()
+        runCatching { finishAndRemoveTask() }.onFailure { finish() }
+        main.postDelayed({
+            if (!inForeground) {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }, 250)
+        return true
+    }
+
+    /** Material You accent colours (Android 12+), for light and dark; null before. */
+    private fun systemAccent(): Map<String, Int>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return runCatching {
+            mapOf(
+                "light" to getColor(android.R.color.system_accent1_600),
+                "dark" to getColor(android.R.color.system_accent1_200),
+            )
+        }.getOrNull()
     }
 
     private fun ensureV3ControlPlane(result: MethodChannel.Result) {
@@ -924,15 +1078,18 @@ class MainActivity : FlutterActivity() {
     private fun listApps(): List<Map<String, Any>> {
         val pm = packageManager
         return pm.getInstalledApplications(0)
+            .asSequence()
             .filter { it.packageName != packageName }
+            .take(MAX_APPS)
             .map {
                 mapOf(
                     "package" to it.packageName,
-                    "label" to pm.getApplicationLabel(it).toString(),
+                    "label" to pm.getApplicationLabel(it).toString().take(128),
                     "system" to ((it.flags and ApplicationInfo.FLAG_SYSTEM) != 0),
                 )
             }
             .sortedBy { (it["label"] as String).lowercase() }
+            .toList()
     }
 
     companion object {
@@ -941,5 +1098,8 @@ class MainActivity : FlutterActivity() {
         private const val REQ_VPN = 1001
         private const val REQ_NOTIFY = 1002
         private const val REQ_V3_VPN = 1003
+        private const val REQ_TILE_VPN = 1004
+        /** At most this many apps are listed for the per-app page. */
+        private const val MAX_APPS = 5000
     }
 }
