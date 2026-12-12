@@ -359,7 +359,8 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
             RadioListTile<String>(
               key: Key('v3-node-engine-$e'),
               value: e,
-              enabled: c.canEditNodes &&
+              enabled:
+                  c.canEditNodes &&
                   !c.busy &&
                   (e == 'auto' || d.usableEngines.contains(e)),
               title: Text(engineLabel(e)),

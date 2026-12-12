@@ -1113,7 +1113,6 @@ void main() {
       },
     );
 
-
     test('every node entry follows what hello offers', () async {
       final c = await _start(_Api());
       expect(c.canEditNodes, isTrue);

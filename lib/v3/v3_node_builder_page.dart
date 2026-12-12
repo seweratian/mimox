@@ -44,8 +44,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
 
   V3Controller get c => widget.c;
 
-  bool get _canSave =>
-      _edit == null ? c.canCreateNodes : c.canEditNodes;
+  bool get _canSave => _edit == null ? c.canCreateNodes : c.canEditNodes;
 
   String? get _problem => switch (_edit) {
     final e? => e.problem,
