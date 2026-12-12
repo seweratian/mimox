@@ -3,9 +3,11 @@ package compiler
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/policy"
@@ -19,6 +21,10 @@ type generation struct {
 	xray           []PlanNode
 	rewritten      map[int64]bool
 	errors         []string
+	// fronts are the outbounds expanded from embedded front proxies, in
+	// order. They belong to no group and no rule may target them.
+	fronts    map[string]bool
+	frontList []string
 }
 
 func (g *generation) warn(layer, format string, values ...any) {
@@ -40,6 +46,7 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 		taken[n] = true
 	}
 	proxies, inbounds, outbounds, routing := []any{}, []any{}, []any{}, []any{}
+	var chained []chainedNode
 	for _, node := range in.nodes {
 		name := strings.TrimSpace(node.name)
 		if name == "" {
@@ -107,9 +114,14 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 			}
 		}
 		if front, ok := spec[catalog.FrontProxyKey].(catalog.Config); ok {
-			proxies = append(proxies, frontProxy(spec, front, taken))
+			chained = append(chained, chainedNode{spec, front})
 		}
 		proxies = append(proxies, spec)
+	}
+	// Named once every node has its final name, so no front takes a
+	// node's or a group's name.
+	for _, c := range chained {
+		proxies = append(proxies, g.frontProxy(c.spec, c.front, taken))
 	}
 	dialTargets := map[string]bool{}
 	for n := range names {
@@ -185,17 +197,30 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	}
 }
 
+type chainedNode struct{ spec, front catalog.Config }
+
 // frontProxy expands a node's embedded front proxy into its own outbound,
-// named after the node's final name ("<节点名> · 前置") and in no group,
-// and points the node's dialer-proxy at it. Built at every compile, it
-// follows renames and also runs for a library's single node.
-func frontProxy(spec, front catalog.Config, taken map[string]bool) catalog.Config {
-	stem := text(spec["name"]) + " · 前置"
+// named after the node's final name ("<节点名> · 前置"), and points the
+// node's dialer-proxy at it. Built at every compile, it follows renames
+// and also runs for a library's single node; hideFronts keeps it out of
+// every group and rule.
+func (g *generation) frontProxy(spec, front catalog.Config, taken map[string]bool) catalog.Config {
+	stem := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text(spec["name"])) + " · 前置"
 	name := stem
 	for i := 2; taken[name] || policy.Builtin(name); i++ {
 		name = fmt.Sprintf("%s %d", stem, i)
 	}
 	taken[name] = true
+	if g.fronts == nil {
+		g.fronts = map[string]bool{}
+	}
+	g.fronts[name] = true
+	g.frontList = append(g.frontList, name)
 	out := copyMap(front)
 	out["name"] = name
 	if out["type"] == "socks5" {
@@ -204,6 +229,49 @@ func frontProxy(spec, front catalog.Config, taken map[string]bool) catalog.Confi
 	delete(spec, catalog.FrontProxyKey)
 	spec["dialer-proxy"] = name
 	return out
+}
+
+// hideFronts keeps the expanded front proxies out of the final config's
+// groups and rules: groups that take every proxy exclude them by exact
+// name, and an explicit group member or rule target naming one is an
+// error. It runs once, after overrides.
+func (g *generation) hideFronts() {
+	if len(g.fronts) == 0 {
+		return
+	}
+	quoted := make([]string, len(g.frontList))
+	for i, name := range g.frontList {
+		// mihomo splits filters at backticks.
+		quoted[i] = strings.ReplaceAll(regexp.QuoteMeta(name), "`", `\x60`)
+	}
+	exclude := "^(?:" + strings.Join(quoted, "|") + ")$"
+	for _, raw := range listOf(g.config["proxy-groups"]) {
+		group := asMap(raw)
+		if group == nil {
+			continue
+		}
+		for _, member := range stringsOf(group["proxies"]) {
+			if g.fronts[member] {
+				g.fail("策略组「%s」不能直接使用内部前置代理「%s」", dartString(group["name"]), member)
+			}
+		}
+		if group["include-all"] != true && group["include-all-proxies"] != true && group["include-all-providers"] != true {
+			continue
+		}
+		switch existing := text(group["exclude-filter"]); {
+		case existing == "":
+			group["exclude-filter"] = exclude
+		case strings.Contains(existing, "`"):
+			group["exclude-filter"] = existing + "`" + exclude
+		default:
+			group["exclude-filter"] = "(?:" + existing + ")|" + exclude
+		}
+	}
+	for i, rule := range stringsOf(g.config["rules"]) {
+		if target := policy.RuleTarget(rule); target != nil && g.fronts[*target] {
+			g.fail("规则 #%d 不能以内部前置代理「%s」为目标", i+1, *target)
+		}
+	}
 }
 
 func providers(in map[string]catalog.Config) catalog.Config {

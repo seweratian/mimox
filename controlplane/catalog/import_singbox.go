@@ -12,7 +12,7 @@ import (
 // endpoints) of a sing-box config into native nodes. Selectors, direct,
 // block, dns and the like are skipped; an outbound that cannot be read
 // becomes a warning naming its position and tag.
-func parseSingboxConfig(items []any, toXray XrayConverter) ([]SubscriptionNode, []string) {
+func parseSingboxConfig(items []any) ([]SubscriptionNode, []string) {
 	var nodes []SubscriptionNode
 	var warnings []string
 	taken := map[string]bool{}
@@ -39,7 +39,7 @@ func parseSingboxConfig(items []any, toXray XrayConverter) ([]SubscriptionNode, 
 			continue
 		}
 		spec["name"] = uniqueName(taken, name)
-		nodes = append(nodes, withXray(spec, toXray))
+		nodes = append(nodes, nativeSubscriptionNode(spec, nil))
 	}
 	return nodes, warnings
 }

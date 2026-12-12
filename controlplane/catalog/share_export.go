@@ -54,21 +54,53 @@ func ExportShareLink(p Config) NodeExport {
 			e.used[k] = true
 		}
 	}
-	var lost []string
-	for k := range p {
-		if !e.used[k] {
-			lost = append(lost, k)
-		}
-	}
-	if x, ok := p["xhttp-opts"].(Config); ok {
-		for k := range x {
-			if k != "path" && k != "host" && k != "mode" {
-				lost = append(lost, "xhttp-opts."+k)
-			}
-		}
-	}
+	lost := []string{}
+	e.lost("", p, &lost)
 	slices.Sort(lost)
 	return NodeExport{Link: link, LostFields: lost}
+}
+
+// lost lists every non-empty field under prefix the link did not write,
+// by dotted path. A mapping the link wrote part of is listed field by
+// field; one it wrote nothing of is listed as a whole.
+func (e *linkExport) lost(prefix string, m Config, out *[]string) {
+	for k, v := range m {
+		path := k
+		if prefix != "" {
+			path = prefix + "." + k
+		}
+		if e.used[path] || emptyValue(v) {
+			continue
+		}
+		if sub, ok := v.(Config); ok && e.usedUnder(path) {
+			e.lost(path, sub, out)
+			continue
+		}
+		*out = append(*out, path)
+	}
+}
+
+func (e *linkExport) usedUnder(path string) bool {
+	for k, used := range e.used {
+		if used && strings.HasPrefix(k, path+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func emptyValue(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case Config:
+		return len(v) == 0
+	}
+	return false
 }
 
 type linkExport struct {
@@ -78,10 +110,21 @@ type linkExport struct {
 
 type queryPair struct{ key, value string }
 
+// use marks fields the link writes; nested fields go by dotted path.
 func (e *linkExport) use(keys ...string) {
 	for _, k := range keys {
 		e.used[k] = true
 	}
+}
+
+// sub returns the mapping at key and marks the listed fields of it as
+// written.
+func (e *linkExport) sub(key string, fields ...string) Config {
+	for _, f := range fields {
+		e.used[key+"."+f] = true
+	}
+	m, _ := e.p[key].(Config)
+	return m
 }
 
 func (e *linkExport) text(key string) string {
@@ -126,16 +169,18 @@ func (e *linkExport) hostPort() string {
 
 func (e *linkExport) fragment() string { return "#" + component(e.text("name")) }
 
-func echParam(raw any) string {
-	opts, _ := raw.(Config)
+// ech writes ech-opts as the link's one ech parameter: the config, else
+// the query server name, else "1".
+func (e *linkExport) ech() string {
+	opts := e.sub("ech-opts", "enable")
 	if opts["enable"] != true {
 		return ""
 	}
-	if s := strings.TrimSpace(configString(opts, "config")); s != "" {
-		return s
-	}
-	if s := strings.TrimSpace(configString(opts, "query-server-name")); s != "" {
-		return s
+	for _, k := range []string{"config", "query-server-name"} {
+		if s := strings.TrimSpace(configString(opts, k)); s != "" {
+			e.use("ech-opts." + k)
+			return s
+		}
 	}
 	return "1"
 }
@@ -148,12 +193,12 @@ func flag(on bool) string {
 }
 
 func (e *linkExport) tls(sniKey string, reality bool) []queryPair {
-	e.use("tls", "client-fingerprint", "alpn", sniKey, "skip-cert-verify", "ech-opts", "fingerprint")
+	e.use("tls", "client-fingerprint", "alpn", sniKey, "skip-cert-verify", "fingerprint")
 	security := ""
 	opts, _ := e.p["reality-opts"].(Config)
 	switch {
 	case reality && opts != nil:
-		e.use("reality-opts")
+		e.sub("reality-opts", "public-key", "short-id")
 		security = "reality"
 	case e.p["tls"] == true:
 		security = "tls"
@@ -163,17 +208,16 @@ func (e *linkExport) tls(sniKey string, reality bool) []queryPair {
 	if security == "reality" {
 		pairs = append(pairs, queryPair{"pbk", configString(opts, "public-key")}, queryPair{"sid", configString(opts, "short-id")})
 	} else {
-		pairs = append(pairs, queryPair{"ech", echParam(e.p["ech-opts"])})
+		pairs = append(pairs, queryPair{"ech", e.ech()})
 	}
 	return append(pairs, queryPair{"allowInsecure", flag(e.p["skip-cert-verify"] == true)})
 }
 
 func (e *linkExport) transport() []queryPair {
 	e.use("network")
-	sub := func(key string) Config { e.use(key); m, _ := e.p[key].(Config); return m }
 	switch e.text("network") {
 	case "ws":
-		ws := sub("ws-opts")
+		ws := e.sub("ws-opts", "path", "headers.Host", "v2ray-http-upgrade", "max-early-data")
 		headers, _ := ws["headers"].(Config)
 		kind := "ws"
 		if ws["v2ray-http-upgrade"] == true {
@@ -185,12 +229,12 @@ func (e *linkExport) transport() []queryPair {
 		}
 		return []queryPair{{"type", kind}, {"path", configString(ws, "path")}, {"host", configString(headers, "Host")}, {"ed", ed}}
 	case "grpc":
-		return []queryPair{{"type", "grpc"}, {"serviceName", configString(sub("grpc-opts"), "grpc-service-name")}}
+		return []queryPair{{"type", "grpc"}, {"serviceName", configString(e.sub("grpc-opts", "grpc-service-name"), "grpc-service-name")}}
 	case "h2":
-		h2 := sub("h2-opts")
+		h2 := e.sub("h2-opts", "path", "host")
 		return []queryPair{{"type", "http"}, {"path", configString(h2, "path")}, {"host", joinList(h2["host"])}}
 	case "http":
-		h := sub("http-opts")
+		h := e.sub("http-opts", "path", "method", "headers.Host")
 		headers, _ := h["headers"].(Config)
 		host, path := joinList(headers["Host"]), joinList(h["path"])
 		if host == "" {
@@ -201,7 +245,7 @@ func (e *linkExport) transport() []queryPair {
 		}
 		return []queryPair{{"type", "tcp"}, {"headerType", "http"}, {"path", path}, {"host", host}, {"method", configString(h, "method")}}
 	case "xhttp":
-		x := sub("xhttp-opts")
+		x := e.sub("xhttp-opts", "path", "host", "mode")
 		return []queryPair{{"type", "xhttp"}, {"path", configString(x, "path")}, {"host", configString(x, "host")}, {"mode", configString(x, "mode")}}
 	}
 	return []queryPair{{"type", "tcp"}}
@@ -270,7 +314,7 @@ func (e *linkExport) trojan() string {
 }
 
 func (e *linkExport) shadowsocks() string {
-	e.use("cipher", "password", "udp-over-tcp", "plugin", "plugin-opts")
+	e.use("cipher", "password", "udp-over-tcp", "plugin")
 	cipher, password := e.text("cipher"), e.text("password")
 	userInfo := base64.RawURLEncoding.EncodeToString([]byte(cipher + ":" + password))
 	if strings.HasPrefix(cipher, "2022-") {
@@ -282,11 +326,13 @@ func (e *linkExport) shadowsocks() string {
 	switch e.p["plugin"] {
 	case nil:
 	case "obfs":
+		e.sub("plugin-opts", "mode", "host")
 		plugin = []string{"obfs-local", "obfs=" + fallbackString(configString(opts, "mode"), "http")}
 		if host := configString(opts, "host"); host != "" {
 			plugin = append(plugin, "obfs-host="+host)
 		}
 	case "v2ray-plugin":
+		e.sub("plugin-opts", "mode", "host", "path", "tls", "mux")
 		plugin = []string{"v2ray-plugin", "mode=" + fallbackString(configString(opts, "mode"), "websocket")}
 		for _, k := range []string{"host", "path"} {
 			if v := configString(opts, k); v != "" {
@@ -299,6 +345,7 @@ func (e *linkExport) shadowsocks() string {
 			}
 		}
 	case "shadow-tls":
+		e.sub("plugin-opts", "host", "password", "version")
 		plugin = []string{"shadow-tls"}
 		for _, k := range []string{"host", "password"} {
 			if v := configString(opts, k); v != "" {
@@ -311,7 +358,7 @@ func (e *linkExport) shadowsocks() string {
 		}
 		plugin = append(plugin, "version="+version)
 	default:
-		e.used["plugin"], e.used["plugin-opts"] = false, false
+		e.used["plugin"] = false
 	}
 	q := buildQuery([]queryPair{{"plugin", strings.Join(plugin, ";")}, {"uot", flag(e.p["udp-over-tcp"] == true)}})
 	if q != "" {
@@ -321,10 +368,10 @@ func (e *linkExport) shadowsocks() string {
 }
 
 func (e *linkExport) hysteria2() string {
-	e.use("password", "ports", "obfs", "obfs-password", "sni", "skip-cert-verify", "alpn", "fingerprint", "ech-opts", "up", "down")
+	e.use("password", "ports", "obfs", "obfs-password", "sni", "skip-cert-verify", "alpn", "fingerprint", "up", "down")
 	q := buildQuery([]queryPair{{"obfs", e.text("obfs")}, {"obfs-password", e.text("obfs-password")}, {"sni", e.text("sni")},
 		{"insecure", flag(e.p["skip-cert-verify"] == true)}, {"alpn", joinList(e.p["alpn"])}, {"pinSHA256", e.text("fingerprint")},
-		{"ech", echParam(e.p["ech-opts"])}, {"mport", e.text("ports")},
+		{"ech", e.ech()}, {"mport", e.text("ports")},
 		{"up", e.text("up")}, {"down", e.text("down")}})
 	auth := ""
 	if e.p["password"] != nil {
@@ -337,14 +384,14 @@ func (e *linkExport) hysteria2() string {
 }
 
 func (e *linkExport) tuic() string {
-	e.use("uuid", "password", "token", "congestion-controller", "alpn", "sni", "disable-sni", "udp-relay-mode", "skip-cert-verify", "ech-opts")
+	e.use("uuid", "password", "token", "congestion-controller", "alpn", "sni", "disable-sni", "udp-relay-mode", "skip-cert-verify")
 	userInfo := component(e.text("uuid")) + ":" + component(e.text("password"))
 	if e.p["token"] != nil {
 		userInfo = component(e.text("token"))
 	}
 	q := buildQuery([]queryPair{{"congestion_control", e.text("congestion-controller")}, {"udp_relay_mode", e.text("udp-relay-mode")},
 		{"alpn", joinList(e.p["alpn"])}, {"sni", e.text("sni")}, {"disable_sni", flag(e.p["disable-sni"] == true)},
-		{"allow_insecure", flag(e.p["skip-cert-verify"] == true)}, {"ech", echParam(e.p["ech-opts"])}})
+		{"allow_insecure", flag(e.p["skip-cert-verify"] == true)}, {"ech", e.ech()}})
 	if q != "" {
 		q = "?" + q
 	}

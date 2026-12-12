@@ -2,8 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,7 +24,6 @@ import (
 // Synthetic key material: well-formed, never real.
 var (
 	nodeTestReality = base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x21", 32)))
-	nodeTestPEM     = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
 )
 
 type createdNode struct {
@@ -37,6 +42,20 @@ type editorNode struct {
 	XrayOutbound  map[string]any `json:"xrayOutbound"`
 	UserPatch     map[string]any `json:"userPatch"`
 	UsableEngines []string       `json:"usableEngines"`
+}
+
+// syntheticCA is a self-signed certificate made for the test run.
+func syntheticCA(t *testing.T) string {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 func realityNode() map[string]any {
@@ -122,7 +141,7 @@ func TestCreateOwnNodeRejectsIllegalCombinations(t *testing.T) {
 	vless := realityNode()
 	vless["ports"] = "20000-30000"
 	hop := map[string]any{"name": "H", "type": "hysteria2", "server": "h.invalid", "port": 443, "password": "synthetic", "ports": "20000-30000", "hop-interval": 30}
-	ovpn := map[string]any{"name": "O", "type": "openvpn", "server": "vpn.invalid", "port": 1194, "ca": nodeTestPEM, "username": "u",
+	ovpn := map[string]any{"name": "O", "type": "openvpn", "server": "vpn.invalid", "port": 1194, "ca": syntheticCA(t), "username": "u",
 		"tls-crypt": "-----BEGIN OpenVPN Static key V1-----\ntop-secret-material\n-----END OpenVPN Static key V1-----"}
 	frontOnXray := realityNode()
 	frontOnXray["dialer-proxy"] = "Front"
@@ -232,4 +251,37 @@ func TestRefreshReportsPatchedNodesForReview(t *testing.T) {
 	if n := nodeOf(t, s, nodes[0].ID); n.NeedsReview {
 		t.Fatalf("confirming must clear the flag: %+v", n)
 	}
+}
+
+func TestPatchAndXrayOutboundBoundaries(t *testing.T) {
+	s, _ := testAPI(t)
+	var created createdNode
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": realityNode()}, http.StatusCreated, &created)
+	derived := nodeOf(t, s, created.NodeID).XrayOutbound
+	derived["mux"] = map[string]any{"enabled": false}
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": realityNode(), "xrayOutbound": derived}, http.StatusCreated, nil)
+	settings := derived["settings"].(map[string]any)
+	user := settings["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)
+	user["id"] = "99999999-2222-4333-8444-555555555555"
+	var fault Error
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": realityNode(), "xrayOutbound": derived}, http.StatusBadRequest, &fault)
+	if !strings.Contains(fault.Message, "users.0.id") || strings.Contains(fault.Message, "99999999") {
+		t.Fatalf("a conflicting xrayOutbound names the path only: %+v", fault)
+	}
+
+	sub := "proxies:\n  - {name: Up, type: ss, server: up.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n"
+	var profile libraryProfile
+	call(t, s, http.MethodPost, "/v1/profiles/import", map[string]any{"name": "Sub", "content": []byte(sub)}, http.StatusCreated, &profile)
+	up := detailOf(t, s, profile.ID).Nodes[0].ID
+	for _, patch := range []map[string]any{
+		{"type": "trojan"},
+		{"x-internal": true},
+		{"x-front-proxy": map[string]any{"type": "ftp", "server": "front.invalid", "port": 21}},
+		{"x-front-proxy": map[string]any{"type": "socks5", "server": "front.invalid", "port": 1080, "password": 7}},
+	} {
+		call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": up, "userPatch": patch}, http.StatusBadRequest, nil)
+	}
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": up, "userPatch": map[string]any{
+		"x-front-proxy": map[string]any{"type": "http", "server": "front.invalid", "port": 3128, "tls": true}}}, http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": up, "userPatch": map[string]any{"x-front-proxy": nil}}, http.StatusOK, nil)
 }

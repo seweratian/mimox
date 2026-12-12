@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
+	"io"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -17,7 +17,33 @@ import (
 const MaxNodeImportBytes = 1 << 20
 
 // maxImportOutbounds bounds the outbounds read from one JSON config.
-const maxImportOutbounds = 2000
+const (
+	maxImportOutbounds = 2000
+	maxImportDepth     = 64
+)
+
+// jsonTooDeep reports objects and arrays nested past maxImportDepth,
+// before the decoder builds them.
+func jsonTooDeep(text string) bool {
+	depth, quoted, escaped := 0, false, false
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case escaped:
+			escaped = false
+		case quoted:
+			escaped, quoted = c == '\\', c != '"'
+		case c == '"':
+			quoted = true
+		case c == '{' || c == '[':
+			if depth++; depth > maxImportDepth {
+				return true
+			}
+		case c == '}' || c == ']':
+			depth--
+		}
+	}
+	return false
+}
 
 // XrayConverter turns a native spec into the Xray outbound that runs the
 // same node, or nil when Xray cannot. The policy package supplies it.
@@ -35,41 +61,71 @@ func ParseNodeImport(text string, toXray XrayConverter) ([]SubscriptionNode, []s
 		return nil, nil, errors.New("import exceeds size limit")
 	}
 	text = strings.TrimSpace(strings.TrimPrefix(text, "\uFEFF"))
+	var nodes []SubscriptionNode
+	var warnings []string
+	var err error
 	switch {
 	case strings.HasPrefix(text, "{"):
-		return parseJSONImport(text, toXray)
+		nodes, warnings, err = parseJSONImport(text, toXray)
 	case looksLikeWireGuardConf(text):
-		spec, err := parseWireGuardConf(text)
-		if err != nil {
-			return nil, nil, err
+		var spec Config
+		if spec, err = parseWireGuardConf(text); err == nil {
+			nodes = []SubscriptionNode{nativeSubscriptionNode(spec, nil)}
 		}
-		return []SubscriptionNode{withXray(spec, toXray)}, nil, nil
 	case looksLikeOVPN(text):
-		spec, err := parseOVPN(text)
-		if err != nil {
-			return nil, nil, err
+		var spec Config
+		if spec, err = parseOVPN(text); err == nil {
+			nodes = []SubscriptionNode{nativeSubscriptionNode(spec, nil)}
 		}
-		return []SubscriptionNode{nativeSubscriptionNode(spec, nil)}, nil, nil
+	default:
+		nodes, warnings, err = ParseShareLinks(text)
 	}
-	return ParseShareLinks(text)
+	if err != nil {
+		return nil, nil, err
+	}
+	return checkImported(nodes, warnings, toXray)
 }
 
-func withXray(spec Config, toXray XrayConverter) SubscriptionNode {
-	var xray Config
-	if toXray != nil {
-		xray = toXray(spec)
+// checkImported is the one gate between every parser and storage: each
+// native spec meets CheckNodeSpec, and only then does toXray derive its
+// Xray outbound where the source carried none. A node that fails keeps
+// the Xray outbound its source carried, when there is one, and is
+// otherwise dropped with a warning; a single-node format fails as a whole.
+func checkImported(nodes []SubscriptionNode, warnings []string, toXray XrayConverter) ([]SubscriptionNode, []string, error) {
+	kept := nodes[:0]
+	for _, n := range nodes {
+		if n.Spec == nil {
+			kept = append(kept, n)
+			continue
+		}
+		err := CheckNodeSpec(n.Spec)
+		switch {
+		case err == nil && n.XrayOutbound == nil && toXray != nil:
+			kept = append(kept, nativeSubscriptionNode(n.Spec, toXray(n.Spec)))
+		case err == nil:
+			kept = append(kept, n)
+		case n.XrayOutbound != nil:
+			kept = append(kept, xrayOnlySubscriptionNode(n.XrayOutbound, n.Name))
+		case len(nodes) == 1 && len(warnings) == 0:
+			return nil, nil, err
+		default:
+			warnings = append(warnings, fmt.Sprintf("node %q: %v", n.Name, err))
+		}
 	}
-	return nativeSubscriptionNode(spec, xray)
+	return kept, warnings, nil
 }
 
 func parseJSONImport(text string, toXray XrayConverter) ([]SubscriptionNode, []string, error) {
+	if jsonTooDeep(text) {
+		return nil, nil, fmt.Errorf("JSON config nests deeper than %d levels", maxImportDepth)
+	}
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
 	var doc Config
 	if err := dec.Decode(&doc); err != nil {
 		return nil, nil, errors.New("invalid JSON config")
 	}
-	if dec.More() {
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return nil, nil, errors.New("invalid JSON config: trailing data")
 	}
 	if err := NormalizeNumbers(doc); err != nil {
@@ -86,7 +142,7 @@ func parseJSONImport(text string, toXray XrayConverter) ([]SubscriptionNode, []s
 	case slices.ContainsFunc(outbounds, func(v any) bool { o, _ := v.(Config); return o["protocol"] != nil }):
 		nodes, warnings = parseXrayConfig(outbounds, toXray)
 	case slices.ContainsFunc(append(outbounds, endpoints...), func(v any) bool { o, _ := v.(Config); return o["type"] != nil }):
-		nodes, warnings = parseSingboxConfig(append(outbounds, endpoints...), toXray)
+		nodes, warnings = parseSingboxConfig(append(outbounds, endpoints...))
 	default:
 		return nil, nil, errors.New("JSON is neither a sing-box nor an Xray config with outbounds")
 	}
@@ -161,18 +217,18 @@ func parseWireGuardConf(text string) (Config, error) {
 	if err != nil {
 		return nil, errors.New("WireGuard config: PrivateKey is missing or not a 32-byte base64 key")
 	}
-	if len(peers) == 0 {
-		return nil, errors.New("WireGuard config has no peer")
+	if len(peers) != 1 {
+		return nil, errors.New("WireGuard config must have exactly one [Peer]")
+	}
+	peer, err := wireGuardConfPeer(peers[0], iface["reserved"])
+	if err != nil {
+		return nil, fmt.Errorf("WireGuard config peer: %w", err)
 	}
 	spec := Config{"type": "wireguard", "private-key": private, "udp": true}
-	var parsed []Config
-	for i, peer := range peers {
-		p, err := wireGuardConfPeer(peer, iface["reserved"])
-		if err != nil {
-			return nil, fmt.Errorf("WireGuard config peer %d: %w", i+1, err)
-		}
-		parsed = append(parsed, p)
+	for k, v := range peer {
+		spec[k] = v
 	}
+	spec["name"] = "WireGuard (" + peer["server"].(string) + ")"
 	for _, raw := range strings.Split(iface["address"], ",") {
 		if strings.TrimSpace(raw) == "" {
 			continue
@@ -227,25 +283,6 @@ func parseWireGuardConf(text string) (Config, error) {
 	}
 	if len(awg) > 0 {
 		spec["amnezia-wg-option"] = awg
-	}
-	first := parsed[0]
-	spec["server"], spec["port"] = first["server"], first["port"]
-	spec["name"] = "WireGuard (" + first["server"].(string) + ")"
-	if len(parsed) > 1 {
-		peerList := make([]any, len(parsed))
-		for i, p := range parsed {
-			if p["allowed-ips"] == nil {
-				p["allowed-ips"] = []any{"0.0.0.0/0", "::/0"}
-			}
-			peerList[i] = p
-		}
-		spec["peers"] = peerList
-		return spec, nil
-	}
-	for k, v := range first {
-		if k != "server" && k != "port" {
-			spec[k] = v
-		}
 	}
 	return spec, nil
 }
@@ -499,16 +536,8 @@ func parseOVPN(text string) (Config, error) {
 	if dns != nil {
 		spec["dns"], spec["remote-dns-resolve"] = dns, true
 	}
-	check := spec
-	if username == "" && spec["cert"] == nil && needsUserPass {
-		// auth-user-pass without inline credentials: the user name comes
-		// later from the node editor, and the compiler refuses to run the
-		// node until then.
-		check = maps.Clone(spec)
-		check["username"] = "pending"
-	}
-	if err := CheckOpenVPN(check); err != nil {
-		return nil, fmt.Errorf(".ovpn: %w", err)
+	if username == "" && spec["cert"] == nil && !needsUserPass {
+		return nil, errors.New(".ovpn: needs auth-user-pass or a client certificate")
 	}
 	return spec, nil
 }

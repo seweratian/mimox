@@ -1,9 +1,15 @@
 package catalog
 
 import (
+	"bytes"
+	"crypto"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -73,7 +79,7 @@ func CheckNodeSpec(spec Config) error {
 	case "wireguard":
 		return checkWireGuard(spec)
 	case "openvpn":
-		return CheckOpenVPN(spec)
+		return checkOpenVPN(spec)
 	}
 	if proto == "hysteria2" {
 		return checkHysteria2(spec)
@@ -227,7 +233,11 @@ func checkFrontProxy(raw any) error {
 	}
 	for key := range front {
 		switch key {
-		case "type", "server", "port", "username", "password":
+		case "type", "server", "port":
+		case "username", "password":
+			if _, isText := front[key].(string); !isText {
+				return fmt.Errorf("x-front-proxy %s must be text", key)
+			}
 		case "tls":
 			if kind != "http" {
 				return errors.New("x-front-proxy tls is only for an HTTP front proxy")
@@ -241,6 +251,53 @@ func checkFrontProxy(raw any) error {
 	}
 	if err := checkEndpoint(front); err != nil {
 		return fmt.Errorf("x-front-proxy: %w", err)
+	}
+	return nil
+}
+
+// Field kinds an edit must keep on any node, including an upstream node
+// the full matrix does not vouch for.
+var (
+	patchText = []string{"name", "uuid", "password", "username", "cipher", "sni", "servername", "client-fingerprint",
+		"flow", "network", "fingerprint", "private-key", "public-key", "pre-shared-key", "ip", "ipv6"}
+	patchBool    = []string{"tls", "udp", "skip-cert-verify"}
+	patchMapping = []string{"reality-opts", "ws-opts", "grpc-opts", "h2-opts", "http-opts", "xhttp-opts", "ech-opts", "plugin-opts", "smux"}
+)
+
+// CheckPatchedFields checks the fields an edit wrote to spec, the edited
+// node, by kind: the endpoint stays a host and port, text stays text,
+// switches stay booleans, option blocks stay mappings, and a front proxy
+// is checked in full. It is the check for upstream nodes CheckNodeSpec
+// does not pass as they came; it leaves their other fields alone.
+func CheckPatchedFields(spec Config, keys []string) error {
+	for _, key := range keys {
+		v, set := spec[key]
+		switch {
+		case key == "server" || key == "port":
+			if err := checkEndpoint(spec); err != nil {
+				return err
+			}
+		case !set:
+		case slices.Contains(patchText, key):
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("%s must be text", key)
+			}
+		case slices.Contains(patchBool, key):
+			if _, ok := v.(bool); !ok {
+				return fmt.Errorf("%s must be a boolean", key)
+			}
+		case slices.Contains(patchMapping, key):
+			if _, ok := v.(Config); !ok {
+				return fmt.Errorf("%s must be a mapping", key)
+			}
+		case key == FrontProxyKey:
+			if err := checkFrontProxy(v); err != nil {
+				return err
+			}
+		}
+		if (key == FrontProxyKey || key == "dialer-proxy") && spec[FrontProxyKey] != nil && spec["dialer-proxy"] != nil {
+			return errors.New("a node has either dialer-proxy or an embedded front proxy, not both")
+		}
 	}
 	return nil
 }
@@ -365,7 +422,14 @@ func validPortSpec(s string) bool {
 	return true
 }
 
-var amneziaKeys = []string{"jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"}
+// amneziaKeys and amneziaLimits are AmneziaWG's obfuscation fields and
+// their ranges: junk packet count and sizes, init/response padding, and
+// the four 32-bit message-type headers.
+var (
+	amneziaKeys   = []string{"jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"}
+	amneziaLimits = map[string]int64{"jc": 128, "jmin": 1280, "jmax": 1280, "s1": 1280, "s2": 1280,
+		"h1": math.MaxUint32, "h2": math.MaxUint32, "h3": math.MaxUint32, "h4": math.MaxUint32}
+)
 
 func checkWireGuard(spec Config) error {
 	for _, key := range []string{"private-key", "public-key"} {
@@ -416,9 +480,15 @@ func checkWireGuard(spec Config) error {
 			}
 		}
 	}
-	for _, cidr := range listOfText(spec["allowed-ips"]) {
-		if _, err := netip.ParsePrefix(cidr); err != nil {
-			return errors.New("allowed-ips must be CIDR prefixes")
+	if raw, ok := spec["allowed-ips"]; ok {
+		list, isList := textList(raw)
+		if !isList {
+			return errors.New("allowed-ips must be a non-empty list of CIDR prefixes")
+		}
+		for _, cidr := range list {
+			if _, err := netip.ParsePrefix(cidr); err != nil {
+				return errors.New("allowed-ips must be a non-empty list of CIDR prefixes")
+			}
 		}
 	}
 	if raw, ok := spec["ip-version"]; ok && raw != "ipv4" && raw != "ipv6" && raw != "dual" && raw != "ipv4-prefer" && raw != "ipv6-prefer" {
@@ -430,53 +500,60 @@ func checkWireGuard(spec Config) error {
 			return errors.New("amnezia-wg-option must be a mapping")
 		}
 		for key, v := range opts {
-			if !slices.Contains(amneziaKeys, key) {
+			limit, known := amneziaLimits[key]
+			if !known {
 				return errors.New("amnezia-wg-option has an unknown field")
 			}
-			if n, isInt := configInt(v); !isInt || n < 0 {
-				return fmt.Errorf("amnezia-wg-option %s must be a whole number", key)
+			if n, isInt := configInt(v); !isInt || n < 0 || n > limit {
+				return fmt.Errorf("amnezia-wg-option %s must be a whole number from 0 to %d", key, limit)
 			}
+		}
+		jmin, _ := configInt(opts["jmin"])
+		if jmax, ok := configInt(opts["jmax"]); ok && jmin > jmax {
+			return errors.New("amnezia-wg-option jmin must not exceed jmax")
 		}
 	}
 	return nil
 }
 
-func listOfText(v any) []string {
+// textList reads a non-empty list of non-empty strings.
+func textList(v any) ([]string, bool) {
 	list, _ := v.([]any)
 	out := make([]string, 0, len(list))
 	for _, item := range list {
 		s, _ := item.(string)
-		out = append(out, strings.TrimSpace(s))
+		if s = strings.TrimSpace(s); s == "" {
+			return nil, false
+		}
+		out = append(out, s)
 	}
-	return out
+	return out, len(out) > 0
 }
 
 var (
 	openVPNCiphers = []string{"AES-256-GCM", "AES-128-GCM", "AES-192-GCM", "CHACHA20-POLY1305", "AES-256-CBC", "AES-128-CBC", "AES-192-CBC"}
 	openVPNAuths   = []string{"SHA256", "SHA512", "SHA384", "SHA1", "MD5"}
 	staticKeyHex   = regexp.MustCompile(`^[0-9a-fA-F]{512}$`)
-	tlsCryptV2Body = regexp.MustCompile(`-----BEGIN OpenVPN tls-crypt-v2 client key-----([\s\S]*?)-----END OpenVPN tls-crypt-v2 client key-----`)
 )
 
-// CheckOpenVPN checks a native mihomo OpenVPN outbound: inline PEM
+// checkOpenVPN checks a native mihomo OpenVPN outbound: inline PEM
 // material, one control-channel key of the right format, and supported
 // ciphers. Errors never quote the key material.
-func CheckOpenVPN(spec Config) error {
+func checkOpenVPN(spec Config) error {
 	if proto := configString(spec, "proto"); proto != "" && proto != "udp" && proto != "tcp" {
 		return errors.New("OpenVPN proto must be udp or tcp")
 	}
-	if !looksLikePEM(configString(spec, "ca")) {
-		return errors.New("OpenVPN needs an inline PEM CA certificate")
+	if _, err := certificates(configString(spec, "ca")); err != nil {
+		return fmt.Errorf("OpenVPN ca: %w", err)
 	}
 	cert, key := configString(spec, "cert"), configString(spec, "key")
 	if (cert == "") != (key == "") {
 		return errors.New("OpenVPN client cert and key go together")
 	}
-	if cert != "" && (!looksLikePEM(cert) || !looksLikePEM(key)) {
-		return errors.New("OpenVPN client cert or key is not PEM")
-	}
-	if cert == "" && configString(spec, "username") == "" {
-		return errors.New("OpenVPN needs a username or a client certificate")
+	if cert != "" {
+		if err := checkClientPair(cert, key); err != nil {
+			return err
+		}
 	}
 	var control []string
 	for _, kind := range []string{"tls-auth", "tls-crypt", "tls-crypt-v2"} {
@@ -504,8 +581,8 @@ func CheckOpenVPN(spec Config) error {
 		return errors.New("unsupported OpenVPN cipher")
 	}
 	if raw, ok := spec["data-ciphers"]; ok {
-		list := listOfText(raw)
-		if len(list) == 0 {
+		list, ok := textList(raw)
+		if !ok {
 			return errors.New("data-ciphers must be a list")
 		}
 		for _, c := range list {
@@ -525,33 +602,109 @@ func CheckOpenVPN(spec Config) error {
 	return nil
 }
 
-func looksLikePEM(s string) bool {
-	return strings.Contains(s, "-----BEGIN ") && strings.Contains(s, "-----END ")
+// pemBlocks decodes text made only of PEM blocks.
+func pemBlocks(text string) ([]*pem.Block, error) {
+	var blocks []*pem.Block
+	rest := []byte(strings.TrimSpace(text))
+	for len(rest) > 0 {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			return nil, errors.New("is not complete PEM")
+		}
+		blocks = append(blocks, block)
+		rest = bytes.TrimSpace(rest)
+	}
+	if len(blocks) == 0 {
+		return nil, errors.New("is missing")
+	}
+	return blocks, nil
 }
 
+// certificates parses one or more PEM X.509 certificates.
+func certificates(text string) ([]*x509.Certificate, error) {
+	blocks, err := pemBlocks(text)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*x509.Certificate, len(blocks))
+	for i, b := range blocks {
+		if b.Type != "CERTIFICATE" {
+			return nil, errors.New("must hold only certificates")
+		}
+		if out[i], err = x509.ParseCertificate(b.Bytes); err != nil {
+			return nil, errors.New("holds a certificate that does not parse")
+		}
+	}
+	return out, nil
+}
+
+// checkClientPair parses the client certificate chain and its unencrypted
+// private key, and checks that the key belongs to the first certificate.
+func checkClientPair(certText, keyText string) error {
+	chain, err := certificates(certText)
+	if err != nil {
+		return fmt.Errorf("OpenVPN cert: %w", err)
+	}
+	blocks, err := pemBlocks(keyText)
+	if err != nil || len(blocks) != 1 {
+		return errors.New("OpenVPN key must be one PEM private key")
+	}
+	b := blocks[0]
+	if b.Type == "ENCRYPTED PRIVATE KEY" || b.Headers["Proc-Type"] != "" {
+		return errors.New("OpenVPN key is encrypted; give the key without a passphrase")
+	}
+	var private any
+	switch b.Type {
+	case "PRIVATE KEY":
+		private, err = x509.ParsePKCS8PrivateKey(b.Bytes)
+	case "RSA PRIVATE KEY":
+		private, err = x509.ParsePKCS1PrivateKey(b.Bytes)
+	case "EC PRIVATE KEY":
+		private, err = x509.ParseECPrivateKey(b.Bytes)
+	default:
+		return errors.New("OpenVPN key is not a private key")
+	}
+	if err != nil {
+		return errors.New("OpenVPN key does not parse")
+	}
+	signer, ok := private.(crypto.Signer)
+	if !ok {
+		return errors.New("OpenVPN key is not a signing key")
+	}
+	public, ok := chain[0].PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || !public.Equal(signer.Public()) {
+		return errors.New("OpenVPN key does not belong to the client certificate")
+	}
+	return nil
+}
+
+// checkControlKey checks a control-channel key's container: tls-auth and
+// tls-crypt take an OpenVPN Static key V1 (2048 bits of hex between its
+// markers); tls-crypt-v2 a client key PEM holding Kc (256 bytes) and the
+// wrapped key WKc, whose last two bytes give WKc's own length.
 func checkControlKey(kind, key string) error {
-	key = strings.TrimSpace(key)
 	if kind == "tls-crypt-v2" {
-		m := tlsCryptV2Body.FindStringSubmatch(key)
-		if m != nil {
-			body := strings.Join(strings.Fields(m[1]), "")
-			if decoded, err := base64.StdEncoding.DecodeString(body); err == nil && len(decoded) > 256 {
-				return nil
-			}
+		blocks, err := pemBlocks(key)
+		if err != nil || len(blocks) != 1 || blocks[0].Type != "OpenVPN tls-crypt-v2 client key" {
+			return errors.New("tls-crypt-v2 key must be an OpenVPN tls-crypt-v2 client key PEM")
 		}
-		return errors.New("tls-crypt-v2 key must be an OpenVPN tls-crypt-v2 client key PEM")
-	}
-	var hex strings.Builder
-	for line := range strings.SplitSeq(strings.ReplaceAll(key, "\r", ""), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "-----BEGIN OpenVPN Static key") ||
-			strings.HasPrefix(line, "-----END OpenVPN Static key") {
-			continue
+		raw := blocks[0].Bytes
+		wkc := len(raw) - 256
+		if wkc < 32+256+2 || wkc > 1024 || int(binary.BigEndian.Uint16(raw[len(raw)-2:])) != wkc {
+			return errors.New("tls-crypt-v2 client key has a malformed wrapped key")
 		}
-		hex.WriteString(line)
+		return nil
 	}
-	if !staticKeyHex.MatchString(hex.String()) {
-		return fmt.Errorf("%s key must be an OpenVPN Static key V1 (256 bytes of hex)", kind)
+	var lines []string
+	for line := range strings.SplitSeq(strings.ReplaceAll(strings.TrimSpace(key), "\r", ""), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) < 2 || lines[0] != "-----BEGIN OpenVPN Static key V1-----" || lines[len(lines)-1] != "-----END OpenVPN Static key V1-----" ||
+		!staticKeyHex.MatchString(strings.Join(lines[1:len(lines)-1], "")) {
+		return fmt.Errorf("%s key must be an OpenVPN Static key V1 (2048 bits of hex)", kind)
 	}
 	return nil
 }

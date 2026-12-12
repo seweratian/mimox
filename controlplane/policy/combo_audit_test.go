@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,15 +14,12 @@ import (
 
 // Synthetic key material: well-formed, never real.
 var (
-	auditUUID       = "11111111-2222-4333-8444-555555555555"
-	auditWGPrivate  = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x01", 32)))
-	auditWGPublic   = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x02", 32)))
-	auditReality    = base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x03", 32)))
-	auditSS2022     = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x04", 16)))
-	auditPin        = strings.Repeat("ab", 32)
-	auditStaticKey  = "-----BEGIN OpenVPN Static key V1-----\n" + strings.Repeat(strings.Repeat("0f", 16)+"\n", 16) + "-----END OpenVPN Static key V1-----"
-	auditTLSCryptV2 = "-----BEGIN OpenVPN tls-crypt-v2 client key-----\n" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x05", 300))) + "\n-----END OpenVPN tls-crypt-v2 client key-----"
-	auditPEM        = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+	auditUUID      = "11111111-2222-4333-8444-555555555555"
+	auditWGPrivate = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x01", 32)))
+	auditWGPublic  = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x02", 32)))
+	auditReality   = base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x03", 32)))
+	auditSS2022    = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x04", 16)))
+	auditPin       = strings.Repeat("ab", 32)
 )
 
 type auditCase struct {
@@ -131,8 +129,9 @@ func carrierCase(proto, network, security string, vision, ech, utls bool, front 
 	return auditCase{label, p, legal}
 }
 
-func otherCases() []auditCase {
+func otherCases(t *testing.T) []auditCase {
 	var out []auditCase
+	m := NewOpenVPNMaterial(t)
 	add := func(label string, legal bool, p catalog.Config) { out = append(out, auditCase{label, p, legal}) }
 
 	for _, cipher := range []string{"aes-128-gcm", "2022-blake3-aes-128-gcm"} {
@@ -218,16 +217,23 @@ func otherCases() []auditCase {
 	add("wg front", true, with(wg, catalog.FrontProxyKey, catalog.Config{"type": "socks5", "server": "front.invalid", "port": int64(1080)}))
 
 	ovpn := auditBase("openvpn")
-	ovpn["ca"], ovpn["username"], ovpn["password"], ovpn["proto"] = auditPEM, "user", "synthetic", "udp"
+	ovpn["ca"], ovpn["username"], ovpn["password"], ovpn["proto"] = m.CA, "user", "synthetic", "udp"
 	add("ovpn plain", true, ovpn)
-	add("ovpn tls-auth", true, with(with(ovpn, "tls-auth", auditStaticKey), "key-direction", "1"))
-	add("ovpn tls-crypt", true, with(ovpn, "tls-crypt", auditStaticKey))
-	add("ovpn tls-crypt-v2", true, with(ovpn, "tls-crypt-v2", auditTLSCryptV2))
+	add("ovpn tls-auth", true, with(with(ovpn, "tls-auth", m.StaticKey), "key-direction", "1"))
+	add("ovpn tls-crypt", true, with(ovpn, "tls-crypt", m.StaticKey))
+	add("ovpn tls-crypt-v2", true, with(ovpn, "tls-crypt-v2", m.TLSCryptV2))
 	add("ovpn tls-crypt malformed", false, with(ovpn, "tls-crypt", "-----BEGIN OpenVPN Static key V1-----\nabcd\n-----END OpenVPN Static key V1-----"))
-	add("ovpn tls-crypt-v2 malformed", false, with(ovpn, "tls-crypt-v2", auditStaticKey))
-	add("ovpn two control keys", false, with(with(ovpn, "tls-auth", auditStaticKey), "tls-crypt", auditStaticKey))
-	add("ovpn cert without key", false, with(ovpn, "cert", auditPEM))
+	add("ovpn tls-crypt-v2 malformed", false, with(ovpn, "tls-crypt-v2", m.StaticKey))
+	add("ovpn two control keys", false, with(with(ovpn, "tls-auth", m.StaticKey), "tls-crypt", m.StaticKey))
+	add("ovpn cert without key", false, with(ovpn, "cert", m.Cert))
+	add("ovpn client cert", true, with(with(ovpn, "cert", m.Cert), "key", m.Key))
+	add("ovpn key of another cert", false, with(with(ovpn, "cert", m.Cert), "key", m.StrangerKey))
+	add("ovpn CA truncated", false, with(ovpn, "ca", m.CA[:len(m.CA)/2]))
+	add("ovpn CA is a key", false, with(ovpn, "ca", m.Key))
+	add("ovpn encrypted key", false, with(with(ovpn, "cert", m.Cert), "key", strings.Replace(m.Key, "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", 2)))
+	add("ovpn tls-crypt-v2 bad length", false, with(ovpn, "tls-crypt-v2", wrongWKcLength(t, m.TLSCryptV2)))
 	add("ovpn no CA", false, with(ovpn, "ca", "not pem"))
+	add("ovpn fake CA body", false, with(ovpn, "ca", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"))
 	add("ovpn bad cipher", false, with(ovpn, "cipher", "BF-CBC"))
 
 	socks := auditBase("socks5")
@@ -317,7 +323,7 @@ func entryCheck(spec catalog.Config) error {
 }
 
 func TestComboAudit(t *testing.T) {
-	cases := append(carrierCases(), otherCases()...)
+	cases := append(carrierCases(), otherCases(t)...)
 	if len(cases) < 1500 {
 		t.Fatalf("the audit enumerates only %d combinations", len(cases))
 	}
@@ -382,4 +388,15 @@ func TestFrontProxyNeverRunsOnXray(t *testing.T) {
 	if usable := UsableEngines(node, EngineOptions{}); !slices.Equal(usable, []string{"mihomo"}) {
 		t.Fatalf("usable engines with a front proxy: %v", usable)
 	}
+}
+
+// wrongWKcLength re-encodes a tls-crypt-v2 client key with a WKc length
+// trailer that does not match.
+func wrongWKcLength(t *testing.T, key string) string {
+	block, _ := pem.Decode([]byte(key))
+	if block == nil {
+		t.Fatal("fixture tls-crypt-v2 key is not PEM")
+	}
+	block.Bytes[len(block.Bytes)-1]++
+	return string(pem.EncodeToMemory(block))
 }

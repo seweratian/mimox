@@ -5,6 +5,7 @@ package policy_test
 
 import (
 	"encoding/base64"
+	"maps"
 	"strings"
 	"testing"
 
@@ -17,8 +18,6 @@ var (
 	testWGPrivate = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x11", 32)))
 	testWGPublic  = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x12", 32)))
 	testReality   = base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x13", 32)))
-	testStaticKey = "-----BEGIN OpenVPN Static key V1-----\n" + strings.Repeat(strings.Repeat("0e", 16)+"\n", 16) + "-----END OpenVPN Static key V1-----"
-	testPEM       = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
 )
 
 func xrayOf(spec catalog.Config) catalog.Config {
@@ -158,32 +157,108 @@ func TestImportWireGuardConf(t *testing.T) {
 	}
 }
 
+func TestWireGuardSinglePeerAndStrictFields(t *testing.T) {
+	iface := "[Interface]\nPrivateKey = " + testWGPrivate + "\nAddress = 10.8.0.2/32\n"
+	peer := "[Peer]\nPublicKey = " + testWGPublic + "\nAllowedIPs = 0.0.0.0/0\nEndpoint = wg.invalid:51820\n"
+	if nodes, _ := importNodes(t, iface+peer); len(nodes) != 1 || nodes[0].Spec["peers"] != nil {
+		t.Fatalf("one peer: %+v", nodes)
+	}
+	for name, text := range map[string]string{
+		"two peers":       iface + peer + peer,
+		"no peer":         iface + "[Peer]\n",
+		"bad allowed-ips": iface + strings.Replace(peer, "0.0.0.0/0", "0.0.0.0/33", 1),
+		"bad reserved":    strings.Replace(iface, "Address", "Reserved = 1,2\nAddress", 1) + peer,
+		"jc too large":    iface + "Jc = 129\n" + peer,
+		"jmin over jmax":  iface + "Jmin = 90\nJmax = 40\n" + peer,
+		"h1 over uint32":  iface + "H1 = 4294967296\n" + peer,
+	} {
+		_, _, err := catalog.ParseNodeImport(text, xrayOf)
+		if err == nil || strings.Contains(err.Error(), testWGPrivate[:12]) || strings.Contains(err.Error(), testWGPublic[:12]) {
+			t.Errorf("%s: must be refused without echoing keys: %v", name, err)
+		}
+	}
+	base := catalog.Config{"name": "W", "type": "wireguard", "server": "wg.invalid", "port": int64(51820),
+		"private-key": testWGPrivate, "public-key": testWGPublic, "ip": "10.0.0.2"}
+	for name, bad := range map[string]catalog.Config{
+		"allowed-ips string": {"allowed-ips": "0.0.0.0/0"},
+		"allowed-ips number": {"allowed-ips": int64(0)},
+		"allowed-ips empty":  {"allowed-ips": []any{}},
+		"allowed-ips blank":  {"allowed-ips": []any{""}},
+		"reserved too big":   {"reserved": []any{int64(1), int64(2), int64(256)}},
+		"reserved as string": {"reserved": "AAAA"},
+		"pre-shared-key bad": {"pre-shared-key": "c2hvcnQ="},
+		"awg negative":       {"amnezia-wg-option": catalog.Config{"s1": int64(-1)}},
+		"awg s2 too large":   {"amnezia-wg-option": catalog.Config{"s2": int64(1281)}},
+		"awg jmin over jmax": {"amnezia-wg-option": catalog.Config{"jmin": int64(80), "jmax": int64(10)}},
+	} {
+		spec := maps.Clone(base)
+		maps.Copy(spec, bad)
+		if err := catalog.CheckNodeSpec(spec); err == nil || strings.Contains(err.Error(), testWGPrivate[:12]) {
+			t.Errorf("%s: want refusal without key material, got %v", name, err)
+		}
+	}
+	good := maps.Clone(base)
+	good["allowed-ips"] = []any{"0.0.0.0/0", "::/0"}
+	good["amnezia-wg-option"] = catalog.Config{"jc": int64(128), "jmin": int64(0), "jmax": int64(1280), "h4": int64(4294967295)}
+	if err := catalog.CheckNodeSpec(good); err != nil {
+		t.Fatalf("edge values are legal: %v", err)
+	}
+}
+
+// Every format passes the same entry check: a sing-box outbound the
+// matrix refuses is dropped with a warning, not stored.
+func TestEveryImportFormatMeetsTheEntryCheck(t *testing.T) {
+	config := `{"outbounds":[
+	  {"type":"hysteria2","tag":"hop","server":"h.invalid","server_port":443,"password":"synthetic","hop_interval":"2s","server_ports":["20000:30000"]},
+	  {"type":"trojan","tag":"ok","server":"t.invalid","server_port":443,"password":"synthetic"}]}`
+	nodes, warnings := importNodes(t, config)
+	if len(nodes) != 1 || nodes[0].Name != "ok" || len(warnings) != 1 || !strings.Contains(warnings[0], "hop-interval") {
+		t.Fatalf("the matrix applies to sing-box imports: %d %q", len(nodes), warnings)
+	}
+	if _, _, err := catalog.ParseNodeImport("ss://aes-128-gcm:synthetic@one.invalid:99999#Bad", xrayOf); err == nil {
+		t.Fatal("a share link the matrix refuses must not import")
+	}
+}
+
 func TestImportOpenVPN(t *testing.T) {
+	m := policy.NewOpenVPNMaterial(t)
 	profile := func(extra string) string {
 		return "client\ndev tun\nproto udp\nremote vpn.invalid 1194\ncipher AES-256-GCM\nauth SHA256\nauth-user-pass\n" +
-			"<ca>\n" + testPEM + "\n</ca>\n" + extra
+			"<ca>\n" + m.CA + "</ca>\n" + extra
 	}
-	nodes, _ := importNodes(t, profile("<tls-crypt>\n"+testStaticKey+"\n</tls-crypt>\n"))
+	nodes, _ := importNodes(t, profile("<tls-crypt>\n"+m.StaticKey+"</tls-crypt>\n"))
 	spec := nodes[0].Spec
 	if spec["type"] != "openvpn" || spec["server"] != "vpn.invalid" || spec["port"] != int64(1194) || spec["tls-crypt"] == nil || nodes[0].XrayOutbound != nil {
 		t.Fatalf("native OpenVPN outbound: %v", spec)
 	}
-	nodes, _ = importNodes(t, profile("key-direction 1\n<tls-auth>\n"+testStaticKey+"\n</tls-auth>\n<auth-user-pass>\nuser\nsynthetic\n</auth-user-pass>\n"))
+	nodes, _ = importNodes(t, profile("key-direction 1\n<tls-auth>\n"+m.StaticKey+"</tls-auth>\n<auth-user-pass>\nuser\nsynthetic\n</auth-user-pass>\n"))
 	if s := nodes[0].Spec; s["key-direction"] != "1" || s["username"] != "user" {
 		t.Fatalf("tls-auth and inline credentials: %v", s)
 	}
+	nodes, _ = importNodes(t, profile("<cert>\n"+m.Cert+"</cert>\n<key>\n"+m.Key+"</key>\n<tls-crypt-v2>\n"+m.TLSCryptV2+"</tls-crypt-v2>\n"))
+	if s := nodes[0].Spec; s["cert"] == nil || s["key"] == nil || s["tls-crypt-v2"] == nil {
+		t.Fatalf("client certificate and tls-crypt-v2: %v", s)
+	}
+	keyBody := strings.Split(m.Key, "\n")[1]
 	for name, extra := range map[string]string{
 		"malformed static key": "<tls-crypt>\n-----BEGIN OpenVPN Static key V1-----\nsecret-material\n-----END OpenVPN Static key V1-----\n</tls-crypt>\n",
-		"two control keys":     "<tls-auth>\n" + testStaticKey + "\n</tls-auth>\n<tls-crypt>\n" + testStaticKey + "\n</tls-crypt>\n",
-		"tls-crypt-v2 shape":   "<tls-crypt-v2>\n" + testStaticKey + "\n</tls-crypt-v2>\n",
+		"static key unmarked":  "<tls-crypt>\n" + strings.Repeat(strings.Repeat("0e", 16)+"\n", 16) + "</tls-crypt>\n",
+		"two control keys":     "<tls-auth>\n" + m.StaticKey + "</tls-auth>\n<tls-crypt>\n" + m.StaticKey + "</tls-crypt>\n",
+		"tls-crypt-v2 shape":   "<tls-crypt-v2>\n" + m.StaticKey + "</tls-crypt-v2>\n",
+		"key of another cert":  "<cert>\n" + m.Cert + "</cert>\n<key>\n" + m.StrangerKey + "</key>\n",
+		"truncated cert":       "<cert>\n" + m.Cert[:len(m.Cert)-30] + "\n</cert>\n<key>\n" + m.Key + "</key>\n",
 		"external key file":    "tls-crypt /etc/secret/ta.key\n",
-		"unclosed tag":         "<cert>\n" + testPEM + "\n",
+		"unclosed tag":         "<cert>\n" + m.Cert,
 		"x509 constraint":      "verify-x509-name server name\n",
 	} {
 		_, _, err := catalog.ParseNodeImport(profile(extra), xrayOf)
-		if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "0e0e") {
+		if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "0e0e") || strings.Contains(err.Error(), keyBody) {
 			t.Errorf("%s: must be refused without echoing key material: %v", name, err)
 		}
+	}
+	truncatedCA := strings.Replace(profile(""), m.CA, m.CA[:len(m.CA)/2], 1)
+	if _, _, err := catalog.ParseNodeImport(truncatedCA, xrayOf); err == nil {
+		t.Error("a truncated CA must be refused")
 	}
 }
 
@@ -233,7 +308,7 @@ func TestExportShareLinkRoundTripsAndListsLostFields(t *testing.T) {
 	if e := catalog.ExportShareLink(specs[1]); strings.Join(e.LostFields, ",") != "hop-interval" {
 		t.Fatalf("hop-interval has no link form: %v", e.LostFields)
 	}
-	if e := catalog.ExportShareLink(catalog.Config{"name": "O", "type": "openvpn", "ca": testPEM}); e.Link != "" || strings.Join(e.LostFields, ",") != "ca" {
+	if e := catalog.ExportShareLink(catalog.Config{"name": "O", "type": "openvpn", "ca": "ca"}); e.Link != "" || strings.Join(e.LostFields, ",") != "ca" {
 		t.Fatalf("OpenVPN has no link: %+v", e)
 	}
 }
@@ -242,4 +317,63 @@ func sameJSON(a, b any) bool {
 	x, e1 := catalog.CanonicalJSON(a)
 	y, e2 := catalog.CanonicalJSON(b)
 	return e1 == nil && e2 == nil && x == y
+}
+
+func TestExportListsEveryUnwrittenSubfield(t *testing.T) {
+	uuid := "11111111-2222-4333-8444-555555555555"
+	for name, c := range map[string]struct {
+		spec catalog.Config
+		want string
+	}{
+		"reality extras": {catalog.Config{"name": "R", "type": "vless", "server": "r.invalid", "port": int64(443), "uuid": uuid, "tls": true,
+			"reality-opts": catalog.Config{"public-key": testReality, "short-id": "ab", "spider-x": "/x", "support-x25519mlkem768": true}},
+			"reality-opts.spider-x,reality-opts.support-x25519mlkem768"},
+		"ech extras": {catalog.Config{"name": "E", "type": "vless", "server": "e.invalid", "port": int64(443), "uuid": uuid, "tls": true,
+			"ech-opts": catalog.Config{"enable": true, "config": "AEX+", "query-server-name": "q.invalid"}},
+			"ech-opts.query-server-name"},
+		"ech under reality": {catalog.Config{"name": "E", "type": "vless", "server": "e.invalid", "port": int64(443), "uuid": uuid, "tls": true,
+			"reality-opts": catalog.Config{"public-key": testReality}, "ech-opts": catalog.Config{"enable": true}},
+			"ech-opts"},
+		"ss plugin unknown option": {catalog.Config{"name": "S", "type": "ss", "server": "s.invalid", "port": int64(8388), "cipher": "aes-128-gcm",
+			"password": "synthetic", "plugin": "obfs", "plugin-opts": catalog.Config{"mode": "tls", "host": "h.invalid", "fast-open": true}},
+			"plugin-opts.fast-open"},
+		"ss plugin unsupported": {catalog.Config{"name": "S", "type": "ss", "server": "s.invalid", "port": int64(8388), "cipher": "aes-128-gcm",
+			"password": "synthetic", "plugin": "kcptun", "plugin-opts": catalog.Config{"key": "k"}},
+			"plugin,plugin-opts"},
+		"xhttp extras": {catalog.Config{"name": "X", "type": "vless", "server": "x.invalid", "port": int64(443), "uuid": uuid, "tls": true, "network": "xhttp",
+			"xhttp-opts": catalog.Config{"path": "/x", "mode": "auto", "extra": catalog.Config{"xPaddingBytes": "100-1000"}, "no-grpc-header": true}},
+			"xhttp-opts.extra,xhttp-opts.no-grpc-header"},
+		"ws headers and empties": {catalog.Config{"name": "W", "type": "vless", "server": "w.invalid", "port": int64(443), "uuid": uuid, "network": "ws",
+			"ws-opts": catalog.Config{"path": "/ws", "headers": catalog.Config{"Host": "cdn.invalid", "User-Agent": "ua"}, "early-data-header-name": "",
+				"empty": catalog.Config{}}, "alpn": []any{}},
+			"ws-opts.headers.User-Agent"},
+	} {
+		e := catalog.ExportShareLink(c.spec)
+		if got := strings.Join(e.LostFields, ","); got != c.want || e.Link == "" {
+			t.Errorf("%s: lostFields %q, want %q (link %t)", name, got, c.want, e.Link != "")
+		}
+	}
+}
+
+func TestJSONImportIsStrict(t *testing.T) {
+	valid := `{"outbounds":[{"type":"trojan","tag":"T","server":"t.invalid","server_port":443,"password":"synthetic"}]}`
+	if nodes, _ := importNodes(t, valid); len(nodes) != 1 {
+		t.Fatal("the valid config imports")
+	}
+	for name, text := range map[string]string{
+		"extra brace":    valid + "}",
+		"trailing word":  valid + " garbage",
+		"second object":  valid + `{"outbounds":[]}`,
+		"too deep":       `{"outbounds":[{"type":"trojan","x":` + strings.Repeat("[", 64) + strings.Repeat("]", 64) + `}]}`,
+		"deep in string": `{"outbounds":[{"type":"trojan","tag":"` + strings.Repeat("[", 100) + `"}]` + strings.Repeat("]", 70) + `}`,
+	} {
+		if _, _, err := catalog.ParseNodeImport(text, xrayOf); err == nil {
+			t.Errorf("%s: must be refused", name)
+		}
+	}
+	// Brackets inside strings do not count toward the depth.
+	quoted := `{"outbounds":[{"type":"trojan","tag":"` + strings.Repeat("[{", 50) + `","server":"t.invalid","server_port":443,"password":"synthetic"}]}`
+	if nodes, _ := importNodes(t, quoted); len(nodes) != 1 {
+		t.Fatal("brackets in strings are text")
+	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/policy"
+	"github.com/seweratian/mimox/controlplane/session"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -112,22 +113,18 @@ func (s *Server) createOwnNode(w http.ResponseWriter, r *http.Request) {
 		invalidEdit(w, err.Error())
 		return
 	}
-	xray, reason := policy.XrayFor(spec)
+	xray, _ := policy.XrayFor(spec)
 	if len(req.XrayOutbound) > 0 && string(req.XrayOutbound) != "null" {
 		given, err := decodeSpec(req.XrayOutbound)
 		if err != nil || given == nil {
 			invalidEdit(w, "xrayOutbound must be a JSON object or null")
 			return
 		}
-		if xray == nil {
-			invalidEdit(w, "xrayOutbound cannot run this node: "+reason)
-			return
-		}
-		if err := sameEndpoint(spec, given); err != nil {
+		delete(given, "tag")
+		if err := policy.CheckXrayOutbound(spec, given); err != nil {
 			invalidEdit(w, err.Error())
 			return
 		}
-		delete(given, "tag")
 		xray = given
 	}
 	engine := "auto"
@@ -162,16 +159,6 @@ func (s *Server) createOwnNode(w http.ResponseWriter, r *http.Request) {
 	}{libraryView{ID(lib)}, ID(id), engine})
 }
 
-// sameEndpoint refuses an Xray outbound given next to a spec when it
-// does not reach the same server with the same protocol.
-func sameEndpoint(spec, xray catalog.Config) error {
-	summary := catalog.XraySummary(xray, "")
-	if summary["type"] != spec["type"] || summary["server"] != spec["server"] || summary["port"] != spec["port"] {
-		return errors.New("xrayOutbound must use the protocol, server and port of mihomoSpec")
-	}
-	return nil
-}
-
 // deleteNode serves POST /v1/nodes/delete for own nodes. The library's
 // running single node is refused with ProfileInUse.
 func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
@@ -194,32 +181,58 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.coordinator != nil {
-		running, err := s.runsSoloNode(r.Context(), n.OwnerProfile, id)
+		inUse, err := s.sessionUsesNode(r.Context(), n)
 		if err != nil {
 			transportError(w, err)
 			return
 		}
-		if running {
-			fail(w, http.StatusConflict, "ProfileInUse", "the node library is running this node on its own")
+		if inUse {
+			fail(w, http.StatusConflict, "ProfileInUse", "the running session uses this node, or a session change is in progress")
 			return
 		}
 	}
 	editResult(w, s.store.DeleteOwnNode(r.Context(), id))
 }
 
-func (s *Server) runsSoloNode(ctx context.Context, library, node int64) (bool, error) {
+// sessionUsesNode reports whether the session may hold node n: while a
+// command or recovery is unsettled it always may; otherwise when the
+// running profile's plan, compiled from the catalog now, contains n, or a
+// live group selection names it. It runs under the gate that session
+// submits take, so no start can begin until the delete is done.
+func (s *Server) sessionUsesNode(ctx context.Context, n catalog.NodeRecord) (bool, error) {
 	state, err := s.coordinator.Inspect(ctx)
 	if err != nil {
 		return false, err
 	}
-	if state.Active == nil || int64(state.Active.ProfileID) != library {
+	if state.Operation != nil || state.Status == session.Recovering || state.Status == session.Degraded {
+		return true, nil
+	}
+	if state.Active == nil {
 		return false, nil
 	}
-	d, err := s.store.Detail(ctx, library)
+	plan, err := s.settings.compile(ctx, s.store, int64(state.Active.ProfileID))
 	if err != nil {
 		return false, err
 	}
-	return d.Profile.SoloNode != nil && *d.Profile.SoloNode == node, nil
+	if plan.PlanID == nil {
+		// Without a plan nothing shows the node is unused.
+		return true, nil
+	}
+	if _, ok := plan.NameByNodeID[n.ID]; ok {
+		return true, nil
+	}
+	// The deployed plan may predate catalog edits: a group still running
+	// on the node selects it by one of its names.
+	names := map[string]bool{n.UpstreamName: true}
+	if n.Remark != nil {
+		names[*n.Remark] = true
+	}
+	for _, member := range state.Active.Selections {
+		if names[member] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // exportNode serves POST /v1/nodes/export: the effective node (patch
@@ -265,12 +278,8 @@ func nodeResync(current catalog.NodeRecord, edit catalog.NodePatch) (catalog.Con
 		if current.MihomoSpec == nil {
 			return nil, "", errors.New("an Xray-only node has no mihomo spec to patch")
 		}
-		// Own nodes meet the matrix a new node meets; upstream nodes may
-		// carry what only their subscription vouches for.
-		if current.Source == "user" {
-			if err := catalog.CheckNodeSpec(policy.MergePatch(current.MihomoSpec, e.NewPatch)); err != nil {
-				return nil, "", err
-			}
+		if err := policy.CheckPatch(current.MihomoSpec, e.NewPatch, current.Source == "user"); err != nil {
+			return nil, "", err
 		}
 	}
 	if edit.Engine != nil {

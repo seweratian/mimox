@@ -17,6 +17,30 @@ var ErrNoEngine = errors.New("no engine can run this node")
 // node is MergePatch(mihomoSpec, userPatch).
 func MergePatch(target, patch catalog.Config) catalog.Config { return mergePatch(target, patch) }
 
+// CheckPatch decides whether a user patch may be saved over base. No
+// patch changes the protocol type or sets a field in the reserved "x-"
+// namespace other than the front proxy. An own node, or an upstream node
+// that met the full matrix as it came, must still meet it; any other
+// upstream node keeps the extensions only its subscription vouches for,
+// and the fields the patch writes are checked by kind.
+func CheckPatch(base, patch catalog.Config, own bool) error {
+	keys := make([]string, 0, len(patch))
+	for key := range patch {
+		if key == "type" {
+			return errors.New("userPatch cannot change the protocol type")
+		}
+		if strings.HasPrefix(key, "x-") && key != catalog.FrontProxyKey {
+			return fmt.Errorf("userPatch cannot set the reserved field %s", key)
+		}
+		keys = append(keys, key)
+	}
+	merged := mergePatch(base, patch)
+	if own || catalog.CheckNodeSpec(base) == nil {
+		return catalog.CheckNodeSpec(merged)
+	}
+	return catalog.CheckPatchedFields(merged, keys)
+}
+
 // XrayFor converts an effective native spec into the Xray outbound that
 // runs the same node, or returns nil and why Xray cannot express it.
 func XrayFor(spec catalog.Config) (catalog.Config, string) {
@@ -51,6 +75,90 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 		return out, ""
 	}
 	return nil, "Xray 不能表达这个节点当前的参数"
+}
+
+// xrayExtensions are the outbound paths an Xray outbound given by hand may
+// set or leave out apart from what mihomoSpec derives: tuning that keeps
+// the node's endpoint, identity and security. A "*" stands for a list
+// index; a path covers everything under it.
+var xrayExtensions = []string{
+	"mux", "streamSettings.sockopt", "streamSettings.xhttpSettings.extra", "streamSettings.xhttpSettings.mode",
+	"streamSettings.realitySettings.spiderX", "settings.vnext.*.users.*.level", "settings.servers.*.level", "settings.noKernelTun",
+}
+
+// CheckXrayOutbound accepts an Xray outbound given next to a native spec
+// only when it runs the same node: it must equal the outbound XrayFor
+// derives from spec at every path (protocol, address, port, credentials,
+// flow, TLS or REALITY, transport) except the xrayExtensions. Messages
+// name paths, never values.
+func CheckXrayOutbound(spec, given catalog.Config) error {
+	derived, reason := XrayFor(spec)
+	if derived == nil {
+		return errors.New("xrayOutbound cannot run this node: " + reason)
+	}
+	want, got := map[string]any{}, map[string]any{}
+	flattenConfig("", derived, want)
+	flattenConfig("", given, got)
+	for path, v := range want {
+		if !xrayExtension(path) && !sameJSONValue(got[path], v) {
+			return fmt.Errorf("xrayOutbound differs from mihomoSpec at %s", path)
+		}
+	}
+	for path := range got {
+		if _, derivedToo := want[path]; !derivedToo && !xrayExtension(path) {
+			return fmt.Errorf("xrayOutbound sets %s, which mihomoSpec does not", path)
+		}
+	}
+	return nil
+}
+
+func flattenConfig(prefix string, v any, out map[string]any) {
+	join := func(k string) string {
+		if prefix == "" {
+			return k
+		}
+		return prefix + "." + k
+	}
+	switch v := v.(type) {
+	case catalog.Config:
+		if len(v) == 0 {
+			out[prefix] = v
+		}
+		for k, item := range v {
+			flattenConfig(join(k), item, out)
+		}
+	case []any:
+		if len(v) == 0 {
+			out[prefix] = v
+		}
+		for i, item := range v {
+			flattenConfig(join(strconv.Itoa(i)), item, out)
+		}
+	default:
+		out[prefix] = v
+	}
+}
+
+func xrayExtension(path string) bool {
+	parts := strings.Split(path, ".")
+	for i, p := range parts {
+		if _, err := strconv.Atoi(p); err == nil {
+			parts[i] = "*"
+		}
+	}
+	general := strings.Join(parts, ".")
+	for _, ext := range xrayExtensions {
+		if general == ext || strings.HasPrefix(general, ext+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func sameJSONValue(a, b any) bool {
+	x, errX := catalog.CanonicalJSON(a)
+	y, errY := catalog.CanonicalJSON(b)
+	return errX == nil && errY == nil && x == y
 }
 
 // xrayMinBrutal is Xray's least Brutal bandwidth: "BrutalUp must be at

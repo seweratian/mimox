@@ -1,7 +1,10 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -76,5 +79,99 @@ func TestXrayForGivesReasons(t *testing.T) {
 	}
 	if out, _ := XrayFor(with(wg, "ip-version", "ipv4")); mapValue(out["settings"])["domainStrategy"] != "ForceIPv4" {
 		t.Fatalf("an IPv4-only WireGuard must force IPv4 on Xray: %v", out)
+	}
+}
+
+func TestCheckPatchFieldPolicy(t *testing.T) {
+	valid := auditBase("trojan")
+	valid["password"] = "synthetic"
+	// An upstream node the matrix does not pass as it came.
+	upstream := with(with(auditBase("vless"), "uuid", "upstream-id-not-a-uuid"), "x-upstream-extension", catalog.Config{"keep": true})
+	front := catalog.Config{"type": "socks5", "server": "front.invalid", "port": int64(1080)}
+	for _, c := range []struct {
+		name  string
+		base  catalog.Config
+		patch catalog.Config
+		own   bool
+		ok    bool
+	}{
+		{"type change", valid, catalog.Config{"type": "vless"}, false, false},
+		{"type removal", upstream, catalog.Config{"type": nil}, false, false},
+		{"reserved field", valid, catalog.Config{"x-managed": true}, true, false},
+		{"own front proxy", valid, catalog.Config{catalog.FrontProxyKey: front}, true, true},
+		{"own bad front type", valid, catalog.Config{catalog.FrontProxyKey: with(front, "type", "ftp")}, true, false},
+		{"valid upstream must stay valid", valid, catalog.Config{"port": int64(0)}, false, false},
+		{"upstream keeps extensions", upstream, catalog.Config{"udp": false, "name": "Renamed"}, false, true},
+		{"upstream front proxy", upstream, catalog.Config{catalog.FrontProxyKey: front}, false, true},
+		{"upstream front removal", with(upstream, catalog.FrontProxyKey, front), catalog.Config{catalog.FrontProxyKey: nil}, false, true},
+		{"upstream bad front", upstream, catalog.Config{catalog.FrontProxyKey: "socks5://front.invalid:1080"}, false, false},
+		{"upstream front tls on socks", upstream, catalog.Config{catalog.FrontProxyKey: with(front, "tls", true)}, false, false},
+		{"upstream front with dialer", with(upstream, "dialer-proxy", "Other"), catalog.Config{catalog.FrontProxyKey: front}, false, false},
+		{"upstream port not a number", upstream, catalog.Config{"port": "https"}, false, false},
+		{"upstream server removed", upstream, catalog.Config{"server": nil}, false, false},
+		{"upstream tls as text", upstream, catalog.Config{"tls": "yes"}, false, false},
+		{"upstream reality as list", upstream, catalog.Config{"reality-opts": []any{"x"}}, false, false},
+	} {
+		if err := CheckPatch(c.base, c.patch, c.own); (err == nil) != c.ok {
+			t.Errorf("%s: %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
+}
+
+func TestCheckXrayOutboundKeepsIdentityAndSecurity(t *testing.T) {
+	spec := auditBase("vless")
+	spec["uuid"], spec["tls"], spec["servername"], spec["client-fingerprint"], spec["flow"] = auditUUID, true, "www.example.invalid", "chrome", "xtls-rprx-vision"
+	spec["reality-opts"] = catalog.Config{"public-key": auditReality, "short-id": "0123abcd"}
+	derived, _ := XrayFor(spec)
+	if err := CheckXrayOutbound(spec, derived); err != nil {
+		t.Fatalf("the derived outbound itself: %v", err)
+	}
+	tuned := with(derived, "mux", catalog.Config{"enabled": false})
+	stream := maps.Clone(mapValue(tuned["streamSettings"]))
+	reality := maps.Clone(mapValue(stream["realitySettings"]))
+	reality["spiderX"] = "/crawl"
+	stream["realitySettings"], stream["sockopt"] = reality, catalog.Config{"tcpFastOpen": true}
+	tuned["streamSettings"] = stream
+	if err := CheckXrayOutbound(spec, tuned); err != nil {
+		t.Fatalf("Xray-only tuning is allowed: %v", err)
+	}
+	changed := func(path string, value any) catalog.Config {
+		var out catalog.Config
+		raw, _ := catalog.CanonicalJSON(derived)
+		_ = json.Unmarshal([]byte(raw), &out)
+		_ = catalog.NormalizeNumbers(out)
+		parts := strings.Split(path, ".")
+		var cur any = out
+		for _, p := range parts[:len(parts)-1] {
+			if i, err := strconv.Atoi(p); err == nil {
+				cur = cur.([]any)[i]
+			} else {
+				cur = cur.(catalog.Config)[p]
+			}
+		}
+		if value == nil {
+			delete(cur.(catalog.Config), parts[len(parts)-1])
+		} else {
+			cur.(catalog.Config)[parts[len(parts)-1]] = value
+		}
+		return out
+	}
+	for path, value := range map[string]any{
+		"settings.vnext.0.users.0.id":                "99999999-2222-4333-8444-555555555555",
+		"settings.vnext.0.address":                   "elsewhere.invalid",
+		"settings.vnext.0.port":                      int64(8443),
+		"settings.vnext.0.users.0.flow":              nil,
+		"streamSettings.realitySettings.publicKey":   "AAAA",
+		"streamSettings.realitySettings.fingerprint": nil,
+		"streamSettings.network":                     "ws",
+		"sendThrough":                                "0.0.0.0",
+	} {
+		err := CheckXrayOutbound(spec, changed(path, value))
+		if err == nil || strings.Contains(err.Error(), auditUUID) || strings.Contains(err.Error(), auditReality) {
+			t.Errorf("%s: want a refusal naming only the path, got %v", path, err)
+		}
+	}
+	if err := CheckXrayOutbound(with(spec, "dialer-proxy", "Front"), derived); err == nil {
+		t.Error("a node Xray cannot run takes no Xray outbound")
 	}
 }

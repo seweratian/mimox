@@ -190,9 +190,9 @@ func (s *Store) AddOwnNode(ctx context.Context, node SubscriptionNode, engine st
 // ErrNotOwnNode refuses to delete a node the user did not make.
 var ErrNotOwnNode = errors.New("only own nodes can be deleted")
 
-// DeleteOwnNode deletes an own node and, in the same transaction, the
-// library's references to it: its solo-node choice, its pick, and the
-// selections and group additions naming it.
+// DeleteOwnNode deletes an own node and, in the same transaction, every
+// reference to it: solo-node choices, library picks, selections, group
+// additions and borrow-pick members.
 func (s *Store) DeleteOwnNode(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		var source string
@@ -213,6 +213,13 @@ func (s *Store) DeleteOwnNode(ctx context.Context, id int64) error {
                 WHERE CASE WHEN json_valid(member) THEN json_extract(member,'$.node') END = ?`, id); err != nil {
 				return fmt.Errorf("delete node references: %w", err)
 			}
+		}
+		// Borrow picks keep the rest of their members, in order.
+		if _, err := tx.ExecContext(ctx, `UPDATE borrow_group_map SET member_ids_json=(
+                SELECT json_group_array(j.value) FROM json_each(member_ids_json) j WHERE j.value IS NOT ?)
+            WHERE json_valid(member_ids_json) AND EXISTS(
+                SELECT 1 FROM json_each(member_ids_json) j WHERE j.type='integer' AND j.value=?)`, id, id); err != nil {
+			return fmt.Errorf("delete borrow references: %w", err)
 		}
 		return changeRow(ctx, tx, `DELETE FROM nodes WHERE id=?`, id)
 	})
