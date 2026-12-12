@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import io.github.seweratian.mimox.core.ResourceStopState
+import io.github.seweratian.mimox.core.VpnLifecycleGuard
 import io.github.seweratian.mimox.core.VpnOwner
 import io.github.seweratian.mimox.core.VpnOwnership
 import org.junit.Test
@@ -1059,5 +1061,28 @@ class V3AndroidHostTest {
         // Within the limit still parses.
         val ok = "{\"a\":".repeat(V3JsonObject.MAX_DEPTH) + "1" + "}".repeat(V3JsonObject.MAX_DEPTH)
         V3JsonObject.parse(ok)
+    }
+
+    @Test
+    fun aLegacyStopLeftUnknownRefusesV3UntilItReallyStops() {
+        val ownership = VpnOwnership()
+        assertTrue(ownership.claimLegacy())
+        assertTrue(ownership.legacyRunning())
+        val platform = FakeV3Platform()
+        var established = 0
+        platform.onEstablish = { established++ }
+        val host = V3AndroidHost(platform, ownership)
+
+        // nativeStop failed, then the service was destroyed: the claim stays.
+        val unknown = ResourceStopState.UNKNOWN
+        assertFalse(VpnLifecycleGuard.releaseLegacyIfStopped(ownership, unknown, unknown))
+        assertHostError("LegacyCoreActive") { host.start(startJson()) }
+        assertEquals(0, established)
+
+        val stopped = ResourceStopState.STOPPED
+        assertTrue(VpnLifecycleGuard.releaseLegacyIfStopped(ownership, stopped, stopped))
+        host.start(startJson())
+        assertEquals(1, established)
+        assertEquals(VpnOwner.V3_RUNNING, ownership.owner)
     }
 }

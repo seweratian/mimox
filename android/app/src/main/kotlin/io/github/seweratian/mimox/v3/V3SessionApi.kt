@@ -3,9 +3,11 @@ package io.github.seweratian.mimox.v3
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicReference
 
 /** One HTTP exchange with the control plane: the status and the body. */
 fun interface V3Transport {
@@ -149,9 +151,19 @@ class V3SessionApi(
  * HTTP/1.1 over the control plane's private Unix socket
  * (`<filesDir>/v3/mimoxd.sock`); one connection per exchange.
  */
-class V3LocalSocketTransport(private val socketPath: String, private val timeoutMillis: Int = 15_000) : V3Transport {
+class V3LocalSocketTransport(
+    private val socketPath: String,
+    private val timeoutMillis: Int = 15_000,
+) : V3Transport, Closeable {
+    private val calls = CancellableCalls<LocalSocket> { s ->
+        // Shutting down wakes a thread blocked in connect or read at once.
+        runCatching { s.shutdownInput() }
+        runCatching { s.shutdownOutput() }
+        s.close()
+    }
+
     override fun exchange(method: String, path: String, body: String?): Pair<Int, String> =
-        LocalSocket().use { s ->
+        calls.call(::LocalSocket) { s ->
             s.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
             s.soTimeout = timeoutMillis
             val bytes = body?.toByteArray(Charsets.UTF_8)
@@ -166,6 +178,41 @@ class V3LocalSocketTransport(private val socketPath: String, private val timeout
             out.flush()
             readHttpResponse(s.inputStream)
         }
+
+    /** Ends the exchange in flight now and refuses every later one. */
+    override fun close() = calls.cancel()
+}
+
+/**
+ * Remembers the connection of the call in flight so [cancel] can end it at
+ * once, instead of a read waiting out its timeout; after [cancel] every call
+ * fails. Plain JVM, so it is tested with real sockets.
+ */
+internal class CancellableCalls<S : Closeable>(private val abort: (S) -> Unit = { it.close() }) {
+    private val current = AtomicReference<S?>()
+
+    @Volatile
+    var cancelled = false
+        private set
+
+    fun <T> call(open: () -> S, block: (S) -> T): T {
+        if (cancelled) throw IOException("cancelled")
+        return open().use { s ->
+            current.set(s)
+            try {
+                // cancel() may have run between the check above and set().
+                if (cancelled) throw IOException("cancelled")
+                block(s)
+            } finally {
+                current.compareAndSet(s, null)
+            }
+        }
+    }
+
+    fun cancel() {
+        cancelled = true
+        current.getAndSet(null)?.let { runCatching { abort(it) } }
+    }
 }
 
 /**
