@@ -78,6 +78,7 @@ type ProfileDetail struct {
 	Nodes []NodeSummary
 	// OwnNodes are the library's own nodes (自建节点), in or out of it.
 	OwnNodes   []NodeSummary
+	Additions  []Addition
 	Groups     []GroupSummary
 	Selections map[string]Selection
 	Overrides  []OverrideSummary
@@ -120,6 +121,9 @@ func (s *Store) Detail(ctx context.Context, id int64) (ProfileDetail, error) {
 			}
 		}
 		if err = detailNodes(ctx, tx, &d); err != nil {
+			return err
+		}
+		if d.Additions, err = loadAdditions(ctx, tx, id); err != nil {
 			return err
 		}
 		if err = detailGroups(ctx, tx, &d); err != nil {

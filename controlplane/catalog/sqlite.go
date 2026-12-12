@@ -105,19 +105,7 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, id int64) (Snapshot, error) {
 		}
 	}
 	args := []any{id}
-	if err := each(ctx, tx, "group_additions", `SELECT id, group_name, member, position FROM group_additions WHERE profile_id=? ORDER BY id`, args, func(r *sql.Rows) error {
-		var a Addition
-		var raw, pos string
-		if err := r.Scan(&a.ID, &a.GroupName, &raw, &pos); err != nil {
-			return err
-		}
-		if err := json.Unmarshal([]byte(raw), &a.Member); err != nil {
-			return err
-		}
-		a.Head = pos == "head"
-		s.Additions = append(s.Additions, a)
-		return nil
-	}); err != nil {
+	if s.Additions, err = loadAdditions(ctx, tx, id); err != nil {
 		return s, err
 	}
 	if err := each(ctx, tx, "selections", `SELECT group_name, member, fixed FROM selections WHERE profile_id=? ORDER BY rowid`, args, func(r *sql.Rows) error {
@@ -163,18 +151,8 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, id int64) (Snapshot, error) {
 			return s, err
 		}
 	}
-	if err := each(ctx, tx, "proxifier_rules", `SELECT id,name,match_kind,pattern,children,protocols,action,target_profile_id,target_group,enabled
-        FROM proxifier_rules ORDER BY sort_order,id`, nil, func(r *sql.Rows) error {
-		var p ProcessRule
-		if err := r.Scan(&p.ID, &p.Name, &p.MatchKind, &p.Pattern, &p.Children, &p.Protocols, &p.Action, &p.TargetProfileID, &p.TargetGroup, &p.Enabled); err != nil {
-			return err
-		}
-		s.ProcessRules = append(s.ProcessRules, p)
-		return nil
-	}); err != nil {
-		return s, err
-	}
-	return s, nil
+	s.ProcessRules, err = loadProcessRules(ctx, tx)
+	return s, err
 }
 
 func loadProfile(ctx context.Context, tx *sql.Tx, id int64, lender bool) (Profile, error) {

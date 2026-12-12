@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/apps"
 	"github.com/seweratian/mimox/controlplane/adapter/remote"
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -45,6 +46,7 @@ type Server struct {
 	routes       map[string]route
 	runtime      RuntimeReader
 	remoteTokens *remote.Tokens
+	scanPrograms func(context.Context, apps.ScanOptions) (apps.Result, error)
 	// afterMigrationBackup, set only by tests, runs between the
 	// pre-migration backup and the restore.
 	afterMigrationBackup func()
@@ -65,7 +67,7 @@ type route struct {
 // New builds a local v1 server. A non-empty token is mandatory on every
 // request when supplied. An empty token is intended for a private Unix socket.
 func New(store *catalog.Store, coordinator *session.Coordinator, settings *Settings, token string, runtime ...RuntimeReader) *Server {
-	s := &Server{store: store, coordinator: coordinator, settings: settings, token: sha256.Sum256([]byte(token)),
+	s := &Server{scanPrograms: apps.Scan, store: store, coordinator: coordinator, settings: settings, token: sha256.Sum256([]byte(token)),
 		requireToken: token != "", gate: make(chan struct{}, 1)}
 	if len(runtime) > 0 {
 		s.runtime = runtime[0]
@@ -193,6 +195,18 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
 		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set",
 		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node",
+		"proxifierRule.list",
+		"proxifierRule.upsert",
+		"proxifierRule.delete",
+		"proxifierRule.reorder",
+		"rule.list",
+		"rule.upsert",
+		"rule.delete",
+		"rule.reorder",
+		"addition.list",
+		"addition.add",
+		"addition.delete",
+		"apps.scan",
 		"node.detail", "node.delete", "node.export"}
 	if _, ok := s.routes[shutdownPath]; ok {
 		operations = append(operations, "daemon.shutdown")

@@ -82,6 +82,9 @@ type Group struct {
 
 // Addition is a user member anchored to a group by name.
 type Addition struct {
+	ProfileID int64
+	Position  string
+	Orphaned  bool
 	ID        int64
 	GroupName string
 	Member    Member
@@ -110,6 +113,7 @@ type BorrowEntry struct {
 
 // ProcessRule is a stored application routing rule.
 type ProcessRule struct {
+	SortOrder                                   int64
 	ID                                          int64
 	Name, MatchKind, Pattern, Protocols, Action string
 	Children, Enabled                           bool
