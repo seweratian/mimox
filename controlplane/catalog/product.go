@@ -34,10 +34,14 @@ type ProfilePatch struct {
 // NodePatch changes user-owned node fields atomically. A nil userPatch or
 // remark value clears that column when its outer pointer is present.
 type NodePatch struct {
-	UserPatch        *Config
-	Engine           *string
-	Remark           **string
-	Favorite, Hidden *bool
+	UserPatch                     *Config
+	Engine                        *string
+	Remark                        **string
+	Favorite, Hidden, NeedsReview *bool
+	// Resync, when set, recomputes the node's Xray outbound and engine
+	// from its stored state and this edit inside the write transaction.
+	// Its error refuses the edit as invalid.
+	Resync func(current NodeRecord, edit NodePatch) (xray Config, engine string, err error)
 }
 
 // NodeSummary is the stored node identity and editable flags. Backend
@@ -333,11 +337,35 @@ func (s *Store) PatchNode(ctx context.Context, id int64, edit NodePatch) error {
 	if edit.Remark != nil {
 		remark = *edit.Remark
 	}
+	if edit.NeedsReview != nil && *edit.NeedsReview {
+		return fmt.Errorf("%w: needsReview can only be cleared", ErrInvalidEdit)
+	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		engine := edit.Engine
+		resynced := false
+		var xray *string
+		if edit.Resync != nil {
+			current, err := readNodeRecord(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			out, chosen, err := edit.Resync(current, edit)
+			if err != nil {
+				return fmt.Errorf("%w: %s", ErrInvalidEdit, err)
+			}
+			if xray, err = optionalConfig(out); err != nil {
+				return fmt.Errorf("encode Xray outbound: %w", err)
+			}
+			engine, resynced = &chosen, true
+		}
 		return changeRow(ctx, tx, `UPDATE nodes SET
             user_patch=CASE WHEN ? THEN ? ELSE user_patch END, remark=CASE WHEN ? THEN ? ELSE remark END,
-            engine=COALESCE(?,engine),favorite=COALESCE(?,favorite),hidden=COALESCE(?,hidden)
-            WHERE id=?`, edit.UserPatch != nil, patch, edit.Remark != nil, remark, edit.Engine, edit.Favorite, edit.Hidden, id)
+            engine=COALESCE(?,engine),favorite=COALESCE(?,favorite),hidden=COALESCE(?,hidden),
+            needs_review=COALESCE(?,needs_review),
+            xray_outbound=CASE WHEN ? THEN ? ELSE xray_outbound END,
+            caps=CASE WHEN NOT ? THEN caps WHEN ? IS NULL THEN caps&~? ELSE caps|? END
+            WHERE id=?`, edit.UserPatch != nil, patch, edit.Remark != nil, remark, engine, edit.Favorite, edit.Hidden,
+			edit.NeedsReview, resynced, xray, resynced, xray, capabilityXray, capabilityXray, id)
 	})
 }
 

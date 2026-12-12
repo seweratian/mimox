@@ -35,7 +35,9 @@ var operationRoles = map[string]remote.Role{
 	"override.upsert": remote.Admin, "override.delete": remote.Admin, "borrow.set": remote.Admin,
 	"backup.export": remote.Admin, "backup.import": remote.Admin, "session.set_privileged": remote.Admin,
 	"library.ensure": remote.Admin, "library.import": remote.Admin, "library.pick": remote.Admin,
-	"library.unpick": remote.Admin, "library.reorder": remote.Admin,
+	"library.unpick": remote.Admin, "library.reorder": remote.Admin, "library.node": remote.Admin,
+	// These return or change node secrets.
+	"node.detail": remote.Admin, "node.delete": remote.Admin, "node.export": remote.Admin,
 }
 
 // routeOperations names the operation of each remotely reachable route.
@@ -72,6 +74,10 @@ var routeOperations = map[string]string{
 	"POST /v1/library/import":        "library.import",
 	"POST /v1/library/picks":         "library.pick",
 	"PUT /v1/library/picks/order":    "library.reorder",
+	"POST /v1/library/node":          "library.node",
+	"POST /v1/nodes/detail":          "node.detail",
+	"POST /v1/nodes/delete":          "node.delete",
+	"POST /v1/nodes/export":          "node.export",
 }
 
 type callerKey struct{}

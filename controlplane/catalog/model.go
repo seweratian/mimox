@@ -157,6 +157,13 @@ func decodeConfig(s string) (Config, error) {
 	return cfg, err
 }
 
+// NormalizeNumbers turns the json.Number values of a config decoded with
+// UseNumber into int64 or float64, as stored configs hold them.
+func NormalizeNumbers(cfg Config) error {
+	_, err := normalizeNumbers(cfg)
+	return err
+}
+
 func normalizeNumbers(v any) (any, error) {
 	switch x := v.(type) {
 	case json.Number:

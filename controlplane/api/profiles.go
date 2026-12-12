@@ -141,6 +141,9 @@ type refreshView struct {
 	Stale     int `json:"stale"`
 	Deleted   int `json:"deleted"`
 	Warnings  int `json:"warningCount"`
+	// ReviewCount nodes wait for the user to confirm them (待确认).
+	ReviewCount   int  `json:"reviewCount"`
+	ReviewNodeIDs []ID `json:"reviewNodeIds"`
 }
 
 func (s *Server) refreshProfile(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +173,12 @@ func (s *Server) refreshProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	respond(w, http.StatusOK, refreshView{id, len(refreshed.Matched), len(refreshed.Inserted), len(refreshed.Stale), len(refreshed.Deletes), len(refreshed.Warnings)})
+	review := make([]ID, 0, len(refreshed.ReviewNodeIDs))
+	for _, n := range refreshed.ReviewNodeIDs {
+		review = append(review, ID(n))
+	}
+	respond(w, http.StatusOK, refreshView{id, len(refreshed.Matched), len(refreshed.Inserted), len(refreshed.Stale),
+		len(refreshed.Deletes), len(refreshed.Warnings), len(review), review})
 }
 
 func readProfile(w http.ResponseWriter, r *http.Request) (ID, bool) {

@@ -207,7 +207,7 @@ func TestHelloListsLibraryOperations(t *testing.T) {
 		Operations []string `json:"operations"`
 	}
 	call(t, s, http.MethodGet, "/v1/hello", nil, http.StatusOK, &hello)
-	for _, op := range []string{"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder"} {
+	for _, op := range []string{"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node", "node.detail", "node.delete", "node.export"} {
 		if !slices.Contains(hello.Operations, op) {
 			t.Errorf("hello lacks %s: %v", op, hello.Operations)
 		}

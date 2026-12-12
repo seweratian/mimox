@@ -25,6 +25,7 @@ func (s *Server) addCatalogRoutes() {
 	s.routes["/v1/overrides/delete"] = route{"POST", s.deleteOverride}
 	s.routes["/v1/borrow/set"] = route{"POST", s.setBorrow}
 	s.addLibraryRoutes()
+	s.addNodeRoutes()
 }
 
 type memberRef struct {
@@ -318,12 +319,13 @@ func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 type nodeUpdateRequest struct {
-	NodeID    ID              `json:"nodeId"`
-	UserPatch json.RawMessage `json:"userPatch"`
-	Engine    *string         `json:"engine"`
-	Remark    json.RawMessage `json:"remark"`
-	Favorite  *bool           `json:"favorite"`
-	Hidden    *bool           `json:"hidden"`
+	NodeID      ID              `json:"nodeId"`
+	UserPatch   json.RawMessage `json:"userPatch"`
+	Engine      *string         `json:"engine"`
+	Remark      json.RawMessage `json:"remark"`
+	Favorite    *bool           `json:"favorite"`
+	Hidden      *bool           `json:"hidden"`
+	NeedsReview *bool           `json:"needsReview"`
 }
 
 func (s *Server) updateNode(w http.ResponseWriter, r *http.Request) {
@@ -334,11 +336,12 @@ func (s *Server) updateNode(w http.ResponseWriter, r *http.Request) {
 	remark, ok := nullableField[string](req.Remark)
 	var patch *catalog.Config
 	if len(req.UserPatch) > 0 {
-		patch = new(catalog.Config)
-		if err := decodeProductJSON(req.UserPatch, patch); err != nil {
+		decoded, err := decodeSpec(req.UserPatch)
+		if err != nil {
 			invalidEdit(w, "userPatch must be a JSON object or null")
 			return
 		}
+		patch = &decoded
 	}
 	if req.NodeID == 0 || !ok {
 		invalidEdit(w, "invalid node fields")
@@ -347,6 +350,7 @@ func (s *Server) updateNode(w http.ResponseWriter, r *http.Request) {
 	s.catalogEdit(w, r, func(ctx context.Context) error {
 		return s.store.PatchNode(ctx, int64(req.NodeID), catalog.NodePatch{
 			UserPatch: patch, Engine: req.Engine, Remark: remark, Favorite: req.Favorite, Hidden: req.Hidden,
+			NeedsReview: req.NeedsReview, Resync: nodeResync,
 		})
 	})
 }

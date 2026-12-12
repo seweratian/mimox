@@ -132,10 +132,9 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pi
 				if n.spec == nil {
 					engine = "auto:xray"
 				}
-				err = tx.QueryRowContext(ctx, `INSERT INTO nodes(owner_profile,source,type,upstream_name,upstream_id,fp_full,fp_core,
-                    mihomo_spec,xray_outbound,source_raw,caps,engine,sort_order)
-                    SELECT ?,'user',?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=? RETURNING id`,
-					lib, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.raw, n.caps, engine, lib).Scan(&id)
+				id, err = insertOwnNode(ctx, tx, lib, n, engine)
+			} else if err == nil && n.needsReview {
+				err = flagUnrunnable(ctx, tx, id)
 			}
 			if err != nil {
 				return fmt.Errorf("store own node: %w", err)
@@ -153,4 +152,104 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pi
 		return 0, nil, err
 	}
 	return lib, ids, nil
+}
+
+// flagUnrunnable flags an own node for review again when it is imported
+// once more without credentials and its spec with the user's patch still
+// has none: a row stored before the flag existed may lack it. A node the
+// user's patch already completed is left as it is.
+func flagUnrunnable(ctx context.Context, tx *sql.Tx, id int64) error {
+	var spec, patch *string
+	if err := tx.QueryRowContext(ctx, `SELECT mihomo_spec,user_patch FROM nodes WHERE id=?`, id).Scan(&spec, &patch); err != nil {
+		return err
+	}
+	effective := Config{}
+	for _, raw := range []*string{spec, patch} {
+		if raw == nil {
+			continue
+		}
+		cfg, err := decodeConfig(*raw)
+		if err != nil {
+			return fmt.Errorf("decode node %d: %w", id, err)
+		}
+		effective = MergePatch(effective, cfg)
+	}
+	if OpenVPNHasAuth(effective) {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE nodes SET needs_review=1 WHERE id=?`, id)
+	return err
+}
+
+func insertOwnNode(ctx context.Context, tx *sql.Tx, lib int64, n preparedNode, engine string) (int64, error) {
+	k := n.identity
+	var id int64
+	err := tx.QueryRowContext(ctx, `INSERT INTO nodes(owner_profile,source,type,upstream_name,upstream_id,fp_full,fp_core,
+        mihomo_spec,xray_outbound,source_raw,caps,engine,needs_review,sort_order)
+        SELECT ?,'user',?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=? RETURNING id`,
+		lib, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.raw, n.caps, engine, n.needsReview, lib).Scan(&id)
+	return id, err
+}
+
+// AddOwnNode stores one node the user filled in as an own node of the
+// library, with the given engine choice. Unlike an import it is always a
+// new node. With pick it also joins the library's members.
+func (s *Store) AddOwnNode(ctx context.Context, node SubscriptionNode, engine string, pick bool) (int64, int64, error) {
+	prepared, err := prepareNodes([]SubscriptionNode{node})
+	if err != nil {
+		return 0, 0, err
+	}
+	var lib, id int64
+	err = s.Write(ctx, func(tx *sql.Tx) error {
+		var err error
+		if lib, err = ensureLibrary(ctx, tx); err != nil {
+			return err
+		}
+		if id, err = insertOwnNode(ctx, tx, lib, prepared[0], engine); err != nil {
+			return fmt.Errorf("store own node: %w", err)
+		}
+		if pick {
+			return addPick(ctx, tx, id)
+		}
+		return nil
+	})
+	return lib, id, err
+}
+
+// ErrNotOwnNode refuses to delete a node the user did not make.
+var ErrNotOwnNode = errors.New("only own nodes can be deleted")
+
+// DeleteOwnNode deletes an own node and, in the same transaction, every
+// reference to it: solo-node choices, library picks, selections, group
+// additions and borrow-pick members.
+func (s *Store) DeleteOwnNode(ctx context.Context, id int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		var source string
+		if err := tx.QueryRowContext(ctx, `SELECT source FROM nodes WHERE id=?`, id).Scan(&source); err != nil {
+			return err
+		}
+		if source != "user" {
+			return ErrNotOwnNode
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET solo_node=NULL WHERE solo_node=?`, id); err != nil {
+			return fmt.Errorf("clear solo node: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM library_picks WHERE node_id=?`, id); err != nil {
+			return fmt.Errorf("delete library pick: %w", err)
+		}
+		for _, table := range []string{"selections", "group_additions"} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+`
+                WHERE CASE WHEN json_valid(member) THEN json_extract(member,'$.node') END = ?`, id); err != nil {
+				return fmt.Errorf("delete node references: %w", err)
+			}
+		}
+		// Borrow picks keep the rest of their members, in order.
+		if _, err := tx.ExecContext(ctx, `UPDATE borrow_group_map SET member_ids_json=(
+                SELECT json_group_array(j.value) FROM json_each(member_ids_json) j WHERE j.value IS NOT ?)
+            WHERE json_valid(member_ids_json) AND EXISTS(
+                SELECT 1 FROM json_each(member_ids_json) j WHERE j.type='integer' AND j.value=?)`, id, id); err != nil {
+			return fmt.Errorf("delete borrow references: %w", err)
+		}
+		return changeRow(ctx, tx, `DELETE FROM nodes WHERE id=?`, id)
+	})
 }

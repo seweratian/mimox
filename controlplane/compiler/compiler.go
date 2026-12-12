@@ -5,6 +5,7 @@ package compiler
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -160,6 +161,12 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 			return r, nil
 		}
 	}
+	g.hideFronts()
+	if len(g.errors) > 0 {
+		layer, message := finalLayer, strings.Join(g.errors, "\n")
+		r.Layer, r.Error = &layer, &message
+		return r, nil
+	}
 	r.XrayRunIDs = []int64{}
 	for _, node := range g.xray {
 		if !g.rewritten[node.ID] {
@@ -173,7 +180,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	}
 	r.PlanID, r.Plan, r.Bindings, r.Unbound = &plan.ID, plan.Body, plan.Bindings, plan.Unbound
 	r.Config = bound
-	r.Nodes = objectNames(bound["proxies"])
+	r.Nodes = slices.DeleteFunc(objectNames(bound["proxies"]), func(name string) bool { return g.fronts[name] })
 	r.Groups = objectNames(bound["proxy-groups"])
 	r.Rules = stringsOf(bound["rules"])
 	g.resolveSelections(snapshot.Selections)

@@ -2,7 +2,6 @@ package policy
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -74,21 +73,7 @@ func textValue(v any) string {
 }
 
 func mergePatch(target, patch catalog.Config) catalog.Config {
-	if len(patch) == 0 {
-		return target
-	}
-	out := maps.Clone(target)
-	for key, value := range patch {
-		switch {
-		case value == nil:
-			delete(out, key)
-		case mapValue(target[key]) != nil && mapValue(value) != nil:
-			out[key] = mergePatch(mapValue(target[key]), mapValue(value))
-		default:
-			out[key] = value
-		}
-	}
-	return out
+	return catalog.MergePatch(target, patch)
 }
 
 // EffectiveSpec returns the user's patched mihomo map or an Xray-only summary.
@@ -119,8 +104,16 @@ func changedXrayFields(before, after catalog.Config) []string {
 	return changed
 }
 
-func hasDialerProxy(spec catalog.Config) bool {
-	return strings.TrimSpace(textValue(spec["dialer-proxy"])) != ""
+// frontProxyField names the front proxy a spec dials through, "" for none.
+// Only mihomo chains outbounds, so such a node never runs on Xray.
+func frontProxyField(spec catalog.Config) string {
+	switch {
+	case spec[catalog.FrontProxyKey] != nil:
+		return catalog.FrontProxyKey
+	case strings.TrimSpace(textValue(spec["dialer-proxy"])) != "":
+		return "dialer-proxy"
+	}
+	return ""
 }
 
 func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
@@ -129,8 +122,7 @@ func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 		return xray, nil
 	}
 	edited := mergePatch(before, n.UserPatch)
-	if hasDialerProxy(edited) {
-		field := "dialer-proxy"
+	if field := frontProxyField(edited); field != "" {
 		return nil, &field
 	}
 	changed := changedXrayFields(before, edited)
@@ -154,11 +146,14 @@ func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 	return rebuilt, nil
 }
 
-// DecideEngine chooses the backend for a stored node. A nil outbound and
-// nil issue indicate native mihomo. A non-nil issue blocks compilation.
-func DecideEngine(n catalog.Node, opts EngineOptions) (catalog.Config, *EngineIssue) {
-	xray, refusedField := xrayForEdits(n)
-	mihomo := n.MihomoSpec != nil
+// UsableEngines lists the backends that can run the stored node now, in
+// the order DecideEngine considers them.
+func UsableEngines(n catalog.Node, opts EngineOptions) []string {
+	xray, _ := xrayForEdits(n)
+	return usableEngines(n.MihomoSpec != nil, xray, opts)
+}
+
+func usableEngines(mihomo bool, xray catalog.Config, opts EngineOptions) []string {
 	usable := []string{}
 	if mihomo {
 		usable = append(usable, "mihomo")
@@ -166,6 +161,15 @@ func DecideEngine(n catalog.Node, opts EngineOptions) (catalog.Config, *EngineIs
 	if xray != nil && !opts.DisableXray {
 		usable = append(usable, "xray")
 	}
+	return usable
+}
+
+// DecideEngine chooses the backend for a stored node. A nil outbound and
+// nil issue indicate native mihomo. A non-nil issue blocks compilation.
+func DecideEngine(n catalog.Node, opts EngineOptions) (catalog.Config, *EngineIssue) {
+	xray, refusedField := xrayForEdits(n)
+	mihomo := n.MihomoSpec != nil
+	usable := usableEngines(mihomo, xray, opts)
 	refuse := func(backend, stage, code string, field, resource *string) (catalog.Config, *EngineIssue) {
 		return nil, &EngineIssue{Backend: backend, Stage: stage, Code: code, NodeID: n.ID, Resource: resource, Field: field, Usable: usable}
 	}

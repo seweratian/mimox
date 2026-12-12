@@ -114,6 +114,13 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/library/picks", `{}`, remote.Admin},
 		{"DELETE", "/v1/library/picks/1", "", remote.Admin},
 		{"PUT", "/v1/library/picks/order", `{}`, remote.Admin},
+		{"POST", "/v1/library/node", `{}`, remote.Admin},
+		// Node secrets: viewer and operator get 403 for every form.
+		{"POST", "/v1/nodes/detail", `{"nodeId":"1"}`, remote.Admin},
+		{"POST", "/v1/nodes/export", `{"nodeId":"1"}`, remote.Admin},
+		{"POST", "/v1/nodes/delete", `{"nodeId":"1"}`, remote.Admin},
+		{"GET", "/v1/nodes/detail?nodeId=1", "", ""},
+		{"GET", "/v1/nodes/export?nodeId=1", "", ""},
 
 		{"POST", "/v1/daemon/shutdown", "", ""},
 		{"POST", "/v1/migration/legacy", `{"dbPath":"/etc/passwd"}`, ""},
@@ -159,7 +166,8 @@ func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 		t.Fatalf("readonly operations %v", ro.Operations)
 	}
 	if !slices.Contains(op.Operations, "session.submit") || !slices.Contains(op.Operations, "profile.refresh") ||
-		slices.Contains(op.Operations, "backup.export") || slices.Contains(op.Operations, "profile.update") {
+		slices.Contains(op.Operations, "backup.export") || slices.Contains(op.Operations, "profile.update") ||
+		slices.Contains(op.Operations, "node.detail") || slices.Contains(op.Operations, "node.export") {
 		t.Fatalf("operator operations %v", op.Operations)
 	}
 	for _, never := range []string{"daemon.shutdown", "migration.legacy"} {

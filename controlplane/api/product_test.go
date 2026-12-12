@@ -57,7 +57,9 @@ func TestV1ProductEditsAreRedactedAndKeepDecimalIDs(t *testing.T) {
 
 	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":"9007199254740993","name":"Edited","autoUpdate":false,"updateIntervalMin":"15"}`), http.StatusOK, nil)
 	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":"9007199254740993","updateIntervalMin":30}`), http.StatusBadRequest, nil)
-	call(t, s, http.MethodPost, "/v1/nodes/update", json.RawMessage(`{"nodeId":"9007199254740994","engine":"xray","remark":"Local","favorite":true,"hidden":true}`), http.StatusOK, nil)
+	// Xray cannot run this node, so locking it to Xray is refused.
+	call(t, s, http.MethodPost, "/v1/nodes/update", json.RawMessage(`{"nodeId":"9007199254740994","engine":"xray"}`), http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/nodes/update", json.RawMessage(`{"nodeId":"9007199254740994","engine":"mihomo","remark":"Local","favorite":true,"hidden":true}`), http.StatusOK, nil)
 	call(t, s, http.MethodPost, "/v1/selections/set", json.RawMessage(`{"profileId":"9007199254740993","group":"Select","member":{"node":"9007199254740994"},"fixed":true}`), http.StatusOK, nil)
 	override := call(t, s, http.MethodPost, "/v1/overrides/upsert", json.RawMessage(`{"profileId":"9007199254740993","name":"fixture","kind":"script","content":"script-secret","enabled":false,"priority":"-5"}`), http.StatusOK, nil)
 	var storedID struct {
@@ -75,7 +77,7 @@ func TestV1ProductEditsAreRedactedAndKeepDecimalIDs(t *testing.T) {
 	for _, text := range []string{
 		`"name":"Edited"`, `"updateIntervalMin":"15"`, `"urlOrigin":"https://example.invalid"`, `"lastAttemptAt":"123000"`,
 		`"lastError":"RefreshFailed"`, `"node":"9007199254740994"`, `"fixed":true`, `"priority":"-5"`, `"hasUserPatch":true`,
-		`"favorite":true`, `"hidden":true`, `"engine":"xray"`, `"enabled":false`,
+		`"favorite":true`, `"hidden":true`, `"engine":"mihomo"`, `"enabled":false`,
 	} {
 		if !bytes.Contains(raw, []byte(text)) {
 			t.Fatalf("missing %s from %s", text, raw)
@@ -90,7 +92,7 @@ func TestV1ProductEditsAreRedactedAndKeepDecimalIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Nodes[0].UserPatch != nil || snap.Nodes[0].Remark != nil || snap.Nodes[0].Engine != "xray" {
+	if snap.Nodes[0].UserPatch != nil || snap.Nodes[0].Remark != nil || snap.Nodes[0].Engine != "mihomo" {
 		t.Fatalf("clear did not preserve unrelated edit: %+v", snap.Nodes[0])
 	}
 	call(t, s, http.MethodPost, "/v1/nodes/update", json.RawMessage(`{"nodeId":9007199254740994,"hidden":false}`), http.StatusBadRequest, nil)

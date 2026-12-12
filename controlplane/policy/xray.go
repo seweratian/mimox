@@ -312,7 +312,7 @@ func echConfig(opts any, sni string) string {
 }
 
 func wireguardOutbound(p catalog.Config) catalog.Config {
-	known := []string{"name", "type", "server", "port", "udp", "private-key", "public-key", "pre-shared-key", "ip", "ipv6", "allowed-ips", "reserved", "mtu", "persistent-keepalive"}
+	known := []string{"name", "type", "server", "port", "udp", "private-key", "public-key", "pre-shared-key", "ip", "ipv6", "allowed-ips", "reserved", "mtu", "persistent-keepalive", "ip-version"}
 	if !onlyFields(p, known) {
 		return nil
 	}
@@ -365,6 +365,15 @@ func wireguardOutbound(p catalog.Config) catalog.Config {
 			return nil
 		}
 		settings["reserved"] = v
+	}
+	switch p["ip-version"] {
+	case nil:
+	case "ipv4":
+		settings["domainStrategy"] = "ForceIPv4"
+	case "ipv6":
+		settings["domainStrategy"] = "ForceIPv6"
+	default:
+		return nil
 	}
 	return catalog.Config{"protocol": "wireguard", "settings": settings}
 }
