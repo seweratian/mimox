@@ -93,7 +93,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   Future<void> _openBuilder() async {
     if (!c.canCreateNodes) return;
     await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c)),
+      MaterialPageRoute(
+        builder: (_) => V3NodeBuilderPage(c),
+      ),
     );
   }
 

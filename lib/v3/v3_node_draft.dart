@@ -500,7 +500,10 @@ class V3NodeDraft {
     }
     if (frontType.isNotEmpty) {
       final fp = int.tryParse(frontPort.trim());
-      if (frontServer.trim().isEmpty || fp == null || fp <= 0 || fp > 65535) {
+      if (frontServer.trim().isEmpty ||
+          fp == null ||
+          fp <= 0 ||
+          fp > 65535) {
         add(tr('前置代理需要服务器地址和 1–65535 的端口'));
       }
     }

@@ -211,9 +211,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
           ListTile(
             key: const Key('v3-node-remark'),
             title: Text(n.remark ?? tr('未设置（显示原名「{0}」）', [n.name])),
-            trailing: c.canEditNodes
-                ? const Icon(Icons.edit_outlined)
-                : null,
+            trailing: c.canEditNodes ? const Icon(Icons.edit_outlined) : null,
             enabled: c.canEditNodes && !busy,
             onTap: c.canEditNodes ? () => _editRemark(n) : null,
           ),

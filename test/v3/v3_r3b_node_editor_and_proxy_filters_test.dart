@@ -1090,7 +1090,10 @@ void main() {
             ),
           );
           expect(await c.updateNode('1', needsReview: false), isFalse);
-          expect(await c.createNode(const {'type': 'ss'}, pick: false), isNull);
+          expect(
+            await c.createNode(const {'type': 'ss'}, pick: false),
+            isNull,
+          );
           expect(await c.deleteNode('7'), isFalse);
           await expectLater(
             c.exportNode('7'),
