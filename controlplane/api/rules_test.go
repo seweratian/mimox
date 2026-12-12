@@ -118,3 +118,27 @@ func TestScanOptionsAndTimeout(t *testing.T) {
 	}
 	call(t, srv, "GET", "/v1/apps/scan", nil, 504, nil)
 }
+
+func TestRuleInvalidIDs(t *testing.T) {
+	srv, _ := testAPI(t)
+	reject := func(method, path string, body any) {
+		t.Helper()
+		var e Error
+		call(t, srv, method, path, body, 400, &e)
+		if e.Code != "InvalidRequest" {
+			t.Errorf("%s: %v", path, e)
+		}
+	}
+	for _, id := range []string{"-1", "0"} {
+		for _, route := range []string{"proxifier-rules", "rules", "additions"} {
+			reject("POST", "/v1/"+route+"/delete", map[string]string{"id": id})
+		}
+		reject("GET", "/v1/rules?profileId="+id, nil)
+		reject("GET", "/v1/additions?profileId="+id, nil)
+		reject("POST", "/v1/additions/add", map[string]any{"profileId": id, "groupName": "Main", "member": map[string]string{"builtin": "DIRECT"}, "position": "tail"})
+		reject("POST", "/v1/proxifier-rules/upsert", map[string]string{"targetProfileId": id, "pattern": "app.exe", "matchKind": "exe_name", "action": "direct"})
+		reject("POST", "/v1/rules/upsert", map[string]string{"profileId": id, "raw": "MATCH,DIRECT", "position": "append"})
+	}
+	reject("POST", "/v1/proxifier-rules/upsert", map[string]string{"id": "-1", "pattern": "app.exe", "matchKind": "exe_name", "action": "direct"})
+	reject("POST", "/v1/rules/upsert", map[string]string{"id": "-1", "raw": "MATCH,DIRECT", "position": "append"})
+}

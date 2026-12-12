@@ -33,7 +33,7 @@ func (s *Server) deleteItem(del func(context.Context, int64) error) http.Handler
 		if !readJSON(w, r, &req, maxJSON) {
 			return
 		}
-		if req.ID == 0 {
+		if req.ID <= 0 {
 			invalidEdit(w, "positive id required")
 			return
 		}
@@ -100,6 +100,10 @@ func (s *Server) saveProcessRule(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &p, maxJSON) {
 		return
 	}
+	if p.ID < 0 || (p.TargetProfileID != nil && *p.TargetProfileID <= 0) {
+		invalidEdit(w, "invalid id or targetProfileId")
+		return
+	}
 	s.saveItem(w, r, p.ID == 0, func(ctx context.Context) (any, error) {
 		saved, err := s.store.SaveProcessRule(ctx, catalog.ProcessRule{
 			ID: int64(p.ID), Name: p.Name, MatchKind: p.MatchKind, Pattern: p.Pattern,
@@ -130,7 +134,7 @@ func queryProfile(r *http.Request) (*int64, bool) {
 		return nil, true
 	}
 	var id ID
-	if len(values) != 1 || id.UnmarshalJSON([]byte(strconv.Quote(values[0]))) != nil || id == 0 {
+	if len(values) != 1 || id.UnmarshalJSON([]byte(strconv.Quote(values[0]))) != nil || id <= 0 {
 		return nil, false
 	}
 	return (*int64)(&id), true
@@ -161,6 +165,10 @@ func (s *Server) userRules(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saveUserRule(w http.ResponseWriter, r *http.Request) {
 	p := userRuleView{Enabled: true}
 	if !readJSON(w, r, &p, maxJSON) {
+		return
+	}
+	if p.ID < 0 || (p.ProfileID != nil && *p.ProfileID <= 0) {
+		invalidEdit(w, "invalid id or profileId")
 		return
 	}
 	if target := policy.RuleTarget(p.Raw); target == nil || strings.TrimSpace(*target) == "" {
@@ -254,7 +262,7 @@ func (s *Server) addAddition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, ok := req.Member.catalogMember()
-	if !ok || req.ProfileID == 0 {
+	if !ok || req.ProfileID <= 0 {
 		invalidEdit(w, "invalid profileId or member")
 		return
 	}

@@ -22,7 +22,11 @@ type UserRule struct {
 }
 
 func cleanLabel(s string) bool {
-	return strings.TrimSpace(s) != "" && !strings.ContainsFunc(s, unicode.IsControl) && !strings.ContainsAny(s, "\u2028\u2029")
+	return strings.TrimSpace(s) != "" && singleLine(s)
+}
+
+func singleLine(s string) bool {
+	return !strings.ContainsFunc(s, unicode.IsControl) && !strings.ContainsAny(s, "\u2028\u2029")
 }
 
 func checkProfile(ctx context.Context, tx *sql.Tx, id *int64) error {
@@ -60,6 +64,9 @@ func (s *Store) ProcessRules(ctx context.Context) (out []ProcessRule, err error)
 }
 
 func (s *Store) SaveProcessRule(ctx context.Context, p ProcessRule) (ProcessRule, error) {
+	if len(p.Name) > 512 || !singleLine(p.Name) {
+		return ProcessRule{}, fmt.Errorf("%w: invalid process rule name", ErrInvalidEdit)
+	}
 	switch p.MatchKind {
 	case "exe_name", "exe_path", "name_glob", "path_glob":
 	default:
@@ -74,13 +81,11 @@ func (s *Store) SaveProcessRule(ctx context.Context, p ProcessRule) (ProcessRule
 	default:
 		return ProcessRule{}, fmt.Errorf("%w: invalid protocols", ErrInvalidEdit)
 	}
-	if p.TargetGroup != nil && !cleanLabel(*p.TargetGroup) {
-		return ProcessRule{}, fmt.Errorf("%w: invalid targetGroup", ErrInvalidEdit)
-	}
 	switch p.Action {
 	case "follow_rules", "direct", "reject":
+		p.TargetProfileID, p.TargetGroup = nil, nil
 	case "force_group":
-		if p.TargetGroup == nil || p.TargetProfileID == nil {
+		if p.TargetGroup == nil || !cleanLabel(*p.TargetGroup) || p.TargetProfileID == nil {
 			return ProcessRule{}, fmt.Errorf("%w: force_group requires a profile and group", ErrInvalidEdit)
 		}
 	default:

@@ -59,7 +59,7 @@ func validPredicate(kind, value string, depth int) bool {
 		for span := range strings.SplitSeq(value, "/") {
 			first, last, ranged := strings.Cut(span, "-")
 			lo, err := strconv.ParseUint(first, 10, 16)
-			if err != nil {
+			if err != nil || lo == 0 {
 				return false
 			}
 			if ranged {

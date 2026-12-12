@@ -211,3 +211,44 @@ func TestReorderRollbackOnSecondUpdate(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestProcessRuleNameAndTarget(t *testing.T) {
+	ctx, s := t.Context(), openTestStore(t)
+	profile, _ := seedRefresh(t, s, "https://a.invalid")
+	group := "Main"
+	p := ProcessRule{Pattern: "app.exe", MatchKind: "exe_name", Protocols: "tcp", Action: "force_group", TargetProfileID: &profile, TargetGroup: &group}
+	for _, name := range []string{"a\n", "a\x00", "a\u0085", "a\u2028", "a\u2029", strings.Repeat("a", 513)} {
+		p.Name = name
+		if _, err := s.SaveProcessRule(ctx, p); !errors.Is(err, ErrInvalidEdit) {
+			t.Errorf("name %q: %v", name, err)
+		}
+	}
+	p.Name = strings.Repeat("a", 512)
+	saved, err := s.SaveProcessRule(ctx, p)
+	if err != nil || saved.TargetProfileID == nil || saved.TargetGroup == nil {
+		t.Fatal(saved, err)
+	}
+	p.ID, p.Name = saved.ID, ""
+	for _, action := range []string{"direct", "reject", "follow_rules"} {
+		p.Action = action
+		updated, err := s.SaveProcessRule(ctx, p)
+		if err != nil || updated.TargetProfileID != nil || updated.TargetGroup != nil {
+			t.Fatal(action, updated, err)
+		}
+		rows, err := s.ProcessRules(ctx)
+		if err != nil || len(rows) != 1 || rows[0].TargetProfileID != nil || rows[0].TargetGroup != nil {
+			t.Fatal(action, rows, err)
+		}
+	}
+}
+
+func TestRulePortBounds(t *testing.T) {
+	for _, kind := range []string{"SRC-PORT", "DST-PORT", "IN-PORT"} {
+		for ports, want := range map[string]bool{"0": false, "0-80": false, "80/0": false, "1-0": false, "65536": false, "1-65535": true, "1/65535": true} {
+			raw := kind + "," + ports + ",DIRECT"
+			if ValidUserRule(raw) != want {
+				t.Error(raw)
+			}
+		}
+	}
+}
