@@ -1,3 +1,4 @@
+// dart format off
 // The node a user fills in by hand (1.0.x F-PRX-7), as a mihomo spec for
 // mimoxd: which protocol, transport and security choices go together, the
 // fields each needs, and the spec <-> form round trip that edits keep
@@ -890,3 +891,4 @@ String engineLabel(String engine) => switch (engine) {
   'mihomo' => 'mihomo',
   _ => tr('自动'),
 };
+// dart format on

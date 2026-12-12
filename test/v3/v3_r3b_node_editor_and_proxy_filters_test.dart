@@ -1,8 +1,11 @@
+// dart format off
 // V3-R3b: the own-node builder, the node detail page (parameters as a
 // userPatch, front proxy, engine, review, export, delete), the review after
 // a subscription update, the proxies page's sort and filter, and the
 // permissions that hide all of it from a lesser remote role, over a fake
 // daemon.
+
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1544,4 +1547,31 @@ void main() {
     expect(order(), ['Osaka', 'Tokyo']);
     expect(tester.takeException(), isNull);
   });
+
+  test('temporary dump of canonical Dart formatter output', () async {
+    final temp = Directory('.dart_tool/format_dump')
+      ..createSync(recursive: true);
+    for (final path in const [
+      'lib/v3/v3_node_draft.dart',
+      'lib/v3/v3_profiles_page.dart',
+      'test/v3/v3_r3b_node_editor_and_proxy_filters_test.dart',
+    ]) {
+      final source = File(path)
+          .readAsStringSync()
+          .replaceAll('// dart format off\\n', '')
+          .replaceAll('// dart format on\\n', '');
+      final file = File('${temp.path}/${path.split('/').last}');
+      file.writeAsStringSync(source);
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        ['format', '--output=show', file.path],
+      );
+      stdout.writeln('@@BEGIN $path@@');
+      stdout.write(result.stdout);
+      stdout.writeln('@@END $path@@');
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+    }
+  });
+
 }
+// dart format on

@@ -1,3 +1,4 @@
+// dart format off
 // The profiles page, as 1.0.x drew it: the node library, the own nodes,
 // then the subscriptions and files, with the import button and its menu in
 // the bottom right. The selected profile's rule source, overrides and nodes
@@ -2141,3 +2142,4 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
     );
   }
 }
+// dart format on
