@@ -1,6 +1,7 @@
-// The proxies page, as 1.0.x drew it: a search and test bar, then one
-// card per policy group that unfolds into a grid of member tiles with
-// their delay badges. Selections and probes go to the daemon.
+// The proxies page, as 1.0.x drew it: a search, sort, filter and test bar,
+// then one card per policy group that unfolds into a grid of member tiles
+// with their protocol and engine tags and delay badges. Selections and
+// probes go to the daemon.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +12,7 @@ import '../ui/widgets.dart' show DelayPill, IconBadge;
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_home_model.dart';
+import 'v3_node_draft.dart' show engineLabel;
 
 const _builtin = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'};
 
@@ -26,10 +28,15 @@ class V3ProxiesPage extends StatefulWidget {
   State<V3ProxiesPage> createState() => _ProxiesPageState();
 }
 
+/// How a group's members are ordered (1.0.x F-PRX-6).
+enum V3ProxySort { byDefault, byDelay, byName }
+
 class _ProxiesPageState extends State<V3ProxiesPage> {
   final _open = <String>{};
   String? _seededFor;
   var _q = '';
+  var _sort = V3ProxySort.byDefault;
+  var _hideTimeout = false;
 
   void _toggle(String group) => setState(
     () => _open.contains(group) ? _open.remove(group) : _open.add(group),
@@ -49,15 +56,19 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
         ..add(c.primaryGroup?.name ?? c.proxyGroups.first.name);
     }
     final q = _q.toLowerCase();
-    final types = {
-      for (final n in c.selectedProfileDetail?.nodes ?? const <V3Node>[])
-        n.name: n.type,
-    };
+    final nodes = _nodesByName(c);
     final groupNames = {for (final g in c.proxyGroups) g.name};
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        _Toolbar(c: c, onQuery: (v) => setState(() => _q = v.trim())),
+        _Toolbar(
+          c: c,
+          onQuery: (v) => setState(() => _q = v.trim()),
+          sort: _sort,
+          hideTimeout: _hideTimeout,
+          onSort: (v) => setState(() => _sort = v),
+          onHideTimeout: (v) => setState(() => _hideTimeout = v),
+        ),
         const SizedBox(height: 12),
         for (final g in c.proxyGroups)
           Padding(
@@ -65,18 +76,16 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
             child: _GroupCard(
               c: c,
               g: g,
-              members: [
-                for (final m in g.options)
-                  if (q.isEmpty ||
-                      m == g.current ||
-                      m.toLowerCase().contains(q))
-                    m,
-              ],
+              members: _members(c, g, q, nodes),
               typeOf: (m) => groupNames.contains(m)
                   ? tr('策略组')
                   : _builtin.contains(m)
                   ? tr('内置')
-                  : types[m] ?? '',
+                  : nodes[m]?.type ?? '',
+              engineOf: (m) => switch (nodes[m]?.engine) {
+                null || '' => null,
+                final e => engineLabel(e),
+              },
               isGroup: groupNames.contains,
               open: _open.contains(g.name) || q.isNotEmpty,
               onToggle: () => _toggle(g.name),
@@ -84,6 +93,57 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
           ),
       ],
     );
+  }
+
+  /// The nodes this client knows by the names the core shows: the profile
+  /// in view, the library and the open node lists.
+  static Map<String, V3Node> _nodesByName(V3Controller c) => {
+    for (final d in [
+      ...c.nodeLists.values,
+      ?c.libraryDetail,
+      ?c.selectedProfileDetail,
+    ])
+      for (final n in [...d.nodes, ...d.ownNodes]) ...{n.name: n, n.label: n},
+  };
+
+  /// [g]'s members to list: matching the search, without timed-out nodes
+  /// when they are hidden, in the chosen order. The current member is
+  /// always listed.
+  List<String> _members(
+    V3Controller c,
+    V3ProxyGroup g,
+    String q,
+    Map<String, V3Node> nodes,
+  ) {
+    final out = [
+      for (final m in g.options)
+        if (m == g.current ||
+            ((q.isEmpty || m.toLowerCase().contains(q)) &&
+                !(_hideTimeout && (c.delayOf(m) ?? 0) < 0)))
+          m,
+    ];
+    final pos = {for (final (i, m) in g.options.indexed) m: i};
+    int byPos(String a, String b) => pos[a]!.compareTo(pos[b]!);
+    // Untested after measured, timed out last.
+    int delay(String m) => switch (c.delayOf(m)) {
+      null => 1 << 29,
+      final d when d < 0 => 1 << 30,
+      final d => d,
+    };
+    int fav(String m) => (nodes[m]?.favorite ?? false) ? 0 : 1;
+    switch (_sort) {
+      case V3ProxySort.byDelay:
+        out.sort(
+          (a, b) =>
+              delay(a) != delay(b) ? delay(a).compareTo(delay(b)) : byPos(a, b),
+        );
+      case V3ProxySort.byName:
+        out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      case V3ProxySort.byDefault:
+        // Favourites first, otherwise the config's order.
+        out.sort((a, b) => fav(a) != fav(b) ? fav(a) - fav(b) : byPos(a, b));
+    }
+    return out;
   }
 
   Widget _empty(V3Controller c) {
@@ -117,11 +177,23 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
   }
 }
 
-/// Search, the run mode, and one button that probes every node.
+/// Search, sort and filter, the run mode, and one button that probes
+/// every node.
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.c, required this.onQuery});
+  const _Toolbar({
+    required this.c,
+    required this.onQuery,
+    required this.sort,
+    required this.hideTimeout,
+    required this.onSort,
+    required this.onHideTimeout,
+  });
   final V3Controller c;
   final ValueChanged<String> onQuery;
+  final V3ProxySort sort;
+  final bool hideTimeout;
+  final ValueChanged<V3ProxySort> onSort;
+  final ValueChanged<bool> onHideTimeout;
 
   @override
   Widget build(BuildContext context) {
@@ -150,7 +222,40 @@ class _Toolbar extends StatelessWidget {
             onChanged: onQuery,
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 4),
+        PopupMenuButton<Object>(
+          key: const Key('v3-proxy-sort'),
+          tooltip: tr('排序和筛选'),
+          icon: Icon(
+            Icons.filter_list_rounded,
+            color: sort != V3ProxySort.byDefault || hideTimeout
+                ? cs.primary
+                : null,
+          ),
+          onSelected: (v) =>
+              v is V3ProxySort ? onSort(v) : onHideTimeout(!hideTimeout),
+          itemBuilder: (_) => [
+            for (final (v, label) in [
+              (V3ProxySort.byDefault, tr('默认顺序')),
+              (V3ProxySort.byDelay, tr('按延迟')),
+              (V3ProxySort.byName, tr('按名称')),
+            ])
+              CheckedPopupMenuItem<Object>(
+                key: Key('v3-proxy-sort-${v.name}'),
+                value: v,
+                checked: sort == v,
+                child: Text(label),
+              ),
+            const PopupMenuDivider(),
+            CheckedPopupMenuItem<Object>(
+              key: const Key('v3-proxy-hide-timeout'),
+              value: 'timeout',
+              checked: hideTimeout,
+              child: Text(tr('不显示超时的节点')),
+            ),
+          ],
+        ),
+        const SizedBox(width: 4),
         Tooltip(
           message: tr('出站模式'),
           child: Tag(mode, color: cs.primary),
@@ -189,6 +294,7 @@ class _GroupCard extends StatelessWidget {
     required this.g,
     required this.members,
     required this.typeOf,
+    required this.engineOf,
     required this.isGroup,
     required this.open,
     required this.onToggle,
@@ -197,6 +303,9 @@ class _GroupCard extends StatelessWidget {
   final V3ProxyGroup g;
   final List<String> members;
   final String Function(String member) typeOf;
+
+  /// Who runs a member node (its engine choice); null when unknown.
+  final String? Function(String member) engineOf;
   final bool Function(String member) isGroup;
   final bool open;
   final VoidCallback onToggle;
@@ -314,6 +423,7 @@ class _GroupCard extends StatelessWidget {
                                     key: Key('v3-proxy-${g.name}-$mem'),
                                     name: mem,
                                     type: typeOf(mem),
+                                    engine: engineOf(mem),
                                     selected: mem == g.current,
                                     isGroup: isGroup(mem),
                                     delay: c.delayOf(mem),
@@ -344,6 +454,7 @@ class _MemberTile extends StatelessWidget {
     super.key,
     required this.name,
     required this.type,
+    required this.engine,
     required this.selected,
     required this.isGroup,
     required this.delay,
@@ -352,6 +463,7 @@ class _MemberTile extends StatelessWidget {
     required this.onTest,
   });
   final String name, type;
+  final String? engine;
   final bool selected, isGroup, testing;
   final int? delay;
   final VoidCallback? onTap, onTest;
@@ -402,15 +514,23 @@ class _MemberTile extends StatelessWidget {
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: type.isEmpty
-                            ? const SizedBox.shrink()
-                            : FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Tag(
-                                  type,
-                                  color: isGroup ? cs.tertiary : null,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            children: [
+                              if (type.isNotEmpty)
+                                Tag(type, color: isGroup ? cs.tertiary : null),
+                              if (engine != null) ...[
+                                const SizedBox(width: 4),
+                                Tag(
+                                  key: Key('v3-proxy-engine-$name'),
+                                  engine!,
+                                  color: cs.secondary,
                                 ),
-                              ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                     if (!isGroup) ...[
