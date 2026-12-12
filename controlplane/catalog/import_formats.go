@@ -75,7 +75,12 @@ func ParseNodeImport(text string, toXray XrayConverter) ([]SubscriptionNode, []s
 	case looksLikeOVPN(text):
 		var spec Config
 		if spec, err = parseOVPN(text); err == nil {
-			nodes = []SubscriptionNode{nativeSubscriptionNode(spec, nil)}
+			node := nativeSubscriptionNode(spec, nil)
+			if spec["username"] == nil && spec["cert"] == nil {
+				node.NeedsReview = true
+				warnings = []string{".ovpn asks for a username and password: add them in the node editor before running it"}
+			}
+			nodes = []SubscriptionNode{node}
 		}
 	default:
 		nodes, warnings, err = ParseShareLinks(text)
@@ -98,15 +103,17 @@ func checkImported(nodes []SubscriptionNode, warnings []string, toXray XrayConve
 			kept = append(kept, n)
 			continue
 		}
-		err := CheckNodeSpec(n.Spec)
+		err := checkNode(n.Spec, !n.NeedsReview)
 		switch {
 		case err == nil && n.XrayOutbound == nil && toXray != nil:
-			kept = append(kept, nativeSubscriptionNode(n.Spec, toXray(n.Spec)))
+			derived := nativeSubscriptionNode(n.Spec, toXray(n.Spec))
+			derived.NeedsReview = n.NeedsReview
+			kept = append(kept, derived)
 		case err == nil:
 			kept = append(kept, n)
 		case n.XrayOutbound != nil:
 			kept = append(kept, xrayOnlySubscriptionNode(n.XrayOutbound, n.Name))
-		case len(nodes) == 1 && len(warnings) == 0:
+		case len(nodes) == 1:
 			return nil, nil, err
 		default:
 			warnings = append(warnings, fmt.Sprintf("node %q: %v", n.Name, err))
@@ -313,9 +320,10 @@ func wireGuardConfPeer(peer map[string]string, ifaceReserved string) (Config, er
 			allowed = append(allowed, a)
 		}
 	}
-	if allowed != nil {
-		p["allowed-ips"] = allowed
+	if allowed == nil {
+		return nil, errors.New("AllowedIPs is missing")
 	}
+	p["allowed-ips"] = allowed
 	if raw := fallbackString(peer["reserved"], ifaceReserved); raw != "" {
 		reserved, err := wireGuardReserved(raw)
 		if err != nil {

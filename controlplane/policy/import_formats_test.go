@@ -6,6 +6,8 @@ package policy_test
 import (
 	"encoding/base64"
 	"maps"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -375,5 +377,75 @@ func TestJSONImportIsStrict(t *testing.T) {
 	quoted := `{"outbounds":[{"type":"trojan","tag":"` + strings.Repeat("[{", 50) + `","server":"t.invalid","server_port":443,"password":"synthetic"}]}`
 	if nodes, _ := importNodes(t, quoted); len(nodes) != 1 {
 		t.Fatal("brackets in strings are text")
+	}
+}
+
+func TestWireGuardAllowedIPsAtEveryEntry(t *testing.T) {
+	conf := "[Interface]\nPrivateKey = " + testWGPrivate + "\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = " + testWGPublic + "\nEndpoint = wg.invalid:51820\n"
+	if _, _, err := catalog.ParseNodeImport(conf, xrayOf); err == nil || !strings.Contains(err.Error(), "AllowedIPs") {
+		t.Errorf(".conf without AllowedIPs: %v", err)
+	}
+	if _, _, err := catalog.ParseNodeImport(conf+"AllowedIPs =\n", xrayOf); err == nil {
+		t.Error(".conf with empty AllowedIPs must be refused")
+	}
+	singbox := func(allowed string) string {
+		return `{"endpoints":[{"type":"wireguard","tag":"W","address":["10.0.0.2/32"],"private_key":"` + testWGPrivate +
+			`","peers":[{"address":"wg.invalid","port":51820,"public_key":"` + testWGPublic + `"` + allowed + `}]}]}`
+	}
+	for name, allowed := range map[string]string{"missing": "", "empty": `,"allowed_ips":[]`, "invalid": `,"allowed_ips":["10.0.0.0/40"]`} {
+		if nodes, _, err := catalog.ParseNodeImport(singbox(allowed), xrayOf); err == nil && len(nodes) > 0 {
+			t.Errorf("sing-box WireGuard with %s allowed_ips must not import: %+v", name, nodes)
+		}
+	}
+	if nodes, _ := importNodes(t, singbox(`,"allowed_ips":["10.0.0.0/8"]`)); len(nodes) != 1 {
+		t.Error("sing-box WireGuard with allowed_ips imports")
+	}
+	link := "wireguard://" + url.QueryEscape(testWGPrivate) + "@wg.invalid:51820?publickey=" + url.QueryEscape(testWGPublic) + "&address=10.0.0.2"
+	nodes, _ := importNodes(t, link+"#W")
+	if got := nodes[0].Spec["allowed-ips"]; !sameJSON(got, []any{"0.0.0.0/0", "::/0"}) {
+		t.Errorf("a link without allowed IPs is the full tunnel: %v", got)
+	}
+	nodes, _ = importNodes(t, link+"&allowedips=10.0.0.0/8,fd00::/8#W")
+	if got := nodes[0].Spec["allowed-ips"]; !sameJSON(got, []any{"10.0.0.0/8", "fd00::/8"}) {
+		t.Errorf("listed allowed IPs are kept: %v", got)
+	}
+	if e := catalog.ExportShareLink(nodes[0].Spec); !strings.Contains(e.Link, "allowedips=") || slices.Contains(e.LostFields, "allowed-ips") {
+		t.Errorf("export writes allowed IPs: %+v", e)
+	}
+	for _, bad := range []string{link + "&allowedips=#W", link + "&allowedips=10.0.0.0/40#W"} {
+		if _, _, err := catalog.ParseNodeImport(bad, xrayOf); err == nil {
+			t.Errorf("%s must be refused", bad[len(bad)-25:])
+		}
+	}
+}
+
+func TestOpenVPNCAAndCredentialsAtTheParser(t *testing.T) {
+	m := policy.NewOpenVPNMaterial(t)
+	profile := "client\nproto udp\nremote vpn.invalid 1194\nauth-user-pass\n<ca>\n" + m.CA + "</ca>\n"
+	nodes, warnings := importNodes(t, profile)
+	if !nodes[0].NeedsReview || len(warnings) != 1 {
+		t.Fatalf("bare auth-user-pass is imported for review: %+v %q", nodes[0], warnings)
+	}
+	if err := catalog.CheckNodeSpec(nodes[0].Spec); err == nil {
+		t.Fatal("the node cannot pass the entry check until it has credentials")
+	}
+	leafAsCA := strings.Replace(profile, m.CA, m.Cert, 1)
+	if _, _, err := catalog.ParseNodeImport(leafAsCA, xrayOf); err == nil || !strings.Contains(err.Error(), "not a CA") {
+		t.Fatalf("a leaf certificate as CA: %v", err)
+	}
+}
+
+func TestJSONImportDepthBoundary(t *testing.T) {
+	// The document, outbounds and the outbound make three levels; the
+	// arrays under "x" make up the rest.
+	nested := func(depth int) string {
+		return `{"outbounds":[{"type":"trojan","tag":"T","server":"t.invalid","server_port":443,"password":"synthetic","x":` +
+			strings.Repeat("[", depth-3) + strings.Repeat("]", depth-3) + `}]}`
+	}
+	if nodes, _ := importNodes(t, nested(64)); len(nodes) != 1 {
+		t.Fatal("64 levels import")
+	}
+	if _, _, err := catalog.ParseNodeImport(nested(65), xrayOf); err == nil || !strings.Contains(err.Error(), "64") {
+		t.Fatalf("65 levels must be refused: %v", err)
 	}
 }

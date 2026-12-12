@@ -109,6 +109,7 @@ type preparedNode struct {
 	identity        IncomingIdentity
 	spec, xray, raw *string
 	caps            int64
+	needsReview     bool
 }
 
 func prepareNodes(nodes []SubscriptionNode) ([]preparedNode, error) {
@@ -126,7 +127,7 @@ func prepareNodes(nodes []SubscriptionNode) ([]preparedNode, error) {
 		if err != nil {
 			return nil, fmt.Errorf("encode Xray source node %d: %w", i, err)
 		}
-		out[i] = preparedNode{IncomingIdentity{Type: n.Type, Name: n.Name, UpstreamID: n.UpstreamID, Fingerprint: fp}, spec, xray, n.SourceRaw, n.Caps}
+		out[i] = preparedNode{IncomingIdentity{Type: n.Type, Name: n.Name, UpstreamID: n.UpstreamID, Fingerprint: fp}, spec, xray, n.SourceRaw, n.Caps, n.NeedsReview}
 	}
 	return out, nil
 }

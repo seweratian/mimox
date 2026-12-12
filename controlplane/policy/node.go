@@ -24,7 +24,6 @@ func MergePatch(target, patch catalog.Config) catalog.Config { return mergePatch
 // upstream node keeps the extensions only its subscription vouches for,
 // and the fields the patch writes are checked by kind.
 func CheckPatch(base, patch catalog.Config, own bool) error {
-	keys := make([]string, 0, len(patch))
 	for key := range patch {
 		if key == "type" {
 			return errors.New("userPatch cannot change the protocol type")
@@ -32,13 +31,12 @@ func CheckPatch(base, patch catalog.Config, own bool) error {
 		if strings.HasPrefix(key, "x-") && key != catalog.FrontProxyKey {
 			return fmt.Errorf("userPatch cannot set the reserved field %s", key)
 		}
-		keys = append(keys, key)
 	}
 	merged := mergePatch(base, patch)
 	if own || catalog.CheckNodeSpec(base) == nil {
 		return catalog.CheckNodeSpec(merged)
 	}
-	return catalog.CheckPatchedFields(merged, keys)
+	return catalog.CheckPatchedFields(merged, patch)
 }
 
 // XrayFor converts an effective native spec into the Xray outbound that
@@ -78,19 +76,26 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 }
 
 // xrayExtensions are the outbound paths an Xray outbound given by hand may
-// set or leave out apart from what mihomoSpec derives: tuning that keeps
-// the node's endpoint, identity and security. A "*" stands for a list
-// index; a path covers everything under it.
-var xrayExtensions = []string{
-	"mux", "streamSettings.sockopt", "streamSettings.xhttpSettings.extra", "streamSettings.xhttpSettings.mode",
-	"streamSettings.realitySettings.spiderX", "settings.vnext.*.users.*.level", "settings.servers.*.level", "settings.noKernelTun",
+// set or leave out apart from what mihomoSpec derives, with the kind of
+// value each takes: tuning that keeps the node's endpoint, identity,
+// security and network path. A "*" stands for a list index; "tree" covers
+// everything under the path. Socket options are listed one by one, so
+// dialerProxy, mark, interface, tproxy and the like are refused.
+var xrayExtensions = map[string]string{
+	"mux": "tree", "streamSettings.xhttpSettings.extra": "tree", "streamSettings.xhttpSettings.mode": "text",
+	"streamSettings.realitySettings.spiderX": "text", "settings.vnext.*.users.*.level": "int", "settings.servers.*.level": "int",
+	"settings.noKernelTun":               "bool",
+	"streamSettings.sockopt.tcpFastOpen": "boolint", "streamSettings.sockopt.tcpNoDelay": "bool", "streamSettings.sockopt.tcpMptcp": "bool",
+	"streamSettings.sockopt.tcpKeepAliveInterval": "int", "streamSettings.sockopt.tcpKeepAliveIdle": "int",
+	"streamSettings.sockopt.tcpUserTimeout": "int", "streamSettings.sockopt.tcpMaxSeg": "int", "streamSettings.sockopt.tcpWindowClamp": "int",
+	"streamSettings.sockopt.tcpCongestion": "text", "streamSettings.sockopt.domainStrategy": "text",
 }
 
 // CheckXrayOutbound accepts an Xray outbound given next to a native spec
 // only when it runs the same node: it must equal the outbound XrayFor
 // derives from spec at every path (protocol, address, port, credentials,
-// flow, TLS or REALITY, transport) except the xrayExtensions. Messages
-// name paths, never values.
+// flow, TLS or REALITY, transport) except the xrayExtensions, whose values
+// must be of their kind. Messages name paths, never values.
 func CheckXrayOutbound(spec, given catalog.Config) error {
 	derived, reason := XrayFor(spec)
 	if derived == nil {
@@ -100,16 +105,37 @@ func CheckXrayOutbound(spec, given catalog.Config) error {
 	flattenConfig("", derived, want)
 	flattenConfig("", given, got)
 	for path, v := range want {
-		if !xrayExtension(path) && !sameJSONValue(got[path], v) {
+		if _, ext := xrayExtension(path); !ext && !sameJSONValue(got[path], v) {
 			return fmt.Errorf("xrayOutbound differs from mihomoSpec at %s", path)
 		}
 	}
-	for path := range got {
-		if _, derivedToo := want[path]; !derivedToo && !xrayExtension(path) {
+	for path, v := range got {
+		kind, ext := xrayExtension(path)
+		if _, derivedToo := want[path]; !derivedToo && !ext {
 			return fmt.Errorf("xrayOutbound sets %s, which mihomoSpec does not", path)
+		}
+		if ext && !valueOfKind(v, kind) {
+			return fmt.Errorf("xrayOutbound %s has the wrong kind of value", path)
 		}
 	}
 	return nil
+}
+
+func valueOfKind(v any, kind string) bool {
+	_, isBool := v.(bool)
+	_, isInt := v.(int64)
+	_, isText := v.(string)
+	switch kind {
+	case "bool":
+		return isBool
+	case "int":
+		return isInt
+	case "boolint":
+		return isBool || isInt
+	case "text":
+		return isText
+	}
+	return true
 }
 
 func flattenConfig(prefix string, v any, out map[string]any) {
@@ -139,7 +165,7 @@ func flattenConfig(prefix string, v any, out map[string]any) {
 	}
 }
 
-func xrayExtension(path string) bool {
+func xrayExtension(path string) (string, bool) {
 	parts := strings.Split(path, ".")
 	for i, p := range parts {
 		if _, err := strconv.Atoi(p); err == nil {
@@ -147,12 +173,15 @@ func xrayExtension(path string) bool {
 		}
 	}
 	general := strings.Join(parts, ".")
-	for _, ext := range xrayExtensions {
-		if general == ext || strings.HasPrefix(general, ext+".") {
-			return true
+	if kind, ok := xrayExtensions[general]; ok {
+		return kind, true
+	}
+	for ext, kind := range xrayExtensions {
+		if kind == "tree" && strings.HasPrefix(general, ext+".") {
+			return kind, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func sameJSONValue(a, b any) bool {

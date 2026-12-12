@@ -386,9 +386,11 @@ func singboxWireGuard(o Config, m Config) error {
 	if m["ip"] == nil && m["ipv6"] == nil {
 		return errors.New("missing WireGuard local_address")
 	}
-	if allowed := sbList(peer["allowed_ips"]); allowed != nil {
-		m["allowed-ips"] = allowed
+	allowed := sbList(peer["allowed_ips"])
+	if allowed == nil {
+		return errors.New("missing WireGuard allowed_ips")
 	}
+	m["allowed-ips"] = allowed
 	reserved := o["reserved"]
 	if reserved == nil {
 		reserved = peer["reserved"]

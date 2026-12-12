@@ -149,6 +149,26 @@ func parseWireGuardLink(body string) (Config, error) {
 	if p["ip"] == nil && p["ipv6"] == nil {
 		return nil, errors.New("missing interface address")
 	}
+	// A link without allowed IPs means the full tunnel; one that lists
+	// them lists valid prefixes.
+	raw, present := q["allowedips"]
+	if !present {
+		raw, present = q["allowed-ips"]
+	}
+	if !present {
+		p["allowed-ips"] = []any{"0.0.0.0/0", "::/0"}
+	} else {
+		allowed := subscriptionCSV(raw)
+		if len(allowed) == 0 {
+			return nil, errors.New("empty allowed IPs")
+		}
+		for _, a := range allowed {
+			if _, err := netip.ParsePrefix(a.(string)); err != nil {
+				return nil, errors.New("allowed IPs must be CIDR prefixes")
+			}
+		}
+		p["allowed-ips"] = allowed
+	}
 	if raw := q["mtu"]; raw != "" {
 		mtu, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || mtu < 576 || mtu > 65535 {

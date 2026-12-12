@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -44,18 +45,42 @@ type editorNode struct {
 	UsableEngines []string       `json:"usableEngines"`
 }
 
-// syntheticCA is a self-signed certificate made for the test run.
-func syntheticCA(t *testing.T) string {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+type ovpnMaterial struct{ CA, Cert, Key, StrangerKey string }
+
+// openVPNMaterial makes a CA, a client certificate it signed, the client
+// key and an unrelated key, all for this test run.
+func openVPNMaterial(t *testing.T) ovpnMaterial {
+	t.Helper()
+	newKey := func() *ecdsa.PrivateKey {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	encodeKey := func(k *ecdsa.PrivateKey) string {
+		der, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	}
+	caKey, clientKey := newKey(), newKey()
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), NotBefore: ca.NotBefore, NotAfter: ca.NotAfter}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, ca, &clientKey.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	return ovpnMaterial{
+		CA:   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})),
+		Cert: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})),
+		Key:  encodeKey(clientKey), StrangerKey: encodeKey(newKey()),
+	}
 }
 
 func realityNode() map[string]any {
@@ -141,7 +166,7 @@ func TestCreateOwnNodeRejectsIllegalCombinations(t *testing.T) {
 	vless := realityNode()
 	vless["ports"] = "20000-30000"
 	hop := map[string]any{"name": "H", "type": "hysteria2", "server": "h.invalid", "port": 443, "password": "synthetic", "ports": "20000-30000", "hop-interval": 30}
-	ovpn := map[string]any{"name": "O", "type": "openvpn", "server": "vpn.invalid", "port": 1194, "ca": syntheticCA(t), "username": "u",
+	ovpn := map[string]any{"name": "O", "type": "openvpn", "server": "vpn.invalid", "port": 1194, "ca": openVPNMaterial(t).CA, "username": "u",
 		"tls-crypt": "-----BEGIN OpenVPN Static key V1-----\ntop-secret-material\n-----END OpenVPN Static key V1-----"}
 	frontOnXray := realityNode()
 	frontOnXray["dialer-proxy"] = "Front"
@@ -284,4 +309,117 @@ func TestPatchAndXrayOutboundBoundaries(t *testing.T) {
 	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": up, "userPatch": map[string]any{
 		"x-front-proxy": map[string]any{"type": "http", "server": "front.invalid", "port": 3128, "tls": true}}}, http.StatusOK, nil)
 	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": up, "userPatch": map[string]any{"x-front-proxy": nil}}, http.StatusOK, nil)
+}
+
+// previewSolo compiles the library running node id alone.
+func previewSolo(t *testing.T, s *Server, lib, id ID, status int) {
+	t.Helper()
+	call(t, s, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": lib, "soloNode": id}, http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/compile/preview", ProfileRequest{ProfileID: lib}, status, nil)
+}
+
+func TestOpenVPNNeedsCredentialsToRun(t *testing.T) {
+	s, _ := testAPI(t)
+	m := openVPNMaterial(t)
+	base := map[string]any{"name": "VPN", "type": "openvpn", "server": "vpn.invalid", "port": 1194, "proto": "udp", "ca": m.CA}
+	with := func(extra map[string]any) map[string]any {
+		out := maps.Clone(base)
+		maps.Copy(out, extra)
+		return out
+	}
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": base}, http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": with(map[string]any{"cert": m.Cert, "key": m.StrangerKey})}, http.StatusBadRequest, nil)
+	var leafAsCA Error
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": with(map[string]any{"ca": m.Cert, "username": "u"})}, http.StatusBadRequest, &leafAsCA)
+	if !strings.Contains(leafAsCA.Message, "not a CA") {
+		t.Fatalf("a leaf certificate as CA: %+v", leafAsCA)
+	}
+	for _, extra := range []map[string]any{{"username": "u", "password": "synthetic"}, {"cert": m.Cert, "key": m.Key}} {
+		var created createdNode
+		call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": with(extra)}, http.StatusCreated, &created)
+		previewSolo(t, s, created.LibraryID, created.NodeID, http.StatusOK)
+	}
+}
+
+func TestImportedOpenVPNWithoutCredentialsWaitsForReview(t *testing.T) {
+	s, _ := testAPI(t)
+	m := openVPNMaterial(t)
+	profile := func(extra string) string {
+		return "client\ndev tun\nproto udp\nremote vpn.invalid 1194\nauth-user-pass\n<ca>\n" + m.CA + "</ca>\n" + extra
+	}
+	type imported struct {
+		LibraryID ID       `json:"libraryId"`
+		NodeIDs   []ID     `json:"nodeIds"`
+		Warnings  []string `json:"warnings"`
+	}
+	var inline imported
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": profile("<auth-user-pass>\nuser\nsynthetic\n</auth-user-pass>\n")}, http.StatusOK, &inline)
+	if n := nodeOf(t, s, inline.NodeIDs[0]); n.NeedsReview || len(inline.Warnings) != 0 {
+		t.Fatalf("inline credentials need no review: %+v %q", n, inline.Warnings)
+	}
+	previewSolo(t, s, inline.LibraryID, inline.NodeIDs[0], http.StatusOK)
+
+	var bare imported
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": profile("")}, http.StatusOK, &bare)
+	id := bare.NodeIDs[0]
+	if n := nodeOf(t, s, id); !n.NeedsReview || len(bare.Warnings) != 1 || !strings.Contains(bare.Warnings[0], "username") {
+		t.Fatalf("bare auth-user-pass is stored for review with a warning: %+v %q", n, bare.Warnings)
+	}
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": id, "needsReview": false}, http.StatusBadRequest, nil)
+	previewSolo(t, s, bare.LibraryID, id, http.StatusUnprocessableEntity)
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": id, "needsReview": false,
+		"userPatch": map[string]any{"username": "user", "password": "synthetic"}}, http.StatusOK, nil)
+	if n := nodeOf(t, s, id); n.NeedsReview {
+		t.Fatalf("credentials let the review clear: %+v", n)
+	}
+	previewSolo(t, s, bare.LibraryID, id, http.StatusOK)
+
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": strings.Replace(profile(""), "auth-user-pass\n", "", 1)}, http.StatusUnprocessableEntity, nil)
+}
+
+func TestCreateWireGuardNeedsAllowedIPs(t *testing.T) {
+	s, _ := testAPI(t)
+	key := func(b byte) string {
+		return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(string(rune(b)), 32)))
+	}
+	wg := map[string]any{"name": "W", "type": "wireguard", "server": "wg.invalid", "port": 51820, "private-key": key(1), "public-key": key(2), "ip": "10.0.0.2"}
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": wg}, http.StatusBadRequest, nil)
+	wg["allowed-ips"] = []any{}
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": wg}, http.StatusBadRequest, nil)
+	wg["allowed-ips"] = []any{"0.0.0.0/0", "::/0"}
+	var created createdNode
+	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": wg}, http.StatusCreated, &created)
+	previewSolo(t, s, created.LibraryID, created.NodeID, http.StatusOK)
+}
+
+// The product path end to end over HTTP: import, edit with the API's own
+// edit hook, and compile.
+func TestImportEditPreviewOverHTTP(t *testing.T) {
+	s, _ := testAPI(t)
+	config := `{"outbounds":[
+	  {"type":"trojan","tag":"T","server":"t.invalid","server_port":443,"password":"synthetic","tls":{"enabled":true,"server_name":"t.invalid"}},
+	  {"type":"vless","tag":"V","server":"v.invalid","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555",
+	   "tls":{"enabled":true,"server_name":"v.invalid","alpn":["h2"]},"transport":{"type":"ws","path":"/ws"}}]}`
+	var imported struct {
+		LibraryID ID   `json:"libraryId"`
+		NodeIDs   []ID `json:"nodeIds"`
+	}
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": config, "pick": true}, http.StatusOK, &imported)
+	trojan, vless := imported.NodeIDs[0], imported.NodeIDs[1]
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": trojan, "remark": "Edge",
+		"userPatch": map[string]any{"x-front-proxy": map[string]any{"type": "socks5", "server": "front.invalid", "port": 1080}}}, http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": trojan, "engine": "xray"}, http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": vless, "engine": "xray"}, http.StatusOK, nil)
+	var preview previewView
+	call(t, s, http.MethodPost, "/v1/compile/preview", ProfileRequest{ProfileID: imported.LibraryID}, http.StatusOK, &preview)
+	names := map[string]bool{}
+	for _, n := range preview.Nodes {
+		names[n.Name] = true
+		if strings.Contains(n.Name, "前置") {
+			t.Errorf("preview lists the front proxy %q", n.Name)
+		}
+	}
+	if !names["Edge"] || !names["V"] || !preview.XrayRequired {
+		t.Fatalf("preview: %+v", preview)
+	}
 }

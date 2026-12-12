@@ -206,6 +206,8 @@ func otherCases(t *testing.T) []auditCase {
 
 	wg := auditBase("wireguard")
 	wg["private-key"], wg["public-key"], wg["ip"], wg["udp"] = auditWGPrivate, auditWGPublic, "10.0.0.2", true
+	add("wg without allowed-ips", false, maps.Clone(wg))
+	wg["allowed-ips"] = []any{"0.0.0.0/0", "::/0"}
 	add("wg", true, wg)
 	add("wg ipv4-only", true, with(wg, "ip-version", "ipv4"))
 	add("wg mtu", true, with(wg, "mtu", int64(1280)))
@@ -229,6 +231,8 @@ func otherCases(t *testing.T) []auditCase {
 	add("ovpn client cert", true, with(with(ovpn, "cert", m.Cert), "key", m.Key))
 	add("ovpn key of another cert", false, with(with(ovpn, "cert", m.Cert), "key", m.StrangerKey))
 	add("ovpn CA truncated", false, with(ovpn, "ca", m.CA[:len(m.CA)/2]))
+	add("ovpn leaf certificate as CA", false, with(ovpn, "ca", m.Cert))
+	add("ovpn without credentials", false, with(ovpn, "username", nil))
 	add("ovpn CA is a key", false, with(ovpn, "ca", m.Key))
 	add("ovpn encrypted key", false, with(with(ovpn, "cert", m.Cert), "key", strings.Replace(m.Key, "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", 2)))
 	add("ovpn tls-crypt-v2 bad length", false, with(ovpn, "tls-crypt-v2", wrongWKcLength(t, m.TLSCryptV2)))

@@ -26,7 +26,12 @@ const FrontProxyKey = "x-front-proxy"
 // when its protocol, transport and security layer do not go together or a
 // key, address or bound is malformed. Which engine runs it is the policy's
 // question. Messages name fields, never their values.
-func CheckNodeSpec(spec Config) error {
+func CheckNodeSpec(spec Config) error { return checkNode(spec, true) }
+
+// checkNode is CheckNodeSpec; without runnable it lets a node lack the
+// credentials the user still has to add (an imported .ovpn that asks for
+// them), which is then stored for review and never run as it is.
+func checkNode(spec Config, runnable bool) error {
 	name, _ := spec["name"].(string)
 	proto, _ := spec["type"].(string)
 	if strings.TrimSpace(name) == "" {
@@ -79,7 +84,7 @@ func CheckNodeSpec(spec Config) error {
 	case "wireguard":
 		return checkWireGuard(spec)
 	case "openvpn":
-		return checkOpenVPN(spec)
+		return checkOpenVPN(spec, runnable)
 	}
 	if proto == "hysteria2" {
 		return checkHysteria2(spec)
@@ -255,51 +260,122 @@ func checkFrontProxy(raw any) error {
 	return nil
 }
 
-// Field kinds an edit must keep on any node, including an upstream node
-// the full matrix does not vouch for.
-var (
-	patchText = []string{"name", "uuid", "password", "username", "cipher", "sni", "servername", "client-fingerprint",
-		"flow", "network", "fingerprint", "private-key", "public-key", "pre-shared-key", "ip", "ipv6"}
-	patchBool    = []string{"tls", "udp", "skip-cert-verify"}
-	patchMapping = []string{"reality-opts", "ws-opts", "grpc-opts", "h2-opts", "http-opts", "xhttp-opts", "ech-opts", "plugin-opts", "smux"}
-)
+// patchKinds are the kinds of value an edit must keep on any node,
+// including an upstream node the full matrix does not vouch for; nested
+// fields go by dotted path. Fields not listed are the upstream's own.
+var patchKinds = map[string]string{
+	"name": "text", "uuid": "text", "password": "text", "username": "text", "cipher": "text", "sni": "text",
+	"servername": "text", "client-fingerprint": "text", "flow": "text", "network": "text", "fingerprint": "text",
+	"private-key": "text", "public-key": "text", "pre-shared-key": "text", "ip": "text", "ipv6": "text",
+	"ca": "text", "cert": "text", "key": "text", "obfs": "text", "obfs-password": "text", "plugin": "text",
+	"ports": "text", "hop-interval": "text", "dialer-proxy": "text",
+	"tls": "bool", "udp": "bool", "skip-cert-verify": "bool", "tfo": "bool",
+	"alpn": "texts", "allowed-ips": "texts", "dns": "texts", "mtu": "int",
+	"reality-opts": "map", "reality-opts.public-key": "text", "reality-opts.short-id": "text",
+	"ws-opts": "map", "ws-opts.path": "text", "ws-opts.headers": "map", "ws-opts.max-early-data": "int", "ws-opts.v2ray-http-upgrade": "bool",
+	"grpc-opts": "map", "grpc-opts.grpc-service-name": "text",
+	"h2-opts": "map", "h2-opts.path": "text", "h2-opts.host": "texts",
+	"http-opts": "map", "http-opts.method": "text", "http-opts.path": "texts", "http-opts.headers": "map",
+	"xhttp-opts": "map", "xhttp-opts.path": "text", "xhttp-opts.host": "text", "xhttp-opts.mode": "text",
+	"ech-opts": "map", "ech-opts.enable": "bool", "ech-opts.config": "text", "ech-opts.query-server-name": "text",
+	"plugin-opts": "map", "plugin-opts.mode": "text", "plugin-opts.host": "text", "plugin-opts.path": "text",
+	"plugin-opts.tls": "bool", "plugin-opts.mux": "bool", "plugin-opts.password": "text",
+	"smux": "map", "smux.enabled": "bool", "smux.protocol": "text", "smux.max-connections": "int",
+	"amnezia-wg-option": "map",
+}
 
-// CheckPatchedFields checks the fields an edit wrote to spec, the edited
-// node, by kind: the endpoint stays a host and port, text stays text,
-// switches stay booleans, option blocks stay mappings, and a front proxy
-// is checked in full. It is the check for upstream nodes CheckNodeSpec
-// does not pass as they came; it leaves their other fields alone.
-func CheckPatchedFields(spec Config, keys []string) error {
-	for _, key := range keys {
-		v, set := spec[key]
-		switch {
-		case key == "server" || key == "port":
-			if err := checkEndpoint(spec); err != nil {
-				return err
-			}
-		case !set:
-		case slices.Contains(patchText, key):
-			if _, ok := v.(string); !ok {
-				return fmt.Errorf("%s must be text", key)
-			}
-		case slices.Contains(patchBool, key):
-			if _, ok := v.(bool); !ok {
-				return fmt.Errorf("%s must be a boolean", key)
-			}
-		case slices.Contains(patchMapping, key):
-			if _, ok := v.(Config); !ok {
-				return fmt.Errorf("%s must be a mapping", key)
-			}
-		case key == FrontProxyKey:
-			if err := checkFrontProxy(v); err != nil {
-				return err
-			}
-		}
-		if (key == FrontProxyKey || key == "dialer-proxy") && spec[FrontProxyKey] != nil && spec["dialer-proxy"] != nil {
-			return errors.New("a node has either dialer-proxy or an embedded front proxy, not both")
-		}
+// requiredFields are what a node of each type cannot run without; an edit
+// may not remove them.
+func requiredFields(proto string) []string {
+	switch proto {
+	case "vless", "vmess", "tuic":
+		return []string{"uuid"}
+	case "trojan", "anytls", "hysteria2":
+		return []string{"password"}
+	case "ss":
+		return []string{"cipher", "password"}
+	case "wireguard":
+		return []string{"private-key", "public-key"}
+	case "openvpn":
+		return []string{"ca"}
 	}
 	return nil
+}
+
+// CheckPatchedFields checks what patch, a JSON merge patch, wrote to
+// spec, the edited node: the endpoint stays a host and port, every listed
+// field and sub-field keeps its kind, a front proxy is checked in full,
+// and no field the node's type requires is removed. It is the check for
+// upstream nodes CheckNodeSpec does not pass as they came; it leaves
+// their other fields alone.
+func CheckPatchedFields(spec, patch Config) error {
+	required := append([]string{"server", "port"}, requiredFields(configString(spec, "type"))...)
+	var walk func(prefix string, patch, merged Config) error
+	walk = func(prefix string, patch, merged Config) error {
+		for key, written := range patch {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if written == nil {
+				if prefix == "" && slices.Contains(required, key) {
+					return fmt.Errorf("%s cannot be removed", key)
+				}
+				continue
+			}
+			v := merged[key]
+			if !valueOfPatchKind(v, patchKinds[path]) {
+				return fmt.Errorf("%s has the wrong kind of value", path)
+			}
+			if sub, ok := written.(Config); ok && path != FrontProxyKey {
+				inner, _ := v.(Config)
+				if err := walk(path, sub, inner); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := walk("", patch, spec); err != nil {
+		return err
+	}
+	_, server := patch["server"]
+	_, port := patch["port"]
+	if server || port {
+		if err := checkEndpoint(spec); err != nil {
+			return err
+		}
+	}
+	if raw, ok := patch[FrontProxyKey]; ok && raw != nil {
+		if err := checkFrontProxy(spec[FrontProxyKey]); err != nil {
+			return err
+		}
+	}
+	if spec[FrontProxyKey] != nil && spec["dialer-proxy"] != nil {
+		return errors.New("a node has either dialer-proxy or an embedded front proxy, not both")
+	}
+	return nil
+}
+
+func valueOfPatchKind(v any, kind string) bool {
+	switch kind {
+	case "text":
+		_, ok := v.(string)
+		return ok
+	case "bool":
+		_, ok := v.(bool)
+		return ok
+	case "int":
+		_, ok := configInt(v)
+		return ok
+	case "map":
+		_, ok := v.(Config)
+		return ok
+	case "texts":
+		_, ok := textList(v)
+		return ok
+	}
+	return true
 }
 
 var shadowsocksCiphers = []string{
@@ -480,15 +556,13 @@ func checkWireGuard(spec Config) error {
 			}
 		}
 	}
-	if raw, ok := spec["allowed-ips"]; ok {
-		list, isList := textList(raw)
-		if !isList {
+	list, isList := textList(spec["allowed-ips"])
+	if !isList {
+		return errors.New("allowed-ips must be a non-empty list of CIDR prefixes")
+	}
+	for _, cidr := range list {
+		if _, err := netip.ParsePrefix(cidr); err != nil {
 			return errors.New("allowed-ips must be a non-empty list of CIDR prefixes")
-		}
-		for _, cidr := range list {
-			if _, err := netip.ParsePrefix(cidr); err != nil {
-				return errors.New("allowed-ips must be a non-empty list of CIDR prefixes")
-			}
 		}
 	}
 	if raw, ok := spec["ip-version"]; ok && raw != "ipv4" && raw != "ipv6" && raw != "dual" && raw != "ipv4-prefer" && raw != "ipv6-prefer" {
@@ -539,12 +613,18 @@ var (
 // checkOpenVPN checks a native mihomo OpenVPN outbound: inline PEM
 // material, one control-channel key of the right format, and supported
 // ciphers. Errors never quote the key material.
-func checkOpenVPN(spec Config) error {
+func checkOpenVPN(spec Config, runnable bool) error {
 	if proto := configString(spec, "proto"); proto != "" && proto != "udp" && proto != "tcp" {
 		return errors.New("OpenVPN proto must be udp or tcp")
 	}
-	if _, err := certificates(configString(spec, "ca")); err != nil {
+	cas, err := certificates(configString(spec, "ca"))
+	if err != nil {
 		return fmt.Errorf("OpenVPN ca: %w", err)
+	}
+	for _, ca := range cas {
+		if !ca.IsCA {
+			return errors.New("OpenVPN ca holds a certificate that is not a CA")
+		}
 	}
 	cert, key := configString(spec, "cert"), configString(spec, "key")
 	if (cert == "") != (key == "") {
@@ -554,6 +634,8 @@ func checkOpenVPN(spec Config) error {
 		if err := checkClientPair(cert, key); err != nil {
 			return err
 		}
+	} else if runnable && configString(spec, "username") == "" {
+		return errors.New("OpenVPN needs a username or a client certificate and key")
 	}
 	var control []string
 	for _, kind := range []string{"tls-auth", "tls-crypt", "tls-crypt-v2"} {

@@ -111,6 +111,16 @@ func TestCheckPatchFieldPolicy(t *testing.T) {
 		{"upstream server removed", upstream, catalog.Config{"server": nil}, false, false},
 		{"upstream tls as text", upstream, catalog.Config{"tls": "yes"}, false, false},
 		{"upstream reality as list", upstream, catalog.Config{"reality-opts": []any{"x"}}, false, false},
+		{"upstream alpn as number", upstream, catalog.Config{"alpn": int64(123)}, false, false},
+		{"upstream alpn empty", upstream, catalog.Config{"alpn": []any{}}, false, false},
+		{"upstream alpn list", upstream, catalog.Config{"alpn": []any{"h2"}}, false, true},
+		{"upstream reality key as number", upstream, catalog.Config{"reality-opts": catalog.Config{"public-key": int64(123)}}, false, false},
+		{"upstream reality short-id as list", upstream, catalog.Config{"reality-opts": catalog.Config{"short-id": []any{}}}, false, false},
+		{"upstream ws headers as text", upstream, catalog.Config{"ws-opts": catalog.Config{"headers": "Host: x"}}, false, false},
+		{"upstream uuid removed", upstream, catalog.Config{"uuid": nil}, false, false},
+		{"upstream reserved field removed", with(upstream, "sni", "s.invalid"), catalog.Config{"sni": nil, "x-upstream-extension": nil}, false, false},
+		{"upstream optional cleared", with(upstream, "sni", "s.invalid"), catalog.Config{"sni": nil, "client-fingerprint": nil}, false, true},
+		{"upstream unknown extension edited", upstream, catalog.Config{"upstream-tuning": catalog.Config{"any": []any{int64(1)}}}, false, true},
 	} {
 		if err := CheckPatch(c.base, c.patch, c.own); (err == nil) != c.ok {
 			t.Errorf("%s: %v, want ok=%v", c.name, err, c.ok)
@@ -173,5 +183,49 @@ func TestCheckXrayOutboundKeepsIdentityAndSecurity(t *testing.T) {
 	}
 	if err := CheckXrayOutbound(with(spec, "dialer-proxy", "Front"), derived); err == nil {
 		t.Error("a node Xray cannot run takes no Xray outbound")
+	}
+}
+
+func TestXrayOutboundSocketOptionsAreListedOneByOne(t *testing.T) {
+	spec := auditBase("trojan")
+	spec["password"], spec["sni"] = "synthetic", "edge.invalid"
+	derived, _ := XrayFor(spec)
+	withStream := func(key string, value any) catalog.Config {
+		out := maps.Clone(derived)
+		stream := maps.Clone(mapValue(out["streamSettings"]))
+		if stream == nil {
+			stream = catalog.Config{}
+		}
+		sockopt := maps.Clone(mapValue(stream["sockopt"]))
+		if sockopt == nil {
+			sockopt = catalog.Config{}
+		}
+		sockopt[key] = value
+		stream["sockopt"] = sockopt
+		out["streamSettings"] = stream
+		return out
+	}
+	for key, value := range map[string]any{"tcpFastOpen": int64(256), "tcpNoDelay": true, "tcpKeepAliveIdle": int64(30), "tcpCongestion": "bbr", "domainStrategy": "UseIPv4"} {
+		if err := CheckXrayOutbound(spec, withStream(key, value)); err != nil {
+			t.Errorf("sockopt %s is tuning: %v", key, err)
+		}
+	}
+	for key, value := range map[string]any{
+		"dialerProxy": "other", "interface": "eth1", "tproxy": "redirect", "mark": int64(255), "customSockopt": []any{catalog.Config{"opt": "1"}},
+		"tcpKeepAliveIdle": "30", "tcpNoDelay": int64(1),
+	} {
+		if err := CheckXrayOutbound(spec, withStream(key, value)); err == nil {
+			t.Errorf("sockopt %s = %v must be refused", key, value)
+		}
+	}
+	wg := auditBase("wireguard")
+	wg["private-key"], wg["public-key"], wg["ip"], wg["allowed-ips"] = auditWGPrivate, auditWGPublic, "10.0.0.2", []any{"0.0.0.0/0"}
+	wgOut, _ := XrayFor(wg)
+	settings := maps.Clone(mapValue(wgOut["settings"]))
+	settings["noKernelTun"] = "yes"
+	bad := maps.Clone(wgOut)
+	bad["settings"] = settings
+	if err := CheckXrayOutbound(wg, bad); err == nil {
+		t.Error("noKernelTun must be a boolean")
 	}
 }

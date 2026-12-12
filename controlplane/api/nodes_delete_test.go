@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -232,5 +233,132 @@ func TestDeleteLeavesNoReferences(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A deployment the catalog has moved past may still hold any node, so a
+// delete is refused until the session runs the current plan again.
+func TestDeleteRefusesWhileTheDeploymentIsStale(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, s *Server, store *catalog.Store, lib, used, spare ID){
+		"pick removed": func(t *testing.T, s *Server, _ *catalog.Store, _, used, _ ID) {
+			call(t, s, http.MethodDelete, "/v1/library/picks/"+idText(used), nil, http.StatusOK, nil)
+		},
+		"remark changed": func(t *testing.T, s *Server, _ *catalog.Store, _, used, _ ID) {
+			call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": used, "remark": "Renamed"}, http.StatusOK, nil)
+		},
+		"addition added": func(t *testing.T, _ *Server, store *catalog.Store, lib, _, spare ID) {
+			sqlExec(t, store, `INSERT INTO group_additions(profile_id,group_name,member) VALUES(?,'节点选择',?)`, int64(lib), `{"node":`+idText(spare)+`}`)
+		},
+		"profile no longer compiles": func(t *testing.T, _ *Server, store *catalog.Store, _, used, _ ID) {
+			sqlExec(t, store, `UPDATE nodes SET mihomo_spec='{not json' WHERE id=?`, int64(used))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, store := testAPI(t)
+			setCoordinator(t, s, store, &testDriver{}, session.State{})
+			used := ownNode(t, s, "Used", true)
+			spare := ownNode(t, s, "Spare", false)
+			idle := ownNode(t, s, "Idle", false)
+			startAndWait(t, s, store, used.LibraryID, "start")
+			change(t, s, store, used.LibraryID, used.NodeID, spare.NodeID)
+			if code, fault := deleteStatus(t, s, idle.NodeID); code != http.StatusConflict || fault != "ProfileInUse" {
+				t.Fatalf("delete against a stale deployment: %d %s", code, fault)
+			}
+		})
+	}
+}
+
+func TestDeleteRefusesAfterABorrowPickChange(t *testing.T) {
+	s, store := testAPI(t)
+	setCoordinator(t, s, store, &testDriver{}, session.State{})
+	idle := ownNode(t, s, "Idle", false)
+	var borrower, lender Profile
+	call(t, s, http.MethodPost, "/v1/profiles/import", map[string]any{"name": "Borrower", "content": []byte(
+		"proxies:\n  - {name: Up, type: ss, server: up.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+			"  - {name: Up2, type: ss, server: up2.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+			"proxy-groups:\n  - {name: G, type: select, proxies: [Up]}\nrules: [\"MATCH,G\"]\n")}, http.StatusCreated, &borrower)
+	call(t, s, http.MethodPost, "/v1/profiles/import", map[string]any{"name": "Lender", "content": []byte(
+		"proxies:\n  - {name: L, type: ss, server: l.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+			"proxy-groups:\n  - {name: LG, type: select, proxies: [L]}\nrules: [\"MATCH,LG\"]\n")}, http.StatusCreated, &lender)
+	sqlExec(t, store, `UPDATE profiles SET rule_source=? WHERE id=?`, "borrow:"+idText(lender.ID), int64(borrower.ID))
+	startAndWait(t, s, store, borrower.ID, "start")
+	if code, _ := deleteStatus(t, s, ownNode(t, s, "Other", false).NodeID); code != http.StatusOK {
+		t.Fatalf("an unused node is deletable while the deployment is current: %d", code)
+	}
+	up := detailOf(t, s, borrower.ID).Nodes[0].ID
+	call(t, s, http.MethodPost, "/v1/borrow/set", map[string]any{"profileId": borrower.ID, "sourceProfileId": lender.ID,
+		"group": "LG", "mode": "pick", "nodeIds": []ID{up}}, http.StatusOK, nil)
+	if code, fault := deleteStatus(t, s, idle.NodeID); code != http.StatusConflict || fault != "ProfileInUse" {
+		t.Fatalf("delete after a borrow pick change: %d %s", code, fault)
+	}
+}
+
+func sqlExec(t *testing.T, store *catalog.Store, query string, args ...any) {
+	t.Helper()
+	if err := store.Write(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), query, args...)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteBorrowCleanupEdgesAndRollback(t *testing.T) {
+	s, store := testAPI(t)
+	node := ownNode(t, s, "Edge", true)
+	keep := ownNode(t, s, "Keep", false)
+	lib := int64(node.LibraryID)
+	for group, members := range map[string]any{"Null": nil, "Empty": "[]", "Other": "[" + idText(keep.NodeID) + "]", "Mixed": "[" + idText(node.NodeID) + "," + idText(node.NodeID) + "]"} {
+		sqlExec(t, store, `INSERT INTO borrow_group_map(profile_id,source_profile_id,group_name,mode,member_ids_json) VALUES(?,?,?,'pick',?)`, lib, lib, group, members)
+	}
+	call(t, s, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": node.LibraryID, "soloNode": node.NodeID}, http.StatusOK, nil)
+	borrow := func() map[string]any {
+		out := map[string]any{}
+		if err := store.Write(t.Context(), func(tx *sql.Tx) error {
+			rows, err := tx.QueryContext(t.Context(), `SELECT group_name, member_ids_json FROM borrow_group_map`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var group string
+				var members sql.NullString
+				if err := rows.Scan(&group, &members); err != nil {
+					return err
+				}
+				out[group] = nil
+				if members.Valid {
+					out[group] = members.String
+				}
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := borrow()
+
+	// A failure at the last statement rolls back every cleanup before it.
+	sqlExec(t, store, `CREATE TRIGGER refuse_delete BEFORE DELETE ON nodes BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	call(t, s, http.MethodPost, "/v1/nodes/delete", map[string]any{"nodeId": node.NodeID}, http.StatusInternalServerError, nil)
+	d := detailOf(t, s, node.LibraryID)
+	if fmt.Sprint(borrow()) != fmt.Sprint(before) || len(d.Nodes) == 0 {
+		t.Fatalf("a failed delete changed the catalog: %v", borrow())
+	}
+	var solo sql.NullInt64
+	_ = store.Write(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT solo_node FROM profiles WHERE id=?`, lib).Scan(&solo)
+	})
+	if !solo.Valid || solo.Int64 != int64(node.NodeID) {
+		t.Fatalf("a failed delete cleared the solo node: %v", solo)
+	}
+	sqlExec(t, store, `DROP TRIGGER refuse_delete`)
+
+	call(t, s, http.MethodPost, "/v1/nodes/delete", map[string]any{"nodeId": node.NodeID}, http.StatusOK, nil)
+	after := borrow()
+	want := map[string]any{"Null": nil, "Empty": "[]", "Other": "[" + idText(keep.NodeID) + "]", "Mixed": "[]"}
+	if fmt.Sprint(after) != fmt.Sprint(want) {
+		t.Fatalf("borrow members after delete: %v, want %v", after, want)
 	}
 }

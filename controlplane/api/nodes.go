@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 
@@ -195,9 +196,10 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 }
 
 // sessionUsesNode reports whether the session may hold node n: while a
-// command or recovery is unsettled it always may; otherwise when the
-// running profile's plan, compiled from the catalog now, contains n, or a
-// live group selection names it. It runs under the gate that session
+// command or recovery is unsettled, when the running profile no longer
+// compiles, or when its plan compiled now is not the deployed one, it
+// always may; otherwise when that plan contains n or a live group
+// selection names it. It runs under the gate that session
 // submits take, so no start can begin until the delete is done.
 func (s *Server) sessionUsesNode(ctx context.Context, n catalog.NodeRecord) (bool, error) {
 	state, err := s.coordinator.Inspect(ctx)
@@ -212,17 +214,19 @@ func (s *Server) sessionUsesNode(ctx context.Context, n catalog.NodeRecord) (boo
 	}
 	plan, err := s.settings.compile(ctx, s.store, int64(state.Active.ProfileID))
 	if err != nil {
-		return false, err
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return true, nil
 	}
-	if plan.PlanID == nil {
-		// Without a plan nothing shows the node is unused.
+	// Only the plan that is deployed shows what the session holds: when the
+	// catalog has moved on since, nothing proves the node unused.
+	if plan.PlanID == nil || *plan.PlanID != state.Active.PlanID {
 		return true, nil
 	}
 	if _, ok := plan.NameByNodeID[n.ID]; ok {
 		return true, nil
 	}
-	// The deployed plan may predate catalog edits: a group still running
-	// on the node selects it by one of its names.
 	names := map[string]bool{n.UpstreamName: true}
 	if n.Remark != nil {
 		names[*n.Remark] = true
@@ -280,6 +284,12 @@ func nodeResync(current catalog.NodeRecord, edit catalog.NodePatch) (catalog.Con
 		}
 		if err := policy.CheckPatch(current.MihomoSpec, e.NewPatch, current.Source == "user"); err != nil {
 			return nil, "", err
+		}
+	}
+	// An own node is confirmed only once it can run as it would be saved.
+	if edit.NeedsReview != nil && !*edit.NeedsReview && current.Source == "user" && current.MihomoSpec != nil {
+		if err := catalog.CheckNodeSpec(policy.MergePatch(current.MihomoSpec, e.NewPatch)); err != nil {
+			return nil, "", fmt.Errorf("the node cannot run yet: %w", err)
 		}
 	}
 	if edit.Engine != nil {

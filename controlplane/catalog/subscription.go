@@ -38,6 +38,9 @@ type SubscriptionNode struct {
 	Name, Type                  string
 	SourceRaw                   *string
 	Caps                        int64
+	// NeedsReview stores the node flagged: it lacks what it needs to run
+	// until the user edits it.
+	NeedsReview bool
 }
 
 // SubscriptionGroup's members are names to be resolved after assigning node IDs.

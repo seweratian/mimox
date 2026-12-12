@@ -399,7 +399,7 @@ func (e *linkExport) tuic() string {
 }
 
 func (e *linkExport) wireguard() string {
-	e.use("private-key", "public-key", "pre-shared-key", "ip", "ipv6", "mtu", "reserved")
+	e.use("private-key", "public-key", "pre-shared-key", "ip", "ipv6", "mtu", "reserved", "allowed-ips")
 	var addresses []string
 	if ip := e.text("ip"); ip != "" {
 		addresses = append(addresses, ip+"/32")
@@ -408,7 +408,7 @@ func (e *linkExport) wireguard() string {
 		addresses = append(addresses, ip+"/128")
 	}
 	q := buildQuery([]queryPair{{"publickey", e.text("public-key")}, {"presharedkey", e.text("pre-shared-key")},
-		{"address", strings.Join(addresses, ",")}, {"mtu", e.text("mtu")}, {"reserved", joinList(e.p["reserved"])}})
+		{"address", strings.Join(addresses, ",")}, {"allowedips", joinList(e.p["allowed-ips"])}, {"mtu", e.text("mtu")}, {"reserved", joinList(e.p["reserved"])}})
 	return "wireguard://" + component(e.text("private-key")) + "@" + e.hostPort() + "?" + q + e.fragment()
 }
 
