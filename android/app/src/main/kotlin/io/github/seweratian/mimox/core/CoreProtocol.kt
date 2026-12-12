@@ -27,6 +27,8 @@ object CoreProtocol {
     const val ACTION_V3_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.V3_START_CONTROL_PLANE"
     const val ACTION_V3_VPN_GRANTED = "io.github.seweratian.mimox.core.V3_VPN_GRANTED"
     const val ACTION_V3_STOP_CONTROL_PLANE = "io.github.seweratian.mimox.core.V3_STOP_CONTROL_PLANE"
+    // Tile / card / boot -> service: connect V3 with the profile its last session ran (V3-R2).
+    const val ACTION_V3_CONNECT = "io.github.seweratian.mimox.core.V3_CONNECT"
 
     const val EXTRA_APP_MODE = "app_mode"   // AppMode.name
     const val EXTRA_APPS = "apps"           // ArrayList<String> package names

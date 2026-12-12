@@ -12,6 +12,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/l10n.dart';
 import '../ui/desktop_frame.dart';
 import '../ui/theme.dart';
+import 'v3_android_platform.dart';
+import 'v3_android_ui_host.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_daemon_process.dart';
@@ -43,6 +45,7 @@ class V3DesktopApp extends StatefulWidget {
     this.remoteApi,
     this.remoteTester,
     this.daemonLauncher,
+    this.androidPlatform,
   });
 
   final String dataDir;
@@ -88,6 +91,10 @@ class V3DesktopApp extends StatefulWidget {
   /// supply a fake process.
   final Future<V3DaemonProcess> Function(String dataDir)? daemonLauncher;
 
+  /// The Android native features; defaults to [V3AndroidPlatform.current]
+  /// when attached on Android. Tests supply a fake.
+  final V3AndroidPlatform? androidPlatform;
+
   @override
   State<V3DesktopApp> createState() => _V3DesktopAppState();
 }
@@ -115,6 +122,12 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   /// Theme, palette and home view; the defaults until read.
   V3UiPrefs _prefs = V3UiPrefs();
 
+  /// Android: lifecycle, background sleep and the tiles' profile; null elsewhere.
+  V3AndroidUiHost? _android;
+
+  /// Android 12+: the wallpaper's accent, for [V3UiPrefs.dynamicColor].
+  ({Color light, Color dark})? _accent;
+
   bool get _shouldUseDesktopShell =>
       widget.enableDesktopShell ??
       (V3DesktopShell.supported &&
@@ -125,11 +138,19 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   void initState() {
     super.initState();
     _applyLanguage();
+    final android =
+        widget.androidPlatform ??
+        (widget.attachOnly ? V3AndroidPlatform.current : null);
+    if (android != null) {
+      _android = V3AndroidUiHost(android, _prefs);
+      unawaited(_loadAccent(android));
+    }
     _exit = AppLifecycleListener(
       onExitRequested: () async {
         await _release();
         return AppExitResponse.exit;
       },
+      onStateChange: (state) => _android?.onLifecycle(state),
     );
     widget.args.forEach(_links.add);
     final links =
@@ -165,8 +186,18 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     }
     final old = _prefs;
     setState(() => _prefs = prefs);
+    _android?.prefs = prefs;
     _applyLanguage();
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
+
+  Future<void> _loadAccent(V3AndroidPlatform android) async {
+    try {
+      final accent = await android.systemAccent();
+      if (mounted && accent != null) setState(() => _accent = accent);
+    } on Object {
+      // No accent: the palette's own colours.
+    }
   }
 
   Future<void> _loadDevices() async {
@@ -302,6 +333,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
         _controller = controller;
         _desktopShell = shell;
       });
+      _android?.controller = controller;
       await controller.start();
     } on Object catch (e) {
       if (mounted) setState(() => _error = e);
@@ -324,6 +356,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     if (remote != null) _closeRemote(remote);
     _desktopShell?.dispose();
     _desktopShell = null;
+    _android?.controller = null;
     _controller?.dispose();
     _controller = null;
     await _daemon?.shutdown();
@@ -336,6 +369,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
     _links.dispose();
     _devices?.removeListener(_onDevicesChanged);
     unawaited(_release());
+    _android?.dispose();
     _prefs.dispose();
     super.dispose();
   }
@@ -379,11 +413,18 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       // Earth: every page in the globe's space colours, so the pages behind
       // it match; the other homes follow the chosen theme.
       themeMode: prefs.space ? ThemeMode.dark : prefs.themeMode,
-      theme: buildMimoTheme(Brightness.light, palette: prefs.palette),
+      // Dynamic colour swaps only the accent; without one (before Android
+      // 12, or off) the palette's own stays.
+      theme: buildMimoTheme(
+        Brightness.light,
+        palette: prefs.palette,
+        accent: prefs.dynamicColor ? _accent?.light : null,
+      ),
       darkTheme: buildMimoTheme(
         Brightness.dark,
         palette: prefs.palette,
         space: prefs.space,
+        accent: prefs.dynamicColor ? _accent?.dark : null,
       ),
       // Windows: MimoX's own title bar over the pages, while the shell has
       // hidden the system's.

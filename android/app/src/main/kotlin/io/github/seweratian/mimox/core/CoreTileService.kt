@@ -11,11 +11,14 @@ import android.util.Log
 import io.github.seweratian.mimox.MainActivity
 import io.github.seweratian.mimox.R
 import io.github.seweratian.mimox.core.CoreProtocol.State
+import io.github.seweratian.mimox.v3.V3AndroidFiles
 
 /**
- * Quick settings tile: connect / disconnect without opening MimoX. Runs in
- * `:core` with the VPN service, so it reads the live state directly. A
- * start uses the last config and options (CoreVpnService ACTION_START_LAST).
+ * Quick settings tile: connect / disconnect the V3 session without opening
+ * MimoX. Runs in `:core` with the VPN service, so it reads the live state
+ * directly. A connect starts the profile the last V3 session ran
+ * (CoreVpnService ACTION_V3_CONNECT); a disconnect is the control plane's
+ * `stop` (ACTION_STOP).
  *
  * Vendor systems (HyperOS / MIUI, ColorOS, OriginOS, …) may refuse a
  * foreground service started from the background, or need the VPN consent
@@ -41,23 +44,33 @@ class CoreTileService : TileService() {
     }
 
     override fun onClick() {
-        when (CoreVpnService.current) {
-            State.RUNNING, State.STARTING -> runCatching {
+        when {
+            stoppable() -> runCatching {
                 startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_STOP))
             }.onFailure { Log.w(TAG, "stop from tile: $it") }
-            State.STOPPING -> Unit
+            CoreVpnService.current == State.STOPPING -> Unit
             else -> if (isLocked) unlockAndRun { connect() } else connect()
         }
         update()
     }
 
+    /**
+     * Connected or connecting, or a V3 session a failed stop left holding
+     * the VPN (a resource UNKNOWN): a tap stops, and so retries the stop.
+     */
+    private fun stoppable(): Boolean =
+        CoreVpnService.current == State.RUNNING || CoreVpnService.current == State.STARTING ||
+            CoreVpnService.ownership.v3Holds
+
     private fun connect() {
-        if (VpnService.prepare(this) != null || !CoreProtocol.configFile(this).exists()) {
-            openApp(connect = CoreProtocol.configFile(this).exists())
+        // No consent: MimoX asks for it, then connects. No V3 session yet: MimoX opens.
+        val known = V3AndroidFiles.lastProfile(filesDir) != null
+        if (VpnService.prepare(this) != null || !known) {
+            openApp(connect = known)
             return
         }
         runCatching {
-            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST))
+            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_V3_CONNECT))
         }.onFailure {
             // ForegroundServiceStartNotAllowedException and vendor variants.
             Log.w(TAG, "start from tile refused, opening MimoX: $it")
@@ -83,10 +96,7 @@ class CoreTileService : TileService() {
     private fun update() {
         val t = qsTile ?: return
         val s = CoreVpnService.current
-        t.state = when (s) {
-            State.RUNNING, State.STARTING -> Tile.STATE_ACTIVE
-            else -> Tile.STATE_INACTIVE
-        }
+        t.state = if (stoppable()) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         t.label = getString(R.string.tile_label)
         // Set every time: some vendor panels show a blank tile otherwise.
         t.icon = Icon.createWithResource(this, R.drawable.ic_tile)
@@ -94,7 +104,7 @@ class CoreTileService : TileService() {
             t.subtitle = when (s) {
                 State.RUNNING -> CoreVpnService.activeNode ?: getString(R.string.tile_on)
                 State.STARTING -> getString(R.string.core_connecting)
-                else -> getString(R.string.tile_off)
+                else -> getString(if (stoppable()) R.string.tile_on else R.string.tile_off)
             }
         }
         runCatching { t.updateTile() }

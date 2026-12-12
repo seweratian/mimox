@@ -218,9 +218,33 @@ class V3Controller extends ChangeNotifier {
     }
   }
 
+  /// The app is in the background (Android): no periodic refresh or live
+  /// telemetry until it is back, then one refresh at once.
+  void setPaused(bool paused) {
+    if (_paused == paused || _disposed) return;
+    _paused = paused;
+    _timer?.cancel();
+    _timer = null;
+    // Only a started controller refreshes on its own.
+    if (!paused && _started) {
+      _timer = Timer.periodic(refreshEvery, (_) => refreshSession());
+      unawaited(refreshSession());
+    }
+    _syncTelemetryTimer();
+  }
+
+  bool _paused = false;
+
+  /// [start] has loaded once; the periodic refresh runs whenever not [_paused].
+  bool _started = false;
+
+  @visibleForTesting
+  bool get hasRefreshTimer => _timer != null;
+
   void _syncTelemetryTimer() {
     final want =
         !_disposed &&
+        !_paused &&
         serving &&
         ((_pollTraffic && _supportsTraffic) ||
             (_pollConnections && _supportsConnections));
@@ -279,7 +303,12 @@ class V3Controller extends ChangeNotifier {
       hello = await api.hello();
       await _loadAll();
     });
-    _timer ??= Timer.periodic(refreshEvery, (_) => refreshSession());
+    // Disposed meanwhile: nothing more. Paused: the refresh starts on resume.
+    if (_disposed) return;
+    _started = true;
+    if (!_paused) {
+      _timer ??= Timer.periodic(refreshEvery, (_) => refreshSession());
+    }
   }
 
   /// Re-reads the session and, while serving, its live proxy groups. A tick

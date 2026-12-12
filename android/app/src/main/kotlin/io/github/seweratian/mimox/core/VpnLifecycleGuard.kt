@@ -50,4 +50,41 @@ object VpnLifecycleGuard {
         if (state == CoreProtocol.State.IDLE && error == null) return false
         return true
     }
+
+    /**
+     * Gives the VPN back from the legacy path only once its TUN and core
+     * read back STOPPED. An UNKNOWN one keeps the claim, also across a
+     * service destroy: `:core` lives on with the tiles, and a new V3 session
+     * must not build a TUN beside one that may still be open.
+     */
+    fun releaseLegacyIfStopped(
+        ownership: VpnOwnership,
+        core: ResourceStopState,
+        vpnInterface: ResourceStopState,
+    ): Boolean =
+        core == ResourceStopState.STOPPED && vpnInterface == ResourceStopState.STOPPED &&
+            ownership.releaseLegacy()
+
+    /**
+     * Nothing of either path is held, so the service may hide its card and
+     * stop. The legacy path counts while it holds the VPN or a resource
+     * reads back UNKNOWN; V3 while it is active, connecting or its start
+     * holds the claim.
+     */
+    fun idleEverywhere(
+        legacyActive: Boolean,
+        legacyCore: ResourceStopState,
+        legacyVpnInterface: ResourceStopState,
+        owner: VpnOwner,
+        v3Active: Boolean,
+        v3Connecting: Boolean,
+    ): Boolean =
+        !legacyActive &&
+            legacyCore != ResourceStopState.UNKNOWN &&
+            legacyVpnInterface != ResourceStopState.UNKNOWN &&
+            owner != VpnOwner.LEGACY_STARTING &&
+            owner != VpnOwner.LEGACY_RUNNING &&
+            owner != VpnOwner.V3_STARTING &&
+            !v3Active &&
+            !v3Connecting
 }

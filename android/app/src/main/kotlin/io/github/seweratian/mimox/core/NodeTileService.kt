@@ -15,18 +15,26 @@ import android.widget.Toast
 import io.github.seweratian.mimox.MainActivity
 import io.github.seweratian.mimox.R
 import io.github.seweratian.mimox.core.CoreProtocol.State
+import io.github.seweratian.mimox.v3.V3AndroidFiles
+import io.github.seweratian.mimox.v3.V3ControlPlaneBridge
+import io.github.seweratian.mimox.v3.V3LocalSocketTransport
+import io.github.seweratian.mimox.v3.V3NodeGroup
+import io.github.seweratian.mimox.v3.V3SessionApi
 import java.util.concurrent.Executors
 
 /**
  * Second Quick Settings tile ("切换节点"): shows the current node in its
  * subtitle and opens a lightweight native Android AlertDialog right over
- * the Control Center (via [TileService.showDialog]) so the user can switch
- * nodes in one tap without leaving the current app.
+ * the Control Center (via [TileService.showDialog]) listing the nodes of
+ * the V3 session's primary policy group (the first selector, as the home
+ * page shows it). A pick is the control plane's `select` command.
  */
 class NodeTileService : TileService() {
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+
+    private fun api() = V3SessionApi(V3LocalSocketTransport(V3ControlPlaneBridge.socket(filesDir).absolutePath))
 
     override fun onTileAdded() {
         runCatching { CoreProtocol.nodeTileFlag(this).writeText("1") }
@@ -43,7 +51,7 @@ class NodeTileService : TileService() {
     }
 
     override fun onDestroy() {
-        worker.shutdown()
+        worker.shutdownNow()
         super.onDestroy()
     }
 
@@ -61,54 +69,43 @@ class NodeTileService : TileService() {
                 .create()
             runCatching { showDialog(dlg) }.onFailure {
                 Log.w(TAG, "showDialog (idle) failed: $it")
-                openApp(connect = CoreProtocol.configFile(this).exists())
+                openApp(connect = V3AndroidFiles.lastProfile(filesDir) != null)
             }
             return
         }
-
-        val card = CardNodes.load(this)
-        if (card == null || card.nodes.isEmpty()) {
-            val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(R.string.node_tile_label)
-                .setMessage(R.string.node_tile_empty)
-                .setPositiveButton(R.string.node_tile_open_app) { _, _ -> openApp(connect = false) }
-                .setNegativeButton(android.R.string.cancel, null)
-                .create()
-            runCatching { showDialog(dlg) }.onFailure {
-                Log.w(TAG, "showDialog (empty) failed: $it")
-                openApp(connect = false)
-            }
-            return
-        }
-
-        val known = CoreVpnService.activeNode
-        if (known != null && known in card.nodes) {
-            showNodeDialog(card, known)
-            return
-        }
-
-        // First tap right after start before activeNode is populated: query mihomo quickly.
-        worker.execute {
-            val secret = CoreVpnService.activeSecret
-            val live = if (secret.isNotEmpty()) CardNodes.now(this, secret, card.group) else null
-            if (live != null) CoreVpnService.activeNode = live
-            main.post {
-                if (CoreVpnService.current == State.RUNNING) {
-                    showNodeDialog(card, live ?: CoreVpnService.activeNode)
+        runCatching {
+            worker.execute {
+                val group = runCatching { api().primaryGroup() }
+                    .onFailure { Log.w(TAG, "read nodes: $it") }.getOrNull()
+                main.post {
+                    if (CoreVpnService.current != State.RUNNING) return@post
+                    if (group == null) showEmpty() else showNodeDialog(group)
                 }
             }
         }
     }
 
-    private fun showNodeDialog(card: CardNodes.Card, current: String?) {
-        val checked = card.nodes.indexOf(current)
+    private fun showEmpty() {
         val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(card.group)
-            .setSingleChoiceItems(card.nodes.toTypedArray(), checked) { dialog, which ->
-                val target = card.nodes.getOrNull(which) ?: return@setSingleChoiceItems
+            .setTitle(R.string.node_tile_label)
+            .setMessage(R.string.node_tile_empty)
+            .setPositiveButton(R.string.node_tile_open_app) { _, _ -> openApp(connect = false) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        runCatching { showDialog(dlg) }.onFailure {
+            Log.w(TAG, "showDialog (empty) failed: $it")
+            openApp(connect = false)
+        }
+    }
+
+    private fun showNodeDialog(group: V3NodeGroup) {
+        val checked = group.options.indexOf(group.current)
+        val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(group.name)
+            .setSingleChoiceItems(group.options.toTypedArray(), checked) { dialog, which ->
+                val target = group.options.getOrNull(which) ?: return@setSingleChoiceItems
                 dialog.dismiss()
-                if (target == current) return@setSingleChoiceItems
-                selectNode(target)
+                if (target != group.current) selectNode(group.name, target)
             }
             .setNeutralButton(R.string.node_tile_open_app) { _, _ -> openApp(connect = false) }
             .setNegativeButton(android.R.string.cancel, null)
@@ -119,37 +116,38 @@ class NodeTileService : TileService() {
         }
     }
 
-    private fun selectNode(target: String) {
-        worker.execute {
-            val secret = CoreVpnService.activeSecret
-            val picked = if (secret.isNotEmpty()) CardNodes.select(this, secret, target) else null
-            main.post {
-                if (picked != null) {
-                    CoreVpnService.activeNode = picked
-                    runCatching {
-                        startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_REFRESH_NOTIFICATION))
+    private fun selectNode(group: String, target: String) {
+        runCatching {
+            worker.execute {
+                val ok = runCatching { api().select(group, target) }
+                    .onFailure { Log.w(TAG, "select node: $it") }.isSuccess
+                main.post {
+                    if (ok) {
+                        CoreVpnService.activeNode = target
+                        runCatching {
+                            startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_REFRESH_NOTIFICATION))
+                        }
+                        CoreVpnService.refreshTiles(this)
+                        update()
                     }
-                    CoreVpnService.refreshTiles(this)
-                    update()
                     runCatching {
-                        Toast.makeText(this, getString(R.string.node_tile_switched, picked), Toast.LENGTH_SHORT).show()
-                    }
-                } else {
-                    runCatching {
-                        Toast.makeText(this, getString(R.string.node_tile_switch_failed), Toast.LENGTH_SHORT).show()
+                        val text = if (ok) getString(R.string.node_tile_switched, target) else getString(R.string.node_tile_switch_failed)
+                        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
         }
     }
 
+    /** As the toggle tile: no consent or no V3 session yet opens MimoX. */
     private fun connect() {
-        if (VpnService.prepare(this) != null || !CoreProtocol.configFile(this).exists()) {
-            openApp(connect = CoreProtocol.configFile(this).exists())
+        val known = V3AndroidFiles.lastProfile(filesDir) != null
+        if (VpnService.prepare(this) != null || !known) {
+            openApp(connect = known)
             return
         }
         runCatching {
-            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_START_LAST))
+            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_V3_CONNECT))
         }.onFailure {
             Log.w(TAG, "start from node tile refused, opening MimoX: $it")
             openApp(connect = true)
@@ -174,14 +172,12 @@ class NodeTileService : TileService() {
     private fun update() {
         val t = qsTile ?: return
         val s = CoreVpnService.current
-        val card = CardNodes.load(this)
-        val hasNodes = card != null && card.nodes.isNotEmpty()
-        t.state = if (s == State.RUNNING && hasNodes) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.state = if (s == State.RUNNING) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         t.label = getString(R.string.node_tile_label)
         t.icon = Icon.createWithResource(this, R.drawable.ic_tile_node)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             t.subtitle = when (s) {
-                State.RUNNING -> CoreVpnService.activeNode ?: card?.group ?: getString(R.string.tile_on)
+                State.RUNNING -> CoreVpnService.activeNode ?: getString(R.string.tile_on)
                 State.STARTING -> getString(R.string.core_connecting)
                 else -> getString(R.string.tile_off)
             }
