@@ -31,6 +31,7 @@ class V3ApiException implements Exception {
   bool get runtimeChanged => code == 'RuntimeChanged';
   bool get profileInUse => code == 'ProfileInUse';
   bool get catalogNotEmpty => code == 'CatalogNotEmpty';
+  bool get notExportable => code == 'NotExportable';
 
   @override
   String toString() => '$code: $message';
@@ -280,7 +281,8 @@ class V3Node {
       remark = j['remark'] is String ? j['remark'] as String : null,
       favorite = j['favorite'] == true,
       stale = j['stale'] == true,
-      hidden = j['hidden'] == true;
+      hidden = j['hidden'] == true,
+      needsReview = j['needsReview'] == true;
 
   final String id;
   final String? ownerProfileId;
@@ -298,8 +300,65 @@ class V3Node {
   final bool stale;
   final bool hidden;
 
+  /// Waits for the user to confirm it (待确认): an update changed a node
+  /// the user had edited, or an import still lacks credentials.
+  final bool needsReview;
+
   /// The name the user sees: the remark, or the upstream name.
   String get label => remark != null && remark!.isNotEmpty ? remark! : name;
+}
+
+/// `/v1/nodes/detail`: one stored node with its secrets, for the editor.
+class V3NodeDetail {
+  V3NodeDetail.fromJson(Map<String, dynamic> j)
+    : node = V3Node.fromJson(j),
+      mihomoSpec = j['mihomoSpec'] is Map<String, dynamic>
+          ? j['mihomoSpec'] as Map<String, dynamic>
+          : null,
+      xrayOutbound = j['xrayOutbound'] is Map<String, dynamic>
+          ? j['xrayOutbound'] as Map<String, dynamic>
+          : null,
+      userPatch = j['userPatch'] is Map<String, dynamic>
+          ? j['userPatch'] as Map<String, dynamic>
+          : null,
+      usableEngines = _list(j['usableEngines']).whereType<String>().toList();
+
+  final V3Node node;
+
+  /// The upstream spec; null for an Xray-only node.
+  final Map<String, dynamic>? mihomoSpec;
+  final Map<String, dynamic>? xrayOutbound;
+
+  /// The user's RFC 7386 patch over [mihomoSpec].
+  final Map<String, dynamic>? userPatch;
+
+  /// `mihomo` and/or `xray`: the engines that can run it as it is.
+  final List<String> usableEngines;
+}
+
+/// `/v1/nodes/export`: a share link when the format has one, the full
+/// mihomo YAML, and the fields the link cannot carry.
+class V3NodeExport {
+  V3NodeExport.fromJson(Map<String, dynamic> j)
+    : link = j['link'] is String && (j['link'] as String).isNotEmpty
+          ? j['link'] as String
+          : null,
+      yaml = _string(j['yaml']),
+      lostFields = _list(j['lostFields']).whereType<String>().toList();
+
+  final String? link;
+  final String yaml;
+  final List<String> lostFields;
+}
+
+/// `/v1/library/node`: the node the user filled in, as stored.
+class V3CreatedNode {
+  V3CreatedNode.fromJson(Map<String, dynamic> j)
+    : libraryId = _counter(j['libraryId'], 'libraryId'),
+      nodeId = _counter(j['nodeId'], 'nodeId'),
+      engine = _string(j['engine']);
+
+  final String libraryId, nodeId, engine;
 }
 
 class V3Override {
@@ -450,9 +509,15 @@ class V3RefreshResult {
       inserted = (j['inserted'] as num?)?.toInt() ?? 0,
       stale = (j['stale'] as num?)?.toInt() ?? 0,
       deleted = (j['deleted'] as num?)?.toInt() ?? 0,
-      warnings = (j['warningCount'] as num?)?.toInt() ?? 0;
+      warnings = (j['warningCount'] as num?)?.toInt() ?? 0,
+      reviewNodeIds = [
+        for (final id in _list(j['reviewNodeIds'])) _counter(id, 'nodeId'),
+      ];
 
   final int matched, inserted, stale, deleted, warnings;
+
+  /// Nodes the refresh left for the user to confirm (待确认).
+  final List<String> reviewNodeIds;
 }
 
 class V3Fault {
@@ -928,13 +993,32 @@ abstract interface class V3Api {
   /// [nodeIds] lists every member once, in the new order.
   Future<void> reorderLibraryPicks(List<String> nodeIds);
 
+  /// [userPatch] replaces the node's patch; its `value` null clears it.
+  /// [needsReview] can only clear the flag.
   Future<void> updateNode(
     String nodeId, {
     String? remark,
     bool clearRemark = false,
     bool? favorite,
     bool? hidden,
+    ({Map<String, Object?>? value})? userPatch,
+    String? engine,
+    bool? needsReview,
   });
+
+  Future<V3NodeDetail> nodeDetail(String nodeId);
+
+  /// Stores a node filled in by hand; [pick] also adds it to the library.
+  Future<V3CreatedNode> createLibraryNode(
+    Map<String, Object?> mihomoSpec, {
+    String? engine,
+    required bool pick,
+  });
+
+  /// Deletes an own node (`409 NotOwnNode` for others, `409 ProfileInUse`
+  /// while a session holds it).
+  Future<void> deleteNode(String nodeId);
+  Future<V3NodeExport> exportNode(String nodeId);
   void close();
 }
 
@@ -1410,6 +1494,9 @@ class V3Client implements V3Api {
     bool clearRemark = false,
     bool? favorite,
     bool? hidden,
+    ({Map<String, Object?>? value})? userPatch,
+    String? engine,
+    bool? needsReview,
   }) async {
     await _json(
       'POST',
@@ -1419,9 +1506,53 @@ class V3Client implements V3Api {
         if (clearRemark) 'remark': null else 'remark': ?remark,
         'favorite': ?favorite,
         'hidden': ?hidden,
+        if (userPatch != null) 'userPatch': userPatch.value,
+        'engine': ?engine,
+        'needsReview': ?needsReview,
       },
     );
   }
+
+  Map<String, Object?> _node(String nodeId) => {
+    'nodeId': _counter(nodeId, 'nodeId'),
+  };
+
+  @override
+  Future<V3NodeDetail> nodeDetail(String nodeId) async => V3NodeDetail.fromJson(
+    _object(
+      await _json('POST', '/v1/nodes/detail', body: _node(nodeId)),
+      'node',
+    ),
+  );
+
+  @override
+  Future<V3CreatedNode> createLibraryNode(
+    Map<String, Object?> mihomoSpec, {
+    String? engine,
+    required bool pick,
+  }) async => V3CreatedNode.fromJson(
+    _object(
+      await _json(
+        'POST',
+        '/v1/library/node',
+        body: {'mihomoSpec': mihomoSpec, 'engine': ?engine, 'pick': pick},
+      ),
+      'created node',
+    ),
+  );
+
+  @override
+  Future<void> deleteNode(String nodeId) async {
+    await _json('POST', '/v1/nodes/delete', body: _node(nodeId));
+  }
+
+  @override
+  Future<V3NodeExport> exportNode(String nodeId) async => V3NodeExport.fromJson(
+    _object(
+      await _json('POST', '/v1/nodes/export', body: _node(nodeId)),
+      'export',
+    ),
+  );
 
   @override
   Future<String> ensureLibrary() async => _counter(

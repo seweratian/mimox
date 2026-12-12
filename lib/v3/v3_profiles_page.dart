@@ -17,6 +17,9 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_node_builder_page.dart';
+import 'v3_node_detail_page.dart';
+import 'v3_patch_review.dart';
 
 class V3ProfilesPage extends StatefulWidget {
   const V3ProfilesPage(this.c, {super.key});
@@ -35,7 +38,7 @@ class _Drag {
   final String list;
 }
 
-enum _Source { clipboard, url, links, file }
+enum _Source { clipboard, url, links, file, builder }
 
 class _ProfilesPageState extends State<V3ProfilesPage> {
   bool _libraryOpen = false;
@@ -82,7 +85,55 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         await _askLinks('');
       case _Source.file:
         await _importFile();
+      case _Source.builder:
+        await _openBuilder();
     }
+  }
+
+  Future<void> _openBuilder() async {
+    if (!c.canCreateNodes) return;
+    await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c)));
+  }
+
+  /// Opens a node's detail page (remote viewers and operators cannot).
+  ValueChanged<V3Node>? get _openNode => c.canEditNodes
+      ? (n) => Navigator.of(context).push<bool>(
+          MaterialPageRoute(builder: (_) => V3NodeDetailPage(c, n.id)),
+        )
+      : null;
+
+  /// Updates [p]; nodes the update left waiting for review are put to the
+  /// user at once.
+  Future<void> _refresh(V3Profile p) => _review(_refreshOne(p));
+
+  /// The nodes [p]'s update left waiting for review; just their count where
+  /// this client cannot confirm them (a remote operator).
+  Future<(int, List<V3Node>)> _refreshOne(V3Profile p) async {
+    final r = await c.refreshProfile(p.id);
+    if (!mounted || r == null || r.reviewNodeIds.isEmpty) {
+      return (0, const <V3Node>[]);
+    }
+    if (!c.canEditNodes) return (r.reviewNodeIds.length, const <V3Node>[]);
+    try {
+      final nodes = await c.nodesOf(p.id, r.reviewNodeIds);
+      return (nodes.length, nodes);
+    } on V3ApiException {
+      if (mounted) snack(context, tr('无法读取待确认节点，请稍后在节点列表中查看'));
+      return (0, const <V3Node>[]);
+    }
+  }
+
+  /// Puts the nodes to review to the user: to confirm here, or, without the
+  /// right to, a note that an administrator confirms them.
+  Future<void> _review(Future<(int, List<V3Node>)> refreshed) async {
+    final (count, nodes) = await refreshed;
+    if (count == 0 || !mounted) return;
+    if (nodes.isEmpty) {
+      snack(context, tr('这次更新有 {0} 个节点待确认，需要管理员在节点编辑器里确认', [count]));
+      return;
+    }
+    await showV3PatchReview(context, c, nodes);
   }
 
   /// Whatever the clipboard holds: a Clash 配置, a subscription address,
@@ -163,17 +214,65 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     final msg = pick
         ? tr('已导入 {0} 个节点并加入节点库', [r.nodeIds.length])
         : tr('已导入 {0} 个节点', [r.nodeIds.length]);
-    snack(
-      context,
-      r.warnings.isEmpty
-          ? msg
-          : '$msg${tr('，{0} 行无法识别：{1}', [r.warnings.length, r.warnings.first])}',
+    if (r.warnings.isEmpty) {
+      snack(context, msg);
+      return;
+    }
+    // Lines that could not be read, or a node that still needs something
+    // before it runs (an .ovpn without credentials): all of it is shown.
+    final open = _openNode;
+    final edit = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('v3-import-warnings'),
+        scrollable: true,
+        title: Text(msg),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(tr('导入时有 {0} 条提示：', [r.warnings.length])),
+            const SizedBox(height: 8),
+            for (final w in r.warnings)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('• $w'),
+              ),
+          ],
+        ),
+        actions: [
+          if (open != null && r.nodeIds.length == 1)
+            TextButton(
+              key: const Key('v3-import-warnings-edit'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('打开节点')),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('知道了')),
+          ),
+        ],
+      ),
     );
+    if (edit == true && mounted) {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => V3NodeDetailPage(c, r.nodeIds.single),
+        ),
+      );
+    }
   }
 
+  /// A Clash YAML becomes a profile; a sing-box or Xray JSON, a WireGuard
+  /// or AmneziaWG .conf, an OpenVPN .ovpn or a list of share links become
+  /// own nodes.
   Future<void> _importFile() async {
-    final file = await FilePicker.pickFile(dialogTitle: tr('选择 Clash YAML 文件'));
-    if (file == null) return;
+    final file = await FilePicker.pickFile(
+      dialogTitle: _canImportLinks
+          ? tr('选择 Clash YAML、sing-box / Xray JSON、.conf 或 .ovpn 文件')
+          : tr('选择 Clash YAML 文件'),
+    );
+    if (file == null || !mounted) return;
     final max = c.hello?.maxSourceBytes ?? 0;
     final limit = max > 0 ? max : 32 << 20;
     final bytes = await readImportFile(file, limit);
@@ -182,15 +281,30 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       snack(context, tr('文件超过 {0} 或大小未知，无法导入', [fmtBytes(limit)]));
       return;
     }
+    final ext = file.name.toLowerCase().split('.').last;
+    if (_canImportLinks && _ownNodeFiles.contains(ext)) {
+      final text = utf8.decode(bytes, allowMalformed: true);
+      if (_classify(text.trim()) != _Guess.yaml) {
+        await _importLinks(text, pick: false);
+        return;
+      }
+    }
     await c.importFile(bytes, name: file.name);
   }
 
-  Future<void> _refreshAll() async {
+  static const _ownNodeFiles = {'json', 'conf', 'ovpn', 'txt'};
+
+  Future<void> _refreshAll() => _review(() async {
+    var count = 0;
+    final nodes = <V3Node>[];
     for (final p in c.profiles.where((p) => p.kind == 'subscription')) {
-      if (!mounted) return;
-      await c.refreshProfile(p.id);
+      if (!mounted) break;
+      final (n, list) = await _refreshOne(p);
+      count += n;
+      nodes.addAll(list);
     }
-  }
+    return (count, nodes);
+  }());
 
   Future<void> _delete(V3Profile p) async {
     final ok = await showDialog<bool>(
@@ -267,7 +381,18 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     // it with the first pick or own node, not on load.
     final list = <Widget>[
       if (lib != null || c.supports('library.ensure')) ...[
-        _Section(tr('节点库'), hint: tr('你自己的节点集合，规则可以自由选择；长按自建或订阅里的节点拖到这里即可加入')),
+        _Section(
+          tr('节点库'),
+          hint: tr('你自己的节点集合，规则可以自由选择；长按自建或订阅里的节点拖到这里即可加入'),
+          action: c.canCreateNodes
+              ? TextButton.icon(
+                  key: const Key('v3-library-new-node'),
+                  onPressed: c.busy ? null : _openBuilder,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(tr('新建自建节点')),
+                )
+              : null,
+        ),
         _libraryCard(lib, libDetail),
         _Section(tr('自建节点'), hint: tr('单独导入的节点，点一下就只用这一个节点')),
         own.isEmpty
@@ -289,6 +414,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   onDrag: (d) => setState(() => _dragging = d),
                   onAdd: _canPick ? (n) => _addToLibrary(n) : null,
                   onRemove: _canPick ? _removeFromLibrary : null,
+                  onOpen: _openNode,
                 ),
               ),
       ],
@@ -325,6 +451,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             onAdd: _addToLibrary,
             onRemove: _removeFromLibrary,
             onDelete: () => _delete(p),
+            onRefresh: () => _refresh(p),
+            onOpen: _openNode,
           ),
         ),
     ];
@@ -398,6 +526,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
               onToggle: () => setState(() => _dial = !_dial),
               onPick: _pick,
               links: _canImportLinks,
+              builder: c.canCreateNodes,
             )
           : null,
     );
@@ -525,6 +654,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       onReorder: _canReorder ? c.reorderLibrary : null,
                       onDrag: (x) => setState(() => _dragging = x),
                       onRemove: _canPick ? _removeFromLibrary : null,
+                      onOpen: _openNode,
                     ),
           ],
         ),
@@ -691,33 +821,38 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                 subtitle: Text(
                   '${n.type} · ${n.engine}${n.remark != null && n.remark!.isNotEmpty ? ' · ${n.remark}' : ''}',
                 ),
-                trailing: Wrap(
-                  children: [
-                    IconButton(
-                      key: Key('v3-node-fav-${n.id}'),
-                      tooltip: n.favorite ? tr('取消收藏') : tr('收藏节点'),
-                      icon: Icon(
-                        n.favorite ? Icons.star_rounded : Icons.star_border,
-                        color: n.favorite ? cs.tertiary : null,
+                trailing: c.remote && !c.canEditNodes
+                    ? null
+                    : Wrap(
+                        children: [
+                          IconButton(
+                            key: Key('v3-node-fav-${n.id}'),
+                            tooltip: n.favorite ? tr('取消收藏') : tr('收藏节点'),
+                            icon: Icon(
+                              n.favorite
+                                  ? Icons.star_rounded
+                                  : Icons.star_border,
+                              color: n.favorite ? cs.tertiary : null,
+                            ),
+                            onPressed: off('node.update')
+                                ? null
+                                : () =>
+                                      c.updateNode(n.id, favorite: !n.favorite),
+                          ),
+                          IconButton(
+                            key: Key('v3-node-hide-${n.id}'),
+                            tooltip: n.hidden ? tr('显示节点') : tr('隐藏节点'),
+                            icon: Icon(
+                              n.hidden
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: off('node.update')
+                                ? null
+                                : () => c.updateNode(n.id, hidden: !n.hidden),
+                          ),
+                        ],
                       ),
-                      onPressed: off('node.update')
-                          ? null
-                          : () => c.updateNode(n.id, favorite: !n.favorite),
-                    ),
-                    IconButton(
-                      key: Key('v3-node-hide-${n.id}'),
-                      tooltip: n.hidden ? tr('显示节点') : tr('隐藏节点'),
-                      icon: Icon(
-                        n.hidden
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                      ),
-                      onPressed: off('node.update')
-                          ? null
-                          : () => c.updateNode(n.id, hidden: !n.hidden),
-                    ),
-                  ],
-                ),
               ),
           ],
         ),
@@ -866,6 +1001,8 @@ class _SubscriptionCard extends StatelessWidget {
     required this.onAdd,
     required this.onRemove,
     required this.onDelete,
+    required this.onRefresh,
+    required this.onOpen,
   });
   final V3Controller c;
   final V3Profile p;
@@ -873,7 +1010,8 @@ class _SubscriptionCard extends StatelessWidget {
   final bool canPick;
   final ValueChanged<_Drag?> onDrag;
   final ValueChanged<V3Node> onAdd, onRemove;
-  final VoidCallback onDelete;
+  final VoidCallback onDelete, onRefresh;
+  final ValueChanged<V3Node>? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -968,8 +1106,9 @@ class _SubscriptionCard extends StatelessWidget {
                 if (inUse) Tag(tr('当前')),
                 if (!local && c.allows('profile.refresh'))
                   IconButton(
+                    key: Key('v3-profile-refresh-${p.id}'),
                     tooltip: tr('更新订阅'),
-                    onPressed: c.busy ? null : () => c.refreshProfile(p.id),
+                    onPressed: c.busy ? null : onRefresh,
                     icon: Icon(Icons.refresh_rounded, color: m.muted, size: 20),
                   ),
                 if (c.allows('profile.delete'))
@@ -1087,6 +1226,7 @@ class _SubscriptionCard extends StatelessWidget {
                     onAdd: canPick ? onAdd : null,
                     onRemove: canPick ? onRemove : null,
                     star: true,
+                    onOpen: onOpen,
                   ),
                 ),
               ),
@@ -1115,9 +1255,13 @@ class _NodeList extends StatelessWidget {
     this.onRemove,
     this.activeId,
     this.star = false,
+    this.onOpen,
   });
   final String list;
   final List<V3Node> nodes;
+
+  /// Opens a node's detail page; null where this client cannot.
+  final ValueChanged<V3Node>? onOpen;
   final ValueChanged<_Drag?> onDrag;
   final bool canDrag;
 
@@ -1242,6 +1386,16 @@ class _NodeList extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (n.needsReview) ...[
+              Tag(
+                key: Key('v3-node-review-${n.id}'),
+                n.source == 'user' && n.type == 'openvpn'
+                    ? tr('待补凭证')
+                    : tr('待确认'),
+                color: m.fair,
+              ),
+              const SizedBox(width: 4),
+            ],
             if (list == 'own' && !n.inLibrary) Tag(tr('不在库中'), color: m.muted),
             if (n.stale) ...[
               const SizedBox(width: 4),
@@ -1266,6 +1420,13 @@ class _NodeList extends StatelessWidget {
                 icon: Icon(Icons.more_vert_rounded, color: m.muted, size: 20),
                 onSelected: (v) => v == 'lib' ? onAdd!(n) : onRemove!(n),
                 itemBuilder: (_) => menu,
+              ),
+            if (onOpen != null)
+              IconButton(
+                key: Key('v3-node-open-$list-${n.id}'),
+                tooltip: tr('详情与编辑'),
+                onPressed: () => onOpen!(n),
+                icon: Icon(Icons.chevron_right_rounded, color: m.muted),
               ),
           ],
         ),
@@ -1340,6 +1501,7 @@ class _ImportDial extends StatefulWidget {
     required this.onToggle,
     required this.onPick,
     required this.links,
+    required this.builder,
   });
   final bool open, busy;
   final VoidCallback onToggle;
@@ -1347,6 +1509,9 @@ class _ImportDial extends StatefulWidget {
 
   /// Share links can be imported (the daemon offers it to this client).
   final bool links;
+
+  /// Own nodes can be filled in by hand.
+  final bool builder;
   @override
   State<_ImportDial> createState() => _ImportDialState();
 }
@@ -1434,6 +1599,8 @@ class _ImportDialState extends State<_ImportDial>
       if (widget.links)
         (_Source.links, Icons.edit_note_rounded, tr('粘贴分享链接/文本')),
       (_Source.file, Icons.file_open_rounded, tr('本地文件')),
+      if (widget.builder)
+        (_Source.builder, Icons.add_box_outlined, tr('新建自建节点')),
     ];
     return LayoutBuilder(
       builder: (context, c) => OverlayPortal(
@@ -1648,6 +1815,13 @@ _Guess _classify(String text) {
     return _httpIntent(lines.first);
   }
   if (lines.any((l) => l.contains('://'))) return _Guess.links;
+  // A sing-box or Xray JSON, a WireGuard .conf or an OpenVPN profile:
+  // mimoxd reads them as own nodes.
+  if (text.startsWith('{') ||
+      text.contains('[Interface]') ||
+      RegExp(r'^remote\s', multiLine: true).hasMatch(text)) {
+    return _Guess.links;
+  }
   // A base64 body of share links, as subscriptions send them.
   if (RegExp(r'^[A-Za-z0-9+/=_-]{16,}$').hasMatch(text)) return _Guess.links;
   return _Guess.unknown;

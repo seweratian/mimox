@@ -90,6 +90,8 @@ class _D4aFakeApi implements V3Api {
       'session.closeConnection',
       'session.traffic',
       'migration.legacy',
+      'node.detail',
+      'node.update',
     ],
     'capabilities': {'systemProxySupported': true},
   });
@@ -291,6 +293,9 @@ class _D4aFakeApi implements V3Api {
     bool clearRemark = false,
     bool? favorite,
     bool? hidden,
+    ({Map<String, Object?>? value})? userPatch,
+    String? engine,
+    bool? needsReview,
   }) async {
     updatedNodes.add((
       nodeId,
