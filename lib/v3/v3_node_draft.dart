@@ -434,7 +434,460 @@ class V3NodeDraft {
         if (password.isEmpty) add(tr('请填写密码'));
         final hop = hopInterval.trim();
         if (hop.isNotEmpty) {
-          final m = RegExp(r'^(\\d+)(?:-(\\d+))?$').firstMatch(hop);
+          final m = RegExp(r'^(\d+)(?:-(\d+))?.firstMatch(hop);
+          final low = int.tryParse(m?.group(1) ?? '');
+          final high = m == null || m.group(2) == null
+              ? low
+              : int.tryParse(m.group(2)!);
+          if (low == null || low < 5 || high == null || high < low) {
+            add(tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'));
+          } else if (hopPorts.trim().isEmpty) {
+            add(tr('设置跳跃间隔时需要填写端口跳跃'));
+          }
+        }
+      case NodeProto.wireguard:
+        if (wgPrivateKey.trim().isEmpty) add(tr('请填写本机私钥'));
+        if (wgPeerPublicKey.trim().isEmpty) add(tr('请填写对端公钥'));
+        if (wgAddress4.trim().isEmpty && wgAddress6.trim().isEmpty) {
+          add(tr('请填写本机 IPv4 或 IPv6 地址，例如 10.0.0.2'));
+        }
+        if (wgAddress4.trim().isNotEmpty &&
+            !_interfaceAddress(wgAddress4.trim(), v6: false)) {
+          add(tr('本机 IPv4 地址不对，例如 10.0.0.2'));
+        }
+        if (wgAddress6.trim().isNotEmpty &&
+            !_interfaceAddress(wgAddress6.trim(), v6: true)) {
+          add(tr('本机 IPv6 地址不对，例如 fd00::2'));
+        }
+        if (allowedIps.isEmpty) {
+          add(tr('请填写允许的 IP，例如 0.0.0.0/0, ::/0'));
+        } else if (!allowedIps.every(_isCidr)) {
+          add(tr('允许的 IP 要写成 CIDR，例如 10.0.0.0/8'));
+        }
+        if (wgReserved.trim().isNotEmpty && reserved == null) {
+          add(tr('Reserved 要写成 3 个 0–255 的整数，例如 1,2,3'));
+        }
+        for (final MapEntry(key: k, value: limit) in _awgLimits.entries) {
+          final v = awg[k]!.trim();
+          final n = int.tryParse(v);
+          if (v.isNotEmpty && (n == null || n < 0 || n > limit)) {
+            add(tr('AmneziaWG {0} 要填 0–{1} 的整数', [k.toUpperCase(), limit]));
+          }
+        }
+        final jmin = int.tryParse(awg['jmin']!.trim());
+        final jmax = int.tryParse(awg['jmax']!.trim());
+        if (jmin != null && jmax != null && jmin > jmax) {
+          add(tr('AmneziaWG JMIN 不能大于 JMAX'));
+        }
+      case NodeProto.openvpn:
+        if (!ovpnCa.contains('-----BEGIN')) {
+          add(tr('OpenVPN 需要填写有效的 CA 证书（PEM 格式）'));
+        }
+        if (ovpnCert.trim().isEmpty != ovpnKey.trim().isEmpty) {
+          add(tr('客户端证书（cert）和私钥（key）必须同时提供'));
+        }
+        if (!ovpnHasAuth) {
+          add(tr('OpenVPN 需要填写「用户名」或「客户端证书 + 私钥」'));
+        }
+      case NodeProto.socks5 || NodeProto.http:
+    }
+
+    if (usesReality) {
+      if (realityPublicKey.trim().isEmpty) add(tr('请填写 REALITY 公钥'));
+      if (sni.trim().isEmpty) {
+        add(tr('REALITY 需要填写 SNI（伪装的网站域名）'));
+      }
+    }
+    if (frontType.isNotEmpty) {
+      final fp = int.tryParse(frontPort.trim());
+      if (frontServer.trim().isEmpty || fp == null || fp <= 0 || fp > 65535) {
+        add(tr('前置代理需要服务器地址和 1–65535 的端口'));
+      }
+    }
+    return found;
+  }
+
+  /// The mihomo spec the form describes.
+  Map<String, Object?> toSpec() {
+    final s = <String, Object?>{
+      'name': name.trim().isNotEmpty
+          ? name.trim()
+          : '${server.trim()}:${port.trim()}',
+      'type': proto.type,
+      'server': server.trim(),
+      'port': int.tryParse(port.trim()),
+      if (udpConfigurable && udp) 'udp': true,
+    };
+    void text(String key, String value) {
+      if (value.trim().isNotEmpty) s[key] = value.trim();
+    }
+
+    void integer(String key, String value) {
+      final v = int.tryParse(value.trim());
+      if (v != null) s[key] = v;
+    }
+
+    switch (proto) {
+      case NodeProto.vless:
+        s['uuid'] = uuid.trim();
+        if (vision) s['flow'] = 'xtls-rprx-vision';
+      case NodeProto.vmess:
+        s
+          ..['uuid'] = uuid.trim()
+          ..['cipher'] = vmessCipher;
+        integer('alterId', vmessAlterId);
+      case NodeProto.trojan || NodeProto.anytls || NodeProto.hysteria2:
+        s['password'] = password;
+      case NodeProto.tuic:
+        s
+          ..['uuid'] = uuid.trim()
+          ..['password'] = password
+          ..['congestion-controller'] = congestion
+          ..['udp-relay-mode'] = udpRelayMode;
+      case NodeProto.shadowsocks:
+        s
+          ..['cipher'] = ssCipher
+          ..['password'] = password;
+        if (ssObfs == ssKeepPlugin) {
+          s['plugin'] = ssOtherPlugin;
+          if (ssOtherOpts != null) s['plugin-opts'] = ssOtherOpts;
+        } else if (ssObfs.isNotEmpty) {
+          s
+            ..['plugin'] = 'obfs'
+            ..['plugin-opts'] = {
+              'mode': ssObfs,
+              if (ssObfsHost.trim().isNotEmpty) 'host': ssObfsHost.trim(),
+            };
+        }
+      case NodeProto.wireguard:
+        s
+          ..['private-key'] = wgPrivateKey.trim()
+          ..['public-key'] = wgPeerPublicKey.trim()
+          ..['allowed-ips'] = allowedIps;
+        text('pre-shared-key', wgPreSharedKey);
+        text('ip', wgAddress4);
+        text('ipv6', wgAddress6);
+        integer('mtu', wgMtu);
+        integer('persistent-keepalive', wgKeepalive);
+        if (reserved case final r?) s['reserved'] = r;
+        final opts = {
+          for (final k in _awgKeys) k: ?int.tryParse(awg[k]!.trim()),
+        };
+        if (opts.isNotEmpty) s['amnezia-wg-option'] = opts;
+      case NodeProto.openvpn:
+        s
+          ..['proto'] = ovpnProto
+          ..['cipher'] = ovpnCipher
+          ..['auth'] = ovpnAuth
+          ..['ca'] = ovpnCa.trim();
+        text('cert', ovpnCert);
+        text('key', ovpnKey);
+        text('username', username);
+        if (password.isNotEmpty) s['password'] = password;
+        if (ovpnControlKeyType.isNotEmpty) {
+          s[ovpnControlKeyType] = ovpnControlKey.trim();
+        }
+        integer('key-direction', ovpnKeyDirection);
+        integer('mtu', ovpnMtu);
+      case NodeProto.socks5 || NodeProto.http:
+        text('username', username);
+        if (password.isNotEmpty) s['password'] = password;
+        if (proxyTls) s['tls'] = true;
+    }
+    if (hasTransport) _transport(s);
+    if (usesTls || usesReality) {
+      text(_sniKey, sni);
+      if (proto != NodeProto.hysteria2 && proto != NodeProto.tuic) {
+        text('client-fingerprint', fingerprint);
+      }
+    }
+    if (usesTls || usesReality) {
+      final alpns = [
+        for (final a in alpn.split(','))
+          if (a.trim().isNotEmpty) a.trim(),
+      ];
+      if (alpns.isNotEmpty) s['alpn'] = alpns;
+    }
+    if (usesTls) {
+      text('fingerprint', pinSha256.replaceAll(':', ''));
+      if (insecure) s['skip-cert-verify'] = true;
+      if (echEnable) {
+        s['ech-opts'] = {
+          'enable': true,
+          if (echConfig.trim().isNotEmpty) 'config': echConfig.trim(),
+          if (echQueryServerName.trim().isNotEmpty)
+            'query-server-name': echQueryServerName.trim(),
+        };
+      }
+    }
+    if (proto == NodeProto.hysteria2) {
+      text('ports', hopPorts);
+      // mimoxd takes it as text: "30" or a range "30-60".
+      text('hop-interval', hopInterval);
+      if (obfsPassword.isNotEmpty) {
+        s
+          ..['obfs'] = 'salamander'
+          ..['obfs-password'] = obfsPassword;
+      }
+      text('up', up);
+      text('down', down);
+    }
+    if (frontType.isNotEmpty) {
+      s['x-front-proxy'] = {
+        'type': frontType == 'socks5' ? 'socks5' : 'http',
+        'server': frontServer.trim(),
+        'port': int.tryParse(frontPort.trim()),
+        if (frontUser.trim().isNotEmpty) 'username': frontUser.trim(),
+        if (frontPassword.isNotEmpty) 'password': frontPassword,
+        if (frontType == 'https') 'tls': true,
+      };
+    }
+    return s;
+  }
+
+  void _transport(Map<String, Object?> s) {
+    void opts(String key, Map<String, Object?> value) {
+      if (value.isNotEmpty) s[key] = value;
+    }
+
+    switch (net) {
+      case NodeNet.tcp:
+        break;
+      case NodeNet.ws || NodeNet.httpupgrade:
+        s['network'] = 'ws';
+        opts('ws-opts', {
+          if (path.trim().isNotEmpty) 'path': path.trim(),
+          if (host.trim().isNotEmpty) 'headers': {'Host': host.trim()},
+          if (net == NodeNet.httpupgrade) 'v2ray-http-upgrade': true,
+        });
+      case NodeNet.grpc:
+        s['network'] = 'grpc';
+        opts('grpc-opts', {
+          if (serviceName.trim().isNotEmpty)
+            'grpc-service-name': serviceName.trim(),
+        });
+      case NodeNet.http:
+        s
+          ..['network'] = 'http'
+          ..['http-opts'] = {
+            if (httpMethod.isNotEmpty) 'method': httpMethod,
+            'path': [path.trim().isEmpty ? '/' : path.trim(), ...morePaths],
+            if (host.trim().isNotEmpty || moreHosts.isNotEmpty)
+              'headers': {
+                'Host': [
+                  if (host.trim().isNotEmpty) host.trim(),
+                  ...moreHosts,
+                ],
+              },
+          };
+      case NodeNet.h2:
+        s['network'] = 'h2';
+        opts('h2-opts', {
+          if (host.trim().isNotEmpty || moreHosts.isNotEmpty)
+            'host': [
+              if (host.trim().isNotEmpty) host.trim(),
+              ...moreHosts,
+            ],
+          if (path.trim().isNotEmpty) 'path': path.trim(),
+        });
+      case NodeNet.xhttp:
+        s
+          ..['network'] = 'xhttp'
+          ..['xhttp-opts'] = <String, Object?>{
+            if (path.trim().isNotEmpty) 'path': path.trim(),
+            if (host.trim().isNotEmpty) 'host': host.trim(),
+            'mode': xhttpMode,
+          };
+    }
+    // Trojan's TLS is built in; VLESS and VMess turn it on.
+    if (sec != NodeSec.none && proto != NodeProto.trojan) s['tls'] = true;
+    if (sec == NodeSec.reality) {
+      s['reality-opts'] = {
+        'public-key': realityPublicKey.trim(),
+        if (realityShortId.trim().isNotEmpty) 'short-id': realityShortId.trim(),
+      };
+    }
+  }
+
+  /// [effective] (the node as it runs) with what the form changed since
+  /// it was read: a field the form writes as it read it keeps the node's
+  /// own value (an explicit false, an omitted default, a header or plugin
+  /// the form does not show), so an edit touches only what the user did.
+  Map<String, Object?> applyTo(Map<String, dynamic> effective) {
+    final origin = _origin ?? const <String, Object?>{};
+    final next = toSpec();
+    final out = _carry(effective, origin, next);
+
+    // These mappings are single feature scopes, not independently useful
+    // extension bags. Turning the feature off must remove the whole map;
+    // otherwise hidden keys can leave an invalid partial feature behind.
+    for (final key in const [
+      'x-front-proxy',
+      'plugin-opts',
+      'reality-opts',
+      'ech-opts',
+      'xhttp-opts',
+      'amnezia-wg-option',
+    ]) {
+      if (origin.containsKey(key) && !next.containsKey(key)) out.remove(key);
+    }
+    if (origin.containsKey('plugin') && !next.containsKey('plugin')) {
+      out
+        ..remove('plugin')
+        ..remove('plugin-opts');
+    }
+    return out;
+  }
+
+  static final _uuid = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+}
+
+/// An IP address of its family; with [prefix], one with a prefix length.
+bool _isAddress(String s, {required bool v6}) {
+  try {
+    if (!v6) {
+      Uri.parseIPv4Address(s);
+      return true;
+    }
+    final bytes = Uri.parseIPv6Address(s);
+    // netip.Addr.Is4In6 is rejected by mimoxd for an IPv6 interface.
+    return !(bytes.take(10).every((b) => b == 0) &&
+        bytes[10] == 0xff &&
+        bytes[11] == 0xff);
+  } on FormatException {
+    return false;
+  }
+}
+
+/// A WireGuard interface address: a host of its family, with or without a
+/// prefix length (mimoxd reads the address of a prefix).
+bool _interfaceAddress(String s, {required bool v6}) {
+  final slash = s.indexOf('/');
+  if (slash < 0) return _isAddress(s, v6: v6);
+  final bits = int.tryParse(s.substring(slash + 1));
+  return bits != null &&
+      bits >= 0 &&
+      bits <= (v6 ? 128 : 32) &&
+      _isAddress(s.substring(0, slash), v6: v6);
+}
+
+/// A CIDR prefix of either family.
+bool _isCidr(String s) {
+  final slash = s.indexOf('/');
+  return slash > 0 &&
+      _interfaceAddress(s, v6: s.contains(':')) &&
+      s.substring(slash + 1).isNotEmpty;
+}
+
+/// [effective] with the changes from [origin] to [next]: a key the two
+/// agree on keeps [effective]'s value; a changed mapping is merged key by
+/// key, so keys the form never wrote survive.
+Map<String, Object?> _carry(Map effective, Map origin, Map next) {
+  final out = Map<String, Object?>.of(effective.cast<String, Object?>());
+  for (final k in {...origin.keys, ...next.keys}) {
+    final inOrigin = origin.containsKey(k), inNext = next.containsKey(k);
+    final o = origin[k], n = next[k], e = out[k];
+    if (inOrigin == inNext && _same(o, n)) continue;
+    if (e is Map && (o is Map || !inOrigin) && (n is Map || !inNext)) {
+      final merged = _carry(e, (o ?? const {}) as Map, (n ?? const {}) as Map);
+      if (merged.isEmpty && !inNext) {
+        out.remove(k);
+      } else {
+        out[k as String] = merged;
+      }
+    } else if (!inNext) {
+      out.remove(k);
+    } else {
+      out[k as String] = n;
+    }
+  }
+  return out;
+}
+
+String _str(Object? v, [String fallback = '']) =>
+    v == null ? fallback : (v is String ? v : '$v');
+
+List<String> _list(Object? v) => v is List
+    ? [for (final e in v) '$e']
+    : (v is String && v.isNotEmpty ? [v] : const []);
+
+Map<String, dynamic> _map(Object? v) =>
+    v is Map ? v.cast<String, dynamic>() : const {};
+
+/// JSON values are equal: same scalars, lists in order, maps by key.
+bool _same(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.entries.every(
+          (e) => b.containsKey(e.key) && _same(e.value, b[e.key]),
+        );
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_same(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+/// RFC 7386: [base] with this patch applied.
+Map<String, Object?> mergePatch(
+  Map<String, dynamic> base,
+  Map<String, dynamic>? patch,
+) {
+  final out = Map<String, Object?>.of(base);
+  for (final e in (patch ?? const {}).entries) {
+    final old = out[e.key];
+    if (e.value == null) {
+      out.remove(e.key);
+    } else if (e.value is Map && old is Map) {
+      out[e.key] = mergePatch(
+        old.cast<String, dynamic>(),
+        (e.value as Map).cast<String, dynamic>(),
+      );
+    } else {
+      out[e.key] = e.value;
+    }
+  }
+  return out;
+}
+
+/// RFC 7386: the merge patch that turns [base] into [target] (null removes
+/// a field, mappings recurse, lists are replaced whole).
+Map<String, Object?> diffPatch(
+  Map<String, dynamic> base,
+  Map<String, dynamic> target,
+) {
+  final out = <String, Object?>{
+    for (final k in base.keys)
+      if (!target.containsKey(k)) k: null,
+  };
+  for (final e in target.entries) {
+    final old = base[e.key];
+    if (old is Map && e.value is Map) {
+      final sub = diffPatch(
+        old.cast<String, dynamic>(),
+        (e.value as Map).cast<String, dynamic>(),
+      );
+      if (sub.isNotEmpty) out[e.key] = sub;
+    } else if (!base.containsKey(e.key) || !_same(old, e.value)) {
+      out[e.key] = e.value;
+    }
+  }
+  return out;
+}
+
+/// How a node's `engine` reads in a tag: who runs it, or 自动.
+String engineLabel(String engine) => switch (engine) {
+  'xray' || 'auto:xray' => 'Xray',
+  'mihomo' => 'mihomo',
+  _ => tr('自动'),
+};
+).firstMatch(hop);
           final low = int.tryParse(m?.group(1) ?? '');
           final high = m == null || m.group(2) == null
               ? low
