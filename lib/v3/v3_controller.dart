@@ -874,6 +874,10 @@ class V3Controller extends ChangeNotifier {
     String? engine,
     bool? needsReview,
   }) async {
+    if (!canEditNodes) {
+      _refuseOperation('node.update');
+      return false;
+    }
     var ok = false;
     Object? reloadError;
     await _guard(() async {
@@ -911,11 +915,29 @@ class V3Controller extends ChangeNotifier {
   bool get canDeleteNodes => supports('node.delete');
   bool get canExportNodes => supports('node.export');
 
+  void _refuseOperation(String operation) {
+    lastError = 'Forbidden: $operation';
+    lastErrorCode = 'Forbidden';
+    _notify();
+  }
+
   /// A read for the node editor; failures reach the caller.
-  Future<V3NodeDetail> nodeDetail(String nodeId) => api.nodeDetail(nodeId);
+  Future<V3NodeDetail> nodeDetail(String nodeId) async {
+    if (!canEditNodes) {
+      _refuseOperation('node.detail');
+      throw V3ApiException(403, 'Forbidden', 'node.detail is not permitted');
+    }
+    return api.nodeDetail(nodeId);
+  }
 
   /// A read; `409 NotExportable` reaches the caller for an Xray-only node.
-  Future<V3NodeExport> exportNode(String nodeId) => api.exportNode(nodeId);
+  Future<V3NodeExport> exportNode(String nodeId) async {
+    if (!canExportNodes) {
+      _refuseOperation('node.export');
+      throw V3ApiException(403, 'Forbidden', 'node.export is not permitted');
+    }
+    return api.exportNode(nodeId);
+  }
 
   /// Stores a node filled in by hand; null on failure.
   Future<V3CreatedNode?> createNode(
@@ -923,6 +945,10 @@ class V3Controller extends ChangeNotifier {
     String? engine,
     required bool pick,
   }) async {
+    if (!canCreateNodes) {
+      _refuseOperation('library.node');
+      return null;
+    }
     V3CreatedNode? created;
     Future<void> edit() async {
       created = await api.createLibraryNode(spec, engine: engine, pick: pick);
@@ -935,6 +961,10 @@ class V3Controller extends ChangeNotifier {
   /// Deletes an own node; false on failure (`ProfileInUse` while a session
   /// holds it).
   Future<bool> deleteNode(String nodeId) async {
+    if (!canDeleteNodes) {
+      _refuseOperation('node.delete');
+      return false;
+    }
     var ok = false;
     await _catalogEdit(() async {
       await api.deleteNode(nodeId);

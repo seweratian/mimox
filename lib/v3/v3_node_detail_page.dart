@@ -43,6 +43,10 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _load() async {
+    if (!c.canEditNodes) {
+      _loadError = tr('需要管理员在节点编辑器里确认');
+      return;
+    }
     try {
       final d = await c.nodeDetail(widget.nodeId);
       if (!mounted) return;
@@ -58,6 +62,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   /// Runs a guarded change, then reads the node again; a refusal stays on
   /// this page.
   Future<void> _apply(Future<bool> Function() change) async {
+    if (!c.canEditNodes) return;
     final ok = await change();
     if (!mounted) return;
     setState(() => _actionError = ok ? null : c.lastError);
@@ -68,6 +73,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _editRemark(V3Node n) async {
+    if (!c.canEditNodes) return;
     final v = await promptText(
       context,
       tr('备注'),
@@ -83,6 +89,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _editParams(V3NodeDetail d) async {
+    if (!c.canEditNodes) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c, editing: d)),
     );
@@ -93,6 +100,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _exportNode() async {
+    if (!c.canExportNodes) return;
     try {
       final e = await c.exportNode(widget.nodeId);
       if (!mounted) return;
@@ -112,6 +120,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _delete(V3Node n) async {
+    if (!c.canDeleteNodes || n.source != 'user') return;
     final yes = await confirm(
       context,
       tr('删除节点？'),
@@ -202,9 +211,11 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
           ListTile(
             key: const Key('v3-node-remark'),
             title: Text(n.remark ?? tr('未设置（显示原名「{0}」）', [n.name])),
-            trailing: const Icon(Icons.edit_outlined),
-            enabled: !busy,
-            onTap: () => _editRemark(n),
+            trailing: c.canEditNodes
+                ? const Icon(Icons.edit_outlined)
+                : null,
+            enabled: c.canEditNodes && !busy,
+            onTap: c.canEditNodes ? () => _editRemark(n) : null,
           ),
         ],
       ),
@@ -222,8 +233,8 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
                   ? tr('直接修改节点')
                   : tr('修改会单独保存，订阅更新后依然生效'),
             ),
-            enabled: d.mihomoSpec != null && !busy,
-            onTap: () => _editParams(d),
+            enabled: c.canEditNodes && d.mihomoSpec != null && !busy,
+            onTap: c.canEditNodes ? () => _editParams(d) : null,
           ),
           ListTile(
             key: const Key('v3-node-front'),
@@ -236,7 +247,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
                   : tr('未使用；在「编辑参数」里设置'),
             ),
           ),
-          if (d.userPatch != null)
+          if (d.userPatch != null && c.canEditNodes)
             ListTile(
               key: const Key('v3-node-revert'),
               leading: const Icon(Icons.restore_rounded),
@@ -282,6 +293,17 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       _needsCredentials(d) ? tr('待补凭证') : tr('待确认');
 
   Widget _review(V3NodeDetail d) {
+    if (!c.canEditNodes) {
+      return SettingsGroup(
+        title: _reviewLabel(d),
+        children: [
+          ListTile(
+            title: Text(tr('需要管理员在节点编辑器里确认')),
+            key: const Key('v3-node-review-readonly'),
+          ),
+        ],
+      );
+    }
     final missing = _needsCredentials(d);
     return SettingsGroup(
       title: _reviewLabel(d),
@@ -323,11 +345,13 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     if (!choices.contains(current)) choices.add(current);
     return RadioGroup<String>(
       groupValue: current,
-      onChanged: (v) {
-        if (v != null && v != current) {
-          _apply(() => c.updateNode(d.node.id, engine: v));
-        }
-      },
+      onChanged: c.canEditNodes
+          ? (v) {
+              if (v != null && v != current) {
+                _apply(() => c.updateNode(d.node.id, engine: v));
+              }
+            }
+          : null,
       child: SettingsGroup(
         title: tr('运行内核'),
         children: [
@@ -335,7 +359,9 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
             RadioListTile<String>(
               key: Key('v3-node-engine-$e'),
               value: e,
-              enabled: !c.busy && (e == 'auto' || d.usableEngines.contains(e)),
+              enabled: c.canEditNodes &&
+                  !c.busy &&
+                  (e == 'auto' || d.usableEngines.contains(e)),
               title: Text(engineLabel(e)),
               subtitle: e == 'auto'
                   ? Text(tr('由 MimoX 按节点参数选择内核'))

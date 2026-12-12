@@ -44,6 +44,9 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
 
   V3Controller get c => widget.c;
 
+  bool get _canSave =>
+      _edit == null ? c.canCreateNodes : c.canEditNodes;
+
   String? get _problem => switch (_edit) {
     final e? => e.problem,
     null => d.problem,
@@ -56,6 +59,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
   });
 
   Future<void> _save() async {
+    if (!_canSave) return;
     final problem = _problem;
     if (problem != null) {
       setState(() => _showErrors = true);
@@ -187,7 +191,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
                 width: double.infinity,
                 child: FilledButton(
                   key: const Key('v3-node-save'),
-                  onPressed: c.busy ? null : _save,
+                  onPressed: c.busy || !_canSave ? null : _save,
                   child: Text(editing == null ? tr('添加节点') : tr('保存')),
                 ),
               ),

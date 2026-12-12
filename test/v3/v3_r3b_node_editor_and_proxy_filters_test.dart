@@ -1074,6 +1074,46 @@ void main() {
   });
 
   group('permissions', () {
+    test(
+      'remote readonly and operator roles cannot call node admin APIs through the controller',
+      () async {
+        for (final operations in [
+          ['profile.refresh', 'profile.import'],
+          ['profile.list'],
+        ]) {
+          final api = _Api(operations: operations);
+          final c = await _start(api, remote: true);
+          await expectLater(
+            c.nodeDetail('1'),
+            throwsA(
+              isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
+            ),
+          );
+          expect(await c.updateNode('1', needsReview: false), isFalse);
+          expect(await c.createNode(const {'type': 'ss'}, pick: false), isNull);
+          expect(await c.deleteNode('7'), isFalse);
+          await expectLater(
+            c.exportNode('7'),
+            throwsA(
+              isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
+            ),
+          );
+          expect(api.updates, isEmpty);
+          expect(api.created, isEmpty);
+          expect(
+            api.calls.where(
+              (call) =>
+                  call.startsWith('detail ') ||
+                  call.startsWith('delete ') ||
+                  call.startsWith('export '),
+            ),
+            isEmpty,
+          );
+        }
+      },
+    );
+
+
     test('every node entry follows what hello offers', () async {
       final c = await _start(_Api());
       expect(c.canEditNodes, isTrue);

@@ -39,6 +39,7 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
   V3Controller get c => widget.c;
 
   Future<void> _confirm(V3Node n) async {
+    if (!c.canEditNodes) return;
     final ok = await c.updateNode(n.id, needsReview: false);
     if (!mounted) return;
     setState(() {
@@ -48,6 +49,7 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
   }
 
   Future<void> _edit(V3Node n) async {
+    if (!c.canEditNodes) return;
     await Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => V3NodeDetailPage(c, n.id)));

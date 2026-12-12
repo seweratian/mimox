@@ -90,9 +90,12 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     }
   }
 
-  Future<void> _openBuilder() =>
-      Navigator.of(context)
-          .push<bool>(MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c)));
+  Future<void> _openBuilder() async {
+    if (!c.canCreateNodes) return;
+    await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c)));
+  }
 
   /// Opens a node's detail page (remote viewers and operators cannot).
   ValueChanged<V3Node>? get _openNode => c.canEditNodes
