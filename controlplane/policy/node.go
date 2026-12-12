@@ -124,12 +124,15 @@ func CheckXrayOutbound(spec, given catalog.Config) error {
 }
 
 // checkKeepAlive refuses what Xray refuses: a negative keepalive value,
-// which turns keepalive off, next to a positive one. An absent value is 0.
+// which turns keepalive off, next to a positive one, and any pair whose
+// product Xray, multiplying the two as int32, sees as negative. Both are
+// already within int32, so their product fits int64 and int32() wraps it
+// as Xray's own multiplication does. An absent value is 0.
 func checkKeepAlive(sockopt catalog.Config) error {
 	idle, _ := sockopt["tcpKeepAliveIdle"].(int64)
 	interval, _ := sockopt["tcpKeepAliveInterval"].(int64)
-	if idle < 0 && interval > 0 || interval < 0 && idle > 0 {
-		return errors.New("xrayOutbound sockopt tcpKeepAliveIdle and tcpKeepAliveInterval cannot be negative and positive together")
+	if idle < 0 && interval > 0 || interval < 0 && idle > 0 || int32(idle*interval) < 0 {
+		return errors.New("xrayOutbound sockopt tcpKeepAliveIdle and tcpKeepAliveInterval are a pair Xray refuses")
 	}
 	return nil
 }

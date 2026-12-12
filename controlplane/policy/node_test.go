@@ -348,7 +348,13 @@ func TestXrayOutboundSocketOptionBounds(t *testing.T) {
 	for _, c := range []struct {
 		idle, interval int64
 		ok             bool
-	}{{-1, -1, true}, {-1, 0, true}, {0, -1, true}, {-1, 30, false}, {30, -1, false}, {30, 30, true}} {
+	}{
+		{-1, -1, true}, {-1, 0, true}, {0, -1, true}, {-1, 30, false}, {30, -1, false}, {30, 30, true},
+		// Xray multiplies the two as int32: 46340² still fits, 46341²
+		// wraps negative, and MinInt32 × -1 wraps to MinInt32.
+		{-46340, -46340, true}, {-46341, -46341, false}, {math.MinInt32, -1, false},
+		{math.MinInt32, 0, true}, {0, math.MinInt32, true},
+	} {
 		err := CheckXrayOutbound(spec, withSockopt(catalog.Config{"tcpKeepAliveIdle": c.idle, "tcpKeepAliveInterval": c.interval}))
 		if (err == nil) != c.ok {
 			t.Errorf("keepalive idle %d interval %d: err=%v, want ok=%v", c.idle, c.interval, err, c.ok)
