@@ -433,12 +433,26 @@ class V3Controller extends ChangeNotifier {
         await _loadProfiles();
       });
 
-  Future<void> refreshProfile(String id) => _guard(() async {
-    await api.refreshProfile(id);
-    selectedProfileDetail = null;
-    await _loadProfiles();
-    await _loadSnapshot();
-  });
+  /// Null when the refresh failed ([lastError] says why).
+  Future<V3RefreshResult?> refreshProfile(String id) async {
+    V3RefreshResult? result;
+    await _guard(() async {
+      result = await api.refreshProfile(id);
+      selectedProfileDetail = null;
+      await _loadProfiles();
+      await _loadSnapshot();
+    });
+    return result;
+  }
+
+  /// [ids] of [profileId]'s nodes, as the daemon lists them now.
+  Future<List<V3Node>> nodesOf(String profileId, List<String> ids) async {
+    final d = await api.profileDetail(profileId);
+    return [
+      for (final n in [...d.nodes, ...d.ownNodes])
+        if (ids.contains(n.id)) n,
+    ];
+  }
 
   Future<void> deleteProfile(String id) => _guard(() async {
     await api.deleteProfile(id);
@@ -856,8 +870,15 @@ class V3Controller extends ChangeNotifier {
     bool clearRemark = false,
     bool? favorite,
     bool? hidden,
+    ({Map<String, Object?>? value})? userPatch,
+    String? engine,
+    bool? needsReview,
   }) async {
     var ok = false;
+    // A change to what a node runs reaches every list that shows it.
+    final reload = userPatch != null || engine != null || needsReview != null
+        ? _loadProfiles
+        : _reloadShown;
     await _guard(() async {
       await api.updateNode(
         nodeId,
@@ -865,8 +886,50 @@ class V3Controller extends ChangeNotifier {
         clearRemark: clearRemark,
         favorite: favorite,
         hidden: hidden,
+        userPatch: userPatch,
+        engine: engine,
+        needsReview: needsReview,
       );
-      await _reloadShown();
+      await reload();
+      ok = true;
+    });
+    return ok;
+  }
+
+  /// Whether this client may open, edit, create, delete or export nodes:
+  /// a remote viewer or operator is not offered what it would be refused.
+  bool get canEditNodes => supports('node.detail') && supports('node.update');
+  bool get canCreateNodes => supports('library.node');
+  bool get canDeleteNodes => supports('node.delete');
+  bool get canExportNodes => supports('node.export');
+
+  /// A read for the node editor; failures reach the caller.
+  Future<V3NodeDetail> nodeDetail(String nodeId) => api.nodeDetail(nodeId);
+
+  /// A read; `409 NotExportable` reaches the caller for an Xray-only node.
+  Future<V3NodeExport> exportNode(String nodeId) => api.exportNode(nodeId);
+
+  /// Stores a node filled in by hand; null on failure.
+  Future<V3CreatedNode?> createNode(
+    Map<String, Object?> spec, {
+    String? engine,
+    required bool pick,
+  }) async {
+    V3CreatedNode? created;
+    Future<void> edit() async {
+      created = await api.createLibraryNode(spec, engine: engine, pick: pick);
+    }
+
+    await (pick ? _libraryEdit(edit) : _catalogEdit(edit));
+    return created;
+  }
+
+  /// Deletes an own node; false on failure (`ProfileInUse` while a session
+  /// holds it).
+  Future<bool> deleteNode(String nodeId) async {
+    var ok = false;
+    await _catalogEdit(() async {
+      await api.deleteNode(nodeId);
       ok = true;
     });
     return ok;
