@@ -76,7 +76,7 @@ func ParseNodeImport(text string, toXray XrayConverter) ([]SubscriptionNode, []s
 		var spec Config
 		if spec, err = parseOVPN(text); err == nil {
 			node := nativeSubscriptionNode(spec, nil)
-			if spec["username"] == nil && spec["cert"] == nil {
+			if !OpenVPNHasAuth(spec) {
 				node.NeedsReview = true
 				warnings = []string{".ovpn asks for a username and password: add them in the node editor before running it"}
 			}

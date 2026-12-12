@@ -133,6 +133,8 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pi
 					engine = "auto:xray"
 				}
 				id, err = insertOwnNode(ctx, tx, lib, n, engine)
+			} else if err == nil && n.needsReview {
+				err = flagUnrunnable(ctx, tx, id)
 			}
 			if err != nil {
 				return fmt.Errorf("store own node: %w", err)
@@ -150,6 +152,33 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pi
 		return 0, nil, err
 	}
 	return lib, ids, nil
+}
+
+// flagUnrunnable flags an own node for review again when it is imported
+// once more without credentials and its spec with the user's patch still
+// has none: a row stored before the flag existed may lack it. A node the
+// user's patch already completed is left as it is.
+func flagUnrunnable(ctx context.Context, tx *sql.Tx, id int64) error {
+	var spec, patch *string
+	if err := tx.QueryRowContext(ctx, `SELECT mihomo_spec,user_patch FROM nodes WHERE id=?`, id).Scan(&spec, &patch); err != nil {
+		return err
+	}
+	effective := Config{}
+	for _, raw := range []*string{spec, patch} {
+		if raw == nil {
+			continue
+		}
+		cfg, err := decodeConfig(*raw)
+		if err != nil {
+			return fmt.Errorf("decode node %d: %w", id, err)
+		}
+		effective = MergePatch(effective, cfg)
+	}
+	if OpenVPNHasAuth(effective) {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE nodes SET needs_review=1 WHERE id=?`, id)
+	return err
 }
 
 func insertOwnNode(ctx context.Context, tx *sql.Tx, lib int64, n preparedNode, engine string) (int64, error) {

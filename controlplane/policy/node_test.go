@@ -205,7 +205,8 @@ func TestXrayOutboundSocketOptionsAreListedOneByOne(t *testing.T) {
 		out["streamSettings"] = stream
 		return out
 	}
-	for key, value := range map[string]any{"tcpFastOpen": int64(256), "tcpNoDelay": true, "tcpKeepAliveIdle": int64(30), "tcpCongestion": "bbr", "domainStrategy": "UseIPv4"} {
+	for key, value := range map[string]any{"tcpFastOpen": int64(256), "tcpNoDelay": true, "tcpKeepAliveIdle": int64(30), "tcpCongestion": "bbr", "domainStrategy": "UseIPv4",
+		"tcpUserTimeout": int64(10000), "tcpMaxSeg": int64(1400), "tcpWindowClamp": int64(600), "tcpKeepAliveInterval": int64(-1)} {
 		if err := CheckXrayOutbound(spec, withStream(key, value)); err != nil {
 			t.Errorf("sockopt %s is tuning: %v", key, err)
 		}
@@ -218,6 +219,13 @@ func TestXrayOutboundSocketOptionsAreListedOneByOne(t *testing.T) {
 			t.Errorf("sockopt %s = %v must be refused", key, value)
 		}
 	}
+	for _, key := range []string{"tcpUserTimeout", "tcpMaxSeg", "tcpWindowClamp"} {
+		for _, value := range []any{"1400", true, int64(-1)} {
+			if err := CheckXrayOutbound(spec, withStream(key, value)); err == nil {
+				t.Errorf("sockopt %s = %v must be refused", key, value)
+			}
+		}
+	}
 	wg := auditBase("wireguard")
 	wg["private-key"], wg["public-key"], wg["ip"], wg["allowed-ips"] = auditWGPrivate, auditWGPublic, "10.0.0.2", []any{"0.0.0.0/0"}
 	wgOut, _ := XrayFor(wg)
@@ -227,5 +235,68 @@ func TestXrayOutboundSocketOptionsAreListedOneByOne(t *testing.T) {
 	bad["settings"] = settings
 	if err := CheckXrayOutbound(wg, bad); err == nil {
 		t.Error("noKernelTun must be a boolean")
+	}
+}
+
+// Upstream nodes the full matrix does not pass as they came still keep
+// what they need to run through an edit.
+func TestCheckPatchKeepsUpstreamNodesRunnable(t *testing.T) {
+	wg := auditBase("wireguard")
+	wg["private-key"], wg["public-key"], wg["ip"], wg["allowed-ips"] = auditWGPrivate, auditWGPublic, "10.0.0.2", []any{"0.0.0.0/0"}
+	wg["peers"] = []any{catalog.Config{"server": "wg2.invalid", "port": int64(51820)}}
+	dual := with(wg, "ipv6", "fd00::2")
+	reality := with(with(auditBase("vless"), "uuid", "upstream-id-not-a-uuid"), "reality-opts", catalog.Config{"public-key": auditWGPublic, "short-id": "ab"})
+	reality["x-upstream-extension"] = catalog.Config{"keep": true}
+	m := NewOpenVPNMaterial(t)
+	ovpn := catalog.Config{"type": "openvpn", "name": "V", "server": "vpn.invalid", "port": int64(1194), "ca": m.CA,
+		"cert": m.Cert, "key": m.Key, "username": "u", "upstream-tuning": "x"}
+	ovpn["ca"] = m.Cert // an upstream CA the matrix refuses
+	certOnly := with(ovpn, "username", nil)
+	delete(certOnly, "username")
+	for _, base := range []catalog.Config{wg, reality, ovpn} {
+		if catalog.CheckNodeSpec(base) == nil {
+			t.Fatalf("the base must fail the full matrix: %v", base["type"])
+		}
+	}
+	type c struct {
+		name  string
+		base  catalog.Config
+		patch catalog.Config
+		ok    bool
+	}
+	cases := []c{
+		{"awg valid", wg, catalog.Config{"amnezia-wg-option": catalog.Config{"jc": int64(4), "jmin": int64(40), "jmax": int64(70)}}, true},
+		{"awg jmin over jmax", wg, catalog.Config{"amnezia-wg-option": catalog.Config{"jmin": int64(80), "jmax": int64(70)}}, false},
+		{"awg unknown field", wg, catalog.Config{"amnezia-wg-option": catalog.Config{"jx": int64(1)}}, false},
+		{"allowed-ips removed", wg, catalog.Config{"allowed-ips": nil}, false},
+		{"allowed-ips empty", wg, catalog.Config{"allowed-ips": []any{}}, false},
+		{"allowed-ips not CIDR", wg, catalog.Config{"allowed-ips": []any{"not-a-cidr"}}, false},
+		{"allowed-ips not a list", wg, catalog.Config{"allowed-ips": "0.0.0.0/0"}, false},
+		{"allowed-ips edited", wg, catalog.Config{"allowed-ips": []any{"10.0.0.0/8", "::/0"}}, true},
+		{"last interface address removed", wg, catalog.Config{"ip": nil}, false},
+		{"one of two addresses removed", dual, catalog.Config{"ip": nil}, true},
+		{"both addresses removed", dual, catalog.Config{"ip": nil, "ipv6": nil}, false},
+		{"reality public key removed", reality, catalog.Config{"reality-opts": catalog.Config{"public-key": nil}}, false},
+		{"reality public key emptied", reality, catalog.Config{"reality-opts": catalog.Config{"public-key": ""}}, false},
+		{"reality removed whole", reality, catalog.Config{"reality-opts": nil}, true},
+		{"reality short-id removed", reality, catalog.Config{"reality-opts": catalog.Config{"short-id": nil}}, true},
+		{"reserved x- field removed", reality, catalog.Config{"x-upstream-extension": nil}, false},
+		{"upstream unknown field edited", reality, catalog.Config{"upstream-tuning": catalog.Config{"any": true}}, true},
+		{"openvpn cert alone removed", ovpn, catalog.Config{"cert": nil}, false},
+		{"openvpn pair removed, username kept", ovpn, catalog.Config{"cert": nil, "key": nil}, true},
+		{"openvpn username removed, pair kept", ovpn, catalog.Config{"username": nil}, true},
+		{"openvpn last auth removed", certOnly, catalog.Config{"cert": nil, "key": nil}, false},
+		{"openvpn unknown field edited", ovpn, catalog.Config{"upstream-tuning": "y"}, true},
+	}
+	for _, key := range []string{"jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"} {
+		for label, v := range map[string]any{"text": "1", "bool": true, "negative": int64(-1), "too large": int64(1 << 40)} {
+			cases = append(cases, c{"awg " + key + " " + label, wg, catalog.Config{"amnezia-wg-option": catalog.Config{key: v}}, false})
+		}
+	}
+	for _, tc := range cases {
+		err := CheckPatch(tc.base, tc.patch, false)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err=%v, want ok=%v", tc.name, err, tc.ok)
+		}
 	}
 }

@@ -286,8 +286,9 @@ func nodeResync(current catalog.NodeRecord, edit catalog.NodePatch) (catalog.Con
 			return nil, "", err
 		}
 	}
-	// An own node is confirmed only once it can run as it would be saved.
-	if edit.NeedsReview != nil && !*edit.NeedsReview && current.Source == "user" && current.MihomoSpec != nil {
+	// An own node is confirmed only once it can run as it would be saved;
+	// with a new patch, CheckPatch has already checked that in full.
+	if edit.NeedsReview != nil && !*edit.NeedsReview && edit.UserPatch == nil && current.Source == "user" && current.MihomoSpec != nil {
 		if err := catalog.CheckNodeSpec(policy.MergePatch(current.MihomoSpec, e.NewPatch)); err != nil {
 			return nil, "", fmt.Errorf("the node cannot run yet: %w", err)
 		}

@@ -423,3 +423,32 @@ func TestImportEditPreviewOverHTTP(t *testing.T) {
 		t.Fatalf("preview: %+v", preview)
 	}
 }
+
+func TestReimportedOpenVPNKeepsItsReviewHonest(t *testing.T) {
+	s, store := testAPI(t)
+	m := openVPNMaterial(t)
+	bare := "client\nproto udp\nremote vpn.invalid 1194\nauth-user-pass\n<ca>\n" + m.CA + "</ca>\n"
+	importBare := func() ID {
+		var out struct {
+			NodeIDs []ID `json:"nodeIds"`
+		}
+		call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": bare}, http.StatusOK, &out)
+		return out.NodeIDs[0]
+	}
+	id := importBare()
+	// A row stored before the flag existed.
+	sqlExec(t, store, `UPDATE nodes SET needs_review=0 WHERE id=?`, int64(id))
+	if again := importBare(); again != id || !nodeOf(t, s, id).NeedsReview {
+		t.Fatalf("a re-import without credentials flags the node again: %v %+v", again, nodeOf(t, s, id))
+	}
+
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": id, "needsReview": false,
+		"userPatch": map[string]any{"username": "user", "password": "synthetic"}}, http.StatusOK, nil)
+	if again := importBare(); again != id {
+		t.Fatalf("re-import matched %v, want %v", again, id)
+	}
+	n := nodeOf(t, s, id)
+	if n.NeedsReview || n.UserPatch["username"] != "user" {
+		t.Fatalf("a re-import leaves a node the user completed alone: %+v", n)
+	}
+}

@@ -2,7 +2,6 @@ package policy
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -74,21 +73,7 @@ func textValue(v any) string {
 }
 
 func mergePatch(target, patch catalog.Config) catalog.Config {
-	if len(patch) == 0 {
-		return target
-	}
-	out := maps.Clone(target)
-	for key, value := range patch {
-		switch {
-		case value == nil:
-			delete(out, key)
-		case mapValue(target[key]) != nil && mapValue(value) != nil:
-			out[key] = mergePatch(mapValue(target[key]), mapValue(value))
-		default:
-			out[key] = value
-		}
-	}
-	return out
+	return catalog.MergePatch(target, patch)
 }
 
 // EffectiveSpec returns the user's patched mihomo map or an Xray-only summary.

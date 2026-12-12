@@ -77,8 +77,9 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 
 // xrayExtensions are the outbound paths an Xray outbound given by hand may
 // set or leave out apart from what mihomoSpec derives, with the kind of
-// value each takes: tuning that keeps the node's endpoint, identity,
-// security and network path. A "*" stands for a list index; "tree" covers
+// value each takes (a negative keepalive turns it off): tuning that keeps
+// the node's endpoint, identity, security and network path. A "*" stands
+// for a list index; "tree" covers
 // everything under the path. Socket options are listed one by one, so
 // dialerProxy, mark, interface, tproxy and the like are refused.
 var xrayExtensions = map[string]string{
@@ -87,7 +88,7 @@ var xrayExtensions = map[string]string{
 	"settings.noKernelTun":               "bool",
 	"streamSettings.sockopt.tcpFastOpen": "boolint", "streamSettings.sockopt.tcpNoDelay": "bool", "streamSettings.sockopt.tcpMptcp": "bool",
 	"streamSettings.sockopt.tcpKeepAliveInterval": "int", "streamSettings.sockopt.tcpKeepAliveIdle": "int",
-	"streamSettings.sockopt.tcpUserTimeout": "int", "streamSettings.sockopt.tcpMaxSeg": "int", "streamSettings.sockopt.tcpWindowClamp": "int",
+	"streamSettings.sockopt.tcpUserTimeout": "uint", "streamSettings.sockopt.tcpMaxSeg": "uint", "streamSettings.sockopt.tcpWindowClamp": "uint",
 	"streamSettings.sockopt.tcpCongestion": "text", "streamSettings.sockopt.domainStrategy": "text",
 }
 
@@ -123,13 +124,15 @@ func CheckXrayOutbound(spec, given catalog.Config) error {
 
 func valueOfKind(v any, kind string) bool {
 	_, isBool := v.(bool)
-	_, isInt := v.(int64)
+	n, isInt := v.(int64)
 	_, isText := v.(string)
 	switch kind {
 	case "bool":
 		return isBool
 	case "int":
 		return isInt
+	case "uint":
+		return isInt && n >= 0
 	case "boolint":
 		return isBool || isInt
 	case "text":

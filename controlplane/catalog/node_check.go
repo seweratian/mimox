@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/netip"
 	"regexp"
@@ -295,7 +296,7 @@ func requiredFields(proto string) []string {
 	case "ss":
 		return []string{"cipher", "password"}
 	case "wireguard":
-		return []string{"private-key", "public-key"}
+		return []string{"private-key", "public-key", "allowed-ips"}
 	case "openvpn":
 		return []string{"ca"}
 	}
@@ -309,7 +310,10 @@ func requiredFields(proto string) []string {
 // upstream nodes CheckNodeSpec does not pass as they came; it leaves
 // their other fields alone.
 func CheckPatchedFields(spec, patch Config) error {
-	required := append([]string{"server", "port"}, requiredFields(configString(spec, "type"))...)
+	proto := configString(spec, "type")
+	// reality-opts.public-key is required while reality-opts is kept; the
+	// walk reaches it only then.
+	required := append([]string{"server", "port", "reality-opts.public-key"}, requiredFields(proto)...)
 	var walk func(prefix string, patch, merged Config) error
 	walk = func(prefix string, patch, merged Config) error {
 		for key, written := range patch {
@@ -318,13 +322,13 @@ func CheckPatchedFields(spec, patch Config) error {
 				path = prefix + "." + key
 			}
 			if written == nil {
-				if prefix == "" && slices.Contains(required, key) {
-					return fmt.Errorf("%s cannot be removed", key)
+				if slices.Contains(required, path) {
+					return fmt.Errorf("%s cannot be removed", path)
 				}
 				continue
 			}
 			v := merged[key]
-			if !valueOfPatchKind(v, patchKinds[path]) {
+			if !valueOfPatchKind(v, patchKinds[path]) || slices.Contains(required, path) && v == "" {
 				return fmt.Errorf("%s has the wrong kind of value", path)
 			}
 			if sub, ok := written.(Config); ok && path != FrontProxyKey {
@@ -344,6 +348,34 @@ func CheckPatchedFields(spec, patch Config) error {
 	if server || port {
 		if err := checkEndpoint(spec); err != nil {
 			return err
+		}
+	}
+	removed := func(key string) bool { v, ok := patch[key]; return ok && v == nil }
+	switch proto {
+	case "wireguard":
+		if patch["amnezia-wg-option"] != nil {
+			if err := checkAmnezia(spec["amnezia-wg-option"]); err != nil {
+				return err
+			}
+		}
+		if patch["allowed-ips"] != nil {
+			if err := checkAllowedIPs(spec); err != nil {
+				return err
+			}
+		}
+		if removed("ip") || removed("ipv6") {
+			if err := checkInterfaceAddresses(spec); err != nil {
+				return err
+			}
+		}
+	case "openvpn":
+		if removed("username") || removed("cert") || removed("key") {
+			if (configString(spec, "cert") == "") != (configString(spec, "key") == "") {
+				return errors.New("OpenVPN cert and key go together")
+			}
+			if !OpenVPNHasAuth(spec) {
+				return errors.New("OpenVPN needs a username or a client certificate and key")
+			}
 		}
 	}
 	if raw, ok := patch[FrontProxyKey]; ok && raw != nil {
@@ -521,6 +553,40 @@ func checkWireGuard(spec Config) error {
 	if spec["peers"] != nil {
 		return errors.New("WireGuard with several peers is not supported here")
 	}
+	if err := checkInterfaceAddresses(spec); err != nil {
+		return err
+	}
+	if raw, ok := spec["mtu"]; ok {
+		if mtu, isInt := configInt(raw); !isInt || mtu < 576 || mtu > 9000 {
+			return errors.New("WireGuard mtu must be between 576 and 9000")
+		}
+	}
+	if raw, ok := spec["reserved"]; ok {
+		list, _ := raw.([]any)
+		if len(list) != 3 {
+			return errors.New("reserved must be three bytes")
+		}
+		for _, b := range list {
+			if n, isInt := configInt(b); !isInt || n < 0 || n > 255 {
+				return errors.New("reserved must be three bytes")
+			}
+		}
+	}
+	if err := checkAllowedIPs(spec); err != nil {
+		return err
+	}
+	if raw, ok := spec["ip-version"]; ok && raw != "ipv4" && raw != "ipv6" && raw != "dual" && raw != "ipv4-prefer" && raw != "ipv6-prefer" {
+		return errors.New("unknown ip-version")
+	}
+	if raw, ok := spec["amnezia-wg-option"]; ok {
+		return checkAmnezia(raw)
+	}
+	return nil
+}
+
+// checkInterfaceAddresses requires a WireGuard interface address, each
+// of its family.
+func checkInterfaceAddresses(spec Config) error {
 	found := false
 	for _, f := range []struct {
 		key string
@@ -540,22 +606,10 @@ func checkWireGuard(spec Config) error {
 	if !found {
 		return errors.New("WireGuard needs an IPv4 or IPv6 interface address")
 	}
-	if raw, ok := spec["mtu"]; ok {
-		if mtu, isInt := configInt(raw); !isInt || mtu < 576 || mtu > 9000 {
-			return errors.New("WireGuard mtu must be between 576 and 9000")
-		}
-	}
-	if raw, ok := spec["reserved"]; ok {
-		list, _ := raw.([]any)
-		if len(list) != 3 {
-			return errors.New("reserved must be three bytes")
-		}
-		for _, b := range list {
-			if n, isInt := configInt(b); !isInt || n < 0 || n > 255 {
-				return errors.New("reserved must be three bytes")
-			}
-		}
-	}
+	return nil
+}
+
+func checkAllowedIPs(spec Config) error {
 	list, isList := textList(spec["allowed-ips"])
 	if !isList {
 		return errors.New("allowed-ips must be a non-empty list of CIDR prefixes")
@@ -565,27 +619,27 @@ func checkWireGuard(spec Config) error {
 			return errors.New("allowed-ips must be a non-empty list of CIDR prefixes")
 		}
 	}
-	if raw, ok := spec["ip-version"]; ok && raw != "ipv4" && raw != "ipv6" && raw != "dual" && raw != "ipv4-prefer" && raw != "ipv6-prefer" {
-		return errors.New("unknown ip-version")
+	return nil
+}
+
+func checkAmnezia(raw any) error {
+	opts, isMap := raw.(Config)
+	if !isMap || len(opts) == 0 {
+		return errors.New("amnezia-wg-option must be a mapping")
 	}
-	if raw, ok := spec["amnezia-wg-option"]; ok {
-		opts, isMap := raw.(Config)
-		if !isMap || len(opts) == 0 {
-			return errors.New("amnezia-wg-option must be a mapping")
+	for key, v := range opts {
+		limit, known := amneziaLimits[key]
+		if !known {
+			return errors.New("amnezia-wg-option has an unknown field")
 		}
-		for key, v := range opts {
-			limit, known := amneziaLimits[key]
-			if !known {
-				return errors.New("amnezia-wg-option has an unknown field")
-			}
-			if n, isInt := configInt(v); !isInt || n < 0 || n > limit {
-				return fmt.Errorf("amnezia-wg-option %s must be a whole number from 0 to %d", key, limit)
-			}
+		_, isText := v.(string)
+		if n, isInt := configInt(v); isText || !isInt || n < 0 || n > limit {
+			return fmt.Errorf("amnezia-wg-option %s must be a whole number from 0 to %d", key, limit)
 		}
-		jmin, _ := configInt(opts["jmin"])
-		if jmax, ok := configInt(opts["jmax"]); ok && jmin > jmax {
-			return errors.New("amnezia-wg-option jmin must not exceed jmax")
-		}
+	}
+	jmin, _ := configInt(opts["jmin"])
+	if jmax, ok := configInt(opts["jmax"]); ok && jmin > jmax {
+		return errors.New("amnezia-wg-option jmin must not exceed jmax")
 	}
 	return nil
 }
@@ -634,7 +688,7 @@ func checkOpenVPN(spec Config, runnable bool) error {
 		if err := checkClientPair(cert, key); err != nil {
 			return err
 		}
-	} else if runnable && configString(spec, "username") == "" {
+	} else if runnable && !OpenVPNHasAuth(spec) {
 		return errors.New("OpenVPN needs a username or a client certificate and key")
 	}
 	var control []string
@@ -789,4 +843,32 @@ func checkControlKey(kind, key string) error {
 		return fmt.Errorf("%s key must be an OpenVPN Static key V1 (2048 bits of hex)", kind)
 	}
 	return nil
+}
+
+// OpenVPNHasAuth tells whether an OpenVPN spec carries a username or a
+// client certificate and key.
+func OpenVPNHasAuth(spec Config) bool {
+	return configString(spec, "username") != "" || configString(spec, "cert") != "" && configString(spec, "key") != ""
+}
+
+// MergePatch applies patch to target as a JSON merge patch (RFC 7386):
+// null removes a field, mappings merge, anything else replaces.
+func MergePatch(target, patch Config) Config {
+	if len(patch) == 0 {
+		return target
+	}
+	out := maps.Clone(target)
+	for key, value := range patch {
+		sub, isMap := value.(Config)
+		base, baseMap := target[key].(Config)
+		switch {
+		case value == nil:
+			delete(out, key)
+		case isMap && baseMap:
+			out[key] = MergePatch(base, sub)
+		default:
+			out[key] = value
+		}
+	}
+	return out
 }
