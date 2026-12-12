@@ -22,6 +22,19 @@ import (
 // listener. An operation missing here (daemon.shutdown, migration.legacy)
 // is never served remotely, and hello does not list it.
 var operationRoles = map[string]remote.Role{
+	"proxifierRule.list":    remote.Operator,
+	"proxifierRule.upsert":  remote.Admin,
+	"proxifierRule.delete":  remote.Admin,
+	"proxifierRule.reorder": remote.Admin,
+	"rule.list":             remote.Readonly,
+	"rule.upsert":           remote.Admin,
+	"rule.delete":           remote.Admin,
+	"rule.reorder":          remote.Admin,
+	"addition.list":         remote.Readonly,
+	"addition.add":          remote.Admin,
+	"addition.delete":       remote.Admin,
+	"apps.scan":             "", // No valid remote role can enumerate local programs.
+
 	"profile.list": remote.Readonly, "profile.detail": remote.Readonly, "settings.get": remote.Readonly,
 	"session.inspect": remote.Readonly, "session.watch": remote.Readonly, "session.result": remote.Readonly,
 	"session.proxies": remote.Readonly, "session.connections": remote.Readonly, "session.traffic": remote.Readonly,
@@ -43,6 +56,19 @@ var operationRoles = map[string]remote.Role{
 // routeOperations names the operation of each remotely reachable route.
 // A route missing here is refused remotely.
 var routeOperations = map[string]string{
+	"GET /v1/proxifier-rules":         "proxifierRule.list",
+	"POST /v1/proxifier-rules/upsert": "proxifierRule.upsert",
+	"POST /v1/proxifier-rules/delete": "proxifierRule.delete",
+	"PUT /v1/proxifier-rules/order":   "proxifierRule.reorder",
+	"GET /v1/rules":                   "rule.list",
+	"POST /v1/rules/upsert":           "rule.upsert",
+	"POST /v1/rules/delete":           "rule.delete",
+	"PUT /v1/rules/order":             "rule.reorder",
+	"GET /v1/additions":               "addition.list",
+	"POST /v1/additions/add":          "addition.add",
+	"POST /v1/additions/delete":       "addition.delete",
+	"GET /v1/apps/scan":               "apps.scan",
+
 	"GET /v1/hello":                  "hello",
 	"GET /v1/profiles":               "profile.list",
 	"GET /v1/profiles/detail":        "profile.detail",

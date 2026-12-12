@@ -65,10 +65,23 @@ func (f remoteFixture) do(method, path, body, token, peer string, header ...stri
 // tables it checks. "" means never remotely, whatever the role.
 func TestRemoteRolesGateEveryRoute(t *testing.T) {
 	f := newRemoteFixture(t)
+	f.srv.routes["/v1/apps/scan"] = route{"GET", func(http.ResponseWriter, *http.Request) { t.Fatal("remote scan reached handler") }}
 	cases := []struct {
 		method, path, body string
 		least              remote.Role
 	}{
+		{"GET", "/v1/proxifier-rules", "", remote.Operator},
+		{"POST", "/v1/proxifier-rules/upsert", "{}", remote.Admin},
+		{"POST", "/v1/proxifier-rules/delete", "{}", remote.Admin},
+		{"PUT", "/v1/proxifier-rules/order", "{}", remote.Admin},
+		{"GET", "/v1/rules", "", remote.Readonly},
+		{"POST", "/v1/rules/upsert", "{}", remote.Admin},
+		{"POST", "/v1/rules/delete", "{}", remote.Admin},
+		{"PUT", "/v1/rules/order", "{}", remote.Admin},
+		{"GET", "/v1/additions?profileId=1", "", remote.Readonly},
+		{"POST", "/v1/additions/add", "{}", remote.Admin},
+		{"POST", "/v1/additions/delete", "{}", remote.Admin},
+		{"GET", "/v1/apps/scan", "", ""},
 		{"GET", "/v1/hello", "", remote.Readonly},
 		{"GET", "/v1/profiles", "", remote.Readonly},
 		{"GET", "/v1/profiles/detail?profileId=1", "", remote.Readonly},
@@ -158,6 +171,19 @@ func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 		return out
 	}
 	ro, op, admin := hello(remote.Readonly), hello(remote.Operator), hello(remote.Admin)
+	for _, name := range []string{"rule.list", "addition.list"} {
+		if !slices.Contains(ro.Operations, name) {
+			t.Errorf("readonly missing %s", name)
+		}
+	}
+	if slices.Contains(ro.Operations, "proxifierRule.list") || !slices.Contains(op.Operations, "proxifierRule.list") {
+		t.Error("wrong process rule visibility")
+	}
+	for _, name := range []string{"proxifierRule.upsert", "proxifierRule.delete", "proxifierRule.reorder", "rule.upsert", "rule.delete", "rule.reorder", "addition.add", "addition.delete"} {
+		if slices.Contains(ro.Operations, name) || slices.Contains(op.Operations, name) || !slices.Contains(admin.Operations, name) {
+			t.Errorf("wrong write visibility for %s", name)
+		}
+	}
 	if !ro.Remote || ro.Role != "readonly" || op.Role != "operator" || admin.Role != "admin" {
 		t.Fatalf("hello remote fields: %+v %+v %+v", ro, op, admin)
 	}
@@ -170,7 +196,7 @@ func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 		slices.Contains(op.Operations, "node.detail") || slices.Contains(op.Operations, "node.export") {
 		t.Fatalf("operator operations %v", op.Operations)
 	}
-	for _, never := range []string{"daemon.shutdown", "migration.legacy"} {
+	for _, never := range []string{"daemon.shutdown", "migration.legacy", "apps.scan"} {
 		if slices.Contains(admin.Operations, never) {
 			t.Fatalf("admin hello lists %s", never)
 		}
@@ -181,7 +207,7 @@ func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 	// Locally hello is unchanged: no remote fields, every operation.
 	body := call(t, f.srv, http.MethodGet, "/v1/hello", nil, http.StatusOK, nil)
 	if bytes.Contains(body, []byte(`"remote"`)) || bytes.Contains(body, []byte(`"role"`)) ||
-		!bytes.Contains(body, []byte("daemon.shutdown")) || !bytes.Contains(body, []byte("migration.legacy")) {
+		!bytes.Contains(body, []byte("apps.scan")) || !bytes.Contains(body, []byte("daemon.shutdown")) || !bytes.Contains(body, []byte("migration.legacy")) {
 		t.Fatalf("local hello changed: %s", body)
 	}
 }

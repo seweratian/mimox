@@ -1,0 +1,144 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"testing"
+
+	"github.com/seweratian/mimox/controlplane/adapter/apps"
+)
+
+func TestRuleRoutes(t *testing.T) {
+	srv, store := testAPI(t)
+	if err := store.Write(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO profiles(id,name,kind) VALUES(9007199254740993,'A','local_yaml');
+ INSERT INTO rules(id,source,raw,position,sort_order) VALUES(99,'subscription','MATCH,DIRECT','main',0)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const big = "9007199254740993"
+	p := map[string]any{"matchKind": "path_glob", "pattern": " C:/Games/* ", "action": "force_group", "targetGroup": "Main", "targetProfileId": big}
+	var saved processRuleView
+	call(t, srv, "POST", "/v1/proxifier-rules/upsert", p, 201, &saved)
+	if saved.ID == 0 || saved.Pattern != "C:/Games/*" || !saved.Enabled || saved.Protocols != "tcp,udp" {
+		t.Fatal(saved)
+	}
+	saved.Enabled = false
+	call(t, srv, "POST", "/v1/proxifier-rules/upsert", saved, 200, nil)
+	call(t, srv, "PUT", "/v1/proxifier-rules/order", json.RawMessage(`{"ids":[]}`), 400, nil)
+	call(t, srv, "PUT", "/v1/proxifier-rules/order", map[string]any{"ids": []ID{saved.ID}}, 200, nil)
+	data := call(t, srv, "GET", "/v1/proxifier-rules", nil, 200, nil)
+	if !bytes.Contains(data, []byte(`"targetProfileId":"9007199254740993"`)) || !bytes.Contains(data, []byte(`"enabled":false`)) {
+		t.Fatal(string(data))
+	}
+	del := map[string]ID{"id": saved.ID}
+	call(t, srv, "POST", "/v1/proxifier-rules/delete", del, 200, nil)
+	call(t, srv, "POST", "/v1/proxifier-rules/delete", del, 404, nil)
+	call(t, srv, "POST", "/v1/proxifier-rules/delete", json.RawMessage(`{"id":1}`), 400, nil)
+	var rule userRuleView
+	call(t, srv, "POST", "/v1/rules/upsert", json.RawMessage(`{"position":"prepend","raw":"MATCH,DIRECT","source":"subscription"}`), 201, &rule)
+	if rule.Source != "user" || !rule.Enabled {
+		t.Fatal(rule)
+	}
+	rule.ProfileID = new(ID(9007199254740993))
+	call(t, srv, "POST", "/v1/rules/upsert", rule, 200, nil)
+	call(t, srv, "PUT", "/v1/rules/order", map[string]any{"profileId": big, "position": "prepend", "ids": []ID{rule.ID}}, 200, nil)
+	for query, n := range map[string]int{"scope=global": 0, "scope=all": 1, "profileId=" + big: 1, "scope=profile&profileId=" + big: 1} {
+		var list struct{ Rules []userRuleView }
+		call(t, srv, "GET", "/v1/rules?"+query, nil, 200, &list)
+		if len(list.Rules) != n {
+			t.Fatal(query, list)
+		}
+	}
+	call(t, srv, "GET", "/v1/rules?scope=profile", nil, 400, nil)
+	call(t, srv, "POST", "/v1/rules/delete", map[string]ID{"id": rule.ID}, 200, nil)
+	var conflict Error
+	call(t, srv, "POST", "/v1/rules/delete", map[string]string{"id": "99"}, 409, &conflict)
+	if conflict.Code != "NotUserRule" {
+		t.Fatal(conflict)
+	}
+}
+
+func TestAdditionRoutes(t *testing.T) {
+	srv, store := testAPI(t)
+	if err := store.Write(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO profiles(id,name,kind) VALUES(1,'A','local_yaml'),(2,'B','local_yaml');
+ INSERT INTO nodes(id,owner_profile,source,type,upstream_name,fp_full,fp_core) VALUES(9007199254740993,2,'subscription','ss','N','f','c')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := map[string]any{"profileId": "1", "groupName": "Main", "member": map[string]string{"node": "9007199254740993"}, "position": "tail"}
+	var a additionView
+	call(t, srv, "POST", "/v1/additions/add", p, 201, &a)
+	var conflict Error
+	call(t, srv, "POST", "/v1/additions/add", p, 409, &conflict)
+	if conflict.Code != "DuplicateAddition" {
+		t.Fatal(conflict)
+	}
+	for _, path := range []string{"/v1/additions", "/v1/profiles/detail"} {
+		data := call(t, srv, "GET", path+"?profileId=1", nil, 200, nil)
+		if !bytes.Contains(data, []byte(`"member":{"node":"9007199254740993"}`)) {
+			t.Fatal(string(data))
+		}
+	}
+	call(t, srv, "GET", "/v1/additions", nil, 400, nil)
+	call(t, srv, "POST", "/v1/additions/delete", map[string]ID{"id": a.ID}, 200, nil)
+	p["member"] = map[string]string{"node": "55"}
+	call(t, srv, "POST", "/v1/additions/add", p, 404, nil)
+	p["member"] = map[string]string{"group": "x", "builtin": "DIRECT"}
+	call(t, srv, "POST", "/v1/additions/add", p, 400, nil)
+}
+
+func TestScanInvalidQuery(t *testing.T) {
+	srv, _ := testAPI(t)
+	for _, q := range []string{"kind=bad", "icons=1", "kind=all&kind=running"} {
+		call(t, srv, "GET", "/v1/apps/scan?"+q, nil, 400, nil)
+	}
+}
+
+func TestScanOptionsAndTimeout(t *testing.T) {
+	srv, _ := testAPI(t)
+	srv.scanPrograms = func(ctx context.Context, o apps.ScanOptions) (apps.Result, error) {
+		if _, ok := ctx.Deadline(); !ok || o.Kind != "running" || !o.IncludeIcons {
+			t.Fatal(o)
+		}
+		return apps.Result{Supported: true, Apps: []apps.AppEntry{{Name: "Fixture"}}}, nil
+	}
+	var result apps.Result
+	call(t, srv, "GET", "/v1/apps/scan?kind=running&icons=true", nil, 200, &result)
+	if !result.Supported || len(result.Apps) != 1 || result.Apps[0].Name != "Fixture" {
+		t.Fatal(result)
+	}
+	srv.scanPrograms = func(context.Context, apps.ScanOptions) (apps.Result, error) {
+		return apps.Result{}, context.DeadlineExceeded
+	}
+	call(t, srv, "GET", "/v1/apps/scan", nil, 504, nil)
+}
+
+func TestRuleInvalidIDs(t *testing.T) {
+	srv, _ := testAPI(t)
+	reject := func(method, path string, body any) {
+		t.Helper()
+		var e Error
+		call(t, srv, method, path, body, 400, &e)
+		if e.Code != "InvalidRequest" {
+			t.Errorf("%s: %v", path, e)
+		}
+	}
+	for _, id := range []string{"-1", "0"} {
+		for _, route := range []string{"proxifier-rules", "rules", "additions"} {
+			reject("POST", "/v1/"+route+"/delete", map[string]string{"id": id})
+		}
+		reject("GET", "/v1/rules?profileId="+id, nil)
+		reject("GET", "/v1/additions?profileId="+id, nil)
+		reject("POST", "/v1/additions/add", map[string]any{"profileId": id, "groupName": "Main", "member": map[string]string{"builtin": "DIRECT"}, "position": "tail"})
+		reject("POST", "/v1/proxifier-rules/upsert", map[string]string{"targetProfileId": id, "pattern": "app.exe", "matchKind": "exe_name", "action": "direct"})
+		reject("POST", "/v1/rules/upsert", map[string]string{"profileId": id, "raw": "MATCH,DIRECT", "position": "append"})
+	}
+	reject("POST", "/v1/proxifier-rules/upsert", map[string]string{"id": "-1", "pattern": "app.exe", "matchKind": "exe_name", "action": "direct"})
+	reject("POST", "/v1/rules/upsert", map[string]string{"id": "-1", "raw": "MATCH,DIRECT", "position": "append"})
+}

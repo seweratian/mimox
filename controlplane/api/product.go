@@ -26,6 +26,7 @@ func (s *Server) addCatalogRoutes() {
 	s.routes["/v1/borrow/set"] = route{"POST", s.setBorrow}
 	s.addLibraryRoutes()
 	s.addNodeRoutes()
+	s.addRuleRoutes()
 }
 
 type memberRef struct {
@@ -155,6 +156,7 @@ func (s *Server) profileDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	p := d.Profile
 	view := struct {
+		Additions  []additionView                 `json:"additions"`
 		Profile    profileMetadataView            `json:"profile"`
 		Nodes      []nodeDetailView               `json:"nodes"`
 		OwnNodes   []nodeDetailView               `json:"ownNodes,omitempty"`
@@ -163,6 +165,7 @@ func (s *Server) profileDetail(w http.ResponseWriter, r *http.Request) {
 		Overrides  []overrideDetailView           `json:"overrides"`
 		Borrow     []borrowDetailView             `json:"borrow"`
 	}{
+		Additions: additionViews(d.Additions),
 		Profile: profileMetadataView{
 			Profile: Profile{ID: id, Name: p.Name, Kind: p.Kind}, URLOrigin: sourceOrigin(p.URL),
 			HasUserAgent: p.UserAgent != nil && *p.UserAgent != "", RuleSource: p.RuleSource, SourceFormat: p.SourceFormat,
@@ -547,6 +550,10 @@ func editError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "NotFound", "catalog item was not found")
 	case errors.Is(err, catalog.ErrInvalidEdit):
 		invalidEdit(w, err.Error())
+	case errors.Is(err, catalog.ErrNotUserRule):
+		fail(w, http.StatusConflict, "NotUserRule", err.Error())
+	case errors.Is(err, catalog.ErrDuplicateAddition):
+		fail(w, http.StatusConflict, "DuplicateAddition", catalog.ErrDuplicateAddition.Error())
 	case errors.Is(err, catalog.ErrLibraryProtected):
 		fail(w, http.StatusConflict, "LibraryProtected", "the node library cannot be deleted")
 	default:
