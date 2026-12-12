@@ -1,10 +1,11 @@
-// dart format off
 // The node a user fills in by hand (1.0.x F-PRX-7), as a mihomo spec for
 // mimoxd: which protocol, transport and security choices go together, the
 // fields each needs, and the spec <-> form round trip that edits keep
 // fields the form does not show. mimoxd checks the whole protocol matrix
 // on save; [V3NodeDraft.problem] only catches what a form can see is
 // missing, before a request.
+
+import 'dart:convert';
 
 import '../l10n/l10n.dart';
 
@@ -421,6 +422,15 @@ class V3NodeDraft {
       add(tr('端口要在 1–65535 之间'));
     }
 
+    final mtu = switch (proto) {
+      NodeProto.wireguard => wgMtu.trim(),
+      NodeProto.openvpn => ovpnMtu.trim(),
+      _ => '',
+    };
+    if (mtu.isNotEmpty) {
+      final n = int.tryParse(mtu);
+      if (n == null || n < 576 || n > 9000) add(tr('MTU 要在 576–9000 之间'));
+    }
     switch (proto) {
       case NodeProto.vless || NodeProto.vmess:
         if (!_uuid.hasMatch(uuid.trim())) add(tr('UUID 格式不对'));
@@ -449,6 +459,12 @@ class V3NodeDraft {
       case NodeProto.wireguard:
         if (wgPrivateKey.trim().isEmpty) add(tr('请填写本机私钥'));
         if (wgPeerPublicKey.trim().isEmpty) add(tr('请填写对端公钥'));
+        for (final key in [wgPrivateKey, wgPeerPublicKey, wgPreSharedKey]) {
+          if (key.trim().isNotEmpty && !_wireGuardKey(key.trim())) {
+            add(tr('WireGuard 密钥必须是 32 字节的 Base64 编码'));
+            break;
+          }
+        }
         if (wgAddress4.trim().isEmpty && wgAddress6.trim().isEmpty) {
           add(tr('请填写本机 IPv4 或 IPv6 地址，例如 10.0.0.2'));
         }
@@ -481,7 +497,11 @@ class V3NodeDraft {
           add(tr('AmneziaWG JMIN 不能大于 JMAX'));
         }
       case NodeProto.openvpn:
-        if (!ovpnCa.contains('-----BEGIN')) {
+        if (ovpnControlKeyType.isNotEmpty && ovpnControlKey.trim().isEmpty) {
+          add(tr('请填写控制通道密钥'));
+        }
+        if (!ovpnCa.contains('-----BEGIN CERTIFICATE-----') ||
+            !ovpnCa.contains('-----END CERTIFICATE-----')) {
           add(tr('OpenVPN 需要填写有效的 CA 证书（PEM 格式）'));
         }
         if (ovpnCert.trim().isEmpty != ovpnKey.trim().isEmpty) {
@@ -501,10 +521,7 @@ class V3NodeDraft {
     }
     if (frontType.isNotEmpty) {
       final fp = int.tryParse(frontPort.trim());
-      if (frontServer.trim().isEmpty ||
-          fp == null ||
-          fp <= 0 ||
-          fp > 65535) {
+      if (frontServer.trim().isEmpty || fp == null || fp <= 0 || fp > 65535) {
         add(tr('前置代理需要服务器地址和 1–65535 的端口'));
       }
     }
@@ -678,20 +695,14 @@ class V3NodeDraft {
             'path': [path.trim().isEmpty ? '/' : path.trim(), ...morePaths],
             if (host.trim().isNotEmpty || moreHosts.isNotEmpty)
               'headers': {
-                'Host': [
-                  if (host.trim().isNotEmpty) host.trim(),
-                  ...moreHosts,
-                ],
+                'Host': [if (host.trim().isNotEmpty) host.trim(), ...moreHosts],
               },
           };
       case NodeNet.h2:
         s['network'] = 'h2';
         opts('h2-opts', {
           if (host.trim().isNotEmpty || moreHosts.isNotEmpty)
-            'host': [
-              if (host.trim().isNotEmpty) host.trim(),
-              ...moreHosts,
-            ],
+            'host': [if (host.trim().isNotEmpty) host.trim(), ...moreHosts],
           if (path.trim().isNotEmpty) 'path': path.trim(),
         });
       case NodeNet.xhttp:
@@ -749,6 +760,15 @@ class V3NodeDraft {
 }
 
 /// An IP address of its family; with [prefix], one with a prefix length.
+bool _wireGuardKey(String key) {
+  if (!RegExp(r'^[a-zA-Z0-9+/_-]{43}=?$').hasMatch(key)) return false;
+  try {
+    return base64.decode(key).length == 32;
+  } on FormatException {
+    return false;
+  }
+}
+
 bool _isAddress(String s, {required bool v6}) {
   try {
     if (!v6) {
@@ -860,6 +880,36 @@ Map<String, Object?> mergePatch(
   return out;
 }
 
+/// Keep explicit overrides even if a later subscription refresh happens to
+/// match them. Only replace fields whose effective value the user edited.
+Map<String, Object?> editPatch(
+  Map<String, dynamic> base,
+  Map<String, dynamic>? existing,
+  Map<String, dynamic> before,
+  Map<String, dynamic> after,
+) {
+  final out = diffPatch(base, after);
+  for (final entry in (existing ?? const <String, dynamic>{}).entries) {
+    final k = entry.key;
+    if (before.containsKey(k) == after.containsKey(k) &&
+        _same(before[k], after[k])) {
+      out[k] = entry.value;
+    } else if (entry.value is Map &&
+        base[k] is Map &&
+        before[k] is Map &&
+        after[k] is Map) {
+      final sub = editPatch(
+        _map(base[k]),
+        _map(entry.value),
+        _map(before[k]),
+        _map(after[k]),
+      );
+      if (sub.isNotEmpty) out[k] = sub;
+    }
+  }
+  return out;
+}
+
 /// RFC 7386: the merge patch that turns [base] into [target] (null removes
 /// a field, mappings recurse, lists are replaced whole).
 Map<String, Object?> diffPatch(
@@ -891,4 +941,3 @@ String engineLabel(String engine) => switch (engine) {
   'mihomo' => 'mihomo',
   _ => tr('自动'),
 };
-// dart format on

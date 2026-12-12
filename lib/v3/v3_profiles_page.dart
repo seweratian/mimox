@@ -1,4 +1,3 @@
-// dart format off
 // The profiles page, as 1.0.x drew it: the node library, the own nodes,
 // then the subscriptions and files, with the import button and its menu in
 // the bottom right. The selected profile's rule source, overrides and nodes
@@ -93,11 +92,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
 
   Future<void> _openBuilder() async {
     if (!c.canCreateNodes) return;
-    await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => V3NodeBuilderPage(c),
-      ),
-    );
+    await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c)));
   }
 
   /// Opens a node's detail page (remote viewers and operators cannot).
@@ -119,8 +115,13 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       return (0, const <V3Node>[]);
     }
     if (!c.canEditNodes) return (r.reviewNodeIds.length, const <V3Node>[]);
-    final nodes = await c.nodesOf(p.id, r.reviewNodeIds);
-    return (nodes.length, nodes);
+    try {
+      final nodes = await c.nodesOf(p.id, r.reviewNodeIds);
+      return (nodes.length, nodes);
+    } on V3ApiException {
+      if (mounted) snack(context, tr('无法读取待确认节点，请稍后在节点列表中查看'));
+      return (0, const <V3Node>[]);
+    }
   }
 
   /// Puts the nodes to review to the user: to confirm here, or, without the
@@ -224,6 +225,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       context: context,
       builder: (context) => AlertDialog(
         key: const Key('v3-import-warnings'),
+        scrollable: true,
         title: Text(msg),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -270,7 +272,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
           ? tr('选择 Clash YAML、sing-box / Xray JSON、.conf 或 .ovpn 文件')
           : tr('选择 Clash YAML 文件'),
     );
-    if (file == null) return;
+    if (file == null || !mounted) return;
     final max = c.hello?.maxSourceBytes ?? 0;
     final limit = max > 0 ? max : 32 << 20;
     final bytes = await readImportFile(file, limit);
@@ -819,33 +821,38 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                 subtitle: Text(
                   '${n.type} · ${n.engine}${n.remark != null && n.remark!.isNotEmpty ? ' · ${n.remark}' : ''}',
                 ),
-                trailing: Wrap(
-                  children: [
-                    IconButton(
-                      key: Key('v3-node-fav-${n.id}'),
-                      tooltip: n.favorite ? tr('取消收藏') : tr('收藏节点'),
-                      icon: Icon(
-                        n.favorite ? Icons.star_rounded : Icons.star_border,
-                        color: n.favorite ? cs.tertiary : null,
+                trailing: c.remote && !c.canEditNodes
+                    ? null
+                    : Wrap(
+                        children: [
+                          IconButton(
+                            key: Key('v3-node-fav-${n.id}'),
+                            tooltip: n.favorite ? tr('取消收藏') : tr('收藏节点'),
+                            icon: Icon(
+                              n.favorite
+                                  ? Icons.star_rounded
+                                  : Icons.star_border,
+                              color: n.favorite ? cs.tertiary : null,
+                            ),
+                            onPressed: off('node.update')
+                                ? null
+                                : () =>
+                                      c.updateNode(n.id, favorite: !n.favorite),
+                          ),
+                          IconButton(
+                            key: Key('v3-node-hide-${n.id}'),
+                            tooltip: n.hidden ? tr('显示节点') : tr('隐藏节点'),
+                            icon: Icon(
+                              n.hidden
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: off('node.update')
+                                ? null
+                                : () => c.updateNode(n.id, hidden: !n.hidden),
+                          ),
+                        ],
                       ),
-                      onPressed: off('node.update')
-                          ? null
-                          : () => c.updateNode(n.id, favorite: !n.favorite),
-                    ),
-                    IconButton(
-                      key: Key('v3-node-hide-${n.id}'),
-                      tooltip: n.hidden ? tr('显示节点') : tr('隐藏节点'),
-                      icon: Icon(
-                        n.hidden
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                      ),
-                      onPressed: off('node.update')
-                          ? null
-                          : () => c.updateNode(n.id, hidden: !n.hidden),
-                    ),
-                  ],
-                ),
               ),
           ],
         ),
@@ -2142,4 +2149,3 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
     );
   }
 }
-// dart format on

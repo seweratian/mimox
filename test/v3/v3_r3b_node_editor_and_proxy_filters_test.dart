@@ -1,11 +1,10 @@
-// dart format off
 // V3-R3b: the own-node builder, the node detail page (parameters as a
 // userPatch, front proxy, engine, review, export, delete), the review after
 // a subscription update, the proxies page's sort and filter, and the
 // permissions that hide all of it from a lesser remote role, over a fake
 // daemon.
 
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -389,8 +388,8 @@ void main() {
         ..proto = NodeProto.wireguard
         ..server = 'wg.invalid'
         ..port = '51820'
-        ..wgPrivateKey = 'cHJpdmF0ZQ=='
-        ..wgPeerPublicKey = 'cHVibGlj'
+        ..wgPrivateKey = base64Encode(List.filled(32, 1))
+        ..wgPeerPublicKey = base64Encode(List.filled(32, 2))
         ..wgAddress4 = '10.0.0.2';
       d.normalize();
       expect(d.problem, isNull);
@@ -418,6 +417,11 @@ void main() {
       expect(d.problem, isNull);
       expect(d.toSpec(), containsPair('ca', _pem));
       expect(d.toSpec(), containsPair('username', 'me'));
+      d.ovpnMtu = '9001';
+      expect(d.problem, isNotNull);
+      d.ovpnMtu = '';
+      d.ovpnControlKeyType = 'tls-auth';
+      expect(d.problem, isNotNull);
     });
 
     test('a front proxy becomes x-front-proxy; HTTPS is HTTP with TLS', () {
@@ -515,6 +519,40 @@ void main() {
       expect(edit.patch()!.containsKey('type'), isFalse);
     });
 
+    test(
+      'editing preserves matching overrides and deletion markers, never type',
+      () {
+        final edit = V3NodeEdit(
+          V3NodeDetail.fromJson({
+            'id': '1',
+            'name': 'n',
+            'type': 'vless',
+            'source': 'subscription',
+            'engine': 'auto',
+            'mihomoSpec': {
+              'type': 'vless',
+              'server': 'a.invalid',
+              'port': 443,
+              'network': 'ws',
+              'ws-opts': {'path': '/a', 'extra': 1},
+            },
+            'userPatch': {
+              'type': 'vless',
+              'port': 443,
+              'removed': null,
+              'ws-opts': {'extra': 1, 'gone': null},
+            },
+          }),
+        );
+        edit.draft.path = '/b';
+        expect(edit.patch(), {
+          'port': 443,
+          'removed': null,
+          'ws-opts': {'path': '/b', 'extra': 1, 'gone': null},
+        });
+      },
+    );
+
     test('clearing a front proxy the user had set removes it', () async {
       final api = _Api()
         ..patches['2'] = {
@@ -575,7 +613,9 @@ void main() {
         'h2-opts': {'path': '/new'},
       });
       expect(patchOf(h2, (d) => d.host = ''), {
-        'h2-opts': {'host': ['b.example']},
+        'h2-opts': {
+          'host': ['b.example'],
+        },
       });
     });
 
@@ -650,9 +690,7 @@ void main() {
           'password': '',
         },
       };
-      expect(patchOf(front, (d) => d.frontType = ''), {
-        'x-front-proxy': null,
-      });
+      expect(patchOf(front, (d) => d.frontType = ''), {'x-front-proxy': null});
 
       const reality = {
         ...vless,
@@ -667,24 +705,14 @@ void main() {
       const ech = {
         ...vless,
         'tls': true,
-        'ech-opts': {
-          'enable': true,
-          'config': 'abc',
-          'future-option': true,
-        },
+        'ech-opts': {'enable': true, 'config': 'abc', 'future-option': true},
       };
-      expect(patchOf(ech, (d) => d.echEnable = false), {
-        'ech-opts': null,
-      });
+      expect(patchOf(ech, (d) => d.echEnable = false), {'ech-opts': null});
 
       const xhttp = {
         ...vless,
         'network': 'xhttp',
-        'xhttp-opts': {
-          'path': '/x',
-          'mode': 'auto',
-          'future-option': true,
-        },
+        'xhttp-opts': {'path': '/x', 'mode': 'auto', 'future-option': true},
       };
       expect(patchOf(xhttp, (d) => d.net = NodeNet.tcp), {
         'network': null,
@@ -702,9 +730,7 @@ void main() {
         'allowed-ips': ['0.0.0.0/0'],
         'amnezia-wg-option': {'jc': 1, 'future-option': true},
       };
-      expect(patchOf(wg, (d) => d.awg['jc'] = ''), {
-        'amnezia-wg-option': null,
-      });
+      expect(patchOf(wg, (d) => d.awg['jc'] = ''), {'amnezia-wg-option': null});
     });
 
     test('a Host edit keeps the other headers; HTTP keeps its other paths', () {
@@ -896,10 +922,7 @@ void main() {
         }),
       );
       realityEdit.draft.sni = '';
-      expect(
-        realityEdit.problem,
-        tr('REALITY 需要填写 SNI（伪装的网站域名）'),
-      );
+      expect(realityEdit.problem, tr('REALITY 需要填写 SNI（伪装的网站域名）'));
     });
   });
 
@@ -920,10 +943,7 @@ void main() {
       expect(d.problem, isNull);
       expect(d.toSpec()['hop-interval'], '30-60');
       d.hopInterval = '30-999999999999999999999999';
-      expect(
-        d.problem,
-        tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'),
-      );
+      expect(d.problem, tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'));
       for (final bad in ['3', '60-30', 'x', '30s', '-5']) {
         d.hopInterval = bad;
         expect(d.problem, tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'), reason: bad);
@@ -949,10 +969,14 @@ void main() {
         ..proto = NodeProto.wireguard
         ..server = 'wg.invalid'
         ..port = '51820'
-        ..wgPrivateKey = 'cHJpdmF0ZQ=='
-        ..wgPeerPublicKey = 'cHVibGlj'
+        ..wgPrivateKey = base64Encode(List.filled(32, 1))
+        ..wgPeerPublicKey = base64Encode(List.filled(32, 2))
         ..wgAddress4 = '10.0.0.2';
       expect(wg().problem, isNull);
+      expect((wg()..wgPrivateKey = 'bad').problem, isNotNull);
+      expect((wg()..wgPreSharedKey = 'bad').problem, isNotNull);
+      expect((wg()..wgMtu = '575').problem, isNotNull);
+      expect((wg()..wgMtu = '9000').problem, isNull);
       // mimoxd reads the address of a prefix, as .conf files write it.
       expect((wg()..wgAddress4 = '10.0.0.2/32').problem, isNull);
       for (final bad in ['10.0.0.300', 'fd00::2', '10.0.0.2/33', 'host']) {
@@ -1077,47 +1101,41 @@ void main() {
   });
 
   group('permissions', () {
-    test(
-      'remote readonly and operator roles cannot call node admin APIs through the controller',
-      () async {
-        for (final operations in [
-          ['profile.refresh', 'profile.import'],
-          ['profile.list'],
-        ]) {
-          final api = _Api(operations: operations);
-          final c = await _start(api, remote: true);
-          await expectLater(
-            c.nodeDetail('1'),
-            throwsA(
-              isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
-            ),
-          );
-          expect(await c.updateNode('1', needsReview: false), isFalse);
-          expect(
-            await c.createNode(const {'type': 'ss'}, pick: false),
-            isNull,
-          );
-          expect(await c.deleteNode('7'), isFalse);
-          await expectLater(
-            c.exportNode('7'),
-            throwsA(
-              isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
-            ),
-          );
-          expect(api.updates, isEmpty);
-          expect(api.created, isEmpty);
-          expect(
-            api.calls.where(
-              (call) =>
-                  call.startsWith('detail ') ||
-                  call.startsWith('delete ') ||
-                  call.startsWith('export '),
-            ),
-            isEmpty,
-          );
-        }
-      },
-    );
+    test('remote readonly and operator roles cannot call node admin APIs through the controller', () async {
+      for (final operations in [
+        ['profile.refresh', 'profile.import'],
+        ['profile.list'],
+      ]) {
+        final api = _Api(operations: operations);
+        final c = await _start(api, remote: true);
+        await expectLater(
+          c.nodeDetail('1'),
+          throwsA(
+            isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
+          ),
+        );
+        expect(await c.updateNode('1', needsReview: false), isFalse);
+        expect(await c.createNode(const {'type': 'ss'}, pick: false), isNull);
+        expect(await c.deleteNode('7'), isFalse);
+        await expectLater(
+          c.exportNode('7'),
+          throwsA(
+            isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
+          ),
+        );
+        expect(api.updates, isEmpty);
+        expect(api.created, isEmpty);
+        expect(
+          api.calls.where(
+            (call) =>
+                call.startsWith('detail ') ||
+                call.startsWith('delete ') ||
+                call.startsWith('export '),
+          ),
+          isEmpty,
+        );
+      }
+    });
 
     test('every node entry follows what hello offers', () async {
       final c = await _start(_Api());
@@ -1150,6 +1168,8 @@ void main() {
       await _open(tester, 'profiles');
       expect(find.byKey(const Key('v3-library-new-node')), findsNothing);
       expect(find.byKey(const Key('v3-node-open-own-7')), findsNothing);
+      expect(find.byKey(const Key('v3-node-fav-1')), findsNothing);
+      expect(find.byKey(const Key('v3-node-hide-1')), findsNothing);
       await tester.tap(find.byKey(const Key('v3-import-dial')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('v3-import-builder')), findsNothing);
@@ -1547,31 +1567,4 @@ void main() {
     expect(order(), ['Osaka', 'Tokyo']);
     expect(tester.takeException(), isNull);
   });
-
-  test('temporary dump of canonical Dart formatter output', () async {
-    final temp = Directory('.dart_tool/format_dump')
-      ..createSync(recursive: true);
-    for (final path in const [
-      'lib/v3/v3_node_draft.dart',
-      'lib/v3/v3_profiles_page.dart',
-      'test/v3/v3_r3b_node_editor_and_proxy_filters_test.dart',
-    ]) {
-      final source = File(path)
-          .readAsStringSync()
-          .replaceAll('// dart format off\n', '')
-          .replaceAll('// dart format on\n', '');
-      final file = File('${temp.path}/${path.split('/').last}');
-      file.writeAsStringSync(source);
-      final result = await Process.run(
-        Platform.resolvedExecutable,
-        ['format', '--output=show', file.path],
-      );
-      stdout.writeln('@@BEGIN $path@@');
-      stdout.write(result.stdout);
-      stdout.writeln('@@END $path@@');
-      expect(result.exitCode, 0, reason: result.stderr.toString());
-    }
-  });
-
 }
-// dart format on

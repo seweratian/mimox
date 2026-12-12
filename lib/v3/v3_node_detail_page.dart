@@ -343,13 +343,10 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     if (!choices.contains(current)) choices.add(current);
     return RadioGroup<String>(
       groupValue: current,
-      onChanged: c.canEditNodes
-          ? (v) {
-              if (v != null && v != current) {
-                _apply(() => c.updateNode(d.node.id, engine: v));
-              }
-            }
-          : null,
+      onChanged: (v) {
+        if (!c.canEditNodes || c.busy || v == null || v == current) return;
+        _apply(() => c.updateNode(d.node.id, engine: v));
+      },
       child: SettingsGroup(
         title: tr('运行内核'),
         children: [

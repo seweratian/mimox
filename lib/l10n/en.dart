@@ -635,6 +635,12 @@ const en = <String, String>{
   '请填写服务器地址': 'Enter the server address',
   '请填写本机 IPv4 或 IPv6 地址，例如 10.0.0.2':
       'Enter the local IPv4 or IPv6 address, e.g. 10.0.0.2',
+  'MTU 要在 576–9000 之间': 'MTU must be between 576 and 9000',
+  'WireGuard 密钥必须是 32 字节的 Base64 编码':
+      'WireGuard keys must encode 32 bytes in Base64',
+  '请填写控制通道密钥': 'Enter the control channel key',
+  '无法读取待确认节点，请稍后在节点列表中查看':
+      'Could not load nodes to review. Check the node list later.',
   '请填写本机私钥': 'Enter the local private key',
   '路径': 'Path',
   '跳过证书验证': 'Skip certificate verification',

@@ -227,7 +227,12 @@ class V3NodeEdit {
 
   /// The new userPatch; null when the edit gives back the upstream spec.
   Map<String, Object?>? patch() {
-    final p = diffPatch(detail.mihomoSpec!, draft.applyTo(_effective));
+    final p = editPatch(
+      detail.mihomoSpec!,
+      detail.userPatch,
+      _effective,
+      draft.applyTo(_effective),
+    )..remove('type');
     return p.isEmpty ? null : p;
   }
 }
