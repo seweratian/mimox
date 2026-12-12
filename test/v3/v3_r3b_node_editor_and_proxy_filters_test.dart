@@ -1558,8 +1558,8 @@ void main() {
     ]) {
       final source = File(path)
           .readAsStringSync()
-          .replaceAll('// dart format off\\n', '')
-          .replaceAll('// dart format on\\n', '');
+          .replaceAll('// dart format off\n', '')
+          .replaceAll('// dart format on\n', '');
       final file = File('${temp.path}/${path.split('/').last}');
       file.writeAsStringSync(source);
       final result = await Process.run(
