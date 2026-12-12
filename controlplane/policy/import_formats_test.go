@@ -1,0 +1,245 @@
+package policy_test
+
+// The parsers live in catalog; they are tested here with the real Xray
+// converter the product passes them, which catalog may not import.
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/policy"
+)
+
+// Synthetic key material: well-formed, never real.
+var (
+	testWGPrivate = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x11", 32)))
+	testWGPublic  = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x12", 32)))
+	testReality   = base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x13", 32)))
+	testStaticKey = "-----BEGIN OpenVPN Static key V1-----\n" + strings.Repeat(strings.Repeat("0e", 16)+"\n", 16) + "-----END OpenVPN Static key V1-----"
+	testPEM       = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+)
+
+func xrayOf(spec catalog.Config) catalog.Config {
+	out, _ := policy.XrayFor(spec)
+	return out
+}
+
+func importNodes(t *testing.T, text string) ([]catalog.SubscriptionNode, []string) {
+	t.Helper()
+	nodes, warnings, err := catalog.ParseNodeImport(text, xrayOf)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	return nodes, warnings
+}
+
+func byName(nodes []catalog.SubscriptionNode) map[string]catalog.SubscriptionNode {
+	out := map[string]catalog.SubscriptionNode{}
+	for _, n := range nodes {
+		out[n.Name] = n
+	}
+	return out
+}
+
+func TestImportSingboxOutbounds(t *testing.T) {
+	config := `{"log":{"level":"warn"},"outbounds":[
+	  {"type":"selector","tag":"select","outbounds":["r"]},
+	  {"type":"direct","tag":"direct"},
+	  {"type":"vless","tag":"r","server":"r.invalid","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555","flow":"xtls-rprx-vision",
+	   "tls":{"enabled":true,"server_name":"www.example.invalid","utls":{"enabled":true,"fingerprint":"chrome"},
+	          "reality":{"enabled":true,"public_key":"` + testReality + `","short_id":"0123abcd"}}},
+	  {"type":"vmess","tag":"w","server":"w.invalid","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555","security":"auto",
+	   "tls":{"enabled":true,"server_name":"w.invalid","ech":{"enabled":true,"query_server_name":"ech.invalid"}},
+	   "transport":{"type":"ws","path":"/ws","headers":{"Host":"cdn.invalid"}}},
+	  {"type":"trojan","tag":"g","server":"g.invalid","server_port":443,"password":"synthetic","transport":{"type":"grpc","service_name":"svc"}},
+	  {"type":"shadowsocks","tag":"s","server":"s.invalid","server_port":8388,"method":"aes-128-gcm","password":"synthetic",
+	   "plugin":"obfs-local","plugin_opts":"obfs=http;obfs-host=bing.invalid"},
+	  {"type":"hysteria2","tag":"h","server":"h.invalid","server_ports":["20000:30000"],"hop_interval":"30s","up_mbps":100,"down_mbps":200,
+	   "password":"synthetic","obfs":{"type":"salamander","password":"synthetic"},"tls":{"enabled":true,"server_name":"h.invalid"}},
+	  {"type":"tuic","tag":"t","server":"t.invalid","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555","password":"synthetic","congestion_control":"bbr"},
+	  {"type":"socks","tag":"k","server":"k.invalid","server_port":1080,"username":"u","password":"synthetic","detour":"r"},
+	  {"type":"http","tag":"p","server":"p.invalid","server_port":8443,"tls":{"enabled":true}},
+	  {"type":"vless","tag":"broken","server":"b.invalid","server_port":443}
+	],"endpoints":[{"type":"wireguard","tag":"wg","address":["10.0.0.2/32"],"private_key":"` + testWGPrivate + `",
+	  "peers":[{"address":"wg.invalid","port":51820,"public_key":"` + testWGPublic + `","allowed_ips":["0.0.0.0/0"]}]}]}`
+	nodes, warnings := importNodes(t, config)
+	got := byName(nodes)
+	if len(nodes) != 9 || len(warnings) != 1 || !strings.Contains(warnings[0], "outbound 11 (vless)") || !strings.Contains(warnings[0], "uuid") {
+		t.Fatalf("want 9 nodes and one warning for the broken outbound: %d %q", len(nodes), warnings)
+	}
+	r := got["r"].Spec
+	if r["flow"] != "xtls-rprx-vision" || r["client-fingerprint"] != "chrome" || r["servername"] != "www.example.invalid" ||
+		r["reality-opts"].(catalog.Config)["public-key"] != testReality || got["r"].XrayOutbound == nil {
+		t.Fatalf("REALITY/uTLS/vision mapping: %v", r)
+	}
+	if w := got["w"].Spec; w["network"] != "ws" || w["tls"] != true || w["ech-opts"].(catalog.Config)["query-server-name"] != "ech.invalid" {
+		t.Fatalf("ws/ECH mapping: %v", w)
+	}
+	if g := got["g"].Spec; g["network"] != "grpc" || g["grpc-opts"].(catalog.Config)["grpc-service-name"] != "svc" {
+		t.Fatalf("grpc mapping: %v", g)
+	}
+	if s := got["s"]; s.Spec["plugin"] != "obfs" || s.XrayOutbound != nil {
+		t.Fatalf("SS obfs runs on mihomo only: %v %v", s.Spec, s.XrayOutbound)
+	}
+	h := got["h"].Spec
+	if h["ports"] != "20000-30000" || h["hop-interval"] != "30" || h["up"] != "100 Mbps" || h["obfs"] != "salamander" || h["port"] != int64(20000) {
+		t.Fatalf("Hysteria2 mapping: %v", h)
+	}
+	if k := got["k"].Spec; k["type"] != "socks5" || k["dialer-proxy"] != "r" {
+		t.Fatalf("SOCKS detour mapping: %v", k)
+	}
+	if p := got["p"].Spec; p["type"] != "http" || p["tls"] != true {
+		t.Fatalf("HTTPS mapping: %v", p)
+	}
+	if wg := got["wg"].Spec; wg["type"] != "wireguard" || wg["ip"] != "10.0.0.2" || wg["public-key"] != testWGPublic {
+		t.Fatalf("WireGuard endpoint mapping: %v", wg)
+	}
+}
+
+func TestImportXrayConfig(t *testing.T) {
+	config := `{"routing":{"rules":[]},"outbounds":[
+	  {"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"block"},{"protocol":"dns","tag":"dns-out"},
+	  {"protocol":"vless","tag":"proxy","settings":{"vnext":[{"address":"r.invalid","port":443,"users":[{"id":"11111111-2222-4333-8444-555555555555","encryption":"none","flow":"xtls-rprx-vision"}]}]},
+	   "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"publicKey":"` + testReality + `","fingerprint":"chrome","serverName":"www.example.invalid","shortId":"0123abcd"}}},
+	  {"protocol":"vless","tag":"xonly","settings":{"vnext":[{"address":"x.invalid","port":443,"users":[{"id":"11111111-2222-4333-8444-555555555555","encryption":"none"}]}]},
+	   "streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"x.invalid"},"xhttpSettings":{"path":"/x","mode":"auto","extra":{"xPaddingBytes":"100-1000"}}}},
+	  {"protocol":"trojan","tag":"chained","settings":{"servers":[{"address":"c.invalid","port":443,"password":"synthetic"}]},"proxySettings":{"tag":"proxy"}},
+	  {"protocol":"socks","tag":"sock","settings":{"servers":[{"address":"k.invalid","port":1080,"users":[{"user":"u","pass":"synthetic"}]}]}}
+	]}`
+	nodes, warnings := importNodes(t, config)
+	got := byName(nodes)
+	if len(nodes) != 3 || len(warnings) != 1 || !strings.Contains(warnings[0], "chained") {
+		t.Fatalf("want 3 proxies, freedom/blackhole/dns skipped and the chain warned: %d %q", len(nodes), warnings)
+	}
+	proxy := got["proxy"]
+	if proxy.Spec == nil || proxy.XrayOutbound == nil || proxy.XrayOutbound["tag"] != nil || proxy.Spec["flow"] != "xtls-rprx-vision" {
+		t.Fatalf("a lossless outbound gets both specs: %+v", proxy)
+	}
+	if x := got["xonly"]; x.Spec != nil || x.XrayOutbound == nil {
+		t.Fatalf("an outbound mihomo cannot copy exactly stays Xray-only: %+v", x)
+	}
+	if s := got["sock"].Spec; s["type"] != "socks5" || s["username"] != "u" {
+		t.Fatalf("SOCKS outbound: %v", s)
+	}
+}
+
+func TestImportWireGuardConf(t *testing.T) {
+	conf := "[Interface]\nPrivateKey = " + testWGPrivate + "\nAddress = 10.8.0.2/32\nDNS = 1.1.1.1\nJc = 4\nJmin = 40\nJmax = 70\nS1 = 0\nH1 = 1\n\n" +
+		"[Peer]\nPublicKey = " + testWGPublic + "\nAllowedIPs = 0.0.0.0/0\nEndpoint = wg.invalid:51820 # comment\nPersistentKeepalive = 25\n"
+	nodes, _ := importNodes(t, conf)
+	spec := nodes[0].Spec
+	if len(nodes) != 1 || spec["mtu"] != int64(1280) || spec["ip-version"] != "ipv4" || spec["ip"] != "10.8.0.2" || spec["persistent-keepalive"] != int64(25) {
+		t.Fatalf("WireGuard defaults: %v", spec)
+	}
+	awg, _ := spec["amnezia-wg-option"].(catalog.Config)
+	if awg["jc"] != int64(4) || awg["h1"] != int64(1) || awg["s1"] != int64(0) || nodes[0].XrayOutbound != nil {
+		t.Fatalf("AmneziaWG options and mihomo-only: %v %v", awg, nodes[0].XrayOutbound)
+	}
+	if err := catalog.CheckNodeSpec(spec); err != nil {
+		t.Fatalf("imported WireGuard fails the entry check: %v", err)
+	}
+	dual := strings.Replace(strings.Replace(conf, "Address = 10.8.0.2/32", "Address = 10.8.0.2/32, fd00::2/128\nMTU = 1400", 1), "DNS = 1.1.1.1\n", "", 1)
+	dual = strings.NewReplacer("Jc = 4\n", "", "Jmin = 40\n", "", "Jmax = 70\n", "", "S1 = 0\n", "", "H1 = 1\n", "").Replace(dual)
+	nodes, _ = importNodes(t, dual)
+	if s := nodes[0].Spec; s["ip-version"] != nil || s["ipv6"] != "fd00::2" || s["mtu"] != int64(1400) || nodes[0].XrayOutbound == nil {
+		t.Fatalf("dual-stack WireGuard: %v %v", s, nodes[0].XrayOutbound)
+	}
+	for _, bad := range []string{
+		strings.Replace(conf, testWGPrivate, "bm90LWEta2V5", 1),
+		strings.Replace(conf, "Address = 10.8.0.2/32", "Address = 10.8.0.999", 1),
+		strings.Replace(conf, testWGPublic, testWGPublic[:20], 1),
+	} {
+		_, _, err := catalog.ParseNodeImport(bad, xrayOf)
+		if err == nil || strings.Contains(err.Error(), "bm90") || strings.Contains(err.Error(), testWGPublic[:20]) {
+			t.Fatalf("a bad WireGuard config must fail without echoing keys: %v", err)
+		}
+	}
+}
+
+func TestImportOpenVPN(t *testing.T) {
+	profile := func(extra string) string {
+		return "client\ndev tun\nproto udp\nremote vpn.invalid 1194\ncipher AES-256-GCM\nauth SHA256\nauth-user-pass\n" +
+			"<ca>\n" + testPEM + "\n</ca>\n" + extra
+	}
+	nodes, _ := importNodes(t, profile("<tls-crypt>\n"+testStaticKey+"\n</tls-crypt>\n"))
+	spec := nodes[0].Spec
+	if spec["type"] != "openvpn" || spec["server"] != "vpn.invalid" || spec["port"] != int64(1194) || spec["tls-crypt"] == nil || nodes[0].XrayOutbound != nil {
+		t.Fatalf("native OpenVPN outbound: %v", spec)
+	}
+	nodes, _ = importNodes(t, profile("key-direction 1\n<tls-auth>\n"+testStaticKey+"\n</tls-auth>\n<auth-user-pass>\nuser\nsynthetic\n</auth-user-pass>\n"))
+	if s := nodes[0].Spec; s["key-direction"] != "1" || s["username"] != "user" {
+		t.Fatalf("tls-auth and inline credentials: %v", s)
+	}
+	for name, extra := range map[string]string{
+		"malformed static key": "<tls-crypt>\n-----BEGIN OpenVPN Static key V1-----\nsecret-material\n-----END OpenVPN Static key V1-----\n</tls-crypt>\n",
+		"two control keys":     "<tls-auth>\n" + testStaticKey + "\n</tls-auth>\n<tls-crypt>\n" + testStaticKey + "\n</tls-crypt>\n",
+		"tls-crypt-v2 shape":   "<tls-crypt-v2>\n" + testStaticKey + "\n</tls-crypt-v2>\n",
+		"external key file":    "tls-crypt /etc/secret/ta.key\n",
+		"unclosed tag":         "<cert>\n" + testPEM + "\n",
+		"x509 constraint":      "verify-x509-name server name\n",
+	} {
+		_, _, err := catalog.ParseNodeImport(profile(extra), xrayOf)
+		if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "0e0e") {
+			t.Errorf("%s: must be refused without echoing key material: %v", name, err)
+		}
+	}
+}
+
+func TestImportKeepsShareLinkBehaviour(t *testing.T) {
+	links := "ss://aes-128-gcm:synthetic@one.invalid:8388#One\nvless://not-a-link\nss://aes-128-gcm:synthetic@two.invalid:8388#Two\n"
+	nodes, warnings := importNodes(t, links)
+	if len(nodes) != 2 || len(warnings) != 1 || !strings.HasPrefix(warnings[0], "line 2") || strings.Contains(warnings[0], "not-a-link") {
+		t.Fatalf("a bad line is a warning: %d %q", len(nodes), warnings)
+	}
+	wrapped := base64.StdEncoding.EncodeToString([]byte(links))
+	if nodes, _ := importNodes(t, wrapped); len(nodes) != 2 {
+		t.Fatalf("base64-wrapped list: %d nodes", len(nodes))
+	}
+	if _, _, err := catalog.ParseNodeImport(strings.Repeat("a", catalog.MaxNodeImportBytes+1), xrayOf); err == nil {
+		t.Fatal("an oversized import must be refused")
+	}
+	if _, _, err := catalog.ParseNodeImport(`{"inbounds":[]}`, xrayOf); err == nil {
+		t.Fatal("JSON without outbounds must be refused")
+	}
+}
+
+func TestExportShareLinkRoundTripsAndListsLostFields(t *testing.T) {
+	specs := []catalog.Config{
+		{"name": "R", "type": "vless", "server": "r.invalid", "port": int64(443), "uuid": "11111111-2222-4333-8444-555555555555", "flow": "xtls-rprx-vision",
+			"tls": true, "servername": "www.example.invalid", "client-fingerprint": "chrome", "reality-opts": catalog.Config{"public-key": testReality, "short-id": "0123abcd"}},
+		{"name": "H", "type": "hysteria2", "server": "h.invalid", "port": int64(443), "password": "synthetic", "ports": "20000-30000", "hop-interval": "30", "sni": "h.invalid"},
+		{"name": "W", "type": "wireguard", "server": "wg.invalid", "port": int64(51820), "private-key": testWGPrivate, "public-key": testWGPublic, "ip": "10.0.0.2", "mtu": int64(1280), "udp": true},
+		{"name": "S", "type": "socks5", "server": "k.invalid", "port": int64(1080), "username": "u", "password": "synthetic", "udp": true},
+		{"name": "A", "type": "anytls", "server": "a.invalid", "port": int64(443), "password": "synthetic", "sni": "a.invalid", "udp": true},
+	}
+	for _, spec := range specs {
+		e := catalog.ExportShareLink(spec)
+		nodes, warnings, err := catalog.ParseShareLinks(e.Link)
+		if err != nil || len(warnings) != 0 || len(nodes) != 1 {
+			t.Fatalf("%s: exported link does not parse: %v %q", spec["name"], err, warnings)
+		}
+		back := nodes[0].Spec
+		for key, want := range spec {
+			if strings.Contains(strings.Join(e.LostFields, ","), key) {
+				continue
+			}
+			if got := back[key]; key != "udp" && !sameJSON(got, want) {
+				t.Errorf("%s: %s came back as %v, want %v", spec["name"], key, got, want)
+			}
+		}
+	}
+	if e := catalog.ExportShareLink(specs[1]); strings.Join(e.LostFields, ",") != "hop-interval" {
+		t.Fatalf("hop-interval has no link form: %v", e.LostFields)
+	}
+	if e := catalog.ExportShareLink(catalog.Config{"name": "O", "type": "openvpn", "ca": testPEM}); e.Link != "" || strings.Join(e.LostFields, ",") != "ca" {
+		t.Fatalf("OpenVPN has no link: %+v", e)
+	}
+}
+
+func sameJSON(a, b any) bool {
+	x, e1 := catalog.CanonicalJSON(a)
+	y, e2 := catalog.CanonicalJSON(b)
+	return e1 == nil && e2 == nil && x == y
+}

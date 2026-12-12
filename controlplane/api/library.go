@@ -35,9 +35,11 @@ func (s *Server) ensureLibrary(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, libraryView{ID(id)})
 }
 
-// importOwnNodes stores pasted share links as own nodes. pick also adds
-// them to the library ("导入并加入节点库"); without it they only run alone
-// ("仅导入"). Lines that cannot be read are reported, not imported.
+// importOwnNodes stores pasted share links, or a sing-box or Xray JSON
+// config, a WireGuard/AmneziaWG .conf or an OpenVPN .ovpn, as own nodes.
+// pick also adds them to the library ("导入并加入节点库"); without it they
+// only run alone ("仅导入"). Items that cannot be read are reported, not
+// imported.
 func (s *Server) importOwnNodes(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Content string `json:"content"`
@@ -46,7 +48,7 @@ func (s *Server) importOwnNodes(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req, maxJSON) {
 		return
 	}
-	nodes, warnings, err := catalog.ParseShareLinks(req.Content)
+	nodes, warnings, err := catalog.ParseNodeImport(req.Content, xrayOf)
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, "SourceRejected", err.Error())
 		return

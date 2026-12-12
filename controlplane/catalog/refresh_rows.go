@@ -131,16 +131,28 @@ func prepareNodes(nodes []SubscriptionNode) ([]preparedNode, error) {
 	return out, nil
 }
 
-func applyNodes(ctx context.Context, tx *sql.Tx, profileID int64, plan IdentityPlan, nodes []preparedNode, inserted map[int]int64) (map[string]int64, error) {
+// applyNodes writes the plan. A matched node the user patched keeps its
+// patch; when its upstream spec changed beyond a rename it is flagged for
+// review until the user confirms it (needsReview=false), and the flagged
+// IDs are reported.
+func applyNodes(ctx context.Context, tx *sql.Tx, profileID int64, plan IdentityPlan, nodes []preparedNode, report *RefreshReport) (map[string]int64, error) {
 	ids := map[string]int64{}
+	inserted := report.Inserted
 	for _, i := range plan.matchOrder {
 		m, n := plan.Matched[i], nodes[i]
 		k := n.identity
-		err := changeRow(ctx, tx, `UPDATE nodes SET type=?,upstream_name=?,upstream_id=COALESCE(?,upstream_id),fp_full=?,fp_core=?,
+		review, err := reviewAfterRefresh(ctx, tx, m.ID, n.spec)
+		if err != nil {
+			return nil, err
+		}
+		err = changeRow(ctx, tx, `UPDATE nodes SET type=?,upstream_name=?,upstream_id=COALESCE(?,upstream_id),fp_full=?,fp_core=?,
             mihomo_spec=?,xray_outbound=?,caps=?,engine=CASE WHEN ? IS NULL AND engine LIKE 'auto%' THEN 'auto:xray' ELSE engine END,
-            stale=0,needs_review=0 WHERE id=?`, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.caps, n.spec, m.ID)
+            stale=0,needs_review=? WHERE id=?`, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.caps, n.spec, review, m.ID)
 		if err != nil {
 			return nil, fmt.Errorf("update matched node %d: %w", m.ID, err)
+		}
+		if review {
+			report.ReviewNodeIDs = append(report.ReviewNodeIDs, m.ID)
 		}
 		ids[k.Name] = m.ID
 	}
@@ -172,6 +184,9 @@ func applyNodes(ctx context.Context, tx *sql.Tx, profileID int64, plan IdentityP
 	for _, id := range plan.Stale {
 		if err := changeRow(ctx, tx, `UPDATE nodes SET stale=1,needs_review=? WHERE id=?`, review[id], id); err != nil {
 			return nil, err
+		}
+		if review[id] {
+			report.ReviewNodeIDs = append(report.ReviewNodeIDs, id)
 		}
 	}
 	return ids, nil
@@ -238,4 +253,37 @@ func replaceSourceLayers(ctx context.Context, tx *sql.Tx, profileID int64, sub S
 		}
 	}
 	return nil
+}
+
+// reviewAfterRefresh tells whether a matched node needs the user's review:
+// it has a patch and its upstream spec changed beyond a rename, or it was
+// flagged before and not confirmed yet. Specs are compared as values, as
+// stored rows need not be canonical.
+func reviewAfterRefresh(ctx context.Context, tx *sql.Tx, id int64, incoming *string) (bool, error) {
+	var patched, flagged bool
+	var stored *string
+	err := tx.QueryRowContext(ctx, `SELECT user_patch IS NOT NULL,needs_review,mihomo_spec FROM nodes WHERE id=?`, id).Scan(&patched, &flagged, &stored)
+	if err != nil || !patched {
+		return false, err
+	}
+	same, err := sameUpstream(stored, incoming)
+	return flagged || !same, err
+}
+
+func sameUpstream(a, b *string) (bool, error) {
+	if a == nil || b == nil {
+		return a == b, nil
+	}
+	var canonical [2]string
+	for i, raw := range []string{*a, *b} {
+		cfg, err := decodeConfig(raw)
+		if err != nil {
+			return false, fmt.Errorf("decode upstream spec: %w", err)
+		}
+		delete(cfg, "name")
+		if canonical[i], err = CanonicalJSON(cfg); err != nil {
+			return false, err
+		}
+	}
+	return canonical[0] == canonical[1], nil
 }

@@ -65,9 +65,12 @@ func (opts RefreshOptions) beforeCommit(ctx context.Context) (func(), error) {
 // RefreshReport identifies the matching decisions and allocated node IDs.
 type RefreshReport struct {
 	IdentityPlan
-	Inserted   map[int]int64
-	Warnings   []string
-	RawRelPath string
+	Inserted map[int]int64
+	// ReviewNodeIDs are the nodes left for the user to confirm: patched
+	// nodes whose upstream changed, and removed nodes kept for review.
+	ReviewNodeIDs []int64
+	Warnings      []string
+	RawRelPath    string
 }
 
 type refreshSource struct {
@@ -343,7 +346,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		if err != nil {
 			return err
 		}
-		nameIDs, err := applyNodes(ctx, tx, t.sourceID, plan, incoming, report.Inserted)
+		nameIDs, err := applyNodes(ctx, tx, t.sourceID, plan, incoming, &report)
 		if err != nil {
 			return err
 		}

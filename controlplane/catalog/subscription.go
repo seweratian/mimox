@@ -115,6 +115,10 @@ const (
 	capabilityExport
 )
 
+// NativeNode is a node from a native spec and the Xray outbound, if any,
+// that runs the same node.
+func NativeNode(spec, xray Config) SubscriptionNode { return nativeSubscriptionNode(spec, xray) }
+
 func nativeSubscriptionNode(spec, xray Config) SubscriptionNode {
 	name, _ := spec["name"].(string)
 	proto, _ := spec["type"].(string)

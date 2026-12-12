@@ -106,6 +106,9 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 				spec["mtu"] = 1280
 			}
 		}
+		if front, ok := spec[catalog.FrontProxyKey].(catalog.Config); ok {
+			proxies = append(proxies, frontProxy(spec, front, taken))
+		}
 		proxies = append(proxies, spec)
 	}
 	dialTargets := map[string]bool{}
@@ -180,6 +183,27 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	if m.AllowLan && m.LanUser == nil {
 		g.fail("允许局域网连接时必须设置认证（SPEC F-SET-1）")
 	}
+}
+
+// frontProxy expands a node's embedded front proxy into its own outbound,
+// named after the node's final name ("<节点名> · 前置") and in no group,
+// and points the node's dialer-proxy at it. Built at every compile, it
+// follows renames and also runs for a library's single node.
+func frontProxy(spec, front catalog.Config, taken map[string]bool) catalog.Config {
+	stem := text(spec["name"]) + " · 前置"
+	name := stem
+	for i := 2; taken[name] || policy.Builtin(name); i++ {
+		name = fmt.Sprintf("%s %d", stem, i)
+	}
+	taken[name] = true
+	out := copyMap(front)
+	out["name"] = name
+	if out["type"] == "socks5" {
+		out["udp"] = true
+	}
+	delete(spec, catalog.FrontProxyKey)
+	spec["dialer-proxy"] = name
+	return out
 }
 
 func providers(in map[string]catalog.Config) catalog.Config {

@@ -84,21 +84,8 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, id int64) (Snapshot, error) {
 		if err := r.Scan(&n.ID, &n.OwnerProfile, &n.Source, &n.Type, &n.UpstreamName, &n.Engine, &n.Remark, &spec, &patch, &xray, &n.Stale, &n.SortOrder); err != nil {
 			return err
 		}
-		for _, field := range []struct {
-			raw  *string
-			dest *Config
-			name string
-		}{
-			{spec, &n.MihomoSpec, "mihomo_spec"}, {patch, &n.UserPatch, "user_patch"}, {xray, &n.XrayOutbound, "xray_outbound"},
-		} {
-			if field.raw == nil {
-				continue
-			}
-			cfg, err := decodeConfig(*field.raw)
-			if err != nil {
-				return fmt.Errorf("node %d %s: %w", n.ID, field.name, err)
-			}
-			*field.dest = cfg
+		if err := n.decodeConfigs(spec, patch, xray); err != nil {
+			return err
 		}
 		s.Nodes = append(s.Nodes, n)
 		return nil
