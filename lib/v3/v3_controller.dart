@@ -875,6 +875,7 @@ class V3Controller extends ChangeNotifier {
     bool? needsReview,
   }) async {
     var ok = false;
+    Object? reloadError;
     await _guard(() async {
       await api.updateNode(
         nodeId,
@@ -886,11 +887,20 @@ class V3Controller extends ChangeNotifier {
         engine: engine,
         needsReview: needsReview,
       );
-      // Every list that shows the node (the library, open subscription
-      // cards, the proxies page's favourites) reads it again.
-      await _loadProfiles();
       ok = true;
+      // A failed cache read must not report a committed write as failed:
+      // the caller must not retry an update that the daemon already saved.
+      try {
+        await _loadProfiles();
+      } catch (e) {
+        reloadError = e;
+      }
     });
+    if (ok && reloadError != null && !_disposed) {
+      lastError = reloadError.toString();
+      lastErrorCode = 'RefreshFailed';
+      _notify();
+    }
     return ok;
   }
 

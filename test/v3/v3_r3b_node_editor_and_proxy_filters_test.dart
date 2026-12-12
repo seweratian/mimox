@@ -55,6 +55,7 @@ class _Api implements V3Api {
   final own = ['7', '9'];
   final remarks = <String, String>{};
   var reviewOnRefresh = <String>[];
+  String? failProfileDetail;
   var active = false;
 
   /// Thrown by the next create, delete or export.
@@ -153,18 +154,22 @@ class _Api implements V3Api {
   ];
 
   @override
-  Future<V3ProfileDetail> profileDetail(String profileId) async =>
-      V3ProfileDetail.fromJson({
-        'profile': {
-          'id': profileId,
-          'name': profileId == _lib ? '节点库' : 'Airport',
-          'kind': profileId == _lib ? 'library' : 'subscription',
-        },
-        'nodes': [
-          if (profileId == _sub) ...[_node('1'), _node('2')],
-        ],
-        if (profileId == _lib) 'ownNodes': [for (final id in own) _node(id)],
-      });
+  Future<V3ProfileDetail> profileDetail(String profileId) async {
+    if (profileId == failProfileDetail) {
+      throw V3ApiException(503, 'Unavailable', 'test profile detail failure');
+    }
+    return V3ProfileDetail.fromJson({
+      'profile': {
+        'id': profileId,
+        'name': profileId == _lib ? '节点库' : 'Airport',
+        'kind': profileId == _lib ? 'library' : 'subscription',
+      },
+      'nodes': [
+        if (profileId == _sub) ...[_node('1'), _node('2')],
+      ],
+      if (profileId == _lib) 'ownNodes': [for (final id in own) _node(id)],
+    });
+  }
 
   @override
   Future<V3NodeDetail> nodeDetail(String nodeId) async {
@@ -566,6 +571,9 @@ void main() {
       expect(patchOf(h2, (d) => d.path = '/new'), {
         'h2-opts': {'path': '/new'},
       });
+      expect(patchOf(h2, (d) => d.host = ''), {
+        'h2-opts': {'host': ['b.example']},
+      });
     });
 
     test('a network the form does not know stays as it is', () {
@@ -606,6 +614,94 @@ void main() {
           'plugin-opts': null,
         }, reason: plugin);
       }
+    });
+
+    test('clearing feature maps uses whole-value RFC 7386 nulls', () {
+      const obfs = {
+        'name': 'n',
+        'type': 'ss',
+        'server': 'a.invalid',
+        'port': 8388,
+        'cipher': 'aes-256-gcm',
+        'password': 'x',
+        'plugin': 'obfs',
+        'plugin-opts': {
+          'mode': 'http',
+          'host': 'a.example',
+          'future-option': true,
+        },
+      };
+      expect(patchOf(obfs, (d) => d.ssObfs = ''), {
+        'plugin': null,
+        'plugin-opts': null,
+      });
+
+      const front = {
+        ...vless,
+        'x-front-proxy': {
+          'type': 'http',
+          'server': 'front.invalid',
+          'port': 1080,
+          'tls': false,
+          'username': '',
+          'password': '',
+        },
+      };
+      expect(patchOf(front, (d) => d.frontType = ''), {
+        'x-front-proxy': null,
+      });
+
+      const reality = {
+        ...vless,
+        'tls': true,
+        'servername': 'www.example.com',
+        'reality-opts': {'public-key': 'PBK', 'future-option': true},
+      };
+      expect(patchOf(reality, (d) => d.sec = NodeSec.tls), {
+        'reality-opts': null,
+      });
+
+      const ech = {
+        ...vless,
+        'tls': true,
+        'ech-opts': {
+          'enable': true,
+          'config': 'abc',
+          'future-option': true,
+        },
+      };
+      expect(patchOf(ech, (d) => d.echEnable = false), {
+        'ech-opts': null,
+      });
+
+      const xhttp = {
+        ...vless,
+        'network': 'xhttp',
+        'xhttp-opts': {
+          'path': '/x',
+          'mode': 'auto',
+          'future-option': true,
+        },
+      };
+      expect(patchOf(xhttp, (d) => d.net = NodeNet.tcp), {
+        'network': null,
+        'xhttp-opts': null,
+      });
+
+      const wg = {
+        'name': 'wg',
+        'type': 'wireguard',
+        'server': 'wg.invalid',
+        'port': 51820,
+        'private-key': 'x',
+        'public-key': 'y',
+        'ip': '10.0.0.2',
+        'allowed-ips': ['0.0.0.0/0'],
+        'amnezia-wg-option': {'jc': 1, 'future-option': true},
+      };
+      expect(patchOf(wg, (d) => d.awg['jc'] = ''), {
+        'amnezia-wg-option': null,
+      });
     });
 
     test('a Host edit keeps the other headers; HTTP keeps its other paths', () {
@@ -651,6 +747,13 @@ void main() {
         'http-opts': {
           'headers': {
             'Host': ['h3.example', 'h2.example'],
+          },
+        },
+      });
+      expect(patchOf(http, (d) => d.host = ''), {
+        'http-opts': {
+          'headers': {
+            'Host': ['h2.example'],
           },
         },
       });
@@ -772,6 +875,28 @@ void main() {
       expect(sub.problem, tr('请填写服务器地址'));
       final own = edit('user')..draft.server = 'b.invalid';
       expect(own.problem, tr('UUID 格式不对'));
+
+      final badReality = {
+        ...bad,
+        'tls': true,
+        'servername': 'www.example.com',
+        'reality-opts': {'public-key': 'PBK'},
+      };
+      final realityEdit = V3NodeEdit(
+        V3NodeDetail.fromJson({
+          'id': '2',
+          'name': 'n',
+          'type': 'vless',
+          'source': 'subscription',
+          'engine': 'auto',
+          'mihomoSpec': badReality,
+        }),
+      );
+      realityEdit.draft.sni = '';
+      expect(
+        realityEdit.problem,
+        tr('REALITY 需要填写 SNI（伪装的网站域名）'),
+      );
     });
   });
 
@@ -791,6 +916,11 @@ void main() {
       d.hopInterval = '30-60';
       expect(d.problem, isNull);
       expect(d.toSpec()['hop-interval'], '30-60');
+      d.hopInterval = '30-999999999999999999999999';
+      expect(
+        d.problem,
+        tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'),
+      );
       for (final bad in ['3', '60-30', 'x', '30s', '-5']) {
         d.hopInterval = bad;
         expect(d.problem, tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'), reason: bad);
@@ -830,6 +960,10 @@ void main() {
         );
       }
       expect((wg()..wgAddress6 = 'fd00::2').problem, isNull);
+      expect(
+        (wg()..wgAddress6 = '::ffff:192.0.2.1').problem,
+        tr('本机 IPv6 地址不对，例如 fd00::2'),
+      );
       expect(
         (wg()..wgAddress6 = '10.0.0.3').problem,
         tr('本机 IPv6 地址不对，例如 fd00::2'),
@@ -871,6 +1005,18 @@ void main() {
       );
     });
   });
+
+  test(
+    'a committed node update stays successful when a cache refresh fails',
+    () async {
+      final api = _Api();
+      final c = await _start(api);
+      api.failProfileDetail = _lib;
+      expect(await c.updateNode('1', remark: 'Saved'), isTrue);
+      expect(api.updates.single['remark'], 'Saved');
+      expect(c.lastErrorCode, 'RefreshFailed');
+    },
+  );
 
   test(
     'a remark or favourite reaches every list that shows the node',

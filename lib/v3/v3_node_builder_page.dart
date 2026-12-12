@@ -217,8 +217,9 @@ class V3NodeEdit {
   /// mimoxd to judge, and only what the user broke blocks the save. A new
   /// or own node is checked whole.
   String? get problem {
-    final p = draft.problem;
-    return detail.node.source != 'user' && p == draft.originProblem ? null : p;
+    if (detail.node.source == 'user') return draft.problem;
+    final original = draft.originProblems.toSet();
+    return draft.problems.where((p) => !original.contains(p)).firstOrNull;
   }
 
   /// The new userPatch; null when the edit gives back the upstream spec.

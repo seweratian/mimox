@@ -186,9 +186,9 @@ class V3NodeDraft {
   /// only what differs from it (see [applyTo]).
   Map<String, Object?>? _origin;
 
-  /// The node's first problem as it was read, which an edit of an
-  /// upstream node leaves for mimoxd to judge.
-  String? originProblem;
+  /// Every problem the node already had when it was read. An edit of an
+  /// upstream node may keep these, but cannot introduce another.
+  List<String> originProblems = const [];
 
   /// Reads a stored spec back into the form. Fields the form does not show
   /// stay in the spec and come back through [applyTo].
@@ -345,7 +345,7 @@ class V3NodeDraft {
     d.normalize();
     d
       .._origin = d.toSpec()
-      ..originProblem = d.problem;
+      ..originProblems = List.unmodifiable(d.problems);
     return d;
   }
 
@@ -405,86 +405,106 @@ class V3NodeDraft {
 
   /// The first field the form can see is missing or malformed, or null.
   /// Everything else mimoxd checks on save and explains in its answer.
-  String? get problem {
-    if (server.trim().isEmpty) return tr('请填写服务器地址');
+  String? get problem => problems.firstOrNull;
+
+  /// All errors the form can see, in display order. Comparing this list
+  /// with [originProblems] lets an upstream edit keep old defects without
+  /// masking a new one later in the form.
+  List<String> get problems {
+    final found = <String>[];
+    void add(String message) => found.add(message);
+
+    if (server.trim().isEmpty) add(tr('请填写服务器地址'));
     final p = int.tryParse(port.trim());
-    if (p == null || p <= 0 || p > 65535) return tr('端口要在 1–65535 之间');
+    if (p == null || p <= 0 || p > 65535) {
+      add(tr('端口要在 1–65535 之间'));
+    }
+
     switch (proto) {
       case NodeProto.vless || NodeProto.vmess:
-        if (!_uuid.hasMatch(uuid.trim())) return tr('UUID 格式不对');
+        if (!_uuid.hasMatch(uuid.trim())) add(tr('UUID 格式不对'));
       case NodeProto.tuic:
-        if (!_uuid.hasMatch(uuid.trim())) return tr('UUID 格式不对');
-        if (password.isEmpty) return tr('请填写密码');
+        if (!_uuid.hasMatch(uuid.trim())) add(tr('UUID 格式不对'));
+        if (password.isEmpty) add(tr('请填写密码'));
       case NodeProto.shadowsocks:
-        if (ssCipher != 'none' && password.isEmpty) return tr('请填写密码');
+        if (ssCipher != 'none' && password.isEmpty) add(tr('请填写密码'));
       case NodeProto.trojan || NodeProto.anytls:
-        if (password.isEmpty) return tr('请填写密码');
+        if (password.isEmpty) add(tr('请填写密码'));
       case NodeProto.hysteria2:
-        if (password.isEmpty) return tr('请填写密码');
+        if (password.isEmpty) add(tr('请填写密码'));
         final hop = hopInterval.trim();
         if (hop.isNotEmpty) {
-          final m = RegExp(r'^(\d+)(?:-(\d+))?$').firstMatch(hop);
-          final low = int.tryParse(m?[1] ?? '') ?? 0;
-          final high = int.tryParse(m?[2] ?? '') ?? low;
-          if (low < 5 || high < low) {
-            return tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60');
+          final m = RegExp(r'^(\\d+)(?:-(\\d+))?$').firstMatch(hop);
+          final low = int.tryParse(m?.group(1) ?? '');
+          final high = m == null || m.group(2) == null
+              ? low
+              : int.tryParse(m.group(2)!);
+          if (low == null || low < 5 || high == null || high < low) {
+            add(tr('跳跃间隔要写成至少 5 秒的整数或范围，例如 30 或 30-60'));
+          } else if (hopPorts.trim().isEmpty) {
+            add(tr('设置跳跃间隔时需要填写端口跳跃'));
           }
-          if (hopPorts.trim().isEmpty) return tr('设置跳跃间隔时需要填写端口跳跃');
         }
       case NodeProto.wireguard:
-        if (wgPrivateKey.trim().isEmpty) return tr('请填写本机私钥');
-        if (wgPeerPublicKey.trim().isEmpty) return tr('请填写对端公钥');
+        if (wgPrivateKey.trim().isEmpty) add(tr('请填写本机私钥'));
+        if (wgPeerPublicKey.trim().isEmpty) add(tr('请填写对端公钥'));
         if (wgAddress4.trim().isEmpty && wgAddress6.trim().isEmpty) {
-          return tr('请填写本机 IPv4 或 IPv6 地址，例如 10.0.0.2');
+          add(tr('请填写本机 IPv4 或 IPv6 地址，例如 10.0.0.2'));
         }
         if (wgAddress4.trim().isNotEmpty &&
             !_interfaceAddress(wgAddress4.trim(), v6: false)) {
-          return tr('本机 IPv4 地址不对，例如 10.0.0.2');
+          add(tr('本机 IPv4 地址不对，例如 10.0.0.2'));
         }
         if (wgAddress6.trim().isNotEmpty &&
             !_interfaceAddress(wgAddress6.trim(), v6: true)) {
-          return tr('本机 IPv6 地址不对，例如 fd00::2');
+          add(tr('本机 IPv6 地址不对，例如 fd00::2'));
         }
-        if (allowedIps.isEmpty) return tr('请填写允许的 IP，例如 0.0.0.0/0, ::/0');
-        if (!allowedIps.every(_isCidr)) {
-          return tr('允许的 IP 要写成 CIDR，例如 10.0.0.0/8');
+        if (allowedIps.isEmpty) {
+          add(tr('请填写允许的 IP，例如 0.0.0.0/0, ::/0'));
+        } else if (!allowedIps.every(_isCidr)) {
+          add(tr('允许的 IP 要写成 CIDR，例如 10.0.0.0/8'));
         }
         if (wgReserved.trim().isNotEmpty && reserved == null) {
-          return tr('Reserved 要写成 3 个 0–255 的整数，例如 1,2,3');
+          add(tr('Reserved 要写成 3 个 0–255 的整数，例如 1,2,3'));
         }
         for (final MapEntry(key: k, value: limit) in _awgLimits.entries) {
           final v = awg[k]!.trim();
           final n = int.tryParse(v);
           if (v.isNotEmpty && (n == null || n < 0 || n > limit)) {
-            return tr('AmneziaWG {0} 要填 0–{1} 的整数', [k.toUpperCase(), limit]);
+            add(tr('AmneziaWG {0} 要填 0–{1} 的整数', [k.toUpperCase(), limit]));
           }
         }
         final jmin = int.tryParse(awg['jmin']!.trim());
         final jmax = int.tryParse(awg['jmax']!.trim());
         if (jmin != null && jmax != null && jmin > jmax) {
-          return tr('AmneziaWG JMIN 不能大于 JMAX');
+          add(tr('AmneziaWG JMIN 不能大于 JMAX'));
         }
       case NodeProto.openvpn:
         if (!ovpnCa.contains('-----BEGIN')) {
-          return tr('OpenVPN 需要填写有效的 CA 证书（PEM 格式）');
+          add(tr('OpenVPN 需要填写有效的 CA 证书（PEM 格式）'));
         }
         if (ovpnCert.trim().isEmpty != ovpnKey.trim().isEmpty) {
-          return tr('客户端证书（cert）和私钥（key）必须同时提供');
+          add(tr('客户端证书（cert）和私钥（key）必须同时提供'));
         }
-        if (!ovpnHasAuth) return tr('OpenVPN 需要填写「用户名」或「客户端证书 + 私钥」');
+        if (!ovpnHasAuth) {
+          add(tr('OpenVPN 需要填写「用户名」或「客户端证书 + 私钥」'));
+        }
       case NodeProto.socks5 || NodeProto.http:
     }
+
     if (usesReality) {
-      if (realityPublicKey.trim().isEmpty) return tr('请填写 REALITY 公钥');
-      if (sni.trim().isEmpty) return tr('REALITY 需要填写 SNI（伪装的网站域名）');
+      if (realityPublicKey.trim().isEmpty) add(tr('请填写 REALITY 公钥'));
+      if (sni.trim().isEmpty) {
+        add(tr('REALITY 需要填写 SNI（伪装的网站域名）'));
+      }
     }
     if (frontType.isNotEmpty) {
       final fp = int.tryParse(frontPort.trim());
       if (frontServer.trim().isEmpty || fp == null || fp <= 0 || fp > 65535) {
-        return tr('前置代理需要服务器地址和 1–65535 的端口');
+        add(tr('前置代理需要服务器地址和 1–65535 的端口'));
       }
     }
-    return null;
+    return found;
   }
 
   /// The mihomo spec the form describes.
@@ -652,15 +672,22 @@ class V3NodeDraft {
           ..['http-opts'] = {
             if (httpMethod.isNotEmpty) 'method': httpMethod,
             'path': [path.trim().isEmpty ? '/' : path.trim(), ...morePaths],
-            if (host.trim().isNotEmpty)
+            if (host.trim().isNotEmpty || moreHosts.isNotEmpty)
               'headers': {
-                'Host': [host.trim(), ...moreHosts],
+                'Host': [
+                  if (host.trim().isNotEmpty) host.trim(),
+                  ...moreHosts,
+                ],
               },
           };
       case NodeNet.h2:
         s['network'] = 'h2';
         opts('h2-opts', {
-          if (host.trim().isNotEmpty) 'host': [host.trim(), ...moreHosts],
+          if (host.trim().isNotEmpty || moreHosts.isNotEmpty)
+            'host': [
+              if (host.trim().isNotEmpty) host.trim(),
+              ...moreHosts,
+            ],
           if (path.trim().isNotEmpty) 'path': path.trim(),
         });
       case NodeNet.xhttp:
@@ -686,8 +713,31 @@ class V3NodeDraft {
   /// it was read: a field the form writes as it read it keeps the node's
   /// own value (an explicit false, an omitted default, a header or plugin
   /// the form does not show), so an edit touches only what the user did.
-  Map<String, Object?> applyTo(Map<String, dynamic> effective) =>
-      _carry(effective, _origin ?? const {}, toSpec());
+  Map<String, Object?> applyTo(Map<String, dynamic> effective) {
+    final origin = _origin ?? const <String, Object?>{};
+    final next = toSpec();
+    final out = _carry(effective, origin, next);
+
+    // These mappings are single feature scopes, not independently useful
+    // extension bags. Turning the feature off must remove the whole map;
+    // otherwise hidden keys can leave an invalid partial feature behind.
+    for (final key in const [
+      'x-front-proxy',
+      'plugin-opts',
+      'reality-opts',
+      'ech-opts',
+      'xhttp-opts',
+      'amnezia-wg-option',
+    ]) {
+      if (origin.containsKey(key) && !next.containsKey(key)) out.remove(key);
+    }
+    if (origin.containsKey('plugin') && !next.containsKey('plugin')) {
+      out
+        ..remove('plugin')
+        ..remove('plugin-opts');
+    }
+    return out;
+  }
 
   static final _uuid = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
@@ -697,8 +747,15 @@ class V3NodeDraft {
 /// An IP address of its family; with [prefix], one with a prefix length.
 bool _isAddress(String s, {required bool v6}) {
   try {
-    v6 ? Uri.parseIPv6Address(s) : Uri.parseIPv4Address(s);
-    return v6 ? s.contains(':') : true;
+    if (!v6) {
+      Uri.parseIPv4Address(s);
+      return true;
+    }
+    final bytes = Uri.parseIPv6Address(s);
+    // netip.Addr.Is4In6 is rejected by mimoxd for an IPv6 interface.
+    return !(bytes.take(10).every((b) => b == 0) &&
+        bytes[10] == 0xff &&
+        bytes[11] == 0xff);
   } on FormatException {
     return false;
   }
