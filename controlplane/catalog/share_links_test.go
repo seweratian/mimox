@@ -1,0 +1,167 @@
+package catalog
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestParseShareLinksReadsOwnNodeSchemesAndReportsBadLines(t *testing.T) {
+	text := strings.Join([]string{
+		"socks5://dXNlcjpwYXNz@s.invalid:1080#Socks",
+		"https://u:p@h.invalid:443#Web",
+		"anytls://secret@a.invalid:443?sni=x.invalid&insecure=1#Any",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/32,fd00::2/128&reserved=1,2,3&mtu=1420#WG",
+		"wg://" + wgPrivate + "@w.invalid:51820#NoPeer",
+		"ss://aes-128-gcm:synthetic@s.invalid:8388#SS",
+	}, "\n")
+	nodes, warnings, err := ParseShareLinks(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 5 || len(warnings) != 1 || !strings.HasPrefix(warnings[0], "line 5:") {
+		t.Fatalf("nodes %d, warnings %v", len(nodes), warnings)
+	}
+	want := []struct{ name, kind, key, value string }{
+		{"Socks", "socks5", "username", "user"},
+		{"Web", "http", "tls", "true"},
+		{"Any", "anytls", "skip-cert-verify", "true"},
+		{"WG", "wireguard", "ipv6", "fd00::2"},
+		{"SS", "ss", "cipher", "aes-128-gcm"},
+	}
+	for i, w := range want {
+		n := nodes[i]
+		if n.Name != w.name || n.Type != w.kind || subscriptionText(n.Spec[w.key]) != w.value {
+			t.Errorf("node %d: %s %s %v", i, n.Name, n.Type, n.Spec)
+		}
+	}
+	if _, _, err := ParseShareLinks("proxies: []"); err == nil {
+		t.Fatal("a YAML document is not a share link")
+	}
+}
+
+const (
+	wgPrivate = "cHJpdmF0ZS1rZXktZml4dHVyZS0zMi1ieXRlcy0tLS0="
+	wgPublic  = "cHVibGljLWtleS1maXh0dXJlLTMyLWJ5dGVzLS0tLS0="
+)
+
+func TestWireGuardLinksAreCheckedStrictly(t *testing.T) {
+	short := "c2hvcnQta2V5" // "short-key", not 32 bytes
+	bad := []string{
+		"wg://" + short + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/32",
+		"wg://not*base64@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/32",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + short + "&address=10.0.0.2/32",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&presharedkey=" + short + "&address=10.0.0.2/32",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.300/32",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/33",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=fd00::2/129",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/32,10.0.0.3/32",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/32&mtu=100",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/32&mtu=70000",
+		"wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=10.0.0.2/32&mtu=x",
+	}
+	for _, link := range bad {
+		nodes, warnings, _ := ParseShareLinks(link)
+		if len(nodes) != 0 || len(warnings) != 1 {
+			t.Errorf("accepted %q: %v", link, nodes)
+			continue
+		}
+		for _, secret := range []string{wgPrivate, wgPublic, short, "not*base64"} {
+			if strings.Contains(warnings[0], secret) {
+				t.Errorf("warning leaks a key: %s", warnings[0])
+			}
+		}
+	}
+	nodes, _, err := ParseShareLinks("wg://" + wgPrivate + "@w.invalid:51820?publickey=" + wgPublic + "&address=fd00::2&mtu=1280")
+	if err != nil || len(nodes) != 1 || nodes[0].Spec["mtu"] != int64(1280) || nodes[0].Spec["private-key"] != wgPrivate {
+		t.Fatalf("a valid link: %v %v", nodes, err)
+	}
+}
+
+func TestImportOwnNodesDoesNotDuplicateAndPicksOnRequest(t *testing.T) {
+	s := openTestStore(t)
+	nodes, _, err := ParseShareLinks("ss://aes-128-gcm:synthetic@s.invalid:8388#SS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, first, err := s.ImportOwnNodes(t.Context(), nodes, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, second, err := s.ImportOwnNodes(t.Context(), nodes, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != lib || first[0] != second[0] {
+		t.Fatalf("re-import made another node: %v %v", first, second)
+	}
+	d, err := s.Detail(t.Context(), lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.OwnNodes) != 1 || len(d.Nodes) != 1 || d.OwnNodes[0].Source != "user" || !d.OwnNodes[0].InLibrary {
+		t.Fatalf("library detail: %+v", d)
+	}
+}
+
+func TestFirstPickMakesTheLibrary(t *testing.T) {
+	s := openTestStore(t)
+	var nodeID int64
+	err := s.Write(t.Context(), func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(t.Context(), `INSERT INTO profiles(kind,name,url) VALUES('subscription','Airport','https://example.invalid/s')`)
+		if err != nil {
+			return err
+		}
+		sub, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		res, err = tx.ExecContext(t.Context(), `INSERT INTO nodes(owner_profile,source,type,upstream_name,fp_full,fp_core)
+            VALUES(?,'subscription','ss','A','f1','c1')`, sub)
+		if err != nil {
+			return err
+		}
+		nodeID, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddLibraryPick(t.Context(), nodeID); err != nil {
+		t.Fatal(err)
+	}
+	var libraries, picked int
+	err = s.Read(t.Context(), func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM profiles WHERE kind='library'`).Scan(&libraries); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM library_picks WHERE node_id=?`, nodeID).Scan(&picked)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if libraries != 1 || picked != 1 {
+		t.Fatalf("after the first pick: %d libraries, %d picks", libraries, picked)
+	}
+}
+
+func TestSingleNodeMustBeTheUsersOwn(t *testing.T) {
+	s := openTestStore(t)
+	lib, err := s.EnsureLibrary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var node int64
+	err = s.Write(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `INSERT INTO nodes(owner_profile,source,type,upstream_name,fp_full,fp_core)
+            VALUES(?,'subscription','ss','n','f','c') RETURNING id`, lib).Scan(&node)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	solo := &node
+	if err := s.PatchProfile(t.Context(), lib, ProfilePatch{SoloNode: &solo}); !errors.Is(err, ErrInvalidEdit) {
+		t.Fatalf("a library node not from the user runs alone: %v", err)
+	}
+}

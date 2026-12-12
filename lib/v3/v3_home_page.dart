@@ -246,7 +246,7 @@ class _CompactHome extends StatelessWidget {
                   ],
                 ),
               ),
-              if (c.profiles.isEmpty) ...[
+              if (!c.hasRunnableProfile) ...[
                 const SizedBox(height: 12),
                 Text(
                   tr('先在“配置”页导入订阅或文件'),

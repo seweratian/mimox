@@ -338,8 +338,35 @@ func columnValue(c column, v any) (any, error) {
 	return nil, errors.New("unexpected database type")
 }
 
+func rowID(v any) (int64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	id, err := n.Int64()
+	return id, err == nil
+}
+
 func validateNodeReferences(c backupContents) error {
 	ids := map[int64]bool{}
+	owned := map[int64]bool{} // the library's own nodes, by ID
+	var library *int64
+	for _, row := range c.tables["profiles"] {
+		if row["kind"] != "library" {
+			if row["soloNode"] != nil {
+				return errors.New("only the node library runs a single node")
+			}
+			continue
+		}
+		if library != nil {
+			return errors.New("backup has more than one node library")
+		}
+		id, ok := rowID(row["id"])
+		if !ok {
+			return errors.New("invalid profile ID in backup")
+		}
+		library = &id
+	}
 	for _, row := range c.tables["nodes"] {
 		n, ok := row["id"].(json.Number)
 		if !ok {
@@ -350,6 +377,17 @@ func validateNodeReferences(c backupContents) error {
 			return errors.New("invalid or duplicate node ID in backup")
 		}
 		ids[id] = true
+		if owner, ok := rowID(row["ownerProfile"]); ok && library != nil && owner == *library && row["source"] == "user" {
+			owned[id] = true
+		}
+	}
+	for _, row := range c.tables["profiles"] {
+		if row["kind"] != "library" || row["soloNode"] == nil {
+			continue
+		}
+		if id, ok := rowID(row["soloNode"]); !ok || !owned[id] {
+			return errors.New("the library's single node must be one of its own nodes")
+		}
 	}
 	check := func(ref catalog.Member) error {
 		if ref.Node != nil && !ids[*ref.Node] {

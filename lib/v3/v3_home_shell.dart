@@ -33,17 +33,22 @@ bool isLandscapePhone(BuildContext context) {
   return !isWideLayout(context) && (sz.width > sz.height || sz.width >= 560);
 }
 
+/// The workbench pages; the interface mode shows some of them.
+enum _Tab { home, proxies, profiles, connections, settings }
+
 class _Dest {
   const _Dest(
     this.label,
     this.icon,
     this.selected,
     this.key, {
+    required this.tab,
     this.header = true,
   });
   final String label;
   final IconData icon, selected;
   final Key key;
+  final _Tab tab;
 
   /// False for pages that bring their own header.
   final bool header;
@@ -78,11 +83,7 @@ class V3Workbench extends StatefulWidget {
 }
 
 class _V3WorkbenchState extends State<V3Workbench> {
-  static const _homePage = 0;
-  static const _connectionsPage = 3;
-  static const _settingsPage = 4;
-
-  var _page = _homePage;
+  var _page = _Tab.home;
 
   /// +1 when the new tab is below / right of the old one, -1 otherwise:
   /// pages slide in from the side the user moved towards.
@@ -117,7 +118,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
   }
 
   void _openMigration() {
-    _selectPage(_settingsPage);
+    _selectPage(_Tab.settings);
     _focusMigration = true;
   }
 
@@ -139,29 +140,33 @@ class _V3WorkbenchState extends State<V3Workbench> {
 
   void _syncTelemetry() {
     widget.controller.setLiveTelemetry(
-      traffic: _page == _homePage || _page == _connectionsPage,
-      connections: _page == _homePage || _page == _connectionsPage,
+      traffic: _page == _Tab.home || _page == _Tab.connections,
+      connections: _page == _Tab.home || _page == _Tab.connections,
     );
   }
 
-  void _selectPage(int index) {
-    if (_page == index) return;
+  void _selectPage(_Tab tab) {
+    if (_page == tab) return;
     _focusMigration = false;
     setState(() {
-      _dir = index > _page ? 1 : -1;
-      _page = index;
+      _dir = tab.index > _page.index ? 1 : -1;
+      _page = tab;
     });
     _syncTelemetry();
   }
 
-  List<_Dest> _dests(bool earth) => [
-    earth
+  /// The pages the interface mode shows, as 1.0.x: the globe with proxies,
+  /// profiles and settings; 标准 the simple home and the same three; 高级
+  /// the dashboard and every page, connections included.
+  List<_Dest> _dests(V3HomeView mode) => [
+    mode == V3HomeView.earth
         ? _Dest(
             tr('地球'),
             Icons.public_outlined,
             Icons.public,
             const Key('v3-nav-overview'),
             header: false,
+            tab: _Tab.home,
           )
         : _Dest(
             tr('总览'),
@@ -169,48 +174,62 @@ class _V3WorkbenchState extends State<V3Workbench> {
             Icons.space_dashboard,
             const Key('v3-nav-overview'),
             header: false,
+            tab: _Tab.home,
           ),
-    _Dest(tr('代理'), Icons.hub_outlined, Icons.hub, const Key('v3-nav-proxies')),
+    _Dest(
+      tr('代理'),
+      Icons.hub_outlined,
+      Icons.hub,
+      const Key('v3-nav-proxies'),
+      tab: _Tab.proxies,
+    ),
     _Dest(
       tr('配置'),
       Icons.layers_outlined,
       Icons.layers,
       const Key('v3-nav-profiles'),
+      tab: _Tab.profiles,
     ),
-    _Dest(
-      tr('连接'),
-      Icons.swap_vert_outlined,
-      Icons.swap_vert,
-      const Key('v3-nav-connections'),
-    ),
+    if (mode == V3HomeView.pro)
+      _Dest(
+        tr('连接'),
+        Icons.swap_vert_outlined,
+        Icons.swap_vert,
+        const Key('v3-nav-connections'),
+        tab: _Tab.connections,
+      ),
     _Dest(
       tr('设置'),
       Icons.settings_outlined,
       Icons.settings,
       const Key('v3-nav-settings'),
+      tab: _Tab.settings,
     ),
   ];
 
-  Widget _pageBody(int index, V3Controller c) => switch (index) {
-    _homePage => V3HomePage(
+  Widget _pageBody(_Tab tab, V3Controller c) => switch (tab) {
+    _Tab.home => V3HomePage(
       c: c,
       prefs: _prefs,
       banners: [
         if (!c.remote &&
             _legacyFound &&
             !_legacyBannerDismissed &&
-            c.profiles.isEmpty)
+            !c.hasUserData)
           V3LegacyBanner(
             onMigrate: _openMigration,
             onDismiss: () => setState(() => _legacyBannerDismissed = true),
           ),
       ],
-      onOpenConnections: () => _selectPage(_connectionsPage),
+      onOpenConnections: () => _selectPage(_Tab.connections),
     ),
-    1 => V3ProxiesPage(c, onOpenProfiles: () => _selectPage(2)),
-    2 => V3ProfilesPage(c),
-    _connectionsPage => V3ConnectionsPage(c),
-    _ => V3SettingsPage(
+    _Tab.proxies => V3ProxiesPage(
+      c,
+      onOpenProfiles: () => _selectPage(_Tab.profiles),
+    ),
+    _Tab.profiles => V3ProfilesPage(c),
+    _Tab.connections => V3ConnectionsPage(c),
+    _Tab.settings => V3SettingsPage(
       c,
       legacyDetector: () => _legacy,
       showCloseToTray: widget.showCloseToTray,
@@ -232,13 +251,16 @@ class _V3WorkbenchState extends State<V3Workbench> {
     final earth = _prefs.homeView == V3HomeView.earth;
     final wide = isWideLayout(context);
     final rail = isLandscapePhone(context);
-    final dests = _dests(earth);
+    final dests = _dests(_prefs.homeView);
+    // A page the new mode hides (connections) falls back to the home.
+    final page = dests.indexWhere((d) => d.tab == _page);
+    final index = page < 0 ? 0 : page;
     final targets = widget.remoteTargets;
     final hasTargets = targets != null && targets.devices.isNotEmpty;
     final remoteDevice = c.remote ? targets?.current : null;
 
     // The globe runs edge to edge under the status bar, with dark chrome.
-    final immersive = _page == _homePage && earth;
+    final immersive = dests[index].tab == _Tab.home && earth;
     final overDark = immersive && (ModalRoute.of(context)?.isCurrent ?? true);
     if (captionOverDark.value != overDark) {
       WidgetsBinding.instance.addPostFrameCallback(
@@ -250,7 +272,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
     // keeps its layout instead of jumping.
     Widget pageFor(int i) {
       final d = dests[i];
-      Widget p = _pageBody(i, c);
+      Widget p = _pageBody(d.tab, c);
       if (d.header) {
         p = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -268,7 +290,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
           ],
         );
       }
-      final imm = i == _homePage && earth;
+      final imm = d.tab == _Tab.home && earth;
       return wide || rail
           ? SafeArea(left: false, top: !imm, child: p)
           : SafeArea(top: !imm, bottom: false, child: p);
@@ -299,14 +321,14 @@ class _V3WorkbenchState extends State<V3Workbench> {
             children: [
               Positioned.fill(
                 child: _TabStack(
-                  current: _page,
+                  current: index,
                   dir: _dir,
                   // Beside a vertical navigation the pages move up and down
                   // with it; under a bottom tab bar, sideways.
                   vertical: wide || rail,
-                  // A new controller (another router) or layout starts the
-                  // kept pages afresh.
-                  generation: '${identityHashCode(c)}/$wide',
+                  // A new controller (another router), layout or set of
+                  // pages starts the kept pages afresh.
+                  generation: '${identityHashCode(c)}/$wide/${dests.length}',
                   count: dests.length,
                   build: pageFor,
                 ),
@@ -335,14 +357,18 @@ class _V3WorkbenchState extends State<V3Workbench> {
             sidebar: () => _Sidebar(
               c: c,
               dests: dests,
-              index: _page,
-              onSelect: _selectPage,
+              index: index,
+              onSelect: (i) => _selectPage(dests[i].tab),
               switcher: hasTargets
                   ? V3TargetSwitcher(targets, expanded: true)
                   : null,
             ),
-            rail: () =>
-                _Rail(c: c, dests: dests, index: _page, onSelect: _selectPage),
+            rail: () => _Rail(
+              c: c,
+              dests: dests,
+              index: index,
+              onSelect: (i) => _selectPage(dests[i].tab),
+            ),
           ),
           Expanded(child: body),
         ],
@@ -361,8 +387,8 @@ class _V3WorkbenchState extends State<V3Workbench> {
             : _TabBar(
                 key: const ValueKey('tabs'),
                 dests: dests,
-                index: _page,
-                onSelect: _selectPage,
+                index: index,
+                onSelect: (i) => _selectPage(dests[i].tab),
               ),
       ),
     );
@@ -989,6 +1015,9 @@ class _TabBar extends StatelessWidget {
                 builder: (context, box) {
                   final unit = box.maxWidth / (dests.length + (tiny ? 0 : 1));
                   return Row(
+                    // Another mode's set of tabs starts afresh: old widths
+                    // gliding beside a new tab would overflow the bar.
+                    key: ValueKey(dests.length),
                     children: [
                       for (var i = 0; i < dests.length; i++)
                         AnimatedContainer(

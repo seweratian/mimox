@@ -24,6 +24,7 @@ func (s *Server) addCatalogRoutes() {
 	s.routes["/v1/overrides/upsert"] = route{"POST", s.upsertOverride}
 	s.routes["/v1/overrides/delete"] = route{"POST", s.deleteOverride}
 	s.routes["/v1/borrow/set"] = route{"POST", s.setBorrow}
+	s.addLibraryRoutes()
 }
 
 type memberRef struct {
@@ -93,6 +94,16 @@ type nodeDetailView struct {
 	Stale          bool    `json:"stale"`
 	NeedsReview    bool    `json:"needsReview"`
 	HasUserPatch   bool    `json:"hasUserPatch"`
+	InLibrary      bool    `json:"inLibrary"`
+}
+
+func nodeView(n catalog.NodeSummary) nodeDetailView {
+	return nodeDetailView{
+		ID: ID(n.ID), OwnerProfileID: ID(n.OwnerProfile), Name: n.Name, Type: n.Type,
+		Source: n.Source, Engine: n.Engine, Remark: n.Remark, Favorite: n.Favorite,
+		Hidden: n.Hidden, Stale: n.Stale, NeedsReview: n.NeedsReview, HasUserPatch: n.HasUserPatch,
+		InLibrary: n.InLibrary,
+	}
 }
 
 type groupDetailView struct {
@@ -145,6 +156,7 @@ func (s *Server) profileDetail(w http.ResponseWriter, r *http.Request) {
 	view := struct {
 		Profile    profileMetadataView            `json:"profile"`
 		Nodes      []nodeDetailView               `json:"nodes"`
+		OwnNodes   []nodeDetailView               `json:"ownNodes,omitempty"`
 		Groups     []groupDetailView              `json:"groups"`
 		Selections map[string]selectionDetailView `json:"selections"`
 		Overrides  []overrideDetailView           `json:"overrides"`
@@ -165,11 +177,13 @@ func (s *Server) profileDetail(w http.ResponseWriter, r *http.Request) {
 		view.Profile.LastAttemptAt = &timestamp
 	}
 	for _, n := range d.Nodes {
-		view.Nodes = append(view.Nodes, nodeDetailView{
-			ID: ID(n.ID), OwnerProfileID: ID(n.OwnerProfile), Name: n.Name, Type: n.Type,
-			Source: n.Source, Engine: n.Engine, Remark: n.Remark, Favorite: n.Favorite,
-			Hidden: n.Hidden, Stale: n.Stale, NeedsReview: n.NeedsReview, HasUserPatch: n.HasUserPatch,
-		})
+		view.Nodes = append(view.Nodes, nodeView(n))
+	}
+	if p.Kind == "library" {
+		view.OwnNodes = make([]nodeDetailView, 0, len(d.OwnNodes))
+		for _, n := range d.OwnNodes {
+			view.OwnNodes = append(view.OwnNodes, nodeView(n))
+		}
 	}
 	for _, g := range d.Groups {
 		members := make([]memberRef, 0, len(g.Members))
@@ -222,6 +236,7 @@ type profileUpdateRequest struct {
 	AutoUpdate        *bool           `json:"autoUpdate"`
 	UseProxyUpdate    *bool           `json:"useProxyUpdate"`
 	UpdateIntervalMin json.RawMessage `json:"updateIntervalMin"`
+	SoloNode          json.RawMessage `json:"soloNode"`
 }
 
 func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
@@ -233,7 +248,11 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	ua, okUA := nullableField[string](req.UserAgent)
 	rs, okRules := nullableField[string](req.RuleSource)
 	interval, okInterval := nullableField[ID](req.UpdateIntervalMin)
-	if req.ProfileID == 0 || req.Name != nil && !validLabel(*req.Name) || !okURL || !okUA || !okRules || !okInterval {
+	solo, okSolo := nullableField[ID](req.SoloNode)
+	if solo != nil && *solo != nil && **solo <= 0 {
+		okSolo = false
+	}
+	if req.ProfileID == 0 || req.Name != nil && !validLabel(*req.Name) || !okURL || !okUA || !okRules || !okInterval || !okSolo {
 		invalidEdit(w, "invalid profile fields")
 		return
 	}
@@ -247,9 +266,18 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			}
 			updateInterval = &minutes
 		}
+		var soloNode **int64
+		if solo != nil {
+			var node *int64
+			if *solo != nil {
+				value := int64(**solo)
+				node = &value
+			}
+			soloNode = &node
+		}
 		return s.store.PatchProfile(ctx, int64(req.ProfileID), catalog.ProfilePatch{
 			Name: req.Name, URL: u, UserAgent: ua, RuleSource: rs, AutoUpdate: req.AutoUpdate,
-			UseProxyUpdate: req.UseProxyUpdate, UpdateIntervalMin: updateInterval,
+			UseProxyUpdate: req.UseProxyUpdate, UpdateIntervalMin: updateInterval, SoloNode: soloNode,
 		})
 	})
 }
@@ -264,6 +292,18 @@ func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
+	// The library is refused as such, whether or not it is running.
+	profiles, err := s.store.Profiles(r.Context())
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	for _, p := range profiles {
+		if p.ID == int64(id) && p.Kind == "library" {
+			editError(w, catalog.ErrLibraryProtected)
+			return
+		}
+	}
 	state, err := s.coordinator.Inspect(r.Context())
 	if err != nil {
 		transportError(w, err)
@@ -503,6 +543,8 @@ func editError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "NotFound", "catalog item was not found")
 	case errors.Is(err, catalog.ErrInvalidEdit):
 		invalidEdit(w, err.Error())
+	case errors.Is(err, catalog.ErrLibraryProtected):
+		fail(w, http.StatusConflict, "LibraryProtected", "the node library cannot be deleted")
 	default:
 		transportError(w, err)
 	}

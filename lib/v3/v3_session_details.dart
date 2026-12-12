@@ -334,7 +334,11 @@ class _ConnectControlsState extends State<_ConnectControls> {
     final c = widget.c;
     final s = c.sessionSnapshot!;
     final live = s.active != null;
-    final target = c.selectedProfileId;
+    final runnable = c.profiles.where(c.isRunnable).toList();
+    final target = runnable
+        .where((p) => p.id == c.selectedProfileId)
+        .firstOrNull
+        ?.id;
     final supported = c.capabilities.systemProxySupported;
     final canSubmit = c.allows('session.submit');
     return Wrap(
@@ -342,14 +346,14 @@ class _ConnectControlsState extends State<_ConnectControls> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (c.profiles.isEmpty)
+        if (runnable.isEmpty)
           Text(tr('先在“配置”页导入订阅或文件'))
         else
           DropdownButton<String>(
             value: target,
             onChanged: c.busy ? null : (id) => c.selectProfile(id!),
             items: [
-              for (final p in c.profiles)
+              for (final p in runnable)
                 DropdownMenuItem(value: p.id, child: Text(p.name)),
             ],
           ),

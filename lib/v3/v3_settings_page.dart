@@ -160,7 +160,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
     }
     // The daemon refuses to overwrite a catalog with data (CatalogNotEmpty)
     // unless replace is confirmed; it backs the catalog up first.
-    var replace = widget.c.profiles.isNotEmpty;
+    var replace = widget.c.hasUserData;
     if (await _confirmMigration(replace) != true || !mounted) return;
     var res = await widget.c.migrateLegacy(
       dbPath: dbPath,
@@ -688,6 +688,37 @@ class _Appearance extends StatelessWidget {
       title: tr('外观'),
       margin: _groupMargin,
       children: [
+        // Always the first entry, in every mode, as 1.0.x had it.
+        ListTile(
+          leading: icon(Icons.tune_rounded, Mimo.violet),
+          title: Text(tr('界面模式')),
+          // The selector sits under the title so long translations still fit.
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(switch (prefs.homeView) {
+                V3HomeView.earth => tr('地球：首页是地球，节点按地区显示为地标'),
+                V3HomeView.simple => tr('标准'),
+                V3HomeView.pro => tr('高级：显示全部开发和调试入口'),
+              }),
+              const SizedBox(height: 8),
+              SlidingSegments<V3HomeView>(
+                key: const Key('v3-ui-mode'),
+                height: 36,
+                radius: 12,
+                fontSize: 12.5,
+                segments: [
+                  Segment(V3HomeView.earth, tr('地球'), icon: Icons.public),
+                  Segment(V3HomeView.simple, tr('标准')),
+                  Segment(V3HomeView.pro, tr('高级')),
+                ],
+                selected: prefs.homeView,
+                onChanged: (v) => prefs.homeView = v,
+              ),
+              const SizedBox(height: 4),
+            ],
+          ),
+        ),
         ListTile(
           leading: icon(Icons.dark_mode_rounded, Mimo.indigo),
           title: Text(tr('主题模式')),
@@ -723,30 +754,6 @@ class _Appearance extends StatelessWidget {
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 10, bottom: 4),
             child: _PaletteSwatches(prefs),
-          ),
-        ),
-        ListTile(
-          leading: icon(Icons.space_dashboard_rounded, Mimo.cyan),
-          title: Text(tr('首页视图')),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 4),
-            child: SlidingSegments<V3HomeView>(
-              key: const Key('v3-home-view-segments'),
-              height: 36,
-              radius: 12,
-              fontSize: 12.5,
-              segments: [
-                Segment(V3HomeView.simple, tr('简洁'), icon: Icons.crop_square),
-                Segment(
-                  V3HomeView.pro,
-                  tr('专业仪表盘'),
-                  icon: Icons.space_dashboard_outlined,
-                ),
-                Segment(V3HomeView.earth, tr('3D 地球'), icon: Icons.public),
-              ],
-              selected: prefs.homeView,
-              onChanged: (v) => prefs.homeView = v,
-            ),
           ),
         ),
         ListTile(

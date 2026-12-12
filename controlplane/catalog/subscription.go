@@ -75,18 +75,7 @@ func ParseSubscription(data []byte) (Subscription, error) {
 	}
 
 	result := Subscription{Format: FormatBase64Links, BaseExtra: Config{}}
-	for i, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
-			continue
-		}
-		node, err := parseSubscriptionLink(line)
-		if err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("line %d: %v", i+1, err))
-			continue
-		}
-		result.Nodes = append(result.Nodes, node)
-	}
+	result.Nodes, result.Warnings = parseLinkLines(text, parseSubscriptionLink)
 
 	if len(result.Nodes) == 0 {
 		if len(result.Warnings) > 0 {

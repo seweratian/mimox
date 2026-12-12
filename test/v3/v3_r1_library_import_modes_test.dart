@@ -1,0 +1,923 @@
+// V3-R1: the node library, own nodes, subscription usage, the import menu,
+// takeover chosen before connecting, and the interface mode, over a fake
+// daemon that keeps the library in memory.
+
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mimox/l10n/l10n.dart';
+import 'package:mimox/ui/theme.dart';
+import 'package:mimox/v3/v3_app.dart';
+import 'package:mimox/v3/v3_client.dart';
+import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_home_model.dart';
+import 'package:mimox/v3/v3_profiles_page.dart';
+import 'package:mimox/v3/v3_ui_prefs.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _sub = '42';
+const _lib = '900';
+
+/// A daemon with one subscription (nodes 1 and 2) and the node library
+/// with one own node (7); [fresh], no library yet: the first pick or
+/// own-node import makes it, as mimoxd does.
+class _Api implements V3Api {
+  _Api({
+    this.privileged,
+    this.fresh = false,
+    this.subscription = true,
+    this.operations,
+    this.usage = const {},
+  }) : libraryMade = !fresh {
+    if (!fresh) own.add('7');
+  }
+
+  final Map<String, dynamic>? privileged;
+  final bool fresh;
+
+  /// What hello offers; null: every library operation.
+  final List<String>? operations;
+
+  /// Replaces the subscription's usage and expiry fields.
+  final Map<String, String> usage;
+
+  /// A deployment runs but its core is down: live, not serving.
+  var degraded = false;
+  var activeProfile = _sub;
+  final migrations = <bool>[];
+
+  /// Holds inspect, or the next pick, until completed.
+  Completer<void>? inspectGate, pickGate;
+
+  /// Whether the catalog holds the subscription.
+  final bool subscription;
+  bool libraryMade;
+  final picks = <String>[];
+  final own = <String>[];
+  String? solo;
+  var active = false;
+  final calls = <String>[];
+  final payloads = <(String, V3Payload)>[];
+  final imported = <(String, bool)>[];
+  final importedUrls = <String>[];
+
+  static const _names = {
+    '1': 'Tokyo',
+    '2': 'Osaka',
+    '7': 'Home VPS',
+    '8': 'Paste',
+  };
+
+  Map<String, dynamic> _node(String id) => {
+    'id': id,
+    'ownerProfileId': own.contains(id) ? _lib : _sub,
+    'source': own.contains(id) ? 'user' : 'subscription',
+    'inLibrary': picks.contains(id),
+    'name': _names[id],
+    'type': 'ss',
+    'engine': 'mihomo',
+  };
+
+  @override
+  Future<V3Hello> hello() async => V3Hello.fromJson({
+    'version': 'v1',
+    'operations':
+        operations ??
+        [
+          'library.ensure',
+          'library.import',
+          'library.pick',
+          'library.unpick',
+          'library.reorder',
+        ],
+    'capabilities': {'systemProxySupported': true, 'privileged': ?privileged},
+  });
+
+  @override
+  Future<String> ensureLibrary() async {
+    calls.add('ensure');
+    libraryMade = true;
+    return _lib;
+  }
+
+  @override
+  Future<List<V3Profile>> profiles() async => [
+    if (libraryMade)
+      V3Profile.fromJson({
+        'id': _lib,
+        'name': '节点库',
+        'kind': 'library',
+        'nodeCount': '${picks.length}',
+        'soloNode': solo,
+      }),
+    if (subscription)
+      V3Profile.fromJson({
+        'id': _sub,
+        'name': 'Airport',
+        'kind': 'subscription',
+        'nodeCount': '2',
+        'infoUpload': '${1 << 30}',
+        'infoDownload': '${3 << 30}',
+        'infoTotal': '${10 << 30}',
+        // 2001-09-09: long past.
+        'infoExpire': '1000000000',
+        'lastUpdatedAt': '1700000000000',
+        'lastError': 'FetchFailed',
+        ...usage,
+      }),
+  ];
+
+  @override
+  Future<V3ProfileDetail> profileDetail(String profileId) async =>
+      V3ProfileDetail.fromJson({
+        'profile': {
+          'id': profileId,
+          'name': profileId == _lib ? '节点库' : 'Airport',
+          'kind': profileId == _lib ? 'library' : 'subscription',
+        },
+        'ruleSource': profileId == _lib ? 'template:bypass_cn' : null,
+        'nodes': [
+          for (final id in profileId == _lib ? picks : const ['1', '2'])
+            _node(id),
+        ],
+        if (profileId == _lib) 'ownNodes': [for (final id in own) _node(id)],
+      });
+
+  @override
+  Future<void> addLibraryPick(String nodeId) async {
+    calls.add('pick $nodeId');
+    await pickGate?.future;
+    libraryMade = true;
+    picks.add(nodeId);
+  }
+
+  @override
+  Future<void> removeLibraryPick(String nodeId) async {
+    calls.add('unpick $nodeId');
+    picks.remove(nodeId);
+  }
+
+  @override
+  Future<void> reorderLibraryPicks(List<String> nodeIds) async {
+    calls.add('reorder ${nodeIds.join(',')}');
+    picks
+      ..clear()
+      ..addAll(nodeIds);
+  }
+
+  @override
+  Future<V3OwnImport> importOwnNodes(
+    String content, {
+    required bool pick,
+  }) async {
+    imported.add((content, pick));
+    libraryMade = true;
+    own.add('8');
+    if (pick) picks.add('8');
+    return V3OwnImport.fromJson({
+      'libraryId': _lib,
+      'nodeIds': ['8'],
+      'warnings': <String>[],
+    });
+  }
+
+  @override
+  Future<V3Profile> importProfile({
+    String? url,
+    List<int>? content,
+    String? name,
+  }) async {
+    importedUrls.add(url ?? '<file>');
+    return const V3Profile(id: _sub, name: 'Airport', kind: 'subscription');
+  }
+
+  @override
+  Future<void> updateProfile(String profileId, Map<String, Object?> f) async {
+    if (f.containsKey('soloNode')) {
+      calls.add('update $profileId ${f['soloNode']}');
+      solo = f['soloNode'] as String?;
+    }
+    if (f.containsKey('ruleSource')) calls.add('rule ${f['ruleSource']}');
+  }
+
+  @override
+  Future<V3Snapshot> inspect() async {
+    await inspectGate?.future;
+    return _snapshot();
+  }
+
+  V3Snapshot _snapshot() => V3Snapshot.fromJson({
+    'instanceId': 'i',
+    'eventSeq': '1',
+    'generation': '1',
+    'catalogEpoch': '1',
+    'status': !active
+        ? 'Idle'
+        : degraded
+        ? 'Degraded'
+        : 'Active',
+    if (active)
+      'active': {
+        'deploymentId': 'd1',
+        'planId': 'p1',
+        'profileId': activeProfile,
+        'mixedPort': 43001,
+      },
+    'capabilities': {'systemProxySupported': true, 'privileged': ?privileged},
+    'resources': {
+      'core': {
+        'requested': active,
+        'observed': active && !degraded ? 'on' : 'off',
+      },
+      'systemProxy': {'requested': false, 'observed': 'off'},
+    },
+  });
+
+  @override
+  Future<V3Receipt> submit(
+    String command, [
+    V3Payload payload = const V3Payload(),
+  ]) async {
+    payloads.add((command, payload));
+    if (command == 'start' || command == 'switch') {
+      active = true;
+      activeProfile = payload.profileId ?? activeProfile;
+    }
+    if (command == 'stop') active = false;
+    return V3Receipt.fromJson({
+      'clientId': 'c',
+      'requestId': 'r',
+      'command': command,
+      'status': 'Succeeded',
+      'generation': '2',
+      'catalogEpoch': '1',
+    });
+  }
+
+  @override
+  Future<V3LegacyMigrationResult> migrateLegacy({
+    required String dbPath,
+    String? legacyDataDir,
+    bool replace = false,
+  }) async {
+    migrations.add(replace);
+    return V3LegacyMigrationResult.fromJson({'catalogEpoch': '2'});
+  }
+
+  @override
+  Future<List<V3ProxyGroup>> proxies() async => const [];
+
+  @override
+  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+
+  @override
+  Future<V3TrafficSnapshot> traffic() async =>
+      const V3TrafficSnapshot(deploymentId: 'd1', up: '0', down: '0');
+
+  @override
+  Future<V3ConnectionsSnapshot> connections() async =>
+      V3ConnectionsSnapshot.fromJson({'deploymentId': 'd1'});
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+Future<V3Controller> _start(_Api api, {bool remote = false}) async {
+  final c = V3Controller(
+    api,
+    refreshEvery: const Duration(hours: 1),
+    remote: remote,
+  );
+  addTearDown(c.dispose);
+  await c.start();
+  return c;
+}
+
+Future<void> _pump(
+  WidgetTester tester,
+  V3Controller c, {
+  V3UiPrefs? prefs,
+  Size size = const Size(1280, 900),
+  bool legacy = false,
+}) async {
+  tester.view
+    ..physicalSize = size
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final p = prefs ?? V3UiPrefs();
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildMimoTheme(Brightness.light, palette: p.palette),
+      home: V3Workbench(
+        controller: c,
+        legacyDetector: () async => [
+          if (legacy)
+            const V3LegacyCandidate(
+              dbPath: '/legacy/mimox.sqlite',
+              legacyDataDir: '',
+            ),
+        ],
+        prefs: p,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _open(WidgetTester tester, String page) async {
+  await tester.tap(find.byKey(Key('v3-nav-$page')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, Finder f) async {
+  await tester.ensureVisible(f);
+  await tester.pumpAndSettle();
+  await tester.tap(f);
+  await tester.pumpAndSettle();
+}
+
+/// A picked file of [size] bytes, or of unknown size; counts its reads.
+final class _File extends PlatformFile {
+  _File(this.size, {this.known = true});
+  final int size;
+  final bool known;
+  var reads = 0;
+
+  @override
+  Future<int?> length() async => known ? size : null;
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    reads++;
+    return Uint8List(size);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('after a restart the library left on one own node is chosen, even '
+      'beside a subscription', () async {
+    final api = _Api()..solo = '7';
+    final c = await _start(api);
+    expect(c.library?.nodeCount, 0);
+    expect(c.selectedProfileId, _lib);
+  });
+
+  test('the profile in use is chosen however the answers arrive', () async {
+    final api = _Api()
+      ..picks.add('7')
+      ..active = true
+      ..activeProfile = _lib
+      ..inspectGate = Completer();
+    final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    final started = c.start();
+    // The profiles could answer now; the session has not.
+    await pumpEventQueue();
+    api.inspectGate!.complete();
+    await started;
+    expect(c.selectedProfileId, _lib);
+  });
+
+  test('a command while another runs is dropped, and busy holds', () async {
+    final api = _Api()..pickGate = Completer();
+    final c = await _start(api);
+    final first = c.addToLibrary('1');
+    await pumpEventQueue();
+    expect(c.busy, isTrue);
+    await c.addToLibrary('2');
+    await c.useProfile(_lib, soloNode: '7');
+    expect(api.calls, ['pick 1']);
+    expect(c.busy, isTrue);
+    api.pickGate!.complete();
+    await first;
+    expect(c.busy, isFalse);
+    expect(api.picks, ['1']);
+  });
+
+  test(
+    'an imported file past the limit or of unknown size is not read',
+    () async {
+      final big = _File(11);
+      expect(await readImportFile(big, 10), isNull);
+      expect(big.reads, 0);
+      final unknown = _File(5, known: false);
+      expect(await readImportFile(unknown, 10), isNull);
+      expect(unknown.reads, 0);
+      final ok = _File(10);
+      expect((await readImportFile(ok, 10))?.length, 10);
+    },
+  );
+
+  testWidgets('stars, removal and a solo node go to the daemon', (
+    tester,
+  ) async {
+    final api = _Api();
+    final c = await _start(api);
+    expect(api.calls, isEmpty);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+
+    expect(find.byKey(const Key('v3-library-card')), findsOneWidget);
+    expect(find.text('Home VPS'), findsOneWidget);
+    expect(find.text(tr('不在库中')), findsOneWidget);
+
+    // Star a subscription node into the library.
+    await _tap(tester, find.byKey(const Key('v3-profile-expand-42')));
+    await _tap(tester, find.byKey(const Key('v3-node-star-1')));
+    expect(api.calls, contains('pick 1'));
+    expect(find.text(tr('已加入节点库：{0}', ['Tokyo'])), findsOneWidget);
+
+    // The own node joins from its menu; the library lists both in order.
+    await _tap(tester, find.byKey(const Key('v3-node-menu-own-7')));
+    await _tap(tester, find.text(tr('加入节点库')).last);
+    expect(api.picks, ['1', '7']);
+    await _tap(tester, find.byKey(const Key('v3-library-expand')));
+    expect(find.byKey(const Key('v3-lib-node-1')), findsOneWidget);
+    expect(find.byKey(const Key('v3-lib-node-7')), findsOneWidget);
+
+    // Tapping the own node runs it alone; the card then runs the whole
+    // library again.
+    await _tap(tester, find.byKey(const Key('v3-own-node-7')));
+    expect(api.calls, contains('update $_lib 7'));
+    expect(c.selectedProfileId, _lib);
+    expect(c.library?.soloNode, '7');
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byKey(const Key('v3-library-card')),
+        matching: find.text(tr('节点库')),
+      ),
+    );
+    expect(api.calls, contains('update $_lib null'));
+    expect(c.library?.soloNode, isNull);
+
+    // Take the subscription node out again with its star.
+    await _tap(tester, find.byKey(const Key('v3-node-star-1')));
+    expect(api.picks, ['7']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a fresh install keeps an empty catalog until the first own '
+      'node; the library card shows meanwhile', (tester) async {
+    final api = _Api(fresh: true, subscription: false);
+    final c = await _start(api);
+    expect(api.calls, isEmpty);
+    expect(c.profiles, isEmpty);
+    expect(c.library, isNull);
+
+    await _pump(tester, c, legacy: true);
+    expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
+
+    await _open(tester, 'profiles');
+    final card = find.byKey(const Key('v3-library-card'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('0')),
+      findsNWidgets(2),
+    );
+    expect(api.calls, isEmpty);
+
+    await tester.tap(find.byKey(const Key('v3-import-dial')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v3-import-links')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('v3-import-links-field')),
+      'ss://YWVzLTEyOC1nY206eA@a.invalid:1#Paste',
+    );
+    await tester.tap(find.byKey(const Key('v3-import-links-pick')));
+    await tester.pumpAndSettle();
+    expect(api.calls, isEmpty, reason: 'the daemon makes the library');
+    expect(c.library?.id, _lib);
+    expect(find.byKey(const Key('v3-lib-node-8')), findsNothing);
+    await _tap(tester, find.byKey(const Key('v3-library-expand')));
+    expect(find.byKey(const Key('v3-lib-node-8')), findsOneWidget);
+  });
+
+  testWidgets('starring a subscription node makes the library; tapping the '
+      'empty card makes it on request', (tester) async {
+    final api = _Api(fresh: true);
+    final c = await _start(api);
+    expect(c.library, isNull);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    await _tap(tester, find.byKey(const Key('v3-profile-expand-42')));
+    await _tap(tester, find.byKey(const Key('v3-node-star-1')));
+    expect(api.calls, ['pick 1']);
+    expect(c.library?.id, _lib);
+
+    final fresh = _Api(fresh: true, subscription: false);
+    final c2 = await _start(fresh);
+    await _pump(tester, c2);
+    await _open(tester, 'profiles');
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byKey(const Key('v3-library-card')),
+        matching: find.text(tr('节点库')),
+      ),
+    );
+    expect(fresh.calls, ['ensure']);
+    expect(c2.selectedProfileDetail?.profile.id, _lib);
+    expect(find.byKey(const Key('v3-rule-source-dropdown')), findsOneWidget);
+  });
+
+  testWidgets('an empty library made on request starts nothing and keeps '
+      'the migration prompt', (tester) async {
+    final api = _Api(fresh: true, subscription: false);
+    final c = await _start(api);
+    await _pump(tester, c, legacy: true);
+    await _open(tester, 'profiles');
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byKey(const Key('v3-library-card')),
+        matching: find.text(tr('节点库')),
+      ),
+    );
+    expect(api.calls, ['ensure']);
+    expect(c.library?.id, _lib);
+    // Shown for its rules, not chosen as what the power button starts.
+    expect(c.selectedProfileId, isNull);
+    expect(c.hasRunnableProfile, isFalse);
+    expect(c.hasUserData, isFalse);
+    expect(c.togglePower, isNull);
+
+    await _open(tester, 'overview');
+    expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('v3-power')).first);
+    await tester.pumpAndSettle();
+    expect(api.payloads, isEmpty);
+
+    // Migrating over it needs no overwrite: the daemon backs nothing up.
+    await _open(tester, 'settings');
+    await tester.enterText(
+      find.byKey(const Key('v3-legacy-db-path')),
+      '/legacy/mimox.sqlite',
+    );
+    await _tap(tester, find.byKey(const Key('v3-legacy-migrate')));
+    expect(find.byKey(const Key('v3-legacy-replace-warning')), findsNothing);
+    await _tap(tester, find.byKey(const Key('v3-legacy-confirm')));
+    expect(api.migrations, [false]);
+  });
+
+  test(
+    'a library that runs one own node is chosen again after a restart',
+    () async {
+      final api = _Api(fresh: true, subscription: false)
+        ..libraryMade = true
+        ..own.add('7')
+        ..solo = '7';
+      final c = await _start(api);
+      expect(c.library?.nodeCount, 0);
+      expect(c.selectedProfileId, _lib);
+      expect(c.hasRunnableProfile, isTrue);
+      c.togglePower!();
+      await pumpEventQueue();
+      expect(api.payloads.single.$1, 'start');
+      expect(api.payloads.single.$2.profileId, _lib);
+    },
+  );
+
+  test('while a deployment is being repaired, a profile change switches it; '
+      'without the right to switch nothing is stored', () async {
+    final api = _Api()
+      ..active = true
+      ..degraded = true;
+    final c = await _start(api);
+    expect(c.live, isTrue);
+    expect(c.serving, isFalse);
+    await c.useProfile(_lib, soloNode: '7');
+    expect(api.calls, ['update $_lib 7']);
+    expect(api.payloads.single.$1, 'switch');
+    expect(api.payloads.single.$2.profileId, _lib);
+
+    final remote = _Api(operations: ['profile.update'])
+      ..active = true
+      ..degraded = true;
+    final r = await _start(remote, remote: true);
+    await r.useProfile(_lib, soloNode: '7');
+    expect(remote.calls, isEmpty);
+    expect(remote.solo, isNull);
+    expect(remote.payloads, isEmpty);
+    expect(r.lastErrorCode, 'Forbidden');
+  });
+
+  testWidgets('a remote viewer cannot use a card while connected; an '
+      'operator cannot clear the single node', (tester) async {
+    InkWell libraryTap() => tester.widget<InkWell>(
+      find
+          .descendant(
+            of: find.byKey(const Key('v3-library-card')),
+            matching: find.byType(InkWell),
+          )
+          .first,
+    );
+
+    final viewer = _Api()
+      ..picks.add('7')
+      ..active = true;
+    final v = await _start(viewer, remote: true);
+    expect(v.canActivateProfile(v.library!), isFalse);
+    await _pump(tester, v);
+    await _open(tester, 'profiles');
+    expect(libraryTap().onTap, isNull);
+    await tester.pumpWidget(const SizedBox());
+
+    final operator = _Api(operations: ['session.submit'])
+      ..picks.add('7')
+      ..solo = '7';
+    final o = await _start(operator, remote: true);
+    expect(o.canActivateProfile(o.library!), isFalse);
+    expect(o.canActivateProfile(o.library!, soloNode: '7'), isTrue);
+    await _pump(tester, o);
+    await _open(tester, 'profiles');
+    expect(libraryTap().onTap, isNull);
+    await o.useProfile(_lib);
+    expect(operator.calls, isEmpty);
+    expect(operator.solo, '7');
+  });
+
+  test('edits to the running library switch the deployment; emptying it '
+      'asks for a node or a disconnect', () async {
+    final api = _Api()
+      ..picks.addAll(['1', '7'])
+      ..active = true
+      ..activeProfile = _lib;
+    final c = await _start(api);
+    int switches() => api.payloads.where((p) => p.$1 == 'switch').length;
+
+    await c.addToLibrary('2');
+    expect(switches(), 1);
+    expect(api.payloads.last.$2.profileId, _lib);
+    await c.reorderLibrary(['7', '1', '2']);
+    expect(switches(), 2);
+    await c.removeFromLibrary('2');
+    expect(switches(), 3);
+    await c.importLinks(
+      'ss://YWVzLTEyOC1nY206eA@a.invalid:1#Paste',
+      pick: true,
+    );
+    expect(switches(), 4);
+    for (final id in ['1', '7', '8']) {
+      await c.removeFromLibrary(id);
+    }
+    expect(switches(), 6);
+    expect(c.lastErrorCode, 'LibraryEmpty');
+    expect(api.picks, isEmpty);
+  });
+
+  testWidgets('an out-of-range expiry and huge usage still draw the card', (
+    tester,
+  ) async {
+    final c = await _start(
+      _Api(
+        usage: {
+          'infoExpire': '10000000000000',
+          'infoUpload': '9223372036854775807',
+          'infoDownload': '9223372036854775807',
+          'infoTotal': '${10 << 30}',
+        },
+      ),
+    );
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    final card = find.byKey(const Key('v3-profile-card-42'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text(tr('未提供'))),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dragging a library node onto another reorders the library', (
+    tester,
+  ) async {
+    final api = _Api()..picks.addAll(['1', '7']);
+    final c = await _start(api);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    await _tap(tester, find.byKey(const Key('v3-library-expand')));
+
+    final from = tester.getCenter(find.byKey(const Key('v3-lib-node-7')));
+    final to = tester.getCenter(find.byKey(const Key('v3-lib-node-1')));
+    final g = await tester.startGesture(from);
+    await tester.pump(const Duration(milliseconds: 700));
+    await g.moveTo(to);
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(api.calls, contains('reorder 7,1'));
+    expect(api.picks, ['7', '1']);
+  });
+
+  testWidgets('a subscription card shows usage, expiry, node count and '
+      'a failed update', (tester) async {
+    final c = await _start(_Api());
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+
+    final card = find.byKey(const Key('v3-profile-card-42'));
+    Finder inCard(String text) =>
+        find.descendant(of: card, matching: find.text(text));
+    expect(inCard(tr('{0} 个节点', [2])), findsOneWidget);
+    expect(find.byKey(const Key('v3-profile-usage-42')), findsOneWidget);
+    expect(inCard('6.0 GB'), findsOneWidget);
+    expect(inCard(tr('共 {0}', ['10.0 GB'])), findsOneWidget);
+    expect(inCard('2001-09-09'), findsOneWidget);
+    expect(inCard(tr('已过期')), findsOneWidget);
+    expect(inCard(tr('上次更新失败（仍在用旧数据）：{0}', ['FetchFailed'])), findsOneWidget);
+    final badge = tester.widget<Badge>(
+      find.byKey(const Key('v3-profile-error-42')),
+    );
+    expect(badge.isLabelVisible, isTrue);
+  });
+
+  testWidgets('the import button unfolds its menu over a scrim; a lone '
+      'http address asks which it is', (tester) async {
+    var clip = 'http://user:pass@10.0.0.1:8080';
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? {'text': clip} : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final api = _Api();
+    final c = await _start(api);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    expect(find.byKey(const Key('v3-import-bar')), findsNothing);
+
+    // A snack bar from the last import may cover the button for a moment.
+    Future<void> openDial() async {
+      final dial = find.byKey(const Key('v3-import-dial'));
+      ScaffoldMessenger.of(tester.element(dial)).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.tap(dial);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.byKey(const Key('v3-import-dial')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v3-import-scrim')), findsOneWidget);
+    for (final label in ['剪贴板导入', '订阅链接', '粘贴分享链接/文本', '本地文件']) {
+      expect(find.text(tr(label)), findsOneWidget, reason: label);
+    }
+
+    // The scrim closes it.
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v3-import-scrim')), findsNothing);
+
+    // Clipboard: an http address with user info could be either.
+    await openDial();
+    await tester.tap(find.byKey(const Key('v3-import-clipboard')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v3-import-http-choice')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('v3-import-as-node')));
+    await tester.pumpAndSettle();
+    expect(api.imported, [(clip, false)]);
+    expect(api.importedUrls, isEmpty);
+
+    await openDial();
+    await tester.tap(find.byKey(const Key('v3-import-clipboard')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v3-import-as-subscription')));
+    await tester.pumpAndSettle();
+    expect(api.importedUrls, [clip]);
+
+    // A subscription-shaped address goes straight in; share links ask
+    // whether to add them to the library.
+    clip = 'https://sub.example.invalid/api/v1/client?token=x';
+    await openDial();
+    await tester.tap(find.byKey(const Key('v3-import-clipboard')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v3-import-http-choice')), findsNothing);
+    expect(api.importedUrls.last, clip);
+
+    clip = 'ss://YWVzLTEyOC1nY206eA@a.invalid:1#A\nvless://u@b.invalid:2#B';
+    await openDial();
+    await tester.tap(find.byKey(const Key('v3-import-clipboard')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v3-import-links-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('v3-import-links-pick')));
+    await tester.pumpAndSettle();
+    expect(api.imported.last, (clip, true));
+    expect(api.picks, ['8']);
+    expect(find.text(tr('已导入 {0} 个节点并加入节点库', [1])), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('takeover chosen while disconnected goes with the start', (
+    tester,
+  ) async {
+    final api = _Api(
+      privileged: {
+        'serviceAvailable': true,
+        'tunSupported': true,
+        'proxifierSupported': true,
+        'ndisAvailable': false,
+      },
+    );
+    final c = await _start(api);
+    await _pump(tester, c);
+
+    await _tap(tester, find.byKey(const Key('v3-takeover-sys')).first);
+    await _tap(tester, find.byKey(const Key('v3-takeover-tun')).first);
+    expect(c.wantSystemProxy, isTrue);
+    expect(c.preselectedPrivileged, 'tun');
+    expect(api.payloads, isEmpty);
+
+    // 进程 needs the Packet Filter driver here: a guide, not a choice.
+    await _tap(tester, find.byKey(const Key('v3-takeover-proc')).first);
+    expect(find.byKey(const Key('v3-capture-guide')), findsOneWidget);
+    expect(find.text(tr('进程代理需要 Windows Packet Filter 驱动')), findsOneWidget);
+    await _tap(tester, find.text(tr('知道了')));
+    expect(c.preselectedPrivileged, 'tun');
+
+    await _tap(tester, find.byKey(const Key('v3-power')).first);
+    final (command, payload) = api.payloads.single;
+    expect(command, 'start');
+    expect(payload.profileId, _sub);
+    expect(payload.systemProxy, isTrue);
+    expect(payload.privileged?.mode, 'tun');
+
+    // Connected, a tap acts on the running session.
+    await _tap(tester, find.byKey(const Key('v3-takeover-sys')).first);
+    expect(api.payloads.last.$1, 'setSystemProxy');
+  });
+
+  testWidgets('without the service, 进程 and TUN explain what to install', (
+    tester,
+  ) async {
+    final api = _Api(privileged: {'serviceAvailable': false});
+    final c = await _start(api);
+    await _pump(tester, c);
+    await _tap(tester, find.byKey(const Key('v3-takeover-tun')).first);
+    expect(find.text(tr('需要安装 MimoX 服务')), findsOneWidget);
+    await _tap(tester, find.text(tr('知道了')));
+    expect(c.preselectedPrivileged, 'off');
+  });
+
+  testWidgets('界面模式 is the first setting and sets the navigation', (
+    tester,
+  ) async {
+    final prefs = V3UiPrefs();
+    final c = await _start(_Api());
+    await _pump(tester, c, prefs: prefs);
+    await _open(tester, 'settings');
+
+    final first = find.byKey(const Key('v3-ui-mode'));
+    expect(first, findsOneWidget);
+    expect(find.text(tr('界面模式')), findsOneWidget);
+    expect(
+      tester.getTopLeft(first).dy,
+      lessThan(tester.getTopLeft(find.text(tr('主题模式'))).dy),
+    );
+    expect(find.byKey(const Key('v3-nav-connections')), findsOneWidget);
+
+    await _tap(tester, find.text(tr('标准')).last);
+    expect(prefs.homeView, V3HomeView.simple);
+    expect(find.byKey(const Key('v3-nav-connections')), findsNothing);
+    expect(find.byKey(const Key('v3-nav-settings')), findsOneWidget);
+
+    await _tap(tester, find.text(tr('高级')).last);
+    expect(prefs.homeView, V3HomeView.pro);
+    expect(find.text(tr('高级：显示全部开发和调试入口')), findsOneWidget);
+    expect(find.byKey(const Key('v3-nav-connections')), findsOneWidget);
+
+    await _tap(tester, find.text(tr('地球')).last);
+    expect(prefs.homeView, V3HomeView.earth);
+    expect(find.byKey(const Key('v3-nav-connections')), findsNothing);
+    expect(find.text(tr('地球：首页是地球，节点按地区显示为地标')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the rule source offers DustinWin fine routing', (tester) async {
+    final api = _Api();
+    final c = await _start(api);
+    await c.selectProfile(_sub);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    await _tap(tester, find.byKey(const Key('v3-rule-source-dropdown')));
+    expect(find.text(tr('精细分流（DustinWin）')), findsWidgets);
+    await _tap(tester, find.text(tr('精细分流（DustinWin）')).last);
+    expect(api.calls, contains('rule template:fine'));
+  });
+}

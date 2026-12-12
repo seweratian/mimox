@@ -118,12 +118,17 @@ func readRefreshStatus(ctx context.Context, tx *sql.Tx, id int64) (RefreshStatus
 		value := time.UnixMilli(updated.Int64)
 		status.LastUpdatedAt = &value
 	}
-	switch message.String {
+	status.LastError = refreshErrorCode(message.String)
+	return status, nil
+}
+
+// refreshErrorCode is the stored refresh error as a public code.
+func refreshErrorCode(message string) string {
+	switch message {
 	case "", "ProxyUnavailable", "ProxyChanged", "FetchFailed", "SourceRejected":
-		status.LastError = message.String
+		return message
 	default:
 		// Old Dart versions stored free-form errors in this column.
-		status.LastError = "RefreshFailed"
+		return "RefreshFailed"
 	}
-	return status, nil
 }
