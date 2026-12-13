@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	_ "modernc.org/sqlite"
 )
 
 // Load opens a schema-v6 database in SQLite read-only mode and reads a single
@@ -26,7 +24,7 @@ func Load(ctx context.Context, path string, profileID int64) (_ Snapshot, err er
 		name = "/" + name
 	}
 	u := url.URL{Scheme: "file", Path: name, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open(sqliteDriver, u.String())
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("open catalog: %w", err)
 	}

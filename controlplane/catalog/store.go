@@ -54,7 +54,7 @@ func OpenStore(ctx context.Context, dbPath, dataDir string) (_ *Store, err error
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("create catalog data directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", storeDSN(path, "rwc"))
+	db, err := sql.Open(sqliteDriver, storeDSN(path, "rwc"))
 	if err != nil {
 		return nil, fmt.Errorf("open catalog: %w", err)
 	}
@@ -95,7 +95,7 @@ func OpenStore(ctx context.Context, dbPath, dataDir string) (_ *Store, err error
 	}); err != nil {
 		return nil, err
 	}
-	s.reader, err = sql.Open("sqlite", storeDSN(path, "ro"))
+	s.reader, err = sql.Open(sqliteDriver, storeDSN(path, "ro"))
 	if err != nil {
 		return nil, fmt.Errorf("open catalog reader: %w", err)
 	}
@@ -107,7 +107,8 @@ func storeDSN(path, mode string) string {
 	if len(name) >= 2 && name[1] == ':' {
 		name = "/" + name
 	}
-	q := url.Values{"mode": {mode}, "_pragma": {"foreign_keys(ON)", "busy_timeout(5000)"}}
+	q := sqliteOptions()
+	q.Set("mode", mode)
 	if mode != "ro" {
 		q.Set("_txlock", "immediate")
 	}

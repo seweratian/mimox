@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -399,6 +404,28 @@ class _ConfigState extends State<RunningConfigPage>
   );
 }
 
+// The process being diagnosed can itself be unavailable. Never put raw
+// exceptions, request details or user-provided values in the local report.
+Future<Uint8List> diagnosticBundle(V3Controller c) async {
+  try {
+    return await c.api.diagnostics();
+  } on V3ApiException catch (error) {
+    if (error.code != 'Transport' || c.remote) rethrow;
+    final report = {
+      'os': Platform.operatingSystem,
+      'version': appVersion,
+      'controlPlaneReachable': false,
+      'activeAtLastRead': c.live,
+      'profileCount': c.profiles.length,
+      'ownNodeCount': c.libraryDetail?.ownNodes.length ?? 0,
+      'libraryMemberships': c.libraryDetail?.nodes.length ?? 0,
+    };
+    final zip = Archive()
+      ..addFile(ArchiveFile.string('diagnostics.json', jsonEncode(report)));
+    return ZipEncoder().encodeBytes(zip);
+  }
+}
+
 class DiagnosticsPage extends StatefulWidget {
   const DiagnosticsPage(this.c, {super.key});
   final V3Controller c;
@@ -412,7 +439,7 @@ class _DiagnosticsState extends State<DiagnosticsPage> {
     if (saving || !widget.c.supports('diagnostics.export')) return;
     setState(() => saving = true);
     try {
-      final bytes = await widget.c.api.diagnostics();
+      final bytes = await diagnosticBundle(widget.c);
       if (!mounted) return;
       final path = await FilePicker.saveFile(
         dialogTitle: tr('导出诊断包（.zip）'),

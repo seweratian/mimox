@@ -217,6 +217,9 @@ func allowedDirectImport(source, imported string) bool {
 			return outer || layer == "isolation_test.go"
 		}
 	}
+	if imported == "github.com/mattn/go-sqlite3" {
+		return source == "catalog/driver_android.go"
+	}
 	if slices.Contains([]string{"modernc.org/sqlite", "go.yaml.in/yaml/v3"}, imported) {
 		return layer != "session"
 	}

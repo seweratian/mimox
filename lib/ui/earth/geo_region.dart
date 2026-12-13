@@ -643,6 +643,12 @@ Region? _regionOf(String name) {
       return r;
     }
   }
+  // A separated lower-case suffix ("vir jp"), excluding common words.
+  final suffix = RegExp(r'[-_ ]([a-z]{2})$').firstMatch(lower.trim())?.group(1);
+  if (suffix != null && !_wordLikeLower.contains(suffix)) {
+    final region = regionByCode[suffix.toUpperCase()];
+    if (region != null) return region;
+  }
   // 6. Standalone 2-letter country code as the entire node name ("us", "hk", "uk").
   final trimmed = lower.trim();
   if (trimmed.length == 2 &&

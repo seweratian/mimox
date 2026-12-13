@@ -275,7 +275,8 @@ class _V3WorkbenchState extends State<V3Workbench> {
             role: c.hello?.role,
             onBack: () => targets!.onSelect(null),
           ),
-        if (c.lastError != null) V3ErrorBanner(c),
+        if (c.lastError != null)
+          SafeArea(bottom: false, child: V3ErrorBanner(c)),
         Expanded(
           child: Stack(
             children: [
