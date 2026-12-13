@@ -17,11 +17,13 @@ import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
 import '../ui/common.dart' show Tag;
 import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
 import 'v3_android_settings.dart';
-import 'v3_client.dart' show V3PrivilegedCapabilities;
+import 'v3_client.dart' show RuleSet, V3PrivilegedCapabilities;
 import 'v3_controller.dart';
 import 'v3_home_widgets.dart' show V3TakeoverModes;
 import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
+import 'v3_rules_page.dart';
+import 'v3_startup.dart';
 import 'v3_url_scheme.dart' show V3UrlSchemes;
 
 /// A detected legacy MimoX SQLite database candidate.
@@ -373,6 +375,28 @@ class _SettingsPageState extends State<V3SettingsPage> {
             title: tr('系统集成'),
             margin: _groupMargin,
             children: [
+              if (links) ...[
+                const StartupTile(),
+                ListTile(
+                  leading: icon(Icons.admin_panel_settings_outlined),
+                  title: Text(tr('安装或卸载服务与驱动')),
+                  subtitle: const Text('mimox-svc · WPF / NDIS'),
+                  onTap: () => showDialog<void>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      scrollable: true,
+                      title: Text(tr('安装或卸载服务与驱动')),
+                      content: SelectableText(serviceInstructions),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: Text(tr('知道了')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               if (showTray)
                 SwitchListTile(
                   key: const Key('v3-close-to-tray-switch'),
@@ -559,6 +583,33 @@ class _SettingsPageState extends State<V3SettingsPage> {
       if (widget.prefs case final prefs?) _Appearance(prefs),
       general,
       ?integration,
+      if (c.supports('rule.list') || c.supports('proxifierRule.list'))
+        SettingsGroup(
+          title: tr('规则'),
+          margin: _groupMargin,
+          children: [
+            if (c.supports('rule.list'))
+              ListTile(
+                leading: icon(Icons.rule),
+                title: Text(tr('自定义规则')),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => RulesPage(c)),
+                ),
+              ),
+            if (c.supports('proxifierRule.list'))
+              ListTile(
+                leading: icon(Icons.apps),
+                title: Text(tr('进程规则')),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RulesPage(c, set: RuleSet.process),
+                  ),
+                ),
+              ),
+          ],
+        ),
       V3AndroidSettingsSection(controller: c, prefs: widget.prefs),
     ];
     final right = <Widget>[

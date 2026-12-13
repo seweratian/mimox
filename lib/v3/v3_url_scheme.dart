@@ -8,8 +8,12 @@ typedef V3RegResult = ({int exitCode, String stdout});
 /// Runs `reg.exe` with the given arguments.
 typedef V3RegRunner = Future<V3RegResult> Function(List<String> args);
 
-Future<V3RegResult> _runReg(List<String> args) async {
-  final r = await Process.run('reg', args);
+Future<V3RegResult> runRegistry(List<String> args) async {
+  final r = await Process.run(
+    (Platform.environment['SystemRoot'] ?? r'C:\Windows') +
+        r'\System32\reg.exe',
+    args,
+  );
   return (exitCode: r.exitCode, stdout: '${r.stdout}');
 }
 
@@ -23,7 +27,7 @@ Future<V3RegResult> _runReg(List<String> args) async {
 ///
 /// Registry errors never block startup.
 class V3UrlSchemes {
-  const V3UrlSchemes({this.reg = _runReg});
+  const V3UrlSchemes({this.reg = runRegistry});
 
   /// Runs `reg.exe`; tests pass an in-memory registry.
   final V3RegRunner reg;

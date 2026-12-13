@@ -12,6 +12,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 
+part 'v3_rule_wire.dart';
+
 /// A rejected request: the daemon's `{code, message}` envelope, or a
 /// transport failure ([code] `Transport`).
 class V3ApiException implements Exception {
@@ -447,6 +449,10 @@ class V3ProfileDetail {
         for (final o in _list(j['overrides']))
           V3Override.fromJson(_object(o, 'override')),
       ],
+      additions = [
+        for (final a in _list(j['additions']))
+          V3Addition.fromJson(_object(a, 'addition')),
+      ],
       borrow = [
         for (final b in _list(j['borrow']))
           V3BorrowEntry.fromJson(_object(b, 'borrow')),
@@ -469,6 +475,7 @@ class V3ProfileDetail {
   final List<String> groups;
   final List<V3Override> overrides;
   final List<V3BorrowEntry> borrow;
+  final List<V3Addition> additions;
 }
 
 /// What `/v1/library/import` stored: the nodes in input order, and the
@@ -919,7 +926,7 @@ class V3Payload {
 
 /// Everything the controller needs from the daemon. [V3Client] is the real
 /// implementation; widget tests supply an in-memory one.
-abstract interface class V3Api {
+abstract interface class V3Api implements RuleApi {
   Future<V3Hello> hello();
   Future<List<V3Profile>> profiles();
   Future<V3ProfileDetail> profileDetail(String profileId);
@@ -1516,6 +1523,127 @@ class V3Client implements V3Api {
   Map<String, Object?> _node(String nodeId) => {
     'nodeId': _counter(nodeId, 'nodeId'),
   };
+
+  @override
+  Future<List<V3Rule>> rules(RuleSet set, {String? profileId}) async {
+    final data = _object(
+      await _json(
+        'GET',
+        '/v1/${set.path}',
+        query: set == RuleSet.process
+            ? null
+            : profileId == null
+            ? {'scope': 'global'}
+            : {'scope': 'profile', 'profileId': _ruleId(profileId)},
+      ),
+      'rules',
+    );
+    return [
+      for (final j in _list(data['rules']))
+        V3Rule.read(set, _object(j, 'rule')),
+    ];
+  }
+
+  @override
+  Future<V3Rule> saveRule(RuleSet set, V3Rule rule, {bool? active}) async =>
+      V3Rule.read(
+        set,
+        _object(
+          await _json(
+            'POST',
+            '/v1/${set.path}/upsert',
+            body: rule.body(set, active: active),
+          ),
+          'rule',
+        ),
+      );
+  @override
+  Future<void> deleteRule(RuleSet set, String id) async {
+    await _json('POST', '/v1/${set.path}/delete', body: {'id': _ruleId(id)});
+  }
+
+  @override
+  Future<void> orderRules(
+    RuleSet set,
+    List<String> ids, {
+    String? profileId,
+    String? position,
+  }) async {
+    await _json(
+      'PUT',
+      '/v1/${set.path}/order',
+      body: {
+        'ids': ids.map(_ruleId).toList(),
+        if (set == RuleSet.user) ...{
+          'profileId': profileId == null ? null : _ruleId(profileId),
+          'position': position,
+        },
+      },
+    );
+  }
+
+  @override
+  Future<List<V3Addition>> additions(String profileId) async {
+    final data = _object(
+      await _json(
+        'GET',
+        '/v1/additions',
+        query: {'profileId': _ruleId(profileId)},
+      ),
+      'additions',
+    );
+    return [
+      for (final j in _list(data['additions']))
+        V3Addition.fromJson(_object(j, 'addition')),
+    ];
+  }
+
+  @override
+  Future<V3Addition> addMember(
+    String profileId,
+    String group,
+    String kind,
+    String value,
+    String position,
+  ) async => V3Addition.fromJson(
+    _object(
+      await _json(
+        'POST',
+        '/v1/additions/add',
+        body: {
+          'profileId': _ruleId(profileId),
+          'groupName': group,
+          'member': {kind: kind == 'node' ? _ruleId(value) : value},
+          'position': position,
+        },
+      ),
+      'addition',
+    ),
+  );
+  @override
+  Future<void> removeMember(String id) async {
+    await _json('POST', '/v1/additions/delete', body: {'id': _ruleId(id)});
+  }
+
+  @override
+  Future<List<V3Program>> scanApps(String kind, {bool icons = false}) async {
+    if (endpoint.remote) throw V3ApiException(403, 'Forbidden', 'Local only');
+    final data = _object(
+      await _json(
+        'GET',
+        '/v1/apps/scan',
+        query: {'kind': kind, 'icons': '$icons'},
+      ),
+      'apps',
+    );
+    if (data['supported'] != true) {
+      throw V3ApiException(400, 'Unsupported', 'Windows only');
+    }
+    return [
+      for (final j in _list(data['apps']))
+        V3Program.fromJson(_object(j, 'app')),
+    ];
+  }
 
   @override
   Future<V3NodeDetail> nodeDetail(String nodeId) async => V3NodeDetail.fromJson(

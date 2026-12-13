@@ -17,6 +17,8 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_rules_page.dart';
+import 'v3_composition_page.dart';
 import 'v3_node_builder_page.dart';
 import 'v3_node_detail_page.dart';
 import 'v3_patch_review.dart';
@@ -702,6 +704,42 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             ),
           ),
         ),
+      Wrap(
+        spacing: 8,
+        children: [
+          if (c.supports('rule.list'))
+            TextButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => RulesPage(c, profile: detail.profile),
+                ),
+              ),
+              icon: const Icon(Icons.rule),
+              label: Text(tr('自定义规则')),
+            ),
+          if (c.supports('addition.list'))
+            TextButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => CompositionPage(c, detail)),
+              ),
+              icon: const Icon(Icons.playlist_add),
+              label: Text(tr('从其他来源加入')),
+            ),
+          if (c.supports('borrow.set') || detail.borrow.isNotEmpty)
+            TextButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => CompositionPage(c, detail, borrow: true),
+                ),
+              ),
+              icon: const Icon(Icons.alt_route),
+              label: Text(tr('借用组映射')),
+            ),
+        ],
+      ),
       _Group(
         icon: Icons.alt_route_rounded,
         title: tr('规则来源'),

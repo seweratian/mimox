@@ -11,6 +11,7 @@ import '../ui/common.dart' show fmtBytes, fmtRate;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'v3_controller.dart';
+import 'v3_compact.dart';
 import 'v3_earth_page.dart';
 import 'v3_home_model.dart';
 import 'v3_home_widgets.dart';
@@ -152,8 +153,32 @@ class V3HomeViewMenu extends StatelessWidget {
 
 /// One card in the middle: the switch, the node, the rule mode, the
 /// takeover and the speed.
+Widget miniHome(V3Controller c, V3UiPrefs prefs) => Material(
+  child: ListenableBuilder(
+    listenable: c,
+    builder: (context, _) {
+      final pad = MediaQuery.paddingOf(context);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final h = _miniKey.currentContext?.size?.height;
+        if (h != null) {
+          compactWindowSize.value = Size(
+            compactCardWidth + 24,
+            (pad.vertical + h + 24).ceilToDouble(),
+          );
+        }
+      });
+      return SafeArea(
+        child: _CompactHome(c: c, prefs: prefs, banners: const [], mini: true),
+      );
+    },
+  ),
+);
+final _miniKey = GlobalKey();
+
 class _CompactHome extends StatelessWidget {
+  final bool mini;
   const _CompactHome({
+    this.mini = false,
     required this.c,
     required this.prefs,
     required this.banners,
@@ -176,21 +201,23 @@ class _CompactHome extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ...banners,
-              Row(
-                children: [
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: V3ProfileChip(c),
+              if (!mini) ...[
+                ...banners,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: V3ProfileChip(c),
+                      ),
                     ),
-                  ),
-                  V3HomeViewMenu(prefs),
-                ],
-              ),
-              const SizedBox(height: 8),
+                    V3HomeViewMenu(prefs),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
               Container(
-                key: const Key('v3-compact-card'),
+                key: mini ? _miniKey : const Key('v3-compact-card'),
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                 decoration: BoxDecoration(
                   color: m.panel,
@@ -217,6 +244,17 @@ class _CompactHome extends StatelessWidget {
                             children: [
                               Row(
                                 children: [
+                                  if (mini)
+                                    IconButton(
+                                      onPressed: () =>
+                                          expandCompactRequest.value++,
+                                      tooltip: tr('展开'),
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(
+                                        Icons.open_in_full,
+                                        size: 16,
+                                      ),
+                                    ),
                                   StatusDot(on: on),
                                   const SizedBox(width: 6),
                                   Text(
@@ -246,7 +284,7 @@ class _CompactHome extends StatelessWidget {
                   ],
                 ),
               ),
-              if (!c.hasRunnableProfile) ...[
+              if (!mini && !c.hasRunnableProfile) ...[
                 const SizedBox(height: 12),
                 Text(
                   tr('先在“配置”页导入订阅或文件'),

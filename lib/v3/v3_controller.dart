@@ -821,6 +821,71 @@ class V3Controller extends ChangeNotifier {
     return ok;
   }
 
+  bool get canScanPrograms => !remote && supports('apps.scan');
+  Future<List<V3Program>> scanPrograms(String kind) {
+    if (!canScanPrograms) throw V3ApiException(403, 'Forbidden', 'Local only');
+    return api.scanApps(kind, icons: true);
+  }
+
+  // A batch consists of individual daemon transactions. Return the committed
+  // count so the UI can reload and report partial success without retrying.
+  Future<int> _ruleWrites(
+    String operation,
+    Iterable<Future<void> Function()> changes,
+  ) async {
+    if (!supports(operation)) {
+      _refuseOperation(operation);
+      return 0;
+    }
+    var count = 0;
+    await _guard(() async {
+      for (final change in changes) {
+        if (_disposed) break;
+        await change();
+        count++;
+        preview = null;
+      }
+    });
+    return count;
+  }
+
+  Future<int> saveRules(RuleSet set, List<V3Rule> rows, {bool? active}) =>
+      _ruleWrites(
+        '${set.operation}.upsert',
+        rows.map(
+          (r) => () async {
+            await api.saveRule(set, r, active: active);
+          },
+        ),
+      );
+  Future<int> deleteRule(RuleSet set, String id) =>
+      _ruleWrites('${set.operation}.delete', [() => api.deleteRule(set, id)]);
+  Future<int> reorderRules(RuleSet set, List<V3Rule> rows) =>
+      _ruleWrites('${set.operation}.reorder', [
+        () => api.orderRules(
+          set,
+          rows.map((r) => r.id!).toList(),
+          profileId: rows.first.profileId,
+          position: rows.first.position,
+        ),
+      ]);
+  Future<int> addMembers(
+    String profile,
+    String group,
+    String kind,
+    List<String> values,
+    String position,
+  ) => _ruleWrites(
+    'addition.add',
+    values.map(
+      (value) => () async {
+        await api.addMember(profile, group, kind, value, position);
+      },
+    ),
+  );
+  Future<int> removeMember(String id) =>
+      _ruleWrites('addition.delete', [() => api.removeMember(id)]);
+
   Future<bool> setProfileRuleSource(
     String profileId,
     String? ruleSource,
