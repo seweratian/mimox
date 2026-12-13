@@ -38,8 +38,10 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   profile detail PROFILE_ID
   profile delete PROFILE_ID
   profile refresh PROFILE_ID
+  node archive NODE_ID
+  node delete NODE_ID
   settings get
-  settings set FILE
+  settings set FILE|-
   compile preview PROFILE_ID
   status [--json]
   connect PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]
@@ -158,6 +160,15 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			path = "/v1/profiles/delete"
 		}
 		return c.show(ctx, http.MethodPost, path, wire.ProfileRequest{ProfileID: id})
+	case "node/archive", "node/delete":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: node %s NODE_ID", action)
+		}
+		id, err := profileID(args[0])
+		if err != nil {
+			return err
+		}
+		return c.show(ctx, http.MethodPost, "/v1/nodes/"+action, map[string]any{"nodeId": id})
 	case "settings/get":
 		if len(args) != 0 {
 			return errors.New("usage: settings get")
@@ -167,7 +178,13 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		if len(args) != 1 {
 			return errors.New("usage: settings set FILE")
 		}
-		data, err := readFile(args[0], 1<<20)
+		var data []byte
+		var err error
+		if args[0] == "-" {
+			data, err = readLimit(os.Stdin, 1<<20)
+		} else {
+			data, err = readFile(args[0], 1<<20)
+		}
 		if err != nil {
 			return err
 		}

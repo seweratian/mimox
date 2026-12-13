@@ -13,7 +13,36 @@ import (
 	"strings"
 )
 
-const latestRelease = "https://api.github.com/repos/seweratian/mimox/releases/latest"
+const releasesURL = "https://api.github.com/repos/seweratian/mimox/releases"
+const latestRelease = releasesURL + "/latest"
+
+type githubRelease struct {
+	Tag               string `json:"tag_name"`
+	Body              string `json:"body"`
+	Draft, Prerelease bool
+	Assets            []struct {
+		Name, Digest, State string
+		Size                int64
+	}
+}
+
+var betaVersion = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]{0,8})$`)
+
+// Beta installations also follow numbered betas of their current series.
+// A stable release wins over any beta of the same version.
+func newerRelease(tag, current string) bool {
+	if stableTag(tag) {
+		return newerStable(tag, current)
+	}
+	a, b := betaVersion.FindStringSubmatch(tag), betaVersion.FindStringSubmatch(current)
+	if a == nil || b == nil || a[1] != b[1] {
+		return false
+	}
+	x, _ := strconv.Atoi(a[2])
+	y, _ := strconv.Atoi(b[2])
+	return x > y
+}
+
 const maxUpdateBytes = 512 << 20
 
 var appVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$`)
@@ -62,7 +91,11 @@ func newerStable(tag, current string) bool {
 
 func checkRelease(client *http.Client, r *http.Request, current string) (releaseInfo, error) {
 	info := releaseInfo{Assets: []releaseFile{}}
-	req, err := http.NewRequestWithContext(r.Context(), "GET", latestRelease, nil)
+	endpoint := latestRelease
+	if betaVersion.MatchString(current) {
+		endpoint = releasesURL
+	}
+	req, err := http.NewRequestWithContext(r.Context(), "GET", endpoint, nil)
 	if err != nil {
 		return info, err
 	}
@@ -83,21 +116,29 @@ func checkRelease(client *http.Client, r *http.Request, current string) (release
 	if err != nil {
 		return info, err
 	}
-	var release struct {
-		Tag               string `json:"tag_name"`
-		Body              string `json:"body"`
-		Draft, Prerelease bool
-		Assets            []struct {
-			Name, Digest, State string
-			Size                int64
+	var release githubRelease
+	if endpoint == releasesURL {
+		var list []githubRelease
+		if json.Unmarshal(data, &list) != nil {
+			return info, errTransfer
 		}
-	}
-	if json.Unmarshal(data, &release) != nil || release.Draft || release.Prerelease || !stableTag(release.Tag) {
+		best := current
+		for _, candidate := range list {
+			if candidate.Draft || candidate.Prerelease != betaVersion.MatchString(candidate.Tag) || !newerRelease(candidate.Tag, best) {
+				continue
+			}
+			release = candidate
+			best = candidate.Tag
+		}
+		if release.Tag == "" {
+			return info, nil
+		}
+	} else if json.Unmarshal(data, &release) != nil || release.Draft || release.Prerelease || !stableTag(release.Tag) {
 		return info, errTransfer
 	}
 	info.Tag = release.Tag
 	info.Notes = release.Body
-	info.Available = newerStable(info.Tag, current)
+	info.Available = newerRelease(info.Tag, current)
 	seen := map[string]bool{}
 	for _, a := range release.Assets {
 		sum, ok := strings.CutPrefix(a.Digest, "sha256:")
@@ -121,7 +162,7 @@ func (s *Server) updateRequest(w http.ResponseWriter, r *http.Request, download 
 	if !readJSON(w, r, &in, 4096) {
 		return
 	}
-	if !appVersion.MatchString(in.Current) || download && (!newerStable(in.Tag, in.Current) || !assetName.MatchString(in.Name) || !digestHex.MatchString(in.SHA256)) {
+	if !appVersion.MatchString(in.Current) || download && (!newerRelease(in.Tag, in.Current) || !assetName.MatchString(in.Name) || !digestHex.MatchString(in.SHA256)) {
 		fail(w, 400, "InvalidRequest", "invalid version or release asset")
 		return
 	}

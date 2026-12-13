@@ -85,6 +85,7 @@ func (s *Server) patchManaged(patch map[string]json.RawMessage) (productSettings
 		raw = catalog.Config{}
 	}
 	raw["managed"] = fields
+	raw["net.inboundsV1"] = true
 	next, err := decodePreferences(raw)
 	if err != nil {
 		return productSettings{}, errInvalidSetting
@@ -114,6 +115,7 @@ func settingsView(w http.ResponseWriter, settings productSettings) {
 		return
 	}
 	delete(fields, "lanPassword")
+	fields["lanAddresses"], _ = json.Marshal(lanAddresses())
 	fields["hasLanPassword"] = json.RawMessage("false")
 	if settings.LanPassword != nil && *settings.LanPassword != "" {
 		fields["hasLanPassword"] = json.RawMessage("true")

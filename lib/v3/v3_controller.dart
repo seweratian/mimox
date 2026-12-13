@@ -1149,7 +1149,10 @@ class V3Controller extends ChangeNotifier {
     return created;
   }
 
-  /// Deletes an own node; false on failure (`ProfileInUse` while a session
+  Future<void> archiveNode(String nodeId) =>
+      _libraryEdit(() => api.archiveNode(nodeId));
+
+  /// Deletes an own or stale node; false on failure (`ProfileInUse` while a session
   /// holds it).
   Future<bool> deleteNode(String nodeId) async {
     if (!canDeleteNodes) {

@@ -11,6 +11,24 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
+// CheckLAN checks the requested interface after the old deployment stops.
+// Startup cleanup must not require an old DHCP address to still exist.
+func CheckLAN(ctx context.Context, d session.Deployment) error {
+	if d.LANAddress == "" {
+		return nil
+	}
+	for _, port := range proxyPorts(d) {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", net.JoinHostPort(d.LANAddress, strconv.Itoa(port)))
+		if err != nil {
+			return fmt.Errorf("LAN TCP listener %d unavailable: %w", port, err)
+		}
+		if err := listener.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // portsFree proves a deployment's loopback listeners, and the fixed gateway
 // inbound when one is configured, can be bound again.
 func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpoint, gateway int) (err error) {
@@ -24,7 +42,7 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpo
 	}
 	var reservations rendered
 	defer func() { err = errors.Join(err, reservations.close()) }()
-	ports := []int{controller, deploy.MixedPort}
+	ports := append(proxyPorts(deploy), controller)
 	if deploy.PrivilegedSocksPort != 0 {
 		ports = append(ports, deploy.PrivilegedSocksPort)
 	}
@@ -41,7 +59,7 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpo
 			return fmt.Errorf("deployment TCP listener %d is occupied: %w", port, err)
 		}
 		reservations.reservations = append(reservations.reservations, listener)
-		if port != controller {
+		if port != controller && port != deploy.HTTPPort {
 			packet, err := lc.ListenPacket(ctx, "udp4", address(port))
 			if err != nil {
 				return fmt.Errorf("deployment UDP listener %d is occupied: %w", port, err)

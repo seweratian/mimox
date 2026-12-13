@@ -216,19 +216,33 @@ func (s *Store) AddOwnNode(ctx context.Context, node SubscriptionNode, engine st
 	return lib, id, err
 }
 
-// ErrNotOwnNode refuses to delete a node the user did not make.
-var ErrNotOwnNode = errors.New("only own nodes can be deleted")
-
-// DeleteOwnNode deletes an own node and, in the same transaction, every
-// reference to it: solo-node choices, library picks, selections, group
-// additions and borrow-pick members.
-func (s *Store) DeleteOwnNode(ctx context.Context, id int64) error {
+// ArchiveNode keeps the identity and user data of a removed subscription
+// node. The stale check and ownership transfer share the refresh transaction lock.
+func (s *Store) ArchiveNode(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		var source string
-		if err := tx.QueryRowContext(ctx, `SELECT source FROM nodes WHERE id=?`, id).Scan(&source); err != nil {
+		lib, err := ensureLibrary(ctx, tx)
+		if err != nil {
 			return err
 		}
-		if source != "user" {
+		if err := changeRow(ctx, tx, `UPDATE nodes SET source='user', owner_profile=?, stale=0, upstream_id=NULL,
+      sort_order=(SELECT COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=?)
+      WHERE id=? AND source='subscription' AND stale=1`, lib, lib, id); err != nil {
+			return err
+		}
+		return addPick(ctx, tx, id)
+	})
+}
+
+var ErrNotOwnNode = errors.New("only own or stale nodes can be deleted")
+
+// DeleteNode removes an own or stale node and its references atomically.
+func (s *Store) DeleteNode(ctx context.Context, id int64) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `SELECT source='user' OR (source='subscription' AND stale=1) FROM nodes WHERE id=?`, id).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
 			return ErrNotOwnNode
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET solo_node=NULL WHERE solo_node=?`, id); err != nil {

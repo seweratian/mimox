@@ -228,3 +228,31 @@ func TestWebDAVRestoreCrash(t *testing.T) {
 		})
 	}
 }
+
+func TestDavCreatesOnlyMissingUploadCollection(t *testing.T) {
+	srv, _ := testAPI(t)
+	input := cloudInput()
+	var steps []string
+	srv.transferTransport = transferStub(func(r *http.Request) *http.Response {
+		steps = append(steps, r.Method+" "+r.URL.Path)
+		if r.Method == "MKCOL" {
+			if r.Body != nil {
+				t.Fatal("MKCOL has a body")
+			}
+			return upstream(201, "")
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || !strings.HasPrefix(string(body), "MIMOXBK1") {
+			t.Fatal("missing encrypted body")
+		}
+		if len(steps) == 1 {
+			return upstream(409, "")
+		}
+		return upstream(201, "")
+	})
+	call(t, srv, "POST", "/v1/webdav/upload", input, 200, nil)
+	put := "PUT /dav/" + input.Name
+	if !slices.Equal(steps, []string{put, "MKCOL /dav/", put}) {
+		t.Fatal(steps)
+	}
+}

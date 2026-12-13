@@ -4,21 +4,49 @@
 'require ui';
 'require poll';
 
-// Minimal status and control page. Every action is a ubus call that rpcd
+// Status and control page. Every action is a ubus call that rpcd
 // checks against luci-app-mimox.json before mimoxctl runs it.
 
-var callInspect = rpc.declare({ object: 'mimox', method: 'inspect' });
-var callProfiles = rpc.declare({ object: 'mimox', method: 'profiles' });
-var callStart = rpc.declare({ object: 'mimox', method: 'start', params: [ 'profile', 'gateway' ] });
-var callSwitch = rpc.declare({ object: 'mimox', method: 'switch', params: [ 'profile' ] });
-var callStop = rpc.declare({ object: 'mimox', method: 'stop' });
-var callGateway = rpc.declare({ object: 'mimox', method: 'gateway', params: [ 'enabled' ] });
-var callRepair = rpc.declare({ object: 'mimox', method: 'gateway_repair', params: [ 'action' ] });
+function method(name, params) {
+	return rpc.declare({ object: 'mimox', method: name, params: params || [] });
+}
+var callImport = method('import', [ 'url' ]);
+var callRefresh = method('refresh', [ 'profile' ]);
+var callSelect = method('select', [ 'group', 'member' ]);
+var callProxies = method('proxies');
+var callDetail = method('detail', [ 'profile' ]);
+var callArchive = method('archive', [ 'node' ]);
+var callSettings = method('settings');
+var callSettingsSet = method('settings_set', [ 'patch' ]);
+var callPrepare = method('backup_prepare');
+var callExport = method('backup_export', [ 'passphrase' ]);
+var callRestore = method('backup_import', [ 'passphrase' ]);
+
+function report(e) {
+	ui.addNotification(null, E('p', e.message), 'error');
+}
+
+function button(label, action) {
+	return E('button', { 'class': 'btn', 'type': 'button', 'click': function(ev) {
+		var target = ev.currentTarget;
+		target.disabled = true;
+		return Promise.resolve().then(function() { return action(target); }).catch(report)
+			.finally(function() { target.disabled = false; });
+	} }, label);
+}
+
+var callInspect = method('inspect');
+var callProfiles = method('profiles');
+var callStart = method('start', [ 'profile', 'gateway' ]);
+var callSwitch = method('switch', [ 'profile' ]);
+var callStop = method('stop');
+var callGateway = method('gateway', [ 'enabled' ]);
+var callRepair = method('gateway_repair', [ 'action' ]);
 // Remote control: granted only by the separate luci-app-mimox-remote ACL.
-var callRemoteStatus = rpc.declare({ object: 'mimox', method: 'remote_status' });
-var callRemoteTokens = rpc.declare({ object: 'mimox', method: 'remote_tokens' });
-var callRemotePair = rpc.declare({ object: 'mimox', method: 'remote_pair', params: [ 'role', 'name', 'addr' ] });
-var callRemoteRevoke = rpc.declare({ object: 'mimox', method: 'remote_revoke', params: [ 'id' ] });
+var callRemoteStatus = method('remote_status');
+var callRemoteTokens = method('remote_tokens');
+var callRemotePair = method('remote_pair', [ 'role', 'name', 'addr' ]);
+var callRemoteRevoke = method('remote_revoke', [ 'id' ]);
 
 function resourceText(r) {
 	if (!r)
@@ -37,7 +65,10 @@ return view.extend({
 	load: function() {
 		// A session without the remote ACL simply has no remote section.
 		return Promise.all([ callInspect(), callProfiles(),
-			callRemoteStatus().then(result).catch(function() { return null; }) ]);
+			callRemoteStatus().then(result).catch(function() { return null; }),
+			callSettings().then(result).catch(function() { return null; }),
+			rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ],
+				expect: { access: false } })('ubus', 'mimox', 'backup_export').catch(function() { return false; }) ]);
 	},
 
 	run: function(call) {
@@ -103,11 +134,119 @@ return view.extend({
 				} }, _('Gateway off'))
 			] : [ E('p', _('No profiles yet: import one with mimoxctl profile import.')) ])
 		]);
+		page.appendChild(this.renderProfiles(select, data[3]));
+		if (data[3])
+			page.appendChild(this.renderInbounds(data[3]));
+		if (data[4])
+			page.appendChild(this.renderBackup());
 		if (data[2])
 			page.appendChild(this.renderRemote(data[2]));
 		this.refresh();
 		poll.add(L.bind(this.refresh, this), 5);
 		return page;
+	},
+
+	renderProfiles: function(select, admin) {
+		var url = E('input', { type: 'password', placeholder: _('Subscription URL') });
+		var groups = E('div'), stale = E('div');
+		function reload() { window.location.reload(); }
+		function showGroups() {
+			return callProxies().then(result).then(function(r) {
+				groups.replaceChildren();
+				(r.groups || []).forEach(function(g) {
+					var options = E('select', { 'class': 'cbi-input-select' }, (g.options || []).map(function(name) {
+						return E('option', { value: name }, name);
+					}));
+					options.value = g.fixed || g.current;
+					groups.appendChild(E('p', [ E('strong', g.name), ' ', options, ' ',
+						button(_('Select'), function() {
+							return callSelect(g.name, options.value).then(result).then(showGroups);
+						}) ]));
+				});
+			});
+		}
+		var section = E('div', { 'class': 'cbi-section' }, [ E('h3', _('Subscriptions and proxies')),
+			url, ' ', button(_('Import'), function() {
+				return callImport(url.value.trim()).then(result).then(reload);
+			}), ' ', button(_('Refresh selected profile'), function() {
+				return callRefresh(select.value).then(result).then(reload);
+			}), ' ', button(_('Show active groups'), showGroups), groups ]);
+		if (admin) {
+			section.appendChild(button(_('Removed nodes'), function() {
+				return callDetail(select.value).then(result).then(function(d) {
+					var nodes = (d.nodes || []).filter(function(n) { return n.stale; });
+					stale.replaceChildren();
+					if (!nodes.length) stale.textContent = _('No removed nodes');
+					nodes.forEach(function(n) {
+						stale.appendChild(E('p', [ n.remark || n.name, ' ', button(_('Keep as local node'), function() {
+							return callArchive(n.id).then(result).then(reload);
+						}) ]));
+					});
+				});
+			}));
+			section.appendChild(stale);
+		}
+		return section;
+	},
+
+	renderInbounds: function(s) {
+		var adv = s.advanced || {};
+		var section = E('div', { 'class': 'cbi-section' }, [ E('h3', _('Proxy listeners')),
+			E('p', _('Reconnect after saving. Empty mixed port uses automatic allocation. Empty optional ports are disabled.')) ]);
+		function field(label, value, type) {
+			var input = E('input', { type: type || 'text', autocomplete: 'off' });
+			input.value = value || '';
+			section.appendChild(E('p', [ E('label', label + ' '), input ]));
+			return input;
+		}
+		var mixed = field(_('Mixed port'), s.mixedPort, 'number');
+		var http = field(_('HTTP port'), adv.port, 'number');
+		var socks = field(_('SOCKS5 port'), adv['socks-port'], 'number');
+		var share = field(_('Authenticated LAN sharing (TCP)'), '', 'checkbox');
+		share.checked = !!s.allowLan;
+		var addr = field(_('Private IPv4 address'), s.lanAddress || (s.lanAddresses || [])[0]);
+		var user = field(_('Username'), s.lanUser);
+		var pass = field(_('Password'), '', 'password');
+		section.appendChild(button(_('Save listeners'), function() {
+			var advanced = Object.assign({}, adv);
+			delete advanced.port;
+			delete advanced['socks-port'];
+			if (http.value) advanced.port = Number(http.value);
+			if (socks.value) advanced['socks-port'] = Number(socks.value);
+			var patch = { mixedPort: Number(mixed.value), advanced: advanced, allowLan: share.checked,
+				lanAddress: addr.value.trim(), lanUser: user.value.trim() };
+			if (!share.checked || pass.value) patch.lanPassword = share.checked ? pass.value : null;
+			return callSettingsSet(JSON.stringify(patch)).then(result).then(function() { window.location.reload(); });
+		}));
+		return section;
+	},
+
+	renderBackup: function() {
+		var path = '/var/run/mimox/backup/backup.mimoxbak';
+		var password = E('input', { type: 'password', autocomplete: 'off', placeholder: _('Backup passphrase') });
+		function download() {
+			if (!password.value) throw new Error(_('Enter a backup passphrase'));
+			return callExport(password.value).then(result).then(function() {
+				var form = E('form', { method: 'post', action: L.env.cgi_base + '/cgi-download' });
+				var args = { sessionid: rpc.getSessionID(), path: path, filename: 'MimoX.mimoxbak' };
+				Object.keys(args).forEach(function(key) {
+					form.appendChild(E('input', { type: 'hidden', name: key, value: args[key] }));
+				});
+				document.body.appendChild(form);
+				form.submit();
+				form.remove();
+				password.value = '';
+			});
+		}
+		function restore(target) {
+			return callPrepare().then(result).then(function() { return ui.uploadFile(path, target); })
+				.then(function(file) {
+					if (!file || !confirm(_('Disconnect and replace all MimoX data from this backup?'))) return;
+					return callRestore(password.value).then(result).then(function() { window.location.reload(); });
+				});
+		}
+		return E('div', { 'class': 'cbi-section' }, [ E('h3', _('Backups')), password, ' ',
+			button(_('Export encrypted backup'), download), ' ', button(_('Upload and restore'), restore) ]);
 	},
 
 	renderRemote: function(status) {

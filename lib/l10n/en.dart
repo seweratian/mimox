@@ -519,7 +519,7 @@ const en = <String, String>{
   '允许的 IP 要写成 CIDR，例如 10.0.0.0/8': 'Allowed IPs must be CIDR, e.g. 10.0.0.0/8',
   '内置内核，省电，支持的协议最多': 'The built-in core: light, with the most protocols',
   '分享链接': 'Share link',
-  '删除自建节点「{0}」，它在节点库和各个策略组里的引用也会删除。': 'Delete the own node "{0}"? It is also removed from the library and every policy group.',
+  '删除节点「{0}」，它在节点库和各个策略组里的引用也会删除。': 'Delete the node "{0}"? It is also removed from the library and every policy group.',
   '删除节点？': 'Delete the node?',
   '前置代理': 'Front proxy',
   '前置代理地址': 'Front proxy address',
@@ -885,8 +885,8 @@ const en = <String, String>{
   "本地端口（HTTP + SOCKS）": "Local port (HTTP + SOCKS)",
   "本地端口": "Local port",
   "允许通过 IPv6 连接": "Allow connecting over IPv6",
-  "已开启，用户名 {0}": "On, username {0}",
-  "开启时必须设置用户名和密码": "Requires a username and password",
+  '留空自动分配': 'Leave blank to allocate automatically',
+  '自动分配': 'Automatic',
   "DNS 与 TUN": "DNS & TUN",
   "整段 DNS 配置、域名嗅探模板、TUN 协议栈和 MTU":
       "Whole DNS config, sniffer template, TUN stack and MTU",
@@ -1058,7 +1058,7 @@ const en = <String, String>{
   "请输入 HTTPS 目录、账号、密码和 .mimoxbak 文件名":
       "Enter an HTTPS directory, username, password and .mimoxbak filename",
   "账号和密码将通过加密连接发送给当前远程设备，仅本页保留。": "Your credentials will be sent to the selected remote device over an encrypted connection and kept only on this page.",
-  "使用已存在的公网 HTTPS 目录，关闭本页后清除账号和密码。": "Use an existing public HTTPS directory. Your credentials are cleared when you leave this page.",
+  "使用公网 HTTPS 地址，上传时可创建末级目录。关闭本页后清除账号和密码。": "Use public HTTPS. Upload can create the final directory. Your credentials are cleared when you leave this page.",
   "备份文件名": "Backup filename",
   "正在测试…": "Testing…",
   "连接失败，请检查目录和凭据": "Connection failed. Check the directory and credentials.",
@@ -1075,6 +1075,17 @@ const en = <String, String>{
   "下载或启动安装程序失败": "Could not download or start the installer",
   "正在下载并校验更新包…": "Downloading and verifying the update…",
   "连接后检查 GitHub，每 6 小时最多一次，有新版本时提醒": "Check GitHub on connection at most once every 6 hours and notify me of updates",
-  '仅用于配置预览，运行时只开放本机混合端口':
-      'Preview only. The running engine exposes only the local mixed port.',
+  '转为本地节点': 'Keep as a local node',
+  '移入节点库，保留备注、收藏和自定义参数':
+      'Move to the library with remarks, favorites and custom parameters',
+  '已移入节点库': 'Moved to the node library',
+  '1 到 65535，不能与其他端口重复，留空关闭': '1–65535, unique. Leave blank to disable.',
+  '端口不能重复': 'This port is already configured',
+  '局域网 IPv4 地址': 'LAN IPv4 address',
+  '请输入本机的私有 IPv4 地址': 'Enter a private IPv4 address of this device',
+  '仅在可信网络开启，局域网 TCP 连接必须认证': 'Use only on trusted networks. LAN TCP connections require authentication.',
+  '不能为空或超过 255 字节': 'Required, up to 255 bytes',
+  '用户名不能包含冒号': 'Usernames cannot contain a colon',
+  '应用失败，请断开连接并检查监听地址和端口':
+      'Apply failed. Disconnect and check the address and ports.',
 };

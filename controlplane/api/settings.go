@@ -7,9 +7,14 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/scriptjs"
@@ -30,8 +35,9 @@ type Settings struct {
 }
 
 type preferences struct {
-	raw     catalog.Config
-	managed productSettings
+	raw      catalog.Config
+	managed  productSettings
+	inbounds session.Inbounds
 }
 
 // OpenSettings loads settings.json or publishes the default preferences.
@@ -104,19 +110,20 @@ func (s *Settings) replace(p preferences) error {
 // Probe preferences do not participate in the compiler's frozen plan.
 type productSettings struct {
 	compiler.ManagedSettings
+	LANAddress       string `json:"lanAddress"`
 	DelayTestURL     string `json:"delayTestUrl"`
 	DelayTimeoutMS   int    `json:"delayTimeoutMs"`
 	DelayConcurrency int    `json:"delayConcurrency"`
 }
 
 func defaultProductSettings() productSettings {
-	return productSettings{compiler.DefaultManagedSettings(), "https://www.gstatic.com/generate_204", 5000, 8}
+	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8}
 }
 
 var managedPreferenceKeys = [][2]string{
 	{"delayTestUrl", "test.url"}, {"delayTimeoutMs", "test.timeout"}, {"delayConcurrency", "test.concurrency"},
 	{"mixedPort", "net.mixedPort"}, {"allowLan", "net.allowLan"}, {"lanUser", "net.lanUser"},
-	{"lanPassword", "net.lanPassword"}, {"ipv6", "net.ipv6"}, {"mode", "run.mode"},
+	{"lanAddress", "net.lanAddress"}, {"lanPassword", "net.lanPassword"}, {"ipv6", "net.ipv6"}, {"mode", "run.mode"},
 	{"tunStack", "tun.stack"}, {"tunMtu", "tun.mtu"}, {"dnsForce", "dns.force"}, {"sniffer", "net.sniffer"},
 }
 
@@ -181,15 +188,80 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
 		return preferences{}, errors.New("invalid delay test settings")
 	}
-	if m.MixedPort < 0 || m.MixedPort > 65535 {
-		return preferences{}, errors.New("mixed port is out of range")
+	// Earlier versions only previewed these options. Upgrading must not
+	// enable network sharing or activate old, unvalidated preview ports.
+	if raw["net.inboundsV1"] != true {
+		m.AllowLan = false
+		if m.MixedPort == compiler.DefaultManagedSettings().MixedPort {
+			m.MixedPort = 0
+		}
+		delete(m.Advanced, "port")
+		delete(m.Advanced, "socks-port")
+	}
+	in, err := inboundSettings(m)
+	if err != nil {
+		return preferences{}, err
 	}
 	switch m.Mode {
 	case "rule", "global", "direct":
 	default:
 		return preferences{}, errors.New("unsupported managed mode")
 	}
-	return preferences{raw: raw, managed: m}, nil
+	return preferences{raw: raw, managed: m, inbounds: in}, nil
+}
+
+// Offer only private IPv4 addresses. An explicit address also works on
+// Android versions where the OS restricts network interface enumeration.
+func lanAddresses() []string {
+	result := []string{}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if ip, ok := a.(*net.IPNet); ok && ip.IP.To4() != nil && ip.IP.IsPrivate() {
+			result = append(result, ip.IP.String())
+		}
+	}
+	slices.Sort(result)
+	return slices.Compact(result)
+}
+
+func inboundSettings(m productSettings) (session.Inbounds, error) {
+	in := session.Inbounds{Mixed: m.MixedPort}
+	if in.Mixed < 0 || in.Mixed > 65535 {
+		return in, errors.New("invalid mixed port")
+	}
+	used := map[int]bool{in.Mixed: true}
+	for key, dest := range map[string]*int{"port": &in.HTTP, "socks-port": &in.SOCKS} {
+		value, ok := m.Advanced[key]
+		if !ok {
+			continue
+		}
+		number, ok := value.(json.Number)
+		if !ok {
+			return in, errors.New("invalid listener port")
+		}
+		n, err := number.Int64()
+		if err != nil || n < 1 || n > 65535 || used[int(n)] {
+			return in, errors.New("listener ports must be distinct and within 1-65535")
+		}
+		*dest = int(n)
+		used[*dest] = true
+	}
+	if m.AllowLan {
+		valid := func(v *string) bool {
+			return v != nil && len(*v) <= 255 && strings.TrimSpace(*v) != "" && strings.IndexFunc(*v, unicode.IsControl) < 0
+		}
+		if !valid(m.LanUser) || !valid(m.LanPassword) || strings.Contains(*m.LanUser, ":") {
+			return in, errors.New("invalid LAN credentials")
+		}
+		if m.LANAddress != "" {
+			addr, err := netip.ParseAddr(m.LANAddress)
+			if err != nil || !addr.Is4() || !addr.IsPrivate() {
+				return in, errors.New("expected private LAN IPv4 address")
+			}
+		}
+		in.Address, in.User, in.Password = m.LANAddress, *m.LanUser, *m.LanPassword
+	}
+	return in, nil
 }
 
 func (p preferences) export() (catalog.Config, error) {
@@ -227,17 +299,22 @@ func (p preferences) export() (catalog.Config, error) {
 }
 
 func (s *Settings) compile(ctx context.Context, store *catalog.Store, profileID int64) (compiler.Result, error) {
+	return s.snapshot().compile(ctx, store, profileID)
+}
+
+func (p preferences) compile(ctx context.Context, store *catalog.Store, profileID int64) (compiler.Result, error) {
 	snapshot, err := store.Snapshot(ctx, profileID)
 	if err != nil {
 		return compiler.Result{}, err
 	}
-	m := s.snapshot().managed.ManagedSettings
+	m := p.managed.ManagedSettings
 	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run})
 }
 
 // Plan freezes the current catalog and settings for a session deployment.
 func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int64) (session.Candidate, error) {
-	compiled, err := s.compile(ctx, store, profileID)
+	p := s.snapshot()
+	compiled, err := p.compile(ctx, store, profileID)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return session.Candidate{}, err
@@ -247,6 +324,13 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 	if compiled.Error != nil || compiled.PlanID == nil {
 		return session.Candidate{}, errors.New("profile could not produce a usable plan")
 	}
-	return session.Candidate{PlanID: *compiled.PlanID, Plan: compiled.Plan, Bindings: compiled.Bindings,
+	if p.inbounds.User != "" && p.inbounds.Address == "" {
+		ips := lanAddresses()
+		if len(ips) != 1 {
+			return session.Candidate{}, errors.New("choose a private IPv4 address for LAN sharing")
+		}
+		p.inbounds.Address = ips[0]
+	}
+	return session.Candidate{Inbounds: p.inbounds, PlanID: *compiled.PlanID, Plan: compiled.Plan, Bindings: compiled.Bindings,
 		Unbound: compiled.Unbound, Selections: compiled.Selections}, nil
 }

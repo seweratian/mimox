@@ -27,7 +27,7 @@ for json in "$here/files/luci-app-mimox.json" "$here/files/luci-menu.json"; do
 done
 
 # Every ubus method granted by the ACL must exist in the bridge, and back.
-python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" <<'PY' || status=1
+python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" "$here/files/luci-status.js" <<'PY' || status=1
 import json, re, sys
 acl = json.load(open(sys.argv[1], encoding="utf-8"))
 granted = {m for group in acl.values() for mode in ("read", "write")
@@ -36,6 +36,10 @@ bridge = open(sys.argv[2], encoding="utf-8").read()
 listed = set(re.findall(r'^\t\t"(\w+)":', bridge, re.M))
 if granted != listed:
     sys.exit("ACL and bridge methods differ: %s" % sorted(granted ^ listed))
+view = open(sys.argv[3], encoding="utf-8").read()
+missing = listed - set(re.findall(r"(?:method: |method\()'(\w+)'", view))
+if missing:
+    sys.exit("missing LuCI bindings: %s" % sorted(missing))
 print("acl ok: %d methods" % len(granted))
 PY
 

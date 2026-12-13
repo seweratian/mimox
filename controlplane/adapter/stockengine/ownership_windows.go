@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"syscall"
 	"unsafe"
@@ -12,13 +13,14 @@ import (
 
 var getExtendedTCPTable = syscall.NewLazyDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
 
-func ownsTCP(p *os.Process, ports []int) error {
+func ownsAddress(p *os.Process, host string, ports []int) error {
 	const (
 		afInet            = 2
 		ownerPIDListeners = 3
 		insufficient      = 122
 		rowSize           = 24
 	)
+	ip := net.ParseIP(host).To4()
 	var size uint32
 	_, _, _ = getExtendedTCPTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, afInet, ownerPIDListeners, 0)
 	for i := 0; i < 4 && size >= 4 && size <= 8<<20; i++ {
@@ -39,7 +41,7 @@ func ownsTCP(p *os.Process, ports []int) error {
 		for i := 0; i < count; i++ {
 			offset := 4 + i*rowSize
 			row := table[offset : offset+rowSize]
-			if int(binary.LittleEndian.Uint32(row[20:24])) == p.Pid && bytes.Equal(row[4:8], []byte{127, 0, 0, 1}) {
+			if int(binary.LittleEndian.Uint32(row[20:24])) == p.Pid && bytes.Equal(row[4:8], ip) {
 				found[int(binary.BigEndian.Uint16(row[8:10]))] = true
 			}
 		}

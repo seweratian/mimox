@@ -1,12 +1,17 @@
 package stockengine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -245,5 +250,117 @@ func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(
 	defer plain.close()
 	if plain.privPort != 0 || plain.privUser != "" || plain.privPass != "" || strings.Contains(string(plain.mihomo), "listeners") {
 		t.Fatalf("disabled privileged upstream rendered a listener: port=%d\n%s", plain.privPort, plain.mihomo)
+	}
+}
+
+func TestManagedListeners(t *testing.T) {
+	cfg := catalog.Config{"mixed-port": 7890, "allow-lan": true, "listeners": []any{catalog.Config{"name": "untrusted"}}, "rules": []any{"MATCH,DIRECT"}}
+	plan, err := compiler.ExtractPlan(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ports rendered
+	defer ports.close()
+	next := func() int {
+		port, err := ports.reserve(t.Context(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return port
+	}
+	in := session.Inbounds{Mixed: next(), HTTP: next(), SOCKS: next(), Address: "192.168.42.123", User: "fixture", Password: "test-only"}
+	candidate := session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Inbounds: in}
+	hosted, err := RenderHosted(t.Context(), candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Listeners []struct {
+			Name, Listen, Type string
+			Port               int
+			UDP                bool
+			Users              []struct{ Username, Password string }
+		}
+		Port  int
+		Socks int  `yaml:"socks-port"`
+		Allow bool `yaml:"allow-lan"`
+	}
+	if err := yaml.Unmarshal(hosted.Mihomo, &out); err != nil {
+		t.Fatal(err)
+	}
+	if hosted.MixedPort != in.Mixed || out.Allow || out.Port != in.HTTP || out.Socks != in.SOCKS || len(out.Listeners) != 3 {
+		t.Fatal("missing or unexpected listeners")
+	}
+	for _, l := range out.Listeners {
+		if l.Listen != in.Address || l.UDP || len(l.Users) != 1 || l.Users[0].Username != in.User || l.Users[0].Password != in.Password {
+			t.Fatal("unprotected listener")
+		}
+	}
+	candidate.Inbounds.Password = ""
+	if _, err := RenderHosted(t.Context(), candidate); err == nil {
+		t.Fatal("accepted missing password")
+	}
+	candidate.Inbounds = in
+	if _, err := render(t.Context(), candidate, &Gateway{RedirPort: in.HTTP}); err == nil {
+		t.Fatal("accepted gateway collision")
+	}
+	if bin := os.Getenv("MIMOX_MIHOMO_BIN"); bin != "" {
+		if err := ports.close(); err != nil {
+			t.Fatal(err)
+		}
+		testLiveListeners(t, bin, candidate)
+	}
+}
+
+// Exercise the exact stock config without exposing a test proxy to the LAN.
+func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
+	ctx := t.Context()
+	a, err := New(t.TempDir(), bin, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := a.Prepare(ctx, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(d.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const host = "127.0.0.2"
+	data = bytes.ReplaceAll(data, []byte(d.LANAddress), []byte(host))
+	d.LANAddress = host
+	d.ConfigSHA256 = artifactDigest(data)
+	if err := os.WriteFile(d.ConfigPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Activate(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	defer target.Close()
+	for _, tc := range []struct {
+		scheme string
+		port   int
+	}{{"http", d.HTTPPort}, {"socks5", d.SocksPort}, {"http", d.MixedPort}, {"socks5", d.MixedPort}} {
+		for _, test := range []struct {
+			ip   string
+			user *url.Userinfo
+			ok   bool
+		}{
+			{loopback, nil, true}, {host, nil, false}, {host, url.UserPassword("fixture", "wrong"), false}, {host, url.UserPassword("fixture", "test-only"), true},
+		} {
+			proxy := &url.URL{Scheme: tc.scheme, Host: net.JoinHostPort(test.ip, strconv.Itoa(tc.port)), User: test.user}
+			tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
+			client := http.Client{Timeout: 3 * time.Second, Transport: tr}
+			res, err := client.Get(target.URL)
+			if res != nil {
+				res.Body.Close()
+			}
+			if ok := err == nil && res.StatusCode == 204; ok != test.ok {
+				t.Fatalf("%s %s want success=%t, got %v %v", tc.scheme, proxy.Host, test.ok, res, err)
+			}
+		}
 	}
 }

@@ -120,11 +120,11 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _delete(V3Node n) async {
-    if (!c.canDeleteNodes || n.source != 'user') return;
+    if (!c.canDeleteNodes) return;
     final yes = await confirm(
       context,
       tr('删除节点？'),
-      tr('删除自建节点「{0}」，它在节点库和各个策略组里的引用也会删除。', [n.label]),
+      tr('删除节点「{0}」，它在节点库和各个策略组里的引用也会删除。', [n.label]),
       ok: tr('删除'),
       danger: true,
     );
@@ -259,7 +259,29 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       ),
       _engine(d),
       if (c.canExportNodes) _exportGroup(m),
-      if (n.source == 'user' && c.canDeleteNodes)
+      if (n.stale && c.supports('node.archive'))
+        SettingsGroup(
+          children: [
+            ListTile(
+              key: const Key('v3-node-archive'),
+              leading: const Icon(Icons.archive_outlined),
+              title: Text(tr('转为本地节点')),
+              subtitle: Text(tr('移入节点库，保留备注、收藏和自定义参数')),
+              enabled: !busy,
+              onTap: () async {
+                await c.archiveNode(n.id);
+                if (!context.mounted) return;
+                if (c.lastError != null) {
+                  setState(() => _actionError = c.lastError);
+                  return;
+                }
+                Navigator.pop(context, true);
+                snack(context, tr('已移入节点库'));
+              },
+            ),
+          ],
+        ),
+      if ((n.source == 'user' || n.stale) && c.canDeleteNodes)
         SettingsGroup(
           children: [
             ListTile(

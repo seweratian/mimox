@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -234,5 +235,71 @@ func TestV1RefusesDeletingUnsettledOrActiveProfile(t *testing.T) {
 	call(t, s, http.MethodPost, "/v1/profiles/delete", ProfileRequest{ProfileID: ID(id)}, http.StatusConflict, &fault)
 	if fault.Code != "ProfileInUse" {
 		t.Fatalf("active deletion: %+v", fault)
+	}
+}
+
+func TestStaleNodeActions(t *testing.T) {
+	s, store := testAPI(t)
+	ctx := t.Context()
+	err := store.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO profiles(id,kind,name) VALUES(40,'subscription','Feed');
+  INSERT INTO nodes(id,owner_profile,source,type,upstream_name,fp_full,fp_core,stale,favorite,remark,user_patch)
+  VALUES (41,40,'subscription','ss','Removed','f','c',1,1,'mine','{"udp":true}'),
+         (42,40,'subscription','ss','Current','f2','c2',0,0,NULL,NULL),
+         (43,40,'subscription','ss','Expired','f3','c3',1,0,NULL,NULL)`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(action, id string, status int) {
+		call(t, s, "POST", "/v1/nodes/"+action, map[string]string{"nodeId": id}, status, nil)
+	}
+	post("archive", "42", 404)
+	post("delete", "42", 409)
+	post("archive", "41", 200)
+	post("archive", "41", 404)
+	post("delete", "43", 200)
+	if _, err := store.Node(ctx, 43); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleted node: %v", err)
+	}
+	if err := store.DeleteProfile(ctx, 40); err != nil {
+		t.Fatal(err)
+	}
+	n, err := store.Node(ctx, 41)
+	if err != nil || n.Stale || !n.InLibrary || !n.Favorite || n.Source != "user" || n.Remark == nil || *n.Remark != "mine" || n.UserPatch["udp"] != true {
+		t.Fatalf("lost archived data: %+v %v", n, err)
+	}
+}
+
+func TestManagedInbounds(t *testing.T) {
+	s, _ := testAPI(t)
+	patch := func(v string, code int) { call(t, s, "PUT", "/v1/settings", json.RawMessage(v), code, nil) }
+	for _, v := range []string{
+		`{"allowLan":true}`,
+		`{"allowLan":true,"lanUser":"a:b","lanPassword":"secret"}`,
+		`{"allowLan":true,"lanUser":"user","lanPassword":" "}`,
+		`{"allowLan":true,"lanAddress":"0.0.0.0","lanUser":"u","lanPassword":"p"}`,
+		`{"mixedPort":7890,"advanced":{"port":7890}}`, `{"advanced":{"socks-port":65536}}`,
+		`{"advanced":{"port":0}}`, `{"advanced":{"port":"1080"}}`,
+		`{"advanced":{"port":1080,"socks-port":1080}}`,
+	} {
+		patch(v, 400)
+	}
+	patch(`{"mixedPort":7890,"allowLan":true,"lanAddress":"192.168.1.42","lanUser":"u","lanPassword":"p","advanced":{"port":8080,"socks-port":1080}}`, 200)
+	patch(`{"mixedPort":8080}`, 400)
+	saved := s.settings.snapshot()
+	raw, err := saved.export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := decodePreferences(raw)
+	if err != nil || restored.inbounds != (session.Inbounds{Mixed: 7890, HTTP: 8080, SOCKS: 1080, User: "u", Password: "p", Address: "192.168.1.42"}) {
+		t.Fatalf("inbound restore: %v", err)
+	}
+	delete(raw, "net.inboundsV1")
+	old, err := decodePreferences(raw)
+	if err != nil || old.inbounds != (session.Inbounds{}) || old.managed.AllowLan {
+		t.Fatalf("preview settings activated: %v", err)
 	}
 }

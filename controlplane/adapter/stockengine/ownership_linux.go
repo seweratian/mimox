@@ -2,7 +2,9 @@ package stockengine
 
 import (
 	"bufio"
+	"encoding/binary"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,9 +13,14 @@ import (
 
 // Linux identifies the actual listener socket in the live child's fd table.
 // /proc/<pid>/net scopes the lookup to the child's network namespace.
-func ownsTCP(p *os.Process, ports []int) error {
+func ownsAddress(p *os.Process, host string, ports []int) error {
+	ip := net.ParseIP(host).To4()
+	if ip == nil {
+		return fmt.Errorf("invalid IPv4 listener address")
+	}
+	want := fmt.Sprintf("%08X", binary.NativeEndian.Uint32(ip))
 	found, err := listeningPorts(p, "tcp", func(host string) bool {
-		return host == "0100007F" // 127.0.0.1 in the IPv4 proc table
+		return host == want
 	})
 	if err != nil {
 		return err

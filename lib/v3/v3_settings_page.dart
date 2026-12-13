@@ -71,9 +71,10 @@ class _SettingsPageState extends State<V3SettingsPage> {
   }
 
   Future<void> _savePort() async {
-    final port = int.tryParse(_port.text.trim());
-    if (port == null || port < 1 || port > 65535) {
-      _show(tr('端口应为 1 到 65535'));
+    final port = _port.text.trim().isEmpty
+        ? 0
+        : int.tryParse(_port.text.trim());
+    if (!validProxyPort(context, widget.c.managedSettings, 'mixedPort', port)) {
       return;
     }
     await widget.c.saveSettings({'mixedPort': port});
@@ -86,7 +87,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
     final s = c.managedSettings;
     if (!identical(_shown, s)) {
       _shown = s;
-      _port.text = '${s['mixedPort'] ?? ''}';
+      _port.text = s['mixedPort'] == 0 ? '' : '${s['mixedPort'] ?? ''}';
     }
     final m = Mimo.of(context);
     final note = TextStyle(fontSize: 12, color: m.muted);
@@ -95,27 +96,10 @@ class _SettingsPageState extends State<V3SettingsPage> {
     Widget toggle(String key, String title, IconData i) => SwitchListTile(
       secondary: icon(i),
       title: Text(title),
-      subtitle: key == 'allowLan' ? Text(tr('仅用于配置预览，运行时只开放本机混合端口')) : null,
       value: s[key] == true,
       onChanged: c.busy || !c.allows('settings.set')
           ? null
-          : (v) async {
-              if (key == 'allowLan' && v) {
-                final creds = await lanCredentials(
-                  context,
-                  s['lanUser'] as String?,
-                );
-                if (creds != null && mounted) {
-                  await c.saveSettings({
-                    key: true,
-                    'lanUser': creds.$1,
-                    'lanPassword': creds.$2,
-                  });
-                }
-              } else {
-                await c.saveSettings({key: v});
-              }
-            },
+          : (v) => c.saveSettings({key: v}),
     );
     final mode = s['mode'] is String ? s['mode'] as String : 'rule';
     final caps = c.remote ? null : c.capabilities.privileged;
@@ -135,7 +119,10 @@ class _SettingsPageState extends State<V3SettingsPage> {
                   child: TextField(
                     controller: _port,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(isDense: true),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: tr('留空自动分配'),
+                    ),
                     onSubmitted: (_) => _savePort(),
                   ),
                 ),
@@ -174,7 +161,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
             ),
           ),
         ),
-        toggle('allowLan', tr('允许局域网连接'), Icons.wifi_tethering_rounded),
+        LanSharingTile(c),
         toggle('ipv6', 'IPv6', Icons.six_ft_apart_rounded),
         toggle('sniffer', tr('域名嗅探'), Icons.travel_explore_rounded),
         Padding(

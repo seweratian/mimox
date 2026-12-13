@@ -997,7 +997,9 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
     required bool pick,
   });
 
-  /// Deletes an own node (`409 NotOwnNode` for others, `409 ProfileInUse`
+  Future<void> archiveNode(String nodeId);
+
+  /// Deletes an own or stale node (`409 NotOwnNode` for others, `409 ProfileInUse`
   /// while a session holds it).
   Future<void> deleteNode(String nodeId);
   Future<V3NodeExport> exportNode(String nodeId);
@@ -1799,6 +1801,11 @@ class V3Client implements V3Api {
       'created node',
     ),
   );
+
+  @override
+  Future<void> archiveNode(String nodeId) async {
+    await _json('POST', '/v1/nodes/archive', body: _node(nodeId));
+  }
 
   @override
   Future<void> deleteNode(String nodeId) async {

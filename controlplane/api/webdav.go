@@ -13,7 +13,7 @@ import (
 	"unicode"
 )
 
-// Credentials belong to one request only. URL denotes an existing collection.
+// Credentials belong to one request only. URL denotes the target collection.
 // The encrypted archive is always a direct child, never a server-provided URL.
 type davInput struct {
 	URL        string `json:"url"`
@@ -103,7 +103,24 @@ func (s *Server) dav(w http.ResponseWriter, r *http.Request, method, depth strin
 	} else if method == "PUT" {
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
-	resp, err := s.transferClient(false).Do(req)
+	client := s.transferClient(false)
+	resp, err := client.Do(req)
+	// Create only the selected collection, only on upload. No redirects,
+	// server-provided paths or implicit creation of parent directories.
+	if err == nil && method == "PUT" && (resp.StatusCode == 404 || resp.StatusCode == 409) && base.Path != "/"+in.Name {
+		resp.Body.Close()
+		create := req.Clone(r.Context())
+		create.URL.Path = strings.TrimSuffix(base.Path, in.Name)
+		create.Method = "MKCOL"
+		create.Body, create.GetBody, create.ContentLength = nil, nil, 0
+		create.Header.Del("Content-Type")
+		resp, err = client.Do(create)
+		if err == nil && (resp.StatusCode == 201 || resp.StatusCode == 405) {
+			resp.Body.Close()
+			req.Body = io.NopCloser(bytes.NewReader(data))
+			resp, err = client.Do(req)
+		}
+	}
 	if err != nil {
 		transferFailure(w, err)
 		return

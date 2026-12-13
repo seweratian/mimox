@@ -131,26 +131,45 @@ func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]s
 	if version.Version == "" {
 		return nil, errors.New("mihomo returned an empty version")
 	}
+	if err := c.VerifyInbounds(ctx, deploy); err != nil {
+		return nil, err
+	}
+	return c.Selections(ctx)
+}
+
+// VerifyInbounds compares the controller's active ports with the intended
+// deployment. Named LAN listeners are separate from the global LAN switch.
+func (c Controller) VerifyInbounds(ctx context.Context, deploy session.Deployment) error {
 	var cfg struct {
+		HTTPPort  int  `json:"port"`
+		SocksPort int  `json:"socks-port"`
 		MixedPort int  `json:"mixed-port"`
 		AllowLAN  bool `json:"allow-lan"`
 	}
 	// The stock controller's /configs gets its mixed-port from actual
 	// listeners. Pair it with a connection and a live owned child handle.
 	if err := c.request(ctx, http.MethodGet, "/configs", nil, &cfg); err != nil {
-		return nil, fmt.Errorf("read back mihomo mixed listener: %w", err)
+		return fmt.Errorf("read back mihomo listeners: %w", err)
 	}
-	if cfg.MixedPort != deploy.MixedPort || cfg.AllowLAN {
-		return nil, errors.New("mihomo did not own the requested loopback mixed port")
+	if cfg.MixedPort != deploy.MixedPort || cfg.HTTPPort != deploy.HTTPPort || cfg.SocksPort != deploy.SocksPort || cfg.AllowLAN {
+		return errors.New("mihomo listener ports differ from the deployment")
 	}
-	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", address(deploy.MixedPort))
-	if err != nil {
-		return nil, fmt.Errorf("probe mihomo mixed listener: %w", err)
+	hosts := []string{loopback}
+	if deploy.LANAddress != "" {
+		hosts = append(hosts, deploy.LANAddress)
 	}
-	if err := conn.Close(); err != nil {
-		return nil, err
+	for _, host := range hosts {
+		for _, port := range proxyPorts(deploy) {
+			conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", net.JoinHostPort(host, fmt.Sprint(port)))
+			if err != nil {
+				return fmt.Errorf("probe proxy listener %d: %w", port, err)
+			}
+			if err := conn.Close(); err != nil {
+				return err
+			}
+		}
 	}
-	return c.Selections(ctx)
+	return nil
 }
 
 // Selections reads back each group's replayable choice.

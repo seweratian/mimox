@@ -551,6 +551,8 @@ func editError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "NotFound", "catalog item was not found")
 	case errors.Is(err, catalog.ErrInvalidEdit):
 		invalidEdit(w, err.Error())
+	case errors.Is(err, catalog.ErrNotOwnNode):
+		fail(w, http.StatusConflict, "NotOwnNode", err.Error())
 	case errors.Is(err, catalog.ErrNotUserRule):
 		fail(w, http.StatusConflict, "NotUserRule", err.Error())
 	case errors.Is(err, catalog.ErrDuplicateAddition):

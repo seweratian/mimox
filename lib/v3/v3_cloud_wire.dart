@@ -1,6 +1,6 @@
 part of 'v3_client.dart';
 
-const appVersion = '3.0.0-beta.3';
+const appVersion = '3.0.0-beta.4';
 
 abstract interface class CloudApi {
   Future<List<String>> davFiles(DavAccount account, {bool test = false});
@@ -48,7 +48,8 @@ class AppRelease {
   String get version => tag.startsWith('v') ? tag.substring(1) : tag;
 
   UpdateAsset? forDevice({required bool android, String? abi}) {
-    if (!available || !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
+    if (!available ||
+        !RegExp(r'^\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$').hasMatch(version)) {
       return null;
     }
     final prefix = 'mimox-$version';

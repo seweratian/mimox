@@ -31,6 +31,7 @@ const _allOps = [
   'profile.refresh',
   'node.update',
   'node.detail',
+  'node.archive',
   'node.delete',
   'node.export',
   'library.ensure',
@@ -119,10 +120,12 @@ class _Api implements V3Api {
     },
   };
 
+  final stale = <String>{};
   Map<String, dynamic> _node(String id) => {
     'id': id,
     'ownerProfileId': own.contains(id) ? _lib : _sub,
     'source': own.contains(id) ? 'user' : 'subscription',
+    'stale': stale.contains(id),
     'inLibrary': false,
     'name': _names[id],
     'type': _types[id],
@@ -222,6 +225,13 @@ class _Api implements V3Api {
       'nodeId': '10',
       'engine': engine ?? 'auto',
     });
+  }
+
+  @override
+  Future<void> archiveNode(String nodeId) async {
+    calls.add('archive $nodeId');
+    stale.remove(nodeId);
+    own.add(nodeId);
   }
 
   @override
@@ -1415,6 +1425,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('v3-node-detail')), findsNothing);
       expect(api.own, ['9']);
+    });
+
+    testWidgets('archive a stale subscription node from its detail', (
+      tester,
+    ) async {
+      final api = _Api()..stale.add('2');
+      final c = await _start(api);
+      await c.toggleNodeList(_sub);
+      await _pump(tester, c);
+      await _open(tester, 'profiles');
+      await _tap(tester, find.byKey(const Key('v3-node-open-sub:42-2')));
+      expect(find.byKey(const Key('v3-node-delete')), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('v3-node-archive')));
+      expect(api.calls, contains('archive 2'));
+      expect(find.byKey(const Key('v3-node-detail')), findsNothing);
     });
 
     testWidgets('a subscription node cannot be deleted', (tester) async {

@@ -75,6 +75,14 @@ void main() {
       File('pubspec.yaml').readAsStringSync(),
       contains('version: $appVersion+'),
     );
+    final beta = AppRelease.fromJson({...release(), 'tag': 'v3.0.0-beta.5'});
+    beta.assets.add(
+      UpdateAsset('MimoX-3.0.0-beta.5-windows-x64-setup.exe', 3, digest),
+    );
+    expect(
+      beta.forDevice(android: false)?.name,
+      endsWith('-windows-x64-setup.exe'),
+    );
     final r = AppRelease.fromJson(release());
     expect(r.forDevice(android: false)?.name, 'MimoX-3.1.0-setup.exe');
     expect(
