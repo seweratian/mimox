@@ -379,6 +379,8 @@ class V3Controller extends ChangeNotifier {
     if (read != _snapshotReads) return;
     final moved = snapshot.active?.id != sessionSnapshot?.active?.id;
     if (moved) {
+      _lookups++;
+      _countries.clear();
       delays.clear();
       connectionsSnapshot = null;
       _setTraffic(null);
@@ -668,25 +670,131 @@ class V3Controller extends ChangeNotifier {
   Future<void> selectProxy(String group, String member) =>
       _command('select', V3Payload(group: group, member: member));
 
-  Future<void> testDelay(String name) async {
-    testing.add(name);
+  int get _probeLimit =>
+      ((managedSettings['delayConcurrency'] as int?) ?? 8).clamp(1, 64);
+  final _pendingProbes =
+      <({String name, String? deployment, Completer<void> done})>[];
+  int _inFlight = 0;
+  bool get paused => _paused || _disposed;
+
+  Future<void> testDelay(String name) {
+    if (_disposed || !allows('session.delay') || !testing.add(name)) {
+      return Future.value();
+    }
+    final done = Completer<void>();
+    _pendingProbes.add((
+      name: name,
+      deployment: sessionSnapshot?.active?.id,
+      done: done,
+    ));
     _notify();
-    try {
-      delays[name] = await api.delay(name);
-    } on V3ApiException catch (e) {
-      delays[name] = null;
-      if (!e.code.startsWith('Probe') && e.code != 'RuntimeQueryFailed') {
-        lastError = _describe(e);
+    _pumpProbes();
+    return done.future;
+  }
+
+  void _pumpProbes() {
+    while (_pendingProbes.isNotEmpty && _inFlight < _probeLimit) {
+      final job = _pendingProbes.removeAt(0);
+      if (_disposed || job.deployment != sessionSnapshot?.active?.id) {
+        testing.remove(job.name);
+        job.done.complete();
+        continue;
       }
-    } finally {
-      testing.remove(name);
-      _notify();
+      _inFlight++;
+      unawaited(
+        _probe(job.name, job.deployment).whenComplete(() {
+          testing.remove(job.name);
+          _inFlight--;
+          job.done.complete();
+          _pumpProbes();
+          _notify();
+        }),
+      );
     }
   }
 
-  /// Probes every member of [group] at once.
-  Future<void> testGroup(V3ProxyGroup group) =>
-      Future.wait(group.options.map(testDelay));
+  Future<void> _probe(String name, String? deployment) async {
+    for (
+      var i = 0;
+      i < 3 && !_disposed && deployment == sessionSnapshot?.active?.id;
+      i++
+    ) {
+      try {
+        final ms = await api.delay(
+          name,
+          url: managedSettings['delayTestUrl'] as String? ?? V3Client.delayUrl,
+          timeoutMs: managedSettings['delayTimeoutMs'] as int? ?? 5000,
+        );
+        if (!_disposed && deployment == sessionSnapshot?.active?.id) {
+          delays[name] = ms;
+        }
+        return;
+      } on V3ApiException catch (e) {
+        if (e.code == 'ProbeBusy' && i < 2) {
+          await Future<void>.delayed(Duration(milliseconds: 150 * (i + 1)));
+          continue;
+        }
+        if (deployment != sessionSnapshot?.active?.id) return;
+        delays[name] = null;
+        if (!e.code.startsWith('Probe') && e.code != 'RuntimeQueryFailed') {
+          lastError = _describe(e);
+        }
+        return;
+      } on FormatException {
+        delays[name] = null;
+        return;
+      }
+    }
+  }
+
+  Future<void> testBatch(Iterable<String> names) =>
+      Future.wait(names.toSet().map(testDelay));
+  Future<void> testGroup(V3ProxyGroup group) => testBatch(group.options);
+
+  final _countries = <String, String>{};
+  String? countryOf(String name) => _countries[name];
+  int _lookups = 0;
+  void resetLocations() {
+    _lookups++;
+    _countries.clear();
+    _notify();
+  }
+
+  // Only an explicit request may send a domain to a resolver. Associate
+  // IDs using the compiled display names, including renamed/cross-source nodes.
+  Future<int> locateNodes(
+    Iterable<String> names, {
+    bool allowDoh = false,
+  }) async {
+    final active = sessionSnapshot?.active;
+    if (active == null ||
+        !supports('node.location') ||
+        !supports('compile.preview')) {
+      return 0;
+    }
+    final seq = ++_lookups;
+    final plan = await api.preview(active.profileId);
+    bool current() =>
+        !_disposed &&
+        seq == _lookups &&
+        sessionSnapshot?.active?.id == active.id;
+    if (!current() || active.planId != plan.planId) return 0;
+    final queue = names.toSet().where(plan.nodeIds.containsKey).iterator;
+    final result = <String, String>{};
+    Future<void> worker() async {
+      while (current() && queue.moveNext()) {
+        final n = queue.current;
+        final country = await api.country(plan.nodeIds[n]!, allowDoh: allowDoh);
+        if (country.isNotEmpty) result[n] = country;
+      }
+    }
+
+    await Future.wait([worker(), worker(), worker()]);
+    if (!current()) return 0;
+    _countries.addAll(result);
+    _notify();
+    return result.length;
+  }
 
   Future<void> saveSettings(Map<String, Object?> patch) => _guard(() async {
     managedSettings = await api.updateSettings(patch);

@@ -9,7 +9,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
-import '../ui/common.dart' show fmtBytes, fmtRate;
+import '../ui/common.dart' show fmtBytes, fmtRate, snack;
 import '../ui/earth/flip.dart';
 import '../ui/earth/geo_region.dart';
 import '../ui/earth/globe.dart';
@@ -29,10 +29,12 @@ class RegionNodes {
       region == null ? tr('未识别地区') : (L10n.english ? region!.en : region!.zh);
 }
 
-List<RegionNodes> groupByRegion(List<String> nodes) {
+Region? _nodeRegion(V3Controller? c, String n) =>
+    regionOf(n) ?? regionByCode[c?.countryOf(n)];
+List<RegionNodes> groupByRegion(List<String> nodes, [V3Controller? c]) {
   final by = <String, RegionNodes>{};
   for (final n in nodes) {
-    final r = regionOf(n);
+    final r = _nodeRegion(c, n);
     by.putIfAbsent(r?.code ?? '?', () => RegionNodes(r, [])).nodes.add(n);
   }
   return by.values.toList()..sort((a, b) {
@@ -146,9 +148,9 @@ class _V3EarthPageState extends State<V3EarthPage> {
   Widget _build(BuildContext context, Size page) {
     final g = c.primaryGroup;
     final leaves = g == null ? const <String>[] : c.leavesOf(g.name);
-    final regions = groupByRegion(leaves);
+    final regions = groupByRegion(leaves, c);
     final leaf = c.exitNode;
-    final selRegion = leaf == null ? null : regionOf(leaf);
+    final selRegion = leaf == null ? null : _nodeRegion(c, leaf);
     // Turn to the current exit whenever it changes.
     if (leaf != _lastLeaf) {
       _lastLeaf = leaf;
@@ -386,6 +388,58 @@ class _TopBar extends StatelessWidget {
             ],
           ),
         ),
+        if (c.serving &&
+            c.supports('node.location') &&
+            c.supports('compile.preview'))
+          Builder(
+            builder: (context) => IconButton(
+              tooltip: tr('GeoIP 定位'),
+              icon: const Icon(Icons.travel_explore, color: Colors.white70),
+              onPressed: () async {
+                final g = c.primaryGroup;
+                if (g == null) return;
+                final names = c
+                    .leavesOf(g.name)
+                    .where((n) => _nodeRegion(c, n) == null)
+                    .toList();
+                if (names.isEmpty) {
+                  snack(context, tr('没有未识别的节点'));
+                  return;
+                }
+                final choice = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: Text(tr('GeoIP 定位')),
+                    content: Text(
+                      tr('仅查询未识别的节点。启用 DoH 会把这些节点的域名发送至 Google DNS。'),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(tr('仅本地 IP')),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: Text(tr('允许 DoH')),
+                      ),
+                    ],
+                  ),
+                );
+                if (choice == null || !context.mounted) return;
+                try {
+                  final count = await c.locateNodes(names, allowDoh: choice);
+                  if (context.mounted) {
+                    snack(
+                      context,
+                      tr('已定位 {0}/{1} 个节点', [count, names.length]),
+                    );
+                  }
+                } catch (_) {
+                  if (context.mounted) snack(context, tr('定位失败，请检查 GeoData'));
+                }
+              },
+            ),
+          ),
         IconButton(
           key: const Key('v3-earth-back'),
           tooltip: tr('返回面板'),
@@ -844,7 +898,10 @@ class _RegionSheet extends StatelessWidget {
     builder: (context, _) {
       final m = Mimo.of(context);
       final g = c.primaryGroup;
-      final regions = groupByRegion(g == null ? const [] : c.leavesOf(g.name));
+      final regions = groupByRegion(
+        g == null ? const [] : c.leavesOf(g.name),
+        c,
+      );
       final r = regions.where((x) => x.id == regionId).firstOrNull;
       if (r == null) return const SizedBox(height: 120);
       final leaf = c.exitNode;

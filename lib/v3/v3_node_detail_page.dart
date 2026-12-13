@@ -184,6 +184,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
           runSpacing: 6,
           children: [
             Tag(n.type),
+            if (n.ipFamily.isNotEmpty) Tag(n.ipFamily),
             Tag(n.source == 'user' ? tr('自建') : tr('订阅节点')),
             Tag(
               engineLabel(n.engine),

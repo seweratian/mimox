@@ -118,6 +118,5 @@ extension V3Home on V3Controller {
       delays.containsKey(name) ? (delays[name] ?? -1) : null;
 
   /// Probes every node in [names].
-  Future<void> testMany(Iterable<String> names) =>
-      Future.wait(names.toSet().map(testDelay));
+  Future<void> testMany(Iterable<String> names) => testBatch(names);
 }

@@ -857,7 +857,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       : null,
                 ),
                 subtitle: Text(
-                  '${n.type} · ${n.engine}${n.remark != null && n.remark!.isNotEmpty ? ' · ${n.remark}' : ''}',
+                  '${n.type}${n.ipFamily.isEmpty ? '' : ' · ${n.ipFamily}'} · ${n.engine}${n.remark != null && n.remark!.isNotEmpty ? ' · ${n.remark}' : ''}',
                 ),
                 trailing: c.remote && !c.canEditNodes
                     ? null
@@ -1416,6 +1416,7 @@ class _NodeList extends StatelessWidget {
         subtitle: Text(
           [
             n.type,
+            if (n.ipFamily.isNotEmpty) n.ipFamily,
             if (n.source == 'user' && list == 'lib') tr('自建'),
           ].join(' · '),
           maxLines: 1,

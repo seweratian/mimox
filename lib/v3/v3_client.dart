@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 
 part 'v3_rule_wire.dart';
+part 'v3_tool_wire.dart';
 
 /// A rejected request: the daemon's `{code, message}` envelope, or a
 /// transport failure ([code] `Transport`).
@@ -272,8 +273,12 @@ class V3Profile {
 }
 
 class V3Node {
+  final String ipFamily;
   V3Node.fromJson(Map<String, dynamic> j)
-    : id = _counter(j['id'], 'node id'),
+    : ipFamily = const ['v4', 'v6'].contains(j['ipFamily'])
+          ? _string(j['ipFamily'])
+          : '',
+      id = _counter(j['id'], 'node id'),
       ownerProfileId = _optCounter(j['ownerProfileId'], 'ownerProfileId'),
       source = _string(j['source']),
       inLibrary = j['inLibrary'] == true,
@@ -492,10 +497,16 @@ class V3OwnImport {
 }
 
 class V3Preview {
+  final Map<String, String> nodeIds;
   V3Preview.fromJson(Map<String, dynamic> j)
     : profileId = _counter(j['profileId'], 'profileId'),
       catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
       planId = _string(j['planId']),
+      nodeIds = {
+        for (final n in _list(j['nodes']))
+          if (n is Map && n['id'] != null)
+            _string(n['name']): _counter(n['id'], 'node id'),
+      },
       nodeCount = _list(j['nodes']).length,
       groups = _list(j['groups']).whereType<String>().toList(),
       ruleCount = (j['ruleCount'] as num?)?.toInt() ?? 0,
@@ -926,7 +937,7 @@ class V3Payload {
 
 /// Everything the controller needs from the daemon. [V3Client] is the real
 /// implementation; widget tests supply an in-memory one.
-abstract interface class V3Api implements RuleApi {
+abstract interface class V3Api implements RuleApi, ToolApi {
   Future<V3Hello> hello();
   Future<List<V3Profile>> profiles();
   Future<V3ProfileDetail> profileDetail(String profileId);
@@ -1069,6 +1080,91 @@ class V3Client implements V3Api {
   final Duration _poll;
   final String _clientId;
   final HttpClient _http;
+
+  @override
+  Future<LogPage> logs(String after) async => LogPage.fromJson(
+    _object(
+      await _json('GET', '/v1/session/logs', query: {'after': after}),
+      'logs',
+    ),
+  );
+  @override
+  Future<String> rawConfig(String id, {bool redact = true}) async {
+    final j = _object(
+      await _json(
+        'GET',
+        '/v1/compile/raw',
+        query: {'profileId': _ruleId(id), 'redact': '$redact'},
+      ),
+      'raw',
+    );
+    if (j['redacted'] != redact ||
+        j['profileId'] != id ||
+        j['yaml'] is! String) {
+      throw const FormatException('Invalid preview');
+    }
+    return j['yaml'] as String;
+  }
+
+  @override
+  Future<Uint8List> diagnostics() async {
+    final (status, bytes) = await _send(
+      'POST',
+      '/v1/diagnostics/export',
+      body: const {},
+    );
+    if (status != 200) throw _failure(status, jsonDecode(utf8.decode(bytes)));
+    if (bytes.length < 4 ||
+        bytes[0] != 80 ||
+        bytes[1] != 75 ||
+        bytes[2] != 3 ||
+        bytes[3] != 4) {
+      throw const FormatException('Invalid diagnostic archive');
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<ToolVersions> versions() async => ToolVersions.fromJson(
+    _object(await _json('GET', '/v1/system/versions'), 'versions'),
+  );
+  @override
+  Future<GeoStatus> geoStatus() async => GeoStatus.fromJson(
+    _object(await _json('GET', '/v1/geodata/status'), 'geo'),
+  );
+  @override
+  Future<GeoStatus> updateGeo({String? name}) async => GeoStatus.fromJson(
+    _object(
+      await _json('POST', '/v1/geodata/update', body: {'name': ?name}),
+      'geo',
+    ),
+  );
+  @override
+  Future<String> dnsStatus({String? nodeId}) async => _string(
+    _object(
+      await _json(
+        'GET',
+        '/v1/dns_guard/status',
+        query: nodeId == null
+            ? null
+            : {'nodeId': _ruleId(nodeId), 'probe': 'true'},
+      ),
+      'guard',
+    )['status'],
+  );
+  @override
+  Future<String> country(String id, {bool allowDoh = false}) async {
+    final j = _object(
+      await _json(
+        'POST',
+        '/v1/nodes/location',
+        body: {'nodeId': _ruleId(id), 'allowDoh': allowDoh},
+      ),
+      'location',
+    );
+    if (j['nodeId'] != id) throw const FormatException('Invalid location');
+    return _string(j['country']);
+  }
 
   static const delayUrl = 'https://www.gstatic.com/generate_204';
   static const _maxResponse = 300 << 20;
