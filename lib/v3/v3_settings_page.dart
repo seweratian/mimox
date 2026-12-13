@@ -17,6 +17,8 @@ import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
 import '../ui/common.dart' show Tag;
 import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
 import 'v3_android_settings.dart';
+import 'v3_backup_page.dart';
+import 'v3_update_ui.dart';
 import 'v3_client.dart' show RuleSet, V3PrivilegedCapabilities;
 import 'v3_controller.dart';
 import 'v3_home_widgets.dart' show V3TakeoverModes;
@@ -101,7 +103,7 @@ class V3SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<V3SettingsPage> {
   final _port = TextEditingController();
-  final _pass = TextEditingController();
+
   final _legacyPath = TextEditingController();
   final _migrationCard = GlobalKey();
   String? _legacyDataDir;
@@ -126,7 +128,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
   @override
   void dispose() {
     _port.dispose();
-    _pass.dispose();
+
     _legacyPath.dispose();
     super.dispose();
   }
@@ -241,47 +243,6 @@ class _SettingsPageState extends State<V3SettingsPage> {
     }
     await widget.c.saveSettings({'mixedPort': port});
     if (widget.c.lastError == null) _show(tr('已保存，重新连接后生效'));
-  }
-
-  Future<void> _export() async {
-    final pass = _pass.text;
-    final data = await widget.c.exportBackup(passphrase: pass);
-    if (data == null || !mounted) return;
-    final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    final saved = await FilePicker.saveFile(
-      dialogTitle: tr('保存备份'),
-      fileName: 'MimoX-v3-$stamp.${pass.isEmpty ? 'zip' : 'mimoxbak'}',
-      bytes: data,
-    );
-    _show(saved == null ? tr('已取消') : tr('备份已保存'));
-  }
-
-  Future<void> _import() async {
-    final file = await FilePicker.pickFile(dialogTitle: tr('选择备份'));
-    if (file == null) return;
-    final bytes = await file.readAsBytes();
-    if (!mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('恢复备份')),
-        content: Text(tr('恢复会先断开连接，并替换全部配置和设置。继续？')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('恢复')),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    if (await widget.c.importBackup(bytes, passphrase: _pass.text)) {
-      _show(tr('已恢复'));
-    }
   }
 
   @override
@@ -442,45 +403,20 @@ class _SettingsPageState extends State<V3SettingsPage> {
           )
         : null;
 
-    final backup = c.allows('backup.export') || c.allows('backup.import')
+    final backup =
+        c.allows('backup.export') || c.allows('backup.import') || hasCloud(c)
         ? SettingsGroup(
             title: tr('备份'),
             margin: _groupMargin,
             children: [
               ListTile(
                 leading: icon(Icons.backup_rounded, m.fair),
-                title: Text(tr('口令（可选，加密为 .mimoxbak）')),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: TextField(
-                    controller: _pass,
-                    obscureText: true,
-                    decoration: const InputDecoration(isDense: true),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: c.busy || !c.allows('backup.import')
-                          ? null
-                          : _import,
-                      icon: const Icon(Icons.settings_backup_restore, size: 18),
-                      label: Text(tr('恢复备份')),
-                    ),
-                    FilledButton.icon(
-                      onPressed: c.busy || !c.allows('backup.export')
-                          ? null
-                          : _export,
-                      icon: const Icon(Icons.save_alt_rounded, size: 18),
-                      label: Text(tr('导出备份')),
-                    ),
-                  ],
+                title: Text(tr('备份与恢复')),
+                subtitle: Text(hasCloud(c) ? tr('WebDAV 加密云同步') : tr('本地备份')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(builder: (_) => BackupPage(c)),
                 ),
               ),
             ],
@@ -586,6 +522,11 @@ class _SettingsPageState extends State<V3SettingsPage> {
           title: const Text('MimoX'),
           subtitle: Text(tr('守护进程协议 {0}', [c.hello?.version ?? '?'])),
         ),
+        if (!c.remote &&
+            c.supports('update.check') &&
+            c.supports('update.download'))
+          if (UpdateScope.of(context) case final updates?)
+            UpdateTiles(s: updates, icon: icon),
         ListTile(
           leading: icon(Icons.public_rounded, Mimo.cyan),
           title: Text(tr('地球贴图')),

@@ -1,0 +1,265 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../l10n/l10n.dart';
+import '../ui/common.dart';
+import '../ui/theme.dart';
+import 'v3_client.dart';
+import 'v3_controller.dart';
+import 'v3_updater.dart';
+
+class UpdateScope extends InheritedWidget {
+  const UpdateScope(this.updates, {super.key, required super.child});
+  final UpdateController? updates;
+  static UpdateController? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<UpdateScope>()?.updates;
+  @override
+  bool updateShouldNotify(UpdateScope oldWidget) =>
+      updates != oldWidget.updates;
+}
+
+class UpdateHost extends StatefulWidget {
+  const UpdateHost({
+    super.key,
+    required this.controller,
+    required this.quit,
+    required this.child,
+  });
+  final V3Controller controller;
+  final Future<void> Function()? quit;
+  final Widget child;
+  @override
+  State<UpdateHost> createState() => _UpdateHostState();
+}
+
+class _UpdateHostState extends State<UpdateHost> {
+  UpdateController? updates;
+  bool connected = false;
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.controller.remote &&
+        (Platform.isAndroid || Platform.isWindows && widget.quit != null)) {
+      unawaited(_init());
+    }
+  }
+
+  Future<void> _init() async {
+    final SharedPreferences prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    setState(
+      () => updates = UpdateController(
+        widget.controller,
+        prefs,
+        quit: widget.quit,
+      ),
+    );
+    widget.controller.addListener(_session);
+    _session();
+  }
+
+  void _session() {
+    final c = widget.controller;
+    final active =
+        c.serving &&
+        c.supports('update.check') &&
+        c.supports('update.download');
+    if (active == connected) return;
+    connected = active;
+    if (active) unawaited(_automatic());
+  }
+
+  Future<void> _automatic() async {
+    final release = await updates!.check(automatic: true);
+    if (mounted && release != null && !widget.controller.paused) {
+      await showUpdateDialog(context, updates!, release);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_session);
+    updates?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      UpdateScope(updates, child: widget.child);
+}
+
+/// "A newer version is out": notes, then 稍后 / 跳过此版本 / 立即更新.
+Future<void> showUpdateDialog(
+  BuildContext context,
+  UpdateController s,
+  AppRelease r,
+) => showDialog<void>(
+  context: context,
+  barrierDismissible: false,
+  builder: (c) => _UpdateDialog(s: s, r: r),
+);
+
+class _UpdateDialog extends StatelessWidget {
+  const _UpdateDialog({required this.s, required this.r});
+  final UpdateController s;
+  final AppRelease r;
+
+  Future<void> _install(BuildContext context) async {
+    final err = await s.install(r);
+    if (!context.mounted) return;
+    if (err == null) {
+      Navigator.pop(context);
+      return;
+    }
+    snack(
+      context,
+      err == 'permission'
+          ? tr('请在打开的设置里允许 MimoX 安装更新，然后再点一次「立即更新」')
+          : tr('更新失败：{0}', [err]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) {
+        final p = s.progress;
+        return PopScope(
+          canPop: p == null,
+          child: AlertDialog(
+            scrollable: true,
+            title: Text(tr('有新版本 {0}', [r.version])),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tr('当前版本 {0}', [appVersion]),
+                    style: TextStyle(color: m.muted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 10),
+                  if (r.notes.trim().isNotEmpty)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 260),
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          r.notes.trim(),
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
+                    ),
+                  if (p != null) ...[
+                    const SizedBox(height: 14),
+                    LinearProgressIndicator(value: p > 0 ? p : null),
+                    const SizedBox(height: 6),
+                    Text(
+                      p == 0
+                          ? tr('正在下载并校验更新包…')
+                          : tr('正在下载… {0}%', [(p * 100).round()]),
+                      style: TextStyle(color: m.muted, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: p != null
+                ? const []
+                : [
+                    TextButton(
+                      onPressed: () async {
+                        await s.skip(r.version);
+                        if (context.mounted) Navigator.pop(context);
+                      },
+                      child: Text(tr('跳过此版本')),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(tr('稍后')),
+                    ),
+                    FilledButton(
+                      onPressed: () => _install(context),
+                      child: Text(tr('立即更新')),
+                    ),
+                  ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 设置 → 关于: version, 检查更新, and the on-connect switch.
+class UpdateTiles extends StatelessWidget {
+  const UpdateTiles({super.key, required this.s, required this.icon});
+  final UpdateController s;
+  final Widget Function(IconData) icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = s;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: icon(Icons.system_update_alt_rounded),
+            title: Text(tr('检查更新')),
+            subtitle: Text(
+              u.checking
+                  ? tr('正在检查…')
+                  : u.error != null
+                  ? tr('检查失败：{0}', [u.error])
+                  : u.hasUpdate
+                  ? tr('有新版本 {0}', [u.latest!.version])
+                  : u.latest != null && u.latest!.tag.isNotEmpty
+                  ? tr('已是最新版本 {0}', [appVersion])
+                  : tr('当前版本 {0}', [appVersion]),
+            ),
+            trailing: u.checking
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
+            onTap: u.checking
+                ? null
+                : () async {
+                    final r = await u.check();
+                    if (!context.mounted) return;
+                    if (r != null) {
+                      await showUpdateDialog(context, s, r);
+                    } else if (u.error == null) {
+                      snack(
+                        context,
+                        u.latest?.tag.isEmpty != false
+                            ? tr('还没有发布的版本')
+                            : tr('已是最新版本 {0}', [appVersion]),
+                      );
+                    }
+                  },
+          ),
+          SwitchListTile(
+            secondary: icon(Icons.update_rounded),
+            title: Text(tr('连接时检查更新')),
+            subtitle: Text(tr('连接后检查 GitHub，每 6 小时最多一次，有新版本时提醒')),
+            value: u.checkOnConnect,
+            onChanged: (v) => u.checkOnConnect = v,
+          ),
+        ],
+      ),
+    );
+  }
+}

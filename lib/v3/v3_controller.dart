@@ -831,9 +831,21 @@ class V3Controller extends ChangeNotifier {
   }
 
   Future<bool> importBackup(List<int> data, {String passphrase = ''}) async {
+    return _restore(() => api.importBackup(data, passphrase: passphrase));
+  }
+
+  Future<bool> restoreCloud(
+    DavAccount account,
+    String name,
+    String passphrase,
+  ) =>
+      _restore(() => api.davTransfer(account, name, passphrase, restore: true));
+
+  Future<bool> _restore(Future<void> Function() restore) async {
     var ok = false;
     await _guard(() async {
-      await api.importBackup(data, passphrase: passphrase);
+      await restore();
+      resetLocations();
       selectedProfileId = null;
       await _loadAll();
       ok = true;

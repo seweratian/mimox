@@ -50,7 +50,28 @@ void main() {
       expect(daemon.owned, isTrue);
       final api = daemon.client;
 
-      expect((await api.hello()).version, isNotEmpty);
+      final hello = await api.hello();
+      expect(hello.version, isNotEmpty);
+      expect(
+        hello.operations,
+        containsAll([
+          'webdav.test',
+          'webdav.list',
+          'webdav.upload',
+          'webdav.restore',
+          'update.check',
+          'update.download',
+        ]),
+      );
+      await expectLater(
+        api.davFiles(
+          const DavAccount('http://localhost/', 'user', 'password'),
+          test: true,
+        ),
+        throwsA(
+          isA<V3ApiException>().having((e) => e.code, 'code', 'InvalidRequest'),
+        ),
+      );
       final profile = await api.importProfile(
         name: 'live',
         content: utf8.encode(_yaml),
