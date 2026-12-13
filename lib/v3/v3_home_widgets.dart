@@ -166,9 +166,9 @@ class V3ExitTile extends StatelessWidget {
     final m = Mimo.of(context);
     final g = c.primaryGroup;
     final chain = g == null ? const <String>[] : c.chainOf(g.name);
-    final leaf = chain.isEmpty ? null : chain.last;
+    final leaf = c.exitNode;
     return Panel(
-      onTap: g == null ? null : () => showV3NodePicker(context, c),
+      onTap: c.homeLeaves.isEmpty ? null : () => showV3NodePicker(context, c),
       child: Row(
         children: [
           const IconBadge(Icons.route_rounded, filled: true, size: 42),
@@ -183,7 +183,7 @@ class V3ExitTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  leaf ?? (c.running ? '-' : tr('连接后显示')),
+                  leaf ?? c.homePlaceholder,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -191,7 +191,7 @@ class V3ExitTile extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (g != null)
+                if (g != null && chain.isNotEmpty)
                   Text(
                     [g.name, ...chain.take(chain.length - 1)].join(' → '),
                     maxLines: 1,
@@ -205,7 +205,9 @@ class V3ExitTile extends StatelessWidget {
             DelayPill(
               c.delayOf(leaf),
               testing: c.testing.contains(leaf),
-              onTap: c.allows('session.delay') ? () => c.testDelay(leaf) : null,
+              onTap: c.running && c.allows('session.delay')
+                  ? () => c.testDelay(leaf)
+                  : null,
             ),
           const SizedBox(width: 4),
           Icon(Icons.chevron_right_rounded, color: m.muted),
@@ -223,11 +225,10 @@ Future<void> showV3NodePicker(BuildContext context, V3Controller c) =>
         listenable: c,
         builder: (context, _) {
           final g = c.primaryGroup;
-          if (g == null) return const SizedBox.shrink();
-          final leaves = c.leavesOf(g.name);
+          final leaves = c.homeLeaves;
           final cur = c.exitNode;
           final m = Mimo.of(context);
-          final canSelect = c.allows('session.submit') && !c.busy;
+
           return Dialog(
             insetPadding: const EdgeInsets.all(12),
             child: ConstrainedBox(
@@ -241,14 +242,14 @@ Future<void> showV3NodePicker(BuildContext context, V3Controller c) =>
                       children: [
                         Expanded(
                           child: Text(
-                            g.name,
+                            g?.name ?? tr('节点库'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                         ),
                         TextButton.icon(
-                          onPressed: c.allows('session.delay')
+                          onPressed: c.running && c.allows('session.delay')
                               ? () => c.testMany(leaves)
                               : null,
                           icon: const Icon(Icons.bolt_rounded, size: 16),
@@ -286,11 +287,11 @@ Future<void> showV3NodePicker(BuildContext context, V3Controller c) =>
                           trailing: DelayPill(
                             c.delayOf(n),
                             testing: c.testing.contains(n),
-                            onTap: c.allows('session.delay')
+                            onTap: c.running && c.allows('session.delay')
                                 ? () => c.testDelay(n)
                                 : null,
                           ),
-                          onTap: canSelect
+                          onTap: c.canSelectLeaf(n)
                               ? () async {
                                   if (await c.selectLeaf(n) &&
                                       context.mounted) {

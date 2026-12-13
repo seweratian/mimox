@@ -299,16 +299,14 @@ class _NodeButton extends StatelessWidget {
       shape: StadiumBorder(side: BorderSide(color: m.border)),
       child: InkWell(
         customBorder: const StadiumBorder(),
-        onTap: c.primaryGroup == null
-            ? null
-            : () => showV3NodePicker(context, c),
+        onTap: c.homeLeaves.isEmpty ? null : () => showV3NodePicker(context, c),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
           child: Row(
             children: [
               Expanded(
                 child: Text(
-                  leaf ?? (c.running ? '-' : tr('连接后显示')),
+                  leaf ?? c.homePlaceholder,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -322,7 +320,7 @@ class _NodeButton extends StatelessWidget {
                 DelayPill(
                   c.delayOf(leaf),
                   testing: c.testing.contains(leaf),
-                  onTap: c.allows('session.delay')
+                  onTap: c.running && c.allows('session.delay')
                       ? () => c.testDelay(leaf)
                       : null,
                 ),
@@ -1174,7 +1172,7 @@ class V3ProStats extends StatelessWidget {
                             : DelayPill(
                                 c.delayOf(leaf),
                                 testing: c.testing.contains(leaf),
-                                onTap: c.allows('session.delay')
+                                onTap: c.running && c.allows('session.delay')
                                     ? () => c.testDelay(leaf)
                                     : null,
                               ),

@@ -3,6 +3,11 @@
 // daemon that keeps the library in memory.
 
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:archive/archive.dart';
+import 'package:mimox/ui/earth/geo_region.dart';
+import 'package:mimox/v3/v3_tools_page.dart' show diagnosticBundle;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +30,10 @@ const _lib = '900';
 /// with one own node (7); [fresh], no library yet: the first pick or
 /// own-node import makes it, as mimoxd does.
 class _Api implements V3Api {
+  @override
+  Future<Uint8List> diagnostics() async =>
+      throw V3ApiException(0, 'Transport', 'sensitive endpoint');
+
   _Api({
     this.privileged,
     this.fresh = false,
@@ -341,6 +350,38 @@ final class _File extends PlatformFile {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'idle library shows both nodes and selects by ID before startup',
+    () async {
+      final api = _Api()
+        ..own.add('8')
+        ..picks.addAll(['7', '8']);
+      final c = await _start(api);
+      expect(c.homeLeaves, isEmpty);
+      await c.useProfile(_lib);
+      expect(c.homeLeaves, ['Home VPS', 'Paste']);
+      expect(c.exitNode, isNull);
+      expect(await c.selectLeaf('Paste'), isTrue);
+      expect(api.solo, '8');
+      expect(c.exitNode, 'Paste');
+      expect(api.picks, ['7', '8']);
+      expect(regionOf('us')?.code, 'US');
+      expect(regionOf('vir jp')?.code, 'JP');
+    },
+  );
+
+  test('offline diagnostics exports only local aggregate data', () async {
+    final c = await _start(_Api());
+    final zip = ZipDecoder().decodeBytes(await diagnosticBundle(c));
+    final report = utf8.decode(zip.single.content);
+    expect(jsonDecode(report)['controlPlaneReachable'], false);
+    expect(jsonDecode(report)['ownNodeCount'], 1);
+    expect(report, isNot(contains('Home VPS')));
+    expect(report, isNot(contains('sensitive endpoint')));
+    final remote = await _start(_Api(), remote: true);
+    await expectLater(diagnosticBundle(remote), throwsA(isA<V3ApiException>()));
+  });
 
   test('after a restart the library left on one own node is chosen, even '
       'beside a subscription', () async {

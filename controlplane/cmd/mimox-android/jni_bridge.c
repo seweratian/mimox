@@ -127,7 +127,7 @@ static void clear_host(JNIEnv *env) {
 
 // Called by Go. Returns the host's malloc'ed UTF-8 reply, or NULL when no
 // host is registered, the thread cannot attach or the call threw.
-char *mimox_v3_host_call(const char *op, const char *request) {
+static char *call_host(const char *op, const char *request) {
     JNIEnv *env = NULL;
     int attached = 0;
     char *reply = NULL;
@@ -173,6 +173,28 @@ char *mimox_v3_host_call(const char *op, const char *request) {
     }
     if (attached) (*vm)->DetachCurrentThread(vm);
     return reply;
+}
+
+// The host can enter another Go shared library (mihomo or Xray). Never
+// run its cgo callbacks on a thread carrying the control plane's Go TLS.
+struct host_call {
+    const char *op;
+    const char *request;
+    char *reply;
+};
+
+static void *dispatch_host(void *arg) {
+    struct host_call *call = arg;
+    call->reply = call_host(call->op, call->request);
+    return NULL;
+}
+
+char *mimox_v3_host_call(const char *op, const char *request) {
+    struct host_call call = {op, request, NULL};
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, dispatch_host, &call) != 0) return NULL;
+    pthread_join(thread, NULL);
+    return call.reply;
 }
 
 #define NATIVE(name) Java_io_github_seweratian_mimox_v3_V3ControlPlaneBridge_##name

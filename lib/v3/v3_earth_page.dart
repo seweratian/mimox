@@ -146,8 +146,7 @@ class _V3EarthPageState extends State<V3EarthPage> {
   Widget build(BuildContext context) =>
       LayoutBuilder(builder: (context, k) => _build(context, k.biggest));
   Widget _build(BuildContext context, Size page) {
-    final g = c.primaryGroup;
-    final leaves = g == null ? const <String>[] : c.leavesOf(g.name);
+    final leaves = c.homeLeaves;
     final regions = groupByRegion(leaves, c);
     final leaf = c.exitNode;
     final selRegion = leaf == null ? null : _nodeRegion(c, leaf);
@@ -232,7 +231,7 @@ class _V3EarthPageState extends State<V3EarthPage> {
                     s: c,
                     leaf: leaf,
                     region: selRegion,
-                    onNode: g == null
+                    onNode: leaves.isEmpty
                         ? null
                         : () => showV3NodePicker(context, c),
                   ),
@@ -508,11 +507,11 @@ class _BottomPanel extends StatelessWidget {
                   Expanded(
                     child: dense
                         ? InkWell(
-                            onTap: c.primaryGroup == null
+                            onTap: c.homeLeaves.isEmpty
                                 ? null
                                 : () => showV3NodePicker(context, c),
                             child: Text(
-                              leaf ?? tr('连接后显示'),
+                              leaf ?? c.homePlaceholder,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -520,7 +519,12 @@ class _BottomPanel extends StatelessWidget {
                               ),
                             ),
                           )
-                        : _CurrentNode(c: c, leaf: leaf),
+                        : InkWell(
+                            onTap: c.homeLeaves.isEmpty
+                                ? null
+                                : () => showV3NodePicker(context, c),
+                            child: _CurrentNode(c: c, leaf: leaf),
+                          ),
                   ),
                   const SizedBox(width: 12),
                   _Orb(c: c, size: dense ? 58 : 84),
@@ -587,7 +591,7 @@ class _CurrentNode extends StatelessWidget {
             children: [
               Text(tr('当前节点'), style: TextStyle(color: m.muted, fontSize: 12)),
               Text(
-                leaf ?? (c.running ? '-' : tr('连接后显示')),
+                leaf ?? c.homePlaceholder,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -608,7 +612,7 @@ class _CurrentNode extends StatelessWidget {
                         child: DelayPill(
                           c.delayOf(leaf!),
                           testing: c.testing.contains(leaf),
-                          onTap: c.allows('session.delay')
+                          onTap: c.running && c.allows('session.delay')
                               ? () => c.testDelay(leaf!)
                               : null,
                         ),
@@ -823,7 +827,7 @@ class _SidePanel extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (regions.isNotEmpty && c.allows('session.delay'))
+              if (regions.isNotEmpty && c.running && c.allows('session.delay'))
                 TextButton.icon(
                   onPressed: () =>
                       c.testMany([for (final r in regions) ...r.nodes]),
@@ -897,15 +901,11 @@ class _RegionSheet extends StatelessWidget {
     listenable: c,
     builder: (context, _) {
       final m = Mimo.of(context);
-      final g = c.primaryGroup;
-      final regions = groupByRegion(
-        g == null ? const [] : c.leavesOf(g.name),
-        c,
-      );
+      final regions = groupByRegion(c.homeLeaves, c);
       final r = regions.where((x) => x.id == regionId).firstOrNull;
       if (r == null) return const SizedBox(height: 120);
       final leaf = c.exitNode;
-      final canSelect = c.allows('session.submit') && !c.busy;
+
       return ConstrainedBox(
         // Leave most of the globe visible so its turn to the region shows.
         constraints: BoxConstraints(
@@ -936,7 +936,7 @@ class _RegionSheet extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (c.allows('session.delay'))
+                  if (c.running && c.allows('session.delay'))
                     TextButton.icon(
                       onPressed: () => c.testMany(r.nodes),
                       icon: const Icon(Icons.bolt_rounded, size: 18),
@@ -961,7 +961,7 @@ class _RegionSheet extends StatelessWidget {
                         vertical: 12,
                       ),
                       gradient: sel ? m.accentSoft : null,
-                      onTap: canSelect
+                      onTap: c.canSelectLeaf(n)
                           ? () async {
                               if (await c.selectLeaf(n) && context.mounted) {
                                 Navigator.pop(context);
@@ -995,7 +995,7 @@ class _RegionSheet extends StatelessWidget {
                           DelayPill(
                             c.delayOf(n),
                             testing: c.testing.contains(n),
-                            onTap: c.allows('session.delay')
+                            onTap: c.running && c.allows('session.delay')
                                 ? () => c.testDelay(n)
                                 : null,
                           ),
@@ -1286,7 +1286,7 @@ class _MiniHome extends StatelessWidget {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                leaf ?? (s.running ? '-' : tr('连接后显示')),
+                                leaf ?? s.homePlaceholder,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(

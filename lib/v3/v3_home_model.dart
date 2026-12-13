@@ -4,6 +4,7 @@
 
 import 'dart:collection';
 
+import '../l10n/l10n.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 
@@ -41,10 +42,64 @@ extension V3Home on V3Controller {
     return out;
   }
 
-  /// The node the primary group leads to, if connected.
+  // The runtime has no proxy groups until start. Preview the library's
+  // members and keep selection by ID even when display names collide.
+  Map<String, V3Node> get _previewNodes {
+    final d = libraryDetail;
+    if (live ||
+        d == null ||
+        (selectedProfileId != null && selectedProfileId != d.profile.id)) {
+      return {};
+    }
+    final nodes = <String, V3Node>{};
+    for (final n in [
+      ...d.nodes,
+      ...d.ownNodes.where(
+        (n) => d.nodes.isEmpty || n.id == d.profile.soloNode && !n.inLibrary,
+      ),
+    ]) {
+      if (n.hidden || n.stale || n.needsReview) continue;
+      var label = n.name;
+      while (nodes.containsKey(label)) {
+        label = '$label (#${n.id})';
+      }
+      nodes[label] = n;
+    }
+    return nodes;
+  }
+
+  List<String> get homeLeaves {
+    final g = primaryGroup;
+    return g == null ? _previewNodes.keys.toList() : leavesOf(g.name);
+  }
+
+  String get homePlaceholder {
+    if (running) return '-';
+    final count = homeLeaves.length;
+    return count == 0 ? tr('连接后显示') : tr('{0} 个节点', [count]);
+  }
+
+  bool canSelectLeaf(String label) {
+    if (working) return false;
+    if (primaryGroup != null) return allows('session.submit');
+    final n = _previewNodes[label];
+    return n != null &&
+        n.source == 'user' &&
+        library != null &&
+        canActivateProfile(library!, soloNode: n.id);
+  }
+
+  /// The live exit, or an explicitly selected own node before connection.
   String? get exitNode {
     final g = primaryGroup;
-    if (g == null) return null;
+    if (g == null) {
+      final solo = library?.soloNode;
+      if (solo == null) return null;
+      return _previewNodes.entries
+          .where((e) => e.value.id == solo)
+          .firstOrNull
+          ?.key;
+    }
     final chain = chainOf(g.name);
     return chain.isEmpty ? null : chain.last;
   }
@@ -73,7 +128,12 @@ extension V3Home on V3Controller {
   /// no manual choice are left as they are.
   Future<bool> selectLeaf(String leaf) async {
     final root = primaryGroup;
-    if (root == null) return false;
+    if (root == null) {
+      if (!canSelectLeaf(leaf)) return false;
+      final id = _previewNodes[leaf]!.id;
+      await useProfile(library!.id, soloNode: id);
+      return library?.soloNode == id;
+    }
     final byName = _groupsByName;
     final prev = <String, String>{};
     final queue = Queue<String>()..add(root.name);

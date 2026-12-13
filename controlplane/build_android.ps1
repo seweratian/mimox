@@ -68,7 +68,7 @@ try {
         $env:GOARM = $t.GOARM
         $env:CC = $cc
         Write-Host "==> $abi"
-        & go build -trimpath -buildmode=c-shared -ldflags $ld -o $partial ./cmd/mimox-android
+        & go build -tags sqlite_omit_load_extension -trimpath -buildmode=c-shared -ldflags $ld -o $partial ./cmd/mimox-android
         $code = $LASTEXITCODE
         Remove-Item -LiteralPath "$final.partial.h", (Join-Path $abiDir 'libmimox_controlplane.so.h') -ErrorAction SilentlyContinue
         if ($code -ne 0) {

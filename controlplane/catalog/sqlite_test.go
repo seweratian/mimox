@@ -48,7 +48,7 @@ func TestLoadReadOnly(t *testing.T) {
 
 func TestLoadRejectsOlderSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v5.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open(sqliteDriver, path)
 	if err != nil {
 		t.Fatal(err)
 	}
