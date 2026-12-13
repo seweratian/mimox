@@ -44,6 +44,17 @@ type backupContents struct {
 	files    map[string][]byte // Paths relative to files/ in the archive.
 }
 
+// StripWebDAV removes device-local connection settings from a private copy
+// of the preferences. Legacy URLs can contain userinfo or access tokens.
+func StripWebDAV(settings map[string]any) {
+	for key := range settings {
+		name := strings.TrimPrefix(strings.ToLower(key), "flutter.")
+		if name == "webdav" || strings.HasPrefix(name, "webdav.") {
+			delete(settings, key)
+		}
+	}
+}
+
 func readBackup(data []byte, passphrase string) (backupContents, error) {
 	if len(data) > maxArchive {
 		return backupContents{}, errors.New("backup exceeds compressed size limit")
@@ -134,7 +145,7 @@ func readBackup(data []byte, passphrase string) (backupContents, error) {
 	if c.settings == nil {
 		return backupContents{}, errors.New("backup settings must be an object")
 	}
-	delete(c.settings, "webdav.pass")
+	StripWebDAV(c.settings)
 	if len(c.tables) != len(portableTables) {
 		return backupContents{}, errors.New("incomplete or unsupported backup table set")
 	}

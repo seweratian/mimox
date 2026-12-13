@@ -13,6 +13,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/scriptjs"
+	"github.com/seweratian/mimox/controlplane/archive"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -113,7 +114,7 @@ var managedPreferenceKeys = [][2]string{
 
 func decodePreferences(raw catalog.Config) (preferences, error) {
 	raw = maps.Clone(raw)
-	delete(raw, "webdav.pass")
+	archive.StripWebDAV(raw)
 	m := defaultProductSettings()
 	entries := catalog.Config{}
 	for _, key := range managedPreferenceKeys {
