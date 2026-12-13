@@ -28,15 +28,12 @@ class V3HomePage extends StatelessWidget {
     super.key,
     required this.c,
     required this.prefs,
-    this.banners = const [],
     this.onOpenConnections,
   });
 
   final V3Controller c;
   final V3UiPrefs prefs;
 
-  /// Shown above the home (the migration offer).
-  final List<Widget> banners;
   final VoidCallback? onOpenConnections;
 
   @override
@@ -47,21 +44,11 @@ class V3HomePage extends StatelessWidget {
         c: c,
         onBack: () => prefs.homeView = prefs.panelView,
       ),
-      V3HomeView.simple => _CompactHome(c: c, prefs: prefs, banners: banners),
+      V3HomeView.simple => _CompactHome(c: c, prefs: prefs),
       V3HomeView.pro =>
         isWideLayout(context)
-            ? _Desktop(
-                c: c,
-                prefs: prefs,
-                banners: banners,
-                onOpenConnections: onOpenConnections,
-              )
-            : _Phone(
-                c: c,
-                prefs: prefs,
-                banners: banners,
-                onOpenConnections: onOpenConnections,
-              ),
+            ? _Desktop(c: c, prefs: prefs, onOpenConnections: onOpenConnections)
+            : _Phone(c: c, prefs: prefs, onOpenConnections: onOpenConnections),
     };
     // A new view turns the home over like a card.
     return AnimatedSwitcher(
@@ -168,7 +155,7 @@ Widget miniHome(V3Controller c, V3UiPrefs prefs) => Material(
         }
       });
       return SafeArea(
-        child: _CompactHome(c: c, prefs: prefs, banners: const [], mini: true),
+        child: _CompactHome(c: c, prefs: prefs, mini: true),
       );
     },
   ),
@@ -177,15 +164,9 @@ final _miniKey = GlobalKey();
 
 class _CompactHome extends StatelessWidget {
   final bool mini;
-  const _CompactHome({
-    this.mini = false,
-    required this.c,
-    required this.prefs,
-    required this.banners,
-  });
+  const _CompactHome({this.mini = false, required this.c, required this.prefs});
   final V3Controller c;
   final V3UiPrefs prefs;
-  final List<Widget> banners;
 
   static const _cardWidth = 360.0;
 
@@ -202,7 +183,6 @@ class _CompactHome extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!mini) ...[
-                ...banners,
                 Row(
                   children: [
                     Expanded(
@@ -418,15 +398,9 @@ class _SpeedStrip extends StatelessWidget {
 // ---------------------------------------------------------------- pro, phone
 
 class _Phone extends StatelessWidget {
-  const _Phone({
-    required this.c,
-    required this.prefs,
-    required this.banners,
-    this.onOpenConnections,
-  });
+  const _Phone({required this.c, required this.prefs, this.onOpenConnections});
   final V3Controller c;
   final V3UiPrefs prefs;
-  final List<Widget> banners;
   final VoidCallback? onOpenConnections;
 
   @override
@@ -461,7 +435,6 @@ class _Phone extends StatelessWidget {
               ],
             ),
           ),
-          ...banners,
           if (_HealthAlert.wanted(c)) ...[
             _HealthAlert(c),
             const SizedBox(height: 12),
@@ -690,12 +663,10 @@ class _Desktop extends StatelessWidget {
   const _Desktop({
     required this.c,
     required this.prefs,
-    required this.banners,
     this.onOpenConnections,
   });
   final V3Controller c;
   final V3UiPrefs prefs;
-  final List<Widget> banners;
   final VoidCallback? onOpenConnections;
 
   @override
@@ -733,7 +704,6 @@ class _Desktop extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 20),
-          ...banners,
           if (_HealthAlert.wanted(c)) ...[
             _HealthAlert(c),
             const SizedBox(height: 16),

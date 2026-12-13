@@ -201,3 +201,20 @@ func TestRestoreJournalIsNeverExported(t *testing.T) {
 		t.Fatal("empty archive")
 	}
 }
+
+func TestOversizedRestoreRejectedBeforeCommit(t *testing.T) {
+	srv, store, _, epoch := restoreFixture(t)
+	b, err := archive.Export(t.Context(), store, archive.Options{Settings: map[string]any{"opaque": strings.Repeat("x", maxSettingsBytes)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, srv, "POST", "/v1/backup/import", BackupImportRequest{Data: b}, 422, nil)
+	assertRestoreState(t, store, srv.settings, 23333, 2, epoch)
+}
+
+func TestManagedSettingsReplaceFlatMaps(t *testing.T) {
+	p, err := decodePreferences(catalog.Config{"adv.json": `{"old":true}`, "dns.yaml": "old: true", "managed": catalog.Config{"advanced": catalog.Config{}, "dns": catalog.Config{"enable": true}}})
+	if err != nil || len(p.managed.Advanced) != 0 || len(p.managed.DNS) != 1 || p.managed.DNS["enable"] != true {
+		t.Fatalf("flat settings leaked into replacement: %+v %v", p.managed, err)
+	}
+}

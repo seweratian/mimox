@@ -600,18 +600,24 @@ class _GlobePainter extends CustomPainter {
     final dot = (a.x * b.x + a.y * b.y + a.z * b.z).clamp(-1.0, 1.0);
     final omega = math.acos(dot);
     if (omega < 0.01) return;
+    // Unit tangent at a towards b. Antipodes admit infinitely many great
+    // circles: pick a stable perpendicular instead of dividing by sin(pi).
+    var x = b.x - dot * a.x, y = b.y - dot * a.y, z = b.z - dot * a.z;
+    if (x * x + y * y + z * z < 1e-24) {
+      (x, y, z) = a.x.abs() > a.z.abs() ? (-a.y, a.x, 0.0) : (0.0, -a.z, a.y);
+    }
+    final length = math.sqrt(x * x + y * y + z * z);
     final lift = 0.08 + 0.22 * omega / math.pi;
     const n = 64;
     final pts = <Offset?>[];
     for (var i = 0; i <= n; i++) {
       final t = i / n;
-      final s1 = math.sin((1 - t) * omega) / math.sin(omega),
-          s2 = math.sin(t * omega) / math.sin(omega);
+      final s1 = math.cos(t * omega), s2 = math.sin(t * omega) / length;
       final h = 1 + lift * math.sin(math.pi * t);
       final q = _rotate(
-        (a.x * s1 + b.x * s2) * h,
-        (a.y * s1 + b.y * s2) * h,
-        (a.z * s1 + b.z * s2) * h,
+        (a.x * s1 + x * s2) * h,
+        (a.y * s1 + y * s2) * h,
+        (a.z * s1 + z * s2) * h,
         lon0,
         lat0,
       );

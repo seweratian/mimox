@@ -74,7 +74,7 @@ class V3SessionApi(
     }
 
     /** Starts [profileId] with the VPN as its capture, as the Android UI does. */
-    fun start(profileId: String) = submit("start", "{\"profileId\":${jsonString(profileId)},\"systemProxy\":true}")
+    fun start(profileId: String, catalogEpoch: String) = submit("start", "{\"profileId\":${jsonString(profileId)},\"systemProxy\":true}", catalogEpoch)
 
     fun select(group: String, member: String) =
         submit("select", "{\"group\":${jsonString(group)},\"member\":${jsonString(member)}}")
@@ -83,8 +83,11 @@ class V3SessionApi(
      * Submits [command] against the session as it is now and waits for its
      * receipt. Throws [V3ApiException] unless it succeeded.
      */
-    fun submit(command: String, payload: String) {
+    fun submit(command: String, payload: String, expectedEpoch: String? = null) {
         val snap = inspect()
+        if (expectedEpoch != null && expectedEpoch != snap.catalogEpoch) {
+            throw V3ApiException("StaleEpoch", "Choose a profile in MimoX after restoring a backup")
+        }
         val requestId = randomHex(12)
         val epoch = jsonString(snap.catalogEpoch)
         var receipt = call(

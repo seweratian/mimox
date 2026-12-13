@@ -168,7 +168,7 @@ call)
 		backup_dir
 		rm -f "$BACKUP_FILE"
 		if [ -n "$passphrase" ]; then
-			ctl backup export "$BACKUP_FILE" --passphrase "$passphrase"
+			printf '%s' "$passphrase" | ctl backup export "$BACKUP_FILE" --passphrase-stdin
 		else
 			ctl backup export "$BACKUP_FILE"
 		fi
@@ -179,7 +179,7 @@ call)
 		backup_dir
 		[ -f "$BACKUP_FILE" ] || fail "upload the backup to $BACKUP_FILE first"
 		if [ -n "$passphrase" ]; then
-			ctl backup import "$BACKUP_FILE" --passphrase "$passphrase"
+			printf '%s' "$passphrase" | ctl backup import "$BACKUP_FILE" --passphrase-stdin
 		else
 			ctl backup import "$BACKUP_FILE"
 		fi

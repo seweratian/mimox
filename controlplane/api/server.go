@@ -55,9 +55,6 @@ type Server struct {
 	geoFetch          func(context.Context, string, int64) ([]byte, error)
 	remoteTokens      *remote.Tokens
 	scanPrograms      func(context.Context, apps.ScanOptions) (apps.Result, error)
-	// afterMigrationBackup, set only by tests, runs between the
-	// pre-migration backup and the restore.
-	afterMigrationBackup func()
 	// onGateWait, set only by tests, runs when acquire finds the gate
 	// taken, just before it waits for it.
 	onGateWait func()
@@ -103,7 +100,6 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		"/v1/update/download":     {http.MethodPost, s.updateDownload},
 		"/v1/backup/export":       {http.MethodPost, s.exportBackup},
 		"/v1/backup/import":       {http.MethodPost, s.importBackup},
-		"/v1/migration/legacy":    {http.MethodPost, s.migrateLegacy},
 	}
 	s.addCatalogRoutes()
 	s.addToolRoutes()
@@ -214,7 +210,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"webdav.restore",
 		"update.check",
 		"update.download",
-		"backup.export", "backup.import", "migration.legacy",
+		"backup.export", "backup.import",
 		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set",
 		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node",
 		"proxifierRule.list",

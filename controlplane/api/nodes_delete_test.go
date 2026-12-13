@@ -282,6 +282,7 @@ func TestDeleteRefusesAfterABorrowPickChange(t *testing.T) {
 			"proxy-groups:\n  - {name: LG, type: select, proxies: [L]}\nrules: [\"MATCH,LG\"]\n")}, http.StatusCreated, &lender)
 	sqlExec(t, store, `UPDATE profiles SET rule_source=? WHERE id=?`, "borrow:"+idText(lender.ID), int64(borrower.ID))
 	startAndWait(t, s, store, borrower.ID, "start")
+	call(t, s, http.MethodPost, "/v1/profiles/delete", ProfileRequest{ProfileID: lender.ID}, http.StatusConflict, nil)
 	if code, _ := deleteStatus(t, s, ownNode(t, s, "Other", false).NodeID); code != http.StatusOK {
 		t.Fatalf("an unused node is deletable while the deployment is current: %d", code)
 	}

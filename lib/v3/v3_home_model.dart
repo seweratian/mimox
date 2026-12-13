@@ -2,6 +2,8 @@
 // leads to, and the connect toggle. Read-only, except [selectLeaf] and
 // [togglePower], which go through the controller's own commands.
 
+import 'dart:collection';
+
 import 'v3_client.dart';
 import 'v3_controller.dart';
 
@@ -69,33 +71,33 @@ extension V3Home on V3Controller {
   /// Makes [leaf] the primary group's exit, choosing along the shortest path
   /// of groups that leads to it ("节点选择 → 香港 → HK 01"). Groups that take
   /// no manual choice are left as they are.
-  Future<void> selectLeaf(String leaf) async {
+  Future<bool> selectLeaf(String leaf) async {
     final root = primaryGroup;
-    if (root == null) return;
+    if (root == null) return false;
     final byName = _groupsByName;
     final prev = <String, String>{};
-    final queue = [root.name];
+    final queue = Queue<String>()..add(root.name);
     final seen = {root.name};
     while (queue.isNotEmpty) {
-      final cur = queue.removeAt(0);
+      final cur = queue.removeFirst();
       if (cur == leaf) break;
-      for (final m in byName[cur]?.options ?? const <String>[]) {
+      final g = byName[cur]!;
+      // An automatic group can only route to its actual current member.
+      for (final m in g.selectable ? g.options : [g.current]) {
         if (!seen.add(m)) continue;
         prev[m] = cur;
         if (byName.containsKey(m) || m == leaf) queue.add(m);
       }
     }
-    if (!prev.containsKey(leaf)) return;
+    if (!prev.containsKey(leaf)) return false;
     final steps = <(String, String)>[];
     for (var n = leaf; prev[n] != null; n = prev[n]!) {
-      steps.add((prev[n]!, n));
+      final parent = prev[n]!;
+      if (byName[parent]!.current != n) steps.add((parent, n));
     }
-    // Innermost first, so the outer group switches to a group already set.
-    for (final (g, m) in steps) {
-      final grp = byName[g];
-      if (grp == null || !grp.selectable || grp.current == m) continue;
-      await selectProxy(g, m);
-    }
+    // Innermost first. A failed step aborts the entire command.
+    if (steps.isNotEmpty) await selectPath(steps);
+    return exitNode == leaf;
   }
 
   /// Null while it cannot act: a command runs, nothing to start, or this

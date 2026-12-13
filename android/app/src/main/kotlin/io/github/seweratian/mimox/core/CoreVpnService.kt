@@ -1386,7 +1386,7 @@ class CoreVpnService : VpnService() {
                 getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
                 showingNotification = false
             }
-            openAppToConnect()
+            openAppToConnect(inForeground && profile != null)
             if (idleEverywhere()) stopSelf()
             return
         }
@@ -1402,7 +1402,7 @@ class CoreVpnService : VpnService() {
                 return@execute
             }
             val queued = onV3Api {
-                val failure = runCatching { v3Api().start(profile) }.exceptionOrNull()
+                val failure = runCatching { v3Api().start(profile.id, profile.epoch) }.exceptionOrNull()
                 main.post { finishV3Connect(failure?.let { it.message ?: it.toString() }) }
             }
             if (!queued) main.post { finishV3Connect("the VPN service is stopping") }
@@ -1436,10 +1436,10 @@ class CoreVpnService : VpnService() {
         }.isSuccess
     }
 
-    private fun openAppToConnect() {
+    private fun openAppToConnect(askConsent: Boolean) {
         runCatching {
             startActivity(
-                Intent(this, MainActivity::class.java).setAction(CoreProtocol.ACTION_TILE_CONNECT)
+                Intent(this, if (askConsent) TileConnectActivity::class.java else MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             )
         }.onFailure { Log.w(TAG, "open MimoX to connect: $it") }
@@ -1711,14 +1711,14 @@ class CoreVpnService : VpnService() {
      * After a disconnect (native or media card): passive notification
      * rendering and refresh read state only and never call
      * VpnService.prepare() (which would silently take VPN consent back from
-     * another active VPN app). Tapping Connect routes to MainActivity's
-     * existing ACTION_TILE_CONNECT entry, which requests VPN consent if needed
+     * another active VPN app). Tapping Connect routes to the private
+     * TileConnectActivity, which requests VPN consent if needed
      * and starts CoreVpnService when the user explicitly taps Connect.
      */
     private fun buildIdleNotification(error: String?): Notification {
         val connect = PendingIntent.getActivity(
             this, 3,
-            Intent(this, MainActivity::class.java).setAction(CoreProtocol.ACTION_TILE_CONNECT)
+            Intent(this, TileConnectActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

@@ -146,7 +146,7 @@ abstract interface class V3AndroidPlatform {
   Future<void> setBootConnect(bool on);
 
   /// The profile the tiles, the card and boot connect next.
-  Future<void> rememberProfile(String profileId);
+  Future<void> rememberProfile(String profileId, String catalogEpoch);
 
   /// Closes the UI process and leaves `:core` serving; false when refused.
   Future<bool> exitUiKeepCore();
@@ -233,8 +233,11 @@ class MethodChannelV3AndroidPlatform implements V3AndroidPlatform {
       _channel.invokeMethod<void>('setBootConnect', {'on': on});
 
   @override
-  Future<void> rememberProfile(String profileId) =>
-      _channel.invokeMethod<void>('rememberProfile', {'profileId': profileId});
+  Future<void> rememberProfile(String profileId, String catalogEpoch) =>
+      _channel.invokeMethod<void>('rememberProfile', {
+        'profileId': profileId,
+        'catalogEpoch': catalogEpoch,
+      });
 
   @override
   Future<bool> exitUiKeepCore() => _bool('exitUiKeepCore');

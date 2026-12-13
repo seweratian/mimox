@@ -76,15 +76,23 @@ func (s *Settings) snapshot() preferences {
 	return s.current
 }
 
-func (s *Settings) replace(p preferences) error {
+func encodeSettings(p preferences) ([]byte, error) {
 	data, err := json.MarshalIndent(p.raw, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode settings: %w", err)
+		return nil, fmt.Errorf("encode settings: %w", err)
 	}
 	if len(data)+1 > maxSettingsBytes {
-		return errors.New("settings exceed size limit")
+		return nil, errors.New("settings exceed size limit")
 	}
-	if err := localhost.WritePrivate(s.path, append(data, '\n')); err != nil {
+	return append(data, '\n'), nil
+}
+
+func (s *Settings) replace(p preferences) error {
+	data, err := encodeSettings(p)
+	if err != nil {
+		return err
+	}
+	if err := localhost.WritePrivate(s.path, data); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -150,13 +158,8 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 			entries["dns"] = dns
 		}
 	}
-	data, err := json.Marshal(entries)
-	if err != nil {
-		return preferences{}, err
-	}
-	if err := compiler.DecodeJSON(data, &m); err != nil {
-		return preferences{}, fmt.Errorf("decode legacy managed settings: %w", err)
-	}
+	// Overlay whole fields before decoding. Decoding twice into non-empty
+	// maps would resurrect deleted DNS and advanced keys after a restore.
 	if nested, ok := raw["managed"]; ok {
 		data, err := json.Marshal(nested)
 		if err != nil {
@@ -166,9 +169,14 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 		if err := compiler.DecodeJSON(data, &obj); err != nil || obj == nil {
 			return preferences{}, errors.New("managed settings must be an object")
 		}
-		if err := compiler.DecodeJSON(data, &m); err != nil {
-			return preferences{}, fmt.Errorf("decode managed settings: %w", err)
-		}
+		maps.Copy(entries, obj)
+	}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		return preferences{}, err
+	}
+	if err := compiler.DecodeJSON(data, &m); err != nil {
+		return preferences{}, fmt.Errorf("decode managed settings: %w", err)
 	}
 	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
 		return preferences{}, errors.New("invalid delay test settings")

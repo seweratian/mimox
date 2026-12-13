@@ -292,8 +292,10 @@ Future<void> showV3NodePicker(BuildContext context, V3Controller c) =>
                           ),
                           onTap: canSelect
                               ? () async {
-                                  await c.selectLeaf(n);
-                                  if (context.mounted) Navigator.pop(context);
+                                  if (await c.selectLeaf(n) &&
+                                      context.mounted) {
+                                    Navigator.pop(context);
+                                  }
                                 }
                               : null,
                         );

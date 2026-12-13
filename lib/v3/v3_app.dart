@@ -30,8 +30,6 @@ import 'v3_update_ui.dart';
 import 'v3_url_scheme.dart';
 
 export 'v3_home_shell.dart' show V3Workbench;
-export 'v3_settings_page.dart'
-    show V3LegacyCandidate, V3LegacyDetector, detectLegacyCandidates;
 
 /// Connects to (or starts) mimoxd for [dataDir] and shows the workbench.
 class V3DesktopApp extends StatefulWidget {

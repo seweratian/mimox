@@ -87,6 +87,15 @@ func checkDue(ctx context.Context, tx *sql.Tx, id int64, epoch int64, schedule S
 	return nil
 }
 
+// HasPendingRefresh covers all source profiles used by this deployment.
+func (s *Store) HasPendingRefresh(ctx context.Context, deployment string) (bool, error) {
+	var pending bool
+	err := s.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM mimox_refresh_status WHERE pending_deployment=?)", deployment).Scan(&pending)
+	})
+	return pending, err
+}
+
 // SubscriptionRefreshStatus reads fields that can be safely projected to
 // presentation clients. A pending marker is relevant only while its
 // deployment still matches the currently active confirmed deployment.

@@ -10,17 +10,67 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
+// Consult the same snapshot as compilation: a library, a borrowed rule
+// source and a group addition can all use a different subscription.
+func (s *Server) usesSource(ctx context.Context, active *session.DeploymentView, source int64) bool {
+	if active == nil {
+		return false
+	}
+	if int64(active.ProfileID) == source {
+		return true
+	}
+	snapshot, err := s.store.Snapshot(ctx, int64(active.ProfileID))
+	if err != nil || snapshot.Lender != nil && snapshot.Lender.ID == source {
+		return true
+	}
+	ids := map[int64]bool{}
+	for _, n := range snapshot.Nodes {
+		if n.OwnerProfile == source {
+			ids[n.ID] = true
+		}
+	}
+	for _, id := range snapshot.LibraryPicks {
+		if ids[id] {
+			return true
+		}
+	}
+	for _, entry := range snapshot.BorrowMap {
+		for _, id := range entry.NodeIDs {
+			if ids[id] {
+				return true
+			}
+		}
+	}
+	for _, a := range snapshot.Additions {
+		if a.Member.Node != nil && ids[*a.Member.Node] {
+			return true
+		}
+	}
+	for _, v := range snapshot.Selections {
+		if v.Member.Node != nil && ids[*v.Member.Node] {
+			return true
+		}
+	}
+	return false
+}
+
 // Refresh is the one refresh path used by the API and automatic scheduler.
 // An explicit through-proxy preference fails closed if that deployment is
 // unavailable. The callbacks sampled under SQLite locks only read memory.
 func (s *Server) Refresh(ctx context.Context, id int64, scheduled *catalog.ScheduledRefresh) (catalog.RefreshReport, error) {
-	// Commits take the same gate as restores and migrations, so a refresh
+	// Commits take the same gate as restores, so a refresh
 	// cannot land between a pre-restore backup and the restore itself; the
 	// download runs outside it.
+	var affected string
 	options := catalog.RefreshOptions{Validate: compiler.ValidateSource, RequireProxy: true, Scheduled: scheduled,
 		BeforeCommit: func(ctx context.Context) (func(), error) {
 			if err := s.acquire(ctx); err != nil {
 				return nil, err
+			}
+			if s.coordinator != nil {
+				if active := s.coordinator.ActiveDeployment(); s.usesSource(ctx, active, id) {
+					affected = active.ID
+				}
 			}
 			return s.release, nil
 		}}
@@ -45,7 +95,7 @@ func (s *Server) Refresh(ctx context.Context, id int64, scheduled *catalog.Sched
 			return net.JoinHostPort("127.0.0.1", strconv.Itoa(active.MixedPort))
 		}
 		options.ActiveDeployment = func() string {
-			if active := s.coordinator.ActiveDeployment(); active != nil && int64(active.ProfileID) == id {
+			if active := s.coordinator.ActiveDeployment(); active != nil && active.ID == affected {
 				return active.ID
 			}
 			return ""

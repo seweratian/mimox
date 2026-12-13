@@ -1,6 +1,6 @@
 part of 'v3_client.dart';
 
-const appVersion = '3.0.0';
+const appVersion = '3.0.0-beta.3';
 
 abstract interface class CloudApi {
   Future<List<String>> davFiles(DavAccount account, {bool test = false});
@@ -60,7 +60,7 @@ class AppRelease {
                 '$prefix-android.apk',
                 'app-release.apk',
               ]
-            : ['$prefix-setup.exe']) {
+            : ['$prefix-windows-x64-setup.exe', '$prefix-setup.exe']) {
       final matches = assets.where(
         (a) => a.valid && a.name.toLowerCase() == name,
       );

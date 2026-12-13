@@ -963,8 +963,9 @@ class _RegionSheet extends StatelessWidget {
                       gradient: sel ? m.accentSoft : null,
                       onTap: canSelect
                           ? () async {
-                              await c.selectLeaf(n);
-                              if (context.mounted) Navigator.pop(context);
+                              if (await c.selectLeaf(n) && context.mounted) {
+                                Navigator.pop(context);
+                              }
                             }
                           : null,
                       child: Row(

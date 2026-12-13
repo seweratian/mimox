@@ -2,6 +2,7 @@
 // commands. Every write goes through the daemon; nothing is decided here.
 
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
@@ -78,7 +79,6 @@ class V3Controller extends ChangeNotifier {
 
   /// When this client first saw the current deployment serving.
   DateTime? servingSince;
-  V3LegacyMigrationResult? lastMigrationResult;
 
   /// The daemon's code for [lastError] from the last guarded action.
   String? lastErrorCode;
@@ -124,18 +124,6 @@ class V3Controller extends ChangeNotifier {
 
   /// Something the power button or the tray could start.
   bool get hasRunnableProfile => profiles.any(isRunnable);
-
-  /// The catalog holds something of the user's; an empty library does not
-  /// count, so it hides no migration prompt and needs no overwrite warning.
-  bool get hasUserData {
-    final lib = libraryDetail;
-    return hasRunnableProfile ||
-        lib != null &&
-            (lib.ownNodes.isNotEmpty ||
-                lib.overrides.isNotEmpty ||
-                lib.groups.isNotEmpty ||
-                lib.borrow.isNotEmpty);
-  }
 
   /// Whether this client may make [p] (with [soloNode] for the library)
   /// the profile in use: it must be runnable then, a live session needs
@@ -266,34 +254,10 @@ class V3Controller extends ChangeNotifier {
     if (!wantTraffic && !wantConnections) return;
     _telemetryInFlight = true;
     try {
-      final deploymentId = sessionSnapshot?.active?.id;
-      if (wantTraffic) {
-        try {
-          final sample = await api.traffic();
-          if (!_disposed && sessionSnapshot?.active?.id == deploymentId) {
-            _setTraffic(sample);
-          }
-        } on V3ApiException catch (e) {
-          if (e.sessionInactive || e.runtimeChanged) {
-            _setTraffic(null);
-          }
-        }
-      }
-      if (wantConnections) {
-        try {
-          final snap = await api.connections();
-          if (!_disposed && sessionSnapshot?.active?.id == deploymentId) {
-            connectionsSnapshot = snap;
-          }
-        } on V3ApiException catch (e) {
-          if (e.sessionInactive || e.runtimeChanged) {
-            connectionsSnapshot = null;
-          }
-        }
-      }
+      if (wantTraffic) await refreshTraffic();
+      if (wantConnections) await refreshConnections(silent: true);
     } finally {
       _telemetryInFlight = false;
-      _notify();
     }
   }
 
@@ -381,6 +345,7 @@ class V3Controller extends ChangeNotifier {
     if (moved) {
       _lookups++;
       _countries.clear();
+      _cancelProbes();
       delays.clear();
       connectionsSnapshot = null;
       _setTraffic(null);
@@ -670,10 +635,20 @@ class V3Controller extends ChangeNotifier {
   Future<void> selectProxy(String group, String member) =>
       _command('select', V3Payload(group: group, member: member));
 
+  Future<void> selectPath(List<(String, String)> steps) => _guard(() async {
+    final deployment = sessionSnapshot?.active?.id;
+    for (final (group, member) in steps) {
+      if (_disposed || !serving || sessionSnapshot?.active?.id != deployment) {
+        return;
+      }
+      await _submitCommand('select', V3Payload(group: group, member: member));
+    }
+  });
+
   int get _probeLimit =>
       ((managedSettings['delayConcurrency'] as int?) ?? 8).clamp(1, 64);
   final _pendingProbes =
-      <({String name, String? deployment, Completer<void> done})>[];
+      Queue<({String name, String? deployment, Completer<void> done})>();
   int _inFlight = 0;
   bool get paused => _paused || _disposed;
 
@@ -692,18 +667,26 @@ class V3Controller extends ChangeNotifier {
     return done.future;
   }
 
+  void _cancelProbes() {
+    testing.clear();
+    while (_pendingProbes.isNotEmpty) {
+      _pendingProbes.removeFirst().done.complete();
+    }
+  }
+
   void _pumpProbes() {
     while (_pendingProbes.isNotEmpty && _inFlight < _probeLimit) {
-      final job = _pendingProbes.removeAt(0);
+      final job = _pendingProbes.removeFirst();
       if (_disposed || job.deployment != sessionSnapshot?.active?.id) {
-        testing.remove(job.name);
         job.done.complete();
         continue;
       }
       _inFlight++;
       unawaited(
         _probe(job.name, job.deployment).whenComplete(() {
-          testing.remove(job.name);
+          if (job.deployment == sessionSnapshot?.active?.id) {
+            testing.remove(job.name);
+          }
           _inFlight--;
           job.done.complete();
           _pumpProbes();
@@ -734,14 +717,16 @@ class V3Controller extends ChangeNotifier {
           await Future<void>.delayed(Duration(milliseconds: 150 * (i + 1)));
           continue;
         }
-        if (deployment != sessionSnapshot?.active?.id) return;
+        if (_disposed || deployment != sessionSnapshot?.active?.id) return;
         delays[name] = null;
         if (!e.code.startsWith('Probe') && e.code != 'RuntimeQueryFailed') {
           lastError = _describe(e);
         }
         return;
       } on FormatException {
-        delays[name] = null;
+        if (!_disposed && deployment == sessionSnapshot?.active?.id) {
+          delays[name] = null;
+        }
         return;
       }
     }
@@ -853,15 +838,26 @@ class V3Controller extends ChangeNotifier {
     return ok;
   }
 
-  Future<void> refreshConnections() async {
+  int _connectionRead = 0, _trafficRead = 0;
+  Future<void> refreshConnections({bool silent = false}) async {
+    final read = ++_connectionRead;
+    final deployment = sessionSnapshot?.active?.id;
+    bool current() =>
+        !_disposed &&
+        serving &&
+        read == _connectionRead &&
+        deployment == sessionSnapshot?.active?.id;
     if (_disposed || !serving) return;
     try {
-      connectionsSnapshot = await api.connections();
-      lastError = null;
+      final sample = await api.connections();
+      if (!current()) return;
+      connectionsSnapshot = sample;
+      if (!silent) lastError = null;
     } on V3ApiException catch (e) {
+      if (!current()) return;
       if (e.sessionInactive || e.runtimeChanged) {
         connectionsSnapshot = null;
-      } else {
+      } else if (!silent) {
         lastError = _describe(e);
       }
     }
@@ -870,9 +866,19 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> refreshTraffic() async {
     if (_disposed || !serving) return;
+    final read = ++_trafficRead;
+    final deployment = sessionSnapshot?.active?.id;
+    bool current() =>
+        !_disposed &&
+        serving &&
+        read == _trafficRead &&
+        deployment == sessionSnapshot?.active?.id;
     try {
-      _setTraffic(await api.traffic());
+      final sample = await api.traffic();
+      if (!current()) return;
+      _setTraffic(sample);
     } on V3ApiException catch (e) {
+      if (!current()) return;
       if (e.sessionInactive || e.runtimeChanged) {
         _setTraffic(null);
       }
@@ -1158,29 +1164,6 @@ class V3Controller extends ChangeNotifier {
     return ok;
   }
 
-  /// Null on failure, with [lastErrorCode] `CatalogNotEmpty` when the
-  /// catalog has data and [replace] was not confirmed.
-  Future<V3LegacyMigrationResult?> migrateLegacy({
-    required String dbPath,
-    String? legacyDataDir,
-    bool replace = false,
-  }) async {
-    V3LegacyMigrationResult? result;
-    await _guard(() async {
-      result = await api.migrateLegacy(
-        dbPath: dbPath,
-        legacyDataDir: legacyDataDir,
-        replace: replace,
-      );
-      lastMigrationResult = result;
-      selectedProfileId = null;
-      selectedProfileDetail = null;
-      preview = null;
-      await _loadAll();
-    });
-    return result;
-  }
-
   /// Re-reads the profile the details show.
   Future<void> _reloadShown() async {
     final id = selectedProfileDetail?.profile.id ?? selectedProfileId;
@@ -1252,6 +1235,7 @@ class V3Controller extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelProbes();
     _timer?.cancel();
     _telemetryTimer?.cancel();
     super.dispose();

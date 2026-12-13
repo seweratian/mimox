@@ -21,7 +21,6 @@ import 'v3_home_widgets.dart';
 import 'v3_profiles_page.dart';
 import 'v3_proxies_page.dart';
 import 'v3_remote_ui.dart';
-import 'v3_session_details.dart';
 import 'v3_settings_page.dart';
 import 'v3_ui_prefs.dart';
 import 'v3_widgets.dart';
@@ -59,7 +58,6 @@ class V3Workbench extends StatefulWidget {
   const V3Workbench({
     super.key,
     required this.controller,
-    this.legacyDetector = detectLegacyCandidates,
     this.showCloseToTray = false,
     this.onCloseToTrayChanged,
     this.remoteTargets,
@@ -68,7 +66,6 @@ class V3Workbench extends StatefulWidget {
 
   /// This device's controller, or a router's ([V3Controller.remote]).
   final V3Controller controller;
-  final V3LegacyDetector legacyDetector;
   final bool showCloseToTray;
   final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
 
@@ -92,34 +89,10 @@ class _V3WorkbenchState extends State<V3Workbench> {
   late final V3UiPrefs _ownPrefs = V3UiPrefs();
   V3UiPrefs get _prefs => widget.prefs ?? _ownPrefs;
 
-  /// Probed once and shared by the overview banner and the settings card.
-  late final Future<List<V3LegacyCandidate>> _legacy = _probeLegacy();
-  var _legacyFound = false;
-  var _legacyBannerDismissed = false;
-  var _focusMigration = false;
-
   @override
   void initState() {
     super.initState();
     _syncTelemetry();
-    unawaited(
-      _legacy.then((found) {
-        if (mounted && found.isNotEmpty) setState(() => _legacyFound = true);
-      }),
-    );
-  }
-
-  Future<List<V3LegacyCandidate>> _probeLegacy() async {
-    try {
-      return await widget.legacyDetector();
-    } on Object {
-      return const [];
-    }
-  }
-
-  void _openMigration() {
-    _selectPage(_Tab.settings);
-    _focusMigration = true;
   }
 
   @override
@@ -147,7 +120,6 @@ class _V3WorkbenchState extends State<V3Workbench> {
 
   void _selectPage(_Tab tab) {
     if (_page == tab) return;
-    _focusMigration = false;
     setState(() {
       _dir = tab.index > _page.index ? 1 : -1;
       _page = tab;
@@ -211,16 +183,6 @@ class _V3WorkbenchState extends State<V3Workbench> {
     _Tab.home => V3HomePage(
       c: c,
       prefs: _prefs,
-      banners: [
-        if (!c.remote &&
-            _legacyFound &&
-            !_legacyBannerDismissed &&
-            !c.hasUserData)
-          V3LegacyBanner(
-            onMigrate: _openMigration,
-            onDismiss: () => setState(() => _legacyBannerDismissed = true),
-          ),
-      ],
       onOpenConnections: () => _selectPage(_Tab.connections),
     ),
     _Tab.proxies => V3ProxiesPage(
@@ -231,10 +193,8 @@ class _V3WorkbenchState extends State<V3Workbench> {
     _Tab.connections => V3ConnectionsPage(c),
     _Tab.settings => V3SettingsPage(
       c,
-      legacyDetector: () => _legacy,
       showCloseToTray: widget.showCloseToTray,
       onCloseToTrayChanged: widget.onCloseToTrayChanged,
-      focusMigration: _focusMigration,
       remoteTargets: widget.remoteTargets,
       prefs: _prefs,
     ),

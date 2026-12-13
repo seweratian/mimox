@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -124,7 +125,6 @@ func TestRefreshRejectsPreviousResponse(t *testing.T) {
 			rawCount := 1
 			if transition.want == ErrSuperseded {
 				want = "Newer"
-				rawCount++
 			}
 			if len(snap.Nodes) != 1 || snap.Nodes[0].UpstreamName != want || snap.Nodes[0].ID != seed.Inserted[0] {
 				t.Fatalf("unexpected stored nodes: %+v", snap.Nodes)
@@ -281,5 +281,45 @@ func TestRefreshPersistsAndUsesUpstreamID(t *testing.T) {
 	}
 	if len(snap.Nodes) != 1 || snap.Nodes[0].Remark == nil || *snap.Nodes[0].Remark != remark || snap.Nodes[0].UpstreamName != "After" {
 		t.Fatal("stable upstream identity did not retain the edited node")
+	}
+}
+
+func TestRefreshAndDeletePreserveBorrowPicks(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	a, _ := seedRefresh(t, s, "https://example.org/a")
+	b, _ := seedRefresh(t, s, "https://example.org/b")
+	c, _ := seedRefresh(t, s, "https://example.org/c")
+	source := fmt.Sprintf("borrow:%d", b)
+	ptr := &source
+	if err := s.PatchProfile(ctx, a, ProfilePatch{RuleSource: &ptr}); err != nil {
+		t.Fatal(err)
+	}
+	node := func(id int64) int64 {
+		d, err := s.Detail(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Nodes[0].ID
+	}
+	first, second, third := node(a), node(c), node(b)
+	if err := s.SetBorrowEntry(ctx, a, b, "Main", BorrowEntry{Mode: "pick", NodeIDs: []int64{first, second, third}, UserSet: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplySubscriptionContent(ctx, a, FetchResult{Body: sourceBody("Initial")}, RefreshOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteProfile(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Detail(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Profile.RuleSource == nil || *d.Profile.RuleSource != source {
+		t.Error("refresh lost rule source")
+	}
+	if len(d.Borrow) != 1 || !slices.Equal(d.Borrow[0].NodeIDs, []int64{first, third}) {
+		t.Fatalf("dangling borrow picks: %+v", d.Borrow)
 	}
 }

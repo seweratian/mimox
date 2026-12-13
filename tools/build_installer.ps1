@@ -7,9 +7,9 @@
 # which the Flutter Windows build uses anyway).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$ver = ((Select-String -Path "$root\pubspec.yaml" -Pattern '^version:\s*([0-9]+)\.([0-9]+)\.([0-9]+)').Matches[0])
+$ver = ((Select-String -Path "$root\pubspec.yaml" -Pattern '^version:\s*([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?').Matches[0])
 $v = $ver.Groups[1..3] | ForEach-Object { $_.Value }
-$version = $v -join '.'
+$version = ($v -join '.') + $ver.Groups[4].Value
 $rel = "$root\build\windows\x64\runner\Release"
 if (-not (Test-Path "$rel\mimox.exe")) { throw "build the Windows release first: $rel\mimox.exe is missing" }
 # The V3 app does not run without its daemon, engines and service: refuse

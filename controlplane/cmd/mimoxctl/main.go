@@ -58,9 +58,8 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   session close-connection ID|--all
   session traffic [--json]
   session delay NAME URL [--timeout-ms MILLISECONDS]
-  backup export FILE [--passphrase VALUE]
-  backup import FILE [--passphrase VALUE]
-  migrate legacy --db PATH [--legacy-data-dir DIR] [--replace] [--json]
+  backup export FILE [--passphrase VALUE | --passphrase-stdin]
+  backup import FILE [--passphrase VALUE | --passphrase-stdin]
   remote status [--json]
   remote pair --role admin|operator|readonly [--name LABEL] [--addr HOST:PORT] [--json]
   remote tokens [--json]
@@ -223,8 +222,6 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return c.show(ctx, http.MethodGet, "/v1/session/traffic", nil)
 		}
 		return errors.New("usage: session traffic [--json]")
-	case "migrate/legacy":
-		return c.migrateLegacy(ctx, args)
 	case "remote/status", "remote/pair", "remote/tokens", "remote/revoke":
 		return c.remote(ctx, action, args)
 	case "session/delay":
@@ -282,7 +279,7 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		}
 		return c.submit(ctx, action, session.Payload{})
 	case "backup/export", "backup/import":
-		path, pass, err := backupArgs(args)
+		path, pass, err := backupArgs(args, os.Stdin)
 		if err != nil {
 			return err
 		}
@@ -490,42 +487,6 @@ func (c cli) traffic(ctx context.Context) error {
 	return err
 }
 
-func (c cli) migrateLegacy(ctx context.Context, args []string) error {
-	const usage = "usage: migrate legacy --db PATH [--legacy-data-dir DIR] [--replace] [--json]"
-	flags := flag.NewFlagSet("migrate legacy", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	var dbPath, legacyDir string
-	var asJSON, replace bool
-	flags.StringVar(&dbPath, "db", "", "path to legacy Drift v6 SQLite database")
-	flags.StringVar(&legacyDir, "legacy-data-dir", "", "optional legacy MimoX data directory")
-	flags.BoolVar(&replace, "replace", false, "back up and overwrite a catalog that already has data")
-	flags.BoolVar(&asJSON, "json", false, "output raw JSON")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || strings.TrimSpace(dbPath) == "" {
-		return errors.New(usage)
-	}
-	req := wire.LegacyMigrationRequest{DBPath: dbPath, LegacyDataDir: legacyDir, Replace: replace}
-	if asJSON {
-		return c.show(ctx, http.MethodPost, "/v1/migration/legacy", req)
-	}
-	data, err := c.request(ctx, http.MethodPost, "/v1/migration/legacy", req, maxResponse)
-	if err != nil {
-		if strings.HasPrefix(err.Error(), "CatalogNotEmpty:") {
-			return fmt.Errorf("%w\nrerun with --replace to back up the current catalog and overwrite it", err)
-		}
-		return err
-	}
-	var res wire.LegacyMigrationResponse
-	if err := json.Unmarshal(data, &res); err != nil {
-		return fmt.Errorf("read migration response: %w", err)
-	}
-	if _, err := fmt.Fprintf(c.out, "Migrated legacy catalog: epoch %d  profiles %d  nodes %d  overrides %d  rules %d\n",
-		res.CatalogEpoch, res.Profiles, res.Nodes, res.Overrides, res.Rules); err != nil || res.BackupPath == "" {
-		return err
-	}
-	_, err = fmt.Fprintf(c.out, "Previous catalog backed up to %s (in the data directory)\n", res.BackupPath)
-	return err
-}
-
 func writeResource(b *strings.Builder, name string, f session.ResourceFact) {
 	fmt.Fprintf(b, "%s: %s  owner %s  requested %t", name, f.Observed, f.Owner, f.Requested)
 	if f.Target != "" {
@@ -568,18 +529,29 @@ func profileID(raw string) (wire.ID, error) {
 	return wire.ID(n), nil
 }
 
-func backupArgs(args []string) (path, pass string, err error) {
+func backupArgs(args []string, stdin io.Reader) (path, pass string, err error) {
 	if len(args) == 0 {
-		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE]")
+		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE | --passphrase-stdin]")
 	}
 	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	fromStdin := flags.Bool("passphrase-stdin", false, "read the exact backup passphrase from stdin")
 	flags.StringVar(&pass, "passphrase", "", "backup passphrase")
 	if err := flags.Parse(args[1:]); err != nil {
 		return "", "", errors.New("invalid backup options")
 	}
 	if flags.NArg() != 0 || strings.HasPrefix(args[0], "-") {
-		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE]")
+		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE | --passphrase-stdin]")
+	}
+	if *fromStdin {
+		if flags.NFlag() != 1 {
+			return "", "", errors.New("choose only one passphrase source")
+		}
+		data, err := io.ReadAll(io.LimitReader(stdin, 4097))
+		if err != nil || len(data) == 0 || len(data) > 4096 {
+			return "", "", errors.New("invalid passphrase input")
+		}
+		pass = string(data)
 	}
 	return args[0], pass, nil
 }

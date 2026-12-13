@@ -96,7 +96,7 @@ class _Platform implements V3AndroidPlatform {
   @override
   Future<void> setBootConnect(bool on) async => boot = on;
   @override
-  Future<void> rememberProfile(String profileId) async =>
+  Future<void> rememberProfile(String profileId, String catalogEpoch) async =>
       remembered.add(profileId);
   @override
   Future<bool> exitUiKeepCore() async {

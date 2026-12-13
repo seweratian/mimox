@@ -9,48 +9,6 @@ import 'v3_controller.dart';
 import 'v3_home_widgets.dart' show v3PrivilegedMode;
 import 'v3_widgets.dart';
 
-/// Offers the read-only migration when the old app's database exists and
-/// V3 has no profiles yet.
-class V3LegacyBanner extends StatelessWidget {
-  const V3LegacyBanner({
-    super.key,
-    required this.onMigrate,
-    required this.onDismiss,
-  });
-
-  final VoidCallback onMigrate;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    key: const Key('v3-legacy-banner'),
-    margin: const EdgeInsets.only(bottom: 12),
-    color: Theme.of(context).colorScheme.secondaryContainer,
-    child: ListTile(
-      leading: const Icon(Icons.move_up),
-      title: Text(tr('检测到旧版 MimoX 数据')),
-      subtitle: Text(tr('支持只读一键迁移，不会改动旧数据')),
-      onTap: onMigrate,
-      trailing: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          FilledButton.tonal(
-            key: const Key('v3-legacy-banner-open'),
-            onPressed: onMigrate,
-            child: Text(tr('去迁移')),
-          ),
-          IconButton(
-            key: const Key('v3-legacy-banner-dismiss'),
-            tooltip: tr('关闭'),
-            icon: const Icon(Icons.close),
-            onPressed: onDismiss,
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
 class V3SessionDetails extends StatelessWidget {
   const V3SessionDetails(this.c, {super.key});
 

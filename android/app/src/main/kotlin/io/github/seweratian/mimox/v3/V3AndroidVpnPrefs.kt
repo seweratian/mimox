@@ -179,13 +179,18 @@ object V3AndroidFiles {
         if (on) replace(f, "1") else if (f.exists() && !f.delete()) throw java.io.IOException("cannot delete $f")
     }
 
-    /** A profile id is the control plane's decimal counter. */
-    fun lastProfile(filesDir: File): String? =
-        readBounded(lastProfileFile(filesDir), LAST_PROFILE_LIMIT)?.trim()?.takeIf(::isProfileId)
+    // SQLite IDs can be reused after restore. An old ID alone cannot identify a profile.
+    data class LastProfile(val id: String, val epoch: String)
 
-    fun setLastProfile(filesDir: File, id: String) {
-        require(isProfileId(id)) { "invalid profile id" }
-        if (lastProfile(filesDir) != id) replace(lastProfileFile(filesDir), id)
+    fun lastProfile(filesDir: File): LastProfile? {
+        val fields = readBounded(lastProfileFile(filesDir), LAST_PROFILE_LIMIT)?.trim()?.split(':') ?: return null
+        if (fields.size != 2 || !fields.all(::isProfileId)) return null
+        return LastProfile(fields[0], fields[1])
+    }
+
+    fun setLastProfile(filesDir: File, id: String, epoch: String) {
+        require(isProfileId(id) && isProfileId(epoch))
+        if (lastProfile(filesDir) != LastProfile(id, epoch)) replace(lastProfileFile(filesDir), "$id:$epoch")
     }
 
     fun isProfileId(s: String): Boolean = s.length in 1..19 && s.all { it in '0'..'9' }

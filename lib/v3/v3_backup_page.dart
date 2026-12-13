@@ -5,6 +5,7 @@ import '../l10n/l10n.dart';
 import '../ui/common.dart';
 import '../ui/adaptive.dart';
 import 'v3_client.dart';
+import 'v3_profiles_page.dart' show readImportFile;
 import 'v3_controller.dart';
 
 bool hasCloud(V3Controller c) => [
@@ -69,7 +70,15 @@ class _BackupPageState extends State<BackupPage> {
   Future<void> _import() async {
     final bytes = await _run(tr('选择备份'), () async {
       final file = await FilePicker.pickFile(dialogTitle: tr('选择备份'));
-      return file?.readAsBytes();
+      if (file == null) return null;
+      final advertised = c.hello?.maxArchiveBytes ?? 0;
+      const max = 264 << 20;
+      final limit = advertised > 0 && advertised < max ? advertised : max;
+      final data = await readImportFile(file, limit);
+      if (data == null && mounted) {
+        snack(context, tr('文件超过 {0} 或大小未知，无法导入', [fmtBytes(limit)]));
+      }
+      return data;
     });
     if (bytes == null || !mounted) return;
     final sealed =

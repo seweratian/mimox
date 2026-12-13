@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 
@@ -191,7 +190,7 @@ func TestCLIPrivilegedCommandsAndStatusDisplay(t *testing.T) {
 	}
 }
 
-func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
+func TestCLIRuntimeConnectionsTraffic(t *testing.T) {
 	dir := t.TempDir()
 	owner, err := localhost.Acquire(dir)
 	if err != nil {
@@ -205,7 +204,6 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 	var mu sync.Mutex
 	var closedOne string
 	var closedAll bool
-	var gotMig api.LegacyMigrationRequest
 	var gotMode wire.ModeRequest
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
@@ -238,17 +236,6 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(wire.ModeResponse{Mode: gotMode.Mode, AppliedLive: true, DeploymentID: "d1"})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/migration/legacy":
-			if err := json.NewDecoder(r.Body).Decode(&gotMig); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			if !gotMig.Replace {
-				w.WriteHeader(http.StatusConflict)
-				_ = json.NewEncoder(w).Encode(map[string]any{"code": "CatalogNotEmpty", "message": "the V3 catalog already has data", "profiles": "1"})
-				return
-			}
-			_ = json.NewEncoder(w).Encode(api.LegacyMigrationResponse{CatalogEpoch: 3, Profiles: 2, Nodes: 8, Overrides: 1, Rules: 4, BackupPath: "backups/pre-migration-x.zip"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -299,19 +286,6 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 	}
 
 	out.Reset()
-	err = run(t.Context(), []string{"--data-dir", dir, "migrate", "legacy", "--db", "/tmp/mimox.sqlite", "--legacy-data-dir", "/tmp/data"}, &out, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "CatalogNotEmpty") || !strings.Contains(err.Error(), "--replace") {
-		t.Fatalf("migrate over a non-empty catalog = %v", err)
-	}
-	if err := run(t.Context(), []string{"--data-dir", dir, "migrate", "legacy", "--db", "/tmp/mimox.sqlite", "--legacy-data-dir", "/tmp/data", "--replace"}, &out, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
-	}
-	if !gotMig.Replace || !bytes.Contains(out.Bytes(), []byte("profiles 2  nodes 8  overrides 1  rules 4")) ||
-		!bytes.Contains(out.Bytes(), []byte("backups/pre-migration-x.zip")) {
-		t.Fatalf("migrate output = %q", out.String())
-	}
-
-	out.Reset()
 	if err := run(t.Context(), []string{"--data-dir", dir, "session", "mode", "global"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +301,19 @@ func TestCLIRuntimeConnectionsTrafficAndLegacyMigrate(t *testing.T) {
 	if gotMode.Mode != "global" {
 		t.Fatalf("mode request = %+v", gotMode)
 	}
-	if closedOne != "c-42" || !closedAll || gotMig.DBPath != "/tmp/mimox.sqlite" || gotMig.LegacyDataDir != "/tmp/data" {
-		t.Fatalf("unexpected recorded calls: closedOne=%q closedAll=%v mig=%+v", closedOne, closedAll, gotMig)
+	if closedOne != "c-42" || !closedAll {
+		t.Fatalf("unexpected recorded calls: closedOne=%q closedAll=%v", closedOne, closedAll)
+	}
+}
+
+func TestBackupPassphraseStdin(t *testing.T) {
+	args := []string{"file", "--passphrase-stdin"}
+	if _, pass, err := backupArgs(args, bytes.NewBufferString(" opaque ")); err != nil || pass != " opaque " {
+		t.Fatal("stdin changed")
+	}
+	for _, n := range []int{0, 4097} {
+		if _, _, err := backupArgs(args, bytes.NewReader(make([]byte, n))); err == nil {
+			t.Fatal("invalid size accepted")
+		}
 	}
 }

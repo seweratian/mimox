@@ -74,9 +74,9 @@ type RefreshReport struct {
 }
 
 type refreshSource struct {
-	kind, name          string
-	url, ua, ruleSource *string
-	useProxy            bool
+	kind, name                   string
+	url, ua, ruleSource, rawPath *string
+	useProxy                     bool
 }
 
 func (s refreshSource) request(opts RefreshOptions) FetchRequest {
@@ -95,8 +95,8 @@ func (s refreshSource) request(opts RefreshOptions) FetchRequest {
 
 func readRefreshSource(ctx context.Context, tx *sql.Tx, id int64) (refreshSource, error) {
 	var src refreshSource
-	err := tx.QueryRowContext(ctx, `SELECT kind,name,url,user_agent,use_proxy_update,rule_source FROM profiles WHERE id=?`, id).
-		Scan(&src.kind, &src.name, &src.url, &src.ua, &src.useProxy, &src.ruleSource)
+	err := tx.QueryRowContext(ctx, `SELECT kind,name,url,user_agent,use_proxy_update,rule_source,raw_rel_path FROM profiles WHERE id=?`, id).
+		Scan(&src.kind, &src.name, &src.url, &src.ua, &src.useProxy, &src.ruleSource, &src.rawPath)
 	if err != nil {
 		return src, fmt.Errorf("read refresh source: %w", err)
 	}
@@ -332,6 +332,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 	if err != nil {
 		return RefreshReport{}, err
 	}
+	var previous *string
 	committed := false
 	defer func() {
 		if !committed {
@@ -346,6 +347,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		if err != nil {
 			return err
 		}
+		previous = src.rawPath
 		nameIDs, err := applyNodes(ctx, tx, t.sourceID, plan, incoming, &report)
 		if err != nil {
 			return err
@@ -382,7 +384,35 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		return RefreshReport{}, err
 	}
 	committed = true
+	s.discardRaw(ctx, t.sourceID, previous)
 	return report, nil
+}
+
+// Only release files we generated ourselves, after commit and only when
+// no profile still refers to them. A cleanup failure cannot undo the commit.
+func (s *Store) discardRaw(ctx context.Context, id int64, previous *string) {
+	if previous == nil {
+		return
+	}
+	nonce, ok := strings.CutPrefix(*previous, fmt.Sprintf("raw/%d-", id))
+	if !ok || len(nonce) != 36 || !strings.HasSuffix(nonce, ".txt") {
+		return
+	}
+	if _, err := hex.DecodeString(nonce[:32]); err != nil {
+		return
+	}
+	_ = s.Read(ctx, func(tx *sql.Tx) error {
+		var used bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM profiles WHERE raw_rel_path=?)", *previous).Scan(&used); err != nil || used {
+			return err
+		}
+		root, err := os.OpenRoot(s.dataDir)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		return root.Remove(*previous)
+	})
 }
 
 func stageRaw(root *os.Root, profileID int64, data []byte) (_ string, err error) {
@@ -432,9 +462,7 @@ func updateSource(ctx context.Context, tx *sql.Tx, id int64, src refreshSource, 
 		}
 	}
 	rules := src.ruleSource
-	if sub.Format == FormatClashYAML {
-		rules = nil
-	} else if rules == nil {
+	if sub.Format != FormatClashYAML && rules == nil {
 		fallback := "template:bypass_cn"
 		rules = &fallback
 	}

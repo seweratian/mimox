@@ -47,7 +47,6 @@ class _Api implements V3Api {
   /// A deployment runs but its core is down: live, not serving.
   var degraded = false;
   var activeProfile = _sub;
-  final migrations = <bool>[];
 
   /// Holds inspect, or the next pick, until completed.
   Completer<void>? inspectGate, pickGate;
@@ -258,16 +257,6 @@ class _Api implements V3Api {
   }
 
   @override
-  Future<V3LegacyMigrationResult> migrateLegacy({
-    required String dbPath,
-    String? legacyDataDir,
-    bool replace = false,
-  }) async {
-    migrations.add(replace);
-    return V3LegacyMigrationResult.fromJson({'catalogEpoch': '2'});
-  }
-
-  @override
   Future<List<V3ProxyGroup>> proxies() async => const [];
 
   @override
@@ -302,7 +291,6 @@ Future<void> _pump(
   V3Controller c, {
   V3UiPrefs? prefs,
   Size size = const Size(1280, 900),
-  bool legacy = false,
 }) async {
   tester.view
     ..physicalSize = size
@@ -312,17 +300,7 @@ Future<void> _pump(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildMimoTheme(Brightness.light, palette: p.palette),
-      home: V3Workbench(
-        controller: c,
-        legacyDetector: () async => [
-          if (legacy)
-            const V3LegacyCandidate(
-              dbPath: '/legacy/mimox.sqlite',
-              legacyDataDir: '',
-            ),
-        ],
-        prefs: p,
-      ),
+      home: V3Workbench(controller: c, prefs: p),
     ),
   );
   await tester.pumpAndSettle();
@@ -475,8 +453,7 @@ void main() {
     expect(c.profiles, isEmpty);
     expect(c.library, isNull);
 
-    await _pump(tester, c, legacy: true);
-    expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
+    await _pump(tester, c);
 
     await _open(tester, 'profiles');
     final card = find.byKey(const Key('v3-library-card'));
@@ -532,11 +509,12 @@ void main() {
     expect(find.byKey(const Key('v3-rule-source-dropdown')), findsOneWidget);
   });
 
-  testWidgets('an empty library made on request starts nothing and keeps '
-      'the migration prompt', (tester) async {
+  testWidgets('an empty library made on request starts nothing', (
+    tester,
+  ) async {
     final api = _Api(fresh: true, subscription: false);
     final c = await _start(api);
-    await _pump(tester, c, legacy: true);
+    await _pump(tester, c);
     await _open(tester, 'profiles');
     await _tap(
       tester,
@@ -550,25 +528,12 @@ void main() {
     // Shown for its rules, not chosen as what the power button starts.
     expect(c.selectedProfileId, isNull);
     expect(c.hasRunnableProfile, isFalse);
-    expect(c.hasUserData, isFalse);
     expect(c.togglePower, isNull);
 
     await _open(tester, 'overview');
-    expect(find.byKey(const Key('v3-legacy-banner')), findsOneWidget);
     await tester.tap(find.byKey(const Key('v3-power')).first);
     await tester.pumpAndSettle();
     expect(api.payloads, isEmpty);
-
-    // Migrating over it needs no overwrite: the daemon backs nothing up.
-    await _open(tester, 'settings');
-    await tester.enterText(
-      find.byKey(const Key('v3-legacy-db-path')),
-      '/legacy/mimox.sqlite',
-    );
-    await _tap(tester, find.byKey(const Key('v3-legacy-migrate')));
-    expect(find.byKey(const Key('v3-legacy-replace-warning')), findsNothing);
-    await _tap(tester, find.byKey(const Key('v3-legacy-confirm')));
-    expect(api.migrations, [false]);
   });
 
   test(

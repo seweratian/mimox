@@ -3,6 +3,7 @@ package archive
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -201,6 +202,12 @@ func planRestore(c *backupContents) (RestoreStage, error) {
 
 // stageRestore writes c's files under the stage, after onStage (when set)
 // recorded its names, and points the restored profiles at them.
+// A restored source may itself come from a prior restore. Map the full
+// archive key to a bounded filename instead of nesting staging prefixes.
+func restoredRaw(prefix, local string) string {
+	return path.Join(prefix, fmt.Sprintf("%x.txt", sha256.Sum256([]byte(local))))
+}
+
 func stageRestore(ctx context.Context, dataDir, mihomoHome string, c *backupContents, onStage func(RestoreStage) error) (_ *restoreFiles, err error) {
 	st, err := planRestore(c)
 	if err != nil {
@@ -246,7 +253,7 @@ func stageRestore(ctx context.Context, dataDir, mihomoHome string, c *backupCont
 		}
 		body := c.files[name]
 		if local, ok := strings.CutPrefix(name, "raw/"); ok {
-			err = stageFile(f.raw, path.Join(st.RawPrefix, local), body)
+			err = stageFile(f.raw, restoredRaw(st.RawPrefix, local), body)
 		} else if local, ok := strings.CutPrefix(name, "mihomo/"); ok && !excludedCache(local) {
 			err = stageFile(f.cache, path.Join(st.CacheStage, "new", local), body)
 		}
@@ -256,7 +263,7 @@ func stageRestore(ctx context.Context, dataDir, mihomoHome string, c *backupCont
 	}
 	for _, p := range c.tables["profiles"] {
 		if rel, ok := p["rawRelPath"].(string); ok && rel != "" {
-			p["rawRelPath"] = path.Join(st.RawPrefix, strings.TrimPrefix(rel, "raw/"))
+			p["rawRelPath"] = restoredRaw(st.RawPrefix, strings.TrimPrefix(rel, "raw/"))
 		}
 	}
 	return f, nil

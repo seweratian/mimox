@@ -17,7 +17,7 @@ const reconnectClient = "mimoxd-reconnect"
 
 // autoReconnect starts the session the user left running before the daemon
 // stopped (a router reboot), through the ordinary command path. It never
-// guesses across a catalog change: a restore or migration in between, or a
+// guesses across a catalog change: a restore in between, or a
 // deleted profile, leaves the router idle. Every outcome is only logged; the
 // management endpoints keep serving either way.
 func autoReconnect(ctx context.Context, coordinator *session.Coordinator, store *catalog.Store, log io.Writer) {
