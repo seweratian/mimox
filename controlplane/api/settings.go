@@ -30,7 +30,7 @@ type Settings struct {
 
 type preferences struct {
 	raw     catalog.Config
-	managed compiler.ManagedSettings
+	managed productSettings
 }
 
 // OpenSettings loads settings.json or publishes the default preferences.
@@ -92,7 +92,20 @@ func (s *Settings) replace(p preferences) error {
 	return nil
 }
 
+// Probe preferences do not participate in the compiler's frozen plan.
+type productSettings struct {
+	compiler.ManagedSettings
+	DelayTestURL     string `json:"delayTestUrl"`
+	DelayTimeoutMS   int    `json:"delayTimeoutMs"`
+	DelayConcurrency int    `json:"delayConcurrency"`
+}
+
+func defaultProductSettings() productSettings {
+	return productSettings{compiler.DefaultManagedSettings(), "https://www.gstatic.com/generate_204", 5000, 8}
+}
+
 var managedPreferenceKeys = [][2]string{
+	{"delayTestUrl", "test.url"}, {"delayTimeoutMs", "test.timeout"}, {"delayConcurrency", "test.concurrency"},
 	{"mixedPort", "net.mixedPort"}, {"allowLan", "net.allowLan"}, {"lanUser", "net.lanUser"},
 	{"lanPassword", "net.lanPassword"}, {"ipv6", "net.ipv6"}, {"mode", "run.mode"},
 	{"tunStack", "tun.stack"}, {"tunMtu", "tun.mtu"}, {"dnsForce", "dns.force"}, {"sniffer", "net.sniffer"},
@@ -101,11 +114,27 @@ var managedPreferenceKeys = [][2]string{
 func decodePreferences(raw catalog.Config) (preferences, error) {
 	raw = maps.Clone(raw)
 	delete(raw, "webdav.pass")
-	m := compiler.DefaultManagedSettings()
+	m := defaultProductSettings()
 	entries := catalog.Config{}
 	for _, key := range managedPreferenceKeys {
 		if value, ok := raw[key[1]]; ok {
 			entries[key[0]] = value
+		}
+	}
+	// Older clients accepted arbitrary test URLs and up to 30 s. Keep old
+	// archives readable without passing unsupported values to the engine.
+	if legacy, ok := entries["delayTestUrl"].(string); !ok || !validProbeURL(legacy) {
+		delete(entries, "delayTestUrl")
+	}
+	for key, limit := range map[string]int{"delayTimeoutMs": 15000, "delayConcurrency": 64} {
+		if value, ok := entries[key]; ok {
+			b, _ := json.Marshal(value)
+			var v int
+			if json.Unmarshal(b, &v) != nil || v < 1 {
+				delete(entries, key)
+			} else {
+				entries[key] = min(limit, v)
+			}
 		}
 	}
 	if v, ok := raw["adv.json"].(string); ok {
@@ -139,6 +168,9 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 		if err := compiler.DecodeJSON(data, &m); err != nil {
 			return preferences{}, fmt.Errorf("decode managed settings: %w", err)
 		}
+	}
+	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
+		return preferences{}, errors.New("invalid delay test settings")
 	}
 	if m.MixedPort < 0 || m.MixedPort > 65535 {
 		return preferences{}, errors.New("mixed port is out of range")
@@ -190,7 +222,7 @@ func (s *Settings) compile(ctx context.Context, store *catalog.Store, profileID 
 	if err != nil {
 		return compiler.Result{}, err
 	}
-	m := s.snapshot().managed
+	m := s.snapshot().managed.ManagedSettings
 	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run})
 }
 

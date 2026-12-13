@@ -84,6 +84,7 @@ type profileMetadataView struct {
 }
 
 type nodeDetailView struct {
+	IPFamily       string  `json:"ipFamily,omitempty"`
 	ID             ID      `json:"id"`
 	OwnerProfileID ID      `json:"ownerProfileId"`
 	Name           string  `json:"name"`
@@ -101,7 +102,7 @@ type nodeDetailView struct {
 
 func nodeView(n catalog.NodeSummary) nodeDetailView {
 	return nodeDetailView{
-		ID: ID(n.ID), OwnerProfileID: ID(n.OwnerProfile), Name: n.Name, Type: n.Type,
+		IPFamily: n.IPFamily, ID: ID(n.ID), OwnerProfileID: ID(n.OwnerProfile), Name: n.Name, Type: n.Type,
 		Source: n.Source, Engine: n.Engine, Remark: n.Remark, Favorite: n.Favorite,
 		Hidden: n.Hidden, Stale: n.Stale, NeedsReview: n.NeedsReview, HasUserPatch: n.HasUserPatch,
 		InLibrary: n.InLibrary,

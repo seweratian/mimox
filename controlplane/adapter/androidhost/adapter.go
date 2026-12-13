@@ -456,3 +456,25 @@ func (a *Adapter) SetMode(ctx context.Context, id, mode string) error {
 	}
 	return err
 }
+
+// StreamLogs uses the deployment's private socket. It holds no lifecycle lock.
+func (a *Adapter) StreamLogs(ctx context.Context, id string, emit func(string, string)) error {
+	d, err := a.runtime(id)
+	if err != nil {
+		return err
+	}
+	reader, ok := a.controller(d.ControllerAddr, d.ControllerSecret).(interface {
+		StreamLogs(context.Context, func(string, string)) error
+	})
+	if !ok {
+		return errors.New("logs unavailable")
+	}
+	err = reader.StreamLogs(ctx, emit)
+	if a.active() != d {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
+// GeoDirectory returns the private home passed to the stock engine.
+func (a *Adapter) GeoDirectory() string { return a.home }

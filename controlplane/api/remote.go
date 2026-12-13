@@ -22,6 +22,14 @@ import (
 // listener. An operation missing here (daemon.shutdown, migration.legacy)
 // is never served remotely, and hello does not list it.
 var operationRoles = map[string]remote.Role{
+	"compile.raw":           remote.Admin,
+	"diagnostics.export":    remote.Admin,
+	"geodata.status":        remote.Readonly,
+	"geodata.update":        remote.Admin,
+	"system.versions":       remote.Readonly,
+	"session.logs":          remote.Admin,
+	"dns_guard.status":      remote.Admin,
+	"node.location":         remote.Admin,
 	"proxifierRule.list":    remote.Operator,
 	"proxifierRule.upsert":  remote.Admin,
 	"proxifierRule.delete":  remote.Admin,
@@ -67,6 +75,14 @@ var routeOperations = map[string]string{
 	"GET /v1/additions":               "addition.list",
 	"POST /v1/additions/add":          "addition.add",
 	"POST /v1/additions/delete":       "addition.delete",
+	"GET /v1/compile/raw":             "compile.raw",
+	"POST /v1/diagnostics/export":     "diagnostics.export",
+	"GET /v1/geodata/status":          "geodata.status",
+	"POST /v1/geodata/update":         "geodata.update",
+	"GET /v1/system/versions":         "system.versions",
+	"GET /v1/session/logs":            "session.logs",
+	"GET /v1/dns_guard/status":        "dns_guard.status",
+	"POST /v1/nodes/location":         "node.location",
 	"GET /v1/apps/scan":               "apps.scan",
 
 	"GET /v1/hello":                  "hello",

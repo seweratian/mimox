@@ -194,6 +194,8 @@ dns: {enable: false}
 			}
 		}
 	}
+	// Start the bounded subscriber before generating local fixture traffic.
+	call("GET", "/v1/session/logs", nil, 200, nil)
 	rawGroups := stockRequest(t, ctx, client, "GET", "/v1/session/proxies", nil, 200)
 	checkPrivate(rawGroups)
 	var groups struct {
@@ -227,6 +229,26 @@ dns: {enable: false}
 		}
 	}
 	flow(original.MixedPort, false)
+	for deadline := time.Now().Add(4 * time.Second); ; {
+		data := stockRequest(t, ctx, client, "GET", "/v1/session/logs", nil, 200)
+		checkPrivate(data)
+		var page struct {
+			DeploymentID string
+			Entries      []struct{ Level, Message string }
+			StreamFailed bool
+		}
+		if json.Unmarshal(data, &page) != nil || page.DeploymentID != original.ID || page.StreamFailed {
+			t.Fatal("invalid stock log page")
+		}
+		if len(page.Entries) > 0 && page.Entries[0].Message != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no stock logs received for fixture traffic")
+		}
+		time.Sleep(100 * time.Millisecond)
+		flow(original.MixedPort, false)
+	}
 	selection := submit("select", session.Payload{Group: "Main", Member: "Native"})
 	if selection.Status != session.Succeeded || selection.Active == nil || selection.Active.Selections["Main"] != "Native" {
 		t.Fatalf("stock selection was not read back: %+v, %v", selection, selection.Failure)

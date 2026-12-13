@@ -214,32 +214,8 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	if err := s.acquire(ctx); err != nil {
-		transportError(w, err)
-		return
-	}
-	defer s.release()
-	epoch, err := s.store.Epoch(ctx)
-	if err != nil {
-		transportError(w, err)
-		return
-	}
-	result, err := s.settings.compile(ctx, s.store, int64(id))
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")
-			return
-		}
-		transportError(w, err)
-		return
-	}
-	if result.Error != nil || result.PlanID == nil {
-		code := "CompileRejected"
-		if len(result.EngineIssues) > 0 {
-			code = result.EngineIssues[0].Code
-		}
-		fail(w, http.StatusUnprocessableEntity, code, "profile could not produce a usable plan")
+	result, epoch, ok := s.compileProfile(w, r, id)
+	if !ok {
 		return
 	}
 	nodes := make([]previewNode, 0, len(result.Nodes))
@@ -256,4 +232,36 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 
 func base64JSONLimit(payload int) int {
 	return ((payload+2)/3)*4 + maxJSON
+}
+
+func (s *Server) compileProfile(w http.ResponseWriter, r *http.Request, id ID) (compiler.Result, int64, bool) {
+	ctx := r.Context()
+	if err := s.acquire(ctx); err != nil {
+		transportError(w, err)
+		return compiler.Result{}, 0, false
+	}
+	defer s.release()
+	epoch, err := s.store.Epoch(ctx)
+	if err != nil {
+		transportError(w, err)
+		return compiler.Result{}, 0, false
+	}
+	result, err := s.settings.compile(ctx, s.store, int64(id))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")
+			return compiler.Result{}, 0, false
+		}
+		transportError(w, err)
+		return compiler.Result{}, 0, false
+	}
+	if result.Error != nil || result.PlanID == nil {
+		code := "CompileRejected"
+		if len(result.EngineIssues) > 0 {
+			code = result.EngineIssues[0].Code
+		}
+		fail(w, http.StatusUnprocessableEntity, code, "profile could not produce a usable plan")
+		return compiler.Result{}, 0, false
+	}
+	return result, epoch, true
 }
