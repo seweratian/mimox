@@ -10,6 +10,8 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_rules_page.dart';
+import 'v3_startup.dart';
 import 'v3_home_model.dart';
 
 /// The profile in use (or the one the button starts); tap to pick another.
@@ -482,6 +484,15 @@ class V3TakeoverModes extends StatelessWidget {
         if (sys != null) Expanded(child: sys),
         if (sys != null && capture != null) const SizedBox(width: 8),
         if (capture != null) Expanded(flex: 2, child: capture),
+        if (capture != null && c.supports('proxifierRule.list'))
+          Builder(
+            builder: (context) => IconButton(
+              tooltip: tr('选择程序'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => showProgramRules(context, c),
+              icon: const Icon(Icons.apps_rounded, size: 18),
+            ),
+          ),
       ],
     );
   }
@@ -494,12 +505,7 @@ Future<void> showV3CaptureGuide(
   required bool process,
 }) {
   final (title, body) = !caps.serviceAvailable
-      ? (
-          tr('需要安装 MimoX 服务'),
-          tr(
-            'TUN 和进程代理由一个受限的 Windows 服务（mimox-svc）运行，它只接受你这个账户的几条固定命令。请重新运行 MimoX 安装程序并保留「特权服务」，安装时 Windows 会弹出一次管理员授权；装好后回到这里再选。',
-          ),
-        )
+      ? (tr('需要安装 MimoX 服务'), serviceInstructions)
       : process && caps.proxifierSupported && !caps.ndisAvailable
       ? (
           tr('进程代理需要 Windows Packet Filter 驱动'),
@@ -518,6 +524,7 @@ Future<void> showV3CaptureGuide(
     builder: (context) => AlertDialog(
       key: const Key('v3-capture-guide'),
       title: Text(title),
+      scrollable: true,
       content: SelectableText(body),
       actions: [
         FilledButton(

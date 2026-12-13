@@ -60,6 +60,80 @@ void main() {
       final preview = await api.preview(profile.id);
       expect(preview.groups, contains('Main'));
 
+      for (final set in RuleSet.values) {
+        final rule = await api.saveRule(
+          set,
+          V3Rule(
+            raw: 'DOMAIN,example.org,DIRECT',
+            pattern: 'editor.exe',
+            children: true,
+            profileId: profile.id,
+            action: 'force_group',
+            targetGroup: 'Main',
+          ),
+        );
+        expect(
+          (await api.rules(set, profileId: profile.id)).single.id,
+          rule.id,
+        );
+        if (set == RuleSet.user) expect(await api.rules(set), isEmpty);
+        await api.orderRules(
+          set,
+          [rule.id!],
+          profileId: profile.id,
+          position: 'append',
+        );
+        expect((await api.saveRule(set, rule, active: false)).enabled, isFalse);
+        await api.deleteRule(set, rule.id!);
+        expect(await api.rules(set, profileId: profile.id), isEmpty);
+      }
+      final member = await api.addMember(
+        profile.id,
+        'Main',
+        'builtin',
+        'DIRECT',
+        'tail',
+      );
+      expect((await api.additions(profile.id)).single.value, 'DIRECT');
+      expect(
+        (await api.profileDetail(profile.id)).additions.single.id,
+        member.id,
+      );
+      await api.removeMember(member.id);
+      expect(await api.additions(profile.id), isEmpty);
+
+      final other = await api.importProfile(
+        name: 'source',
+        content: utf8.encode(
+          _yaml.replaceAll('name: A', 'name: B').replaceAll('[A]', '[B]'),
+        ),
+      );
+      final sourceNode = (await api.profileDetail(other.id)).nodes.single;
+      final cross = await api.addMember(
+        profile.id,
+        'Main',
+        'node',
+        sourceNode.id,
+        'tail',
+      );
+      expect((await api.additions(profile.id)).single.value, sourceNode.id);
+      await api.removeMember(cross.id);
+      await api.updateProfile(other.id, {'ruleSource': 'borrow:${profile.id}'});
+      await api.setBorrow(
+        profileId: other.id,
+        sourceProfileId: profile.id,
+        group: 'Main',
+        mode: 'pick',
+        nodeIds: [sourceNode.id],
+        userSet: true,
+      );
+      final borrowed = await api.profileDetail(other.id);
+      expect(borrowed.ruleSource, 'borrow:${profile.id}');
+      expect(borrowed.borrow.single.nodeIds, [sourceNode.id]);
+      await api.setBorrow(profileId: other.id, group: 'Main', remove: true);
+      expect((await api.profileDetail(other.id)).borrow, isEmpty);
+      await api.deleteProfile(other.id);
+
       final settings = await api.updateSettings({'mode': 'global'});
       expect(settings['mode'], 'global');
       final backup = await api.exportBackup(passphrase: 'live-test');

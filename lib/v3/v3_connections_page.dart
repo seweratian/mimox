@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/l10n.dart';
 import '../ui/common.dart' show Empty, Tag, fmtBytes, fmtRate;
 import '../ui/theme.dart';
+import '../ui/segments.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 
@@ -22,6 +23,7 @@ class V3ConnectionsPage extends StatefulWidget {
 class _ConnectionsPageState extends State<V3ConnectionsPage> {
   final _search = TextEditingController();
   var _query = '';
+  String view = 'all';
 
   @override
   void dispose() {
@@ -48,6 +50,14 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                 conn.chains.any((ch) => ch.toLowerCase().contains(q)) ||
                 conn.processPath.toLowerCase().contains(q);
           }).toList();
+    final byPath = <String, List<V3Connection>>{};
+    if (view == 'programs') {
+      for (final conn in filtered) {
+        (byPath[conn.processPath] ??= []).add(conn);
+      }
+    }
+    final paths = byPath.keys.toList()
+      ..sort((a, b) => byPath[b]!.length.compareTo(byPath[a]!.length));
     final canClose = !c.busy && c.allows('session.closeConnection');
     return Column(
       children: [
@@ -70,9 +80,51 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
             onCloseAll: !canClose || all.isEmpty ? null : c.closeAllConnections,
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: SlidingSegments<String>(
+            height: 34,
+            radius: 12,
+            fontSize: 13,
+            segments: [
+              Segment('all', tr('全部连接'), icon: Icons.link),
+              Segment('programs', tr('按程序'), icon: Icons.apps_rounded),
+            ],
+            selected: view,
+            onChanged: (v) => setState(() => view = v),
+          ),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? Empty(Icons.swap_vert_rounded, tr('暂无匹配连接'))
+              : view == 'programs'
+              ? ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: paths.length,
+                  itemBuilder: (_, i) {
+                    final path = paths[i], items = byPath[path]!;
+                    return ExpansionTile(
+                      key: PageStorageKey(path),
+                      leading: const Icon(Icons.apps),
+                      title: Text(
+                        "${path.isEmpty ? tr('未知程序') : path.split(RegExp(r'[/\\]')).last} (${items.length})",
+                      ),
+                      subtitle: Text(
+                        '↑ ${fmtBytes(items.fold<int>(0, (s, n) => s + n.uploadBytes))}  ↓ ${fmtBytes(items.fold<int>(0, (s, n) => s + n.downloadBytes))}',
+                      ),
+                      children: [
+                        if (path.isNotEmpty) SelectableText(path),
+                        for (final conn in items)
+                          _ConnCard(
+                            conn,
+                            onClose: canClose
+                                ? () => c.closeConnection(conn.id)
+                                : null,
+                          ),
+                      ],
+                    );
+                  },
+                )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                   itemCount: filtered.length,

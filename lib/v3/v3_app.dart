@@ -16,10 +16,12 @@ import 'v3_android_platform.dart';
 import 'v3_android_ui_host.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_compact.dart';
 import 'v3_daemon_process.dart';
 import 'v3_deep_link.dart';
 import 'v3_desktop_shell.dart';
 import 'v3_home_shell.dart';
+import 'v3_home_page.dart';
 import 'v3_host_bridge.dart';
 import 'v3_remote_devices.dart';
 import 'v3_remote_ui.dart';
@@ -431,7 +433,14 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       builder: (context, child) => DesktopFrame(
         enabled: shell != null,
         onClose: () => shell?.requestClose(),
-        child: child ?? const SizedBox.shrink(),
+        child: shell != null && controller != null && V3UrlSchemes.supported
+            ? CompactSwitch(
+                key: ObjectKey(_remoteController ?? controller),
+                compact: (_) =>
+                    miniHome(_remoteController ?? controller, prefs),
+                child: child ?? const SizedBox.shrink(),
+              )
+            : child ?? const SizedBox.shrink(),
       ),
       home: controller != null
           ? V3LinkImporter(

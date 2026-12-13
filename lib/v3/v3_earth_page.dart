@@ -53,11 +53,60 @@ class V3EarthPage extends StatefulWidget {
   State<V3EarthPage> createState() => _V3EarthPageState();
 }
 
+enum _Density { full, compact, mini }
+
 class _V3EarthPageState extends State<V3EarthPage> {
   ({double lat, double lon})? _focus;
   String? _lastLeaf;
   final _globeKey = GlobalKey();
   final _pageKey = GlobalKey();
+  final _panelKey = GlobalKey();
+  double _panelH = 0;
+
+  /// How much the home shows (stacked): [_Density.full], a [_Density.compact]
+  /// panel once the full one would squeeze the globe, and [_Density.mini] -
+  /// only the switch, the node and the speed - when even that does not fit.
+  _Density _density = _Density.full;
+
+  /// Panel heights last measured in each density (the decisions need the
+  /// height of the one not shown).
+  /// First guesses until measured: the desktop panel has the takeover row.
+  late double _fullPanelH = V3TakeoverModes.available(c) ? 400 : 280;
+  late double _compactPanelH = V3TakeoverModes.available(c) ? 230 : 190;
+
+  void _measurePanel() {
+    final h = _panelKey.currentContext?.size?.height;
+    if (h == null || h <= 0) return;
+    if (_density == _Density.full) _fullPanelH = h;
+    if (_density == _Density.compact) _compactPanelH = h;
+    if ((h - _panelH).abs() > 4) setState(() => _panelH = h);
+  }
+
+  /// With slack both ways, so a window resized slowly does not flap.
+  _Density _pickDensity(Size page, Size screen) {
+    if (page.isEmpty) return _density;
+    final landscape = screen.width > screen.height;
+    // Mini: a sliver of a window. A landscape phone keeps the side panel.
+    final tinyIn = page.width < 250 || (!landscape && page.height < 400);
+    final tinyOut = page.width > 280 && (landscape || page.height > 440);
+    // What the globe gets above each panel (stats strip folded).
+    final want = math.min(page.width - 48, 260.0) * 0.75;
+    final fullRoom = page.height - 72 - _fullPanelH;
+    final compactRoom = page.height - 72 - _compactPanelH;
+    final miniFromCompact = !landscape && compactRoom < 110;
+    final compactBack = landscape || compactRoom > 150;
+    switch (_density) {
+      case _Density.mini:
+        if (!tinyOut || !compactBack) return _Density.mini;
+        return fullRoom > want + 40 ? _Density.full : _Density.compact;
+      case _Density.compact:
+        if (tinyIn || miniFromCompact) return _Density.mini;
+        return fullRoom > want + 40 ? _Density.full : _Density.compact;
+      case _Density.full:
+        if (tinyIn || miniFromCompact) return _Density.mini;
+        return fullRoom < want ? _Density.compact : _Density.full;
+    }
+  }
 
   V3Controller get c => widget.c;
 
@@ -92,7 +141,9 @@ class _V3EarthPageState extends State<V3EarthPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      LayoutBuilder(builder: (context, k) => _build(context, k.biggest));
+  Widget _build(BuildContext context, Size page) {
     final g = c.primaryGroup;
     final leaves = g == null ? const <String>[] : c.leavesOf(g.name);
     final regions = groupByRegion(leaves);
@@ -118,7 +169,16 @@ class _V3EarthPageState extends State<V3EarthPage> {
     ];
     final size = MediaQuery.sizeOf(context);
     final short = size.height < 560;
-    final wide = size.width >= 900 || size.width > size.height;
+    _density = _pickDensity(page, size);
+    final wide =
+        _density != _Density.mini &&
+        (size.width >= 900 || size.width > size.height);
+    if (wide) _density = _Density.full;
+    if (!wide && _density != _Density.mini) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _measurePanel();
+      });
+    }
     final panelWidth = size.width >= 1000
         ? 360.0
         : (size.width * 0.42).clamp(280.0, 360.0);
@@ -161,6 +221,31 @@ class _V3EarthPageState extends State<V3EarthPage> {
               child: const StarField(),
             );
             final pad = MediaQuery.paddingOf(context);
+            if (_density == _Density.mini) {
+              return Stack(
+                key: const Key('v3-earth'),
+                children: [
+                  Positioned.fill(child: bg),
+                  _MiniHome(
+                    s: c,
+                    leaf: leaf,
+                    region: selRegion,
+                    onNode: g == null
+                        ? null
+                        : () => showV3NodePicker(context, c),
+                  ),
+                  Positioned(
+                    top: pad.top,
+                    right: 0,
+                    child: IconButton(
+                      key: const Key('v3-earth-back'),
+                      onPressed: widget.onBack,
+                      icon: const Icon(Icons.dashboard_outlined),
+                    ),
+                  ),
+                ],
+              );
+            }
             if (wide) {
               return Row(
                 key: const Key('v3-earth'),
@@ -203,7 +288,7 @@ class _V3EarthPageState extends State<V3EarthPage> {
                       padding: EdgeInsets.fromLTRB(20, pad.top + 12, 16, 0),
                       child: top,
                     ),
-                    if (size.height >= 700)
+                    if (_density == _Density.full && page.height >= 700)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                         child: _StatsStrip(c),
@@ -225,6 +310,8 @@ class _V3EarthPageState extends State<V3EarthPage> {
                       ),
                     ),
                     _BottomPanel(
+                      key: _panelKey,
+                      dense: _density == _Density.compact,
                       c: c,
                       regions: regions,
                       leaf: leaf,
@@ -315,7 +402,10 @@ class _TopBar extends StatelessWidget {
 /// Stacked layout: frosted panel with the current node, the connect orb,
 /// the mode, the takeover and the region chips.
 class _BottomPanel extends StatelessWidget {
+  final bool dense;
   const _BottomPanel({
+    super.key,
+    required this.dense,
     required this.c,
     required this.regions,
     required this.leaf,
@@ -336,12 +426,19 @@ class _BottomPanel extends StatelessWidget {
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
         child: Container(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            16,
-            18,
-            14 + MediaQuery.paddingOf(context).bottom,
-          ),
+          padding: dense
+              ? EdgeInsets.fromLTRB(
+                  14,
+                  12,
+                  14,
+                  10 + MediaQuery.paddingOf(context).bottom,
+                )
+              : EdgeInsets.fromLTRB(
+                  18,
+                  16,
+                  18,
+                  14 + MediaQuery.paddingOf(context).bottom,
+                ),
           decoration: BoxDecoration(
             color: const Color(0xFF0C0E15).withValues(alpha: 0.78),
             borderRadius: radius,
@@ -355,23 +452,37 @@ class _BottomPanel extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: _CurrentNode(c: c, leaf: leaf),
+                    child: dense
+                        ? InkWell(
+                            onTap: c.primaryGroup == null
+                                ? null
+                                : () => showV3NodePicker(context, c),
+                            child: Text(
+                              leaf ?? tr('连接后显示'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          )
+                        : _CurrentNode(c: c, leaf: leaf),
                   ),
                   const SizedBox(width: 12),
-                  _Orb(c: c, size: 84),
+                  _Orb(c: c, size: dense ? 58 : 84),
                 ],
               ),
               const SizedBox(height: 12),
               V3ModeSwitch(
                 c,
-                height: 40,
+                height: dense ? 34 : 40,
                 radius: 14,
                 fontSize: 13,
                 onDark: true,
               ),
               if (V3TakeoverModes.available(c)) ...[
                 const SizedBox(height: 10),
-                V3TakeoverModes(c),
+                V3TakeoverModes(c, dense: dense),
               ],
               const SizedBox(height: 12),
               _RegionChips(
@@ -1021,6 +1132,158 @@ class _StatsCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _MiniHome extends StatelessWidget {
+  const _MiniHome({
+    required this.s,
+    required this.leaf,
+    required this.region,
+    required this.onNode,
+  });
+  final V3Controller s;
+  final String? leaf;
+  final Region? region;
+  final VoidCallback? onNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final pad = MediaQuery.paddingOf(context);
+    return LayoutBuilder(
+      builder: (context, c) {
+        final orb = math
+            .min(c.maxWidth * 0.5, c.maxHeight * 0.32)
+            .clamp(56.0, 120.0);
+        Widget rate(IconData i, Color col, int v) => Flexible(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(i, size: 13, color: col),
+              const SizedBox(width: 3),
+              Flexible(
+                child: Text(
+                  fmtRate(v),
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+        return Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(12, pad.top + 12, 12, 12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      StatusDot(on: s.running),
+                      const SizedBox(width: 6),
+                      Text(
+                        s.running ? tr('已连接') : tr('未连接'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: _Orb(c: s, size: orb),
+                  ),
+                  const SizedBox(height: 12),
+                  // The node: tap to pick another in its region.
+                  Material(
+                    color: Colors.white.withValues(alpha: 0.07),
+                    shape: StadiumBorder(
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                    child: InkWell(
+                      customBorder: const StadiumBorder(),
+                      onTap: onNode,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(5, 5, 10, 5),
+                        child: Row(
+                          children: [
+                            _CodeBadge(region?.code ?? '··'),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                leaf ?? (s.running ? '-' : tr('连接后显示')),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (onNode != null)
+                              Icon(
+                                Icons.unfold_more_rounded,
+                                size: 16,
+                                color: m.muted,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  // Speed, one strip.
+                  Container(
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.07),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        rate(
+                          Icons.arrow_upward_rounded,
+                          Mimo.cyan,
+                          s.trafficSnapshot?.upBytes ?? 0,
+                        ),
+                        const SizedBox(width: 8),
+                        rate(
+                          Icons.arrow_downward_rounded,
+                          Mimo.violet,
+                          s.trafficSnapshot?.downBytes ?? 0,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

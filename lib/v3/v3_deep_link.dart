@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
 import 'v3_controller.dart';
+import 'v3_compact.dart';
 import 'v3_remote_devices.dart';
 
 /// A subscription URL offered by a deep link, with its suggested name.
@@ -187,6 +188,7 @@ class _V3LinkImporterState extends State<V3LinkImporter> {
   }
 
   Future<void> _confirmNext() async {
+    expandCompactRequest.value++;
     if (!mounted) return;
     final next = widget.links.take();
     if (next is V3RemoteDevice) {
