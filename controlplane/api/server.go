@@ -45,6 +45,12 @@ type Server struct {
 	gate         chan struct{}
 	routes       map[string]route
 	runtime      RuntimeReader
+	probes       atomic.Int32
+	logs         logBuffer
+	geoBusy      atomic.Bool
+	geo          geoCache
+	dnsBusy      atomic.Int32
+	geoFetch     func(context.Context, string, int64) ([]byte, error)
 	remoteTokens *remote.Tokens
 	scanPrograms func(context.Context, apps.ScanOptions) (apps.Result, error)
 	// afterMigrationBackup, set only by tests, runs between the
@@ -92,6 +98,7 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		"/v1/migration/legacy":    {http.MethodPost, s.migrateLegacy},
 	}
 	s.addCatalogRoutes()
+	s.addToolRoutes()
 	return s
 }
 
@@ -206,7 +213,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"addition.list",
 		"addition.add",
 		"addition.delete",
-		"apps.scan",
+		"apps.scan", "compile.raw", "diagnostics.export", "geodata.status", "geodata.update", "system.versions", "session.logs", "dns_guard.status", "node.location",
 		"node.detail", "node.delete", "node.export"}
 	if _, ok := s.routes[shutdownPath]; ok {
 		operations = append(operations, "daemon.shutdown")

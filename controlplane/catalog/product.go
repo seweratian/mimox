@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 )
 
@@ -47,6 +48,7 @@ type NodePatch struct {
 // NodeSummary is the stored node identity and editable flags. Backend
 // connections and the merge patch are excluded from this projection.
 type NodeSummary struct {
+	IPFamily                                           string
 	ID, OwnerProfile                                   int64
 	Name, Type, Source, Engine                         string
 	Remark                                             *string
@@ -157,13 +159,22 @@ func (s *Store) Detail(ctx context.Context, id int64) (ProfileDetail, error) {
 func detailNodes(ctx context.Context, tx *sql.Tx, d *ProfileDetail) error {
 	const columns = `SELECT n.id,n.owner_profile,n.upstream_name,n.type,n.source,n.engine,n.remark,
          n.favorite,n.hidden,n.stale,n.needs_review,n.user_patch IS NOT NULL,
-         EXISTS(SELECT 1 FROM library_picks l WHERE l.node_id=n.id) FROM nodes n`
+         EXISTS(SELECT 1 FROM library_picks l WHERE l.node_id=n.id),
+ COALESCE(json_extract(json_patch(coalesce(n.mihomo_spec,'{}'),coalesce(n.user_patch,'{}')),'$.server'),
+ json_extract(n.xray_outbound,'$.settings.vnext[0].address'),json_extract(n.xray_outbound,'$.settings.servers[0].address'),'') FROM nodes n`
 	read := func(what, q string, args []any, into *[]NodeSummary) error {
 		return each(ctx, tx, what, q, args, func(r *sql.Rows) error {
 			var n NodeSummary
+			var host string
 			if err := r.Scan(&n.ID, &n.OwnerProfile, &n.Name, &n.Type, &n.Source, &n.Engine, &n.Remark,
-				&n.Favorite, &n.Hidden, &n.Stale, &n.NeedsReview, &n.HasUserPatch, &n.InLibrary); err != nil {
+				&n.Favorite, &n.Hidden, &n.Stale, &n.NeedsReview, &n.HasUserPatch, &n.InLibrary, &host); err != nil {
 				return err
+			}
+			if addr, err := netip.ParseAddr(host); err == nil {
+				n.IPFamily = "v6"
+				if addr.Unmap().Is4() {
+					n.IPFamily = "v4"
+				}
 			}
 			*into = append(*into, n)
 			return nil

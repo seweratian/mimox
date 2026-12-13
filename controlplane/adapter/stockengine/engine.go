@@ -27,6 +27,7 @@ const readyTime = 12 * time.Second
 // Adapter owns each current pair of stock engine children, if any.
 type Adapter struct {
 	mihomo, xray      string
+	versions          binaryVersions
 	home, deployments string
 
 	// life serializes side effects, and state protects only publication of the
@@ -481,3 +482,6 @@ func (a *Adapter) Stop(ctx context.Context) error {
 	}
 	return err
 }
+
+// GeoDirectory returns the private home passed to the stock engine.
+func (a *Adapter) GeoDirectory() string { return a.home }

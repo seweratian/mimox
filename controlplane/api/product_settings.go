@@ -31,7 +31,7 @@ func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {
 		invalidEdit(w, "settings must be a JSON object")
 		return
 	}
-	known, err := settingsFields(compiler.DefaultManagedSettings())
+	known, err := settingsFields(defaultProductSettings())
 	if err != nil {
 		transportError(w, err)
 		return
@@ -71,11 +71,11 @@ var errInvalidSetting = errors.New("invalid managed setting")
 
 // patchManaged merges known fields into the managed settings and persists
 // them. The caller holds the server gate.
-func (s *Server) patchManaged(patch map[string]json.RawMessage) (compiler.ManagedSettings, error) {
+func (s *Server) patchManaged(patch map[string]json.RawMessage) (productSettings, error) {
 	current := s.settings.snapshot()
 	fields, err := settingsFields(current.managed)
 	if err != nil {
-		return compiler.ManagedSettings{}, err
+		return productSettings{}, err
 	}
 	for key, val := range patch {
 		fields[key] = val
@@ -87,15 +87,15 @@ func (s *Server) patchManaged(patch map[string]json.RawMessage) (compiler.Manage
 	raw["managed"] = fields
 	next, err := decodePreferences(raw)
 	if err != nil {
-		return compiler.ManagedSettings{}, errInvalidSetting
+		return productSettings{}, errInvalidSetting
 	}
 	if err := s.settings.replace(next); err != nil {
-		return compiler.ManagedSettings{}, err
+		return productSettings{}, err
 	}
 	return next.managed, nil
 }
 
-func settingsFields(settings compiler.ManagedSettings) (map[string]json.RawMessage, error) {
+func settingsFields(settings productSettings) (map[string]json.RawMessage, error) {
 	b, err := json.Marshal(settings)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func settingsFields(settings compiler.ManagedSettings) (map[string]json.RawMessa
 	return fields, nil
 }
 
-func settingsView(w http.ResponseWriter, settings compiler.ManagedSettings) {
+func settingsView(w http.ResponseWriter, settings productSettings) {
 	fields, err := settingsFields(settings)
 	if err != nil {
 		transportError(w, err)
