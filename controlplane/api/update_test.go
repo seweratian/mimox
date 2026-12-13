@@ -102,3 +102,27 @@ func TestUpdateMetadataGuards(t *testing.T) {
 	call(t, srv, "POST", path, in, 409, nil)
 	call(t, srv, "POST", "/v1/webdav/test", cloudInput(), 409, nil)
 }
+
+func TestBetaUpdateChannel(t *testing.T) {
+	srv, _ := testAPI(t)
+	list := `[{"tag_name":"v3.0.0-beta.10","prerelease":true},{"tag_name":"v3.0.0-beta.9","prerelease":true},{"tag_name":"v3.1.0-beta.1","prerelease":true},{"tag_name":"v3.0.0-beta.11","prerelease":true,"draft":true}]`
+	srv.transferTransport = transferStub(func(r *http.Request) *http.Response {
+		if r.URL.String() != releasesURL {
+			t.Fatal(r.URL)
+		}
+		return upstream(200, list)
+	})
+	check := func(want string) {
+		var info releaseInfo
+		call(t, srv, "POST", "/v1/update/check", updateInput{Current: "3.0.0-beta.4"}, 200, &info)
+		if !info.Available || info.Tag != want {
+			t.Fatalf("unexpected update: %+v", info)
+		}
+	}
+	check("v3.0.0-beta.10")
+	list = strings.TrimSuffix(list, "]") + `,{"tag_name":"v3.0.0"}]`
+	check("v3.0.0")
+	if newerRelease("v3.0.1-beta.1", "3.0.0") {
+		t.Fatal("stable switched to beta")
+	}
+}

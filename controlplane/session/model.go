@@ -47,8 +47,15 @@ type Payload struct {
 	Privileged  *PrivilegedIntent `json:"privileged,omitempty"`
 }
 
+// Inbounds come only from validated app settings, never from profile YAML.
+type Inbounds struct {
+	Mixed, HTTP, SOCKS      int
+	Address, User, Password string
+}
+
 // Candidate is a compiled plan and its input bindings, before host adaptation.
 type Candidate struct {
+	Inbounds       Inbounds
 	PlanID         string
 	Plan, Bindings map[string]any
 	Unbound        []string
@@ -61,6 +68,9 @@ type Planner func(context.Context, int64) (Candidate, error)
 // Deployment is a private receipt for exact, restorable engine artifacts.
 // It is persisted by the session store and deliberately omitted from API views.
 type Deployment struct {
+	HTTPPort            int               `json:"httpPort,omitempty"`
+	SocksPort           int               `json:"socksPort,omitempty"`
+	LANAddress          string            `json:"lanAddress,omitempty"`
 	ID                  string            `json:"deploymentId"`
 	PlanID              string            `json:"planId"`
 	ProfileID           int64             `json:"profileId,string"`

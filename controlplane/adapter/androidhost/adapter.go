@@ -23,6 +23,7 @@ import (
 // Controller is the stock controller of a running deployment, reached
 // through the host's private Unix socket. The secret never leaves Go.
 type Controller interface {
+	VerifyInbounds(context.Context, session.Deployment) error
 	Selections(context.Context) (map[string]string, error)
 	Select(context.Context, string, string) error
 	ProxyGroups(context.Context) ([]session.ProxyGroup, error)
@@ -126,6 +127,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	d := session.Deployment{
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(dir, "mihomo.yaml"), WorkDir: a.home,
 		ControllerAddr: a.socketPath(id), ControllerSecret: hosted.Secret, ConfigSHA256: digest(hosted.Mihomo),
+		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, Selections: maps.Clone(candidate.Selections),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, hosted.Mihomo); err != nil {
@@ -195,6 +197,9 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
 	epoch := a.epoch
 	a.mu.Unlock()
 
+	if err := stockengine.CheckLAN(ctx, d); err != nil {
+		return err
+	}
 	startErr := a.bridge.Start(ctx, a.request(d, epoch))
 
 	a.mu.Lock()
@@ -213,6 +218,9 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
 		return errors.Join(startErr, a.release(ctx))
 	}
 	c := a.controller(d.ControllerAddr, d.ControllerSecret)
+	if err := c.VerifyInbounds(ctx, d); err != nil {
+		return errors.Join(err, a.release(ctx))
+	}
 	for _, group := range slices.Sorted(maps.Keys(d.Selections)) {
 		if err := c.Select(ctx, group, d.Selections[group]); err != nil {
 			return errors.Join(fmt.Errorf("restore selection of %q: %w", group, err), a.release(ctx))

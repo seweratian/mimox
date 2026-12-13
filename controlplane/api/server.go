@@ -225,7 +225,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"addition.add",
 		"addition.delete",
 		"apps.scan", "compile.raw", "diagnostics.export", "geodata.status", "geodata.update", "system.versions", "session.logs", "dns_guard.status", "node.location",
-		"node.detail", "node.delete", "node.export"}
+		"node.detail", "node.archive", "node.delete", "node.export"}
 	if _, ok := s.routes[shutdownPath]; ok {
 		operations = append(operations, "daemon.shutdown")
 	}

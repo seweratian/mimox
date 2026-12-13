@@ -26,6 +26,7 @@ const loopback = "127.0.0.1"
 type rendered struct {
 	mihomo, xray []byte
 	mixed        int
+	excluded     []int
 	controller   string
 	secret       string
 	privPort     int
@@ -91,11 +92,23 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 	if _, ok := r.bindings["managed.mixed-port"]; !ok {
 		return nil, errors.New("semantic plan has no mixed-port slot")
 	}
-	mixed, err := r.reserve(ctx, true)
-	if err != nil {
-		return nil, err
+	in := candidate.Inbounds
+	r.excluded = []int{in.Mixed, in.HTTP, in.SOCKS}
+	if gateway != nil {
+		for _, port := range r.excluded {
+			if port != 0 && (port == gateway.RedirPort || port == gateway.DNSPort) {
+				return nil, errors.New("proxy port conflicts with gateway")
+			}
+		}
+		r.excluded = append(r.excluded, gateway.RedirPort, gateway.DNSPort)
 	}
-	r.mixed = mixed
+	r.mixed = in.Mixed
+	if r.mixed == 0 {
+		r.mixed, err = r.reserve(ctx, true)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if !hosted {
 		controller, err := r.reserve(ctx, false)
 		if err != nil {
@@ -121,10 +134,10 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 	if r.secret, err = randomToken(32); err != nil {
 		return nil, err
 	}
-	r.bindings["managed.mixed-port"] = mixed
-	for _, extra := range []string{"managed.port", "managed.socks-port", "managed.authentication"} {
-		if _, exists := r.bindings[extra]; exists {
-			r.bindings[extra] = nil
+	r.bindings["managed.mixed-port"] = r.mixed
+	for slot, value := range (catalog.Config{"managed.port": in.HTTP, "managed.socks-port": in.SOCKS, "managed.authentication": nil}) {
+		if _, exists := r.bindings[slot]; exists {
+			r.bindings[slot] = value
 		}
 	}
 	for _, slot := range slices.Sorted(maps.Keys(candidate.Bindings)) {
@@ -181,8 +194,7 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		return nil, errors.New("semantic plan binds Xray but has no Xray configuration")
 	}
 
-	// This user-mode adapter owns one loopback data listener and one local
-	// controller. Drop other inbound families and any imported management keys.
+	// Discard all imported listeners before installing app-owned inbounds.
 	for key := range config {
 		name := strings.ToLower(key)
 		if strings.HasPrefix(name, "x-mimox-") || strings.HasPrefix(name, "external-controller") ||
@@ -209,6 +221,9 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		tun["enable"] = false
 	}
 	if err := renderGateway(config, gateway); err != nil {
+		return nil, err
+	}
+	if err := installInbounds(config, in, r.mixed); err != nil {
 		return nil, err
 	}
 	if r.privPort != 0 {
@@ -244,9 +259,15 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 }
 
 func (r *rendered) reserve(ctx context.Context, udp bool) (int, error) {
-	port, held, err := reservePort(ctx, &net.ListenConfig{}, udp)
-	r.reservations = append(r.reservations, held...)
-	return port, err
+	// Fixed ports may still belong to the previous deployment. Skip them
+	// during allocation and verify their availability only after it stops.
+	for {
+		port, held, err := reservePort(ctx, &net.ListenConfig{}, udp)
+		r.reservations = append(r.reservations, held...)
+		if err != nil || !slices.Contains(r.excluded, port) {
+			return port, err
+		}
+	}
 }
 
 // loopbackListener is what reservePort binds with; net.ListenConfig in

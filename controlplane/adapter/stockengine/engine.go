@@ -128,6 +128,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	}()
 	d := session.Deployment{
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(path, "mihomo.yaml"),
+		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		WorkDir: a.home, MixedPort: res.mixed, ControllerAddr: res.controller, ControllerSecret: res.secret,
 		PrivilegedSocksPort: res.privPort, PrivilegedSocksUser: res.privUser, PrivilegedSocksPass: res.privPass,
 		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), ConfigSHA256: artifactDigest(res.mihomo),
@@ -264,6 +265,9 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error
 	if err != nil {
 		return err
 	}
+	if err := CheckLAN(ctx, d); err != nil {
+		return err
+	}
 	if err := portsFree(ctx, d, endpoints, a.gatewayPort()); err != nil {
 		return err
 	}
@@ -375,7 +379,12 @@ func verifyMihomoListeners(r *run) error {
 	if err != nil {
 		return err
 	}
-	ports := []int{r.deploy.MixedPort, controller}
+	ports := append(proxyPorts(r.deploy), controller)
+	if r.deploy.LANAddress != "" {
+		if err := ownsAddress(r.primary.cmd.Process, r.deploy.LANAddress, proxyPorts(r.deploy)); err != nil {
+			return fmt.Errorf("verify LAN listeners: %w", err)
+		}
+	}
 	if r.deploy.PrivilegedSocksPort != 0 {
 		ports = append(ports, r.deploy.PrivilegedSocksPort)
 	}

@@ -47,7 +47,6 @@ func (a *Adapter) EnableGateway(g Gateway) error {
 }
 
 // renderGateway adds the gateway inbound after the loopback-only cleanup.
-// It is the only path that opens a non-loopback listener.
 func renderGateway(config catalog.Config, g *Gateway) error {
 	if g == nil {
 		return nil

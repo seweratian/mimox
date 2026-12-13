@@ -103,6 +103,11 @@ list)
 		"select": { "group": "str", "member": "str" },
 		"gateway": { "enabled": false },
 		"gateway_repair": { "action": "str" },
+		"detail": { "profile": "str" },
+		"archive": { "node": "str" },
+		"settings": {},
+		"settings_set": { "patch": "str" },
+		"backup_prepare": {},
 		"backup_export": { "passphrase": "str" },
 		"backup_import": { "passphrase": "str" },
 		"remote_status": {},
@@ -161,6 +166,25 @@ call)
 		restore | keep) ctl session sysproxy repair --action "$action" ;;
 		*) fail "action must be restore or keep" ;;
 		esac
+		;;
+	detail)
+		json_get_var profile profile
+		is_id "$profile" || fail "invalid profile id"
+		ctl profile detail "$profile"
+		;;
+	archive)
+		json_get_var node node
+		is_id "$node" || fail "invalid node id"
+		ctl node archive "$node"
+		;;
+	settings) ctl settings get ;;
+	settings_set)
+		json_get_var patch patch
+		printf '%s' "$patch" | ctl settings set -
+		;;
+	backup_prepare)
+		backup_dir
+		printf '%s\n' '{"result":true}'
 		;;
 	backup_export)
 		json_get_var passphrase passphrase

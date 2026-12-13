@@ -154,8 +154,7 @@ dns: {enable: false}
 		t.Fatalf("inspect after system proxy start: %+v", snapshot)
 	}
 
-	// The stock engine reserves a fresh mixed port for every deployment while
-	// the previous one still holds its own, so a switch always moves the port.
+	// In automatic mode the old deployment still holds its port during preparation.
 	switched := submit("switch", session.Payload{ProfileID: profile.ID})
 	if switched.Status != session.Succeeded || switched.Active == nil || switched.Active.MixedPort == firstPort {
 		t.Fatalf("switch did not move the mixed port: %+v", switched)

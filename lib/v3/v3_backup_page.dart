@@ -149,7 +149,7 @@ class _BackupPageState extends State<BackupPage> {
                 Text(
                   c.remote
                       ? tr('账号和密码将通过加密连接发送给当前远程设备，仅本页保留。')
-                      : tr('使用已存在的公网 HTTPS 目录，关闭本页后清除账号和密码。'),
+                      : tr('使用公网 HTTPS 地址，上传时可创建末级目录。关闭本页后清除账号和密码。'),
                 ),
                 TextFormField(
                   initialValue: url,

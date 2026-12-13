@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
@@ -16,8 +18,6 @@ class _Prefs {
       data['advanced'] as Map<String, dynamic>? ?? const {};
   int get mixedPort => data['mixedPort'] ?? 7890;
   bool get ipv6 => data['ipv6'] != false;
-  bool get allowLan => data['allowLan'] == true;
-  String? get lanUser => data['lanUser'];
   int get testConcurrency => data['delayConcurrency'] ?? 8;
   Object? advancedAt(String path) {
     Object? cur = advanced;
@@ -313,7 +313,7 @@ class AdvancedSettingsPage extends StatelessWidget {
         _Item(
           'port',
           tr('单独的 HTTP 端口'),
-          tr('仅用于配置预览，运行时只开放本机混合端口'),
+          tr('1 到 65535，不能与其他端口重复，留空关闭'),
           _K.number,
           defaultLabel: tr('不开'),
           reconnect: true,
@@ -321,7 +321,7 @@ class AdvancedSettingsPage extends StatelessWidget {
         _Item(
           'socks-port',
           tr('单独的 SOCKS5 端口'),
-          tr('仅用于配置预览，运行时只开放本机混合端口'),
+          tr('1 到 65535，不能与其他端口重复，留空关闭'),
           _K.number,
           defaultLabel: tr('不开'),
           reconnect: true,
@@ -494,15 +494,21 @@ class AdvancedSettingsPage extends StatelessWidget {
                 ListTile(
                   leading: icon(Icons.lan_rounded, Mimo.indigo),
                   title: Text(tr('本地端口（HTTP + SOCKS）')),
-                  subtitle: Text('${st.mixedPort}'),
+                  subtitle: Text(
+                    st.mixedPort == 0 ? tr('自动分配') : '${st.mixedPort}',
+                  ),
                   onTap: () async {
                     final v = await promptText(
                       context,
                       tr('本地端口'),
-                      initial: '${st.mixedPort}',
+                      initial: st.mixedPort == 0 ? '' : '${st.mixedPort}',
+                      hint: tr('留空自动分配'),
                     );
-                    final n = int.tryParse(v ?? '');
-                    if (n == null || n < 1024 || n > 65535) return;
+                    if (v == null || !context.mounted) return;
+                    final n = v.trim().isEmpty ? 0 : int.tryParse(v);
+                    if (!validProxyPort(context, st.data, 'mixedPort', n)) {
+                      return;
+                    }
                     await save({'mixedPort': n});
                   },
                 ),
@@ -515,33 +521,7 @@ class AdvancedSettingsPage extends StatelessWidget {
                     await save({'ipv6': v}, reconnect: true);
                   },
                 ),
-                SwitchListTile(
-                  secondary: icon(Icons.wifi_tethering_rounded, Mimo.indigo),
-                  title: Text(tr('允许局域网连接')),
-                  isThreeLine: true,
-                  subtitle: Text(
-                    [
-                      tr('仅用于配置预览，运行时只开放本机混合端口'),
-                      st.allowLan
-                          ? tr('已开启，用户名 {0}', [st.lanUser])
-                          : tr('开启时必须设置用户名和密码'),
-                    ].join('\n'),
-                  ),
-                  value: st.allowLan,
-                  onChanged: (v) async {
-                    if (!v) {
-                      return save({'allowLan': false});
-                    }
-                    final creds = await lanCredentials(context, st.lanUser);
-                    if (creds != null) {
-                      await save({
-                        'allowLan': true,
-                        'lanUser': creds.$1,
-                        'lanPassword': creds.$2,
-                      });
-                    }
-                  },
-                ),
+                LanSharingTile(c),
                 ListTile(
                   leading: icon(Icons.dns_rounded, Mimo.indigo),
                   title: Text(tr('DNS 与 TUN')),
@@ -719,6 +699,12 @@ class AdvancedSettingsPage extends StatelessWidget {
             if (context.mounted) snack(context, tr('请输入整数'));
             return;
           }
+          if (t.trim().isNotEmpty &&
+              (it.path == 'port' || it.path == 'socks-port') &&
+              (!context.mounted ||
+                  !validProxyPort(context, st.data, it.path, n))) {
+            return;
+          }
           await save(n);
         case _K.text:
           final t = await promptText(
@@ -773,39 +759,157 @@ class AdvancedSettingsPage extends StatelessWidget {
   }
 }
 
-Future<(String, String)?> lanCredentials(BuildContext context, String? user) {
-  final u = TextEditingController(text: user);
-  final p = TextEditingController();
-  return showDialog<(String, String)>(
-    context: context,
-    builder: (c) => AlertDialog(
-      scrollable: true,
-      title: Text(tr('局域网认证')),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: u,
-            decoration: InputDecoration(labelText: tr('用户名')),
+bool validProxyPort(
+  BuildContext context,
+  Map<String, dynamic> data,
+  String key,
+  int? port,
+) {
+  if (key == 'mixedPort' && port == 0) return true;
+  if (port == null || port < 1 || port > 65535) {
+    snack(context, tr('端口应为 1 到 65535'));
+    return false;
+  }
+  final advanced = data['advanced'] as Map?;
+  for (final k in ['mixedPort', 'port', 'socks-port']) {
+    if (k != key && port == (k == 'mixedPort' ? data[k] : advanced?[k])) {
+      snack(context, tr('端口不能重复'));
+      return false;
+    }
+  }
+  return true;
+}
+
+class LanSharingTile extends StatelessWidget {
+  const LanSharingTile(this.c, {super.key});
+  final V3Controller c;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = c.managedSettings;
+    final enabled = s['allowLan'] == true;
+    return SwitchListTile(
+      secondary: IconBadge(
+        Icons.wifi_tethering_rounded,
+        size: 32,
+        color: Mimo.indigo,
+      ),
+      title: Text(tr('允许局域网连接')),
+      subtitle: Text(
+        enabled
+            ? '${s['lanAddress']} · ${s['lanUser']}'
+            : tr('仅在可信网络开启，局域网 TCP 连接必须认证'),
+      ),
+      value: enabled,
+      onChanged: c.busy || !c.allows('settings.set')
+          ? null
+          : (on) async {
+              final patch = on
+                  ? await _credentials(context, s)
+                  : {'allowLan': false, 'lanPassword': null};
+              if (patch == null || !context.mounted) return;
+              await c.saveSettings(patch);
+              if (!context.mounted) return;
+              if (c.lastError != null) {
+                snack(context, c.lastError!);
+                return;
+              }
+              if (!c.live) return;
+              if (!c.allows('session.submit')) {
+                snack(context, tr('重新连接后生效'));
+                return;
+              }
+              await c.applyPending();
+              if (context.mounted && c.lastError != null) {
+                snack(context, tr('应用失败，请断开连接并检查监听地址和端口'));
+              }
+            },
+    );
+  }
+
+  Future<Map<String, Object?>?> _credentials(
+    BuildContext context,
+    Map<String, dynamic> s,
+  ) {
+    final ips = (s['lanAddresses'] as List? ?? []).whereType<String>().toList();
+    final saved = s['lanAddress'] as String?;
+    final form = GlobalKey<FormState>();
+    final patch = <String, Object?>{'allowLan': true};
+    String? credential(String? value) =>
+        value == null || value.trim().isEmpty || utf8.encode(value).length > 255
+        ? tr('不能为空或超过 255 字节')
+        : null;
+    return showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(tr('局域网认证')),
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: ips.contains(saved)
+                    ? saved
+                    : ips.length == 1
+                    ? ips.single
+                    : '',
+                decoration: InputDecoration(
+                  labelText: tr('局域网 IPv4 地址'),
+                  helperText: ips.isEmpty ? null : ips.join(' · '),
+                  helperMaxLines: 3,
+                ),
+                validator: (value) {
+                  final parts = value!
+                      .trim()
+                      .split('.')
+                      .map(int.tryParse)
+                      .toList();
+                  if (parts.length == 4 &&
+                      parts.every((n) => n != null && n >= 0 && n <= 255) &&
+                      (parts[0] == 10 ||
+                          parts[0] == 192 && parts[1] == 168 ||
+                          parts[0] == 172 &&
+                              parts[1]! >= 16 &&
+                              parts[1]! <= 31)) {
+                    return null;
+                  }
+                  return tr('请输入本机的私有 IPv4 地址');
+                },
+                onSaved: (v) => patch['lanAddress'] = v!.trim(),
+              ),
+              TextFormField(
+                initialValue: s['lanUser'] as String?,
+                decoration: InputDecoration(labelText: tr('用户名')),
+                validator: (v) =>
+                    v!.contains(':') ? tr('用户名不能包含冒号') : credential(v),
+                onSaved: (v) => patch['lanUser'] = v!.trim(),
+              ),
+              TextFormField(
+                obscureText: true,
+                decoration: InputDecoration(labelText: tr('密码')),
+                validator: credential,
+                onSaved: (v) => patch['lanPassword'] = v,
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: p,
-            obscureText: true,
-            decoration: InputDecoration(labelText: tr('密码')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (!form.currentState!.validate()) return;
+              form.currentState!.save();
+              Navigator.pop(ctx, patch);
+            },
+            child: Text(tr('开启')),
           ),
         ],
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('取消'))),
-        FilledButton(
-          onPressed: () {
-            if (u.text.trim().isEmpty || p.text.isEmpty) return;
-            Navigator.pop(c, (u.text.trim(), p.text));
-          },
-          child: Text(tr('开启')),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 }

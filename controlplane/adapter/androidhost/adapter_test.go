@@ -117,6 +117,8 @@ type fakeController struct {
 	onSetMode func()
 }
 
+func (c *fakeController) VerifyInbounds(context.Context, session.Deployment) error { return nil }
+
 func (c *fakeController) Selections(context.Context) (map[string]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -707,6 +709,11 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 	if err != nil {
 		t.Skipf("unix socket unavailable: %v", err)
 	}
+	proxy, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", d.MixedPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
 	var closedID string
 	var closedAll bool
 	mux := http.NewServeMux()
@@ -759,7 +766,7 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"mode": mode})
+		_ = json.NewEncoder(w).Encode(map[string]any{"mode": mode, "mixed-port": d.MixedPort})
 	})
 	mux.HandleFunc("/traffic", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {

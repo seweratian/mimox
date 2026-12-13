@@ -18,6 +18,7 @@ import (
 // every one of them to admin.
 func (s *Server) addNodeRoutes() {
 	s.routes["/v1/nodes/detail"] = route{http.MethodPost, s.nodeDetail}
+	s.routes["/v1/nodes/archive"] = route{http.MethodPost, s.archiveNode}
 	s.routes["/v1/nodes/delete"] = route{http.MethodPost, s.deleteNode}
 	s.routes["/v1/nodes/export"] = route{http.MethodPost, s.exportNode}
 	s.routes["/v1/library/node"] = route{http.MethodPost, s.createOwnNode}
@@ -162,8 +163,19 @@ func (s *Server) createOwnNode(w http.ResponseWriter, r *http.Request) {
 	}{libraryView{ID(lib)}, ID(id), engine})
 }
 
-// deleteNode serves POST /v1/nodes/delete for own nodes. The library's
-// running single node is refused with ProfileInUse.
+func (s *Server) archiveNode(w http.ResponseWriter, r *http.Request) {
+	id, ok := readNodeID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.acquire(r.Context()); err != nil {
+		transportError(w, err)
+		return
+	}
+	defer s.release()
+	editResult(w, s.store.ArchiveNode(r.Context(), id))
+}
+
 func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	id, ok := readNodeID(w, r)
 	if !ok {
@@ -179,7 +191,7 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 		editError(w, err)
 		return
 	}
-	if n.Source != "user" {
+	if n.Source != "user" && !n.Stale {
 		fail(w, http.StatusConflict, "NotOwnNode", catalog.ErrNotOwnNode.Error())
 		return
 	}
@@ -194,7 +206,7 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	editResult(w, s.store.DeleteOwnNode(r.Context(), id))
+	editResult(w, s.store.DeleteNode(r.Context(), id))
 }
 
 // sessionUsesNode reports whether the session may hold node n: while a

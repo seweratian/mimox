@@ -100,6 +100,7 @@ jobs:
           MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
         run: |
           set -euo pipefail
+          go test -count=1 -v -run '^TestManagedListeners$' ./adapter/stockengine
           go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E)$' ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
           grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
           grep -q -- '^--- PASS: TestSystemProxyCaptureE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
