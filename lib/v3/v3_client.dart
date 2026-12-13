@@ -14,6 +14,7 @@ import 'package:crypto/crypto.dart' show sha256;
 
 part 'v3_rule_wire.dart';
 part 'v3_tool_wire.dart';
+part 'v3_cloud_wire.dart';
 
 /// A rejected request: the daemon's `{code, message}` envelope, or a
 /// transport failure ([code] `Transport`).
@@ -937,7 +938,7 @@ class V3Payload {
 
 /// Everything the controller needs from the daemon. [V3Client] is the real
 /// implementation; widget tests supply an in-memory one.
-abstract interface class V3Api implements RuleApi, ToolApi {
+abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
   Future<V3Hello> hello();
   Future<List<V3Profile>> profiles();
   Future<V3ProfileDetail> profileDetail(String profileId);
@@ -1184,6 +1185,27 @@ class V3Client implements V3Api {
     return Uri.parse('$scheme://$host$path').replace(queryParameters: query);
   }
 
+  Future<HttpClientResponse> _open(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String>? query,
+  }) async {
+    final request = await _http.openUrl(method, _uri(path, query));
+    request.followRedirects = false;
+    if (endpoint.token.isNotEmpty) {
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer ${endpoint.token}',
+      );
+    }
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.add(utf8.encode(jsonEncode(body)));
+    }
+    return request.close();
+  }
+
   Future<(int, List<int>)> _send(
     String method,
     String path, {
@@ -1191,19 +1213,7 @@ class V3Client implements V3Api {
     Map<String, String>? query,
   }) async {
     try {
-      final request = await _http.openUrl(method, _uri(path, query));
-      request.followRedirects = false;
-      if (endpoint.token.isNotEmpty) {
-        request.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer ${endpoint.token}',
-        );
-      }
-      if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.add(utf8.encode(jsonEncode(body)));
-      }
-      final response = await request.close();
+      final response = await _open(method, path, body: body, query: query);
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response) {
         bytes.add(chunk);
@@ -1470,6 +1480,89 @@ class V3Client implements V3Api {
       'mode',
     ),
   );
+
+  @override
+  Future<List<String>> davFiles(DavAccount account, {bool test = false}) async {
+    final result = _object(
+      await _json(
+        'POST',
+        test ? '/v1/webdav/test' : '/v1/webdav/list',
+        body: account.json,
+      ),
+      'WebDAV',
+    );
+    if (result['ok'] != true) throw const FormatException();
+    return List<String>.from(result['names'] as List);
+  }
+
+  @override
+  Future<void> davTransfer(
+    DavAccount account,
+    String name,
+    String passphrase, {
+    required bool restore,
+  }) async {
+    final result = _object(
+      await _json(
+        'POST',
+        restore ? '/v1/webdav/restore' : '/v1/webdav/upload',
+        body: {...account.json, 'name': name, 'passphrase': passphrase},
+      ),
+      'WebDAV',
+    );
+    if (restore) {
+      _counter(result['catalogEpoch'], 'catalogEpoch');
+    } else if (result['ok'] != true) {
+      throw const FormatException();
+    }
+  }
+
+  @override
+  Future<AppRelease> checkUpdate() async {
+    if (endpoint.remote) throw StateError('local daemon required');
+    return AppRelease.fromJson(
+      _object(
+        await _json(
+          'POST',
+          '/v1/update/check',
+          body: {'currentVersion': appVersion},
+        ),
+        'update',
+      ),
+    );
+  }
+
+  @override
+  Future<void> downloadUpdate(
+    String tag,
+    UpdateAsset asset,
+    File file,
+    void Function(double) progress,
+  ) async {
+    if (endpoint.remote || !asset.valid) throw const FormatException();
+    final response = await _open(
+      'POST',
+      '/v1/update/download',
+      body: {
+        'currentVersion': appVersion,
+        'tag': tag,
+        'name': asset.name,
+        'sha256': asset.digest,
+      },
+    );
+    if (response.statusCode != 200) {
+      final data = BytesBuilder();
+      await for (final chunk in response) {
+        if (data.length + chunk.length > 65536) throw const FormatException();
+        data.add(chunk);
+      }
+      throw _failure(
+        response.statusCode,
+        jsonDecode(utf8.decode(data.takeBytes())),
+      );
+    }
+    await writeUpdate(response, file, asset, progress);
+  }
 
   @override
   Future<Uint8List> exportBackup({String passphrase = ''}) async {

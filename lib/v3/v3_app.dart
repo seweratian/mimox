@@ -26,6 +26,7 @@ import 'v3_host_bridge.dart';
 import 'v3_remote_devices.dart';
 import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
+import 'v3_update_ui.dart';
 import 'v3_url_scheme.dart';
 
 export 'v3_home_shell.dart' show V3Workbench;
@@ -449,12 +450,18 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
               onPair: targets == null
                   ? null
                   : (context, device) => pairV3Remote(context, device, targets),
-              child: V3Workbench(
+              child: UpdateHost(
+                key: ObjectKey(_remoteController ?? controller),
                 controller: _remoteController ?? controller,
-                showCloseToTray: !widget.attachOnly && V3DesktopShell.supported,
-                onCloseToTrayChanged: _onCloseToTrayChanged,
-                remoteTargets: targets,
-                prefs: prefs,
+                quit: shell?.quit,
+                child: V3Workbench(
+                  controller: _remoteController ?? controller,
+                  showCloseToTray:
+                      !widget.attachOnly && V3DesktopShell.supported,
+                  onCloseToTrayChanged: _onCloseToTrayChanged,
+                  remoteTargets: targets,
+                  prefs: prefs,
+                ),
               ),
             )
           : Scaffold(

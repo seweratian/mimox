@@ -27,6 +27,7 @@ import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
 import io.github.seweratian.mimox.core.NodeTileService
 import io.github.seweratian.mimox.v3.V3AndroidFiles
+import io.github.seweratian.mimox.v3.updateApk
 import io.github.seweratian.mimox.v3.V3AndroidVpnPrefs
 import java.util.concurrent.Executors
 
@@ -846,6 +847,26 @@ class MainActivity : FlutterActivity() {
      */
     private fun onV3MethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "abi" -> result.success(android.os.Build.SUPPORTED_ABIS.firstOrNull())
+            "installApk" -> {
+                val path = call.argument<String>("path")
+                io.execute {
+                    val file = runCatching {
+                        updateApk(cacheDir, path)?.takeIf {
+                            packageManager.getPackageArchiveInfo(it.path, 0)?.packageName == packageName
+                        }
+                    }.getOrNull()
+                    main.post {
+                        if (file == null || !inForeground || isFinishing || isDestroyed) {
+                            result.success("invalid update")
+                        } else {
+                            val outcome = installApk(file.path)
+                            if (outcome == null || outcome == "permission") awaitingResult = true
+                            result.success(outcome)
+                        }
+                    }
+                }
+            }
             "ensureControlPlane" -> ensureV3ControlPlane(result)
             "prepareVpn" -> prepareV3Vpn(result)
             // V3-R2: the Android settings. Files under <filesDir>/v3/ that :core reads.

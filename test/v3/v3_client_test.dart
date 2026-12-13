@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mimox/v3/v3_client.dart';
 
@@ -134,6 +135,61 @@ void main() {
     client.close();
     await daemon.close();
   });
+
+  test(
+    'all six R6a routes use authenticated daemon and pin the selected digest',
+    () async {
+      final d = daemon;
+      const payload = [1, 2, 3];
+      final digest = sha256.convert(payload).toString();
+      for (final route in ['test', 'list', 'upload', 'restore']) {
+        d.handlers['/v1/webdav/$route'] = (_) => (
+          200,
+          {
+            'ok': true,
+            'names': ['a.mimoxbak'],
+            'catalogEpoch': '5',
+          },
+        );
+      }
+      const a = DavAccount('https://dav.example.org', 'user', 'password');
+      await client.davFiles(a, test: true);
+      expect(await client.davFiles(a), ['a.mimoxbak']);
+      for (final restore in [false, true]) {
+        await client.davTransfer(a, 'a.mimoxbak', 'phrase', restore: restore);
+      }
+      expect(d.requests['/v1/webdav/test']!.single, a.json);
+      expect(d.requests['/v1/webdav/restore']!.single, {
+        ...a.json,
+        'name': 'a.mimoxbak',
+        'passphrase': 'phrase',
+      });
+      d.handlers['/v1/update/check'] = (_) => (
+        200,
+        {
+          'tag': 'v3.1.0',
+          'notes': '',
+          'available': true,
+          'assets': [
+            {'name': 'app-release.apk', 'size': 3, 'sha256': digest},
+          ],
+        },
+      );
+      d.handlers['/v1/update/download'] = (_) => (200, payload);
+      final r = await client.checkUpdate();
+      final f = File('${d.dir.path}/installer');
+      final progress = <double>[];
+      await client.downloadUpdate(r.tag, r.assets.last, f, progress.add);
+      expect(progress.last, 1);
+      expect(f.readAsBytesSync(), payload);
+      expect(d.requests['/v1/update/download']!.single, {
+        'currentVersion': appVersion,
+        'name': r.assets.last.name,
+        'tag': r.tag,
+        'sha256': digest,
+      });
+    },
+  );
 
   test('discovery accepts only loopback TCP with a token or a Unix path', () {
     expect(
