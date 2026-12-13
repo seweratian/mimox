@@ -442,8 +442,8 @@ class AdvancedSettingsPage extends StatelessWidget {
         if (c.busy || !c.supports('settings.set')) return;
         await c.saveSettings(patch);
         if (!context.mounted) return;
-        if (c.lastError != null) {
-          snack(context, c.lastError!);
+        if (c.displayError != null) {
+          snack(context, c.displayError!);
           return;
         }
         if (!c.live || probe) return;
@@ -452,8 +452,8 @@ class AdvancedSettingsPage extends StatelessWidget {
           return;
         }
         await c.applyPending();
-        if (context.mounted && c.lastError != null) {
-          snack(context, c.lastError!);
+        if (context.mounted && c.displayError != null) {
+          snack(context, c.displayError!);
         }
       }
 
@@ -810,8 +810,8 @@ class LanSharingTile extends StatelessWidget {
               if (patch == null || !context.mounted) return;
               await c.saveSettings(patch);
               if (!context.mounted) return;
-              if (c.lastError != null) {
-                snack(context, c.lastError!);
+              if (c.displayError != null) {
+                snack(context, c.displayError!);
                 return;
               }
               if (!c.live) return;
@@ -820,7 +820,7 @@ class LanSharingTile extends StatelessWidget {
                 return;
               }
               await c.applyPending();
-              if (context.mounted && c.lastError != null) {
+              if (context.mounted && c.displayError != null) {
                 snack(context, tr('应用失败，请断开连接并检查监听地址和端口'));
               }
             },

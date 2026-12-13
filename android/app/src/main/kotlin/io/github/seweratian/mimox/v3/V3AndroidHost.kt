@@ -66,6 +66,7 @@ data class V3EstablishedTun(
 interface V3Platform {
     fun hasVpnPermission(): Boolean
     fun defaultXrayBinary(): String
+    fun nativeSetMode(mode: String): String?
     fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String?
     fun establishTun(configPath: String): V3EstablishedTun?
     fun prepareCoreStart(controllerSocket: String, initialDns: String)
@@ -195,6 +196,18 @@ class V3AndroidHost(
         if (epoch >= grantEpoch) {
             grant = state
             grantEpoch = epoch
+        }
+    }
+
+    override fun setMode(request: String) {
+        val obj = V3JsonObject.parse(request)
+        val mode = obj.string("mode") ?: throw V3HostException("InvalidRequest", "missing mode")
+        val id = obj.string("deploymentId") ?: throw V3HostException("InvalidRequest", "missing deployment")
+        synchronized(lifecycleLock) {
+            if (!synchronized(stateLock) { deploymentId == id && core == V3Resource.ON }) {
+                throw V3HostException("RuntimeChanged", "deployment changed")
+            }
+            platform.nativeSetMode(mode)?.let { throw V3HostException("ModeApplyFailed", it) }
         }
     }
 

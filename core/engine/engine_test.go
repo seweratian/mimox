@@ -104,6 +104,14 @@ rules:
 		t.Fatalf("app controller with secret: code=%d err=%v, want 200", code, err)
 	}
 
+	for _, mode := range []string{"global", "direct", "rule"} {
+		if err := SetMode(mode); err != nil {
+			t.Fatalf("SetMode(%q): %v", mode, err)
+		}
+	}
+	if SetMode("bad") == nil {
+		t.Fatal("invalid mode accepted")
+	}
 	// Reload keeps the managed controller.
 	if err := Reload([]byte(strings.Replace(cfg, "MATCH,DIRECT", "MATCH,REJECT", 1))); err != nil {
 		t.Fatal(err)

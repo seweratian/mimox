@@ -22,15 +22,15 @@ class V3ErrorBanner extends StatelessWidget {
         dense: true,
         leading: Icon(Icons.warning_amber, color: scheme.onErrorContainer),
         title: Text(
-          c.lastError!,
+          c.displayError!,
           style: TextStyle(color: scheme.onErrorContainer),
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
         ),
         trailing: IconButton(
-          tooltip: tr('刷新'),
-          icon: const Icon(Icons.refresh),
-          onPressed: c.refreshSession,
+          tooltip: tr('关闭'),
+          icon: const Icon(Icons.close),
+          onPressed: c.dismissError,
         ),
       ),
     );

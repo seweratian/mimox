@@ -50,6 +50,7 @@ type HostState struct {
 // HostBridge is the narrow platform boundary. Implementations must not call
 // back into the adapter, and every call may run on any goroutine.
 type HostBridge interface {
+	SetMode(ctx context.Context, deploymentID, mode string) error
 	// Validate checks the configs with the linked stock core, without starting.
 	Validate(context.Context, StartRequest) error
 	// Start establishes the VPN, the foreground service and the core. A

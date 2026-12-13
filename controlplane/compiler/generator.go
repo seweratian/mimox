@@ -452,6 +452,38 @@ func (g *generation) checkRules(rules []string, targets map[string]bool, layer s
 	}
 }
 
+// Selectors preserves configuration order for the default exit. The
+// synthetic GLOBAL selector starts on DIRECT unless explicitly directed.
+func (r Result) Selectors() (map[string][]string, string) {
+	options := map[string][]string{}
+	target := ""
+	customGlobal := false
+	for _, raw := range listOf(r.Config["proxy-groups"]) {
+		group := asMap(raw)
+		name := text(group["name"])
+		if name == "GLOBAL" {
+			customGlobal = true
+		}
+		if !strings.EqualFold(text(group["type"]), "select") {
+			continue
+		}
+		options[name] = stringsOf(group["proxies"])
+		if target == "" || r.MatchTarget != nil && *r.MatchTarget == name {
+			target = name
+		}
+	}
+	if customGlobal {
+		return options, ""
+	}
+	if target == "" && len(r.Groups) > 0 {
+		target = r.Groups[0]
+	}
+	if target == "" && len(r.Nodes) > 0 {
+		target = r.Nodes[0]
+	}
+	return options, target
+}
+
 func (g *generation) resolveSelections(selections map[string]catalog.Selection) {
 	members := map[string][]string{}
 	for _, raw := range listOf(g.config["proxy-groups"]) {

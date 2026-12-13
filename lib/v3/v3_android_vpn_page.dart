@@ -44,7 +44,7 @@ Future<void> reconnectV3(V3Controller c) async {
   final id = c.sessionSnapshot?.active?.profileId;
   if (id == null) return;
   await c.disconnect();
-  if (c.lastError == null) await c.connect(id);
+  if (c.displayError == null) await c.connect(id);
 }
 
 class V3AndroidVpnPage extends StatefulWidget {

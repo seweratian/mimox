@@ -1,6 +1,27 @@
 // English UI strings (SPEC F-SET-6). Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
+  '模式已保存，但当前连接未切换。请重新连接。': 'Mode saved but not applied. Reconnect to use it.',
+  '连接仍在运行或切换中，请先断开再删除。':
+      'Disconnect before deleting while a session is active or switching.',
+  '暂时无法连接后台服务，请稍后重试。': 'Cannot reach the service. Try again shortly.',
+  '未获得 VPN 授权，请允许后重试。': 'Allow VPN access and try again.',
+  '当前账号没有此操作权限。': 'Your account does not have permission.',
+  '节点库已空，请添加节点或断开连接。': 'The library is empty. Add a node or disconnect.',
+  '连接状态已变化，请刷新后重试。': 'Connection state changed. Refresh and retry.',
+  '正在切换连接，请稍后重试。': 'Switching connections. Try again shortly.',
+  '输入参数有误，请检查后重试。': 'Check your input and try again.',
+  '后台返回的数据异常，请刷新重试。': 'Invalid service response. Refresh and retry.',
+  '无法下载订阅，请检查网址和网络。':
+      'Could not download the subscription. Check the URL and network.',
+  '配置校验失败，请检查节点和规则。': 'Configuration validation failed. Check nodes and rules.',
+  '启动失败，请检查配置和 VPN 权限。':
+      'Could not start. Check configuration and VPN permission.',
+  '找不到指定的项目，请刷新后重试。': 'Item not found. Refresh and try again.',
+  '操作失败，请重试（{0}）': 'Operation failed. Try again ({0}).',
+  'Reality 公钥格式无效，请检查 reality-opts.public-key。':
+      'reality-opts.public-key is not valid. Check the Reality public key.',
+  '节点库设置': 'Library settings',
   '保存备份': 'Save backup',
   '已取消': 'Cancelled',
   '备份已保存': 'Backup saved',
@@ -93,7 +114,6 @@ const en = <String, String>{
   '更新订阅': 'Update subscription',
   '来源：{0}': 'Source: {0}',
   '预览编译': 'Preview compile',
-  '计划：{0}': 'Plan: {0}',
   '{0} 个节点，{1} 个策略组，{2} 条规则': '{0} nodes, {1} groups, {2} rules',
   '需要 Xray 引擎': 'Needs the Xray engine',
   '没有策略组': 'No proxy groups',
@@ -409,7 +429,6 @@ const en = <String, String>{
   '仅导入': 'Import only',
   '作为 HTTP 代理节点': 'As an HTTP proxy node',
   '作为订阅导入': 'As a subscription',
-  '你自己的节点集合，规则可以自由选择；长按自建或订阅里的节点拖到这里即可加入': 'Your own node collection with any rules; long-press an own or subscription node and drag it here to add it',
   '修改于 {0}': 'Edited {0}',
   '共 {0}': 'of {0}',
   '到期': 'Expires',
@@ -420,7 +439,6 @@ const en = <String, String>{
   '剪贴板里是一个 http(s) 地址，它可能是订阅地址，也可能是一个 HTTP 代理节点。': 'The clipboard holds an http(s) address. It may be a subscription URL or an HTTP proxy node.',
   '剪贴板里没有文本': 'The clipboard has no text',
   '加入节点库': 'Add to library',
-  '单独导入的节点，点一下就只用这一个节点': 'Single imported nodes; tap one to use only that node',
   '地球：首页是地球，节点按地区显示为地标':
       'Earth: the home page is a globe with nodes as landmarks by region',
   '导入并加入节点库': 'Import and add to the node library',

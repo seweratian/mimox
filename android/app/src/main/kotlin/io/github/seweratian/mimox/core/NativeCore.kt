@@ -25,6 +25,8 @@ object NativeCore {
 
     external fun nativeReload(configPath: String): String?
 
+    external fun nativeSetMode(mode: String): String?
+
     external fun nativeStop()
 
     /** Closes active connections after a network switch (SPEC F-RUN-9 / §6.1). */

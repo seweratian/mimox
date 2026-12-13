@@ -78,7 +78,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
       return;
     }
     await widget.c.saveSettings({'mixedPort': port});
-    if (widget.c.lastError == null) _show(tr('已保存，重新连接后生效'));
+    if (widget.c.displayError == null) _show(tr('已保存，重新连接后生效'));
   }
 
   @override
@@ -498,6 +498,20 @@ class _Appearance extends StatelessWidget {
           ),
         ),
         ListTile(
+          leading: icon(Icons.translate_rounded, Mimo.cyan),
+          title: Text(tr('语言')),
+          trailing: MimoDropdown<String>(
+            key: const Key('v3-language'),
+            value: prefs.language,
+            items: [
+              DropdownMenuItem(value: 'system', child: Text(tr('跟随系统'))),
+              DropdownMenuItem(value: 'zh', child: Text(tr('中文'))),
+              const DropdownMenuItem(value: 'en', child: Text('English')),
+            ],
+            onChanged: (v) => prefs.language = v!,
+          ),
+        ),
+        ListTile(
           leading: icon(Icons.dark_mode_rounded, Mimo.indigo),
           title: Text(tr('主题模式')),
           subtitle: Padding(
@@ -532,20 +546,6 @@ class _Appearance extends StatelessWidget {
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 10, bottom: 4),
             child: _PaletteSwatches(prefs),
-          ),
-        ),
-        ListTile(
-          leading: icon(Icons.translate_rounded, Mimo.cyan),
-          title: Text(tr('语言')),
-          trailing: MimoDropdown<String>(
-            key: const Key('v3-language'),
-            value: prefs.language,
-            items: [
-              DropdownMenuItem(value: 'system', child: Text(tr('跟随系统'))),
-              DropdownMenuItem(value: 'zh', child: Text(tr('中文'))),
-              const DropdownMenuItem(value: 'en', child: Text('English')),
-            ],
-            onChanged: (v) => prefs.language = v!,
           ),
         ),
       ],

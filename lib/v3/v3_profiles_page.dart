@@ -44,6 +44,15 @@ enum _Source { clipboard, url, links, file, builder }
 
 class _ProfilesPageState extends State<V3ProfilesPage> {
   bool _libraryOpen = false;
+  bool _librarySettings = false;
+
+  Future<void> _openLibrarySettings() async {
+    if (c.library == null) await c.ensureLibrary();
+    if (mounted && c.libraryDetail != null) {
+      setState(() => _librarySettings = true);
+    }
+  }
+
   bool _dial = false;
   _Drag? _dragging;
 
@@ -64,14 +73,14 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   Future<void> _addToLibrary(V3Node n) async {
     setState(() => _dragging = null);
     await c.addToLibrary(n.id);
-    if (mounted && c.lastError == null) {
+    if (mounted && c.displayError == null) {
       snack(context, tr('已加入节点库：{0}', [n.label]));
     }
   }
 
   Future<void> _removeFromLibrary(V3Node n) async {
     await c.removeFromLibrary(n.id);
-    if (mounted && c.lastError == null) {
+    if (mounted && c.displayError == null) {
       snack(context, tr('已移出节点库：{0}', [n.label]));
     }
   }
@@ -383,9 +392,10 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     // it with the first pick or own node, not on load.
     final list = <Widget>[
       if (lib != null || c.supports('library.ensure')) ...[
+        _libraryCard(lib, libDetail),
+        if (_librarySettings && libDetail != null) ..._details(libDetail),
         _Section(
-          tr('节点库'),
-          hint: tr('你自己的节点集合，规则可以自由选择；长按自建或订阅里的节点拖到这里即可加入'),
+          tr('自建节点'),
           action: c.canCreateNodes
               ? TextButton.icon(
                   key: const Key('v3-library-new-node'),
@@ -395,8 +405,6 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                 )
               : null,
         ),
-        _libraryCard(lib, libDetail),
-        _Section(tr('自建节点'), hint: tr('单独导入的节点，点一下就只用这一个节点')),
         own.isEmpty
             ? Panel(
                 child: Text(
@@ -458,7 +466,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
           ),
         ),
     ];
-    final details = detail == null ? const <Widget>[] : _details(detail);
+    final details = detail == null || detail.profile.isLibrary
+        ? const <Widget>[]
+        : _details(detail);
     final dropping = _canDropOnLibrary(_dragging);
     // Every part is built at once (no lazy list), so a scroll to any card
     // finds it.
@@ -567,7 +577,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         : lib != null && (lib.nodeCount ?? 0) > 0
         ? (c.canActivateProfile(lib) ? () => c.useProfile(lib.id) : null)
         : c.supports('library.ensure')
-        ? c.ensureLibrary
+        ? _openLibrarySettings
         : null;
     return DragTarget<_Drag>(
       onWillAcceptWithDetails: (x) => _canDropOnLibrary(x.data),
@@ -611,6 +621,17 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                     ),
                   ),
                   if (whole) Tag(tr('当前')),
+                  IconButton(
+                    key: const Key('v3-library-settings'),
+                    tooltip: tr('节点库设置'),
+                    isSelected: _librarySettings,
+                    icon: const Icon(Icons.tune_rounded),
+                    onPressed: c.busy
+                        ? null
+                        : _librarySettings
+                        ? () => setState(() => _librarySettings = false)
+                        : _openLibrarySettings,
+                  ),
                 ],
               ),
             ),
@@ -673,12 +694,14 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     bool off(String operation) => c.busy || !c.allows(operation);
     return [
       _Section(
-        detail.profile.name,
+        detail.profile.isLibrary ? tr('节点库设置') : detail.profile.name,
         hint: detail.urlOrigin.isEmpty
             ? null
             : tr('来源：{0}', [detail.urlOrigin]),
         action: TextButton.icon(
-          onPressed: off('compile.preview') ? null : c.previewSelected,
+          onPressed: off('compile.preview')
+              ? null
+              : () => c.previewSelected(detail.profile.id),
           icon: const Icon(Icons.fact_check_outlined, size: 18),
           label: Text(tr('预览编译')),
         ),
@@ -691,7 +714,6 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SelectableText(tr('计划：{0}', [preview.planId])),
                 Text(
                   tr('{0} 个节点，{1} 个策略组，{2} 条规则', [
                     preview.nodeCount,
@@ -745,7 +767,11 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         title: tr('规则来源'),
         children: [
           DropdownButton<String?>(
-            key: const Key('v3-rule-source-dropdown'),
+            key:
+                detail.profile.isLibrary &&
+                    c.selectedProfileDetail?.profile.isLibrary == false
+                ? const Key('v3-library-rule-source')
+                : const Key('v3-rule-source-dropdown'),
             isExpanded: true,
             underline: const SizedBox.shrink(),
             value: detail.ruleSource,
@@ -839,9 +865,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         ],
       ),
       if (detail.nodes.isNotEmpty)
-        _Group(
-          icon: Icons.dns_rounded,
-          title: tr('节点列表（{0}）', [detail.nodes.length]),
+        ExpansionTile(
+          initiallyExpanded: !detail.profile.isLibrary,
+          title: Text(tr('节点列表（{0}）', [detail.nodes.length])),
           children: [
             for (final n in detail.nodes)
               ListTile(
@@ -1227,7 +1253,7 @@ class _SubscriptionCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 8, right: 12),
                 child: Text(
-                  tr('上次更新失败（仍在用旧数据）：{0}', [p.lastError]),
+                  tr('上次更新失败（仍在用旧数据）：{0}', [v3ErrorText(p.lastError)]),
                   style: TextStyle(color: cs.error, fontSize: 12),
                 ),
               ),

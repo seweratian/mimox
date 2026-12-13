@@ -84,7 +84,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
     if (!mounted) return;
     if (!ok) {
       // mimoxd's reason: the field and the rule, never the value.
-      setState(() => _refused = c.lastError);
+      setState(() => _refused = c.displayError);
       return;
     }
     Navigator.pop(context, true);

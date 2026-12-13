@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 )
 
@@ -40,6 +41,20 @@ func (c *Coordinator) run(op *operation) {
 	c.finish(op, result)
 }
 
+func (plan *Candidate) preserveSelections(previous map[string]string) {
+	if len(previous) == 0 || len(plan.SelectorOptions) == 0 {
+		return
+	}
+	choices := make(map[string]string, len(previous))
+	maps.Copy(choices, plan.Selections)
+	for name, member := range previous {
+		if _, explicit := choices[name]; !explicit && slices.Contains(plan.SelectorOptions[name], member) {
+			choices[name] = member
+		}
+	}
+	plan.Selections = choices
+}
+
 func (c *Coordinator) deploy(op *operation) outcome {
 	req := op.request
 	candidate, err := c.planner(op.ctx, int64(req.Payload.ProfileID))
@@ -52,6 +67,9 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	}
 	if Counter(epoch) != req.CatalogEpoch {
 		return c.recover(op, "catalog", reject("StaleEpoch", "catalog epoch changed during plan preparation"), false)
+	}
+	if op.before != nil && op.before.ProfileID == int64(req.Payload.ProfileID) {
+		candidate.preserveSelections(op.before.Selections)
 	}
 	dep, err := c.driver.Prepare(op.ctx, candidate)
 	if err != nil {

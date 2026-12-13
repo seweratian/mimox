@@ -5,7 +5,7 @@
 # Usage:
 #   pwsh tools/build_v3_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-Version dev] [-SkipApk] [-Release]
 #
-# -Release builds app-release.apk for exactly the requested ABIs, signed with
+# -Release builds app-release.apk and individual ARM APKs for exactly the requested ABIs, signed with
 # the keystore from android/key.properties or the MIMOX_KEYSTORE_* variables
 # (see android/key.properties.example); Gradle refuses without them.
 #
@@ -14,7 +14,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('arm64-v8a', 'armeabi-v7a', 'x86_64')]
-    [string[]]$Abis = @('arm64-v8a'),
+    [string[]]$Abis = @('arm64-v8a','armeabi-v7a','x86_64'),
     [string]$NdkDir = '',
     [ValidateRange(26, 99)]
     [int]$MinSdk = 26,
@@ -84,6 +84,8 @@ if ($Release) {
     }
     $flutterArgs += "--target-platform=$($platforms -join ',')"
 }
+$split = $Release -and $Abis.Count -gt 1
+if ($split) { $flutterArgs += '--split-per-abi' }
 $savedGradleProp = [Environment]::GetEnvironmentVariable('ORG_GRADLE_PROJECT_mimoxV3ControlPlane')
 Push-Location -LiteralPath $root
 try {
@@ -100,6 +102,25 @@ finally {
 }
 
 $apk = Join-Path $root "build/app/outputs/flutter-apk/app-$mode.apk"
+if ($split) {
+    $releaseDir = Join-Path $root 'build/app/outputs/apk/release'
+    $metadata = Get-Content -Raw "$releaseDir/output-metadata.json" | ConvertFrom-Json
+    if (($metadata.elements.versionCode | Sort-Object -Unique | Measure-Object).Count -ne 1) {
+        throw "APK versions differ across ABIs"
+    }
+    Copy-Item -LiteralPath "$releaseDir/app-universal-release.apk" -Destination $apk
+    foreach ($abi in $Abis) {
+        $single = "$releaseDir/app-$abi-release.apk"
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($single)
+        try {
+            $names = $archive.Entries.FullName
+            if ($names -match "^lib/(?!$abi/)") { throw "Unexpected ABI in $single" }
+            foreach ($lib in 'libapp.so','libflutter.so','libmimox_core.so','libmimox_controlplane.so','libxray.so') {
+                if ($names -notcontains "lib/$abi/$lib") { throw "$single lacks $lib" }
+            }
+        } finally { $archive.Dispose() }
+    }
+}
 if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) {
     throw "Expected APK not found: $apk"
 }

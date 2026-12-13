@@ -44,7 +44,7 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
     if (!mounted) return;
     setState(() {
       if (ok) _confirmed.add(n.id);
-      _error = ok ? null : c.lastError;
+      _error = ok ? null : c.displayError;
     });
   }
 
@@ -60,7 +60,7 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
     try {
       now = await c.nodesOf(owner, [n.id]);
     } on V3ApiException catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = v3ErrorText(e.toString()));
       return;
     }
     if (mounted && now.length == 1 && !now.single.needsReview) {

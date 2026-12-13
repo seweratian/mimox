@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:mimox/l10n/l10n.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
@@ -80,6 +81,35 @@ void main() {
       ..proxyGroups = await api.proxies();
   });
   tearDown(() => c.dispose());
+  test('home respects profile order and follows the global selector', () {
+    V3ProxyGroup group(String name, String current, List<String> options) =>
+        V3ProxyGroup.fromJson({
+          'name': name,
+          'type': 'Selector',
+          'current': current,
+          'options': options,
+        });
+    c.proxyGroups = [
+      group('Domestic', 'DIRECT', ['DIRECT', 'Main']),
+      group('GLOBAL', 'Main', ['DIRECT', 'us', 'vir jp', 'Main', 'Domestic']),
+      group('Main', 'vir jp', ['us', 'vir jp']),
+    ];
+    expect(c.exitNode, 'vir jp');
+    c.managedSettings = {'mode': 'global'};
+    expect(c.exitNode, 'vir jp');
+    expect(c.homeLeaves, ['us', 'vir jp']);
+  });
+  test('visible errors follow the selected language', () {
+    final previous = L10n.english;
+    addTearDown(() => L10n.english = previous);
+    c.lastError = 'ProfileInUse: cannot delete';
+    L10n.english = false;
+    expect(c.displayError, contains('断开'));
+    L10n.english = true;
+    expect(c.displayError, contains('Disconnect'));
+    c.dismissError();
+    expect(c.displayError, isNull);
+  });
   test('automatic groups cannot hide a reachable manual route', () async {
     expect(await c.selectLeaf('B'), isTrue);
     expect(api.selections, ['manual', 'root']);

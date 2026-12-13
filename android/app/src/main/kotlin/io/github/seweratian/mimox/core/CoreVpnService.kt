@@ -46,6 +46,8 @@ import io.github.seweratian.mimox.v3.V3RenderedConfig
 import io.github.seweratian.mimox.v3.V3SessionApi
 import io.github.seweratian.mimox.v3.routeV3ActionStop
 import io.github.seweratian.mimox.v3.routeV3Revoke
+import java.io.File
+import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -92,6 +94,8 @@ class CoreVpnService : VpnService() {
             VpnService.prepare(this@CoreVpnService) == null
 
         override fun defaultXrayBinary(): String = xrayBinary()
+
+        override fun nativeSetMode(mode: String): String? = NativeCore.nativeSetMode(mode)
 
         override fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String? =
             NativeCore.nativeValidate(homeDir, configPath, xrayBin)
@@ -212,9 +216,32 @@ class CoreVpnService : VpnService() {
         }
     }
 
+    // On first launch the VPN cannot yet fetch rule data through itself.
+    // Publish complete files only, without replacing downloaded updates.
+    private fun seedGeoData() {
+        val dir = File(V3ControlPlaneBridge.dataDir(filesDir), "engine")
+        dir.mkdirs()
+        for (name in listOf("GeoSite.dat", "geoip.metadb")) {
+            val target = File(dir, name)
+            if (target.length() > 0) continue
+            val temp = File.createTempFile("geo", ".tmp", dir)
+            try {
+                assets.open(name).use { input -> temp.outputStream().use { input.copyTo(it) } }
+                if (!temp.renameTo(target)) throw IOException("Cannot install $name")
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+
     /** Must run on [v3Worker]. Starts libmimox_controlplane.so once and returns null on success. */
     private fun ensureV3ControlPlaneOnWorker(): String? {
         if (v3ControlPlaneStarted) return null
+        try {
+            seedGeoData()
+        } catch (e: IOException) {
+            return "Unable to initialize offline rule data"
+        }
         val host = getOrCreateV3Host()
         return when (val res = V3ControlPlaneBridge.start(filesDir, host, host.gate.current())) {
             is V3BridgeResult.Ok -> {
