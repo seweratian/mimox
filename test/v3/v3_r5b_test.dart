@@ -1,0 +1,302 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mimox/ui/theme.dart';
+import 'package:mimox/v3/v3_client.dart';
+import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_ui_prefs.dart';
+import 'package:mimox/v3/v3_advanced_settings_page.dart';
+import 'package:mimox/v3/v3_dns_page.dart';
+import 'package:mimox/v3/v3_dns_text.dart';
+import 'package:mimox/v3/v3_tools_page.dart';
+import 'package:mimox/v3/v3_logs_page.dart';
+import 'package:mimox/v3/v3_earth_page.dart';
+
+class _Api implements V3Api {
+  final calls = <String>[];
+  final settingsMap = <String, dynamic>{
+    'delayConcurrency': 2,
+    'delayTestUrl': 'https://example.org/',
+    'delayTimeoutMs': 1250,
+    'mixedPort': 7890,
+    'advanced': <String, dynamic>{'unknown': 1},
+  };
+  int running = 0, peak = 0;
+  bool retry = true;
+  @override
+  Future<int> delay(String name, {String url = '', int timeoutMs = 0}) async {
+    running++;
+    if (running > peak) peak = running;
+    calls.add('$name $url $timeoutMs');
+    await Future<void>.delayed(const Duration(milliseconds: 3));
+    running--;
+    if (retry) {
+      retry = false;
+      throw V3ApiException(429, 'ProbeBusy', '');
+    }
+    return 11;
+  }
+
+  @override
+  Future<Map<String, dynamic>> updateSettings(
+    Map<String, Object?> patch,
+  ) async {
+    calls.add(patch.keys.join(','));
+    settingsMap.addAll(patch);
+    return {...settingsMap};
+  }
+
+  @override
+  Future<V3Preview> preview(String id) async => V3Preview.fromJson({
+    'profileId': id,
+    'catalogEpoch': '1',
+    'planId': 'plan',
+    'nodes': [
+      {'name': 'opaque', 'id': '9007199254740993'},
+    ],
+  });
+  @override
+  Future<String> country(String id, {bool allowDoh = false}) async {
+    calls.add('$id $allowDoh');
+    return 'US';
+  }
+
+  @override
+  Future<String> dnsStatus({String? nodeId}) async {
+    calls.add('dns $nodeId');
+    return nodeId == null ? 'not_probed' : 'suspected_hijack';
+  }
+
+  @override
+  Future<V3ProfileDetail> profileDetail(String id) async =>
+      V3ProfileDetail.fromJson({
+        'profile': {'id': id},
+        'nodes': [
+          {'id': '5', 'name': 'My node'},
+          {'id': '6', 'name': 'IP node', 'ipFamily': 'v6'},
+        ],
+      });
+  @override
+  Future<LogPage> logs(String after) async {
+    calls.add('log $after');
+    return LogPage.fromJson({
+      'deploymentId': 'D',
+      'next': after == '0' ? '1' : '2',
+      'reset': after != '0',
+      'entries': [
+        {
+          'level': 'info',
+          'timeMs': '1',
+          'message': after == '0' ? 'sample' : 'replacement',
+        },
+      ],
+    });
+  }
+
+  @override
+  Future<String> rawConfig(String id, {bool redact = true}) async {
+    calls.add('raw $redact');
+    return redact ? 'hidden' : 'sensitive';
+  }
+
+  @override
+  Future<ToolVersions> versions() async => ToolVersions.fromJson({
+    'engines': {'mihomo': 'v1'},
+    'installed': {'mihomo': 'unverified'},
+  });
+  @override
+  Future<GeoStatus> geoStatus() async => GeoStatus.fromJson({
+    'files': [
+      {'name': 'GeoSite.dat', 'size': '0', 'modifiedMs': '0'},
+    ],
+  });
+  @override
+  Future<GeoStatus> updateGeo({String? name}) async {
+    calls.add('update');
+    return geoStatus();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Widget app(Widget page) => MaterialApp(
+  theme: buildMimoTheme(Brightness.light, palette: V3UiPrefs().palette),
+  home: page,
+);
+V3Snapshot snapshot() => V3Snapshot.fromJson({
+  'status': 'Active',
+  'eventSeq': '0',
+  'generation': '1',
+  'catalogEpoch': '1',
+  'active': {'profileId': '1', 'deploymentId': 'D', 'planId': 'plan'},
+});
+void main() {
+  late _Api api;
+  late V3Controller c;
+  setUp(() {
+    api = _Api();
+    c = V3Controller(api)
+      ..hello = V3Hello.fromJson({
+        'operations': [
+          'settings.set',
+          'node.location',
+          'compile.preview',
+          'session.logs',
+          'dns_guard.status',
+          'session.delay',
+          'system.versions',
+          'geodata.status',
+          'geodata.update',
+        ],
+      })
+      ..managedSettings = api.settingsMap
+      ..selectedProfileId = '1'
+      ..profiles = [
+        const V3Profile(id: '1', name: 'Sample', kind: 'subscription'),
+      ];
+  });
+  tearDown(() => c.dispose());
+
+  test('probe concurrency, busy retries and defaults', () async {
+    await c.testBatch(['A', 'B', 'C', 'B', 'D']);
+    expect(api.peak, 2);
+    expect(api.calls, hasLength(5));
+    expect(
+      api.calls.every((s) => s.endsWith('https://example.org/ 1250')),
+      isTrue,
+    );
+    expect(c.delays.length, 4);
+    expect(c.testing, isEmpty);
+  });
+  test('location uses compiled IDs and does not opt in to DoH', () async {
+    c.sessionSnapshot = snapshot();
+    expect(await c.locateNodes(['opaque', 'missing']), 1);
+    expect(api.calls.single, '9007199254740993 false');
+    expect(groupByRegion(['opaque'], c).single.id, 'US');
+    c.resetLocations();
+    expect(c.countryOf('opaque'), isNull);
+  });
+  test('DNS objects accept presets and block YAML, reject malformed input', () {
+    for (final preset in DnsPreset.values) {
+      expect(dnsPresetConfig(preset)['enable'], true);
+    }
+    expect(
+      parseDnsText(
+        'enable: true\nnameserver:\n  - https://dns.example/dns-query\nfallback-filter:\n  geoip: true',
+      )['nameserver'],
+      ['https://dns.example/dns-query'],
+    );
+    for (final text in [
+      '{}',
+      '[]',
+      'enable: false',
+      '{"nameserver":null}',
+      'key: &ref',
+      'broken',
+      'a: 1\na: 2',
+    ]) {
+      expect(() => parseDnsText(text), throwsFormatException);
+    }
+  });
+  test('clipboard masks credentials, tokens and share URIs', () {
+    for (final text in [
+      'https://hidden@host',
+      'ss://hidden',
+      'vmess://hidden',
+      '?token=hidden',
+      'Authorization: Bearer hidden',
+      'password=hidden',
+    ]) {
+      expect(redactLog(text), isNot(contains('hidden')));
+    }
+  });
+  testWidgets('advanced flag clears without dropping unrelated keys', (
+    t,
+  ) async {
+    await t.pumpWidget(app(AdvancedSettingsPage(c)));
+    await t.pumpAndSettle();
+    final flag = find.text('统一延迟');
+    await t.ensureVisible(flag);
+    await t.pumpAndSettle();
+    await t.tap(flag);
+    await t.pumpAndSettle();
+    expect(c.managedSettings['advanced']['unified-delay'], true);
+    await t.longPress(flag);
+    await t.pumpAndSettle();
+    expect(c.managedSettings['advanced'], {'unknown': 1});
+  });
+  testWidgets('DNS guard asks before probing, repair stays a draft', (t) async {
+    await t.pumpWidget(app(DnsPage(c)));
+    await t.pumpAndSettle();
+    await t.tap(find.text('检测'));
+    await t.pumpAndSettle();
+    expect(find.text('IP node'), findsNothing);
+    await t.tap(find.text('My node'));
+    await t.pumpAndSettle();
+    expect(api.calls, ['dns null']);
+    await t.tap(find.text('确定'));
+    await t.pumpAndSettle();
+    expect(api.calls.last, 'dns 5');
+    await t.tap(find.text('仅替换节点解析为国内 DoH'));
+    await t.pumpAndSettle();
+    expect(api.calls, hasLength(2));
+    await t.scrollUntilVisible(
+      find.text('保存 DNS'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('保存 DNS'));
+    await t.pumpAndSettle();
+    expect(
+      c.managedSettings['dns']['proxy-server-nameserver'],
+      contains('https://doh.pub/dns-query'),
+    );
+  });
+  testWidgets('logs pause and resume after the last cursor', (t) async {
+    c.sessionSnapshot = snapshot();
+    await t.pumpWidget(app(LogsPage(c)));
+    await t.pump();
+    expect(api.calls, ['log 0']);
+    expect(find.textContaining('sample'), findsOneWidget);
+    await t.tap(find.byTooltip('暂停'));
+    await t.pump(const Duration(seconds: 2));
+    expect(api.calls, hasLength(1));
+    await t.tap(find.byTooltip('继续'));
+    await t.pump(const Duration(seconds: 1));
+    expect(api.calls.last, 'log 1');
+    await t.pump();
+    expect(find.textContaining('sample'), findsNothing);
+    expect(find.textContaining('replacement'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('raw config starts masked and remasks on demand', (t) async {
+    await t.pumpWidget(app(RunningConfigPage(c)));
+    await t.pumpAndSettle();
+    expect(api.calls, ['raw true']);
+    await t.tap(find.byTooltip('显示敏感字段'));
+    await t.pumpAndSettle();
+    expect(api.calls, hasLength(1));
+    await t.tap(find.text('确定'));
+    await t.pumpAndSettle();
+    expect(api.calls.last, 'raw false');
+    await t.tap(find.byTooltip('打码'));
+    await t.pumpAndSettle();
+    expect(api.calls.last, 'raw true');
+    expect(find.text('sensitive'), findsNothing);
+  });
+  testWidgets('readonly remote sees status without admin controls', (t) async {
+    final remote = V3Controller(api, remote: true)
+      ..hello = V3Hello.fromJson({
+        'operations': ['geodata.status', 'system.versions'],
+      });
+    addTearDown(remote.dispose);
+    await t.pumpWidget(app(ToolsPage(remote)));
+    await t.pumpAndSettle();
+    expect(find.text('GeoSite.dat'), findsOneWidget);
+    expect(find.text('未核验'), findsOneWidget);
+    for (final s in ['更新 GeoData', '日志', '诊断', '查看编译配置']) {
+      expect(find.text(s), findsNothing);
+    }
+  });
+}

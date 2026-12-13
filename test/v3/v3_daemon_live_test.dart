@@ -59,6 +59,35 @@ void main() {
       expect((await api.profiles()).map((p) => p.id), [profile.id]);
       final preview = await api.preview(profile.id);
       expect(preview.groups, contains('Main'));
+      final node = (await api.profileDetail(profile.id)).nodes.single;
+      expect(node.ipFamily, 'v4');
+      expect(preview.nodeIds['A'], node.id);
+      expect(await api.country(node.id), '');
+      expect(await api.dnsStatus(nodeId: node.id), 'not_applicable');
+      expect((await api.versions()).pins['mihomo'], 'v1.19.34');
+      expect((await api.geoStatus()).files, hasLength(2));
+      expect((await api.diagnostics()).take(4), [80, 75, 3, 4]);
+      expect(await api.rawConfig(profile.id), isNot(contains('127.0.0.1')));
+      expect(
+        await api.rawConfig(profile.id, redact: false),
+        contains('127.0.0.1'),
+      );
+      final probes = await api.updateSettings({
+        'delayTimeoutMs': 750,
+        'delayConcurrency': 3,
+        'delayTestUrl': 'https://example.com/check',
+      });
+      expect(probes['delayConcurrency'], 3);
+      await expectLater(
+        api.logs('0'),
+        throwsA(
+          isA<V3ApiException>().having(
+            (e) => e.code,
+            'code',
+            'SessionInactive',
+          ),
+        ),
+      );
 
       for (final set in RuleSet.values) {
         final rule = await api.saveRule(

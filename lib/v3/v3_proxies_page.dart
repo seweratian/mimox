@@ -82,6 +82,9 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
                   : _builtin.contains(m)
                   ? tr('内置')
                   : nodes[m]?.type ?? '',
+              familyOf: (m) => groupNames.contains(m) || _builtin.contains(m)
+                  ? ''
+                  : nodes[m]?.ipFamily ?? '',
               engineOf: (m) => switch (nodes[m]?.engine) {
                 null || '' => null,
                 final e => engineLabel(e),
@@ -295,6 +298,7 @@ class _GroupCard extends StatelessWidget {
     required this.members,
     required this.typeOf,
     required this.engineOf,
+    required this.familyOf,
     required this.isGroup,
     required this.open,
     required this.onToggle,
@@ -302,7 +306,7 @@ class _GroupCard extends StatelessWidget {
   final V3Controller c;
   final V3ProxyGroup g;
   final List<String> members;
-  final String Function(String member) typeOf;
+  final String Function(String member) typeOf, familyOf;
 
   /// Who runs a member node (its engine choice); null when unknown.
   final String? Function(String member) engineOf;
@@ -424,6 +428,7 @@ class _GroupCard extends StatelessWidget {
                                     name: mem,
                                     type: typeOf(mem),
                                     engine: engineOf(mem),
+                                    family: familyOf(mem),
                                     selected: mem == g.current,
                                     isGroup: isGroup(mem),
                                     delay: c.delayOf(mem),
@@ -455,6 +460,7 @@ class _MemberTile extends StatelessWidget {
     required this.name,
     required this.type,
     required this.engine,
+    required this.family,
     required this.selected,
     required this.isGroup,
     required this.delay,
@@ -462,7 +468,7 @@ class _MemberTile extends StatelessWidget {
     required this.onTap,
     required this.onTest,
   });
-  final String name, type;
+  final String name, type, family;
   final String? engine;
   final bool selected, isGroup, testing;
   final int? delay;
@@ -520,6 +526,10 @@ class _MemberTile extends StatelessWidget {
                             children: [
                               if (type.isNotEmpty)
                                 Tag(type, color: isGroup ? cs.tertiary : null),
+                              if (family.isNotEmpty) ...[
+                                const SizedBox(width: 4),
+                                Tag(family, color: cs.primary),
+                              ],
                               if (engine != null) ...[
                                 const SizedBox(width: 4),
                                 Tag(

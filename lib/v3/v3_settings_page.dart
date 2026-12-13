@@ -24,6 +24,9 @@ import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
 import 'v3_rules_page.dart';
 import 'v3_startup.dart';
+import 'v3_advanced_settings_page.dart';
+import 'v3_tools_page.dart';
+import 'v3_dns_page.dart';
 import 'v3_url_scheme.dart' show V3UrlSchemes;
 
 /// A detected legacy MimoX SQLite database candidate.
@@ -299,7 +302,23 @@ class _SettingsPageState extends State<V3SettingsPage> {
       value: s[key] == true,
       onChanged: c.busy || !c.allows('settings.set')
           ? null
-          : (v) => c.saveSettings({key: v}),
+          : (v) async {
+              if (key == 'allowLan' && v) {
+                final creds = await lanCredentials(
+                  context,
+                  s['lanUser'] as String?,
+                );
+                if (creds != null && mounted) {
+                  await c.saveSettings({
+                    key: true,
+                    'lanUser': creds.$1,
+                    'lanPassword': creds.$2,
+                  });
+                }
+              } else {
+                await c.saveSettings({key: v});
+              }
+            },
     );
     final mode = s['mode'] is String ? s['mode'] as String : 'rule';
     final caps = c.remote ? null : c.capabilities.privileged;
@@ -582,6 +601,43 @@ class _SettingsPageState extends State<V3SettingsPage> {
     final left = <Widget>[
       if (widget.prefs case final prefs?) _Appearance(prefs),
       general,
+      if (c.supports('settings.set') || hasTools(c))
+        SettingsGroup(
+          title: tr('工具'),
+          margin: _groupMargin,
+          children: [
+            if (c.supports('settings.set')) ...[
+              ListTile(
+                leading: icon(Icons.tune, Mimo.indigo),
+                title: Text(tr('高级设置')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => AdvancedSettingsPage(c)),
+                ),
+              ),
+              ListTile(
+                leading: icon(Icons.dns_rounded, Mimo.indigo),
+                title: Text(tr('DNS 与 TUN')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DnsPage(c)),
+                ),
+              ),
+            ],
+            if (hasTools(c))
+              ListTile(
+                leading: icon(Icons.handyman_outlined, Mimo.cyan),
+                title: Text(tr('工具箱')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => ToolsPage(c)),
+                ),
+              ),
+          ],
+        ),
       ?integration,
       if (c.supports('rule.list') || c.supports('proxifierRule.list'))
         SettingsGroup(
