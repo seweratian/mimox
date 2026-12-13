@@ -313,7 +313,7 @@ class AdvancedSettingsPage extends StatelessWidget {
         _Item(
           'port',
           tr('单独的 HTTP 端口'),
-          tr('除混合端口外再开一个只收 HTTP 的端口'),
+          tr('仅用于配置预览，运行时只开放本机混合端口'),
           _K.number,
           defaultLabel: tr('不开'),
           reconnect: true,
@@ -321,7 +321,7 @@ class AdvancedSettingsPage extends StatelessWidget {
         _Item(
           'socks-port',
           tr('单独的 SOCKS5 端口'),
-          tr('除混合端口外再开一个只收 SOCKS5 的端口'),
+          tr('仅用于配置预览，运行时只开放本机混合端口'),
           _K.number,
           defaultLabel: tr('不开'),
           reconnect: true,
@@ -518,10 +518,14 @@ class AdvancedSettingsPage extends StatelessWidget {
                 SwitchListTile(
                   secondary: icon(Icons.wifi_tethering_rounded, Mimo.indigo),
                   title: Text(tr('允许局域网连接')),
+                  isThreeLine: true,
                   subtitle: Text(
-                    st.allowLan
-                        ? tr('已开启，用户名 {0}', [st.lanUser])
-                        : tr('开启时必须设置用户名和密码'),
+                    [
+                      tr('仅用于配置预览，运行时只开放本机混合端口'),
+                      st.allowLan
+                          ? tr('已开启，用户名 {0}', [st.lanUser])
+                          : tr('开启时必须设置用户名和密码'),
+                    ].join('\n'),
                   ),
                   value: st.allowLan,
                   onChanged: (v) async {

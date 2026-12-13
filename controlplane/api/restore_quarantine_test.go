@@ -62,7 +62,6 @@ func assertQuarantined(t *testing.T, srv *Server, backup []byte) {
 		{http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "new", Content: []byte(journalFixture)}},
 		{http.MethodPut, "/v1/settings", json.RawMessage(`{"mixedPort":1090}`)},
 		{http.MethodGet, "/v1/profiles", nil},
-		{http.MethodPost, "/v1/migration/legacy", LegacyMigrationRequest{DBPath: filepath.Join(t.TempDir(), "legacy.db")}},
 	} {
 		if status, code := send(srv, c.method, c.path, c.payload); status != http.StatusServiceUnavailable || code != "RecoveryRequired" {
 			t.Errorf("%s %s while quarantined: HTTP %d %s", c.method, c.path, status, code)

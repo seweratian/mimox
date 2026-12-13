@@ -33,12 +33,11 @@ func (s *Server) inspect(w http.ResponseWriter, r *http.Request) {
 	}
 	pending := false
 	if snapshot.Status == session.Active && snapshot.Active != nil {
-		status, err := s.store.SubscriptionRefreshStatus(r.Context(), int64(snapshot.Active.ProfileID))
+		pending, err = s.store.HasPendingRefresh(r.Context(), snapshot.Active.ID)
 		if err != nil {
 			transportError(w, err)
 			return
 		}
-		pending = status.PendingDeployment == snapshot.Active.ID
 	}
 	respond(w, http.StatusOK, struct {
 		session.Snapshot

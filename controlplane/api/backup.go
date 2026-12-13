@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/archive"
@@ -43,7 +44,7 @@ func (s *Server) backupBytes(w http.ResponseWriter, ctx context.Context, passphr
 		transportError(w, err)
 		return nil
 	}
-	data, err := archive.Export(ctx, s.store, archive.Options{Settings: settings, Passphrase: passphrase})
+	data, err := archive.Export(ctx, s.store, archive.Options{Settings: settings, Passphrase: passphrase, MihomoHome: s.geoDir()})
 	if err != nil {
 		transportError(w, err)
 		return nil
@@ -94,6 +95,10 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		return
 	}
 	settings, err := decodePreferences(prepared.Settings())
+	if err == nil {
+		// Fail before stopping the session or crossing the SQLite commit point.
+		_, err = encodeSettings(settings)
+	}
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, "ArchiveRejected", "archive contains invalid portable settings")
 		return
@@ -119,6 +124,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		BeforeEpoch:    beforeEpoch,
 		BeforeSettings: s.settings.snapshot().raw,
 		TargetSettings: settings.raw,
+		AndroidCache:   s.geoDir() == filepath.Join(s.store.DataDir(), "engine"),
 	}
 	if err := s.settings.writeJournal(journal); err != nil {
 		fail(w, http.StatusInternalServerError, "RestoreJournalFailed", "could not record the restore")
@@ -128,6 +134,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		return
 	}
 	committed, applyErr := prepared.Apply(ctx, s.store, archive.Options{
+		MihomoHome: journal.cacheHome(s.store.DataDir()),
 		// The staged names join the journal before any file is created,
 		// so a crash at any point leaves nothing RecoverRestore misses.
 		OnStage: func(stage archive.RestoreStage) error {

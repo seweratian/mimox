@@ -19,8 +19,6 @@ object CoreProtocol {
     const val ACTION_REFRESH_NOTIFICATION = "io.github.seweratian.mimox.core.REFRESH_NOTIFICATION"
     // Backup restore: invalidate cached config/options so tile/boot never start a pre-restore snapshot.
     const val ACTION_CLEAR_SNAPSHOT = "io.github.seweratian.mimox.core.CLEAR_SNAPSHOT"
-    // Tile -> MainActivity: connect from the foreground (the background start was refused).
-    const val ACTION_TILE_CONNECT = "io.github.seweratian.mimox.TILE_CONNECT"
     // Bind action for the state Messenger (distinct from VpnService.SERVICE_INTERFACE)
     const val ACTION_BIND_STATE = "io.github.seweratian.mimox.core.BIND_STATE"
     // V3 control plane actions (opt-in; never triggered by default builds)

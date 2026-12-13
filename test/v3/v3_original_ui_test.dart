@@ -220,12 +220,7 @@ Future<void> _pump(
           palette: prefs.palette,
           space: prefs.space,
         ),
-        home: V3Workbench(
-          controller: c,
-          legacyDetector: () async => const [],
-          remoteTargets: targets,
-          prefs: prefs,
-        ),
+        home: V3Workbench(controller: c, remoteTargets: targets, prefs: prefs),
       ),
     ),
   );
@@ -516,11 +511,11 @@ void main() {
       expect(find.byKey(const Key('v3-conn-close-c1')), findsOneWidget);
 
       await open('settings');
+      expect(find.byKey(const Key('v3-legacy-migrate')), findsNothing);
       expect(find.byType(SettingsGroup), findsAtLeastNWidgets(4));
       for (final key in ['v3-appearance', 'v3-palette', 'v3-language']) {
         expect(find.byKey(Key(key)), findsOneWidget, reason: key);
       }
-      await tester.ensureVisible(find.byKey(const Key('v3-legacy-migrate')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });

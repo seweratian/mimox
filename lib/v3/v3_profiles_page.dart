@@ -1987,7 +1987,6 @@ int _addSaturating(int a, int b) => a > (-1 >>> 1) - b ? -1 >>> 1 : a + b;
 
 /// The bytes of a file to import, or null with nothing read when it is
 /// past [limit] or its length is unknown.
-@visibleForTesting
 Future<List<int>?> readImportFile(PlatformFile file, int limit) async {
   final length = await file.length();
   if (length == null || length > limit) return null;

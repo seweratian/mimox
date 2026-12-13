@@ -132,13 +132,13 @@ class V3AndroidVpnPrefsTest {
         assertFalse(V3AndroidFiles.bootConnect(dir))
 
         assertEquals(null, V3AndroidFiles.lastProfile(dir))
-        V3AndroidFiles.setLastProfile(dir, "42")
-        assertEquals("42", V3AndroidFiles.lastProfile(dir))
+        V3AndroidFiles.setLastProfile(dir, "42", "3")
+        assertEquals(V3AndroidFiles.LastProfile("42", "3"), V3AndroidFiles.lastProfile(dir))
         try {
-            V3AndroidFiles.setLastProfile(dir, "../x")
+            V3AndroidFiles.setLastProfile(dir, "../x", "3")
             fail("accepted an invalid id")
         } catch (e: IllegalArgumentException) {
-            assertEquals("42", V3AndroidFiles.lastProfile(dir))
+            assertEquals(V3AndroidFiles.LastProfile("42", "3"), V3AndroidFiles.lastProfile(dir))
         }
     }
 
@@ -185,6 +185,6 @@ class V3AndroidVpnPrefsTest {
         write("android-last-profile", "7".repeat(V3AndroidFiles.LAST_PROFILE_LIMIT + 1))
         assertEquals(null, V3AndroidFiles.lastProfile(tmp.root))
         write("android-last-profile", "42" + " ".repeat(V3AndroidFiles.LAST_PROFILE_LIMIT - 2))
-        assertEquals("42", V3AndroidFiles.lastProfile(tmp.root))
+        assertEquals(null, V3AndroidFiles.lastProfile(tmp.root))
     }
 }

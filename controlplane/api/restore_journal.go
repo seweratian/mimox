@@ -22,6 +22,9 @@ import (
 // settings, so none exports or overwrites it.
 const restoreJournalName = "restore-journal.json"
 
+// Two settings snapshots plus bounded stage metadata.
+const maxJournalBytes = 3 * maxSettingsBytes
+
 // restoreJournal records both sides of a restore. The SQLite commit, which
 // moves the catalog epoch past BeforeEpoch, is the single dividing line:
 // before it the previous settings and files stand, after it the target
@@ -32,6 +35,7 @@ type restoreJournal struct {
 	BeforeEpoch    int64                 `json:"beforeEpoch"`
 	BeforeSettings catalog.Config        `json:"beforeSettings"`
 	TargetSettings catalog.Config        `json:"targetSettings"`
+	AndroidCache   bool                  `json:"androidCache,omitempty"`
 	Stage          *archive.RestoreStage `json:"stage,omitempty"`
 }
 
@@ -75,14 +79,26 @@ func (s *Server) restorePending(w http.ResponseWriter) bool {
 // as a killed process would: nothing after it runs.
 var restoreCrashPoint func(stage string) bool
 
+// A journal may select only the two fixed host directories. Older
+// journals always used the default, including on Android.
+func (j restoreJournal) cacheHome(root string) string {
+	if j.AndroidCache {
+		return filepath.Join(root, "engine")
+	}
+	return ""
+}
+
 func (s *Settings) journalPath() string {
 	return filepath.Join(filepath.Dir(s.path), restoreJournalName)
 }
 
 func (s *Settings) writeJournal(j restoreJournal) error {
-	data, err := json.MarshalIndent(j, "", "  ")
+	data, err := json.Marshal(j)
 	if err != nil {
 		return fmt.Errorf("encode restore journal: %w", err)
+	}
+	if len(data)+1 > maxJournalBytes {
+		return errors.New("restore journal exceeds size limit")
 	}
 	return localhost.WritePrivate(s.journalPath(), append(data, '\n'))
 }
@@ -108,9 +124,12 @@ func RecoverRestore(ctx context.Context, store *catalog.Store, settings *Setting
 	if err != nil {
 		return fmt.Errorf("open restore journal: %w", err)
 	}
-	data, readErr := io.ReadAll(io.LimitReader(f, 2*maxSettingsBytes+4096))
+	data, readErr := io.ReadAll(io.LimitReader(f, maxJournalBytes+1))
 	if err := errors.Join(readErr, f.Close()); err != nil {
 		return fmt.Errorf("read restore journal: %w", err)
+	}
+	if len(data) > maxJournalBytes {
+		return errors.New("restore journal exceeds size limit")
 	}
 	var j restoreJournal
 	if err := compiler.DecodeJSON(data, &j); err != nil {
@@ -138,7 +157,7 @@ func RecoverRestore(ctx context.Context, store *catalog.Store, settings *Setting
 	}
 	if j.Stage != nil {
 		// The files follow the catalog: undone before the commit, finished after.
-		if err := archive.RecoverStage(store.DataDir(), "", *j.Stage, epoch > j.BeforeEpoch); err != nil {
+		if err := archive.RecoverStage(store.DataDir(), j.cacheHome(store.DataDir()), *j.Stage, epoch > j.BeforeEpoch); err != nil {
 			return fmt.Errorf("restore journal %s: settle the restored files: %w", path, err)
 		}
 	}

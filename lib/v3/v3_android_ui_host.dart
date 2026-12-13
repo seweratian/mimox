@@ -23,7 +23,7 @@ class V3AndroidUiHost {
   V3Controller? _controller;
   bool _background = false;
   Timer? _sleep;
-  String? _remembered;
+  (String, String)? _remembered;
   bool _disposed = false;
 
   bool get background => _background;
@@ -64,11 +64,16 @@ class V3AndroidUiHost {
   }
 
   void _onSession() {
-    final id = _controller?.sessionSnapshot?.active?.profileId;
-    if (id != null && id != _remembered) {
-      _remembered = id;
+    final snapshot = _controller?.sessionSnapshot;
+    final id = snapshot?.active?.profileId;
+    if (id != null &&
+        snapshot != null &&
+        (id, snapshot.catalogEpoch) != _remembered) {
+      _remembered = (id, snapshot.catalogEpoch);
       unawaited(
-        platform.rememberProfile(id).catchError((Object _) {
+        platform.rememberProfile(id, snapshot.catalogEpoch).catchError((
+          Object _,
+        ) {
           // Only the tiles' choice; the next session tries again.
           _remembered = null;
         }),

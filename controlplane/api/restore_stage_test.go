@@ -259,3 +259,36 @@ func TestRestoreRollbackFailureKeepsTheJournal(t *testing.T) {
 	}
 	assertRestoreState(t, srv.store, settings, 23333, 2, before)
 }
+
+type androidCacheRuntime struct {
+	RuntimeReader
+	dir string
+}
+
+func (a androidCacheRuntime) GeoDirectory() string { return a.dir }
+func TestAndroidCacheRecovery(t *testing.T) {
+	srv, store, _, _ := restoreFixture(t)
+	dir := filepath.Join(store.DataDir(), "engine")
+	srv.runtime = androidCacheRuntime{dir: dir}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "provider.yaml")
+	write := func(v string) {
+		if err := os.WriteFile(path, []byte(v), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("archive")
+	backup := call(t, srv, "POST", "/v1/backup/export", BackupExportRequest{}, 200, nil)
+	write("local")
+	restoreCrashPoint = func(p string) bool { return p == "cache:provider.yaml:published" }
+	t.Cleanup(func() { restoreCrashPoint = nil })
+	call(t, srv, "POST", "/v1/backup/import", BackupImportRequest{Data: backup}, 503, nil)
+	if _, err := restart(t, srv, store); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "local" {
+		t.Fatalf("rollback: %q %v", b, err)
+	}
+}

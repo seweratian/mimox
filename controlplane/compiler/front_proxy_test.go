@@ -232,3 +232,25 @@ func TestFrontProxiesCannotBeTargeted(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticGroupsExcludeStaleMembers(t *testing.T) {
+	live, stale := int64(1), int64(2)
+	groups := []catalog.Group{}
+	for _, kind := range []string{"select", "url-test", "fallback", "load-balance"} {
+		groups = append(groups, catalog.Group{Name: kind, Spec: catalog.Config{"type": kind}, Members: []catalog.Member{{Node: &live}}})
+	}
+	g := generation{out: &Result{NameByNodeID: map[int64]string{1: "live", 2: "retired"}}}
+	var additions []catalog.Addition
+	names := map[string]bool{}
+	for _, group := range groups {
+		names[group.Name] = true
+		additions = append(additions, catalog.Addition{GroupName: group.Name, Member: catalog.Member{Node: &stale}, Head: true})
+	}
+	for _, row := range g.groups(groups, additions, names, map[int64]bool{stale: true}) {
+		group := asMap(row)
+		members := group["proxies"].([]string)
+		if !slices.Contains(members, "live") || slices.Contains(members, "retired") != (group["type"] == "select") {
+			t.Fatalf("members: %v", group)
+		}
+	}
+}

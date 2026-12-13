@@ -321,11 +321,7 @@ Future<void> _pump(WidgetTester tester, V3Controller c) async {
   await tester.pumpWidget(
     MaterialApp(
       theme: buildMimoTheme(Brightness.light, palette: p.palette),
-      home: V3Workbench(
-        controller: c,
-        legacyDetector: () async => const [],
-        prefs: p,
-      ),
+      home: V3Workbench(controller: c, prefs: p),
     ),
   );
   await tester.pumpAndSettle();

@@ -237,18 +237,8 @@ func (s *Store) DeleteOwnNode(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_picks WHERE node_id=?`, id); err != nil {
 			return fmt.Errorf("delete library pick: %w", err)
 		}
-		for _, table := range []string{"selections", "group_additions"} {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+`
-                WHERE CASE WHEN json_valid(member) THEN json_extract(member,'$.node') END = ?`, id); err != nil {
-				return fmt.Errorf("delete node references: %w", err)
-			}
-		}
-		// Borrow picks keep the rest of their members, in order.
-		if _, err := tx.ExecContext(ctx, `UPDATE borrow_group_map SET member_ids_json=(
-                SELECT json_group_array(j.value) FROM json_each(member_ids_json) j WHERE j.value IS NOT ?)
-            WHERE json_valid(member_ids_json) AND EXISTS(
-                SELECT 1 FROM json_each(member_ids_json) j WHERE j.type='integer' AND j.value=?)`, id, id); err != nil {
-			return fmt.Errorf("delete borrow references: %w", err)
+		if err := removeNodeReferences(ctx, tx, "id", id); err != nil {
+			return err
 		}
 		return changeRow(ctx, tx, `DELETE FROM nodes WHERE id=?`, id)
 	})

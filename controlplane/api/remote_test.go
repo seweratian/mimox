@@ -150,7 +150,6 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"GET", "/v1/nodes/export?nodeId=1", "", ""},
 
 		{"POST", "/v1/daemon/shutdown", "", ""},
-		{"POST", "/v1/migration/legacy", `{"dbPath":"/etc/passwd"}`, ""},
 		{"GET", "/v1/remote/status", "", ""},
 		{"GET", "/v1/remote/tokens", "", ""},
 		{"POST", "/v1/remote/tokens", `{"name":"x","role":"admin"}`, ""},
@@ -221,7 +220,7 @@ func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 	// Locally hello is unchanged: no remote fields, every operation.
 	body := call(t, f.srv, http.MethodGet, "/v1/hello", nil, http.StatusOK, nil)
 	if bytes.Contains(body, []byte(`"remote"`)) || bytes.Contains(body, []byte(`"role"`)) ||
-		!bytes.Contains(body, []byte("apps.scan")) || !bytes.Contains(body, []byte("daemon.shutdown")) || !bytes.Contains(body, []byte("migration.legacy")) {
+		!bytes.Contains(body, []byte("apps.scan")) || !bytes.Contains(body, []byte("daemon.shutdown")) || bytes.Contains(body, []byte("migration.legacy")) {
 		t.Fatalf("local hello changed: %s", body)
 	}
 }

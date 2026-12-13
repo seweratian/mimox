@@ -47,7 +47,11 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	}
 	proxies, inbounds, outbounds, routing := []any{}, []any{}, []any{}, []any{}
 	var chained []chainedNode
+	stale := map[int64]bool{}
 	for _, node := range in.nodes {
+		if node.stale {
+			stale[node.id] = true
+		}
 		name := strings.TrimSpace(node.name)
 		if name == "" {
 			name = fmt.Sprintf("节点 %d", node.id)
@@ -146,7 +150,7 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	if len(inbounds) > 0 {
 		g.plugin = catalog.Config{"log": catalog.Config{"loglevel": "warning"}, "inbounds": inbounds, "outbounds": outbounds, "routing": catalog.Config{"rules": routing}}
 	}
-	resolved := g.groups(groups, in.additions, names)
+	resolved := g.groups(groups, in.additions, names, stale)
 	rules := policy.AppendRules(append(append([]string{}, in.layers.PrependRules...), in.layers.Rules...), in.layers.AppendRules)
 	targets := map[string]bool{}
 	for n := range names {
@@ -298,7 +302,7 @@ func mtu(v any) int64 {
 	return n
 }
 
-func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition, names map[string]bool) []any {
+func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition, names map[string]bool, stale map[int64]bool) []any {
 	byGroup := map[string][]catalog.Addition{}
 	orphaned := []catalog.Addition{}
 	for _, a := range additions {
@@ -332,8 +336,14 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 				edges[name] = append(edges[name], *m.Group)
 			}
 		}
+		kind := text(row.Spec["type"])
+		automatic := kind == "url-test" || kind == "fallback" || kind == "load-balance"
+		seen := map[string]bool{}
 		add := func(ref catalog.Member) {
 			if ref.Node != nil {
+				if automatic && stale[*ref.Node] {
+					return
+				}
 				if _, ok := g.out.NameByNodeID[*ref.Node]; !ok {
 					g.warn(sourceLayer, "策略组「%s」引用的节点 #%d 已不存在，已跳过", name, *ref.Node)
 					return
@@ -347,7 +357,8 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 				g.fail("策略组「%s」引用了不存在的策略组「%s」", name, *member)
 				return
 			}
-			if *member != name && !slices.Contains(members, *member) {
+			if *member != name && !seen[*member] {
+				seen[*member] = true
 				members = append(members, *member)
 			}
 		}

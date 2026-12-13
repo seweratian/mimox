@@ -91,11 +91,29 @@ func sameString(a, b *string) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
+// Remove JSON references before deleting a node or an entire source. Keep
+// other picks in their original order. The filter is always a fixed SQL column.
+func removeNodeReferences(ctx context.Context, tx *sql.Tx, column string, id int64) error {
+	removed := `WITH removed AS (SELECT id FROM nodes WHERE ` + column + `=?) `
+	for _, table := range []string{"selections", "group_additions"} {
+		if _, err := tx.ExecContext(ctx, removed+`DELETE FROM `+table+`
+    WHERE CASE WHEN json_valid(member) THEN json_extract(member,'$.node') END IN removed`, id); err != nil {
+			return fmt.Errorf("delete node references: %w", err)
+		}
+	}
+	_, err := tx.ExecContext(ctx, removed+`UPDATE borrow_group_map SET member_ids_json=(
+     SELECT json_group_array(j.value) FROM json_each(member_ids_json) j WHERE j.value NOT IN removed)
+   WHERE mode='pick' AND json_valid(member_ids_json) AND EXISTS(
+     SELECT 1 FROM json_each(member_ids_json) j WHERE j.value IN removed)`, id)
+	return err
+}
+
 // DeleteProfile removes a source and releases references from other profiles.
 func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
-	return s.Write(ctx, func(tx *sql.Tx) error {
+	var previous *string
+	err := s.Write(ctx, func(tx *sql.Tx) error {
 		var kind string
-		if err := tx.QueryRowContext(ctx, `SELECT kind FROM profiles WHERE id=?`, id).Scan(&kind); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT kind,raw_rel_path FROM profiles WHERE id=?`, id).Scan(&kind, &previous); err != nil {
 			return err
 		}
 		if kind == "library" {
@@ -104,15 +122,15 @@ func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET rule_source='template:bypass_cn' WHERE rule_source=?`, fmt.Sprintf("borrow:%d", id)); err != nil {
 			return fmt.Errorf("reset deleted lender: %w", err)
 		}
-		for _, table := range []string{"selections", "group_additions"} {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+`
-                WHERE CASE WHEN json_valid(member) THEN json_extract(member,'$.node') END
-                IN (SELECT id FROM nodes WHERE owner_profile=?)`, id); err != nil {
-				return fmt.Errorf("delete profile references: %w", err)
-			}
+		if err := removeNodeReferences(ctx, tx, "owner_profile", id); err != nil {
+			return err
 		}
 		return changeRow(ctx, tx, `DELETE FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id)
 	})
+	if err == nil {
+		s.discardRaw(ctx, id, previous)
+	}
+	return err
 }
 
 // SetNodePatch replaces the stored merge patch. A nil patch clears it.
@@ -321,7 +339,7 @@ func validateRuleSource(ctx context.Context, tx *sql.Tx, profileID int64, raw *s
 		return nil
 	}
 	lender, err := borrowID((*raw)[7:])
-	if err != nil || lender == profileID {
+	if err != nil || lender <= 0 || lender == profileID || *raw != fmt.Sprintf("borrow:%d", lender) {
 		return fmt.Errorf("invalid borrow lender ID")
 	}
 	if _, err := loadProfile(ctx, tx, lender, true); err != nil {

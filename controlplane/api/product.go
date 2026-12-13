@@ -315,7 +315,7 @@ func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if state.Operation != nil || state.Status == session.Recovering || state.Status == session.Degraded ||
-		state.Active != nil && state.Active.ProfileID == id {
+		s.usesSource(r.Context(), state.Active, int64(id)) {
 		fail(w, http.StatusConflict, "ProfileInUse", "profile cannot be deleted during an active or unsettled session")
 		return
 	}

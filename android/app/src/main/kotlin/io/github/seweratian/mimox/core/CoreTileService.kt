@@ -22,7 +22,7 @@ import io.github.seweratian.mimox.v3.V3AndroidFiles
  *
  * Vendor systems (HyperOS / MIUI, ColorOS, OriginOS, …) may refuse a
  * foreground service started from the background, or need the VPN consent
- * again: then the tile opens MimoX with [ACTION_TILE_CONNECT], and the app,
+ * again: then the tile opens MimoX with [TileConnectActivity], and the app,
  * now in the foreground, asks for consent if needed and connects.
  */
 class CoreTileService : TileService() {
@@ -79,8 +79,8 @@ class CoreTileService : TileService() {
     }
 
     private fun openApp(connect: Boolean) {
-        val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (connect) i.action = CoreProtocol.ACTION_TILE_CONNECT
+        val i = Intent(this, if (connect) TileConnectActivity::class.java else MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startActivityAndCollapse(

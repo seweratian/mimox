@@ -169,7 +169,6 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            handleTileConnect(intent)
             handleDeepLink(intent)
         }
     }
@@ -194,7 +193,6 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleTileConnect(intent)
         handleDeepLink(intent)
     }
 
@@ -211,30 +209,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /**
-     * A tile or the card could not connect from the background (vendor
-     * restrictions, or the VPN consent is missing): ask for consent here if
-     * needed, then `:core` connects V3 with the profile its last session ran.
-     * Without one the app just opens, for the user to connect.
-     */
-    private fun handleTileConnect(i: Intent?) {
-        if (i?.action != CoreProtocol.ACTION_TILE_CONNECT) return
-        i.action = Intent.ACTION_MAIN
-        if (V3AndroidFiles.lastProfile(filesDir) == null) return
-        val consent = VpnService.prepare(this)
-        if (consent == null) {
-            startV3Connect()
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityForResult(consent, REQ_TILE_VPN)
-        }
-    }
-
-    private fun startV3Connect() {
-        runCatching {
-            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_V3_CONNECT))
-        }.onFailure { Log.w(SESSION_TAG, "V3 connect from a tile: $it") }
-    }
     private var pendingResult: MethodChannel.Result? = null
     private var pendingV3VpnResult: MethodChannel.Result? = null
 
@@ -491,7 +465,6 @@ class MainActivity : FlutterActivity() {
                     main.post { result.success(png) }
                 }
             }
-            "installApk" -> result.success(installApk(call.argument<String>("path")))
             "listApps" -> io.execute {
                 val apps = listApps()
                 main.post { result.success(apps) }
@@ -812,10 +785,6 @@ class MainActivity : FlutterActivity() {
         awaitingResult = false
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_TILE_VPN) {
-            if (resultCode == RESULT_OK) startV3Connect()
-            return
-        }
         if (requestCode == REQ_V3_VPN) {
             val result = pendingV3VpnResult
             pendingV3VpnResult = null
@@ -887,7 +856,9 @@ class MainActivity : FlutterActivity() {
             "rememberProfile" -> {
                 val id = call.argument<String>("profileId")?.takeIf(V3AndroidFiles::isProfileId)
                     ?: return result.error("bad_args", "invalid profile id", null)
-                onIo(result) { V3AndroidFiles.setLastProfile(filesDir, id).let { null } }
+                val epoch = call.argument<String>("catalogEpoch")?.takeIf(V3AndroidFiles::isProfileId)
+                    ?: return result.error("bad_args", "invalid catalog epoch", null)
+                onIo(result) { V3AndroidFiles.setLastProfile(filesDir, id, epoch).let { null } }
             }
             // The channel says "card" for the native control card.
             "getCardMode" -> result.success(
@@ -1119,7 +1090,6 @@ class MainActivity : FlutterActivity() {
         private const val REQ_VPN = 1001
         private const val REQ_NOTIFY = 1002
         private const val REQ_V3_VPN = 1003
-        private const val REQ_TILE_VPN = 1004
         /** At most this many apps are listed for the per-app page. */
         private const val MAX_APPS = 5000
     }

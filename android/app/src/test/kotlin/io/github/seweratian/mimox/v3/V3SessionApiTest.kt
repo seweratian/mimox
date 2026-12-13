@@ -30,7 +30,7 @@ class V3SessionApiTest {
                 else -> 404 to "{}"
             }
         }
-        V3SessionApi(t, pollMillis = 1).start("12")
+        V3SessionApi(t, pollMillis = 1).start("12", "3")
         val submit = t.calls.first { it.second == "/v1/session/submit" }.third!!
         assertTrue(submit, submit.contains("\"catalogEpoch\":\"3\""))
         assertTrue(submit, submit.contains("\"expectedGeneration\":\"7\""))
@@ -48,7 +48,8 @@ class V3SessionApiTest {
                 200 to """{"status":"Failed","failure":{"code":"ProfileNotFound","message":"gone"}}"""
             }
         }
-        expectCode("ProfileNotFound") { V3SessionApi(failed).start("12") }
+        expectCode("StaleEpoch") { V3SessionApi(failed).start("12", "2") }
+        expectCode("ProfileNotFound") { V3SessionApi(failed).start("12", "3") }
         val refused = FakeTransport { _, _, _ -> 409 to """{"code":"StaleGeneration","message":"changed"}""" }
         expectCode("StaleGeneration") { V3SessionApi(refused).inspect() }
         val garbage = FakeTransport { _, _, _ -> 500 to "oops" }

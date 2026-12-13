@@ -51,7 +51,7 @@ try {
     try {
       $tags = 'with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp'
       $mihomoMod = (go list -m -f '{{.Version}}' github.com/metacubex/mihomo)
-      $appVer = ((Select-String -Path (Join-Path $root 'pubspec.yaml') -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)').Matches[0].Groups[1].Value)
+      $appVer = ((Select-String -Path (Join-Path $root 'pubspec.yaml') -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)').Matches[0].Groups[1].Value)
       $ld = "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=$mihomoMod -X github.com/seweratian/mimox/core/svc.BuildVersion=$appVer"
       go build -tags $tags -trimpath -ldflags $ld -o (Join-Path $out 'mimox-svc.exe') ./cmd/mimox-svc
       if ($LASTEXITCODE) { throw "go build ./cmd/mimox-svc failed (exit $LASTEXITCODE)" }

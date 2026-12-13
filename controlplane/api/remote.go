@@ -19,7 +19,7 @@ import (
 )
 
 // operationRoles is the least role each operation needs on the remote
-// listener. An operation missing here (daemon.shutdown, migration.legacy)
+// listener. An operation missing here (daemon.shutdown)
 // is never served remotely, and hello does not list it.
 var operationRoles = map[string]remote.Role{
 	"compile.raw":           remote.Admin,
@@ -217,7 +217,7 @@ func (s *Server) revokeRemoteToken(w http.ResponseWriter, r *http.Request, id st
 // RemoteHandler serves the product API to remote clients over the TLS
 // listener: no browser requests, a role token on every request, failed
 // logins bounded per peer, and each route limited to the roles that may use
-// it. Shutdown, legacy migration and token management are never served.
+// it. Shutdown and token management are never served.
 func (s *Server) RemoteHandler(tokens *remote.Tokens, limiter *remote.Limiter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
