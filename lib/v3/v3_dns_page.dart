@@ -199,10 +199,10 @@ class _DnsPageState extends State<DnsPage> {
     if (c.busy || !c.supports('settings.set')) return;
     await c.saveSettings(patch);
     if (!mounted) return;
-    if (c.lastError == null && c.live && c.allows('session.submit')) {
+    if (c.displayError == null && c.live && c.allows('session.submit')) {
       await c.applyPending();
     }
-    if (mounted) snack(context, c.lastError ?? tr('已保存'));
+    if (mounted) snack(context, c.displayError ?? tr('已保存'));
   }
 
   Future<void> _saveDns() async {

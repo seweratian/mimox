@@ -1242,7 +1242,7 @@ void main() {
       await _tap(tester, find.byKey(const Key('v3-node-save')));
       expect(find.byType(V3NodeBuilderPage), findsOneWidget);
       final error = tester.widget<Text>(find.byKey(const Key('v3-node-error')));
-      expect(error.data, contains('reality-opts.public-key is not valid'));
+      expect(error.data, tr('Reality 公钥格式无效，请检查 reality-opts.public-key。'));
       expect(c.lastErrorCode, 'invalidEdit');
     });
   });

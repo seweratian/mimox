@@ -66,6 +66,12 @@ class V3AndroidHostTest {
         override fun hasVpnPermission(): Boolean = vpnPermission
         override fun defaultXrayBinary(): String = defaultXray
 
+        var appliedMode: String? = null
+        override fun nativeSetMode(mode: String): String? {
+            appliedMode = mode
+            return null
+        }
+
         override fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String? {
             validatedCalls += Triple(homeDir, configPath, xrayBin)
             return validateError
@@ -273,6 +279,11 @@ class V3AndroidHostTest {
         val host = V3AndroidHost(platform)
 
         host.start(startJson(deploymentId = "dep-live"))
+        val stale = V3HostCalls.dispatch(host, "setMode", """{"deploymentId":"old","mode":"direct"}""")
+        assertTrue(stale.contains("RuntimeChanged"))
+        assertEquals(null, platform.appliedMode)
+        assertEquals("{}", V3HostCalls.dispatch(host, "setMode", """{"deploymentId":"dep-live","mode":"global"}"""))
+        assertEquals("global", platform.appliedMode)
         assertEquals(listOf(100), platform.startedFds)
         assertEquals(listOf("/data/files/v3/run/dep-1.sock" to "1.1.1.1,8.8.8.8"), platform.preparedSockets)
         assertEquals(1, platform.enterForegroundCalls)

@@ -21,6 +21,22 @@ extension V3Home on V3Controller {
   /// The group the home page shows as the exit: the first one the user can
   /// choose in, after mihomo's synthetic GLOBAL.
   V3ProxyGroup? get primaryGroup {
+    final byName = _groupsByName;
+    final global = byName['GLOBAL'];
+    if (global != null) {
+      // The API sorts by name. Mihomo's GLOBAL members retain profile order.
+      final target = byName[global.current];
+      if (runMode == 'global') {
+        return target != null && target.selectable ? target : global;
+      }
+      if (hostBridge != null && target != null && target.selectable) {
+        return target;
+      }
+      for (final name in global.options) {
+        final group = byName[name];
+        if (group != null && group.selectable && name != 'GLOBAL') return group;
+      }
+    }
     final groups = proxyGroups.where((g) => g.name != 'GLOBAL');
     return groups.where((g) => g.selectable).firstOrNull ?? groups.firstOrNull;
   }

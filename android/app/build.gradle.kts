@@ -39,8 +39,12 @@ val v3JniLibsDir: File = rootProject.file("../build/v3/android/jniLibs")
 android {
     namespace = "io.github.seweratian.mimox"
     compileSdk = flutter.compileSdkVersion
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("../assets/geo"))
+    if (providers.gradleProperty("split-per-abi").orNull == "true") {
+        splits.abi.isUniversalApk = true
+    }
     // Pinned to the NDK core/build_android.ps1 builds the Go core with.
-    ndkVersion = "27.0.12077973"
+    ndkVersion = "28.2.13676358"
 
     // SPEC §6.4: libxray.so is an executable the core starts from
     // nativeLibraryDir, so native libraries must be extracted on install.

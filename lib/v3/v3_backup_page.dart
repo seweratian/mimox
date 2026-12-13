@@ -54,7 +54,7 @@ class _BackupPageState extends State<BackupPage> {
       final bytes = await c.exportBackup(passphrase: pass);
       if (!mounted) return;
       if (bytes == null) {
-        snack(context, c.lastError ?? tr('操作失败，请检查文件或连接'));
+        snack(context, c.displayError ?? tr('操作失败，请检查文件或连接'));
         return;
       }
       final stamp = DateTime.now().toIso8601String().substring(0, 10);
@@ -105,7 +105,7 @@ class _BackupPageState extends State<BackupPage> {
     }
     final ok = await _run(tr('正在解密并校验备份...'), () => restore(pass));
     if (mounted && ok != null) {
-      snack(context, ok ? tr('已恢复') : c.lastError ?? tr('操作失败，请检查文件或连接'));
+      snack(context, ok ? tr('已恢复') : c.displayError ?? tr('操作失败，请检查文件或连接'));
     }
   }
 

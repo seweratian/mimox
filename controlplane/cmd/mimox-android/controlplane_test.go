@@ -20,6 +20,7 @@ type idleHost struct {
 	stops int
 }
 
+func (*idleHost) SetMode(context.Context, string, string) error            { return nil }
 func (*idleHost) Validate(context.Context, androidhost.StartRequest) error { return nil }
 func (*idleHost) Start(context.Context, androidhost.StartRequest) error {
 	return &androidhost.HostError{Code: "PermissionDenied", Message: "not granted in this test"}
@@ -112,6 +113,7 @@ func newRunningHost() *runningHost {
 	}
 }
 
+func (*runningHost) SetMode(context.Context, string, string) error            { return nil }
 func (*runningHost) Validate(context.Context, androidhost.StartRequest) error { return nil }
 
 func (h *runningHost) Start(_ context.Context, r androidhost.StartRequest) error {

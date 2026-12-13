@@ -65,6 +65,7 @@ class V3HostException(val code: String, message: String) : Exception(message)
  * androidhost.StartRequest.
  */
 interface V3HostDelegate {
+    fun setMode(request: String)
     fun validate(request: String)
     fun start(request: String)
     fun stop()
@@ -76,6 +77,7 @@ object V3UnwiredHost : V3HostDelegate {
     private fun refuse(): Nothing =
         throw V3HostException("NotWired", "the V3 Android host is not connected to the VPN service yet")
 
+    override fun setMode(request: String) = refuse()
     override fun validate(request: String) = refuse()
     override fun start(request: String) = refuse()
     override fun stop() = Unit
@@ -86,6 +88,7 @@ object V3UnwiredHost : V3HostDelegate {
 object V3HostCalls {
     fun dispatch(delegate: V3HostDelegate, op: String, request: String): String = try {
         when (op) {
+            "setMode" -> delegate.setMode(request).let { "{}" }
             "validate" -> delegate.validate(request).let { "{}" }
             "start" -> delegate.start(request).let { "{}" }
             "stop" -> delegate.stop().let { "{}" }

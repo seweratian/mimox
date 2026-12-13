@@ -331,6 +331,7 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 		}
 		p.inbounds.Address = ips[0]
 	}
-	return session.Candidate{Inbounds: p.inbounds, PlanID: *compiled.PlanID, Plan: compiled.Plan, Bindings: compiled.Bindings,
+	options, target := compiled.Selectors()
+	return session.Candidate{SelectorOptions: options, GlobalTarget: target, Inbounds: p.inbounds, PlanID: *compiled.PlanID, Plan: compiled.Plan, Bindings: compiled.Bindings,
 		Unbound: compiled.Unbound, Selections: compiled.Selections}, nil
 }

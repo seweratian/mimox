@@ -32,6 +32,8 @@ type fakeHost struct {
 	starts    int
 	stops     int
 	requests  []StartRequest
+	mode      string
+	onSetMode func()
 }
 
 func newFakeHost() *fakeHost {
@@ -112,9 +114,6 @@ type fakeController struct {
 	selections map[string]string
 	selects    int
 	sockets    []string
-	mode       string
-	// onSetMode runs inside SetMode, before it returns, to race a switch.
-	onSetMode func()
 }
 
 func (c *fakeController) VerifyInbounds(context.Context, session.Deployment) error { return nil }
@@ -157,7 +156,7 @@ func (c *fakeController) CloseAllConnections(context.Context) error {
 	return nil
 }
 
-func (c *fakeController) SetMode(_ context.Context, mode string) error {
+func (c *fakeHost) SetMode(_ context.Context, _ string, mode string) error {
 	c.mu.Lock()
 	c.mode = mode
 	hook := c.onSetMode
@@ -348,8 +347,8 @@ func TestSetModeIsLiveAndBoundToTheDeployment(t *testing.T) {
 	}
 	id := r.Active.ID
 	starts, stops := h.host.counts()
-	if err := h.a.SetMode(t.Context(), id, "global"); err != nil || h.ctl.mode != "global" {
-		t.Fatalf("SetMode = %v, mode %q", err, h.ctl.mode)
+	if err := h.a.SetMode(t.Context(), id, "global"); err != nil || h.host.mode != "global" {
+		t.Fatalf("SetMode = %v, mode %q", err, h.host.mode)
 	}
 	if s2, st2 := h.host.counts(); s2 != starts || st2 != stops {
 		t.Fatalf("SetMode reloaded the host: starts %d→%d, stops %d→%d", starts, s2, stops, st2)
@@ -358,7 +357,7 @@ func TestSetModeIsLiveAndBoundToTheDeployment(t *testing.T) {
 		t.Fatalf("stale SetMode = %v", err)
 	}
 	// A stop that lands while the mode request is in flight wins.
-	h.ctl.onSetMode = func() { h.submit("stop", session.Payload{}) }
+	h.host.onSetMode = func() { h.submit("stop", session.Payload{}) }
 	if err := h.a.SetMode(t.Context(), id, "direct"); !errors.Is(err, session.ErrDeploymentChanged) {
 		t.Fatalf("SetMode raced by stop = %v, want ErrDeploymentChanged", err)
 	}
@@ -558,6 +557,7 @@ func TestActivateRefusesForeignOrTamperedArtifacts(t *testing.T) {
 
 type refusingHost struct{ *fakeHost }
 
+func (refusingHost) SetMode(context.Context, string, string) error { return errors.New("refused") }
 func (refusingHost) Validate(context.Context, StartRequest) error {
 	return errors.New("core rejected the config")
 }
@@ -753,20 +753,16 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 		closedID = strings.TrimPrefix(r.URL.Path, "/connections/")
 		w.WriteHeader(http.StatusNoContent)
 	})
-	var mode string
 	mux.HandleFunc("/configs", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		if r.Method == http.MethodPatch {
-			var body struct{ Mode string }
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			mode = body.Mode
-			w.WriteHeader(http.StatusNoContent)
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"mode": mode, "mixed-port": d.MixedPort})
+		_ = json.NewEncoder(w).Encode(map[string]any{"mode": "rule", "mixed-port": d.MixedPort})
 	})
 	mux.HandleFunc("/traffic", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+d.ControllerSecret {
@@ -795,8 +791,8 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 	if err := a.CloseAllConnections(t.Context(), d.ID); err != nil || !closedAll {
 		t.Fatalf("CloseAllConnections: err=%v closedAll=%v", err, closedAll)
 	}
-	if err := a.SetMode(t.Context(), d.ID, "global"); err != nil || mode != "global" {
-		t.Fatalf("SetMode: err=%v mode=%q", err, mode)
+	if err := a.SetMode(t.Context(), d.ID, "global"); err != nil || host.mode != "global" {
+		t.Fatalf("SetMode: err=%v mode=%q", err, host.mode)
 	}
 	tr, err := a.Traffic(t.Context(), d.ID)
 	if err != nil || tr.DeploymentID != d.ID || tr.Up != 12 || tr.Down != 34 {

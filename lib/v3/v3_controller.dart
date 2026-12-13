@@ -6,8 +6,44 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/l10n.dart';
 import 'v3_client.dart';
 import 'v3_host_bridge.dart';
+
+/// Translate at render time so switching language also updates a visible error.
+String v3ErrorText(String error) {
+  if (error.contains('reality-opts.public-key')) {
+    return tr('Reality 公钥格式无效，请检查 reality-opts.public-key。');
+  }
+  final code = error.split(':').first;
+  return switch (code) {
+    'ModeApplyFailed' || 'ModeApplyTimeout' => tr('模式已保存，但当前连接未切换。请重新连接。'),
+    'ProfileInUse' => tr('连接仍在运行或切换中，请先断开再删除。'),
+    'Transport' || 'RefreshFailed' => tr('暂时无法连接后台服务，请稍后重试。'),
+    'PermissionDenied' => tr('未获得 VPN 授权，请允许后重试。'),
+    'Forbidden' || 'Unauthorized' => tr('当前账号没有此操作权限。'),
+    'LibraryEmpty' => tr('节点库已空，请添加节点或断开连接。'),
+    'RuntimeChanged' ||
+    'StaleGeneration' ||
+    'StaleEpoch' ||
+    'Conflict' => tr('连接状态已变化，请刷新后重试。'),
+    'SessionBusy' || 'Busy' => tr('正在切换连接，请稍后重试。'),
+    'InvalidRequest' || 'invalidEdit' => tr('输入参数有误，请检查后重试。'),
+    'InvalidResponse' => tr('后台返回的数据异常，请刷新重试。'),
+    'FetchFailed' => tr('无法下载订阅，请检查网址和网络。'),
+    'CompileFailed' || 'PrepareFailed' => tr('配置校验失败，请检查节点和规则。'),
+    'StartFailed' || 'ActivateFailed' => tr('启动失败，请检查配置和 VPN 权限。'),
+    'NotFound' => tr('找不到指定的项目，请刷新后重试。'),
+    _ =>
+      L10n.english
+          ? error
+          : RegExp(r'[一-龥]').hasMatch(error)
+          ? error.split(': ').last
+          : tr('操作失败，请重试（{0}）', [
+              RegExp(r'^[A-Za-z0-9_]{1,48}$').hasMatch(code) ? code : '—',
+            ]),
+  };
+}
 
 class V3Controller extends ChangeNotifier {
   V3Controller(
@@ -93,6 +129,14 @@ class V3Controller extends ChangeNotifier {
 
   /// The last failure, ready to show; cleared by the next success.
   String? lastError;
+  String? get displayError =>
+      lastError == null ? null : v3ErrorText(lastError!);
+
+  void dismissError() {
+    lastError = null;
+    lastErrorCode = null;
+    _notify();
+  }
 
   /// A command is running; the UI disables other commands meanwhile.
   bool busy = false;
@@ -312,7 +356,11 @@ class V3Controller extends ChangeNotifier {
     final show = profiles.any((p) => p.id == shown) ? shown : selectedProfileId;
     selectedProfileDetail = show == null ? null : await api.profileDetail(show);
     final lib = library;
-    libraryDetail = lib == null ? null : await api.profileDetail(lib.id);
+    libraryDetail = lib == null
+        ? null
+        : show == lib.id
+        ? selectedProfileDetail
+        : await api.profileDetail(lib.id);
     nodeLists.removeWhere((id, _) => !profiles.any((p) => p.id == id));
     for (final id in nodeLists.keys.toList()) {
       nodeLists[id] = await api.profileDetail(id);
@@ -426,8 +474,8 @@ class V3Controller extends ChangeNotifier {
     await _loadProfiles();
   });
 
-  Future<void> previewSelected() => _guard(() async {
-    final id = selectedProfileId;
+  Future<void> previewSelected([String? profileId]) => _guard(() async {
+    final id = profileId ?? selectedProfileId;
     if (id != null) preview = await api.preview(id);
   });
 
@@ -1019,8 +1067,10 @@ class V3Controller extends ChangeNotifier {
     var ok = false;
     await _guard(() async {
       await api.updateProfile(profileId, {'ruleSource': ruleSource});
-      if (selectedProfileDetail?.profile.id == profileId) {
-        await _reloadShown();
+      await _reloadShown();
+      if (sessionSnapshot?.active?.profileId == profileId &&
+          allows('session.submit')) {
+        await _connect(profileId);
       }
       ok = true;
     });
@@ -1047,8 +1097,10 @@ class V3Controller extends ChangeNotifier {
         userSet: userSet,
         remove: remove,
       );
-      if (selectedProfileDetail?.profile.id == profileId) {
-        await _reloadShown();
+      await _reloadShown();
+      if (sessionSnapshot?.active?.profileId == profileId &&
+          allows('session.submit')) {
+        await _connect(profileId);
       }
       ok = true;
     });
@@ -1170,7 +1222,14 @@ class V3Controller extends ChangeNotifier {
   /// Re-reads the profile the details show.
   Future<void> _reloadShown() async {
     final id = selectedProfileDetail?.profile.id ?? selectedProfileId;
+    preview = null;
     selectedProfileDetail = id == null ? null : await api.profileDetail(id);
+    final lib = library;
+    if (lib != null) {
+      libraryDetail = lib.id == id
+          ? selectedProfileDetail
+          : await api.profileDetail(lib.id);
+    }
   }
 
   Future<void> _command(

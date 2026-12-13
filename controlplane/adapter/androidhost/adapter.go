@@ -32,7 +32,6 @@ type Controller interface {
 	CloseConnection(context.Context, string) error
 	CloseAllConnections(context.Context) error
 	TrafficSample(context.Context) (session.TrafficSnapshot, error)
-	SetMode(context.Context, string) error
 }
 
 // releaseTimeout bounds a release that must run even after its caller gave up.
@@ -129,6 +128,12 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		ControllerAddr: a.socketPath(id), ControllerSecret: hosted.Secret, ConfigSHA256: digest(hosted.Mihomo),
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, Selections: maps.Clone(candidate.Selections),
+	}
+	if candidate.GlobalTarget != "" {
+		if d.Selections == nil {
+			d.Selections = map[string]string{}
+		}
+		d.Selections["GLOBAL"] = candidate.GlobalTarget
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, hosted.Mihomo); err != nil {
 		return session.Deployment{}, err
@@ -458,7 +463,8 @@ func (a *Adapter) SetMode(ctx context.Context, id, mode string) error {
 	if err != nil {
 		return err
 	}
-	err = a.controller(d.ControllerAddr, d.ControllerSecret).SetMode(ctx, mode)
+	// The embedded controller disables PATCH /configs. Use the lifecycle-fenced host instead.
+	err = a.bridge.SetMode(ctx, id, mode)
 	if a.active() != d {
 		return session.ErrDeploymentChanged
 	}

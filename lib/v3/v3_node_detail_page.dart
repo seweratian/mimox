@@ -55,7 +55,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
         _loadError = null;
       });
     } on V3ApiException catch (e) {
-      if (mounted) setState(() => _loadError = e.toString());
+      if (mounted) setState(() => _loadError = v3ErrorText(e.toString()));
     }
   }
 
@@ -65,7 +65,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     if (!c.canEditNodes) return;
     final ok = await change();
     if (!mounted) return;
-    setState(() => _actionError = ok ? null : c.lastError);
+    setState(() => _actionError = ok ? null : c.displayError);
     if (ok) {
       _export = null;
       await _load();
@@ -114,7 +114,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
         _export = null;
         _exportError = e.notExportable
             ? tr('这个节点只有 Xray 出站，没有 mihomo 参数，不能导出为分享链接或 YAML')
-            : e.toString();
+            : v3ErrorText(e.toString());
       });
     }
   }
@@ -139,7 +139,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     setState(
       () => _actionError = c.lastErrorCode == 'ProfileInUse'
           ? tr('这个节点正被连接使用，或当前部署还没重新加载：先断开连接，或重新应用配置后再删除。')
-          : c.lastError,
+          : c.displayError,
     );
   }
 
@@ -271,8 +271,8 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
               onTap: () async {
                 await c.archiveNode(n.id);
                 if (!context.mounted) return;
-                if (c.lastError != null) {
-                  setState(() => _actionError = c.lastError);
+                if (c.displayError != null) {
+                  setState(() => _actionError = c.displayError);
                   return;
                 }
                 Navigator.pop(context, true);

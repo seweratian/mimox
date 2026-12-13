@@ -270,7 +270,7 @@ void main() {
     expect(bridge.prepareCalls, 1);
     expect(api.submitted, isEmpty);
     expect(controller.lastError, contains('PermissionDenied'));
-    expect(find.textContaining('PermissionDenied'), findsOneWidget);
+    expect(find.text(tr('未获得 VPN 授权，请允许后重试。')), findsOneWidget);
 
     // Granted VPN consent: sends start with systemProxy: true.
     bridge.grantVpn = true;

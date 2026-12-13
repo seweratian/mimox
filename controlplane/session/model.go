@@ -55,11 +55,14 @@ type Inbounds struct {
 
 // Candidate is a compiled plan and its input bindings, before host adaptation.
 type Candidate struct {
-	Inbounds       Inbounds
-	PlanID         string
-	Plan, Bindings map[string]any
-	Unbound        []string
-	Selections     map[string]string
+	// Selector options in the new plan, used to keep valid live choices on reapply.
+	SelectorOptions map[string][]string
+	GlobalTarget    string
+	Inbounds        Inbounds
+	PlanID          string
+	Plan, Bindings  map[string]any
+	Unbound         []string
+	Selections      map[string]string
 }
 
 // Planner resolves a profile into a fresh candidate. Rollback never calls it.

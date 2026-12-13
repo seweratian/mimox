@@ -22,6 +22,7 @@ import (
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
 	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 
 	"github.com/seweratian/mimox/core/xrayplug"
@@ -367,6 +368,25 @@ func Running() bool {
 	mu.Lock()
 	defer mu.Unlock()
 	return running
+}
+
+// SetMode changes only the live tunnel. Embedded mihomo deliberately
+// disables PATCH /configs. Keep lifecycle changes serialized with this call.
+func SetMode(name string) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if !running {
+		return ErrNotRunning
+	}
+	mode, ok := tunnel.ModeMapping[name]
+	if !ok {
+		return errors.New("invalid tunnel mode")
+	}
+	tunnel.SetMode(mode)
+	if tunnel.Mode() != mode {
+		return errors.New("mode readback failed")
+	}
+	return nil
 }
 
 // MixedPortOwnershipVerified reports whether the running deployment's

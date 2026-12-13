@@ -111,6 +111,11 @@ func (jniHost) call(op string, request any) (hostReply, error) {
 	return reply, nil
 }
 
+func (h jniHost) SetMode(_ context.Context, id, mode string) error {
+	_, err := h.call("setMode", map[string]string{"deploymentId": id, "mode": mode})
+	return err
+}
+
 func (h jniHost) Validate(_ context.Context, r androidhost.StartRequest) error {
 	_, err := h.call("validate", r)
 	return err

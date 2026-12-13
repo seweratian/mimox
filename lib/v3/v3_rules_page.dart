@@ -247,7 +247,7 @@ class _RulesState extends State<RulesPage> {
                       if (mounted) {
                         snack(
                           this.context,
-                          c.lastError == null ? tr('已应用') : tr('应用失败，请检查配置'),
+                          c.displayError == null ? tr('已应用') : tr('应用失败，请检查配置'),
                         );
                       }
                     },

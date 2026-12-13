@@ -88,6 +88,13 @@ JNIEXPORT jstring JNICALL NATIVE(nativeReload)(JNIEnv *env, jobject thiz, jstrin
     return take_cstring(env, err);
 }
 
+JNIEXPORT jstring JNICALL NATIVE(nativeSetMode)(JNIEnv *env, jobject thiz, jstring mode) {
+    char *m = dup_jstring(env, mode);
+    char *err = mimoxSetMode(m);
+    free(m);
+    return take_cstring(env, err);
+}
+
 JNIEXPORT void JNICALL NATIVE(nativeStop)(JNIEnv *env, jobject thiz) {
     mimoxStop();
 }

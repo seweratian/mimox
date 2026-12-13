@@ -86,6 +86,11 @@ func mimoxReload(configPath *C.char) *C.char {
 	return errOrNil(engine.Reload(buf))
 }
 
+//export mimoxSetMode
+func mimoxSetMode(mode *C.char) *C.char {
+	return errOrNil(engine.SetMode(C.GoString(mode)))
+}
+
 //export mimoxStop
 func mimoxStop() {
 	engine.Stop()

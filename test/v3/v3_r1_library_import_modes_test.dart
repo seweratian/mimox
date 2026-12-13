@@ -63,6 +63,7 @@ class _Api implements V3Api {
   /// Whether the catalog holds the subscription.
   final bool subscription;
   bool libraryMade;
+  String? libraryRule = "template:bypass_cn";
   final picks = <String>[];
   final own = <String>[];
   String? solo;
@@ -145,8 +146,8 @@ class _Api implements V3Api {
           'id': profileId,
           'name': profileId == _lib ? '节点库' : 'Airport',
           'kind': profileId == _lib ? 'library' : 'subscription',
+          'ruleSource': profileId == _lib ? libraryRule : null,
         },
-        'ruleSource': profileId == _lib ? 'template:bypass_cn' : null,
         'nodes': [
           for (final id in profileId == _lib ? picks : const ['1', '2'])
             _node(id),
@@ -207,6 +208,9 @@ class _Api implements V3Api {
     if (f.containsKey('soloNode')) {
       calls.add('update $profileId ${f['soloNode']}');
       solo = f['soloNode'] as String?;
+    }
+    if (profileId == _lib && f.containsKey('ruleSource')) {
+      libraryRule = f['ruleSource'] as String?;
     }
     if (f.containsKey('ruleSource')) calls.add('rule ${f['ruleSource']}');
   }
@@ -382,6 +386,37 @@ void main() {
     final remote = await _start(_Api(), remote: true);
     await expectLater(diagnosticBundle(remote), throwsA(isA<V3ApiException>()));
   });
+
+  test('library summary follows the saved borrowed source', () async {
+    final c = await _start(_Api()..picks.add('7'));
+    await c.useProfile(_lib);
+    await c.setProfileRuleSource(_lib, 'borrow:$_sub');
+    expect(c.libraryDetail?.ruleSource, 'borrow:$_sub');
+  });
+
+  testWidgets(
+    'library settings are inline and independent of the current subscription',
+    (tester) async {
+      final api = _Api()..picks.add('7');
+      final c = await _start(api);
+      await _pump(tester, c);
+      await _open(tester, 'profiles');
+      expect(find.byKey(const Key('v3-library-rule-source')), findsNothing);
+      await _tap(tester, find.byKey(const Key('v3-library-settings')));
+      await _tap(tester, find.byKey(const Key('v3-library-rule-source')));
+      await _tap(tester, find.text(tr('借用：{0}', ['Airport'])).last);
+      expect(c.libraryDetail?.ruleSource, 'borrow:$_sub');
+      expect(c.selectedProfileId, _sub);
+      expect(
+        find.text(
+          tr('规则：{0}', [
+            tr('借用：{0}', ['Airport']),
+          ]),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 
   test('after a restart the library left on one own node is chosen, even '
       'beside a subscription', () async {
@@ -743,7 +778,10 @@ void main() {
     expect(inCard(tr('共 {0}', ['10.0 GB'])), findsOneWidget);
     expect(inCard('2001-09-09'), findsOneWidget);
     expect(inCard(tr('已过期')), findsOneWidget);
-    expect(inCard(tr('上次更新失败（仍在用旧数据）：{0}', ['FetchFailed'])), findsOneWidget);
+    expect(
+      inCard(tr('上次更新失败（仍在用旧数据）：{0}', [tr('无法下载订阅，请检查网址和网络。')])),
+      findsOneWidget,
+    );
     final badge = tester.widget<Badge>(
       find.byKey(const Key('v3-profile-error-42')),
     );

@@ -14,6 +14,7 @@ import '../ui/mimo_dropdown.dart';
 import '../l10n/l10n.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_widgets.dart' show v3StatusLabel;
 import 'v3_logs_page.dart';
 import 'v3_rules_page.dart';
 import 'v3_profiles_page.dart';
@@ -470,9 +471,11 @@ class _DiagnosticsState extends State<DiagnosticsPage> {
           if (saving) const LinearProgressIndicator(),
           ListTile(
             title: Text(tr('状态')),
-            subtitle: Text(widget.c.sessionSnapshot?.status ?? '—'),
+            subtitle: Text(
+              v3StatusLabel(widget.c.sessionSnapshot?.status ?? '—'),
+            ),
           ),
-          if (widget.c.lastError case final error?)
+          if (widget.c.displayError case final error?)
             ListTile(title: Text(tr('最近错误')), subtitle: Text(error)),
         ],
       ),
