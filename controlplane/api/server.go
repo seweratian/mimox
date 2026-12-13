@@ -37,22 +37,24 @@ type (
 
 // Server serves the local API on a listener owned by the daemon.
 type Server struct {
-	store        *catalog.Store
-	coordinator  *session.Coordinator
-	settings     *Settings
-	token        [32]byte
-	requireToken bool
-	gate         chan struct{}
-	routes       map[string]route
-	runtime      RuntimeReader
-	probes       atomic.Int32
-	logs         logBuffer
-	geoBusy      atomic.Bool
-	geo          geoCache
-	dnsBusy      atomic.Int32
-	geoFetch     func(context.Context, string, int64) ([]byte, error)
-	remoteTokens *remote.Tokens
-	scanPrograms func(context.Context, apps.ScanOptions) (apps.Result, error)
+	store             *catalog.Store
+	coordinator       *session.Coordinator
+	settings          *Settings
+	token             [32]byte
+	requireToken      bool
+	gate              chan struct{}
+	routes            map[string]route
+	runtime           RuntimeReader
+	probes            atomic.Int32
+	logs              logBuffer
+	transferBusy      atomic.Bool
+	transferTransport http.RoundTripper
+	geoBusy           atomic.Bool
+	geo               geoCache
+	dnsBusy           atomic.Int32
+	geoFetch          func(context.Context, string, int64) ([]byte, error)
+	remoteTokens      *remote.Tokens
+	scanPrograms      func(context.Context, apps.ScanOptions) (apps.Result, error)
 	// afterMigrationBackup, set only by tests, runs between the
 	// pre-migration backup and the restore.
 	afterMigrationBackup func()
@@ -93,6 +95,12 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		"/v1/session/connections": {"", s.connections},
 		"/v1/session/traffic":     {http.MethodGet, s.traffic},
 		"/v1/session/mode":        {http.MethodPost, s.sessionMode},
+		"/v1/webdav/test":         {http.MethodPost, s.webdavTest},
+		"/v1/webdav/list":         {http.MethodPost, s.webdavList},
+		"/v1/webdav/upload":       {http.MethodPost, s.webdavUpload},
+		"/v1/webdav/restore":      {http.MethodPost, s.webdavRestore},
+		"/v1/update/check":        {http.MethodPost, s.updateCheck},
+		"/v1/update/download":     {http.MethodPost, s.updateDownload},
 		"/v1/backup/export":       {http.MethodPost, s.exportBackup},
 		"/v1/backup/import":       {http.MethodPost, s.importBackup},
 		"/v1/migration/legacy":    {http.MethodPost, s.migrateLegacy},
@@ -199,7 +207,14 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		capabilities = s.coordinator.CapabilitiesWithContext(r.Context())
 	}
 	operations := []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
-		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged", "backup.export", "backup.import", "migration.legacy",
+		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged",
+		"webdav.test",
+		"webdav.list",
+		"webdav.upload",
+		"webdav.restore",
+		"update.check",
+		"update.download",
+		"backup.export", "backup.import", "migration.legacy",
 		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set",
 		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node",
 		"proxifierRule.list",

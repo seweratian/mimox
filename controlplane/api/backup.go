@@ -23,29 +23,36 @@ func (s *Server) exportBackup(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "InvalidRequest", "passphrase is too long")
 		return
 	}
-	ctx := r.Context()
-	if err := s.acquire(ctx); err != nil {
-		transportError(w, err)
-		return
-	}
-	defer s.release()
-	settings, err := s.settings.snapshot().export()
-	if err != nil {
-		transportError(w, err)
-		return
-	}
-	data, err := archive.Export(ctx, s.store, archive.Options{Settings: settings, Passphrase: input.Passphrase})
-	if err != nil {
-		transportError(w, err)
-		return
-	}
-	if len(data) > MaxArchiveBytes {
-		fail(w, http.StatusRequestEntityTooLarge, "TooLarge", "archive exceeds size limit")
+	data := s.backupBytes(w, r.Context(), input.Passphrase)
+	if data == nil {
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func (s *Server) backupBytes(w http.ResponseWriter, ctx context.Context, passphrase string) []byte {
+	if err := s.acquire(ctx); err != nil {
+		transportError(w, err)
+		return nil
+	}
+	defer s.release()
+	settings, err := s.settings.snapshot().export()
+	if err != nil {
+		transportError(w, err)
+		return nil
+	}
+	data, err := archive.Export(ctx, s.store, archive.Options{Settings: settings, Passphrase: passphrase})
+	if err != nil {
+		transportError(w, err)
+		return nil
+	}
+	if len(data) > MaxArchiveBytes {
+		fail(w, http.StatusRequestEntityTooLarge, "TooLarge", "archive exceeds size limit")
+		return nil
+	}
+	return data
 }
 
 func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
@@ -61,10 +68,14 @@ func (s *Server) importBackup(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusRequestEntityTooLarge, "TooLarge", "archive exceeds size limit")
 		return
 	}
+	s.restoreBackup(w, r.Context(), input)
+}
+
+func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input BackupImportRequest) {
 	if !s.sessionAvailable(w) {
 		return
 	}
-	ctx := r.Context()
+
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)
 		return

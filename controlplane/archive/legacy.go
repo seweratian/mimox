@@ -106,7 +106,7 @@ func ExportLegacySQLite(ctx context.Context, dbPath, legacyDataDir string, opts 
 		files:    map[string][]byte{},
 	}
 	maps.Copy(c.settings, opts.Settings)
-	delete(c.settings, "webdav.pass")
+	StripWebDAV(c.settings)
 
 	for _, table := range portableTables {
 		rows, err := dumpRows(ctx, tx, table)

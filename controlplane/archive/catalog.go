@@ -81,7 +81,7 @@ func Export(ctx context.Context, store *catalog.Store, opts Options) ([]byte, er
 	defer unlockArchive()
 	c := backupContents{tables: map[string][]map[string]any{}, settings: map[string]any{}, files: map[string][]byte{}}
 	maps.Copy(c.settings, opts.Settings)
-	delete(c.settings, "webdav.pass")
+	StripWebDAV(c.settings)
 	err := store.Read(ctx, func(tx *sql.Tx) error {
 		for _, table := range portableTables {
 			rows, err := dumpRows(ctx, tx, table)
