@@ -492,6 +492,12 @@ type PolicyGroup struct {
 	Options []string `json:"options"`
 }
 
+// Mihomo adds GLOBAL at startup unless the profile defines it.
+func (r Result) globalMembers() []string {
+	members := append([]string{"DIRECT", "REJECT"}, r.Nodes...)
+	return append(members, r.Groups...)
+}
+
 // PolicyGroups projects the compiled groups, including templates and borrowed
 // groups. Dynamic providers may add members once the engine starts.
 func (r Result) PolicyGroups(choices map[string]string) []PolicyGroup {
@@ -511,6 +517,12 @@ func (r Result) PolicyGroups(choices map[string]string) []PolicyGroup {
 			current = members[0]
 		}
 		groups = append(groups, PolicyGroup{name, kind, current, members})
+	}
+	if _, target := r.Selectors(); target != "" {
+		if saved := choices["GLOBAL"]; saved != "" {
+			target = saved
+		}
+		groups = append(groups, PolicyGroup{"GLOBAL", "Selector", target, r.globalMembers()})
 	}
 	return groups
 }
@@ -535,6 +547,9 @@ func (g *generation) resolveSelections(selections map[string]catalog.Selection) 
 				members[dartString(group["name"])] = nil
 			}
 		}
+	}
+	if _, custom := members["GLOBAL"]; !custom {
+		members["GLOBAL"] = g.out.globalMembers()
 	}
 	for group, sel := range selections {
 		names, ok := members[group]

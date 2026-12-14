@@ -222,12 +222,13 @@ rules: ["MATCH,Main"]
 	var preview previewView
 	request := ProfileRequest{ProfileID: profile.ID}
 	body := call(t, srv, "POST", "/v1/compile/preview", request, 200, &preview)
-	if strings.Contains(string(body), "private.invalid") || len(preview.Nodes) != 1 || len(preview.PolicyGroups) != 1 || preview.Primary != "Main" || preview.PolicyGroups[0].Current != "DIRECT" {
+	if strings.Contains(string(body), "private.invalid") || len(preview.Nodes) != 1 || len(preview.PolicyGroups) != 2 || preview.PolicyGroups[1].Current != "Main" || preview.Primary != "Main" || preview.PolicyGroups[0].Current != "DIRECT" {
 		t.Fatal("invalid initial preview")
 	}
 	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "Main", "member": map[string]any{"node": preview.Nodes[0].ID}}, 200, nil)
+	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "GLOBAL", "member": map[string]any{"node": preview.Nodes[0].ID}}, 200, nil)
 	call(t, srv, "POST", "/v1/compile/preview", request, 200, &preview)
-	if preview.PolicyGroups[0].Current != "HK" {
+	if preview.PolicyGroups[0].Current != "HK" || preview.PolicyGroups[1].Current != "HK" {
 		t.Fatal(preview.PolicyGroups)
 	}
 	var res struct {
