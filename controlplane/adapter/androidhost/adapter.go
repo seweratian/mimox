@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -364,6 +366,41 @@ func (a *Adapter) Select(ctx context.Context, group, member string) error {
 		return errors.New("no Android deployment is running")
 	}
 	return a.controller(d.ControllerAddr, d.ControllerSecret).Select(ctx, group, member)
+}
+
+// CleanupStartup reconciles an interrupted journal with the single Android
+// host. The VPN and linked core belong to the service, not to a saved PID.
+// Xray is a child process, so also verify its recorded SOCKS listeners are
+// gone even when a newly created service has no child handle.
+func (a *Adapter) CleanupStartup(ctx context.Context, recorded []session.Deployment) error {
+	st, err := a.bridge.Observe(ctx)
+	if err != nil {
+		return err
+	}
+	if len(st.running()) != 0 {
+		if err := a.release(ctx); err != nil {
+			return err
+		}
+	}
+	for _, d := range recorded {
+		for key, value := range d.Bindings {
+			if !strings.HasPrefix(key, "xray.") || !strings.HasSuffix(key, ".port") {
+				continue
+			}
+			port, err := strconv.Atoi(fmt.Sprint(value))
+			if err != nil || port < 1 || port > 65535 {
+				return errors.New("invalid recorded Xray listener")
+			}
+			listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil {
+				return fmt.Errorf("previous Xray listener unavailable: %w", err)
+			}
+			if err := listener.Close(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Stop releases the whole host stack and proves it stopped.

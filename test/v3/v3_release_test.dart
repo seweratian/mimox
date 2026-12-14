@@ -107,6 +107,18 @@ void main() {
     expect(c.displayError, contains('断开'));
     L10n.english = true;
     expect(c.displayError, contains('Disconnect'));
+    for (final code in [
+      'StopFailed',
+      'StartupCleanupFailed',
+      'CleanupRequired',
+      'CleanupFailed',
+    ]) {
+      c.lastError = '$code: internal error';
+      expect(c.displayError, contains('previous connection'));
+      L10n.english = false;
+      expect(c.displayError, contains('上次连接'));
+      L10n.english = true;
+    }
     c.dismissError();
     expect(c.displayError, isNull);
   });

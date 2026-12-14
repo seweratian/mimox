@@ -17,6 +17,7 @@ const en = <String, String>{
   '配置校验失败，请检查节点和规则。': 'Configuration validation failed. Check nodes and rules.',
   '启动失败，请检查配置和 VPN 权限。':
       'Could not start. Check configuration and VPN permission.',
+  '上次连接尚未完全释放。请再点一次开关尝试断开，仍失败请重启设备。': 'The previous connection has not fully closed. Tap power again to disconnect. If that fails, restart your device.',
   '找不到指定的项目，请刷新后重试。': 'Item not found. Refresh and try again.',
   '操作失败，请重试（{0}）': 'Operation failed. Try again ({0}).',
   'Reality 公钥格式无效，请检查 reality-opts.public-key。':

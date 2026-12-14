@@ -233,10 +233,18 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	host := newFakeHost()
+	return reopenHarness(t, newFakeHost(), session.State{})
+}
+
+func reopenHarness(t *testing.T, host *fakeHost, saved session.State) *harness {
+	t.Helper()
+	store := statefile.New(filepath.Join(t.TempDir(), "state.json"))
+	if err := store.Save(t.Context(), saved); err != nil {
+		t.Fatal(err)
+	}
 	a, ctl := testAdapter(t, host)
 	candidate := testCandidate(t)
-	coord, err := session.Open(t.Context(), statefile.New(filepath.Join(t.TempDir(), "state.json")), a,
+	coord, err := session.Open(t.Context(), store, a,
 		func(context.Context) (int64, error) { return 1, nil },
 		func(context.Context, int64) (session.Candidate, error) { return candidate, nil }, a.Capture())
 	if err != nil {
@@ -291,6 +299,58 @@ func (h *harness) inspect() session.Snapshot {
 }
 
 var withVPN = func() *bool { v := true; return &v }()
+
+func TestInterruptedAndroidSession(t *testing.T) {
+	old := session.Deployment{ID: "previous"}
+	for _, saved := range []session.State{
+		{Status: session.Active, Active: &old},
+		{Status: session.Degraded, Cleanup: []session.Deployment{old}},
+	} {
+		h := reopenHarness(t, newFakeHost(), saved)
+		if s := h.inspect(); s.Status != session.Idle || s.Active != nil {
+			t.Fatalf("reopen %s: %s %+v", saved.Status, s.Status, s.Fault)
+		}
+		if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+			t.Fatal(receiptDetail(r))
+		}
+	}
+}
+
+func TestInterruptedAndroidSessionRequiresConfirmedStop(t *testing.T) {
+	host := newFakeHost()
+	host.state.Core = session.ResourceOn
+	host.state.DeploymentID = "previous"
+	host.leave = map[string]bool{"coreResource": true}
+	h := reopenHarness(t, host, session.State{Status: session.Active, Active: &session.Deployment{ID: "previous"}})
+	if s := h.inspect(); s.Status != session.Degraded {
+		t.Fatalf("unreleased core: %s", s.Status)
+	}
+	host.mu.Lock()
+	host.leave = nil
+	host.mu.Unlock()
+	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded {
+		t.Fatal(receiptDetail(r))
+	}
+}
+
+func TestInterruptedAndroidXrayListener(t *testing.T) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	old := session.Deployment{ID: "old", Bindings: map[string]any{"xray.1.port": l.Addr().(*net.TCPAddr).Port}}
+	h := reopenHarness(t, newFakeHost(), session.State{Status: session.Active, Active: &old})
+	if s := h.inspect(); s.Status != session.Degraded {
+		t.Fatalf("occupied listener: %s", s.Status)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded {
+		t.Fatal(receiptDetail(r))
+	}
+}
 
 func TestStartSelectAndStopThroughTheSession(t *testing.T) {
 	h := newHarness(t)

@@ -33,6 +33,10 @@ String v3ErrorText(String error) {
     'FetchFailed' => tr('无法下载订阅，请检查网址和网络。'),
     'CompileFailed' || 'PrepareFailed' => tr('配置校验失败，请检查节点和规则。'),
     'StartFailed' || 'ActivateFailed' => tr('启动失败，请检查配置和 VPN 权限。'),
+    'StopFailed' ||
+    'StartupCleanupFailed' ||
+    'CleanupFailed' ||
+    'CleanupRequired' => tr('上次连接尚未完全释放。请再点一次开关尝试断开，仍失败请重启设备。'),
     'NotFound' => tr('找不到指定的项目，请刷新后重试。'),
     _ =>
       L10n.english
