@@ -465,7 +465,7 @@ class _DiagnosticsState extends State<DiagnosticsPage> {
           ListTile(
             leading: const Icon(Icons.archive_outlined),
             title: Text(tr('导出诊断包（.zip）')),
-            subtitle: Text(tr('仅包含平台、版本、状态和计数，不含配置、日志或节点地址。')),
+            subtitle: Text(tr('包含运行状态、服务能力和最近启动失败的脱敏原因，不含配置、日志或节点地址。')),
             onTap: saving ? null : export,
           ),
           if (saving) const LinearProgressIndicator(),

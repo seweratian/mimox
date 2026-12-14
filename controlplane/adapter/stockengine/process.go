@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -97,6 +98,51 @@ func (c *child) stop(ctx context.Context) error {
 	}
 }
 
+// Only return known categories and numeric indexes. Engine diagnostics can
+// contain complete proxy definitions, credentials and subscription URLs.
+type checkOutput []byte
+
+func (out *checkOutput) Write(p []byte) (int, error) {
+	const limit = 8192
+	n := len(p)
+	if n >= limit {
+		*out = append((*out)[:0], p[n-limit:]...)
+	} else {
+		if drop := len(*out) + n - limit; drop > 0 {
+			*out = (*out)[drop:]
+		}
+		*out = append(*out, p...)
+	}
+	return n, nil
+}
+
+var configIndex = regexp.MustCompile(`(proxy|proxy group|proxy-group|rules?|proxies)\s*\[([0-9]{1,7})\]`)
+
+func (out checkOutput) category() string {
+	s := strings.ToLower(string(out))
+	if m := configIndex.FindStringSubmatch(s); m != nil {
+		switch m[1] {
+		case "proxy", "proxies":
+			return "proxy[" + m[2] + "]"
+		case "rule", "rules":
+			return "rule[" + m[2] + "]"
+		default:
+			return "group[" + m[2] + "]"
+		}
+	}
+	switch {
+	case strings.Contains(s, "parse rule provider"), strings.Contains(s, "rule-set"):
+		return "rule-provider"
+	case strings.Contains(s, "mmdb"), strings.Contains(s, "geosite"), strings.Contains(s, "geoip"):
+		return "geodata"
+	case strings.Contains(s, "address already in use"), strings.Contains(s, "only one usage"):
+		return "port-in-use"
+	case strings.Contains(s, "proxy group"), strings.Contains(s, "proxy-group"):
+		return "group"
+	}
+	return "rejected"
+}
+
 func check(ctx context.Context, engine, command, workDir string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
@@ -106,6 +152,8 @@ func check(ctx context.Context, engine, command, workDir string, args ...string)
 	cmd := exec.Command(command, args...)
 	cmd.Dir = workDir
 	cmd.Env = engineEnvironment()
+	var output checkOutput
+	cmd.Stdout, cmd.Stderr = &output, &output
 	c, err := startChild(cmd)
 	if err != nil {
 		return fmt.Errorf("%s configuration check: %w", engine, err)
@@ -113,7 +161,7 @@ func check(ctx context.Context, engine, command, workDir string, args ...string)
 	select {
 	case <-c.done:
 		if c.waitErr != nil {
-			return fmt.Errorf("%s configuration check: %w", engine, c.waitErr)
+			return fmt.Errorf("%s configuration check: %s: %w", engine, output.category(), c.waitErr)
 		}
 		return nil
 	case <-ctx.Done():

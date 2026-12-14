@@ -2,6 +2,7 @@
 // (SPEC §6.5.6, M5). It only runs a TUN in front of the user's own core;
 // see package svc.
 //
+//	mimox-svc setup             ask UAC to install for the calling user
 //	mimox-svc install -user SID  (elevated) copy to Program Files, register, start
 //	mimox-svc uninstall           (elevated) stop, unregister, remove the copy
 //	mimox-svc service -user SID   what Windows runs
@@ -37,6 +38,8 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "setup":
+		err = setup()
 	case "install":
 		err = install(os.Args[2:])
 	case "uninstall":
@@ -54,8 +57,24 @@ func main() {
 	}
 }
 
+// Ask Windows to elevate only the bundled installer. Capture the caller's
+// SID before UAC, since the approving administrator can be a different user.
+func setup() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	args := "install -user " + user.User.Sid.String()
+	return windows.ShellExecute(0, windows.StringToUTF16Ptr("runas"), windows.StringToUTF16Ptr(self),
+		windows.StringToUTF16Ptr(args), nil, windows.SW_HIDE)
+}
+
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: mimox-svc install -user SID | uninstall | service -user SID | debug -user SID")
+	fmt.Fprintln(os.Stderr, "usage: mimox-svc setup | install -user SID | uninstall | service -user SID | debug -user SID")
 	os.Exit(2)
 }
 

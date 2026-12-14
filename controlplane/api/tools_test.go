@@ -60,6 +60,17 @@ rules:
   - MATCH,Main
 `
 
+func TestDiagnosticFailureAllowlist(t *testing.T) {
+	f := session.Fault{Code: "DeployFailed", Stage: "preflight", Message: "mihomo configuration check: proxy[12]: secret"}
+	d := diagnosticFailure(&f)
+	if d["engine"] != "mihomo" || d["reason"] != "proxy[12]" || d["stage"] != "preflight" || len(d) != 4 {
+		t.Fatal(d)
+	}
+	if d := diagnosticFailure(&session.Fault{Code: "secret", Stage: "secret", Message: "secret"}); len(d) != 0 {
+		t.Fatal(d)
+	}
+}
+
 func TestRawAndDiagnosticPrivacy(t *testing.T) {
 	srv, _ := testAPI(t)
 	call(t, srv, "POST", "/v1/profiles/import", ImportRequest{Name: "secretProfile", Content: []byte(privateFixture)}, 201, nil)

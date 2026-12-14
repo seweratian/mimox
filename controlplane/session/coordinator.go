@@ -479,6 +479,20 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	return *cloneReceipt(&receipt), nil
 }
 
+// LastDeploymentFailure survives a clean rollback and daemon restart. The
+// message may be sensitive and must never be copied into a diagnostic report.
+func (c *Coordinator) LastDeploymentFailure() *Fault {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for i := len(c.state.Records) - 1; i >= 0; i-- {
+		r := c.state.Records[i].Receipt
+		if (r.Command == "start" || r.Command == "switch") && r.Failure != nil {
+			return cloneFault(r.Failure)
+		}
+	}
+	return nil
+}
+
 func trimRecords(records []Record) []Record {
 	for len(records) > historyLimit {
 		i := slices.IndexFunc(records, func(r Record) bool { return r.Receipt.Status != Accepted })
