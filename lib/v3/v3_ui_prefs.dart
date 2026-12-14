@@ -140,7 +140,15 @@ class V3UiPrefs extends ChangeNotifier {
 
   /// Light mode: no endless ambient motion (the globe's drift, the orb's
   /// breathing glow); everything is still drawn.
-  bool get lightMode => _lightMode;
+  bool _systemPowerSave = false;
+  bool get systemPowerSave => _systemPowerSave;
+  set systemPowerSave(bool value) {
+    if (_systemPowerSave == value) return;
+    _systemPowerSave = value;
+    notifyListeners();
+  }
+
+  bool get lightMode => _lightMode || _systemPowerSave;
   set lightMode(bool v) => _set(() => _lightMode = v, lightModeKey, v);
 
   /// Android: while connected, the UI process closes after

@@ -13,6 +13,7 @@ import '../ui/theme.dart';
 import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
 import '../ui/common.dart' show Tag;
 import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
+import 'v3_android_platform.dart';
 import 'v3_android_settings.dart';
 import 'v3_backup_page.dart';
 import 'v3_update_ui.dart';
@@ -171,6 +172,9 @@ class _SettingsPageState extends State<V3SettingsPage> {
       ],
     );
 
+    final processRules =
+        (c.remote || V3AndroidPlatform.current == null) &&
+        c.supports('proxifierRule.list');
     final showTray = widget.showCloseToTray && !c.remote;
     final links = V3UrlSchemes.supported && !c.remote;
     final integration = showTray || caps != null || links
@@ -313,7 +317,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
           ],
         ),
       ?integration,
-      if (c.supports('rule.list') || c.supports('proxifierRule.list'))
+      if (c.supports('rule.list') || processRules)
         SettingsGroup(
           title: tr('规则'),
           margin: _groupMargin,
@@ -327,7 +331,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
                   MaterialPageRoute(builder: (_) => RulesPage(c)),
                 ),
               ),
-            if (c.supports('proxifierRule.list'))
+            if (processRules)
               ListTile(
                 leading: icon(Icons.apps),
                 title: Text(tr('进程规则')),

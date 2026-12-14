@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -308,7 +309,7 @@ func (p preferences) compile(ctx context.Context, store *catalog.Store, profileI
 		return compiler.Result{}, err
 	}
 	m := p.managed.ManagedSettings
-	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run})
+	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run, LibraryPicker: runtime.GOOS == "android"})
 }
 
 // Plan freezes the current catalog and settings for a session deployment.
@@ -332,6 +333,6 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 		p.inbounds.Address = ips[0]
 	}
 	options, target := compiled.Selectors()
-	return session.Candidate{SelectorOptions: options, GlobalTarget: target, Inbounds: p.inbounds, PlanID: *compiled.PlanID, Plan: compiled.Plan, Bindings: compiled.Bindings,
+	return session.Candidate{PreferredNode: compiled.PreferredNode, SelectorOptions: options, GlobalTarget: target, Inbounds: p.inbounds, PlanID: *compiled.PlanID, Plan: compiled.Plan, Bindings: compiled.Bindings,
 		Unbound: compiled.Unbound, Selections: compiled.Selections}, nil
 }

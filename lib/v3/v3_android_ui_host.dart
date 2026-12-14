@@ -15,6 +15,14 @@ import 'v3_ui_prefs.dart';
 class V3AndroidUiHost {
   V3AndroidUiHost(this.platform, V3UiPrefs prefs) : _prefs = prefs {
     prefs.addListener(_sync);
+    _powerSave = platform.powerSaveChanges.listen(
+      (enabled) {
+        if (!_disposed) _prefs.systemPowerSave = enabled;
+      },
+      onError: (Object _) {
+        if (!_disposed) _prefs.systemPowerSave = false;
+      },
+    );
     _sync();
   }
 
@@ -22,6 +30,7 @@ class V3AndroidUiHost {
   V3UiPrefs _prefs;
   V3Controller? _controller;
   bool _background = false;
+  late final StreamSubscription<bool> _powerSave;
   Timer? _sleep;
   (String, String)? _remembered;
   bool _disposed = false;
@@ -34,6 +43,7 @@ class V3AndroidUiHost {
   set prefs(V3UiPrefs value) {
     if (identical(value, _prefs)) return;
     _prefs.removeListener(_sync);
+    value.systemPowerSave = _prefs.systemPowerSave;
     _prefs = value..addListener(_sync);
     _sync();
   }
@@ -104,6 +114,7 @@ class V3AndroidUiHost {
 
   void dispose() {
     _disposed = true;
+    unawaited(_powerSave.cancel());
     _sleep?.cancel();
     _sleep = null;
     _prefs.removeListener(_sync);

@@ -53,6 +53,8 @@ type XrayEndpoint struct {
 // Options freezes managed settings, capabilities and optional local bindings.
 // A nil endpoint map uses the deterministic check-only bindings.
 type Options struct {
+	// LibraryPicker treats the selected node as an exit, keeping the library and its rules.
+	LibraryPicker      bool
 	Managed            *ManagedSettings
 	XrayPlugin         *bool
 	IgnoreEngineChoice bool
@@ -66,6 +68,7 @@ type Options struct {
 // Result is the plan, diagnostics and final configuration from one compile.
 // A configuration rejected at a compile stage has Layer and Error set.
 type Result struct {
+	PreferredNode   string               `json:"-"`
 	PlanID          *string              `json:"planId"`
 	Plan            catalog.Config       `json:"plan"`
 	Bindings        catalog.Config       `json:"bindings"`
@@ -125,6 +128,15 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	if m.Advanced == nil {
 		m.Advanced = catalog.Config{}
 	}
+	var preferred *int64
+	if options.LibraryPicker && snapshot.Profile.Kind == "library" && snapshot.Profile.SoloNode != nil {
+		preferred = snapshot.Profile.SoloNode
+		id := *preferred
+		if !slices.Contains(snapshot.LibraryPicks, id) {
+			snapshot.LibraryPicks = append(slices.Clone(snapshot.LibraryPicks), id)
+		}
+		snapshot.Profile.SoloNode = nil
+	}
 	in := compose(snapshot, m, policy.EngineOptions{
 		DisableXray:  options.XrayPlugin != nil && !*options.XrayPlugin,
 		IgnoreChoice: options.IgnoreEngineChoice, PluginIssue: options.PluginIssue, PluginVersion: options.PluginVersion,
@@ -183,6 +195,9 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	r.Nodes = slices.DeleteFunc(objectNames(bound["proxies"]), func(name string) bool { return g.fronts[name] })
 	r.Groups = objectNames(bound["proxy-groups"])
 	r.Rules = stringsOf(bound["rules"])
+	if preferred != nil {
+		r.PreferredNode = r.NameByNodeID[*preferred]
+	}
 	g.resolveSelections(snapshot.Selections)
 	if len(r.Selections) > 0 {
 		r.Config[selectKey] = r.Selections

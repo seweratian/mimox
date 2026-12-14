@@ -58,15 +58,16 @@ extension V3Home on V3Controller {
     return out;
   }
 
-  // The runtime has no proxy groups until start. Preview the library's
-  // members and keep selection by ID even when display names collide.
+  // Before the engine starts, use the detail of the selected profile only.
   Map<String, V3Node> get _previewNodes {
-    final d = libraryDetail;
-    if (live ||
-        d == null ||
-        (selectedProfileId != null && selectedProfileId != d.profile.id)) {
-      return {};
-    }
+    if (live) return {};
+    final id = selectedProfileId;
+    final d = id == null || id == libraryDetail?.profile.id
+        ? libraryDetail
+        : selectedProfileDetail?.profile.id == id
+        ? selectedProfileDetail
+        : nodeLists[id];
+    if (d == null) return {};
     final nodes = <String, V3Node>{};
     for (final n in [
       ...d.nodes,
@@ -109,6 +110,9 @@ extension V3Home on V3Controller {
   String? get exitNode {
     final g = primaryGroup;
     if (g == null) {
+      if (selectedProfileId != null && selectedProfileId != library?.id) {
+        return null;
+      }
       final solo = library?.soloNode;
       if (solo == null) return null;
       return _previewNodes.entries
