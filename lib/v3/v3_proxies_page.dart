@@ -45,10 +45,10 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.c;
-    if (!c.serving || c.proxyGroups.isEmpty) return _empty(c);
+    if (c.proxyGroups.isEmpty) return _empty(c);
     // The default exit group opens once per deployment; after that the
     // user's choice stands.
-    final deployment = c.sessionSnapshot?.active?.id;
+    final deployment = c.sessionSnapshot?.active?.id ?? c.policy?.profileId;
     if (_seededFor != deployment) {
       _seededFor = deployment;
       _open
@@ -157,6 +157,8 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
       noProfile
           ? tr('还没有配置，先导入订阅或文件')
           : c.serving
+          ? tr('没有策略组')
+          : c.policy != null
           ? tr('没有策略组')
           : tr('连接后显示策略组'),
       action: noProfile
@@ -267,9 +269,7 @@ class _Toolbar extends StatelessWidget {
         IconButton(
           key: const Key('v3-proxy-test-all'),
           tooltip: tr('全部测速'),
-          onPressed: testing || !c.allows('session.delay')
-              ? null
-              : () => c.testMany(names),
+          onPressed: testing || !c.canProbe ? null : () => c.testMany(names),
           icon: testing
               ? const SizedBox.square(
                   dimension: 18,
@@ -319,7 +319,10 @@ class _GroupCard extends StatelessWidget {
     final t = Theme.of(context);
     final m = Mimo.of(context);
     final testing = g.options.any(c.testing.contains);
-    final canPick = g.selectable && !c.busy && c.allows('session.submit');
+    final canPick =
+        g.selectable &&
+        !c.busy &&
+        c.allows(c.live ? 'session.submit' : 'selection.set');
     return Container(
       key: Key('v3-proxy-group-${g.name}'),
       decoration: BoxDecoration(
@@ -379,7 +382,7 @@ class _GroupCard extends StatelessWidget {
                     IconButton(
                       key: Key('v3-proxy-test-${g.name}'),
                       tooltip: tr('测速'),
-                      onPressed: testing || !c.allows('session.delay')
+                      onPressed: testing || !c.canProbe
                           ? null
                           : () => c.testGroup(g),
                       icon: testing
@@ -436,7 +439,12 @@ class _GroupCard extends StatelessWidget {
                                     onTap: canPick && mem != g.current
                                         ? () => c.selectProxy(g.name, mem)
                                         : null,
-                                    onTest: c.allows('session.delay')
+                                    onTest:
+                                        c.canProbe &&
+                                            (c.live ||
+                                                c.policy!.nodeIds.containsKey(
+                                                  mem,
+                                                ))
                                         ? () => c.testDelay(mem)
                                         : null,
                                   ),

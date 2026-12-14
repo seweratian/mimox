@@ -156,10 +156,7 @@ object V3AndroidFiles {
 
     fun vpnPrefsFile(filesDir: File) = File(dir(filesDir), "android-vpn.json")
 
-    /** Present when the user wants V3 to reconnect after boot. */
-    fun bootConnectFile(filesDir: File) = File(dir(filesDir), "android-boot-connect")
-
-    /** The profile the last V3 session ran, for the tiles, the card and boot. */
+    /** The profile the last V3 session ran, for the tiles and the card. */
     fun lastProfileFile(filesDir: File) = File(dir(filesDir), "android-last-profile")
 
     /** Far above what [V3AndroidVpnPrefs.MAX_PACKAGES] names need; a larger file is not ours. */
@@ -171,13 +168,6 @@ object V3AndroidFiles {
 
     fun writeVpnPrefs(filesDir: File, prefs: V3AndroidVpnPrefs) =
         replace(vpnPrefsFile(filesDir), prefs.toJson())
-
-    fun bootConnect(filesDir: File): Boolean = bootConnectFile(filesDir).exists()
-
-    fun setBootConnect(filesDir: File, on: Boolean) {
-        val f = bootConnectFile(filesDir)
-        if (on) replace(f, "1") else if (f.exists() && !f.delete()) throw java.io.IOException("cannot delete $f")
-    }
 
     // SQLite IDs can be reused after restore. An old ID alone cannot identify a profile.
     data class LastProfile(val id: String, val epoch: String)

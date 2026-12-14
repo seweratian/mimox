@@ -19,6 +19,7 @@ import 'package:mimox/v3/v3_app.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_home_model.dart';
+import 'package:mimox/v3/v3_host_bridge.dart';
 import 'package:mimox/v3/v3_profiles_page.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -352,7 +353,80 @@ final class _File extends PlatformFile {
       throw UnimplementedError('${invocation.memberName}');
 }
 
+class _PolicyFixture extends _Api implements V3PolicyApi {
+  _PolicyFixture() : super(operations: ['compile.preview', 'selection.set']) {
+    picks.add('7');
+  }
+  final choices = <String, String>{};
+  @override
+  Future<void> remember(
+    String profileId,
+    String group,
+    Map<String, String> member,
+  ) async {
+    expect(group, 'Main');
+    choices[profileId] = member['node']!;
+  }
+
+  @override
+  Future<int> offlineDelay(String profileId, String name) async {
+    expect(active, isFalse);
+    expect(profileId, _sub);
+    expect(name, 'Osaka');
+    return 42;
+  }
+
+  @override
+  Future<V3Preview> preview(String profileId) async {
+    final names = profileId == _sub
+        ? {'1': 'Tokyo', '2': 'Osaka'}
+        : {'7': 'Home VPS'};
+    return V3Preview.fromJson({
+      'profileId': profileId,
+      'catalogEpoch': '1',
+      'planId': 'plan$profileId',
+      'nodes': [
+        for (final e in names.entries) {'id': e.key, 'name': e.value},
+      ],
+      'groups': ['Main'],
+      'primary': 'Main',
+      'policyGroups': [
+        {
+          'name': 'Main',
+          'type': 'Selector',
+          'current': names[choices[profileId]] ?? 'DIRECT',
+          'options': ['DIRECT', ...names.values],
+        },
+      ],
+    });
+  }
+}
+
 void main() {
+  test(
+    'idle selectors remember stable node IDs per profile and probe without VPN',
+    () async {
+      final api = _PolicyFixture();
+      final c = V3Controller(
+        api,
+        hostBridge: const MethodChannelV3HostBridge(),
+      );
+      addTearDown(c.dispose);
+      await c.start();
+      expect(c.primaryGroup?.name, 'Main');
+      expect(c.canProbe, isTrue);
+      expect(await c.selectLeaf('Osaka'), isTrue);
+      expect(api.choices[_sub], '2');
+      await c.testDelay('Osaka');
+      expect(c.delayOf('Osaka'), 42);
+      await c.useProfile(_lib);
+      expect(c.delayOf('Osaka'), isNull);
+      expect(c.homeLeaves, ['Home VPS']);
+      await c.useProfile(_sub);
+      expect(c.exitNode, 'Osaka');
+      expect(api.payloads, isEmpty);
+    },
+  );
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test(

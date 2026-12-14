@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -85,7 +86,7 @@ class AdvancedSettingsPage extends StatelessWidget {
   final V3Controller c;
 
   // A getter, so the labels follow a language switch.
-  static List<(String, IconData, List<_Item>)> get _sections => [
+  List<(String, IconData, List<_Item>)> get _sections => [
     (
       tr('连接'),
       Icons.cable_rounded,
@@ -143,28 +144,31 @@ class AdvancedSettingsPage extends StatelessWidget {
           _K.flag,
           defaultLabel: tr('关'),
         ),
-        _Item(
-          'find-process-mode',
-          tr('进程匹配'),
-          tr('PROCESS-NAME 规则需要；strict 只在有进程规则时查找'),
-          _K.choice,
-          choices: ['off', 'strict', 'always'],
-          defaultLabel: 'strict',
-        ),
-        _Item(
-          'interface-name',
-          tr('出口网卡'),
-          tr('所有出站连接绑定到这块网卡（如 eth0、WLAN）'),
-          _K.text,
-          defaultLabel: tr('自动'),
-        ),
-        _Item(
-          'routing-mark',
-          tr('Routing Mark'),
-          tr('Linux 出站连接打的 fwmark'),
-          _K.number,
-          defaultLabel: tr('无'),
-        ),
+        if (c.hostBridge == null)
+          _Item(
+            'find-process-mode',
+            tr('进程匹配'),
+            tr('PROCESS-NAME 规则需要；strict 只在有进程规则时查找'),
+            _K.choice,
+            choices: ['off', 'strict', 'always'],
+            defaultLabel: 'strict',
+          ),
+        if (c.hostBridge == null)
+          _Item(
+            'interface-name',
+            tr('出口网卡'),
+            tr('所有出站连接绑定到这块网卡（如 eth0、WLAN）'),
+            _K.text,
+            defaultLabel: tr('自动'),
+          ),
+        if (c.remote || Platform.isLinux)
+          _Item(
+            'routing-mark',
+            tr('Routing Mark'),
+            tr('Linux 出站连接打的 fwmark'),
+            _K.number,
+            defaultLabel: tr('无'),
+          ),
       ],
     ),
     (
@@ -524,8 +528,12 @@ class AdvancedSettingsPage extends StatelessWidget {
                 LanSharingTile(c),
                 ListTile(
                   leading: icon(Icons.dns_rounded, Mimo.indigo),
-                  title: Text(tr('DNS 与 TUN')),
-                  subtitle: Text(tr('整段 DNS 配置、域名嗅探模板、TUN 协议栈和 MTU')),
+                  title: Text(
+                    c.hostBridge == null ? tr('DNS 与 TUN') : tr('DNS'),
+                  ),
+                  subtitle: c.hostBridge == null
+                      ? Text(tr('整段 DNS 配置、域名嗅探模板、TUN 协议栈和 MTU'))
+                      : null,
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => push(context, DnsPage(c)),
                 ),

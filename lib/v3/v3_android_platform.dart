@@ -143,10 +143,8 @@ abstract interface class V3AndroidPlatform {
   Future<bool> openVpnSettings();
   Future<V3CardMode> getCardMode();
   Future<void> setCardMode(V3CardMode mode);
-  Future<bool> getBootConnect();
-  Future<void> setBootConnect(bool on);
 
-  /// The profile the tiles, the card and boot connect next.
+  /// Profile used by the quick settings tile and notification.
   Future<void> rememberProfile(String profileId, String catalogEpoch);
 
   /// Closes the UI process and leaves `:core` serving; false when refused.
@@ -231,13 +229,6 @@ class MethodChannelV3AndroidPlatform implements V3AndroidPlatform {
   @override
   Future<void> setCardMode(V3CardMode mode) =>
       _channel.invokeMethod<void>('setCardMode', {'mode': mode.name});
-
-  @override
-  Future<bool> getBootConnect() => _bool('getBootConnect');
-
-  @override
-  Future<void> setBootConnect(bool on) =>
-      _channel.invokeMethod<void>('setBootConnect', {'on': on});
 
   @override
   Future<void> rememberProfile(String profileId, String catalogEpoch) =>

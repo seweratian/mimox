@@ -498,11 +498,18 @@ class V3OwnImport {
 }
 
 class V3Preview {
+  final List<V3ProxyGroup> policyGroups;
+  final String primary;
   final Map<String, String> nodeIds;
   V3Preview.fromJson(Map<String, dynamic> j)
     : profileId = _counter(j['profileId'], 'profileId'),
       catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
       planId = _string(j['planId']),
+      primary = _string(j['primary']),
+      policyGroups = [
+        for (final group in _list(j['policyGroups']))
+          V3ProxyGroup.fromJson(_object(group, 'group')),
+      ],
       nodeIds = {
         for (final n in _list(j['nodes']))
           if (n is Map && n['id'] != null)
@@ -1006,8 +1013,18 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
   void close();
 }
 
+/// Local support for profile choices and standalone probes.
+abstract interface class V3PolicyApi {
+  Future<void> remember(
+    String profileId,
+    String group,
+    Map<String, String> member,
+  );
+  Future<int> offlineDelay(String profileId, String name);
+}
+
 /// HTTP client for one discovered daemon.
-class V3Client implements V3Api {
+class V3Client implements V3Api, V3PolicyApi {
   V3Client(
     this.endpoint, {
     Duration pollInterval = const Duration(milliseconds: 100),
@@ -1388,6 +1405,32 @@ class V3Client implements V3Api {
       for (final g in _list(body['groups']))
         V3ProxyGroup.fromJson(_object(g, 'group')),
     ];
+  }
+
+  @override
+  Future<void> remember(
+    String profileId,
+    String group,
+    Map<String, String> member,
+  ) async {
+    await _json(
+      'POST',
+      '/v1/selections/set',
+      body: {..._profile(profileId), 'group': group, 'member': member},
+    );
+  }
+
+  @override
+  Future<int> offlineDelay(String profileId, String name) async {
+    final data = _object(
+      await _json(
+        'POST',
+        '/v1/session/delay',
+        body: {..._profile(profileId), 'name': name},
+      ),
+      'delay',
+    );
+    return (data['delayMs'] as num).toInt();
   }
 
   @override

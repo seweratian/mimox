@@ -109,7 +109,45 @@ class V3Controller extends ChangeNotifier {
   String? _prePrivileged;
   V3Preview? preview;
   V3Snapshot? sessionSnapshot;
-  List<V3ProxyGroup> proxyGroups = const [];
+  List<V3ProxyGroup> _liveGroups = const [];
+  V3Preview? _policy;
+  V3Preview? get policy =>
+      _policy?.profileId ==
+          (sessionSnapshot?.active?.profileId ?? selectedProfileId)
+      ? _policy
+      : null;
+  List<V3ProxyGroup> get proxyGroups => live || _liveGroups.isNotEmpty
+      ? _liveGroups
+      : policy?.policyGroups ?? const [];
+  set proxyGroups(List<V3ProxyGroup> value) => _liveGroups = value;
+  bool get canProbe =>
+      allows('session.delay') &&
+      (serving || (hostBridge != null && !live && policy != null));
+
+  Future<void> _loadPolicy() async {
+    if (remote || api is! V3PolicyApi || !supports('compile.preview')) return;
+    final id = sessionSnapshot?.active?.profileId ?? selectedProfileId;
+    if (_policy?.profileId != id) {
+      _cancelProbes();
+      delays.clear();
+      _policy = null;
+    }
+    if (id == null) return;
+    try {
+      final next = await api.preview(id);
+      if (id == (sessionSnapshot?.active?.profileId ?? selectedProfileId)) {
+        if (_policy?.planId != next.planId && !live) {
+          _cancelProbes();
+          delays.clear();
+        }
+        _policy = next;
+      }
+    } on V3ApiException {
+      // An incomplete profile still has a usable catalog and can be edited.
+      _policy = null;
+    }
+  }
+
   V3ConnectionsSnapshot? connectionsSnapshot;
   V3TrafficSnapshot? trafficSnapshot;
 
@@ -369,6 +407,7 @@ class V3Controller extends ChangeNotifier {
     for (final id in nodeLists.keys.toList()) {
       nodeLists[id] = await api.profileDetail(id);
     }
+    await _loadPolicy();
   }
 
   /// What the power button starts with nothing chosen: the profile in use,
@@ -435,6 +474,7 @@ class V3Controller extends ChangeNotifier {
     selectedProfileId = id;
     preview = null;
     selectedProfileDetail = await api.profileDetail(id);
+    await _loadPolicy();
   });
 
   Future<void> importUrl(String url, {String? name}) => _guard(() async {
@@ -548,6 +588,7 @@ class V3Controller extends ChangeNotifier {
         selectedProfileId = profileId;
         preview = null;
         selectedProfileDetail = await api.profileDetail(profileId);
+        await _loadPolicy();
       });
 
   /// Makes the node library if there is none yet and shows it, so its
@@ -683,20 +724,47 @@ class V3Controller extends ChangeNotifier {
   );
 
   Future<void> selectProxy(String group, String member) =>
-      _command('select', V3Payload(group: group, member: member));
+      selectPath([(group, member)]);
 
   Future<void> selectPath(List<(String, String)> steps) => _guard(() async {
     final deployment = sessionSnapshot?.active?.id;
+    final plan = policy;
     for (final (group, member) in steps) {
-      if (_disposed || !serving || sessionSnapshot?.active?.id != deployment) {
-        return;
+      if (_disposed || sessionSnapshot?.active?.id != deployment) return;
+      if (deployment != null) {
+        if (!serving) return;
+        await _submitCommand('select', V3Payload(group: group, member: member));
+        if (sessionSnapshot?.active?.id != deployment) return;
       }
-      await _submitCommand('select', V3Payload(group: group, member: member));
+      if (plan == null || !allows('selection.set')) continue;
+      final node = plan.nodeIds[member];
+      final key = node != null
+          ? 'node'
+          : plan.groups.contains(member)
+          ? 'group'
+          : 'builtin';
+      if (key == 'builtin' &&
+          !const {
+            'DIRECT',
+            'REJECT',
+            'REJECT-DROP',
+            'PASS',
+            'COMPATIBLE',
+          }.contains(member)) {
+        continue;
+      }
+      await (api as V3PolicyApi).remember(plan.profileId, group, {
+        key: node ?? member,
+      });
     }
+    if (plan != null) await _loadPolicy();
   });
 
   int get _probeLimit =>
       ((managedSettings['delayConcurrency'] as int?) ?? 8).clamp(1, 64);
+  String? get _probeTarget =>
+      sessionSnapshot?.active?.id ??
+      (policy == null ? null : 'idle:${policy!.profileId}:${policy!.planId}');
   final _pendingProbes =
       Queue<({String name, String? deployment, Completer<void> done})>();
   int _inFlight = 0;
@@ -707,11 +775,7 @@ class V3Controller extends ChangeNotifier {
       return Future.value();
     }
     final done = Completer<void>();
-    _pendingProbes.add((
-      name: name,
-      deployment: sessionSnapshot?.active?.id,
-      done: done,
-    ));
+    _pendingProbes.add((name: name, deployment: _probeTarget, done: done));
     _notify();
     _pumpProbes();
     return done.future;
@@ -727,14 +791,14 @@ class V3Controller extends ChangeNotifier {
   void _pumpProbes() {
     while (_pendingProbes.isNotEmpty && _inFlight < _probeLimit) {
       final job = _pendingProbes.removeFirst();
-      if (_disposed || job.deployment != sessionSnapshot?.active?.id) {
+      if (_disposed || job.deployment != _probeTarget) {
         job.done.complete();
         continue;
       }
       _inFlight++;
       unawaited(
         _probe(job.name, job.deployment).whenComplete(() {
-          if (job.deployment == sessionSnapshot?.active?.id) {
+          if (job.deployment == _probeTarget) {
             testing.remove(job.name);
           }
           _inFlight--;
@@ -747,18 +811,18 @@ class V3Controller extends ChangeNotifier {
   }
 
   Future<void> _probe(String name, String? deployment) async {
-    for (
-      var i = 0;
-      i < 3 && !_disposed && deployment == sessionSnapshot?.active?.id;
-      i++
-    ) {
+    for (var i = 0; i < 3 && !_disposed && deployment == _probeTarget; i++) {
       try {
-        final ms = await api.delay(
-          name,
-          url: managedSettings['delayTestUrl'] as String? ?? V3Client.delayUrl,
-          timeoutMs: managedSettings['delayTimeoutMs'] as int? ?? 5000,
-        );
-        if (!_disposed && deployment == sessionSnapshot?.active?.id) {
+        final ms = !live && policy != null && hostBridge != null
+            ? await (api as V3PolicyApi).offlineDelay(policy!.profileId, name)
+            : await api.delay(
+                name,
+                url:
+                    managedSettings['delayTestUrl'] as String? ??
+                    V3Client.delayUrl,
+                timeoutMs: managedSettings['delayTimeoutMs'] as int? ?? 5000,
+              );
+        if (!_disposed && deployment == _probeTarget) {
           delays[name] = ms;
         }
         return;
@@ -767,14 +831,14 @@ class V3Controller extends ChangeNotifier {
           await Future<void>.delayed(Duration(milliseconds: 150 * (i + 1)));
           continue;
         }
-        if (_disposed || deployment != sessionSnapshot?.active?.id) return;
+        if (_disposed || deployment != _probeTarget) return;
         delays[name] = null;
         if (!e.code.startsWith('Probe') && e.code != 'RuntimeQueryFailed') {
           lastError = _describe(e);
         }
         return;
       } on FormatException {
-        if (!_disposed && deployment == sessionSnapshot?.active?.id) {
+        if (!_disposed && deployment == _probeTarget) {
           delays[name] = null;
         }
         return;
@@ -784,7 +848,20 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> testBatch(Iterable<String> names) =>
       Future.wait(names.toSet().map(testDelay));
-  Future<void> testGroup(V3ProxyGroup group) => testBatch(group.options);
+  Future<void> testGroup(V3ProxyGroup group) {
+    if (live || policy == null) return testBatch(group.options);
+    final groups = {for (final g in proxyGroups) g.name: g};
+    final names = <String>{};
+    final seen = <String>{};
+    void visit(String name) {
+      if (!seen.add(name)) return;
+      if (policy!.nodeIds.containsKey(name)) names.add(name);
+      groups[name]?.options.forEach(visit);
+    }
+
+    visit(group.name);
+    return testBatch(names);
+  }
 
   final _countries = <String, String>{};
   String? countryOf(String name) => _countries[name];
@@ -1232,6 +1309,7 @@ class V3Controller extends ChangeNotifier {
           ? selectedProfileDetail
           : await api.profileDetail(lib.id);
     }
+    await _loadPolicy();
   }
 
   Future<void> _command(

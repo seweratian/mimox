@@ -215,8 +215,6 @@ const en = <String, String>{
   '给 VPN 附带 127.0.0.1:{0} 的 HTTP 代理，读取系统代理的应用直接走它（Android 10+）': 'Attach an HTTP proxy 127.0.0.1:{0} to the VPN; apps that read the system proxy use it directly (Android 10+)',
   'TUN IPv6': 'TUN IPv6',
   '配置也开启 IPv6 时，VPN 才分配 IPv6 地址和路由': 'The VPN gets an IPv6 address and route only when the profile enables IPv6 too',
-  '开机自动连接': 'Connect at boot',
-  '手机开机后用上次的配置自动连接': 'Connects with the last profile after the phone starts',
   '系统 VPN 设置': 'System VPN settings',
   '「始终开启的 VPN」和「屏蔽未使用 VPN 的连接」在系统里设置': '"Always-on VPN" and "Block connections without VPN" are set in the system',
   '通知与快捷开关': 'Notification and tiles',

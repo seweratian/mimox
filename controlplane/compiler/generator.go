@@ -484,6 +484,47 @@ func (r Result) Selectors() (map[string][]string, string) {
 	return options, target
 }
 
+// PolicyGroup contains only names and group topology, never outbound specs.
+type PolicyGroup struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	Current string   `json:"current"`
+	Options []string `json:"options"`
+}
+
+// PolicyGroups projects the compiled groups, including templates and borrowed
+// groups. Dynamic providers may add members once the engine starts.
+func (r Result) PolicyGroups(choices map[string]string) []PolicyGroup {
+	var groups []PolicyGroup
+	for _, raw := range listOf(r.Config["proxy-groups"]) {
+		group := asMap(raw)
+		name, kind := text(group["name"]), text(group["type"])
+		if name == "" {
+			continue
+		}
+		if kind == "select" {
+			kind = "Selector"
+		}
+		members := stringsOf(group["proxies"])
+		current := choices[name]
+		if len(members) > 0 && !slices.Contains(members, current) {
+			current = members[0]
+		}
+		groups = append(groups, PolicyGroup{name, kind, current, members})
+	}
+	return groups
+}
+
+// ProxySpec returns an individual compiled outbound for a local probe.
+func (r Result) ProxySpec(name string) catalog.Config {
+	for _, raw := range listOf(r.Config["proxies"]) {
+		if m := asMap(raw); text(m["name"]) == name {
+			return m
+		}
+	}
+	return nil
+}
+
 func (g *generation) resolveSelections(selections map[string]catalog.Selection) {
 	members := map[string][]string{}
 	for _, raw := range listOf(g.config["proxy-groups"]) {

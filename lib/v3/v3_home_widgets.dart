@@ -205,9 +205,7 @@ class V3ExitTile extends StatelessWidget {
             DelayPill(
               c.delayOf(leaf),
               testing: c.testing.contains(leaf),
-              onTap: c.running && c.allows('session.delay')
-                  ? () => c.testDelay(leaf)
-                  : null,
+              onTap: c.canProbe ? () => c.testDelay(leaf) : null,
             ),
           const SizedBox(width: 4),
           Icon(Icons.chevron_right_rounded, color: m.muted),
@@ -218,98 +216,95 @@ class V3ExitTile extends StatelessWidget {
 }
 
 /// The exit group's nodes; tap one to use it.
-Future<void> showV3NodePicker(BuildContext context, V3Controller c) =>
-    showDialog<void>(
-      context: context,
-      builder: (context) => ListenableBuilder(
-        listenable: c,
-        builder: (context, _) {
-          final g = c.primaryGroup;
-          final leaves = c.homeLeaves;
-          final cur = c.exitNode;
-          final m = Mimo.of(context);
+Future<void> showV3NodePicker(
+  BuildContext context,
+  V3Controller c,
+) => showDialog<void>(
+  context: context,
+  builder: (context) => ListenableBuilder(
+    listenable: c,
+    builder: (context, _) {
+      final g = c.primaryGroup;
+      final leaves = c.homeLeaves;
+      final cur = c.exitNode;
+      final m = Mimo.of(context);
 
-          return Dialog(
-            insetPadding: const EdgeInsets.all(12),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420, maxHeight: 520),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 8, 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            g?.name ?? tr('节点库'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: c.running && c.allows('session.delay')
-                              ? () => c.testMany(leaves)
-                              : null,
-                          icon: const Icon(Icons.bolt_rounded, size: 16),
-                          label: Text(tr('测速')),
-                        ),
-                      ],
+      return Dialog(
+        insetPadding: const EdgeInsets.all(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 8, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        g?.name ?? tr('节点库'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                     ),
-                  ),
-                  Flexible(
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-                      itemCount: leaves.length,
-                      itemBuilder: (context, i) {
-                        final n = leaves[i];
-                        final sel = n == cur;
-                        return ListTile(
-                          dense: true,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          selected: sel,
-                          leading: Icon(
-                            sel
-                                ? Icons.radio_button_checked_rounded
-                                : Icons.radio_button_off_rounded,
-                            size: 18,
-                            color: sel ? null : m.muted,
-                          ),
-                          title: Text(
-                            n,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: DelayPill(
-                            c.delayOf(n),
-                            testing: c.testing.contains(n),
-                            onTap: c.running && c.allows('session.delay')
-                                ? () => c.testDelay(n)
-                                : null,
-                          ),
-                          onTap: c.canSelectLeaf(n)
-                              ? () async {
-                                  if (await c.selectLeaf(n) &&
-                                      context.mounted) {
-                                    Navigator.pop(context);
-                                  }
-                                }
-                              : null,
-                        );
-                      },
+                    TextButton.icon(
+                      onPressed: c.canProbe ? () => c.testMany(leaves) : null,
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: Text(tr('测速')),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          );
-        },
-      ),
-    );
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                  itemCount: leaves.length,
+                  itemBuilder: (context, i) {
+                    final n = leaves[i];
+                    final sel = n == cur;
+                    return ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      selected: sel,
+                      leading: Icon(
+                        sel
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        size: 18,
+                        color: sel ? null : m.muted,
+                      ),
+                      title: Text(
+                        n,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: DelayPill(
+                        c.delayOf(n),
+                        testing: c.testing.contains(n),
+                        onTap: c.canProbe ? () => c.testDelay(n) : null,
+                      ),
+                      onTap: c.canSelectLeaf(n)
+                          ? () async {
+                              if (await c.selectLeaf(n) && context.mounted) {
+                                Navigator.pop(context);
+                              }
+                            }
+                          : null,
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  ),
+);
 
 /// The privileged takeover this device runs: off, tun, tun_only or proxify.
 String v3PrivilegedMode(V3Resource? r) {

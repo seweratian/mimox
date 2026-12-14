@@ -1,5 +1,5 @@
 // 设置 → Android: the V3 VPN options v2rayNG / NekoBox have, the quick
-// settings tiles with a guide per phone maker, the notification card, boot
+// settings tiles with a guide per phone maker, the notification card,
 // connect, light mode, background UI sleep and the dynamic accent. Shown
 // only on Android and only for this device, never for a router.
 
@@ -42,7 +42,6 @@ class V3AndroidSettingsSection extends StatefulWidget {
 class _V3AndroidSettingsSectionState extends State<V3AndroidSettingsSection> {
   V3AndroidVpnPrefs? _vpn;
   V3CardMode? _card;
-  bool? _boot;
   bool _accent = false;
   Object? _error;
 
@@ -62,13 +61,11 @@ class _V3AndroidSettingsSectionState extends State<V3AndroidSettingsSection> {
     try {
       final vpn = await p.getVpnPrefs();
       final card = await p.getCardMode();
-      final boot = await p.getBootConnect();
       final accent = await p.systemAccent();
       if (!mounted) return;
       setState(() {
         _vpn = vpn;
         _card = card;
-        _boot = boot;
         _accent = accent != null;
         _error = null;
       });
@@ -197,25 +194,6 @@ class _V3AndroidSettingsSectionState extends State<V3AndroidSettingsSection> {
           subtitle: Text(tr('配置也开启 IPv6 时，VPN 才分配 IPv6 地址和路由')),
           value: vpn?.ipv6 ?? true,
           onChanged: vpn == null ? null : (v) => _setVpn(vpn.copyWith(ipv6: v)),
-        ),
-        SwitchListTile(
-          key: const Key('v3-android-boot'),
-          secondary: icon(Icons.restart_alt_rounded),
-          title: Text(tr('开机自动连接')),
-          subtitle: Text(tr('手机开机后用上次的配置自动连接')),
-          value: _boot ?? false,
-          onChanged: _boot == null
-              ? null
-              : (v) async {
-                  try {
-                    await p.setBootConnect(v);
-                    if (mounted) setState(() => _boot = v);
-                  } on Object catch (e) {
-                    if (context.mounted) {
-                      snack(context, tr('保存失败：{0}', ['$e']));
-                    }
-                  }
-                },
         ),
         ListTile(
           key: const Key('v3-android-vpn-settings'),
