@@ -114,10 +114,11 @@ type productSettings struct {
 	DelayTestURL     string `json:"delayTestUrl"`
 	DelayTimeoutMS   int    `json:"delayTimeoutMs"`
 	DelayConcurrency int    `json:"delayConcurrency"`
+	LastProfileID    *ID    `json:"lastProfileId"`
 }
 
 func defaultProductSettings() productSettings {
-	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8}
+	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil}
 }
 
 var managedPreferenceKeys = [][2]string{
@@ -125,6 +126,7 @@ var managedPreferenceKeys = [][2]string{
 	{"mixedPort", "net.mixedPort"}, {"allowLan", "net.allowLan"}, {"lanUser", "net.lanUser"},
 	{"lanAddress", "net.lanAddress"}, {"lanPassword", "net.lanPassword"}, {"ipv6", "net.ipv6"}, {"mode", "run.mode"},
 	{"tunStack", "tun.stack"}, {"tunMtu", "tun.mtu"}, {"dnsForce", "dns.force"}, {"sniffer", "net.sniffer"},
+	{"lastProfileId", "ui.lastProfileId"},
 }
 
 func decodePreferences(raw catalog.Config) (preferences, error) {
@@ -187,6 +189,9 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 	}
 	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
 		return preferences{}, errors.New("invalid delay test settings")
+	}
+	if m.LastProfileID != nil && *m.LastProfileID <= 0 {
+		return preferences{}, errors.New("invalid lastProfileId")
 	}
 	// Earlier versions only previewed these options. Upgrading must not
 	// enable network sharing or activate old, unvalidated preview ports.

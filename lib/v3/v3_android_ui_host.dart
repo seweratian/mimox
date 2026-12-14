@@ -74,8 +74,17 @@ class V3AndroidUiHost {
   }
 
   void _onSession() {
-    final snapshot = _controller?.sessionSnapshot;
-    final id = snapshot?.active?.profileId;
+    final c = _controller;
+    final snapshot = c?.sessionSnapshot;
+    final id =
+        snapshot?.active?.profileId ??
+        (c != null &&
+                c.selectedProfileId != null &&
+                c.profiles.any(
+                  (p) => p.id == c.selectedProfileId && c.isRunnable(p),
+                )
+            ? c.selectedProfileId
+            : null);
     if (id != null &&
         snapshot != null &&
         (id, snapshot.catalogEpoch) != _remembered) {

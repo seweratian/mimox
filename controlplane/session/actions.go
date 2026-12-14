@@ -172,6 +172,9 @@ func (c *Coordinator) deploy(op *operation) outcome {
 			res.recovery = pf
 		}
 	}
+	if res.deployment != nil && (res.status == Active || res.status == Degraded && res.resources.Core.Observed == ResourceOn) {
+		c.notifyDeploy(op.ctx, res.deployment.ProfileID)
+	}
 	return res
 }
 
@@ -372,6 +375,7 @@ func (c *Coordinator) selectProxy(op *operation) outcome {
 		desired.Selections[group] = member
 		selected, confirmErr := c.confirm(op.ctx, desired)
 		if confirmErr == nil {
+			c.notifySelect(op.ctx, selected.ProfileID, group, member)
 			return live(selected)
 		}
 		err = confirmErr

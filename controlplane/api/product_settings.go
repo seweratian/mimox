@@ -43,7 +43,7 @@ func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if string(val) == "null" {
 			switch key {
-			case "lanUser", "lanPassword", "dns", "advanced":
+			case "lanUser", "lanPassword", "dns", "advanced", "lastProfileId":
 			default:
 				invalidEdit(w, "managed settings field cannot be null")
 				return
@@ -121,6 +121,37 @@ func settingsView(w http.ResponseWriter, settings productSettings) {
 		fields["hasLanPassword"] = json.RawMessage("true")
 	}
 	respond(w, http.StatusOK, fields)
+}
+
+// rememberLastProfile records the last selected/activated profile in
+// settings.json so restarts restore it across all platforms. The caller holds
+// the server gate.
+func (s *Server) rememberLastProfile(profileID int64) {
+	if s.settings == nil || profileID <= 0 {
+		return
+	}
+	cur := s.settings.snapshot().managed.LastProfileID
+	if cur != nil && int64(*cur) == profileID {
+		return
+	}
+	encoded, err := json.Marshal(ID(profileID))
+	if err != nil {
+		return
+	}
+	_, _ = s.patchManaged(map[string]json.RawMessage{"lastProfileId": encoded})
+}
+
+// clearLastProfileIf clears lastProfileId when that profile is deleted. The
+// caller holds the server gate.
+func (s *Server) clearLastProfileIf(profileID int64) {
+	if s.settings == nil || profileID <= 0 {
+		return
+	}
+	cur := s.settings.snapshot().managed.LastProfileID
+	if cur == nil || int64(*cur) != profileID {
+		return
+	}
+	_, _ = s.patchManaged(map[string]json.RawMessage{"lastProfileId": json.RawMessage("null")})
 }
 
 func decodeProductJSON(b []byte, dst any) error {

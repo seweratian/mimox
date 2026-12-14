@@ -493,14 +493,28 @@ class V3Controller extends ChangeNotifier {
   }
 
   /// What the power button starts with nothing chosen: the profile in use,
-  /// else the library when it was left running one own node, else the
-  /// first subscription or file, else a library that can run.
+  /// else the last remembered runnable profile, else the library when it was
+  /// left running one own node, else the first subscription or file, else a
+  /// library that can run.
   V3Profile? _defaultProfile() {
     final active = sessionSnapshot?.active?.profileId;
+    final last = managedSettings['lastProfileId'] as String?;
     return profiles.where((p) => p.id == active).firstOrNull ??
+        profiles.where((p) => p.id == last && isRunnable(p)).firstOrNull ??
         profiles.where((p) => p.isLibrary && p.soloNode != null).firstOrNull ??
         profiles.where((p) => !p.isLibrary).firstOrNull ??
         profiles.where(isRunnable).firstOrNull;
+  }
+
+  Future<void> _rememberLastProfile(String profileId) async {
+    if (managedSettings['lastProfileId'] == profileId) return;
+    managedSettings = {...managedSettings, 'lastProfileId': profileId};
+    if (!supports('settings.set') || !allows('settings.set')) return;
+    try {
+      managedSettings = await api.updateSettings({'lastProfileId': profileId});
+    } on V3ApiException {
+      // Keep local selection when talking to an older daemon without lastProfileId.
+    }
   }
 
   /// A refresh tick and a command can read the session at once; only the
@@ -533,6 +547,15 @@ class V3Controller extends ChangeNotifier {
     }
     sessionSnapshot = snapshot;
     proxyGroups = groups;
+    if (moved && snapshot.active != null) {
+      final activeId = snapshot.active!.profileId;
+      if (profiles.isEmpty || profiles.any((p) => p.id == activeId)) {
+        selectedProfileId = activeId;
+      }
+      if (managedSettings['lastProfileId'] != activeId) {
+        managedSettings = {...managedSettings, 'lastProfileId': activeId};
+      }
+    }
     if (!snapshot.serving) {
       connectionsSnapshot = null;
       _setTraffic(null);
@@ -562,6 +585,10 @@ class V3Controller extends ChangeNotifier {
   Future<void> selectProfile(String id) => _guard(() async {
     selectedProfileId = id;
     preview = null;
+    final p = profiles.where((x) => x.id == id).firstOrNull;
+    if (!live && p != null && isRunnable(p)) {
+      await _rememberLastProfile(id);
+    }
     selectedProfileDetail = await api.profileDetail(id);
     await _loadPolicy();
   });
@@ -570,6 +597,7 @@ class V3Controller extends ChangeNotifier {
     final p = await api.importProfile(url: url, name: name);
     selectedProfileId = p.id;
     selectedProfileDetail = null;
+    if (!live) await _rememberLastProfile(p.id);
     await _loadProfiles();
   });
 
@@ -578,6 +606,7 @@ class V3Controller extends ChangeNotifier {
         final p = await api.importProfile(content: content, name: name);
         selectedProfileId = p.id;
         selectedProfileDetail = null;
+        if (!live) await _rememberLastProfile(p.id);
         await _loadProfiles();
       });
 
@@ -604,6 +633,9 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> deleteProfile(String id) => _guard(() async {
     await api.deleteProfile(id);
+    if (managedSettings['lastProfileId'] == id) {
+      managedSettings = {...managedSettings, 'lastProfileId': null};
+    }
     await _loadProfiles();
   });
 
@@ -678,6 +710,8 @@ class V3Controller extends ChangeNotifier {
         }
         if (live) {
           await _connect(profileId);
+        } else {
+          await _rememberLastProfile(profileId);
         }
         selectedProfileId = profileId;
         preview = null;
@@ -870,7 +904,11 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> selectPath(List<(String, String)> steps) => _guard(() async {
     final deployment = sessionSnapshot?.active?.id;
-    final plan = policy;
+    var plan = policy;
+    if (plan == null && api is V3PolicyApi && supports('compile.preview')) {
+      await _loadPolicy();
+      plan = policy;
+    }
     for (final (group, member) in steps) {
       if (_disposed || sessionSnapshot?.active?.id != deployment) return;
       if (deployment != null) {

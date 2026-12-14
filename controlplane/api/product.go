@@ -319,7 +319,11 @@ func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "ProfileInUse", "profile cannot be deleted during an active or unsettled session")
 		return
 	}
-	editResult(w, s.store.DeleteProfile(r.Context(), int64(id)))
+	err = s.store.DeleteProfile(r.Context(), int64(id))
+	if err == nil {
+		s.clearLastProfileIf(int64(id))
+	}
+	editResult(w, err)
 }
 
 type nodeUpdateRequest struct {

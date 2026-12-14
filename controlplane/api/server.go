@@ -107,6 +107,10 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 	}
 	s.addCatalogRoutes()
 	s.addToolRoutes()
+	if coordinator != nil {
+		coordinator.SetOnDeploy(s.persistLastProfile)
+		coordinator.SetOnSelect(s.persistRuntimeSelection)
+	}
 	return s
 }
 

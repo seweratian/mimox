@@ -66,6 +66,42 @@ type Coordinator struct {
 	seq          Counter
 	events       []Event
 	journalFault *Fault
+	onDeploy     func(context.Context, int64)
+	onSelect     func(context.Context, int64, string, string)
+}
+
+// SetOnDeploy registers an optional hook called when a start or switch
+// deployment is confirmed active. Call before serving.
+func (c *Coordinator) SetOnDeploy(fn func(context.Context, int64)) {
+	c.mu.Lock()
+	c.onDeploy = fn
+	c.mu.Unlock()
+}
+
+// SetOnSelect registers an optional hook called when a live group selection
+// is confirmed by the engine. Call before serving.
+func (c *Coordinator) SetOnSelect(fn func(context.Context, int64, string, string)) {
+	c.mu.Lock()
+	c.onSelect = fn
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) notifyDeploy(ctx context.Context, profileID int64) {
+	c.mu.RLock()
+	fn := c.onDeploy
+	c.mu.RUnlock()
+	if fn != nil && profileID > 0 {
+		fn(ctx, profileID)
+	}
+}
+
+func (c *Coordinator) notifySelect(ctx context.Context, profileID int64, group, member string) {
+	c.mu.RLock()
+	fn := c.onSelect
+	c.mu.RUnlock()
+	if fn != nil && profileID > 0 {
+		fn(ctx, profileID, group, member)
+	}
 }
 
 // Open loads a journal and reconciles interrupted operations before admitting
