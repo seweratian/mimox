@@ -29,6 +29,7 @@ import io.github.seweratian.mimox.core.CoreProtocol
 import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
 import io.github.seweratian.mimox.core.NodeTileService
+import io.github.seweratian.mimox.v3.QrScanActivity
 import io.github.seweratian.mimox.v3.V3AndroidFiles
 import io.github.seweratian.mimox.v3.updateApk
 import io.github.seweratian.mimox.v3.V3AndroidVpnPrefs
@@ -221,6 +222,7 @@ class MainActivity : FlutterActivity() {
 
     private var pendingResult: MethodChannel.Result? = null
     private var pendingV3VpnResult: MethodChannel.Result? = null
+    private var pendingQrResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -355,6 +357,8 @@ class MainActivity : FlutterActivity() {
         pendingStart = null
         pendingV3VpnResult?.let { runCatching { it.success(false) } }
         pendingV3VpnResult = null
+        pendingQrResult?.let { runCatching { it.success(null) } }
+        pendingQrResult = null
         unbindCore()
         io.shutdown()
         icons.shutdownNow()
@@ -381,6 +385,18 @@ class MainActivity : FlutterActivity() {
             "reload" -> coreRequest(CoreProtocol.MSG_RELOAD, call, result)
             "call" -> toolsCall(call, result)
             "abi" -> result.success(android.os.Build.SUPPORTED_ABIS.firstOrNull())
+            "scanQr" -> {
+                pendingQrResult?.let { runCatching { it.success(null) } }
+                pendingQrResult = result
+                val ok = runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(this, QrScanActivity::class.java), REQ_QR_SCAN)
+                }.isSuccess
+                if (!ok) {
+                    pendingQrResult = null
+                    result.error("qr_scan", "cannot open qr scanner", null)
+                }
+            }
             "requestTile" -> requestTileService(
                 CoreTileService::class.java,
                 R.string.tile_label,
@@ -858,6 +874,13 @@ class MainActivity : FlutterActivity() {
         awaitingResult = false
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_QR_SCAN) {
+            val result = pendingQrResult
+            pendingQrResult = null
+            val text = if (resultCode == RESULT_OK) data?.getStringExtra(QrScanActivity.EXTRA_QR_RESULT) else null
+            result?.success(text)
+            return
+        }
         if (requestCode == REQ_V3_VPN) {
             val result = pendingV3VpnResult
             pendingV3VpnResult = null
@@ -890,6 +913,18 @@ class MainActivity : FlutterActivity() {
     private fun onV3MethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "abi" -> result.success(android.os.Build.SUPPORTED_ABIS.firstOrNull())
+            "scanQr" -> {
+                pendingQrResult?.let { runCatching { it.success(null) } }
+                pendingQrResult = result
+                val ok = runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(this, QrScanActivity::class.java), REQ_QR_SCAN)
+                }.isSuccess
+                if (!ok) {
+                    pendingQrResult = null
+                    result.error("qr_scan", "cannot open qr scanner", null)
+                }
+            }
             "installApk" -> {
                 val path = call.argument<String>("path")
                 io.execute {
@@ -1159,6 +1194,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_VPN = 1001
         private const val REQ_NOTIFY = 1002
         private const val REQ_V3_VPN = 1003
+        private const val REQ_QR_SCAN = 1004
         /** At most this many apps are listed for the per-app page. */
         private const val MAX_APPS = 5000
     }

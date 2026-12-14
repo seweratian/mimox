@@ -9,6 +9,11 @@
     <!-- 开机自动连接 (off unless the user switches it on). -->
     <!-- In-app updates: hand a downloaded release APK to the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- QR code import on mobile; camera hardware remains optional. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
     <!-- Per-app proxy needs the full app list (SPEC F-RUN-4). Not distributed via Play. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -20,6 +25,11 @@
         android:icon="@mipmap/ic_launcher">
         <activity android:name=".core.TileConnectActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name=".v3.QrScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

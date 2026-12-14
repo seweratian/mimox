@@ -5,6 +5,7 @@
 // node outside the library and drop it on the library to add it.
 
 import 'dart:convert' show JsonEncoder, utf8;
+import 'dart:io' show Platform;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard;
@@ -17,17 +18,21 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_deep_link.dart' show parseV3ImportLink;
 import 'v3_home_model.dart';
 import 'v3_rules_page.dart';
 import 'v3_composition_page.dart';
 import 'v3_node_builder_page.dart';
 import 'v3_node_detail_page.dart';
 import 'v3_patch_review.dart';
+import 'v3_qr_scan_page.dart';
 
 class V3ProfilesPage extends StatefulWidget {
-  const V3ProfilesPage(this.c, {super.key});
+  const V3ProfilesPage(this.c, {super.key, this.scanSupported, this.onScanQr});
 
   final V3Controller c;
+  final bool? scanSupported;
+  final Future<String?> Function(BuildContext)? onScanQr;
 
   @override
   State<V3ProfilesPage> createState() => _ProfilesPageState();
@@ -41,7 +46,7 @@ class _Drag {
   final String list;
 }
 
-enum _Source { clipboard, url, links, file, builder }
+enum _Source { scan, clipboard, url, links, file, builder }
 
 class _ProfilesPageState extends State<V3ProfilesPage> {
   bool _libraryOpen = false;
@@ -62,6 +67,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   // The daemon lists what this client may do: the role's operations for a
   // remote, everything a local daemon of this version offers.
   bool get _canImportLinks => c.supports('library.import');
+  bool get _canScan => widget.scanSupported ?? Platform.isAndroid;
 
   // Stars and drags wait while another command runs.
   bool get _canPick => !c.busy && c.supports('library.pick');
@@ -89,6 +95,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   Future<void> _pick(_Source src) async {
     setState(() => _dial = false);
     switch (src) {
+      case _Source.scan:
+        await _fromScan();
       case _Source.clipboard:
         await _fromClipboard();
       case _Source.url:
@@ -148,26 +156,57 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     await showV3PatchReview(context, c, nodes);
   }
 
+  Future<void> _fromScan() async {
+    String? text;
+    try {
+      text = widget.onScanQr != null
+          ? await widget.onScanQr!(context)
+          : await scanV3QrCode();
+    } catch (_) {
+      if (mounted) snack(context, tr('无法打开扫码器'));
+      return;
+    }
+    if (text == null || !mounted) return;
+    await _importText(text, fromQr: true);
+  }
+
   /// Whatever the clipboard holds: a Clash 配置, a subscription address,
   /// share links; a lone http(s) address that could be either a
   /// subscription or an HTTP proxy is put to the user first.
   Future<void> _fromClipboard() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
     if (!mounted) return;
-    switch (_classify(text.trim())) {
+    await _importText(text, fromQr: false);
+  }
+
+  Future<void> _importText(String text, {required bool fromQr}) async {
+    final trimmed = text.trim();
+    final deep = parseV3ImportLink(trimmed);
+    if (deep != null) {
+      await c.importUrl(deep.url, name: deep.name);
+      return;
+    }
+    switch (_classify(trimmed)) {
       case _Guess.yaml:
-        await c.importFile(utf8.encode(text), name: tr('剪贴板'));
+        await c.importFile(
+          utf8.encode(text),
+          name: fromQr ? tr('二维码') : tr('剪贴板'),
+        );
       case _Guess.subscription:
-        await c.importUrl(text.trim());
+        await c.importUrl(trimmed);
       case _Guess.links:
-        await _askLinks(text.trim());
+        await _askLinks(trimmed);
       case _Guess.ambiguousHttp:
         final asNode = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             key: const Key('v3-import-http-choice'),
             title: Text(tr('这是订阅还是 HTTP 代理？')),
-            content: Text(tr('剪贴板里是一个 http(s) 地址，它可能是订阅地址，也可能是一个 HTTP 代理节点。')),
+            content: Text(
+              fromQr
+                  ? tr('二维码里是一个 http(s) 地址，它可能是订阅地址，也可能是一个 HTTP 代理节点。')
+                  : tr('剪贴板里是一个 http(s) 地址，它可能是订阅地址，也可能是一个 HTTP 代理节点。'),
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
@@ -189,14 +228,16 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         );
         if (asNode == null || !mounted) return;
         if (asNode) {
-          await _importLinks(text.trim(), pick: false);
+          await _importLinks(trimmed, pick: false);
         } else {
-          await c.importUrl(text.trim());
+          await c.importUrl(trimmed);
         }
       case _Guess.unknown:
         snack(
           context,
-          text.trim().isEmpty ? tr('剪贴板里没有文本') : tr('无法识别剪贴板里的内容'),
+          fromQr
+              ? tr('无法识别二维码里的内容')
+              : (trimmed.isEmpty ? tr('剪贴板里没有文本') : tr('无法识别剪贴板里的内容')),
         );
     }
   }
@@ -535,6 +576,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
               busy: c.busy,
               onToggle: () => setState(() => _dial = !_dial),
               onPick: _pick,
+              scan: _canScan,
               links: _canImportLinks,
               builder: c.canCreateNodes,
             )
@@ -1576,12 +1618,16 @@ class _ImportDial extends StatefulWidget {
     required this.busy,
     required this.onToggle,
     required this.onPick,
+    required this.scan,
     required this.links,
     required this.builder,
   });
   final bool open, busy;
   final VoidCallback onToggle;
   final ValueChanged<_Source> onPick;
+
+  /// Camera / gallery QR code scanning (mobile only).
+  final bool scan;
 
   /// Share links can be imported (the daemon offers it to this client).
   final bool links;
@@ -1670,6 +1716,8 @@ class _ImportDialState extends State<_ImportDial>
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
     final items = [
+      if (widget.scan)
+        (_Source.scan, Icons.qr_code_scanner_rounded, tr('扫码导入')),
       (_Source.clipboard, Icons.content_paste_rounded, tr('剪贴板导入')),
       (_Source.url, Icons.link_rounded, tr('订阅链接')),
       if (widget.links)

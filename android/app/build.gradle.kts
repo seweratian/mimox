@@ -155,6 +155,8 @@ flutter {
 dependencies {
     // FileProvider for in-app updates (the downloaded APK goes to the installer).
     implementation("androidx.core:core:1.13.1")
+    // Pure-Java QR code decoder for mobile camera & gallery import (offline, no GMS).
+    implementation("com.google.zxing:core:3.5.3")
     // JVM unit tests of plain Kotlin (M4-AND-01 session frames).
     testImplementation("junit:junit:4.13.2")
 }
