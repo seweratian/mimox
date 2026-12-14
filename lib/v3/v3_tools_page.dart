@@ -180,16 +180,7 @@ class _ToolsState extends State<ToolsPage> {
                     null,
                     tr('覆写'),
                     tr('YAML 合并 / JS 脚本 / 可视化，兼容 Clash Verge Rev'),
-                    () => push(
-                      context,
-                      ListenableBuilder(
-                        listenable: c,
-                        builder: (_, _) => Scaffold(
-                          appBar: AppBar(title: Text(tr('覆写'))),
-                          body: V3ProfilesPage(c),
-                        ),
-                      ),
-                    ),
+                    () => push(context, V3OverridesPage(c)),
                   ),
               ],
             ),

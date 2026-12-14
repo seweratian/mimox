@@ -102,6 +102,8 @@ class V3DesktopApp extends StatefulWidget {
 
 class _V3DesktopAppState extends State<V3DesktopApp> {
   static const _closeToTrayPrefKey = 'v3.closeToTray';
+  static const _desktopSysProxyPrefKey = 'v3.desktop.sysproxy';
+  static const _desktopPrivilegedPrefKey = 'v3.desktop.privileged';
 
   V3DaemonProcess? _daemon;
   V3Controller? _controller;
@@ -301,6 +303,18 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       try {
         final prefs = await SharedPreferences.getInstance();
         controller.setCloseToTray(prefs.getBool(_closeToTrayPrefKey) ?? true);
+        if (!widget.attachOnly && bridge == null) {
+          final savedSys = prefs.getBool(_desktopSysProxyPrefKey) ?? true;
+          final savedPriv = prefs.getString(_desktopPrivilegedPrefKey) ?? 'off';
+          controller.configureDesktopTakeover(
+            initialSystemProxy: savedSys,
+            initialPrivileged: savedPriv,
+            onSystemProxyChanged: (v) =>
+                unawaited(prefs.setBool(_desktopSysProxyPrefKey, v)),
+            onPrivilegedChanged: (v) =>
+                unawaited(prefs.setString(_desktopPrivilegedPrefKey, v)),
+          );
+        }
       } catch (_) {}
       if (!mounted) {
         controller.dispose();

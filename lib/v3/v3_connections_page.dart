@@ -5,7 +5,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
-import '../ui/common.dart' show Empty, Tag, fmtBytes, fmtRate;
+import '../ui/common.dart' show Empty, Tag, fmtBytes, fmtRate, snack;
 import '../ui/theme.dart';
 import '../ui/segments.dart';
 import 'v3_client.dart';
@@ -117,8 +117,11 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                         for (final conn in items)
                           _ConnCard(
                             conn,
-                            onClose: canClose
+                            onClose: canClose && !conn.id.startsWith('svc-')
                                 ? () => c.closeConnection(conn.id)
+                                : null,
+                            onCreateRule: c.supports('rule.upsert') && !c.busy
+                                ? () => _createRuleFromConn(context, c, conn)
                                 : null,
                           ),
                       ],
@@ -134,8 +137,11 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: _ConnCard(
                         conn,
-                        onClose: canClose
+                        onClose: canClose && !conn.id.startsWith('svc-')
                             ? () => c.closeConnection(conn.id)
+                            : null,
+                        onCreateRule: c.supports('rule.upsert') && !c.busy
+                            ? () => _createRuleFromConn(context, c, conn)
                             : null,
                       ),
                     );
@@ -246,9 +252,10 @@ class _Summary extends StatelessWidget {
 }
 
 class _ConnCard extends StatelessWidget {
-  const _ConnCard(this.conn, {required this.onClose});
+  const _ConnCard(this.conn, {required this.onClose, this.onCreateRule});
   final V3Connection conn;
   final VoidCallback? onClose;
+  final VoidCallback? onCreateRule;
 
   @override
   Widget build(BuildContext context) {
@@ -316,6 +323,13 @@ class _ConnCard extends StatelessWidget {
               ],
             ),
           ),
+          if (onCreateRule != null)
+            IconButton(
+              key: Key('v3-conn-rule-${conn.id}'),
+              tooltip: tr('生成规则'),
+              icon: const Icon(Icons.rule_rounded, size: 19),
+              onPressed: onCreateRule,
+            ),
           IconButton(
             key: Key('v3-conn-close-${conn.id}'),
             tooltip: tr('断开连接'),
@@ -326,4 +340,114 @@ class _ConnCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _createRuleFromConn(
+  BuildContext context,
+  V3Controller c,
+  V3Connection conn,
+) async {
+  final options = <(String, String)>[];
+  final host = conn.host.trim();
+  if (host.isNotEmpty) {
+    options.add((tr('精确域名'), 'DOMAIN,$host'));
+    final parts = host.split('.');
+    if (parts.length >= 2) {
+      final root = parts.sublist(parts.length - 2).join('.');
+      options.add((tr('域名后缀'), 'DOMAIN-SUFFIX,$root'));
+    }
+  }
+  final ip = conn.destinationIP.trim();
+  if (ip.isNotEmpty) {
+    final suffix = ip.contains(':') ? '/128' : '/32';
+    options.add((tr('目标 IP'), 'IP-CIDR,$ip$suffix,no-resolve'));
+  }
+  final proc = conn.processPath.split(RegExp(r'[\\/]')).last.trim();
+  if (proc.isNotEmpty) {
+    options.add((tr('进程名'), 'PROCESS-NAME,$proc'));
+  }
+  if (options.isEmpty) {
+    snack(context, tr('这条连接没有可用于生成规则的域名或 IP'));
+    return;
+  }
+  final targets = <String>[
+    'DIRECT',
+    'REJECT',
+    for (final g in c.proxyGroups)
+      if (g.name != 'GLOBAL') g.name,
+  ];
+  var pickedRule = options.first.$2;
+  var pickedTarget = targets.first;
+  final confirmed = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final full = pickedRule.endsWith(',no-resolve')
+            ? '${pickedRule.substring(0, pickedRule.length - ',no-resolve'.length)},$pickedTarget,no-resolve'
+            : '$pickedRule,$pickedTarget';
+        return AlertDialog(
+          title: Text(tr('从连接生成规则')),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: pickedRule,
+                  decoration: InputDecoration(labelText: tr('匹配条件')),
+                  items: [
+                    for (final o in options)
+                      DropdownMenuItem(
+                        value: o.$2,
+                        child: Text(
+                          '${o.$1}: ${o.$2}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => pickedRule = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: pickedTarget,
+                  decoration: InputDecoration(labelText: tr('目标策略')),
+                  items: [
+                    for (final t in targets)
+                      DropdownMenuItem(value: t, child: Text(t)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => pickedTarget = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  full,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, full),
+              child: Text(tr('添加到规则')),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  if (confirmed == null || !context.mounted) return;
+  final saved = await c.saveRules(RuleSet.user, [
+    V3Rule(position: 'prepend', raw: confirmed, enabled: true),
+  ]);
+  if (!context.mounted) return;
+  snack(context, saved > 0 ? tr('已添加规则，重新连接或应用后生效') : tr('保存规则失败'));
 }

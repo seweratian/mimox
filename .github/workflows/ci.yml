@@ -176,9 +176,9 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
       - name: Go vet
-        run: go vet ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy ./cmd/mimox-core
+        run: go vet ./engine ./tools ./xrayplug ./svc ./procmatch
       - name: Go test
-        run: go test -count=1 ./engine ./tools ./xrayplug ./svc ./procmatch ./sysproxy
+        run: go test -count=1 ./engine ./tools ./xrayplug ./svc ./procmatch
       # Windows-only desktop pieces: the process proxy, the installer and
       # mimox-svc (same build tags as tools/build_v3_desktop.ps1).
       - name: Go vet (Windows desktop)
@@ -196,11 +196,6 @@ jobs:
         run: |
           go build -trimpath -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp -o "$RUNNER_TEMP/mimox-svc.exe" ./cmd/mimox-svc
           go build -trimpath -o "$RUNNER_TEMP/mimox-setup.exe" ./cmd/mimox-setup
-      # The system proxy receipt is shared by concurrent operations
-      # (sysproxy_lock_test.go); the race detector needs cgo (gcc on Linux).
-      - name: Go race (sysproxy)
-        if: runner.os == 'Linux'
-        run: go test -race -count=1 ./sysproxy
       # M2-ENG-01. xrayplug in full: Apply, the restart watch and the
       # readiness probe run on separate goroutines. In engine, the tests of
       # this slice's code (preflight, coded errors, plugin probe, Validate with

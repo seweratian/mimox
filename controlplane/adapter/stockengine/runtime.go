@@ -106,6 +106,19 @@ func (a *Adapter) SetMode(ctx context.Context, deploymentID, mode string) error 
 	return err
 }
 
+// UnpinProxy restores automatic selection on a fixed group in deploymentID.
+func (a *Adapter) UnpinProxy(ctx context.Context, deploymentID, group string) error {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return err
+	}
+	err = tcpController(r.deploy).Unpin(ctx, group)
+	if a.active() != r || !r.primary.running() {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
 // Connections returns the live connection table for deploymentID.
 func (a *Adapter) Connections(ctx context.Context, deploymentID string) (session.ConnectionsSnapshot, error) {
 	r, err := a.runtimeRun(deploymentID)

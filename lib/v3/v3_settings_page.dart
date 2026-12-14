@@ -174,7 +174,9 @@ class _SettingsPageState extends State<V3SettingsPage> {
       ],
     );
 
-    final processRules = c.canConfigureProcesses;
+    final processRules =
+        c.canConfigureProcesses ||
+        (caps != null && c.supports('proxifierRule.list'));
     final showTray = widget.showCloseToTray && !c.remote;
     final links = V3UrlSchemes.supported && !c.remote;
     final integration = showTray || caps != null || links

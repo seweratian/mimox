@@ -31,6 +31,24 @@ type RuntimeInspector interface {
 	Traffic(context.Context, string) (session.TrafficSnapshot, error)
 }
 
+// PrivilegedConnectionsReader returns per-application flows captured by a
+// platform privileged helper (such as Windows mimox-svc) so the user's
+// connections view shows real program paths even when the user core only sees
+// the helper's loopback upstream socket.
+type PrivilegedConnectionsReader interface {
+	Connections(context.Context) ([]session.ConnectionInfo, error)
+}
+
+type proxyUnpinner interface {
+	UnpinProxy(context.Context, string, string) error
+}
+
+// SetPrivilegedConnections attaches an optional helper connection reader.
+// Call before serving.
+func (s *Server) SetPrivilegedConnections(reader PrivilegedConnectionsReader) {
+	s.privConns = reader
+}
+
 type DelayRequest = wire.DelayRequest
 
 func (s *Server) runtimeActive(w http.ResponseWriter, r *http.Request) (session.Snapshot, bool) {
@@ -227,6 +245,14 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request) {
 		if snap.Connections == nil {
 			snap.Connections = []session.ConnectionInfo{}
 		}
+		if s.privConns != nil && active.Resources.Privileged != nil && active.Resources.Privileged.Observed == session.ResourceOn {
+			svcCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			svcConns, svcErr := s.privConns.Connections(svcCtx)
+			cancel()
+			if svcErr == nil && len(svcConns) > 0 {
+				snap.Connections = mergePrivilegedConnections(snap.Connections, svcConns)
+			}
+		}
 		respond(w, http.StatusOK, snap)
 	case http.MethodDelete:
 		active, inspector, ok := s.runtimeInspector(w, r)
@@ -285,4 +311,99 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request) {
 	}
 	snap.DeploymentID = active.Active.ID
 	respond(w, http.StatusOK, snap)
+}
+
+func (s *Server) unpinProxy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Group string `json:"group"`
+	}
+	if !readJSON(w, r, &req, maxJSON) {
+		return
+	}
+	group := strings.TrimSpace(req.Group)
+	if group == "" || len(group) > 1024 || strings.ContainsFunc(group, unicode.IsControl) {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "group is required")
+		return
+	}
+	active, ok := s.runtimeActive(w, r)
+	if !ok {
+		return
+	}
+	unpinner, ok := s.runtime.(proxyUnpinner)
+	if !ok {
+		fail(w, http.StatusServiceUnavailable, "RuntimeUnsupported", "group unpin is unavailable")
+		return
+	}
+	if err := unpinner.UnpinProxy(r.Context(), active.Active.ID, group); !s.runtimeResult(w, active, err) {
+		return
+	}
+	s.coordinator.ClearSelection(active.Active.ID, group)
+	if s.store != nil && active.Active.ProfileID > 0 {
+		if err := s.acquire(r.Context()); err == nil {
+			_ = s.store.DeleteSelection(r.Context(), int64(active.Active.ProfileID), group)
+			s.release()
+		}
+	}
+	respond(w, http.StatusOK, struct {
+		DeploymentID string `json:"deploymentId"`
+		Group        string `json:"group"`
+		OK           bool   `json:"ok"`
+	}{active.Active.ID, group, true})
+}
+
+func connMatchKey(c session.ConnectionInfo) string {
+	target := strings.ToLower(strings.TrimSpace(c.Host))
+	if target == "" {
+		target = strings.ToLower(strings.TrimSpace(c.DestinationIP))
+	}
+	return strings.ToLower(c.Network) + "|" + target + "|" + c.DestinationPort
+}
+
+func isHelperProcess(path string) bool {
+	base := strings.ToLower(path)
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	return base == "" || base == "mimox-svc.exe"
+}
+
+// mergePrivilegedConnections annotates user-core flows whose process path was
+// masked by mimox-svc with the real application path reported by mimox-svc,
+// and appends direct/rejected flows handled directly inside mimox-svc.
+func mergePrivilegedConnections(coreConns, svcConns []session.ConnectionInfo) []session.ConnectionInfo {
+	byKey := make(map[string][]int, len(svcConns))
+	for i, sc := range svcConns {
+		if sc.ProcessPath == "" {
+			continue
+		}
+		k := connMatchKey(sc)
+		byKey[k] = append(byKey[k], i)
+	}
+	used := make([]bool, len(svcConns))
+	out := make([]session.ConnectionInfo, len(coreConns), len(coreConns)+len(svcConns))
+	copy(out, coreConns)
+	for i := range out {
+		if !isHelperProcess(out[i].ProcessPath) {
+			continue
+		}
+		k := connMatchKey(out[i])
+		if list := byKey[k]; len(list) > 0 {
+			idx := list[0]
+			byKey[k] = list[1:]
+			used[idx] = true
+			out[i].ProcessPath = svcConns[idx].ProcessPath
+		}
+	}
+	for i, sc := range svcConns {
+		if used[i] {
+			continue
+		}
+		// Only append non-proxied helper flows (DIRECT / REJECT) so active
+		// core flows are not duplicated.
+		if len(sc.Chains) > 0 && strings.EqualFold(sc.Chains[0], "core") {
+			continue
+		}
+		out = append(out, sc)
+	}
+	return out
 }

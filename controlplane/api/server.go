@@ -46,6 +46,7 @@ type Server struct {
 	gate              chan struct{}
 	routes            map[string]route
 	runtime           RuntimeReader
+	privConns         PrivilegedConnectionsReader
 	probes            atomic.Int32
 	logs              logBuffer
 	transferBusy      atomic.Bool
@@ -89,6 +90,7 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		"/v1/session/result":      {http.MethodPost, s.result},
 		"/v1/session/watch":       {http.MethodGet, s.watch},
 		"/v1/session/proxies":     {http.MethodGet, s.proxies},
+		"/v1/session/unpin":       {http.MethodPost, s.unpinProxy},
 		"/v1/session/delay":       {http.MethodPost, s.delay},
 		"/v1/session/connections": {"", s.connections},
 		"/v1/session/traffic":     {http.MethodGet, s.traffic},
@@ -235,6 +237,9 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := s.runtime.(offlineProber); ok {
 		operations = append(operations, "session.offlineDelay")
+	}
+	if _, ok := s.runtime.(proxyUnpinner); ok {
+		operations = append(operations, "session.unpin")
 	}
 	if _, ok := s.routes[shutdownPath]; ok {
 		operations = append(operations, "daemon.shutdown")

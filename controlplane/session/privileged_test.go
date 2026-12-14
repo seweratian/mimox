@@ -13,12 +13,13 @@ import (
 )
 
 type fakePrivilegedAdapter struct {
-	mu       sync.Mutex
-	caps     PrivilegedCapabilities
-	fact     ResourceFact
-	applyErr error
-	events   *[]string
-	applied  []string
+	mu        sync.Mutex
+	caps      PrivilegedCapabilities
+	fact      ResourceFact
+	applyErr  error
+	applyFact *ResourceFact
+	events    *[]string
+	applied   []string
 	// held, when set, is what every Release leaves behind, with releaseErr.
 	held       *ResourceFact
 	releaseErr error
@@ -59,11 +60,15 @@ func (f *fakePrivilegedAdapter) Apply(_ context.Context, d Deployment, intent Pr
 	}
 	f.applied = append(f.applied, intent.Mode+":"+d.ID)
 	if f.applyErr != nil {
-		f.fact = ResourceFact{
-			Requested: true,
-			Observed:  ResourceUnknown,
-			Owner:     OwnerUnknown,
-			Reason:    &ResourceReason{Code: "ApplyFailed", Stage: privilegedStage, Message: f.applyErr.Error()},
+		if f.applyFact != nil {
+			f.fact = cloneResourceFact(*f.applyFact)
+		} else {
+			f.fact = ResourceFact{
+				Requested: true,
+				Observed:  ResourceUnknown,
+				Owner:     OwnerUnknown,
+				Reason:    &ResourceReason{Code: "ApplyFailed", Stage: privilegedStage, Message: f.applyErr.Error()},
+			}
 		}
 		return cloneResourceFact(f.fact), f.applyErr
 	}
@@ -241,5 +246,38 @@ func TestPrivilegedDriftDegradesRunningSession(t *testing.T) {
 	snap, err := c.Inspect(t.Context())
 	if err != nil || snap.Status != Degraded || snap.Fault == nil || snap.Fault.Code != "ServiceStopped" {
 		t.Fatalf("drift inspect = %+v, %v", snap, err)
+	}
+}
+
+func TestSetPrivilegedFailureDoesNotPoisonNextSwitch(t *testing.T) {
+	j, eng, cap, priv := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter(), newFakePrivilegedAdapter()
+	priv.caps = PrivilegedCapabilities{ServiceAvailable: false, Reason: "ServiceNotInstalled"}
+	priv.applyErr = errors.New("mimox-svc is not installed or not running")
+	unavail := ResourceFact{
+		Observed: ResourceUnavailable,
+		Owner:    OwnerNone,
+		Reason:   &ResourceReason{Code: "ServiceNotInstalled", Stage: privilegedStage, Message: "mimox-svc is not installed or not running"},
+	}
+	priv.fact = unavail
+	priv.applyFact = &unavail
+	var ep atomic.Int64
+	c := openWithPrivileged(t, j, eng, cap, priv, &ep)
+
+	if got := execute(t, c, captureCommand("start", "start-a", 0, Payload{ProfileID: 1})); got.Status != Succeeded {
+		t.Fatalf("start = %+v", got)
+	}
+	failed := execute(t, c, captureCommand("set_privileged", "try-tun", 1, Payload{
+		Privileged: &PrivilegedIntent{Mode: PrivilegedTun},
+	}))
+	if failed.Status != Failed || failed.Failure == nil || failed.Failure.Code != "ServiceNotInstalled" {
+		t.Fatalf("expected ServiceNotInstalled failure, got %+v", failed)
+	}
+	snap, err := c.Inspect(t.Context())
+	if err != nil || snap.Status != Active {
+		t.Fatalf("session should stay Active after unacquired privileged failure: snap=%+v err=%v", snap, err)
+	}
+	switched := execute(t, c, captureCommand("switch", "switch-b", snap.Generation, Payload{ProfileID: 2}))
+	if switched.Status != Succeeded || switched.Active == nil || switched.Active.ID != "B" {
+		t.Fatalf("subsequent switch was poisoned by failed privileged intent: %+v", switched)
 	}
 }

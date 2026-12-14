@@ -209,8 +209,24 @@ func (c *Coordinator) setPrivileged(op *operation) outcome {
 	res.resources.Core = coreOn()
 	res.resources.Privileged = privFact
 	if !c.privilegedSettled(privFact, privErr, intent, actual) {
-		res.status = Degraded
 		res.failure = privilegedFailure(privFact, privErr, "set_privileged")
+		if privilegedWanted(intent) && privFact != nil && resourceReleased(*privFact) {
+			// The requested privileged mode never started (e.g. mimox-svc is
+			// missing or NDIS driver is unavailable). Keep the command failure
+			// visible in the receipt without poisoning future deploys with a
+			// sticky unacquired intent.
+			res.privilegedIntent = nil
+			fact := *privFact
+			fact.Requested = false
+			res.resources.Privileged = &fact
+			proxy := res.resources.SystemProxy
+			if !c.proxySettled(proxy, nil, proxy.Requested, actual) {
+				res.status = Degraded
+				res.recovery = captureFailure(proxy, nil, "systemProxy")
+			}
+		} else {
+			res.status = Degraded
+		}
 	} else {
 		proxy := res.resources.SystemProxy
 		if !c.proxySettled(proxy, nil, proxy.Requested, actual) {

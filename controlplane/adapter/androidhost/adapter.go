@@ -508,6 +508,25 @@ func (a *Adapter) SetMode(ctx context.Context, id, mode string) error {
 	return err
 }
 
+// UnpinProxy clears a fixed choice on an automatic proxy group in deployment id.
+func (a *Adapter) UnpinProxy(ctx context.Context, id, group string) error {
+	d, err := a.runtime(id)
+	if err != nil {
+		return err
+	}
+	unpinner, ok := a.controller(d.ControllerAddr, d.ControllerSecret).(interface {
+		Unpin(context.Context, string) error
+	})
+	if !ok {
+		return errors.New("unpin unavailable")
+	}
+	err = unpinner.Unpin(ctx, group)
+	if a.active() != d {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
 // StreamLogs uses the deployment's private socket. It holds no lifecycle lock.
 func (a *Adapter) StreamLogs(ctx context.Context, id string, emit func(string, string)) error {
 	d, err := a.runtime(id)

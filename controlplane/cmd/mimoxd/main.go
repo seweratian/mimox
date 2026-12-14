@@ -172,6 +172,9 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
 	product := api.New(store, coordinator, settings, token, engine)
+	if reader, ok := privilegedAdapter.(api.PrivilegedConnectionsReader); ok {
+		product.SetPrivilegedConnections(reader)
+	}
 	// A shutdown request ends the daemon exactly as SIGTERM does.
 	ctx, requestShutdown := context.WithCancel(ctx)
 	defer requestShutdown()

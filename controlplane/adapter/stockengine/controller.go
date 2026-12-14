@@ -209,6 +209,31 @@ func (c Controller) Select(ctx context.Context, group, member string) error {
 	return nil
 }
 
+// Unpin clears a fixed selection on an automatic proxy group (URLTest /
+// Fallback) via mihomo's DELETE /proxies/{group} and confirms it is no longer
+// pinned.
+func (c Controller) Unpin(ctx context.Context, group string) error {
+	if strings.TrimSpace(group) == "" {
+		return errors.New("group is required")
+	}
+	err := c.request(ctx, http.MethodDelete, "/proxies/"+url.PathEscape(group), nil, nil)
+	var status controllerStatusError
+	if errors.As(err, &status) && status == http.StatusNotFound {
+		return session.ErrProxyNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("unpin mihomo group: %w", err)
+	}
+	proxies, err := c.proxies(ctx)
+	if err != nil {
+		return fmt.Errorf("read back mihomo proxies: %w", err)
+	}
+	if proxies[group].Fixed != "" {
+		return errors.New("mihomo group remained fixed after unpin")
+	}
+	return nil
+}
+
 // validMode reports whether mode is a mihomo tunnel mode MimoX manages.
 func validMode(mode string) bool {
 	return mode == "rule" || mode == "global" || mode == "direct"

@@ -29,6 +29,25 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+func TestChainCoreHelper(t *testing.T) {
+	if os.Getenv("MIMOX_CHAIN_HELPER") != "1" {
+		return
+	}
+	cfg, err := os.ReadFile(os.Getenv("MIMOX_CHAIN_CFG"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := engine.Start(engine.Options{HomeDir: os.Getenv("MIMOX_CHAIN_HOME")}, cfg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println("READY")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	engine.Stop()
+	os.Exit(0)
+}
+
 // TestChainWithoutTun runs the service's own config with the TUN replaced by
 // a local mixed port (so nothing on this machine is rerouted), in front of a
 // real user core with the listeners the app adds. A PROCESS-NAME rule for
@@ -36,14 +55,10 @@ func freePort(t *testing.T) int {
 // group — its traffic reaches.
 func TestChainWithoutTun(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds mimox-core")
+		t.Skip("starts two mihomo engines")
 	}
 	dir, _ := os.MkdirTemp("", "mimox-chain-core-")
 	defer os.RemoveAll(dir)
-	coreExe := filepath.Join(dir, "mimox-core.exe")
-	if out, err := exec.Command("go", "build", "-o", coreExe, "../cmd/mimox-core").CombinedOutput(); err != nil {
-		t.Fatalf("build mimox-core: %v\n%s", err, out)
-	}
 
 	// The target.
 	tl, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -70,7 +85,8 @@ listeners:
 `, mainPort, users, blockedPort, users)
 	cfgFile := filepath.Join(dir, "core.yaml")
 	os.WriteFile(cfgFile, []byte(coreCfg), 0o600)
-	core := exec.Command(coreExe, "run", "-home", dir, "-config", cfgFile, "-secret", "s")
+	core := exec.Command(os.Args[0], "-test.run=^TestChainCoreHelper$")
+	core.Env = append(os.Environ(), "MIMOX_CHAIN_HELPER=1", "MIMOX_CHAIN_HOME="+dir, "MIMOX_CHAIN_CFG="+cfgFile)
 	stdin, _ := core.StdinPipe()
 	stdout, _ := core.StdoutPipe()
 	core.Stderr = os.Stderr
@@ -78,9 +94,16 @@ listeners:
 		t.Fatal(err)
 	}
 	defer func() { stdin.Close(); core.Wait() }()
-	line, _ := bufio.NewReader(stdout).ReadString('\n')
-	if !strings.HasPrefix(line, "READY") {
-		t.Fatalf("core: %q", line)
+	sc := bufio.NewScanner(stdout)
+	ready := false
+	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), "READY") {
+			ready = true
+			break
+		}
+	}
+	if !ready {
+		t.Fatalf("core did not signal READY (err=%v)", sc.Err())
 	}
 
 	// The service side: its real config, but a mixed port instead of a TUN.

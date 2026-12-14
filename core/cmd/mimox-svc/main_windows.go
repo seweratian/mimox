@@ -3,6 +3,7 @@
 // see package svc.
 //
 //	mimox-svc setup             ask UAC to install for the calling user
+//	mimox-svc unsetup           ask UAC to uninstall the service
 //	mimox-svc install -user SID  (elevated) copy to Program Files, register, start
 //	mimox-svc uninstall           (elevated) stop, unregister, remove the copy
 //	mimox-svc service -user SID   what Windows runs
@@ -40,6 +41,8 @@ func main() {
 	switch os.Args[1] {
 	case "setup":
 		err = setup()
+	case "unsetup":
+		err = unsetup()
 	case "install":
 		err = install(os.Args[2:])
 	case "uninstall":
@@ -73,8 +76,18 @@ func setup() error {
 		windows.StringToUTF16Ptr(args), nil, windows.SW_HIDE)
 }
 
+// Ask Windows to elevate uninstall of the privileged service.
+func unsetup() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, windows.StringToUTF16Ptr("runas"), windows.StringToUTF16Ptr(self),
+		windows.StringToUTF16Ptr("uninstall"), nil, windows.SW_HIDE)
+}
+
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: mimox-svc setup | install -user SID | uninstall | service -user SID | debug -user SID")
+	fmt.Fprintln(os.Stderr, "usage: mimox-svc setup | unsetup | install -user SID | uninstall | service -user SID | debug -user SID")
 	os.Exit(2)
 }
 

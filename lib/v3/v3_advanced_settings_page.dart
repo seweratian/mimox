@@ -331,7 +331,7 @@ class AdvancedSettingsPage extends StatelessWidget {
         ),
       ],
     ),
-    if (c.hostBridge != null)
+    if (c.hostBridge != null || c.localCapture != null)
       (
         tr('TUN'),
         Icons.vpn_lock_rounded,

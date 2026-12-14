@@ -4,7 +4,7 @@
 // sit beside the list on wide screens, below it on phones. Long-press a
 // node outside the library and drop it on the library to add it.
 
-import 'dart:convert' show utf8;
+import 'dart:convert' show JsonEncoder, utf8;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard;
@@ -343,10 +343,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     required String profileId,
     V3Override? existing,
   }) async {
-    final result = await showDialog<_OverrideDraft>(
-      context: context,
-      builder: (_) => _OverrideEditorDialog(existing: existing),
-    );
+    final result = await showV3OverrideEditor(context, existing: existing);
     if (result == null || !mounted || result.name.isEmpty) return;
     await c.upsertOverride(
       id: existing?.id,
@@ -2084,8 +2081,8 @@ class _Stat extends StatelessWidget {
   }
 }
 
-class _OverrideDraft {
-  const _OverrideDraft({
+class V3OverrideDraft {
+  const V3OverrideDraft({
     required this.name,
     required this.kind,
     required this.content,
@@ -2100,6 +2097,14 @@ class _OverrideDraft {
   final int priority;
 }
 
+Future<V3OverrideDraft?> showV3OverrideEditor(
+  BuildContext context, {
+  V3Override? existing,
+}) => showDialog<V3OverrideDraft>(
+  context: context,
+  builder: (_) => _OverrideEditorDialog(existing: existing),
+);
+
 class _OverrideEditorDialog extends StatefulWidget {
   const _OverrideEditorDialog({this.existing});
 
@@ -2113,6 +2118,13 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
   late final TextEditingController _name;
   late final TextEditingController _content;
   late final TextEditingController _priority;
+  final _prependRules = TextEditingController();
+  final _appendRules = TextEditingController();
+  final _deleteRules = TextEditingController();
+  final _deleteProxies = TextEditingController();
+  final _deleteGroups = TextEditingController();
+  final _hosts = TextEditingController();
+  bool _visualRaw = false;
   late String _kind;
   late bool _enabled;
 
@@ -2133,16 +2145,57 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
     _name.dispose();
     _content.dispose();
     _priority.dispose();
+    _prependRules.dispose();
+    _appendRules.dispose();
+    _deleteRules.dispose();
+    _deleteProxies.dispose();
+    _deleteGroups.dispose();
+    _hosts.dispose();
     super.dispose();
+  }
+
+  static List<String> _lines(TextEditingController c) => [
+    for (final line in c.text.split(RegExp(r'\r?\n')))
+      if (line.trim().isNotEmpty) line.trim(),
+  ];
+
+  String _buildVisualContent() {
+    if (_visualRaw) return _content.text;
+    final out = <String, Object?>{};
+    final prepend = _lines(_prependRules);
+    final append = _lines(_appendRules);
+    final delRules = _lines(_deleteRules);
+    final delProxies = _lines(_deleteProxies);
+    final delGroups = _lines(_deleteGroups);
+    final hostMap = <String, String>{};
+    for (final line in _lines(_hosts)) {
+      final sep = line.indexOf('=');
+      final colon = line.indexOf(':');
+      final i = sep > 0 ? sep : colon;
+      if (i > 0) {
+        final k = line.substring(0, i).trim();
+        final v = line.substring(i + 1).trim();
+        if (k.isNotEmpty && v.isNotEmpty) hostMap[k] = v;
+      }
+    }
+    if (prepend.isNotEmpty) out['prependRules'] = prepend;
+    if (append.isNotEmpty) out['appendRules'] = append;
+    if (delRules.isNotEmpty) out['deleteRules'] = delRules;
+    if (delProxies.isNotEmpty) out['deleteProxies'] = delProxies;
+    if (delGroups.isNotEmpty) out['deleteGroups'] = delGroups;
+    if (hostMap.isNotEmpty) out['hosts'] = hostMap;
+    if (out.isEmpty) return '';
+    return const JsonEncoder.withIndent('  ').convert(out);
   }
 
   @override
   Widget build(BuildContext context) {
     final existing = widget.existing;
+    final isVisual = _kind == 'visual';
     return AlertDialog(
       title: Text(existing == null ? tr('新增覆写') : tr('编辑覆写')),
       content: SizedBox(
-        width: 440,
+        width: 480,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2189,17 +2242,106 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
                 value: _enabled,
                 onChanged: (v) => setState(() => _enabled = v),
               ),
-              TextField(
-                key: const Key('v3-override-content-field'),
-                controller: _content,
-                maxLines: 6,
-                decoration: InputDecoration(
-                  labelText: existing == null
-                      ? tr('覆写内容（YAML / 脚本）')
-                      : tr('新内容（留空则保留原内容）'),
-                  alignLabelWithHint: true,
+              if (isVisual) ...[
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () {
+                      if (!_visualRaw) {
+                        final built = _buildVisualContent();
+                        if (built.isNotEmpty) _content.text = built;
+                      }
+                      setState(() => _visualRaw = !_visualRaw);
+                    },
+                    child: Text(_visualRaw ? tr('切换可视化表单') : tr('编辑原始 JSON')),
+                  ),
                 ),
-              ),
+                if (!_visualRaw) ...[
+                  if (existing != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        tr('留空全部字段则保留原内容；填写任意字段将生成新的可视化覆写'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  TextField(
+                    controller: _prependRules,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: tr('前置规则（每行一条）'),
+                      hintText: 'DOMAIN-SUFFIX,example.com,DIRECT',
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _appendRules,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: tr('后置规则（插在 MATCH 之前，每行一条）'),
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _deleteRules,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: tr('删除规则（精确匹配，每行一条）'),
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _deleteProxies,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: tr('删除节点名称（每行一个）'),
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _deleteGroups,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: tr('删除策略组名称（每行一个）'),
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _hosts,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: tr('自定义 Hosts（每行一条：域名=IP）'),
+                      hintText: 'router.lan=192.168.1.1',
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                ] else
+                  TextField(
+                    key: const Key('v3-override-content-field'),
+                    controller: _content,
+                    maxLines: 8,
+                    decoration: InputDecoration(
+                      labelText: tr('可视化覆写 JSON'),
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+              ] else
+                TextField(
+                  key: const Key('v3-override-content-field'),
+                  controller: _content,
+                  maxLines: 6,
+                  decoration: InputDecoration(
+                    labelText: existing == null
+                        ? tr('覆写内容（YAML / 脚本）')
+                        : tr('新内容（留空则保留原内容）'),
+                    alignLabelWithHint: true,
+                  ),
+                ),
             ],
           ),
         ),
@@ -2213,10 +2355,10 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
           key: const Key('v3-override-save'),
           onPressed: () => Navigator.pop(
             context,
-            _OverrideDraft(
+            V3OverrideDraft(
               name: _name.text.trim(),
               kind: _kind,
-              content: _content.text,
+              content: isVisual ? _buildVisualContent() : _content.text,
               enabled: _enabled,
               priority: int.tryParse(_priority.text.trim()) ?? 0,
             ),
@@ -2226,4 +2368,123 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
       ],
     );
   }
+}
+
+/// Standalone overrides management page opened from 工具箱 → 覆写.
+class V3OverridesPage extends StatelessWidget {
+  const V3OverridesPage(this.c, {super.key});
+  final V3Controller c;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: c,
+    builder: (context, _) {
+      final detail = c.selectedProfileDetail;
+      final profile = detail?.profile;
+      final overrides = detail?.overrides ?? const <V3Override>[];
+      final canEdit = !c.busy && c.allows('override.upsert');
+      final canDelete = !c.busy && c.allows('override.delete');
+
+      Future<void> edit({String? profileId, V3Override? existing}) async {
+        final draft = await showV3OverrideEditor(context, existing: existing);
+        if (draft == null || draft.name.isEmpty) return;
+        await c.upsertOverride(
+          id: existing?.id,
+          profileId: existing == null ? profileId : existing.profileId,
+          name: draft.name,
+          kind: draft.kind,
+          content: existing != null && draft.content.isEmpty
+              ? null
+              : draft.content,
+          enabled: draft.enabled,
+          priority: draft.priority,
+        );
+      }
+
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(tr('覆写')),
+          actions: [
+            if (canEdit)
+              TextButton.icon(
+                onPressed: () => edit(profileId: null),
+                icon: const Icon(Icons.public_rounded, size: 18),
+                label: Text(tr('新增全局覆写')),
+              ),
+            if (canEdit && profile != null)
+              IconButton(
+                tooltip: tr('新增覆写'),
+                icon: const Icon(Icons.add),
+                onPressed: () => edit(profileId: profile.id),
+              ),
+          ],
+        ),
+        body: detail == null
+            ? Center(child: Text(tr('请先在配置页选择或导入一个配置')))
+            : ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Text(
+                    tr('当前配置：{0}', [profile!.name]),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 12),
+                  if (overrides.isEmpty)
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 48),
+                        child: Text(tr('还没有覆写，点右上角添加 YAML 合并、JS 脚本或可视化覆写')),
+                      ),
+                    )
+                  else
+                    for (final o in overrides)
+                      Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          title: Text(o.name),
+                          subtitle: Text(
+                            '${o.kind} · ${o.scope == 'global' ? tr('全局') : tr('当前配置')} · #${o.priority}',
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Switch(
+                                value: o.enabled,
+                                onChanged: canEdit
+                                    ? (v) => c.upsertOverride(
+                                        id: o.id,
+                                        profileId: o.profileId,
+                                        name: o.name,
+                                        kind: o.kind,
+                                        enabled: v,
+                                        priority: o.priority,
+                                      )
+                                    : null,
+                              ),
+                              IconButton(
+                                tooltip: tr('编辑'),
+                                icon: const Icon(Icons.edit_outlined),
+                                onPressed: canEdit
+                                    ? () => edit(
+                                        profileId: o.profileId,
+                                        existing: o,
+                                      )
+                                    : null,
+                              ),
+                              IconButton(
+                                tooltip: tr('删除'),
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: canDelete
+                                    ? () => c.deleteOverride(o.id)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+      );
+    },
+  );
 }

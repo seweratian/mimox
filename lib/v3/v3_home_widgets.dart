@@ -425,8 +425,9 @@ class V3TakeoverModes extends StatelessWidget {
       final procOn = active == 'proxify' || active == 'tun_only';
       void choose(String mode) =>
           live ? c.setPrivilegedMode(mode) : c.preselectPrivileged(mode);
-      VoidCallback? tap(bool chosen, String mode) => !c.canTun && !c.canProxify
-          ? () => showServiceSetup(context, c)
+      VoidCallback? tap(bool chosen, String mode, {bool isProcess = false}) =>
+          !c.canTun && !c.canProxify
+          ? () => showServiceSetup(context, c, wantProcess: isProcess)
           : canPriv
           ? () => choose(chosen ? 'off' : mode)
           : null;
@@ -446,7 +447,7 @@ class V3TakeoverModes extends StatelessWidget {
                 !c.canProxify && c.canTun ? tr('仅规则进程 TUN') : tr('进程'),
                 procWant,
                 procOn,
-                tap(procWant, procMode),
+                tap(procWant, procMode, isProcess: true),
                 radius: inner,
                 framed: false,
               ),
@@ -467,7 +468,13 @@ class V3TakeoverModes extends StatelessWidget {
         ),
       );
     }
-    return Row(
+    final activePort = s?.active?.mixedPort ?? 0;
+    final sysOn = live && proxy?.observed == 'on';
+    final privOn = active != 'off';
+    final noTakeoverLive =
+        live && !sysOn && !privOn && showSys && activePort > 0;
+    final repairNeeded = live && (proxy?.needsRepair ?? false);
+    final row = Row(
       children: [
         if (sys != null) Expanded(child: sys),
         if (sys != null && capture != null) const SizedBox(width: 8),
@@ -479,6 +486,65 @@ class V3TakeoverModes extends StatelessWidget {
               visualDensity: VisualDensity.compact,
               onPressed: () => showProgramRules(context, c),
               icon: const Icon(Icons.apps_rounded, size: 18),
+            ),
+          ),
+      ],
+    );
+    if (dense || (!noTakeoverLive && !repairNeeded)) return row;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        const SizedBox(height: 6),
+        if (repairNeeded)
+          InkWell(
+            key: const Key('v3-takeover-repair-hint'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: idle && c.allows('session.repairSystemProxy')
+                ? () => c.repairSystemProxy(restore: true)
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded, size: 14, color: m.fair),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      tr('系统代理被外部程序修改，点此恢复'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: m.fair),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (noTakeoverLive)
+          InkWell(
+            key: const Key('v3-takeover-local-hint'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: idle && c.allows('session.setSystemProxy')
+                ? () => c.setSystemProxy(true)
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 14, color: m.fair),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      tr('仅开启本地端口 127.0.0.1:{0}，点此开启系统代理', [activePort]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: m.fair),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
       ],

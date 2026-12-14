@@ -51,7 +51,7 @@ var operationRoles = map[string]remote.Role{
 
 	"session.submit": remote.Operator, "session.setSystemProxy": remote.Operator,
 	"session.repairSystemProxy": remote.Operator, "session.delay": remote.Operator, "session.mode": remote.Operator,
-	"session.closeConnection": remote.Operator, "profile.refresh": remote.Operator, "selection.set": remote.Operator,
+	"session.unpin": remote.Operator, "session.closeConnection": remote.Operator, "profile.refresh": remote.Operator, "selection.set": remote.Operator,
 
 	"profile.import": remote.Admin, "profile.update": remote.Admin, "profile.delete": remote.Admin,
 	"compile.preview": remote.Admin, "settings.set": remote.Admin, "node.update": remote.Admin,
@@ -108,6 +108,7 @@ var routeOperations = map[string]string{
 	"POST /v1/session/result":        "session.result",
 	"POST /v1/session/submit":        "session.submit",
 	"GET /v1/session/proxies":        "session.proxies",
+	"POST /v1/session/unpin":         "session.unpin",
 	"POST /v1/session/delay":         "session.delay",
 	"GET /v1/session/connections":    "session.connections",
 	"DELETE /v1/session/connections": "session.closeConnection",

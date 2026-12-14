@@ -362,6 +362,28 @@ class _GroupCard extends StatelessWidget {
                               if (g.fixed.isNotEmpty) ...[
                                 const SizedBox(width: 4),
                                 Tag(tr('已固定'), color: t.colorScheme.tertiary),
+                                if (c.live &&
+                                    c.supports('session.unpin') &&
+                                    c.allows('session.unpin')) ...[
+                                  const SizedBox(width: 4),
+                                  TextButton(
+                                    key: Key('v3-proxy-unpin-${g.name}'),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      minimumSize: const Size(0, 26),
+                                    ),
+                                    onPressed: c.busy
+                                        ? null
+                                        : () => c.unpinProxy(g.name),
+                                    child: Text(
+                                      tr('恢复自动'),
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ],
                           ),

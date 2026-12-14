@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -569,4 +572,66 @@ func (a *Adapter) releaseLocked(ctx context.Context) (session.ResourceFact, erro
 		return receiptFailed(false, session.ResourceUnknown, "", err)
 	}
 	return session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone}, nil
+}
+
+// Connections queries mimox-svc's "conns" command for per-application flows
+// handled by the TUN or NDIS process proxy (F-PXF-5).
+func (a *Adapter) Connections(ctx context.Context) ([]session.ConnectionInfo, error) {
+	resp, err := a.client.Call(ctx, Request{Cmd: "conns"})
+	if err != nil {
+		return nil, err
+	}
+	if !resp.OK {
+		return nil, errors.New(resp.Error)
+	}
+	out := make([]session.ConnectionInfo, 0, len(resp.Conns))
+	for i, c := range resp.Conns {
+		host, port, splitErr := net.SplitHostPort(c.Host)
+		if splitErr != nil {
+			host = c.Host
+			port = ""
+		}
+		var destIP string
+		if net.ParseIP(host) != nil {
+			destIP = host
+			host = ""
+		}
+		proc := strings.TrimSpace(c.Path)
+		if proc == "" {
+			proc = strings.TrimSpace(c.Process)
+		}
+		var chains []string
+		if t := strings.TrimSpace(c.Target); t != "" {
+			chains = []string{t}
+		} else {
+			chains = []string{}
+		}
+		up, down := session.Counter(0), session.Counter(0)
+		if c.Up > 0 {
+			up = session.Counter(c.Up)
+		}
+		if c.Down > 0 {
+			down = session.Counter(c.Down)
+		}
+		start := ""
+		if !c.Start.IsZero() {
+			start = c.Start.UTC().Format(time.RFC3339Nano)
+		}
+		out = append(out, session.ConnectionInfo{
+			ID:              fmt.Sprintf("svc-%d", i+1),
+			Network:         strings.ToLower(c.Network),
+			Type:            "mimox-svc",
+			Host:            host,
+			DestinationIP:   destIP,
+			DestinationPort: port,
+			ProcessPath:     proc,
+			Chains:          chains,
+			Rule:            c.Rule,
+			RulePayload:     c.Payload,
+			Upload:          up,
+			Download:        down,
+			Start:           start,
+		})
+	}
+	return out, nil
 }

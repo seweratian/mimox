@@ -11,6 +11,7 @@ import '../ui/segments.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_program_picker.dart';
+import 'v3_startup.dart';
 
 Future<void> showProgramRules(BuildContext context, V3Controller c) =>
     showCardPanel<void>(
@@ -223,6 +224,24 @@ class _RulesState extends State<RulesPage> {
                         : (v) => setState(() => position = v),
                   ),
                 ],
+              ),
+            ),
+          if (process && !c.canTun && !c.canProxify && c.localCapture != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.admin_panel_settings_outlined),
+                  title: Text(tr('未安装 MimoX 特权服务')),
+                  subtitle: Text(tr('进程规则可先编辑保存，安装服务后即可启用 TUN 或进程代理')),
+                  trailing: FilledButton.tonal(
+                    onPressed: () =>
+                        showServiceSetup(context, c, wantProcess: true),
+                    child: Text(tr('安装服务')),
+                  ),
+                ),
               ),
             ),
           if (process)

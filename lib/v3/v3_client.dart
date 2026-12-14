@@ -1026,8 +1026,12 @@ abstract interface class V3PolicyApi {
   Future<int> offlineDelay(String profileId, String name);
 }
 
+abstract interface class V3UnpinApi {
+  Future<void> unpinProxy(String group);
+}
+
 /// HTTP client for one discovered daemon.
-class V3Client implements V3Api, V3PolicyApi {
+class V3Client implements V3Api, V3PolicyApi, V3UnpinApi {
   V3Client(
     this.endpoint, {
     Duration pollInterval = const Duration(milliseconds: 100),
@@ -1408,6 +1412,11 @@ class V3Client implements V3Api, V3PolicyApi {
       for (final g in _list(body['groups']))
         V3ProxyGroup.fromJson(_object(g, 'group')),
     ];
+  }
+
+  @override
+  Future<void> unpinProxy(String group) async {
+    await _json('POST', '/v1/session/unpin', body: {'group': group});
   }
 
   @override

@@ -155,6 +155,26 @@ class V3Controller extends ChangeNotifier {
   /// until the user picks one (the daemon's default then applies).
   bool? _preSystemProxy;
   String? _prePrivileged;
+  void Function(bool)? _onSystemProxyPref;
+  void Function(String)? _onPrivilegedPref;
+
+  /// Restores and persists desktop takeover preferences across restarts.
+  void configureDesktopTakeover({
+    bool? initialSystemProxy,
+    String? initialPrivileged,
+    void Function(bool)? onSystemProxyChanged,
+    void Function(String)? onPrivilegedChanged,
+  }) {
+    if (initialSystemProxy != null && _preSystemProxy == null) {
+      _preSystemProxy = initialSystemProxy;
+    }
+    if (initialPrivileged != null && _prePrivileged == null) {
+      _prePrivileged = initialPrivileged;
+    }
+    _onSystemProxyPref = onSystemProxyChanged;
+    _onPrivilegedPref = onPrivilegedChanged;
+  }
+
   V3Preview? preview;
   V3Snapshot? sessionSnapshot;
   List<V3ProxyGroup> _liveGroups = const [];
@@ -292,6 +312,7 @@ class V3Controller extends ChangeNotifier {
   void preselectSystemProxy(bool on) {
     if (live) return;
     _preSystemProxy = on;
+    _onSystemProxyPref?.call(on);
     _notify();
   }
 
@@ -299,6 +320,7 @@ class V3Controller extends ChangeNotifier {
   void preselectPrivileged(String mode) {
     if (live) return;
     _prePrivileged = mode;
+    _onPrivilegedPref?.call(mode);
     _notify();
   }
 
@@ -756,8 +778,11 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> disconnect() => _command('stop');
 
-  Future<void> setSystemProxy(bool enabled) =>
-      _command('setSystemProxy', V3Payload(systemProxy: enabled));
+  Future<void> setSystemProxy(bool enabled) => _guard(() async {
+    await _submitCommand('setSystemProxy', V3Payload(systemProxy: enabled));
+    _preSystemProxy = enabled;
+    _onSystemProxyPref?.call(enabled);
+  });
 
   Future<V3PrivilegedIntent> _captureIntent(
     String mode, {
@@ -788,8 +813,8 @@ class V3Controller extends ChangeNotifier {
     int? mtu,
     bool? ipv6,
     List<V3PrivilegedRule>? rules,
-  }) => _guard(
-    () async => _submitCommand(
+  }) => _guard(() async {
+    await _submitCommand(
       'set_privileged',
       V3Payload(
         privileged: await _captureIntent(
@@ -800,8 +825,21 @@ class V3Controller extends ChangeNotifier {
           rules: rules,
         ),
       ),
-    ),
-  );
+    );
+    _prePrivileged = mode;
+    _onPrivilegedPref?.call(mode);
+  });
+
+  /// Restores automatic selection on a fixed URLTest / Fallback group.
+  Future<void> unpinProxy(String group) => _guard(() async {
+    final Object target = api;
+    if (target is! V3UnpinApi) {
+      throw V3ApiException(0, 'RuntimeUnsupported', 'group unpin unavailable');
+    }
+    await target.unpinProxy(group);
+    await _loadSnapshot();
+    await _loadPolicy();
+  });
 
   /// [restore]: write back the saved original values; otherwise keep the
   /// current values and forget MimoX's receipt.

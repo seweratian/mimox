@@ -7,22 +7,10 @@ import (
 	"time"
 )
 
-// Request is the file-based call protocol shared by the desktop CLI
-// (`mimox-core call -in F -out F`) and the Android `:core` process: payloads
-// can be many MB, larger than a binder transaction allows, so they travel as
-// files in the app's private directory.
+// Request is the file-based call protocol used by the Android `:core` process
+// for standalone offline delay probes (controlplane/adapter/androidhost/probe.go).
 type Request struct {
-	Method string `json:"method"` // "script" | "seal" | "open"
-
-	// script
-	Script      string          `json:"script,omitempty"`
-	Config      json.RawMessage `json:"config,omitempty"`
-	ProfileName string          `json:"profileName,omitempty"`
-
-	// seal / open: file paths and passphrase
-	In         string `json:"in,omitempty"`
-	Out        string `json:"out,omitempty"`
-	Passphrase string `json:"passphrase,omitempty"`
+	Method string `json:"method"` // "delay"
 
 	// delay: proxies (mihomo specs) tested without a running core
 	Proxies     []map[string]any `json:"proxies,omitempty"`
@@ -33,9 +21,7 @@ type Request struct {
 
 // Response: Error is empty on success.
 type Response struct {
-	Config json.RawMessage `json:"config,omitempty"`
-	Logs   []string        `json:"logs,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	Error string `json:"error,omitempty"`
 	// delay: milliseconds by proxy name, -1 failed
 	Delays map[string]int `json:"delays,omitempty"`
 }
@@ -63,27 +49,6 @@ func CallFiles(inPath, outPath string) error {
 // Call dispatches one request.
 func Call(req Request) Response {
 	switch req.Method {
-	case "script":
-		r := RunScript(req.Script, req.Config, req.ProfileName)
-		return Response{Config: r.Config, Logs: r.Logs, Error: r.Error}
-	case "seal", "open":
-		data, err := os.ReadFile(req.In)
-		if err != nil {
-			return Response{Error: err.Error()}
-		}
-		var out []byte
-		if req.Method == "seal" {
-			out, err = Seal(data, req.Passphrase)
-		} else {
-			out, err = Open(data, req.Passphrase)
-		}
-		if err != nil {
-			return Response{Error: err.Error()}
-		}
-		if err := os.WriteFile(req.Out, out, 0o600); err != nil {
-			return Response{Error: err.Error()}
-		}
-		return Response{}
 	case "delay":
 		if req.URL == "" {
 			req.URL = "https://www.gstatic.com/generate_204"

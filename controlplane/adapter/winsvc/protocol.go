@@ -79,6 +79,20 @@ type Rule struct {
 	Children bool   `json:"children,omitempty"`
 }
 
+// SvcConn is one active flow reported by mimox-svc's "conns" command (F-PXF-5).
+type SvcConn struct {
+	Process string    `json:"process"`
+	Path    string    `json:"path,omitempty"`
+	Host    string    `json:"host"`
+	Network string    `json:"network"`
+	Rule    string    `json:"rule"`
+	Payload string    `json:"payload,omitempty"`
+	Target  string    `json:"target"`
+	Up      int64     `json:"up"`
+	Down    int64     `json:"down"`
+	Start   time.Time `json:"start"`
+}
+
 // Response is one JSON line returned by mimox-svc (protocol v6).
 type Response struct {
 	OK      bool             `json:"ok"`
@@ -92,6 +106,7 @@ type Response struct {
 	Proxify bool             `json:"proxify,omitempty"`
 	Stats   map[string]int64 `json:"stats,omitempty"`
 	Only    bool             `json:"only,omitempty"`
+	Conns   []SvcConn        `json:"conns,omitempty"`
 	Engine  string           `json:"engine,omitempty"`
 	Ndis    bool             `json:"ndis,omitempty"`
 	// RunID and CorePort name the current run.

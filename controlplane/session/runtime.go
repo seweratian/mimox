@@ -73,3 +73,14 @@ func (c *Coordinator) HasActiveDeployment(id string, generation Counter) bool {
 	return (c.state.Status == Active || c.state.Status == Degraded && c.state.Resources.Core.Observed == ResourceOn) && c.journalFault == nil && c.state.Generation == generation &&
 		c.state.Active != nil && c.state.Active.ID == id
 }
+
+// ClearSelection drops a group's expected selection from the active deployment
+// after an in-place unpin so subsequent confirmation checks do not treat the
+// restored automatic selection as drift.
+func (c *Coordinator) ClearSelection(id, group string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Active != nil && c.state.Active.ID == id && c.state.Active.Selections != nil {
+		delete(c.state.Active.Selections, group)
+	}
+}

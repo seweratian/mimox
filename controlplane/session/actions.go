@@ -157,8 +157,15 @@ func (c *Coordinator) deploy(op *operation) outcome {
 		res.failure = captureFailure(fact, captureErr, "apply")
 	}
 	if !c.privilegedSettled(privFact, privErr, desiredPriv, actual) {
-		res.status = Degraded
 		pf := privilegedFailure(privFact, privErr, "apply")
+		if privilegedWanted(desiredPriv) && privFact != nil && resourceReleased(*privFact) {
+			res.privilegedIntent = nil
+			fact := *privFact
+			fact.Requested = false
+			res.resources.Privileged = &fact
+		} else {
+			res.status = Degraded
+		}
 		if res.failure == nil {
 			res.failure = pf
 		} else {
