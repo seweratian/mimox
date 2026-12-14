@@ -35,6 +35,9 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
 
   profile import FILE_OR_URL
   profile list
+  profile groups PROFILE_ID
+  profile select PROFILE_ID GROUP MEMBER
+  profile delay PROFILE_ID NAME
   profile detail PROFILE_ID
   profile delete PROFILE_ID
   profile refresh PROFILE_ID
@@ -128,6 +131,29 @@ type cli struct {
 
 func (c cli) execute(ctx context.Context, group, action string, args []string) error {
 	switch group + "/" + action {
+	case "profile/groups", "profile/select", "profile/delay":
+		if len(args) != map[string]int{"groups": 1, "select": 3, "delay": 2}[action] {
+			return errors.New("invalid profile command arguments")
+		}
+		id, err := profileID(args[0])
+		if err != nil {
+			return err
+		}
+		if action == "delay" {
+			return c.show(ctx, http.MethodPost, "/v1/session/delay", map[string]any{"profileId": id, "name": args[1]})
+		}
+		if action == "select" {
+			return c.choose(ctx, id, args[1], args[2])
+		}
+		view, err := c.policy(ctx, id)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(view)
+		if err != nil {
+			return err
+		}
+		return c.print(data)
 	case "profile/list":
 		if len(args) != 0 {
 			return errors.New("usage: profile list")
@@ -289,7 +315,7 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		if len(args) != 2 {
 			return errors.New("usage: session select GROUP MEMBER")
 		}
-		return c.submit(ctx, action, session.Payload{Group: args[0], Member: args[1]})
+		return c.choose(ctx, 0, args[0], args[1])
 	case "session/stop":
 		if len(args) != 0 {
 			return errors.New("usage: session stop")
@@ -609,6 +635,10 @@ func (c cli) submit(ctx context.Context, action string, payload session.Payload)
 	if err := json.Unmarshal(data, &snap); err != nil {
 		return fmt.Errorf("read session snapshot: %w", err)
 	}
+	return c.submitSnapshot(ctx, action, payload, snap)
+}
+
+func (c cli) submitSnapshot(ctx context.Context, action string, payload session.Payload, snap session.Snapshot) error {
 	var clientID, requestID [16]byte
 	if _, err := rand.Read(clientID[:]); err != nil {
 		return err
@@ -618,7 +648,7 @@ func (c cli) submit(ctx context.Context, action string, payload session.Payload)
 	}
 	request := session.Request{ClientID: hex.EncodeToString(clientID[:]), RequestID: hex.EncodeToString(requestID[:]),
 		CatalogEpoch: snap.CatalogEpoch, ExpectedGeneration: snap.Generation, Command: action, Payload: payload}
-	data, err = c.request(ctx, http.MethodPost, "/v1/session/submit", request, maxResponse)
+	data, err := c.request(ctx, http.MethodPost, "/v1/session/submit", request, maxResponse)
 	if err != nil {
 		return err
 	}

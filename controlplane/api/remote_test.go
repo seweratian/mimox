@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -173,6 +174,10 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 
 func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 	f := newRemoteFixture(t)
+	f.srv.runtime = idleProbe{}
+	if response := f.do("POST", "/v1/session/delay", `{"profileId":"1","name":"test"}`, f.secrets[remote.Operator], "192.168.1.20"); response.Code != 403 {
+		t.Fatalf("operator offline probe: %d", response.Code)
+	}
 	hello := func(role remote.Role) (out struct {
 		Operations []string `json:"operations"`
 		Remote     bool     `json:"remote"`
@@ -193,7 +198,7 @@ func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 	if slices.Contains(ro.Operations, "proxifierRule.list") || !slices.Contains(op.Operations, "proxifierRule.list") {
 		t.Error("wrong process rule visibility")
 	}
-	for _, name := range []string{"proxifierRule.upsert", "proxifierRule.delete", "proxifierRule.reorder", "rule.upsert", "rule.delete", "rule.reorder", "addition.add", "addition.delete"} {
+	for _, name := range []string{"session.offlineDelay", "proxifierRule.upsert", "proxifierRule.delete", "proxifierRule.reorder", "rule.upsert", "rule.delete", "rule.reorder", "addition.add", "addition.delete"} {
 		if slices.Contains(ro.Operations, name) || slices.Contains(op.Operations, name) || !slices.Contains(admin.Operations, name) {
 			t.Errorf("wrong write visibility for %s", name)
 		}
@@ -221,7 +226,7 @@ func TestRemoteHelloListsOnlyTheCallersOperations(t *testing.T) {
 	// Locally hello is unchanged: no remote fields, every operation.
 	body := call(t, f.srv, http.MethodGet, "/v1/hello", nil, http.StatusOK, nil)
 	if bytes.Contains(body, []byte(`"remote"`)) || bytes.Contains(body, []byte(`"role"`)) ||
-		!bytes.Contains(body, []byte("apps.scan")) || !bytes.Contains(body, []byte("daemon.shutdown")) || bytes.Contains(body, []byte("migration.legacy")) {
+		bytes.Contains(body, []byte("apps.scan")) != (runtime.GOOS == "windows") || !bytes.Contains(body, []byte("daemon.shutdown")) || bytes.Contains(body, []byte("migration.legacy")) {
 		t.Fatalf("local hello changed: %s", body)
 	}
 }

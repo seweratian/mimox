@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -144,7 +143,7 @@ class AdvancedSettingsPage extends StatelessWidget {
           _K.flag,
           defaultLabel: tr('关'),
         ),
-        if (c.hostBridge == null)
+        if (!c.remote && c.hostBridge == null)
           _Item(
             'find-process-mode',
             tr('进程匹配'),
@@ -161,7 +160,7 @@ class AdvancedSettingsPage extends StatelessWidget {
             _K.text,
             defaultLabel: tr('自动'),
           ),
-        if (c.remote || Platform.isLinux)
+        if (c.supports('settings.routingMark'))
           _Item(
             'routing-mark',
             tr('Routing Mark'),
@@ -332,28 +331,29 @@ class AdvancedSettingsPage extends StatelessWidget {
         ),
       ],
     ),
-    (
-      tr('TUN'),
-      Icons.vpn_lock_rounded,
-      [
-        _Item(
-          'tun.endpoint-independent-nat',
-          tr('端点无关 NAT'),
-          tr('改善部分游戏和 P2P 的 UDP 连通性，略增开销'),
-          _K.flag,
-          defaultLabel: tr('关'),
-          reconnect: true,
-        ),
-        _Item(
-          'tun.udp-timeout',
-          tr('UDP 会话超时（秒）'),
-          tr('UDP 会话多久没有数据就关闭'),
-          _K.number,
-          defaultLabel: '300',
-          reconnect: true,
-        ),
-      ],
-    ),
+    if (c.hostBridge != null)
+      (
+        tr('TUN'),
+        Icons.vpn_lock_rounded,
+        [
+          _Item(
+            'tun.endpoint-independent-nat',
+            tr('端点无关 NAT'),
+            tr('改善部分游戏和 P2P 的 UDP 连通性，略增开销'),
+            _K.flag,
+            defaultLabel: tr('关'),
+            reconnect: true,
+          ),
+          _Item(
+            'tun.udp-timeout',
+            tr('UDP 会话超时（秒）'),
+            tr('UDP 会话多久没有数据就关闭'),
+            _K.number,
+            defaultLabel: '300',
+            reconnect: true,
+          ),
+        ],
+      ),
     (
       tr('GEO 数据'),
       Icons.public_rounded,
@@ -528,10 +528,8 @@ class AdvancedSettingsPage extends StatelessWidget {
                 LanSharingTile(c),
                 ListTile(
                   leading: icon(Icons.dns_rounded, Mimo.indigo),
-                  title: Text(
-                    c.hostBridge == null ? tr('DNS 与 TUN') : tr('DNS'),
-                  ),
-                  subtitle: c.hostBridge == null
+                  title: Text(c.canTun ? tr('DNS 与 TUN') : tr('DNS')),
+                  subtitle: c.canTun
                       ? Text(tr('整段 DNS 配置、域名嗅探模板、TUN 协议栈和 MTU'))
                       : null,
                   trailing: const Icon(Icons.chevron_right_rounded),

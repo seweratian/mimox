@@ -63,7 +63,13 @@ class _Api implements V3Api {
   Future<V3Hello> hello() async => V3Hello.fromJson({
     'version': 'v1',
     'operations': remote
-        ? ['session.inspect', 'session.submit', 'session.mode', 'settings.get']
+        ? [
+            'session.inspect',
+            'session.submit',
+            'session.setSystemProxy',
+            'session.mode',
+            'settings.get',
+          ]
         : <String>[],
     'capabilities': {'systemProxySupported': true},
     if (remote) 'remote': true,

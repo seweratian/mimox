@@ -12,7 +12,9 @@ function method(name, params) {
 }
 var callImport = method('import', [ 'url' ]);
 var callRefresh = method('refresh', [ 'profile' ]);
-var callSelect = method('select', [ 'group', 'member' ]);
+var callSelect = method('select', [ 'profile', 'group', 'member' ]);
+var callGroups = method('groups', [ 'profile' ]);
+var callDelay = method('delay', [ 'profile', 'member' ]);
 var callProxies = method('proxies');
 var callDetail = method('detail', [ 'profile' ]);
 var callArchive = method('archive', [ 'node' ]);
@@ -61,14 +63,20 @@ function result(reply) {
 	return reply ? reply.result : null;
 }
 
+var access = rpc.declare({ object: 'session', method: 'access',
+	params: [ 'scope', 'object', 'function' ], expect: { access: false } });
+
+function can(method) {
+	return access('ubus', 'mimox', method).catch(function() { return false; });
+}
+
 return view.extend({
 	load: function() {
 		// A session without the remote ACL simply has no remote section.
 		return Promise.all([ callInspect(), callProfiles(),
 			callRemoteStatus().then(result).catch(function() { return null; }),
 			callSettings().then(result).catch(function() { return null; }),
-			rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ],
-				expect: { access: false } })('ubus', 'mimox', 'backup_export').catch(function() { return false; }) ]);
+			can('backup_export'), can('select'), can('settings_set'), can('remote_pair') ]);
 	},
 
 	run: function(call) {
@@ -86,8 +94,10 @@ return view.extend({
 			this.core.textContent = resourceText(s.resources ? s.resources.core : null);
 			this.gateway.textContent = s.capabilities && s.capabilities.systemProxySupported
 				? resourceText(proxy) : _('Not enabled (set gateway_enabled in /etc/config/mimox)');
+			var changed = (this.active && this.active.deploymentId) !== (s.active && s.active.deploymentId);
 			this.active = s.active;
-			this.repair.style.display = proxy && (proxy.owner === 'mixed' || proxy.owner === 'unknown') ? '' : 'none';
+			if (changed && this.showGroups) this.showGroups().catch(report);
+			this.repair.style.display = this.operate && proxy && (proxy.owner === 'mixed' || proxy.owner === 'unknown') ? '' : 'none';
 		}, this)).catch(function() {});
 	},
 
@@ -97,6 +107,11 @@ return view.extend({
 			return E('option', { 'value': p.id }, p.name);
 		}));
 		var self = this;
+		var initial = result(data[0]) || {};
+		this.operate = data[5];
+		this.active = initial.active;
+		if (this.active) select.value = this.active.profileId;
+		var gateway = initial.capabilities && initial.capabilities.systemProxySupported;
 		this.status = E('span');
 		this.core = E('span');
 		this.gateway = E('span');
@@ -118,7 +133,7 @@ return view.extend({
 				E('p', [ E('strong', _('Gateway') + ': '), this.gateway ]),
 				this.repair
 			]),
-			E('div', { 'class': 'cbi-section' }, profiles.length ? [
+			E('div', { 'class': 'cbi-section' }, profiles.length ? this.operate ? [
 				select, ' ',
 				E('button', { 'class': 'btn cbi-button-action', 'click': function() {
 					return self.run(function() {
@@ -126,51 +141,76 @@ return view.extend({
 					});
 				} }, _('Connect / switch')), ' ',
 				E('button', { 'class': 'btn', 'click': function() { return self.run(callStop); } }, _('Disconnect')), ' ',
-				E('button', { 'class': 'btn', 'click': function() {
+				gateway ? E('button', { 'class': 'btn', 'click': function() {
 					return self.run(function() { return callGateway(true); });
-				} }, _('Gateway on')), ' ',
-				E('button', { 'class': 'btn', 'click': function() {
+				} }, _('Gateway on')) : '', ' ',
+				gateway ? E('button', { 'class': 'btn', 'click': function() {
 					return self.run(function() { return callGateway(false); });
-				} }, _('Gateway off'))
-			] : [ E('p', _('No profiles yet: import one with mimoxctl profile import.')) ])
+				} }, _('Gateway off')) : ''
+			] : [ select ] : [ E('p', _('No profiles yet: import one with mimoxctl profile import.')) ])
 		]);
-		page.appendChild(this.renderProfiles(select, data[3]));
-		if (data[3])
+		page.appendChild(this.renderProfiles(select, data[3], data[6]));
+		if (data[3] && data[6])
 			page.appendChild(this.renderInbounds(data[3]));
 		if (data[4])
 			page.appendChild(this.renderBackup());
 		if (data[2])
-			page.appendChild(this.renderRemote(data[2]));
+			page.appendChild(this.renderRemote(data[2], data[7]));
 		this.refresh();
 		poll.add(L.bind(this.refresh, this), 5);
 		return page;
 	},
 
-	renderProfiles: function(select, admin) {
+	renderProfiles: function(select, preview, admin) {
 		var url = E('input', { type: 'password', placeholder: _('Subscription URL') });
 		var groups = E('div'), stale = E('div');
 		function reload() { window.location.reload(); }
+		var self = this, revision = 0;
 		function showGroups() {
-			return callProxies().then(result).then(function(r) {
-				groups.replaceChildren();
-				(r.groups || []).forEach(function(g) {
+			var ticket = ++revision, profile = select.value;
+			var live = self.active && self.active.profileId === profile;
+			groups.replaceChildren();
+			if (!profile || (!live && !preview)) return Promise.resolve();
+			return (live ? callProxies() : callGroups(profile)).then(result).then(function(r) {
+				if (ticket !== revision || !r) return;
+				var nodes = new Set((r.nodes || []).map(function(n) { return n.name; }));
+				(r.policyGroups || r.groups || []).forEach(function(g) {
 					var options = E('select', { 'class': 'cbi-input-select' }, (g.options || []).map(function(name) {
 						return E('option', { value: name }, name);
 					}));
 					options.value = g.fixed || g.current;
-					groups.appendChild(E('p', [ E('strong', g.name), ' ', options, ' ',
-						button(_('Select'), function() {
-							return callSelect(g.name, options.value).then(result).then(showGroups);
-						}) ]));
+					var row = E('p', [ E('strong', g.name), ' ', options, ' ' ]);
+					if (self.operate && g.type === 'Selector' && (!self.active || live))
+						row.appendChild(button(_('Select'), function() {
+							return callSelect(profile, g.name, options.value).then(result).then(showGroups);
+						}));
+					if (admin && (!self.active || live)) {
+						var delay = button(_('Test delay'), function(btn) {
+							var member = options.value;
+							return callDelay(live ? 'live' : profile, member).then(result).then(function(res) {
+								if (options.value === member) btn.textContent = res.delayMs + ' ms';
+							});
+						});
+						options.onchange = function() {
+							delay.textContent = _('Test delay');
+							delay.hidden = !live && !nodes.has(options.value);
+						};
+						options.onchange();
+						row.appendChild(delay);
+					}
+					groups.appendChild(row);
 				});
 			});
 		}
+		this.showGroups = showGroups;
+		select.onchange = function() { showGroups().catch(report); };
+		if (select.value) showGroups().catch(report);
 		var section = E('div', { 'class': 'cbi-section' }, [ E('h3', _('Subscriptions and proxies')),
-			url, ' ', button(_('Import'), function() {
+			this.operate ? E('span', [ url, ' ', button(_('Import'), function() {
 				return callImport(url.value.trim()).then(result).then(reload);
 			}), ' ', button(_('Refresh selected profile'), function() {
 				return callRefresh(select.value).then(result).then(reload);
-			}), ' ', button(_('Show active groups'), showGroups), groups ]);
+			}) ]) : '', ' ', button(_('Refresh groups'), showGroups), groups ]);
 		if (admin) {
 			section.appendChild(button(_('Removed nodes'), function() {
 				return callDetail(select.value).then(result).then(function(d) {
@@ -249,7 +289,7 @@ return view.extend({
 			button(_('Export encrypted backup'), download), ' ', button(_('Upload and restore'), restore) ]);
 	},
 
-	renderRemote: function(status) {
+	renderRemote: function(status, writable) {
 		var self = this;
 		var section = E('div', { 'class': 'cbi-section' }, [ E('h3', _('Remote control (MimoX mobile / desktop)')) ]);
 		if (!status.enabled) {
@@ -276,11 +316,11 @@ return view.extend({
 					return E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td' }, t.name), E('td', { 'class': 'td' }, t.role),
 						E('td', { 'class': 'td' }, t.createdAt),
-						E('td', { 'class': 'td' }, E('button', { 'class': 'btn cbi-button-negative', 'click': function() {
+						E('td', { 'class': 'td' }, writable ? E('button', { 'class': 'btn cbi-button-negative', 'click': function() {
 							return callRemoteRevoke(t.id).then(result).then(showTokens).catch(function(e) {
 								ui.addNotification(null, E('p', e.message), 'error');
 							});
-						} }, _('Revoke')))
+						} }, _('Revoke')) : '')
 					]);
 				}))) : E('p', _('No paired devices.')));
 			}).catch(function(e) {
@@ -302,7 +342,7 @@ return view.extend({
 		};
 		section.appendChild(E('p', [ E('strong', _('Listening on') + ': '), status.listen ]));
 		section.appendChild(E('p', [ E('strong', _('Certificate SHA-256') + ': '), E('code', { 'style': 'word-break:break-all' }, status.certSha256) ]));
-		section.appendChild(E('p', [ role, ' ', label, ' ',
+		if (writable) section.appendChild(E('p', [ role, ' ', label, ' ',
 			E('button', { 'class': 'btn cbi-button-action', 'click': pair }, _('Generate pairing link')) ]));
 		section.appendChild(output);
 		section.appendChild(E('h4', _('Paired devices')));

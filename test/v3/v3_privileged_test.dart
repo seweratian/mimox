@@ -213,17 +213,9 @@ void main() {
     );
     await _pumpWorkbench(tester, notInstalled);
 
-    expect(find.textContaining(tr('未安装或未运行 mimox-svc 特权服务')), findsOneWidget);
-    final tunChip = tester.widget<ChoiceChip>(
-      find.byKey(const Key('v3-priv-tun')),
-    );
-    final proxChip = tester.widget<ChoiceChip>(
-      find.byKey(const Key('v3-priv-proxify')),
-    );
-    expect(tunChip.onSelected, isNull);
-    expect(proxChip.onSelected, isNull);
+    expect(find.byKey(const Key('v3-priv-tun')), findsNothing);
+    expect(find.byKey(const Key('v3-priv-proxify')), findsNothing);
 
-    // Service available, NDIS missing: TUN enabled, Proxify disabled.
     final noNdis = _PrivFakeApi(
       _privSnapshot(
         privCaps: {
@@ -243,19 +235,13 @@ void main() {
     );
     await _pumpWorkbench(tester, noNdis);
 
-    expect(find.text(tr('NDIS 驱动：未检测到（进程代理不可用）')), findsOneWidget);
     expect(
       tester
           .widget<ChoiceChip>(find.byKey(const Key('v3-priv-tun')))
           .onSelected,
       isNotNull,
     );
-    expect(
-      tester
-          .widget<ChoiceChip>(find.byKey(const Key('v3-priv-proxify')))
-          .onSelected,
-      isNull,
-    );
+    expect(find.byKey(const Key('v3-priv-proxify')), findsNothing);
   });
 
   testWidgets('non-Windows platforms omit the privileged section completely', (

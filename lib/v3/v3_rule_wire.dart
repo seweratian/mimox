@@ -34,6 +34,32 @@ class V3Rule {
   final String? id, profileId, targetGroup;
   final String raw, position, name, pattern, matchKind, action, protocols;
   final bool enabled, children;
+  V3PrivilegedRule toCaptureRule() {
+    if (action == 'force_group' || protocols != 'tcp,udp') {
+      throw V3ApiException(
+        400,
+        'UnsupportedProcessRule',
+        'Unsupported process rule',
+      );
+    }
+    return V3PrivilegedRule(
+      kind: switch (matchKind) {
+        'exe_name' => 'name',
+        'exe_path' => 'path',
+        'name_glob' => 'name-wildcard',
+        'path_glob' => 'path-wildcard',
+        _ => throw V3ApiException(
+          400,
+          'UnsupportedProcessRule',
+          'Unknown match type',
+        ),
+      },
+      pattern: pattern,
+      children: children,
+      action: action == 'follow_rules' ? 'core' : action,
+    );
+  }
+
   factory V3Rule.read(RuleSet set, Map<String, dynamic> j) {
     final profile = j[set == RuleSet.user ? 'profileId' : 'targetProfileId'];
     return V3Rule(

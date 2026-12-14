@@ -22,6 +22,8 @@ import (
 // listener. An operation missing here (daemon.shutdown)
 // is never served remotely, and hello does not list it.
 var operationRoles = map[string]remote.Role{
+	"settings.routingMark":  remote.Admin,
+	"session.offlineDelay":  remote.Admin,
 	"compile.raw":           remote.Admin,
 	"diagnostics.export":    remote.Admin,
 	"geodata.status":        remote.Readonly,

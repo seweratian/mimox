@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/seweratian/mimox/controlplane/adapter/remote"
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -141,8 +142,12 @@ func (s *Server) delay(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ProfileID != nil {
 		probe, ok := s.runtime.(offlineProber)
-		if !ok || *req.ProfileID <= 0 || callerRole(r.Context()) != "" {
-			fail(w, 400, "InvalidRequest", "offline probes require a local profile")
+		if role := callerRole(r.Context()); role != "" && role != remote.Admin {
+			fail(w, 403, "Forbidden", "offline tests require profile preview access")
+			return
+		}
+		if !ok || *req.ProfileID <= 0 {
+			fail(w, 400, "InvalidRequest", "offline tests require a supported profile")
 			return
 		}
 		if !s.sessionAvailable(w) {

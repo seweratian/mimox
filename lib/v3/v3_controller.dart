@@ -15,9 +15,14 @@ String v3ErrorText(String error) {
   if (error.contains('reality-opts.public-key')) {
     return tr('Reality 公钥格式无效，请检查 reality-opts.public-key。');
   }
+  if (error.contains('mihomo configuration check') &&
+      error.contains('deadline exceeded')) {
+    return tr('配置检查超时，请检查地理数据库和远程规则集能否下载。');
+  }
   final code = error.split(':').first;
   return switch (code) {
     'ModeApplyFailed' || 'ModeApplyTimeout' => tr('模式已保存，但当前连接未切换。请重新连接。'),
+    'UnsupportedProcessRule' => tr('请先修改或停用指定策略组、单协议的进程规则。'),
     'ProfileInUse' => tr('连接仍在运行或切换中，请先断开再删除。'),
     'Transport' || 'RefreshFailed' => tr('暂时无法连接后台服务，请稍后重试。'),
     'PermissionDenied' => tr('未获得 VPN 授权，请允许后重试。'),
@@ -31,7 +36,9 @@ String v3ErrorText(String error) {
     'InvalidRequest' || 'invalidEdit' => tr('输入参数有误，请检查后重试。'),
     'InvalidResponse' => tr('后台返回的数据异常，请刷新重试。'),
     'FetchFailed' => tr('无法下载订阅，请检查网址和网络。'),
-    'CompileFailed' || 'PrepareFailed' => tr('配置校验失败，请检查节点和规则。'),
+    'DeployFailed' ||
+    'CompileFailed' ||
+    'PrepareFailed' => tr('配置校验失败，请检查节点和规则。'),
     'StartFailed' || 'ActivateFailed' => tr('启动失败，请检查配置和 VPN 权限。'),
     'StopFailed' ||
     'StartupCleanupFailed' ||
@@ -116,16 +123,16 @@ class V3Controller extends ChangeNotifier {
           (sessionSnapshot?.active?.profileId ?? selectedProfileId)
       ? _policy
       : null;
-  List<V3ProxyGroup> get proxyGroups => live || _liveGroups.isNotEmpty
-      ? _liveGroups
-      : policy?.policyGroups ?? const [];
+  List<V3ProxyGroup> get proxyGroups =>
+      _liveGroups.isNotEmpty ? _liveGroups : policy?.policyGroups ?? const [];
   set proxyGroups(List<V3ProxyGroup> value) => _liveGroups = value;
   bool get canProbe =>
       allows('session.delay') &&
-      (serving || (hostBridge != null && !live && policy != null));
+      (serving ||
+          (!live && policy != null && supports('session.offlineDelay')));
 
   Future<void> _loadPolicy() async {
-    if (remote || api is! V3PolicyApi || !supports('compile.preview')) return;
+    if (api is! V3PolicyApi || !supports('compile.preview')) return;
     final id = sessionSnapshot?.active?.profileId ?? selectedProfileId;
     if (_policy?.profileId != id) {
       _cancelProbes();
@@ -144,7 +151,7 @@ class V3Controller extends ChangeNotifier {
       }
     } on V3ApiException {
       // An incomplete profile still has a usable catalog and can be edited.
-      _policy = null;
+      if (_policy?.profileId == id) _policy = null;
     }
   }
 
@@ -195,6 +202,13 @@ class V3Controller extends ChangeNotifier {
       sessionSnapshot?.capabilities ??
       hello?.capabilities ??
       const V3Capabilities();
+
+  V3PrivilegedCapabilities? get localCapture =>
+      remote || hostBridge != null ? null : capabilities.privileged;
+  bool get canTun => localCapture?.canTun ?? false;
+  bool get canProxify => localCapture?.canProxify ?? false;
+  bool get canConfigureProcesses =>
+      (canTun || canProxify) && supports('proxifierRule.list');
 
   bool get serving => sessionSnapshot?.serving ?? false;
 
@@ -453,6 +467,7 @@ class V3Controller extends ChangeNotifier {
       _setTraffic(null);
     }
     _syncTelemetryTimer();
+    if (moved && profiles.isNotEmpty && policy == null) await _loadPolicy();
   }
 
   Future<List<V3ProxyGroup>> _groupsOrEmpty() async {
@@ -558,7 +573,7 @@ class V3Controller extends ChangeNotifier {
         privileged:
             privileged ??
             (start && pre != null && pre != 'off'
-                ? V3PrivilegedIntent(mode: pre)
+                ? await _captureIntent(pre)
                 : null),
       ),
     );
@@ -566,8 +581,7 @@ class V3Controller extends ChangeNotifier {
 
   /// Tapping a profile card: switches to it while a deployment is live
   /// (also while it is being repaired); otherwise it becomes what the power
-  /// button starts. Android keeps the library and prefers [soloNode] as
-  /// its exit. Desktop can still run that node on its own.
+  /// button starts. An own node changes the preferred exit while keeping library rules.
   Future<void> useProfile(String profileId, {String? soloNode}) =>
       _guard(() async {
         final p = profiles.where((x) => x.id == profileId).firstOrNull;
@@ -649,10 +663,7 @@ class V3Controller extends ChangeNotifier {
     await edit();
     await _loadProfiles();
     final lib = library;
-    if (lib == null ||
-        !live ||
-        sessionSnapshot?.active?.profileId != lib.id ||
-        (hostBridge == null && lib.soloNode != null)) {
+    if (lib == null || !live || sessionSnapshot?.active?.profileId != lib.id) {
       return;
     }
     if ((lib.nodeCount ?? 0) == 0 && lib.soloNode == null) {
@@ -672,9 +683,19 @@ class V3Controller extends ChangeNotifier {
     final effectiveProxy = forceSystemProxy ? true : null;
     return _guard(() async {
       await _ensureVpnConsent();
+      final capture = sessionSnapshot?.privileged;
+      final mode = capture?.target.split(':').first;
+      final refreshCapture =
+          canConfigureProcesses &&
+          capture?.requested == true &&
+          const {'tun', 'tun_only', 'proxify'}.contains(mode);
       await _submitCommand(
         'switch',
-        V3Payload(profileId: profile, systemProxy: effectiveProxy),
+        V3Payload(
+          profileId: profile,
+          systemProxy: effectiveProxy,
+          privileged: refreshCapture ? await _captureIntent(mode!) : null,
+        ),
       );
     });
   }
@@ -697,21 +718,46 @@ class V3Controller extends ChangeNotifier {
   Future<void> setSystemProxy(bool enabled) =>
       _command('setSystemProxy', V3Payload(systemProxy: enabled));
 
+  Future<V3PrivilegedIntent> _captureIntent(
+    String mode, {
+    String? stack,
+    int? mtu,
+    bool? ipv6,
+    List<V3PrivilegedRule>? rules,
+  }) async {
+    if (mode != 'off' && rules == null && canConfigureProcesses) {
+      rules = [
+        for (final r in await api.rules(RuleSet.process))
+          if (r.enabled) r.toCaptureRule(),
+      ];
+    }
+    final tun = mode == 'tun' || mode == 'tun_only';
+    return V3PrivilegedIntent(
+      mode: mode,
+      stack: stack ?? (tun ? managedSettings['tunStack'] as String? : null),
+      mtu: mtu ?? (tun ? managedSettings['tunMtu'] as int? : null),
+      ipv6: ipv6 ?? (tun ? managedSettings['ipv6'] as bool? : null),
+      rules: rules,
+    );
+  }
+
   Future<void> setPrivilegedMode(
     String mode, {
     String? stack,
     int? mtu,
     bool? ipv6,
     List<V3PrivilegedRule>? rules,
-  }) => _command(
-    'set_privileged',
-    V3Payload(
-      privileged: V3PrivilegedIntent(
-        mode: mode,
-        stack: stack,
-        mtu: mtu,
-        ipv6: ipv6,
-        rules: rules,
+  }) => _guard(
+    () async => _submitCommand(
+      'set_privileged',
+      V3Payload(
+        privileged: await _captureIntent(
+          mode,
+          stack: stack,
+          mtu: mtu,
+          ipv6: ipv6,
+          rules: rules,
+        ),
       ),
     ),
   );
@@ -813,7 +859,7 @@ class V3Controller extends ChangeNotifier {
   Future<void> _probe(String name, String? deployment) async {
     for (var i = 0; i < 3 && !_disposed && deployment == _probeTarget; i++) {
       try {
-        final ms = !live && policy != null && hostBridge != null
+        final ms = !live && policy != null && canProbe
             ? await (api as V3PolicyApi).offlineDelay(policy!.profileId, name)
             : await api.delay(
                 name,

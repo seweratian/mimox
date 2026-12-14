@@ -354,7 +354,15 @@ final class _File extends PlatformFile {
 }
 
 class _PolicyFixture extends _Api implements V3PolicyApi {
-  _PolicyFixture() : super(operations: ['compile.preview', 'selection.set']) {
+  _PolicyFixture()
+    : super(
+        operations: [
+          'compile.preview',
+          'selection.set',
+          'session.delay',
+          'session.offlineDelay',
+        ],
+      ) {
     picks.add('7');
   }
   final choices = <String, String>{};
@@ -403,30 +411,65 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
 }
 
 void main() {
-  test(
-    'idle selectors remember stable node IDs per profile and probe without VPN',
-    () async {
-      final api = _PolicyFixture();
-      final c = V3Controller(
-        api,
-        hostBridge: const MethodChannelV3HostBridge(),
-      );
-      addTearDown(c.dispose);
-      await c.start();
-      expect(c.primaryGroup?.name, 'Main');
-      expect(c.canProbe, isTrue);
-      expect(await c.selectLeaf('Osaka'), isTrue);
-      expect(api.choices[_sub], '2');
-      await c.testDelay('Osaka');
-      expect(c.delayOf('Osaka'), 42);
-      await c.useProfile(_lib);
-      expect(c.delayOf('Osaka'), isNull);
-      expect(c.homeLeaves, ['Home VPS']);
-      await c.useProfile(_sub);
-      expect(c.exitNode, 'Osaka');
-      expect(api.payloads, isEmpty);
-    },
-  );
+  test('desktop process rules preserve matching semantics and reject unsupported features', () {
+    expect(
+      const V3Rule(
+        pattern: '*.exe',
+        matchKind: 'name_glob',
+        children: true,
+      ).toCaptureRule().toJson(),
+      {
+        'pattern': '*.exe',
+        'kind': 'name-wildcard',
+        'action': 'core',
+        'children': true,
+      },
+    );
+    for (final rule in [
+      const V3Rule(protocols: 'udp'),
+      const V3Rule(action: 'force_group'),
+    ]) {
+      expect(rule.toCaptureRule, throwsA(isA<V3ApiException>()));
+    }
+  });
+  test('desktop preflight timeout has an actionable message', () {
+    expect(
+      v3ErrorText(
+        'DeployFailed: mihomo configuration check: context deadline exceeded',
+      ),
+      tr('配置检查超时，请检查地理数据库和远程规则集能否下载。'),
+    );
+  });
+
+  for (final platform in ['desktop', 'android', 'remote']) {
+    test(
+      'idle selectors remember stable node IDs and probe on $platform',
+      () async {
+        final api = _PolicyFixture();
+        final c = V3Controller(
+          api,
+          remote: platform == 'remote',
+          hostBridge: platform == 'android'
+              ? const MethodChannelV3HostBridge()
+              : null,
+        );
+        addTearDown(c.dispose);
+        await c.start();
+        expect(c.primaryGroup?.name, 'Main');
+        expect(c.canProbe, isTrue);
+        expect(await c.selectLeaf('Osaka'), isTrue);
+        expect(api.choices[_sub], '2');
+        await c.testDelay('Osaka');
+        expect(c.delayOf('Osaka'), 42);
+        await c.useProfile(_lib);
+        expect(c.delayOf('Osaka'), isNull);
+        expect(c.homeLeaves, ['Home VPS']);
+        await c.useProfile(_sub);
+        expect(c.exitNode, 'Osaka');
+        expect(api.payloads, isEmpty);
+      },
+    );
+  }
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test(
@@ -576,8 +619,7 @@ void main() {
     expect(find.byKey(const Key('v3-lib-node-1')), findsOneWidget);
     expect(find.byKey(const Key('v3-lib-node-7')), findsOneWidget);
 
-    // Tapping the own node runs it alone; the card then runs the whole
-    // library again.
+    // Tapping the own node prefers it. The library card clears this preference.
     await _tap(tester, find.byKey(const Key('v3-own-node-7')));
     expect(api.calls, contains('update $_lib 7'));
     expect(c.selectedProfileId, _lib);
@@ -965,34 +1007,37 @@ void main() {
     expect(c.preselectedPrivileged, 'tun');
     expect(api.payloads, isEmpty);
 
-    // 进程 needs the Packet Filter driver here: a guide, not a choice.
+    // Without NDIS, process-only TUN remains available.
     await _tap(tester, find.byKey(const Key('v3-takeover-proc')).first);
-    expect(find.byKey(const Key('v3-capture-guide')), findsOneWidget);
-    expect(find.text(tr('进程代理需要 Windows Packet Filter 驱动')), findsOneWidget);
-    await _tap(tester, find.text(tr('知道了')));
-    expect(c.preselectedPrivileged, 'tun');
-
+    expect(c.preselectedPrivileged, 'tun_only');
+    await _tap(tester, find.byKey(const Key('v3-takeover-tun')).first);
+    c.managedSettings = {
+      ...c.managedSettings,
+      'tunMtu': 1420,
+      'tunStack': 'mixed',
+    };
     await _tap(tester, find.byKey(const Key('v3-power')).first);
     final (command, payload) = api.payloads.single;
     expect(command, 'start');
     expect(payload.profileId, _sub);
     expect(payload.systemProxy, isTrue);
     expect(payload.privileged?.mode, 'tun');
+    expect(payload.privileged?.mtu, 1420);
+    expect(payload.privileged?.stack, 'mixed');
 
     // Connected, a tap acts on the running session.
     await _tap(tester, find.byKey(const Key('v3-takeover-sys')).first);
     expect(api.payloads.last.$1, 'setSystemProxy');
   });
 
-  testWidgets('without the service, 进程 and TUN explain what to install', (
+  testWidgets('without the service, hide unsupported takeover modes', (
     tester,
   ) async {
     final api = _Api(privileged: {'serviceAvailable': false});
     final c = await _start(api);
     await _pump(tester, c);
-    await _tap(tester, find.byKey(const Key('v3-takeover-tun')).first);
-    expect(find.text(tr('需要安装 MimoX 服务')), findsOneWidget);
-    await _tap(tester, find.text(tr('知道了')));
+    expect(find.byKey(const Key('v3-takeover-tun')), findsNothing);
+    expect(find.byKey(const Key('v3-takeover-proc')), findsNothing);
     expect(c.preselectedPrivileged, 'off');
   });
 

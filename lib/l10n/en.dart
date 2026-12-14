@@ -14,6 +14,8 @@ const en = <String, String>{
   '后台返回的数据异常，请刷新重试。': 'Invalid service response. Refresh and retry.',
   '无法下载订阅，请检查网址和网络。':
       'Could not download the subscription. Check the URL and network.',
+  '配置检查超时，请检查地理数据库和远程规则集能否下载。': 'Configuration check timed out. Check access to geographic databases and remote rule sets.',
+  '请先修改或停用指定策略组、单协议的进程规则。': 'Edit or disable process rules targeting a group or a single protocol first.',
   '配置校验失败，请检查节点和规则。': 'Configuration validation failed. Check nodes and rules.',
   '启动失败，请检查配置和 VPN 权限。':
       'Could not start. Check configuration and VPN permission.',
@@ -131,15 +133,12 @@ const en = <String, String>{
   'Android VPN 模式下自动接管系统流量':
       'Traffic is captured automatically via Android VPN',
   '特权流量接管': 'Privileged capture',
-  '特权流量接管（TUN / 进程代理）': 'Privileged capture (TUN / Process proxy)',
   '全局 TUN': 'Full TUN',
   '仅规则进程 TUN': 'Rule-only TUN',
   '进程代理 (NDIS)': 'Process proxy (NDIS)',
   '服务状态：已连接（协议 v{0}）': 'Service: connected (protocol v{0})',
   '服务状态：不可用（{0}）': 'Service: unavailable ({0})',
   'NDIS 驱动：已就绪': 'NDIS driver: ready',
-  'NDIS 驱动：未检测到（进程代理不可用）':
-      'NDIS driver: not detected (process proxy unavailable)',
   '未安装或未运行 mimox-svc 特权服务':
       'mimox-svc privileged service is not installed or running',
   '无权访问 mimox-svc 管道（请以安装服务的账户运行）': 'Access denied to mimox-svc pipe (run under the account that installed the service)',
@@ -418,8 +417,6 @@ const en = <String, String>{
   '特权模式': 'Privileged mode',
   '服务未就绪': 'Service not ready',
   '协议 v{0}': 'Protocol v{0}',
-  'NDIS 未就绪': 'NDIS not ready',
-  '关闭 / TUN / 进程代理；再点一次已选的模式即关闭。规则与网络栈在首页「会话详情」中设置': 'Off / TUN / process proxy; tap the chosen mode again to turn it off. Rules and the network stack are set in Session details on the home page',
   '语言': 'Language',
   '中文': 'Chinese',
   // V3-R1: node library, own nodes, import menu, interface mode.
@@ -443,7 +440,6 @@ const en = <String, String>{
       'Earth: the home page is a globe with nodes as landmarks by region',
   '导入并加入节点库': 'Import and add to the node library',
   '已加入节点库：{0}': 'Added to the library: {0}',
-  '已安装的服务不提供这种接管方式，请更新 MimoX 服务。': 'The installed service does not offer this takeover. Update the MimoX service.',
   '已导入 {0} 个节点': 'Imported {0} nodes',
   '文件超过 {0} 或大小未知，无法导入': 'The file is larger than {0}, or its size is unknown, and cannot be imported',
   '已导入 {0} 个节点并加入节点库': 'Imported {0} nodes into the node library',
@@ -460,8 +456,6 @@ const en = <String, String>{
   '松手加入节点库': 'Release to add to the library',
   '查看节点': 'View nodes',
   '标准': 'Standard',
-  '此设备不支持 TUN': 'This device does not support TUN',
-  '此设备不支持进程代理': 'This device does not support the process proxy',
   '每行一个：vless:// vmess:// trojan:// ss:// hysteria2:// …':
       'One per line: vless:// vmess:// trojan:// ss:// hysteria2:// …',
   '生效中': 'In effect',
@@ -478,11 +472,7 @@ const en = <String, String>{
   '还没有自建节点。点右下角「导入」粘贴 vless:// ss:// 等分享链接。': 'No own nodes yet. Tap "Import" at the bottom right to paste vless://, ss:// or other share links.',
   '还没有订阅。点右下角「导入」粘贴订阅地址、分享链接或整篇 Clash 配置。': 'No subscriptions yet. Tap "Import" to paste a subscription URL, share links or a whole Clash config.',
   '这是订阅还是 HTTP 代理？': 'A subscription or an HTTP proxy?',
-  '进程代理用 Windows Packet Filter 驱动（ProxiFyre 也用它）接管选中的程序，不建虚拟网卡，其他程序照常直连。请从官方发布页 https://github.com/wiresock/ndisapi/releases 下载安装，装好后重新打开 MimoX。': 'The process proxy uses the Windows Packet Filter driver (also used by ProxiFyre) to take over the chosen programs without a virtual adapter; other programs stay direct. Download and install it from the official release page https://github.com/wiresock/ndisapi/releases, then reopen MimoX.',
-  '进程代理需要 Windows Packet Filter 驱动':
-      'The process proxy needs the Windows Packet Filter driver',
   '长期有效': 'No expiry',
-  '需要安装 MimoX 服务': 'The MimoX service is needed',
   '高级': 'Advanced',
   '高级：显示全部开发和调试入口': 'Advanced: shows every development and debugging entry',
   'AmneziaWG 混淆参数（可选，仅 mihomo）':
@@ -740,10 +730,6 @@ const en = <String, String>{
   "这 {0} 个程序的流量": "Traffic of these {0} programs",
   "按配置规则": "Profile's rules",
   "和浏览器一样按当前配置的规则分流": "Routed by the current profile's rules, like a browser",
-  "走指定的策略组": "Use a policy group",
-  "例如游戏总是走「游戏」组": "e.g. games always use the \"Games\" group",
-  "连接后才能选择策略组；也可以先选「按配置规则」，以后再改": "Groups can be chosen once connected; pick \"Follow the rules\" for now and change it later",
-  "策略组（属于当前配置「{0}」）": "Policy group (of the current profile \"{0}\")",
   "包含子进程": "Include child processes",
   "拒绝": "Reject",
   "这些程序不能联网": "These programs cannot go online",
@@ -932,9 +918,6 @@ const en = <String, String>{
   "保存 DNS": "Save DNS",
   "从 TLS / HTTP / QUIC 里识别域名，让按域名的规则对直连 IP 的应用也生效；订阅自带 sniffer 时以订阅为准": "Reads domains from TLS / HTTP / QUIC so domain rules also apply to apps that connect by IP; a subscription's own sniffer wins",
   "协议栈": "Stack",
-  "Android 的 VPN 固定使用 gVisor": "The Android VPN always uses gVisor",
-  "桌面 TUN 模式在 M5 提供": "Desktop TUN mode arrives in M5",
-  " · 修改后重新连接生效": " · applies after reconnecting",
   "MTU（1280–9000）": "MTU (1280–9000)",
   "MTU 要在 1280 到 9000 之间": "MTU must be between 1280 and 9000",
   "日志": "Logs",

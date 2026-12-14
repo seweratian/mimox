@@ -22,6 +22,48 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+func TestOfflineDelayThroughStockProxy(t *testing.T) {
+	bin := os.Getenv("MIMOX_MIHOMO_BIN")
+	if bin == "" {
+		t.Skip("set MIMOX_MIHOMO_BIN")
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "CONNECT" || r.Host != "probe.invalid:80" {
+			t.Errorf("unexpected request %s %s", r.Method, r.Host)
+			return
+		}
+		c, b, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
+		if _, err := http.ReadRequest(b.Reader); err != nil {
+			t.Error(err)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+		io.WriteString(c, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+	}))
+	defer proxy.Close()
+	dir := t.TempDir()
+	a, err := New(dir, bin, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := catalog.Config{"name": "demo", "server": "127.0.0.1", "port": proxy.Listener.Addr().(*net.TCPAddr).Port, "type": "http"}
+	r := compiler.Result{Nodes: []string{"demo"}, Config: catalog.Config{"proxies": []any{spec}}}
+	ms, err := a.OfflineDelay(t.Context(), r, "demo", "http://probe.invalid/204", 3000)
+	if err != nil || ms < 1 {
+		t.Fatalf("delay %d: %v", ms, err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 || a.active() != nil {
+		t.Fatal("probe leaked state", files, err)
+	}
+}
+
 func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 	const id = "9007199254740993"
 	proxy := catalog.Config{
