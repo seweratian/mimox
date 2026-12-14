@@ -1,7 +1,7 @@
 // Android glue between the app's lifecycle and the native host: light mode
 // and the background turn ambient motion off, the background pauses
 // polling and, when chosen, lets the UI process sleep while `:core` keeps
-// serving; the profile a session runs is what the tiles, the card and boot
+// serving; the profile a session runs is what the tiles and the card
 // connect next.
 
 import 'dart:async';

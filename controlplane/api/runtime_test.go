@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -195,5 +196,50 @@ func TestRuntimeConnectionsAndTrafficRoutes(t *testing.T) {
 		if !ops[want] {
 			t.Errorf("hello missing operation %q", want)
 		}
+	}
+}
+
+type idleProbe struct{ probeStub }
+
+func (idleProbe) OfflineDelay(_ context.Context, r compiler.Result, name, url string, timeout int) (int, error) {
+	if r.ProxySpec(name) == nil || timeout <= 0 || url == "" {
+		return 0, errors.New("missing proxy")
+	}
+	return 37, nil
+}
+
+func TestIdlePreviewSelectionAndDelay(t *testing.T) {
+	srv, store := testAPI(t)
+	setCoordinator(t, srv, store, &testDriver{}, session.State{})
+	srv.runtime = idleProbe{}
+	var profile Profile
+	call(t, srv, "POST", "/v1/profiles/import", ImportRequest{Name: "Sample", Content: []byte(`proxies:
+  - {name: HK, type: socks5, server: private.invalid, port: 1080}
+proxy-groups:
+  - {name: Main, type: select, proxies: [DIRECT, HK]}
+rules: ["MATCH,Main"]
+`)}, 201, &profile)
+	var preview previewView
+	request := ProfileRequest{ProfileID: profile.ID}
+	body := call(t, srv, "POST", "/v1/compile/preview", request, 200, &preview)
+	if strings.Contains(string(body), "private.invalid") || len(preview.Nodes) != 1 || len(preview.PolicyGroups) != 2 || preview.PolicyGroups[1].Current != "Main" || preview.Primary != "Main" || preview.PolicyGroups[0].Current != "DIRECT" {
+		t.Fatal("invalid initial preview")
+	}
+	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "Main", "member": map[string]any{"node": preview.Nodes[0].ID}}, 200, nil)
+	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "GLOBAL", "member": map[string]any{"node": preview.Nodes[0].ID}}, 200, nil)
+	call(t, srv, "POST", "/v1/compile/preview", request, 200, &preview)
+	if preview.PolicyGroups[0].Current != "HK" || preview.PolicyGroups[1].Current != "HK" {
+		t.Fatal(preview.PolicyGroups)
+	}
+	var res struct {
+		DelayMS int `json:"delayMs"`
+	}
+	call(t, srv, "POST", "/v1/session/delay", map[string]any{"profileId": profile.ID, "name": "HK"}, 200, &res)
+	if res.DelayMS != 37 {
+		t.Fatal(res)
+	}
+	plan, err := srv.settings.Plan(t.Context(), store, int64(profile.ID))
+	if err != nil || plan.Selections["Main"] != "HK" {
+		t.Fatal(err, plan.Selections)
 	}
 }

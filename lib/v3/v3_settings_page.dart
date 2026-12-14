@@ -296,7 +296,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
               ),
               ListTile(
                 leading: icon(Icons.dns_rounded, Mimo.indigo),
-                title: Text(tr('DNS 与 TUN')),
+                title: Text(c.hostBridge == null ? tr('DNS 与 TUN') : tr('DNS')),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.push(
                   context,

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/seweratian/mimox/controlplane/session"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -199,14 +201,16 @@ type previewNode struct {
 }
 
 type previewView struct {
-	ProfileID    ID                `json:"profileId"`
-	CatalogEpoch ID                `json:"catalogEpoch"`
-	PlanID       string            `json:"planId"`
-	Nodes        []previewNode     `json:"nodes"`
-	Groups       []string          `json:"groups"`
-	RuleCount    int               `json:"ruleCount"`
-	Selections   map[string]string `json:"selections"`
-	XrayRequired bool              `json:"xrayRequired"`
+	PolicyGroups []compiler.PolicyGroup `json:"policyGroups,omitempty"`
+	Primary      string                 `json:"primary,omitempty"`
+	ProfileID    ID                     `json:"profileId"`
+	CatalogEpoch ID                     `json:"catalogEpoch"`
+	PlanID       string                 `json:"planId"`
+	Nodes        []previewNode          `json:"nodes"`
+	Groups       []string               `json:"groups"`
+	RuleCount    int                    `json:"ruleCount"`
+	Selections   map[string]string      `json:"selections"`
+	XrayRequired bool                   `json:"xrayRequired"`
 }
 
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +231,12 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		}
 		nodes = append(nodes, n)
 	}
-	respond(w, http.StatusOK, previewView{id, ID(epoch), *result.PlanID, nodes, result.Groups, len(result.Rules), result.Selections, len(result.XrayRunIDs) > 0})
+	options, primary := result.Selectors()
+	plan := session.Candidate{SelectorOptions: options, GlobalTarget: primary, PreferredNode: result.PreferredNode, Selections: maps.Clone(result.Selections)}
+	if plan.Selections[primary] == "" {
+		plan.PreferExit()
+	}
+	respond(w, http.StatusOK, previewView{ProfileID: id, CatalogEpoch: ID(epoch), PlanID: *result.PlanID, Nodes: nodes, Groups: result.Groups, RuleCount: len(result.Rules), Selections: result.Selections, XrayRequired: len(result.XrayRunIDs) > 0, PolicyGroups: result.PolicyGroups(plan.Selections), Primary: primary})
 }
 
 func base64JSONLimit(payload int) int {

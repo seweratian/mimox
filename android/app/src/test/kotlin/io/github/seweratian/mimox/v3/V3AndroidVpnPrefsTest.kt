@@ -123,14 +123,8 @@ class V3AndroidVpnPrefsTest {
     }
 
     @Test
-    fun bootConnectAndTheLastProfileAreFiles() {
+    fun lastProfileIsPersisted() {
         val dir = tmp.root
-        assertFalse(V3AndroidFiles.bootConnect(dir))
-        V3AndroidFiles.setBootConnect(dir, true)
-        assertTrue(V3AndroidFiles.bootConnect(dir))
-        V3AndroidFiles.setBootConnect(dir, false)
-        assertFalse(V3AndroidFiles.bootConnect(dir))
-
         assertEquals(null, V3AndroidFiles.lastProfile(dir))
         V3AndroidFiles.setLastProfile(dir, "42", "3")
         assertEquals(V3AndroidFiles.LastProfile("42", "3"), V3AndroidFiles.lastProfile(dir))

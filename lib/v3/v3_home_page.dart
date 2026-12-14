@@ -320,9 +320,7 @@ class _NodeButton extends StatelessWidget {
                 DelayPill(
                   c.delayOf(leaf),
                   testing: c.testing.contains(leaf),
-                  onTap: c.running && c.allows('session.delay')
-                      ? () => c.testDelay(leaf)
-                      : null,
+                  onTap: c.canProbe ? () => c.testDelay(leaf) : null,
                 ),
               ],
               Icon(Icons.unfold_more_rounded, size: 16, color: m.muted),
@@ -1172,7 +1170,7 @@ class V3ProStats extends StatelessWidget {
                             : DelayPill(
                                 c.delayOf(leaf),
                                 testing: c.testing.contains(leaf),
-                                onTap: c.running && c.allows('session.delay')
+                                onTap: c.canProbe
                                     ? () => c.testDelay(leaf)
                                     : null,
                               ),

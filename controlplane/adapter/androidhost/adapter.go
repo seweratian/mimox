@@ -131,7 +131,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, Selections: maps.Clone(candidate.Selections),
 	}
-	if candidate.GlobalTarget != "" {
+	if candidate.GlobalTarget != "" && d.Selections["GLOBAL"] == "" {
 		if d.Selections == nil {
 			d.Selections = map[string]string{}
 		}

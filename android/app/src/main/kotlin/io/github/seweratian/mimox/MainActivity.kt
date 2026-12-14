@@ -381,12 +381,6 @@ class MainActivity : FlutterActivity() {
             "reload" -> coreRequest(CoreProtocol.MSG_RELOAD, call, result)
             "call" -> toolsCall(call, result)
             "abi" -> result.success(android.os.Build.SUPPORTED_ABIS.firstOrNull())
-            "setBootConnect" -> {
-                val f = CoreProtocol.bootFlag(this)
-                if (call.argument<Boolean>("on") == true) f.writeText("1") else f.delete()
-                result.success(null)
-            }
-            "bootConnect" -> result.success(CoreProtocol.bootFlag(this).exists())
             "requestTile" -> requestTileService(
                 CoreTileService::class.java,
                 R.string.tile_label,
@@ -874,11 +868,6 @@ class MainActivity : FlutterActivity() {
                     return result.error("invalid_vpn_prefs", e.message, null)
                 }
                 onIo(result) { V3AndroidFiles.writeVpnPrefs(filesDir, prefs).let { null } }
-            }
-            "getBootConnect" -> onIo(result) { V3AndroidFiles.bootConnect(filesDir) }
-            "setBootConnect" -> {
-                val on = call.argument<Boolean>("on") ?: return result.error("bad_args", "on must be a boolean", null)
-                onIo(result) { V3AndroidFiles.setBootConnect(filesDir, on).let { null } }
             }
             "rememberProfile" -> {
                 val id = call.argument<String>("profileId")?.takeIf(V3AndroidFiles::isProfileId)

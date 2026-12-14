@@ -612,9 +612,7 @@ class _CurrentNode extends StatelessWidget {
                         child: DelayPill(
                           c.delayOf(leaf!),
                           testing: c.testing.contains(leaf),
-                          onTap: c.running && c.allows('session.delay')
-                              ? () => c.testDelay(leaf!)
-                              : null,
+                          onTap: c.canProbe ? () => c.testDelay(leaf!) : null,
                         ),
                       ),
               ),
@@ -827,7 +825,7 @@ class _SidePanel extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (regions.isNotEmpty && c.running && c.allows('session.delay'))
+              if (regions.isNotEmpty && c.canProbe)
                 TextButton.icon(
                   onPressed: () =>
                       c.testMany([for (final r in regions) ...r.nodes]),
@@ -936,7 +934,7 @@ class _RegionSheet extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (c.running && c.allows('session.delay'))
+                  if (c.canProbe)
                     TextButton.icon(
                       onPressed: () => c.testMany(r.nodes),
                       icon: const Icon(Icons.bolt_rounded, size: 18),
@@ -995,9 +993,7 @@ class _RegionSheet extends StatelessWidget {
                           DelayPill(
                             c.delayOf(n),
                             testing: c.testing.contains(n),
-                            onTap: c.running && c.allows('session.delay')
-                                ? () => c.testDelay(n)
-                                : null,
+                            onTap: c.canProbe ? () => c.testDelay(n) : null,
                           ),
                         ],
                       ),

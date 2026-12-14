@@ -988,3 +988,47 @@ func TestRepairThatStopsTheHostIsNeverReportedActive(t *testing.T) {
 		})
 	}
 }
+
+type testProbeHost struct {
+	*fakeHost
+	request string
+}
+
+func (h *testProbeHost) Probe(input, output, xray, port string) error {
+	h.request = input
+	data, err := os.ReadFile(input)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Method  string
+		Proxies []catalog.Config
+	}
+	if err = json.Unmarshal(data, &req); err != nil {
+		return err
+	}
+	if req.Method != "delay" || len(req.Proxies) != 1 || req.Proxies[0]["name"] != "A" || xray != "" || port != "" {
+		return errors.New("bad request")
+	}
+	return os.WriteFile(output, []byte(`{"delays":{"A":35}}`), 0600)
+}
+func TestStandaloneProbeUsesOnlyRequestedNode(t *testing.T) {
+	h := &testProbeHost{fakeHost: newFakeHost()}
+	a, err := New(shortDir(t), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := compiler.Result{Nodes: []string{"A", "B"}, Config: catalog.Config{"proxies": []any{catalog.Config{"name": "A"}, catalog.Config{"name": "B", "dialer-proxy": "A"}}}}
+	ms, err := a.OfflineDelay(t.Context(), result, "A", "https://example.invalid", 5000)
+	if err != nil || ms != 35 || !h.allOff() {
+		t.Fatal(ms, err)
+	}
+	if _, err = os.Stat(h.request); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("probe files retained")
+	}
+	for _, name := range []string{"B", "missing"} {
+		if _, err = a.OfflineDelay(t.Context(), result, name, "https://example.invalid", 5000); err == nil {
+			t.Fatal(name)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/seweratian/mimox/controlplane/api/wire"
+	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -106,8 +107,16 @@ func validProbeURL(raw string) bool {
 	target, err := url.ParseRequestURI(raw)
 	return len(raw) <= 4096 && err == nil && target.Hostname() != "" && (target.Scheme == "http" || target.Scheme == "https") && target.User == nil && !strings.Contains(raw, "#")
 }
+
+type offlineProber interface {
+	OfflineDelay(context.Context, compiler.Result, string, string, int) (int, error)
+}
+
 func (s *Server) delay(w http.ResponseWriter, r *http.Request) {
-	var req DelayRequest
+	var req struct {
+		DelayRequest
+		ProfileID *ID `json:"profileId,omitempty"`
+	}
 	if !readJSON(w, r, &req, maxJSON) {
 		return
 	}
@@ -125,13 +134,43 @@ func (s *Server) delay(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "InvalidRequest", "provide a proxy name, an HTTP(S) URL without credentials and timeoutMs from 1 to 15000")
 		return
 	}
-	active, ok := s.runtimeActive(w, r)
-	if !ok {
-		return
-	}
 	defer s.probes.Add(-1)
 	if s.probes.Add(1) > int32(prefs.DelayConcurrency) {
 		fail(w, 429, "ProbeBusy", "delay concurrency limit reached")
+		return
+	}
+	if req.ProfileID != nil {
+		probe, ok := s.runtime.(offlineProber)
+		if !ok || *req.ProfileID <= 0 || callerRole(r.Context()) != "" {
+			fail(w, 400, "InvalidRequest", "offline probes require a local profile")
+			return
+		}
+		if !s.sessionAvailable(w) {
+			return
+		}
+		snap, err := s.coordinator.Inspect(r.Context())
+		if err != nil {
+			transportError(w, err)
+			return
+		}
+		if snap.Status != session.Idle {
+			fail(w, 409, "RuntimeChanged", "session is not idle")
+			return
+		}
+		result, _, ok := s.compileProfile(w, r, *req.ProfileID)
+		if !ok {
+			return
+		}
+		ms, err := probe.OfflineDelay(r.Context(), result, req.Name, req.URL, req.TimeoutMS)
+		if err != nil {
+			fail(w, 502, "ProbeFailed", "offline probe unavailable")
+			return
+		}
+		respond(w, 200, map[string]any{"name": req.Name, "delayMs": ms})
+		return
+	}
+	active, ok := s.runtimeActive(w, r)
+	if !ok {
 		return
 	}
 	ms, err := s.runtime.Delay(r.Context(), active.Active.ID, req.Name, req.URL, time.Duration(req.TimeoutMS)*time.Millisecond)

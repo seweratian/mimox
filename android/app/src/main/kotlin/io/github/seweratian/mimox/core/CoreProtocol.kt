@@ -85,7 +85,6 @@ object CoreProtocol {
     fun controllerSocket(ctx: Context) = File(runDir(ctx), "ctl.sock")
 
     /** Present when the user wants the VPN started at boot (written by the UI). */
-    fun bootFlag(ctx: Context) = File(runDir(ctx), "boot-connect")
 
     /** Notification channel IDs (shared with MainActivity for channel settings deep-link). */
     const val CHANNEL_CARD = "card"

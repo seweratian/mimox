@@ -66,6 +66,9 @@ data class V3EstablishedTun(
 interface V3Platform {
     fun hasVpnPermission(): Boolean
     fun defaultXrayBinary(): String
+    fun probe(input: String, output: String, xray: String, port: Int) {
+        throw V3HostException("NotWired", "probe unavailable")
+    }
     fun nativeSetMode(mode: String): String?
     fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String?
     fun establishTun(configPath: String): V3EstablishedTun?
@@ -197,6 +200,16 @@ class V3AndroidHost(
             grant = state
             grantEpoch = epoch
         }
+    }
+
+    override fun probe(request: String) {
+        val obj = V3JsonObject.parse(request)
+        platform.probe(
+            requireNotNull(obj.string("input")),
+            requireNotNull(obj.string("output")),
+            obj.string("xray").orEmpty(),
+            obj.string("port")?.toIntOrNull() ?: 0,
+        )
     }
 
     override fun setMode(request: String) {

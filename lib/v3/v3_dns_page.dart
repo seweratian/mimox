@@ -244,7 +244,11 @@ class _DnsPageState extends State<DnsPage> {
     builder: (context, _) {
       final st = _DnsSettings(widget.c);
       return Scaffold(
-        appBar: AppBar(title: Text(tr('DNS 与 TUN'))),
+        appBar: AppBar(
+          title: Text(
+            widget.c.hostBridge == null ? tr('DNS 与 TUN') : tr('DNS'),
+          ),
+        ),
         body: AdaptiveListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
@@ -340,50 +344,52 @@ class _DnsPageState extends State<DnsPage> {
                 await _save({'sniffer': v});
               },
             ),
-            const SectionTitle('TUN'),
-            ListTile(
-              title: Text(tr('协议栈')),
-              subtitle: Text(
-                (Platform.isAndroid && !widget.c.remote)
-                    ? tr('Android 的 VPN 固定使用 gVisor')
-                    : tr('桌面 TUN 模式在 M5 提供'),
+            if (widget.c.hostBridge == null) ...[
+              const SectionTitle('TUN'),
+              ListTile(
+                title: Text(tr('协议栈')),
+                subtitle: Text(
+                  (Platform.isAndroid && !widget.c.remote)
+                      ? tr('Android 的 VPN 固定使用 gVisor')
+                      : tr('桌面 TUN 模式在 M5 提供'),
+                ),
+                trailing: MimoDropdown<String>(
+                  value: st.tunStack,
+                  items: const [
+                    DropdownMenuItem(value: 'gvisor', child: Text('gVisor')),
+                    DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
+                    DropdownMenuItem(value: 'system', child: Text('System')),
+                  ],
+                  onChanged: (Platform.isAndroid && !widget.c.remote)
+                      ? null
+                      : (v) async {
+                          await _save({'tunStack': v!});
+                        },
+                ),
               ),
-              trailing: MimoDropdown<String>(
-                value: st.tunStack,
-                items: const [
-                  DropdownMenuItem(value: 'gvisor', child: Text('gVisor')),
-                  DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
-                  DropdownMenuItem(value: 'system', child: Text('System')),
-                ],
-                onChanged: (Platform.isAndroid && !widget.c.remote)
-                    ? null
-                    : (v) async {
-                        await _save({'tunStack': v!});
-                      },
-              ),
-            ),
-            ListTile(
-              title: const Text('MTU'),
-              subtitle: Text(
-                '${st.tunMtu}${(Platform.isAndroid && !widget.c.remote) ? tr(' · 修改后重新连接生效') : ''}',
-              ),
-              onTap: () async {
-                final v = await promptText(
-                  context,
-                  tr('MTU（1280–9000）'),
-                  initial: '${st.tunMtu}',
-                );
-                final n = int.tryParse(v ?? '');
-                if (n == null) return;
-                if (n < 1280 || n > 9000) {
-                  if (context.mounted) {
-                    snack(context, tr('MTU 要在 1280 到 9000 之间'));
+              ListTile(
+                title: const Text('MTU'),
+                subtitle: Text(
+                  '${st.tunMtu}${(Platform.isAndroid && !widget.c.remote) ? tr(' · 修改后重新连接生效') : ''}',
+                ),
+                onTap: () async {
+                  final v = await promptText(
+                    context,
+                    tr('MTU（1280–9000）'),
+                    initial: '${st.tunMtu}',
+                  );
+                  final n = int.tryParse(v ?? '');
+                  if (n == null) return;
+                  if (n < 1280 || n > 9000) {
+                    if (context.mounted) {
+                      snack(context, tr('MTU 要在 1280 到 9000 之间'));
+                    }
+                    return;
                   }
-                  return;
-                }
-                await _save({'tunMtu': n});
-              },
-            ),
+                  await _save({'tunMtu': n});
+                },
+              ),
+            ],
           ],
         ),
       );

@@ -22,6 +22,10 @@ extension V3Home on V3Controller {
   /// choose in, after mihomo's synthetic GLOBAL.
   V3ProxyGroup? get primaryGroup {
     final byName = _groupsByName;
+    if (!live && policy != null && runMode != 'global') {
+      final root = byName[policy!.primary];
+      if (root != null) return root;
+    }
     final global = byName['GLOBAL'];
     if (global != null) {
       // The API sorts by name. Mihomo's GLOBAL members retain profile order.
@@ -98,7 +102,9 @@ extension V3Home on V3Controller {
 
   bool canSelectLeaf(String label) {
     if (working) return false;
-    if (primaryGroup != null) return allows('session.submit');
+    if (primaryGroup != null) {
+      return allows(live ? 'session.submit' : 'selection.set');
+    }
     final n = _previewNodes[label];
     return n != null &&
         n.source == 'user' &&

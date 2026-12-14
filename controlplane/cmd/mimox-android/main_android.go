@@ -116,6 +116,11 @@ func (h jniHost) SetMode(_ context.Context, id, mode string) error {
 	return err
 }
 
+func (h jniHost) Probe(input, output, xray, port string) error {
+	_, err := h.call("probe", map[string]string{"input": input, "output": output, "xray": xray, "port": port})
+	return err
+}
+
 func (h jniHost) Validate(_ context.Context, r androidhost.StartRequest) error {
 	_, err := h.call("validate", r)
 	return err

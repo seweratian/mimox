@@ -30,7 +30,6 @@ class _Platform implements V3AndroidPlatform {
   Stream<bool> powerSaveChanges = const Stream.empty();
   V3AndroidVpnPrefs vpn;
   V3CardMode card = V3CardMode.card;
-  bool boot = false;
   final String brand;
   final bool accent;
   final calls = <String>[];
@@ -93,10 +92,6 @@ class _Platform implements V3AndroidPlatform {
   Future<V3CardMode> getCardMode() async => card;
   @override
   Future<void> setCardMode(V3CardMode mode) async => card = mode;
-  @override
-  Future<bool> getBootConnect() async => boot;
-  @override
-  Future<void> setBootConnect(bool on) async => boot = on;
   @override
   Future<void> rememberProfile(String profileId, String catalogEpoch) async =>
       remembered.add(profileId);
@@ -232,7 +227,7 @@ void main() {
       expect(_switch(tester, 'v3-android-bypass-lan'), isTrue);
       expect(_switch(tester, 'v3-android-http-proxy'), isFalse);
       expect(_switch(tester, 'v3-android-ipv6'), isTrue);
-      expect(_switch(tester, 'v3-android-boot'), isFalse);
+      expect(find.byKey(const Key('v3-android-boot')), findsNothing);
       expect(
         find.textContaining('127.0.0.1:43001', findRichText: true),
         findsOneWidget,
@@ -243,7 +238,6 @@ void main() {
         'v3-android-bypass-lan',
         'v3-android-http-proxy',
         'v3-android-ipv6',
-        'v3-android-boot',
       ]) {
         await tester.tap(find.byKey(Key(k)));
         await tester.pumpAndSettle();
@@ -252,7 +246,6 @@ void main() {
       expect(p.vpn.bypassLan, isFalse);
       expect(p.vpn.appendHttpProxy, isTrue);
       expect(p.vpn.ipv6, isFalse);
-      expect(p.boot, isTrue);
       // The per-app choice is kept across the switches.
       expect(p.vpn.perAppMode, V3PerAppMode.bypass);
       expect(p.vpn.packages, hasLength(2));

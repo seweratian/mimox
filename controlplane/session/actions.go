@@ -55,8 +55,8 @@ func (plan *Candidate) preserveSelections(previous map[string]string) {
 	plan.Selections = choices
 }
 
-// preferExit follows only manual selectors. Keep unrelated policy groups intact.
-func (plan *Candidate) preferExit() {
+// PreferExit follows only manual selectors. Keep unrelated policy groups intact.
+func (plan *Candidate) PreferExit() {
 	root, leaf := plan.GlobalTarget, plan.PreferredNode
 	if root == "" || leaf == "" {
 		return
@@ -102,8 +102,8 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	if sameProfile {
 		candidate.preserveSelections(op.before.Selections)
 	}
-	if !sameProfile || op.before.PreferredNode != candidate.PreferredNode || candidate.Selections[candidate.GlobalTarget] == "" {
-		candidate.preferExit()
+	if (sameProfile && op.before.PreferredNode != candidate.PreferredNode) || candidate.Selections[candidate.GlobalTarget] == "" {
+		candidate.PreferExit()
 	}
 	dep, err := c.driver.Prepare(op.ctx, candidate)
 	if err != nil {
