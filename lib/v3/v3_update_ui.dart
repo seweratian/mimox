@@ -107,28 +107,50 @@ Future<void> showUpdateDialog(
   builder: (c) => _UpdateDialog(s: s, r: r),
 );
 
-class _UpdateDialog extends StatelessWidget {
+class _UpdateDialog extends StatefulWidget {
   const _UpdateDialog({required this.s, required this.r});
   final UpdateController s;
   final AppRelease r;
 
-  Future<void> _install(BuildContext context) async {
-    final err = await s.install(r);
-    if (!context.mounted) return;
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  String? _message;
+  bool _needsPermission = false;
+
+  Future<void> _install() async {
+    setState(() {
+      _message = null;
+      _needsPermission = false;
+    });
+    final err = await widget.s.install(widget.r);
+    if (!mounted) return;
     if (err == null) {
       Navigator.pop(context);
       return;
     }
-    snack(
-      context,
-      err == 'permission'
-          ? tr('请在打开的设置里允许 MimoX 安装更新，然后再点一次「立即更新」')
-          : tr('更新失败：{0}', [err]),
-    );
+    final text = err == 'permission'
+        ? tr('请在打开的设置里允许 MimoX 安装更新，然后再点一次「立即更新」')
+        : tr('更新失败：{0}', [err]);
+    setState(() {
+      _message = text;
+      _needsPermission = err == 'permission';
+    });
+    if (ScaffoldMessenger.maybeOf(context) != null) {
+      try {
+        snack(context, text);
+      } catch (_) {
+        // UpdateHost may sit above Scaffold; inline dialog banner shows it.
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final s = widget.s;
+    final r = widget.r;
     final m = Mimo.of(context);
     return ListenableBuilder(
       listenable: s,
@@ -162,13 +184,41 @@ class _UpdateDialog extends StatelessWidget {
                     ),
                   if (p != null) ...[
                     const SizedBox(height: 14),
-                    LinearProgressIndicator(value: p > 0 ? p : null),
+                    LinearProgressIndicator(value: p > 0 && p < 1 ? p : null),
                     const SizedBox(height: 6),
                     Text(
                       p == 0
                           ? tr('正在下载并校验更新包…')
+                          : p >= 1
+                          ? tr('正在打开系统安装程序…')
                           : tr('正在下载… {0}%', [(p * 100).round()]),
                       style: TextStyle(color: m.muted, fontSize: 12),
+                    ),
+                  ],
+                  if (_message != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      key: const Key('v3-update-dialog-message'),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: (_needsPermission ? m.fair : m.bad).withValues(
+                          alpha: 0.12,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: (_needsPermission ? m.fair : m.bad).withValues(
+                            alpha: 0.4,
+                          ),
+                        ),
+                      ),
+                      child: Text(
+                        _message!,
+                        style: TextStyle(
+                          color: _needsPermission ? m.fair : m.bad,
+                          fontSize: 12.5,
+                        ),
+                      ),
                     ),
                   ],
                 ],
@@ -188,10 +238,7 @@ class _UpdateDialog extends StatelessWidget {
                       onPressed: () => Navigator.pop(context),
                       child: Text(tr('稍后')),
                     ),
-                    FilledButton(
-                      onPressed: () => _install(context),
-                      child: Text(tr('立即更新')),
-                    ),
+                    FilledButton(onPressed: _install, child: Text(tr('立即更新'))),
                   ],
           ),
         );

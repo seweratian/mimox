@@ -218,6 +218,31 @@ void main() {
     await t.pumpAndSettle();
     expect(prefs.getString('update.skip'), '3.1.0');
   });
+  testWidgets(
+    'update dialog displays inline failure even when opened above Scaffold',
+    (t) async {
+      final prefs = await SharedPreferences.getInstance();
+      final u = UpdateController(c, prefs);
+      addTearDown(u.dispose);
+      final rel = AppRelease.fromJson(release());
+      await t.pumpWidget(
+        app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showUpdateDialog(context, u, rel),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('open'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('立即更新'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('v3-update-dialog-message')), findsOneWidget);
+      expect(find.textContaining('更新失败'), findsOneWidget);
+    },
+  );
   testWidgets('cloud controls require advertised capabilities', (t) async {
     c.hello = V3Hello.fromJson({
       'operations': ['backup.export'],

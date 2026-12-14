@@ -494,6 +494,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun archivePackageName(apkPath: String): String? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(0L))?.packageName
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageArchiveInfo(apkPath, 0)?.packageName
+        }
+    }.getOrNull()
+
     /**
      * In-app update: opens the system installer for a downloaded APK (in
      * cache/updates, shared through our FileProvider). Returns null when the
@@ -505,7 +514,7 @@ class MainActivity : FlutterActivity() {
         val updatesRoot = runCatching { java.io.File(cacheDir, "updates").canonicalFile }.getOrNull() ?: return "not an update file"
         val file = runCatching { java.io.File(path).canonicalFile }.getOrNull() ?: return "not an update file"
         if (!file.exists() || !file.isFile || file.parentFile != updatesRoot) return "not an update file"
-        if (android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             val opened = runCatching {
                 startActivity(
                     Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
@@ -514,15 +523,58 @@ class MainActivity : FlutterActivity() {
             }.isSuccess
             return if (opened) "permission" else "cannot open install permission settings"
         }
+        val uri = runCatching {
+            androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", file)
+        }.getOrElse { return it.message ?: "cannot share update file" }
+
+        fun grantHandlers(intent: Intent) {
+            val matches = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.queryIntentActivities(intent, 0)
+                }
+            }.getOrDefault(emptyList())
+            for (ri in matches) {
+                val targetPkg = ri.activityInfo?.packageName ?: continue
+                runCatching {
+                    grantUriPermission(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+        }
+
+        // Launch from the foreground Activity WITHOUT FLAG_ACTIVITY_NEW_TASK so
+        // Android's PackageInstaller (and OEM ROMs like ColorOS / HyperOS /
+        // OriginOS) stays attached to our task instead of silently dismissing
+        // under taskAffinity="". Attach ClipData + explicit URI grants so
+        // trampoline installer activities retain read access.
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            clipData = android.content.ClipData.newRawUri("MimoX Update", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+        }
+        grantHandlers(viewIntent)
+        val viewAttempt = runCatching { startActivity(viewIntent) }
+        if (viewAttempt.isSuccess) return null
+
+        @Suppress("DEPRECATION")
+        val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+            data = uri
+            clipData = android.content.ClipData.newRawUri("MimoX Update", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+        }
+        grantHandlers(installIntent)
         return runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", file)
-            startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            startActivity(installIntent)
             null
-        }.getOrElse { it.message ?: "cannot launch package installer" }
+        }.getOrElse {
+            val reason = viewAttempt.exceptionOrNull()?.message ?: it.message ?: "cannot launch package installer"
+            Log.w(SESSION_TAG, "installApk failed: $reason")
+            reason
+        }
     }
 
     /**
@@ -841,18 +893,19 @@ class MainActivity : FlutterActivity() {
             "installApk" -> {
                 val path = call.argument<String>("path")
                 io.execute {
-                    val file = runCatching {
-                        updateApk(cacheDir, path)?.takeIf {
-                            packageManager.getPackageArchiveInfo(it.path, 0)?.packageName == packageName
-                        }
-                    }.getOrNull()
+                    val file = runCatching { updateApk(cacheDir, path) }.getOrNull()
+                    val pkgOk = file != null && archivePackageName(file.path) == packageName
                     main.post {
-                        if (file == null || !inForeground || isFinishing || isDestroyed) {
-                            result.success("invalid update")
-                        } else {
-                            val outcome = installApk(file.path)
-                            if (outcome == null || outcome == "permission") awaitingResult = true
-                            result.success(outcome)
+                        when {
+                            file == null -> result.success("invalid update file")
+                            !pkgOk -> result.success("package name mismatch")
+                            isFinishing || isDestroyed -> result.success("activity closing")
+                            !inForeground -> result.success("background")
+                            else -> {
+                                val outcome = installApk(file.path)
+                                if (outcome == null || outcome == "permission") awaitingResult = true
+                                result.success(outcome)
+                            }
                         }
                     }
                 }

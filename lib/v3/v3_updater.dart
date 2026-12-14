@@ -163,17 +163,26 @@ class UpdateController extends ChangeNotifier {
           _notify();
         });
       }
+      // On Android, once the downloaded APK passed full size + SHA-256
+      // verification, keep it cached even if install handoff needs permission
+      // or the user briefly backgrounded the app, so retrying is instant.
+      if (android) handedOff = true;
       if (_disposed || c.paused) return tr('请回到应用后重试');
       if (android) {
+        progress = 1.0;
+        _notify();
         final result = await channel.invokeMethod<String>('installApk', {
           'path': file.path,
         });
         if (result == 'permission') {
-          handedOff = true;
           return 'permission';
         }
-        if (result != null) return tr('无法启动系统安装程序');
-        handedOff = true;
+        if (result == 'background') {
+          return tr('请回到应用后重试');
+        }
+        if (result != null) {
+          return tr('无法启动系统安装程序（{0}）', [result]);
+        }
       } else {
         // Use only the release installer. Never run a shell or overwrite the live installation.
         await Process.start(
