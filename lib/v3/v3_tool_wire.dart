@@ -9,6 +9,35 @@ abstract interface class ToolApi {
   Future<GeoStatus> updateGeo({String? name});
   Future<String> dnsStatus({String? nodeId});
   Future<String> country(String id, {bool allowDoh = false});
+  Future<Map<String, V3NodeLocation>> nodeLocations();
+  Future<V3NodeLocation> locateNode(
+    String id, {
+    bool allowDoh = false,
+    bool exitProbe = false,
+    String? profileId,
+    String? proxyName,
+    bool refresh = false,
+  });
+}
+
+class V3NodeLocation {
+  const V3NodeLocation({
+    required this.country,
+    this.exitIp = '',
+    this.source = 'geoip',
+    this.cached = false,
+  });
+  factory V3NodeLocation.fromJson(Map<String, dynamic> j) => V3NodeLocation(
+    country: _string(j['country']).toUpperCase(),
+    exitIp: j['exitIp'] == null ? '' : _string(j['exitIp']),
+    source: j['source'] == null ? 'geoip' : _string(j['source']),
+    cached: j['cached'] == true,
+  );
+  final String country;
+  final String exitIp;
+  final String source;
+  final bool cached;
+  bool get isExit => source == 'exit';
 }
 
 class LogLine {

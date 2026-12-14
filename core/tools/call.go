@@ -8,12 +8,13 @@ import (
 )
 
 // Request is the file-based call protocol used by the Android `:core` process
-// for standalone offline delay probes (controlplane/adapter/androidhost/probe.go).
+// for standalone offline delay and exit-location probes (controlplane/adapter/androidhost/probe.go).
 type Request struct {
-	Method string `json:"method"` // "delay"
+	Method string `json:"method"` // "delay" or "exit"
 
-	// delay: proxies (mihomo specs) tested without a running core
+	// delay / exit: proxies (mihomo specs) tested without a running core
 	Proxies     []map[string]any `json:"proxies,omitempty"`
+	Target      string           `json:"target,omitempty"`
 	URL         string           `json:"url,omitempty"`
 	TimeoutMs   int              `json:"timeoutMs,omitempty"`
 	Concurrency int              `json:"concurrency,omitempty"`
@@ -24,6 +25,9 @@ type Response struct {
 	Error string `json:"error,omitempty"`
 	// delay: milliseconds by proxy name, -1 failed
 	Delays map[string]int `json:"delays,omitempty"`
+	// exit: observed egress country (ISO-3166 alpha-2) and IP
+	Country string `json:"country,omitempty"`
+	ExitIP  string `json:"exitIp,omitempty"`
 }
 
 // CallFiles reads a Request from inPath and writes the Response to outPath.
@@ -57,6 +61,15 @@ func Call(req Request) Response {
 			req.TimeoutMs = 5000
 		}
 		return Response{Delays: Delays(req.Proxies, req.URL, time.Duration(req.TimeoutMs)*time.Millisecond, req.Concurrency)}
+	case "exit":
+		if req.TimeoutMs <= 0 {
+			req.TimeoutMs = 8000
+		}
+		country, exitIP, err := ExitLocation(req.Proxies, req.Target, time.Duration(req.TimeoutMs)*time.Millisecond)
+		if err != nil {
+			return Response{Error: err.Error()}
+		}
+		return Response{Country: country, ExitIP: exitIP}
 	default:
 		return Response{Error: fmt.Sprintf("unknown method %q", req.Method)}
 	}

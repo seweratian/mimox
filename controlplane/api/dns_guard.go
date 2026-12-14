@@ -192,15 +192,38 @@ func (s *Server) beginLookup(w http.ResponseWriter) bool {
 	return true
 }
 func (s *Server) nodeLocation(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.nodeLocationsList(w, r)
+		return
+	case http.MethodPost:
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
+		return
+	}
 	var req struct {
-		NodeID   ID   `json:"nodeId"`
-		AllowDoH bool `json:"allowDoh"`
+		NodeID    ID     `json:"nodeId"`
+		AllowDoH  bool   `json:"allowDoh"`
+		Mode      string `json:"mode,omitempty"`
+		ProfileID *ID    `json:"profileId,omitempty"`
+		ProxyName string `json:"proxyName,omitempty"`
+		Refresh   bool   `json:"refresh,omitempty"`
 	}
 	if !readJSON(w, r, &req, maxJSON) {
 		return
 	}
 	if req.NodeID <= 0 {
 		invalidEdit(w, "positive nodeId required")
+		return
+	}
+	switch req.Mode {
+	case "exit":
+		s.nodeLocationExit(w, r, req.NodeID, req.ProfileID, req.ProxyName, req.Refresh)
+		return
+	case "", "geoip":
+	default:
+		invalidEdit(w, "mode must be geoip or exit")
 		return
 	}
 	n, err := s.store.Node(r.Context(), int64(req.NodeID))
@@ -225,7 +248,7 @@ func (s *Server) nodeLocation(w http.ResponseWriter, r *http.Request) {
 		addrs = doh(ctx, host)
 	}
 	if len(addrs) == 0 {
-		respond(w, 200, map[string]any{"nodeId": req.NodeID, "country": "", "ipFamily": ipFamily(host)})
+		respond(w, 200, map[string]any{"nodeId": req.NodeID, "country": "", "source": "geoip", "ipFamily": ipFamily(host)})
 		return
 	}
 	status, db := s.geoFile(1, true)
@@ -245,5 +268,12 @@ func (s *Server) nodeLocation(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	respond(w, 200, map[string]any{"nodeId": req.NodeID, "country": code, "ipFamily": ipFamily(addr.String())})
+	if code = validCountryCode(code); code != "" {
+		s.putCachedNodeLocation(int64(req.NodeID), cachedNodeLocation{
+			Country:  code,
+			Source:   "geoip",
+			Endpoint: nodeEndpointKey(n.Node),
+		})
+	}
+	respond(w, 200, map[string]any{"nodeId": req.NodeID, "country": code, "source": "geoip", "ipFamily": ipFamily(addr.String())})
 }

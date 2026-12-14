@@ -53,6 +53,7 @@ type Server struct {
 	transferTransport http.RoundTripper
 	geoBusy           atomic.Bool
 	geo               geoCache
+	nodeLocs          nodeLocationCache
 	dnsBusy           atomic.Int32
 	geoFetch          func(context.Context, string, int64) ([]byte, error)
 	remoteTokens      *remote.Tokens

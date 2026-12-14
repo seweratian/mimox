@@ -1144,16 +1144,49 @@ class V3Client implements V3Api, V3PolicyApi, V3UnpinApi {
   );
   @override
   Future<String> country(String id, {bool allowDoh = false}) async {
+    final loc = await locateNode(id, allowDoh: allowDoh);
+    return loc.country;
+  }
+
+  @override
+  Future<Map<String, V3NodeLocation>> nodeLocations() async {
+    final j = _object(await _json('GET', '/v1/nodes/location'), 'locations');
+    final map = j['locations'];
+    if (map is! Map<String, dynamic>) return const {};
+    return {
+      for (final e in map.entries)
+        if (e.value is Map<String, dynamic>)
+          e.key: V3NodeLocation.fromJson(e.value as Map<String, dynamic>),
+    };
+  }
+
+  @override
+  Future<V3NodeLocation> locateNode(
+    String id, {
+    bool allowDoh = false,
+    bool exitProbe = false,
+    String? profileId,
+    String? proxyName,
+    bool refresh = false,
+  }) async {
     final j = _object(
       await _json(
         'POST',
         '/v1/nodes/location',
-        body: {'nodeId': _ruleId(id), 'allowDoh': allowDoh},
+        body: {
+          'nodeId': _ruleId(id),
+          'allowDoh': allowDoh,
+          if (exitProbe) 'mode': 'exit',
+          if (profileId != null && profileId.isNotEmpty)
+            'profileId': _ruleId(profileId),
+          if (proxyName != null && proxyName.isNotEmpty) 'proxyName': proxyName,
+          if (refresh) 'refresh': true,
+        },
       ),
       'location',
     );
     if (j['nodeId'] != id) throw const FormatException('Invalid location');
-    return _string(j['country']);
+    return V3NodeLocation.fromJson(j);
   }
 
   static const delayUrl = 'https://www.gstatic.com/generate_204';

@@ -15,6 +15,7 @@ import '../ui/earth/geo_region.dart';
 import '../ui/earth/globe.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'v3_client.dart' show V3NodeLocation;
 import 'v3_controller.dart';
 import 'v3_home_model.dart';
 import 'v3_home_widgets.dart';
@@ -30,7 +31,7 @@ class RegionNodes {
 }
 
 Region? _nodeRegion(V3Controller? c, String n) =>
-    regionOf(n) ?? regionByCode[c?.countryOf(n)];
+    c?.resolvedRegionOf(n) ?? regionOf(n);
 List<RegionNodes> groupByRegion(List<String> nodes, [V3Controller? c]) {
   final by = <String, RegionNodes>{};
   for (final n in nodes) {
@@ -387,56 +388,15 @@ class _TopBar extends StatelessWidget {
             ],
           ),
         ),
-        if (c.serving &&
-            c.supports('node.location') &&
-            c.supports('compile.preview'))
+        if (c.supports('node.location') &&
+            c.supports('compile.preview') &&
+            c.homeLeaves.isNotEmpty)
           Builder(
             builder: (context) => IconButton(
-              tooltip: tr('GeoIP 定位'),
+              key: const Key('v3-earth-locate'),
+              tooltip: tr('真实落地地区检测'),
               icon: const Icon(Icons.travel_explore, color: Colors.white70),
-              onPressed: () async {
-                final g = c.primaryGroup;
-                if (g == null) return;
-                final names = c
-                    .leavesOf(g.name)
-                    .where((n) => _nodeRegion(c, n) == null)
-                    .toList();
-                if (names.isEmpty) {
-                  snack(context, tr('没有未识别的节点'));
-                  return;
-                }
-                final choice = await showDialog<bool>(
-                  context: context,
-                  builder: (context) => AlertDialog(
-                    title: Text(tr('GeoIP 定位')),
-                    content: Text(
-                      tr('仅查询未识别的节点。启用 DoH 会把这些节点的域名发送至 Google DNS。'),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: Text(tr('仅本地 IP')),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(tr('允许 DoH')),
-                      ),
-                    ],
-                  ),
-                );
-                if (choice == null || !context.mounted) return;
-                try {
-                  final count = await c.locateNodes(names, allowDoh: choice);
-                  if (context.mounted) {
-                    snack(
-                      context,
-                      tr('已定位 {0}/{1} 个节点', [count, names.length]),
-                    );
-                  }
-                } catch (_) {
-                  if (context.mounted) snack(context, tr('定位失败，请检查 GeoData'));
-                }
-              },
+              onPressed: () => _showExitProbeSheet(context, c),
             ),
           ),
         IconButton(
@@ -1424,6 +1384,320 @@ class _MiniHome extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+void _showExitProbeSheet(BuildContext context, V3Controller c) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.25),
+    constraints: const BoxConstraints(maxWidth: 560),
+    builder: (_) => _ExitProbeSheet(c: c),
+  );
+}
+
+/// Secondary node sheet opened by the Earth page's locate icon: lists
+/// unrecognized nodes strictly first, then all remaining nodes. Tapping a node
+/// sends a real exit-location probe through that node to verify its true
+/// egress country & IP.
+class _ExitProbeSheet extends StatefulWidget {
+  const _ExitProbeSheet({required this.c});
+  final V3Controller c;
+
+  @override
+  State<_ExitProbeSheet> createState() => _ExitProbeSheetState();
+}
+
+class _ExitProbeSheetState extends State<_ExitProbeSheet> {
+  bool _batchRunning = false;
+  final Map<String, String> _rowError = {};
+
+  Future<void> _probeOne(String name) async {
+    if (widget.c.locating.contains(name)) return;
+    setState(() => _rowError.remove(name));
+    V3NodeLocation? loc;
+    try {
+      loc = await widget.c.probeExitLocation(name, refresh: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _rowError[name] = tr('落地探测失败，请检查节点连通性'));
+      return;
+    }
+    if (!mounted) return;
+    if (loc != null && loc.country.isNotEmpty) {
+      final region = regionByCode[loc.country];
+      final label = region == null
+          ? loc.country
+          : (L10n.english ? region.en : region.zh);
+      final detail = loc.exitIp.isNotEmpty ? '$label (${loc.exitIp})' : label;
+      if (ScaffoldMessenger.maybeOf(context) != null) {
+        snack(context, tr('已识别落地：{0} → {1}', [name, detail]));
+      }
+    } else {
+      setState(() => _rowError[name] = tr('未能识别落地地区'));
+    }
+  }
+
+  Future<void> _probeAllUnrecognized(List<String> names) async {
+    if (_batchRunning || names.isEmpty) return;
+    setState(() {
+      _batchRunning = true;
+      for (final n in names) {
+        _rowError.remove(n);
+      }
+    });
+    try {
+      final count = await widget.c.probeExitLocations(names, refresh: true);
+      if (mounted) {
+        snack(context, tr('已识别落地 {0}/{1} 个节点', [count, names.length]));
+      }
+    } finally {
+      if (mounted) setState(() => _batchRunning = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    final m = Mimo.of(context);
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final leaves = c.homeLeaves;
+        final unrecognized = <String>[];
+        final recognized = <String>[];
+        for (final n in leaves) {
+          if (_nodeRegion(c, n) == null) {
+            unrecognized.add(n);
+          } else {
+            recognized.add(n);
+          }
+        }
+        return DraggableScrollableSheet(
+          initialChildSize: 0.62,
+          minChildSize: 0.35,
+          maxChildSize: 0.88,
+          expand: false,
+          builder: (_, sc) => Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF101322),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.travel_explore, color: Mimo.cyan, size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tr('真实落地地区检测'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              tr('点击节点经由该节点探测真实出口国家与 IP'),
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.6),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (unrecognized.isNotEmpty)
+                        TextButton.icon(
+                          key: const Key('v3-exit-probe-all-unknown'),
+                          onPressed: _batchRunning
+                              ? null
+                              : () => _probeAllUnrecognized(unrecognized),
+                          icon: _batchRunning
+                              ? const SizedBox.square(
+                                  dimension: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.radar_rounded, size: 16),
+                          label: Text(tr('检测未识别')),
+                        ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+                Expanded(
+                  child: ListView(
+                    controller: sc,
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+                    children: [
+                      if (unrecognized.isNotEmpty) ...[
+                        _sectionLabel(
+                          tr('未识别地区 ({0})', [unrecognized.length]),
+                          m.fair,
+                        ),
+                        for (final n in unrecognized) _tile(n, m),
+                        const SizedBox(height: 10),
+                      ],
+                      if (recognized.isNotEmpty) ...[
+                        _sectionLabel(
+                          tr('已识别节点 ({0})', [recognized.length]),
+                          Colors.white70,
+                        ),
+                        for (final n in recognized) _tile(n, m),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _sectionLabel(String text, Color color) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+    child: Text(
+      text,
+      style: TextStyle(
+        color: color,
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.3,
+      ),
+    ),
+  );
+
+  Widget _tile(String name, Mimo m) {
+    final c = widget.c;
+    final region = _nodeRegion(c, name);
+    final loc = c.locationOf(name);
+    final busy = c.locating.contains(name);
+    final err = _rowError[name];
+    final flag = region == null ? '' : flagOf(region.code);
+    final regionText = region == null
+        ? tr('未识别地区')
+        : (L10n.english ? region.en : region.zh);
+    final subtitleParts = <String>[
+      if (flag.isNotEmpty) '$flag $regionText' else regionText,
+      if (loc != null && loc.isExit)
+        loc.exitIp.isNotEmpty ? tr('已验证落地 · {0}', [loc.exitIp]) : tr('已验证落地')
+      else if (loc != null)
+        tr('本地 GeoIP'),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        key: Key('v3-exit-probe-node-$name'),
+        color: region == null
+            ? m.fair.withValues(alpha: 0.08)
+            : Colors.white.withValues(alpha: 0.05),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: region == null
+                ? m.fair.withValues(alpha: 0.32)
+                : Colors.white.withValues(alpha: 0.09),
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: busy ? null : () => _probeOne(name),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                _CodeBadge(region?.code ?? '??'),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        err ?? subtitleParts.join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: err != null
+                              ? m.bad
+                              : (loc?.isExit == true
+                                    ? Mimo.cyan
+                                    : Colors.white.withValues(alpha: 0.6)),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (busy)
+                  const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Mimo.violet.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: Mimo.violet.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      tr('检测'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

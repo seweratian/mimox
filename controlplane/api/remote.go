@@ -90,6 +90,7 @@ var routeOperations = map[string]string{
 	"GET /v1/system/versions":         "system.versions",
 	"GET /v1/session/logs":            "session.logs",
 	"GET /v1/dns_guard/status":        "dns_guard.status",
+	"GET /v1/nodes/location":          "node.location",
 	"POST /v1/nodes/location":         "node.location",
 	"GET /v1/apps/scan":               "apps.scan",
 

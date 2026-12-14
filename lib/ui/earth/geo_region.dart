@@ -505,6 +505,16 @@ const regions = <Region>[
     codes: ['KHM'],
   ),
   Region(
+    'MM',
+    '缅甸',
+    'Myanmar',
+    16.87,
+    96.2,
+    zhWords: ['缅甸', '緬甸', '仰光'],
+    enWords: ['myanmar', 'burma', 'yangon'],
+    codes: ['MMR'],
+  ),
+  Region(
     'AU',
     '澳大利亚',
     'Australia',
@@ -567,6 +577,88 @@ const regions = <Region>[
 ];
 
 final Map<String, Region> regionByCode = {for (final r in regions) r.code: r};
+
+/// Converts an ISO-3166 alpha-2 country code (e.g. "JP") into its flag emoji.
+String flagOf(String code) {
+  final u = code.trim().toUpperCase();
+  if (u.length != 2) return '';
+  final a = u.codeUnitAt(0) - 65, b = u.codeUnitAt(1) - 65;
+  if (a < 0 || a >= 26 || b < 0 || b >= 26) return '';
+  return String.fromCharCodes([0x1F1E6 + a, 0x1F1E6 + b]);
+}
+
+/// Removes a leading regional-indicator flag emoji (and following whitespace)
+/// from a node name so re-picking a country replaces instead of stacking flags.
+String stripLeadingFlag(String name) {
+  final trimmed = name.trimLeft();
+  final runes = trimmed.runes.toList();
+  if (runes.length >= 2) {
+    final a = runes[0] - 0x1F1E6, b = runes[1] - 0x1F1E6;
+    if (a >= 0 && a < 26 && b >= 0 && b < 26) {
+      return String.fromCharCodes(runes.sublist(2)).trimLeft();
+    }
+  }
+  return trimmed;
+}
+
+class RegionGroup {
+  const RegionGroup(this.zh, this.en, this.codes);
+  final String zh, en;
+  final List<String> codes;
+}
+
+/// Curated country picker groups ordered by regional major destinations first
+/// (not alphabetical) for fast one-tap selection in the node builder.
+const nodeCountryGroups = <RegionGroup>[
+  RegionGroup('亚洲热门', 'Popular Asia', ['JP', 'KR', 'TW', 'HK', 'SG']),
+  RegionGroup('美洲热门', 'Popular Americas', ['US', 'CA']),
+  RegionGroup('欧洲热门', 'Popular Europe', ['DE', 'GB', 'FR', 'IT', 'RU']),
+  RegionGroup('大洋洲', 'Oceania', ['AU']),
+  RegionGroup('东南亚与热门地区', 'Southeast Asia & More', [
+    'TR',
+    'NG',
+    'TH',
+    'MM',
+    'MY',
+  ]),
+  RegionGroup('亚洲其他', 'Other Asia', [
+    'MO',
+    'VN',
+    'PH',
+    'ID',
+    'KH',
+    'IN',
+    'PK',
+    'KZ',
+    'MN',
+    'AE',
+    'IL',
+    'CN',
+  ]),
+  RegionGroup('欧洲其他', 'Other Europe', [
+    'NL',
+    'CH',
+    'SE',
+    'NO',
+    'FI',
+    'DK',
+    'IE',
+    'ES',
+    'PT',
+    'AT',
+    'BE',
+    'PL',
+    'UA',
+  ]),
+  RegionGroup('美洲其他', 'Other Americas', ['BR', 'AR', 'MX', 'CL']),
+  RegionGroup('大洋洲与非洲其他', 'Other Oceania & Africa', ['NZ', 'ZA', 'EG']),
+];
+
+final List<Region> orderedPickerRegions = [
+  for (final g in nodeCountryGroups)
+    for (final c in g.codes)
+      if (regionByCode[c] != null) regionByCode[c]!,
+];
 
 final _cache = <String, Region?>{};
 

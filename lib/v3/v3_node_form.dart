@@ -9,6 +9,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/earth/geo_region.dart';
 import '../ui/mimo_dropdown.dart';
 import '../ui/widgets.dart' show SettingsGroup;
 import 'v3_node_draft.dart';
@@ -48,7 +49,7 @@ class V3NodeFields extends StatelessWidget {
           ], lockProto ? null : _setProto),
         ]),
         _group(tr('服务器'), [
-          _text('name', tr('名称（可不填）'), d.name, (v) => d.name = v),
+          _nameWithCountry(context),
           _text(
             'server',
             tr('服务器地址'),
@@ -89,6 +90,102 @@ class V3NodeFields extends StatelessWidget {
   }
 
   // ------------------------------------------------------------------ fields
+
+  Widget _nameWithCountry(BuildContext context) {
+    final current = regionOf(d.name);
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Tooltip(
+            message: tr('选择国家/地区'),
+            child: Material(
+              key: const Key('v3-node-country-picker'),
+              color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(
+                  color: current != null
+                      ? cs.primary.withValues(alpha: 0.5)
+                      : cs.outlineVariant,
+                ),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _pickCountry(context, current),
+                child: SizedBox(
+                  height: 50,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (current != null)
+                          Text(
+                            flagOf(current.code),
+                            style: const TextStyle(fontSize: 20),
+                          )
+                        else
+                          Icon(
+                            Icons.public_rounded,
+                            size: 20,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 18,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextFormField(
+              key: ValueKey('v3-node-field-name-${d.proto.name}-$gen'),
+              initialValue: d.name,
+              autocorrect: false,
+              decoration: InputDecoration(labelText: tr('名称（可不填）')),
+              onChanged: (v) => onChange(() => d.name = v),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickCountry(BuildContext context, Region? current) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (_) => _CountryPickerSheet(selectedCode: current?.code),
+    );
+    if (picked == null) return;
+    if (picked.isEmpty) {
+      onFill(() => d.name = stripLeadingFlag(d.name));
+      return;
+    }
+    final next = regionByCode[picked];
+    if (next == null) return;
+    final rest = stripLeadingFlag(d.name).trim();
+    final flag = flagOf(next.code);
+    final label = L10n.english ? next.en : next.zh;
+    final replacingDefault =
+        current != null && (rest == current.zh || rest == current.en);
+    final updated = (rest.isEmpty || replacingDefault)
+        ? '$flag $label'
+        : '$flag $rest';
+    onFill(() => d.name = updated);
+  }
 
   Widget _text(
     String key,
@@ -739,4 +836,169 @@ class _HiddenPemState extends State<_HiddenPem> {
       onChanged: widget.onChanged,
     ),
   );
+}
+
+class _CountryPickerSheet extends StatefulWidget {
+  const _CountryPickerSheet({this.selectedCode});
+  final String? selectedCode;
+
+  @override
+  State<_CountryPickerSheet> createState() => _CountryPickerSheetState();
+}
+
+class _CountryPickerSheetState extends State<_CountryPickerSheet> {
+  String _query = '';
+
+  bool _matches(Region r, String q) {
+    if (q.isEmpty) return true;
+    final lower = q.toLowerCase();
+    return r.code.toLowerCase().contains(lower) ||
+        r.zh.toLowerCase().contains(lower) ||
+        r.en.toLowerCase().contains(lower) ||
+        r.codes.any((c) => c.toLowerCase().contains(lower)) ||
+        r.zhWords.any((w) => w.toLowerCase().contains(lower)) ||
+        r.enWords.any((w) => w.toLowerCase().contains(lower));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final q = _query.trim();
+    final filtered = q.isEmpty
+        ? null
+        : [
+            for (final r in orderedPickerRegions)
+              if (_matches(r, q)) r,
+          ];
+    return DraggableScrollableSheet(
+      key: const Key('v3-country-picker-sheet'),
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      expand: false,
+      builder: (_, sc) => Column(
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: cs.outlineVariant,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr('选择国家/地区'),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (widget.selectedCode != null)
+                  TextButton(
+                    key: const Key('v3-country-pick-clear'),
+                    onPressed: () => Navigator.pop(context, ''),
+                    child: Text(tr('清除')),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: TextField(
+              key: const Key('v3-country-picker-search'),
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                hintText: tr('搜索国家或地区代码'),
+                isDense: true,
+              ),
+              onChanged: (v) => setState(() => _query = v),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              controller: sc,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              children: [
+                if (filtered != null)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [for (final r in filtered) _chip(context, r)],
+                  )
+                else
+                  for (final group in nodeCountryGroups) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+                      child: Text(
+                        L10n.english ? group.en : group.zh,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: cs.onSurfaceVariant,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final code in group.codes)
+                          if (regionByCode[code] != null)
+                            _chip(context, regionByCode[code]!),
+                      ],
+                    ),
+                  ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(BuildContext context, Region r) {
+    final cs = Theme.of(context).colorScheme;
+    final selected = widget.selectedCode == r.code;
+    return Material(
+      key: Key('v3-country-pick-${r.code}'),
+      color: selected
+          ? cs.primaryContainer
+          : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: selected
+              ? cs.primary
+              : cs.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => Navigator.pop(context, r.code),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(flagOf(r.code), style: const TextStyle(fontSize: 17)),
+              const SizedBox(width: 6),
+              Text(
+                L10n.english ? r.en : r.zh,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? cs.onPrimaryContainer : cs.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

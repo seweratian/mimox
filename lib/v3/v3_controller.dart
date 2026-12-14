@@ -7,6 +7,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/earth/geo_region.dart';
 import 'v3_client.dart';
 import 'v3_host_bridge.dart';
 
@@ -209,6 +210,7 @@ class V3Controller extends ChangeNotifier {
           delays.clear();
         }
         _policy = next;
+        unawaited(_hydrateAndAutoLocate());
       }
     } on V3ApiException {
       // An incomplete profile still has a usable catalog and can be edited.
@@ -512,10 +514,13 @@ class V3Controller extends ChangeNotifier {
         ? await _groupsOrEmpty()
         : const <V3ProxyGroup>[];
     if (read != _snapshotReads) return;
+    final wasServing = serving;
     final moved = snapshot.active?.id != sessionSnapshot?.active?.id;
     if (moved) {
       _lookups++;
-      _countries.clear();
+      _locations.clear();
+      _autoGeoTried.clear();
+      _autoExitTried.clear();
       _cancelProbes();
       delays.clear();
       connectionsSnapshot = null;
@@ -534,6 +539,9 @@ class V3Controller extends ChangeNotifier {
     }
     _syncTelemetryTimer();
     if (moved && profiles.isNotEmpty && policy == null) await _loadPolicy();
+    if (moved || (!wasServing && snapshot.serving)) {
+      unawaited(_hydrateAndAutoLocate());
+    }
   }
 
   Future<List<V3ProxyGroup>> _groupsOrEmpty() async {
@@ -997,13 +1005,236 @@ class V3Controller extends ChangeNotifier {
     return testBatch(names);
   }
 
-  final _countries = <String, String>{};
-  String? countryOf(String name) => _countries[name];
+  final _locations = <String, V3NodeLocation>{};
+  final Set<String> locating = {};
+  final _autoGeoTried = <String>{};
+  final _autoExitTried = <String>{};
+  bool _autoLocating = false;
+
+  String? countryOf(String name) => _locations[name]?.country;
+  V3NodeLocation? locationOf(String name) => _locations[name];
+
+  /// Resolved region code for [name]: verified real-exit probe wins over
+  /// node name, which in turn wins over an offline entry-IP GeoIP fallback.
+  Region? resolvedRegionOf(String name) {
+    final loc = _locations[name];
+    if (loc != null && loc.isExit) {
+      final exitRegion = regionByCode[loc.country];
+      if (exitRegion != null) return exitRegion;
+    }
+    final byName = regionOf(name);
+    if (byName != null) return byName;
+    if (loc != null) return regionByCode[loc.country];
+    return null;
+  }
+
   int _lookups = 0;
   void resetLocations() {
     _lookups++;
-    _countries.clear();
+    _locations.clear();
+    _autoGeoTried.clear();
+    _autoExitTried.clear();
     _notify();
+  }
+
+  Future<V3Preview?> _ensurePlanForLocations() async {
+    final profileId = sessionSnapshot?.active?.profileId ?? selectedProfileId;
+    if (profileId == null || !supports('compile.preview')) return null;
+    final currentPlan = policy;
+    if (currentPlan != null && currentPlan.profileId == profileId) {
+      return currentPlan;
+    }
+    try {
+      final plan = await api.preview(profileId);
+      if (!_disposed &&
+          profileId ==
+              (sessionSnapshot?.active?.profileId ?? selectedProfileId)) {
+        _policy = plan;
+      }
+      return plan;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Two-stage automatic region recognition for unrecognized nodes:
+  /// 1. Hydrates cached locations from the daemon and runs offline local MMDB
+  ///    lookup (no DNS/network) for unrecognized nodes with no cached country.
+  /// 2. Once connected (`serving == true`), automatically calibrates
+  ///    unrecognized nodes via real exit-location probes (bounded batch) so
+  ///    self-hosted relays and airport transits resolve to their true exit.
+  Future<void> _hydrateAndAutoLocate() async {
+    if (_disposed || _autoLocating || !supports('node.location')) return;
+    final plan = await _ensurePlanForLocations();
+    if (_disposed || plan == null || plan.nodeIds.isEmpty) return;
+    _autoLocating = true;
+    final seq = _lookups;
+    final profileId = plan.profileId;
+    bool valid() =>
+        !_disposed &&
+        seq == _lookups &&
+        (sessionSnapshot?.active?.profileId ?? selectedProfileId) == profileId;
+    try {
+      // 0. Hydrate persisted backend cache for this profile's nodes.
+      try {
+        final cached = await api.nodeLocations();
+        if (valid() && cached.isNotEmpty) {
+          var changed = false;
+          for (final entry in plan.nodeIds.entries) {
+            final loc = cached[entry.value];
+            if (loc != null && loc.country.isNotEmpty) {
+              final prev = _locations[entry.key];
+              if (prev == null ||
+                  (!prev.isExit && loc.isExit) ||
+                  prev.country != loc.country ||
+                  prev.exitIp != loc.exitIp) {
+                _locations[entry.key] = loc;
+                changed = true;
+              }
+            }
+          }
+          if (changed) _notify();
+        }
+      } catch (_) {
+        // Older daemon or test stub without GET /v1/nodes/location.
+      }
+      if (!valid()) return;
+
+      // Only auto-locate nodes whose name does not specify a region.
+      final unrecognized = [
+        for (final name in plan.nodeIds.keys)
+          if (regionOf(name) == null) name,
+      ];
+      if (unrecognized.isEmpty) return;
+
+      // Stage 1: Offline local MMDB lookup for unrecognized nodes with no
+      // location yet (pure local IP lookup, zero DNS/network).
+      final stage1 = [
+        for (final name in unrecognized)
+          if (!_locations.containsKey(name) &&
+              _autoGeoTried.add(plan.nodeIds[name]!))
+            name,
+      ];
+      if (stage1.isNotEmpty) {
+        final q1 = stage1.iterator;
+        Future<void> geoWorker() async {
+          while (valid() && q1.moveNext()) {
+            final n = q1.current;
+            final id = plan.nodeIds[n];
+            if (id == null) continue;
+            try {
+              final loc = await api.locateNode(id, allowDoh: false);
+              if (valid() &&
+                  loc.country.isNotEmpty &&
+                  !_locations.containsKey(n)) {
+                _locations[n] = loc;
+                _notify();
+              }
+            } catch (_) {
+              // GeoIP unavailable or stubbed: skip quietly.
+            }
+          }
+        }
+
+        await Future.wait([geoWorker(), geoWorker()]);
+      }
+      if (!valid() || !serving) return;
+
+      // Stage 2: Once connected, calibrate unrecognized nodes via real exit
+      // probes (capped at 12 automatically; the rest remain one tap away in
+      // the secondary sheet).
+      final stage2 = [
+        for (final name in unrecognized)
+          if (_locations[name]?.isExit != true &&
+              _autoExitTried.add(plan.nodeIds[name]!))
+            name,
+      ].take(12).toList();
+      if (stage2.isEmpty) return;
+
+      final q2 = stage2.iterator;
+      Future<void> exitWorker() async {
+        while (valid() && serving && q2.moveNext()) {
+          final n = q2.current;
+          final id = plan.nodeIds[n];
+          if (id == null) continue;
+          try {
+            final loc = await api.locateNode(
+              id,
+              exitProbe: true,
+              profileId: profileId,
+              proxyName: n,
+            );
+            if (valid() && loc.country.isNotEmpty) {
+              _locations[n] = loc;
+              _notify();
+            }
+          } catch (_) {
+            // Unreachable node or unsupported host: keep Stage 1 fallback.
+          }
+        }
+      }
+
+      await Future.wait([exitWorker(), exitWorker()]);
+    } finally {
+      _autoLocating = false;
+    }
+  }
+
+  /// Explicitly probes the real exit country & IP through [name].
+  Future<V3NodeLocation?> probeExitLocation(
+    String name, {
+    bool refresh = true,
+  }) async {
+    if (_disposed ||
+        !supports('node.location') ||
+        !supports('compile.preview')) {
+      return null;
+    }
+    if (!locating.add(name)) return null;
+    _notify();
+    try {
+      final plan = await _ensurePlanForLocations();
+      final nodeId = plan?.nodeIds[name];
+      if (_disposed || plan == null || nodeId == null) return null;
+      final loc = await api.locateNode(
+        nodeId,
+        exitProbe: true,
+        profileId: plan.profileId,
+        proxyName: name,
+        refresh: refresh,
+      );
+      if (!_disposed && loc.country.isNotEmpty) {
+        _locations[name] = loc;
+      }
+      return loc;
+    } finally {
+      locating.remove(name);
+      _notify();
+    }
+  }
+
+  /// Probes real exit locations for a batch of nodes (bounded concurrency).
+  Future<int> probeExitLocations(
+    Iterable<String> names, {
+    bool refresh = true,
+  }) async {
+    final targets = names.toSet().toList();
+    if (targets.isEmpty) return 0;
+    var ok = 0;
+    final queue = targets.iterator;
+    Future<void> worker() async {
+      while (!_disposed && queue.moveNext()) {
+        try {
+          final loc = await probeExitLocation(queue.current, refresh: refresh);
+          if (loc != null && loc.country.isNotEmpty) ok++;
+        } catch (_) {
+          // Continue probing remaining nodes.
+        }
+      }
+    }
+
+    await Future.wait([worker(), worker()]);
+    return ok;
   }
 
   // Only an explicit request may send a domain to a resolver. Associate
@@ -1026,18 +1257,20 @@ class V3Controller extends ChangeNotifier {
         sessionSnapshot?.active?.id == active.id;
     if (!current() || active.planId != plan.planId) return 0;
     final queue = names.toSet().where(plan.nodeIds.containsKey).iterator;
-    final result = <String, String>{};
+    final result = <String, V3NodeLocation>{};
     Future<void> worker() async {
       while (current() && queue.moveNext()) {
         final n = queue.current;
         final country = await api.country(plan.nodeIds[n]!, allowDoh: allowDoh);
-        if (country.isNotEmpty) result[n] = country;
+        if (country.isNotEmpty) {
+          result[n] = V3NodeLocation(country: country, source: 'geoip');
+        }
       }
     }
 
     await Future.wait([worker(), worker(), worker()]);
     if (!current()) return 0;
-    _countries.addAll(result);
+    _locations.addAll(result);
     _notify();
     return result.length;
   }

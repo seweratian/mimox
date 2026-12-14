@@ -67,3 +67,64 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, url
 	}
 	return ms, nil
 }
+
+// ProbeExit uses the linked core's isolated exit-location probe to observe the
+// real egress country and IP through the named proxy without disturbing VPN.
+func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string, timeout int) (string, string, error) {
+	host, ok := a.bridge.(probeHost)
+	if !ok {
+		return "", "", errors.New("probe unavailable")
+	}
+	spec, sidecar, err := stockengine.ProbeOutbound(ctx, r, name)
+	if err != nil {
+		return "", "", err
+	}
+	dir, err := os.MkdirTemp(a.home, "exit-probe-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(dir)
+	input, output := filepath.Join(dir, "request"), filepath.Join(dir, "reply")
+	xray, port := "", ""
+	if len(sidecar) > 0 {
+		xray, port = filepath.Join(dir, "xray.json"), fmt.Sprint(spec["port"])
+		if err = os.WriteFile(xray, sidecar, 0600); err != nil {
+			return "", "", err
+		}
+	}
+	if timeout <= 0 {
+		timeout = 10000
+	}
+	request, err := json.Marshal(map[string]any{"method": "exit", "target": name, "timeoutMs": timeout, "proxies": []any{spec}})
+	if err != nil {
+		return "", "", err
+	}
+	if err = os.WriteFile(input, request, 0600); err != nil {
+		return "", "", err
+	}
+	if err = ctx.Err(); err != nil {
+		return "", "", err
+	}
+	if err = host.Probe(input, output, xray, port); err != nil {
+		return "", "", err
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		return "", "", err
+	}
+	var reply struct {
+		Error   string `json:"error"`
+		Country string `json:"country"`
+		ExitIP  string `json:"exitIp"`
+	}
+	if err = json.Unmarshal(data, &reply); err != nil {
+		return "", "", err
+	}
+	if reply.Error != "" {
+		return "", "", errors.New(reply.Error)
+	}
+	if reply.Country == "" && reply.ExitIP == "" {
+		return "", "", errors.New("exit probe returned empty result")
+	}
+	return reply.Country, reply.ExitIP, nil
+}
