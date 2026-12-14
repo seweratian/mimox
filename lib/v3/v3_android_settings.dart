@@ -335,15 +335,21 @@ class _V3AndroidSettingsSectionState extends State<V3AndroidSettingsSection> {
                 SwitchListTile(
                   key: const Key('v3-android-light-mode'),
                   secondary: icon(Icons.energy_savings_leaf_outlined, m.good),
-                  title: Text(tr('轻量模式')),
-                  subtitle: Text(tr('停止地球漂移和呼吸光效等常驻动画，省电；画面照常显示')),
+                  title: Text(tr('省电模式')),
+                  subtitle: Text(
+                    prefs.systemPowerSave
+                        ? tr('已跟随系统开启')
+                        : tr('暂停地球漂移和呼吸光效，系统省电时自动开启'),
+                  ),
                   value: prefs.lightMode,
-                  onChanged: (v) => prefs.lightMode = v,
+                  onChanged: prefs.systemPowerSave
+                      ? null
+                      : (v) => prefs.lightMode = v,
                 ),
                 SwitchListTile(
                   key: const Key('v3-android-sleep'),
                   secondary: icon(Icons.bolt_rounded, Mimo.cyan),
-                  title: Text(tr('后台轻量模式')),
+                  title: Text(tr('后台省电模式')),
                   subtitle: Text(
                     tr(
                       '已连接并退到后台后自动关闭界面进程，仅保留独立 VPN 内核、控制卡片与磁贴（不断网、不中断听歌，省约 100 MB 内存）',

@@ -26,6 +26,8 @@ class _Platform implements V3AndroidPlatform {
     this.accent = true,
   });
 
+  @override
+  Stream<bool> powerSaveChanges = const Stream.empty();
   V3AndroidVpnPrefs vpn;
   V3CardMode card = V3CardMode.card;
   bool boot = false;
@@ -521,6 +523,30 @@ void main() {
   });
 
   group('UI host', () {
+    test(
+      'system battery saver follows broadcasts without changing manual choice',
+      () async {
+        final events = StreamController<bool>(sync: true);
+        final prefs = V3UiPrefs();
+        final host = V3AndroidUiHost(
+          _Platform()..powerSaveChanges = events.stream,
+          prefs,
+        );
+        events.add(true);
+        expect(prefs.lightMode, isTrue);
+        expect(ambientMotionEnabled.value, isFalse);
+        events.add(false);
+        expect(prefs.lightMode, isFalse);
+        expect(ambientMotionEnabled.value, isTrue);
+        prefs.lightMode = true;
+        events.add(true);
+        events.add(false);
+        expect(prefs.lightMode, isTrue);
+        host.dispose();
+        expect(events.hasListener, isFalse);
+        await events.close();
+      },
+    );
     testWidgets('light mode stops ambient motion', (tester) async {
       final prefs = V3UiPrefs();
       final host = V3AndroidUiHost(_Platform(), prefs);

@@ -55,6 +55,7 @@ type Inbounds struct {
 
 // Candidate is a compiled plan and its input bindings, before host adaptation.
 type Candidate struct {
+	PreferredNode string
 	// Selector options in the new plan, used to keep valid live choices on reapply.
 	SelectorOptions map[string][]string
 	GlobalTarget    string
@@ -71,6 +72,7 @@ type Planner func(context.Context, int64) (Candidate, error)
 // Deployment is a private receipt for exact, restorable engine artifacts.
 // It is persisted by the session store and deliberately omitted from API views.
 type Deployment struct {
+	PreferredNode       string            `json:"preferredNode,omitempty"`
 	HTTPPort            int               `json:"httpPort,omitempty"`
 	SocksPort           int               `json:"socksPort,omitempty"`
 	LANAddress          string            `json:"lanAddress,omitempty"`

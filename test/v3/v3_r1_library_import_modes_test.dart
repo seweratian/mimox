@@ -362,7 +362,7 @@ void main() {
         ..own.add('8')
         ..picks.addAll(['7', '8']);
       final c = await _start(api);
-      expect(c.homeLeaves, isEmpty);
+      expect(c.homeLeaves, ['Tokyo', 'Osaka']);
       await c.useProfile(_lib);
       expect(c.homeLeaves, ['Home VPS', 'Paste']);
       expect(c.exitNode, isNull);
@@ -370,6 +370,9 @@ void main() {
       expect(api.solo, '8');
       expect(c.exitNode, 'Paste');
       expect(api.picks, ['7', '8']);
+      await c.useProfile(_sub);
+      expect(c.homeLeaves, ['Tokyo', 'Osaka']);
+      expect(c.exitNode, isNull);
       expect(regionOf('us')?.code, 'US');
       expect(regionOf('vir jp')?.code, 'JP');
     },

@@ -9,3 +9,11 @@ func TestReapplyKeepsOnlyValidSelectorChoices(t *testing.T) {
 		t.Fatal(plan.Selections)
 	}
 }
+
+func TestPreferredLibraryExit(t *testing.T) {
+	plan := Candidate{GlobalTarget: "Main", PreferredNode: "JP", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"Main", "US", "JP"}}, Selections: map[string]string{"Video": "DIRECT"}}
+	plan.preferExit()
+	if plan.Selections["Main"] != "Region" || plan.Selections["Region"] != "JP" || plan.Selections["Video"] != "DIRECT" {
+		t.Fatal(plan.Selections)
+	}
+}

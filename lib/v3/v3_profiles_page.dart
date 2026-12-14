@@ -563,7 +563,10 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   /// start with.
   Widget _libraryCard(V3Profile? lib, V3ProfileDetail? d) {
     final m = Mimo.of(context);
-    final whole = lib != null && _current == lib.id && lib.soloNode == null;
+    final whole =
+        lib != null &&
+        _current == lib.id &&
+        (lib.soloNode == null || c.hostBridge != null);
     final picks = lib == null ? const <V3Node>[] : d?.nodes;
     final ownCount = picks?.where((n) => n.source == 'user').length;
     final subCount = picks == null ? null : picks.length - ownCount!;

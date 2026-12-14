@@ -526,10 +526,8 @@ class V3Controller extends ChangeNotifier {
 
   /// Tapping a profile card: switches to it while a deployment is live
   /// (also while it is being repaired); otherwise it becomes what the power
-  /// button starts. For the library, [soloNode] runs one own node alone,
-  /// and null the whole library. Refused, with nothing changed, when
-  /// [canActivateProfile] says no: a stored single node never differs from
-  /// what runs.
+  /// button starts. Android keeps the library and prefers [soloNode] as
+  /// its exit. Desktop can still run that node on its own.
   Future<void> useProfile(String profileId, {String? soloNode}) =>
       _guard(() async {
         final p = profiles.where((x) => x.id == profileId).firstOrNull;
@@ -613,10 +611,10 @@ class V3Controller extends ChangeNotifier {
     if (lib == null ||
         !live ||
         sessionSnapshot?.active?.profileId != lib.id ||
-        lib.soloNode != null) {
+        (hostBridge == null && lib.soloNode != null)) {
       return;
     }
-    if ((lib.nodeCount ?? 0) == 0) {
+    if ((lib.nodeCount ?? 0) == 0 && lib.soloNode == null) {
       throw V3ApiException(
         0,
         'LibraryEmpty',

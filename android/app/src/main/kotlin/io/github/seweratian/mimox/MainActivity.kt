@@ -1,6 +1,9 @@
 package io.github.seweratian.mimox
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -43,6 +46,13 @@ import java.util.concurrent.Executors
  * is a service that does not send them, not a disconnection (M4-AND-01).
  */
 class MainActivity : FlutterActivity() {
+
+    private var powerReceiver: BroadcastReceiver? = null
+
+    private fun stopPowerEvents() {
+        powerReceiver?.let { unregisterReceiver(it) }
+        powerReceiver = null
+    }
 
     private var stateSink: EventChannel.EventSink? = null
     private var lastState: Map<String, Any?> = mapOf("state" to CoreProtocol.State.IDLE.name, "link" to "unbound")
@@ -230,6 +240,22 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        EventChannel(messenger, "mimox/power-save").setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                stopPowerEvents()
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        events.success(power.isPowerSaveMode)
+                    }
+                }
+                registerReceiver(receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+                powerReceiver = receiver
+                events.success(power.isPowerSaveMode)
+            }
+
+            override fun onCancel(arguments: Any?) = stopPowerEvents()
+        })
         EventChannel(messenger, "mimox/core/state").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 stateSink = events
@@ -319,6 +345,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopPowerEvents()
         appChannel = null
         dartLinkReady = false
         failPending("activity destroyed")

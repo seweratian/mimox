@@ -55,6 +55,36 @@ func (plan *Candidate) preserveSelections(previous map[string]string) {
 	plan.Selections = choices
 }
 
+// preferExit follows only manual selectors. Keep unrelated policy groups intact.
+func (plan *Candidate) preferExit() {
+	root, leaf := plan.GlobalTarget, plan.PreferredNode
+	if root == "" || leaf == "" {
+		return
+	}
+	parents := map[string]string{root: ""}
+	queue := []string{root}
+	for len(queue) > 0 {
+		group := queue[0]
+		queue = queue[1:]
+		for _, member := range plan.SelectorOptions[group] {
+			if member == leaf {
+				if plan.Selections == nil {
+					plan.Selections = map[string]string{}
+				}
+				for group != "" {
+					plan.Selections[group] = member
+					member, group = group, parents[group]
+				}
+				return
+			}
+			if _, seen := parents[member]; !seen && len(plan.SelectorOptions[member]) > 0 {
+				parents[member] = group
+				queue = append(queue, member)
+			}
+		}
+	}
+}
+
 func (c *Coordinator) deploy(op *operation) outcome {
 	req := op.request
 	candidate, err := c.planner(op.ctx, int64(req.Payload.ProfileID))
@@ -68,8 +98,12 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	if Counter(epoch) != req.CatalogEpoch {
 		return c.recover(op, "catalog", reject("StaleEpoch", "catalog epoch changed during plan preparation"), false)
 	}
-	if op.before != nil && op.before.ProfileID == int64(req.Payload.ProfileID) {
+	sameProfile := op.before != nil && op.before.ProfileID == int64(req.Payload.ProfileID)
+	if sameProfile {
 		candidate.preserveSelections(op.before.Selections)
+	}
+	if !sameProfile || op.before.PreferredNode != candidate.PreferredNode || candidate.Selections[candidate.GlobalTarget] == "" {
+		candidate.preferExit()
 	}
 	dep, err := c.driver.Prepare(op.ctx, candidate)
 	if err != nil {
@@ -79,6 +113,7 @@ func (c *Coordinator) deploy(op *operation) outcome {
 		return c.recover(op, "preflight", errors.New("adapter returned an invalid deployment receipt"), false)
 	}
 	dep.ProfileID = int64(req.Payload.ProfileID)
+	dep.PreferredNode = candidate.PreferredNode
 	if err := c.recordDesired(op, dep); err != nil {
 		return c.recover(op, "persist", err, false)
 	}

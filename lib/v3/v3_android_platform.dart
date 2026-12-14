@@ -125,6 +125,7 @@ abstract interface class V3AndroidPlatform {
       ? const MethodChannelV3AndroidPlatform()
       : null;
 
+  Stream<bool> get powerSaveChanges;
   Future<V3AndroidVpnPrefs> getVpnPrefs();
   Future<void> setVpnPrefs(V3AndroidVpnPrefs prefs);
   Future<List<V3InstalledApp>> listApps();
@@ -161,6 +162,12 @@ class MethodChannelV3AndroidPlatform implements V3AndroidPlatform {
   ]);
 
   final MethodChannel _channel;
+
+  @override
+  Stream<bool> get powerSaveChanges =>
+      const EventChannel('mimox/power-save')
+          .receiveBroadcastStream()
+          .cast<bool>();
 
   @override
   Future<V3AndroidVpnPrefs> getVpnPrefs() async => V3AndroidVpnPrefs.fromMap(
