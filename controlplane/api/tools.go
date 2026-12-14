@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
 	"runtime"
+	"strings"
 
 	"github.com/seweratian/mimox/controlplane"
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/session"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -106,6 +109,34 @@ func (s *Server) versions(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{"engines": controlplane.EngineVersions(), "source": "upstream-manifest", "installed": installed, "geodata": s.geoFiles(), "protocol": Version})
 }
 
+var checkHint = regexp.MustCompile(`^(mihomo|Xray) configuration check: ((proxy|rule|group)\[[0-9]{1,7}\]|geodata|group|rule-provider|port-in-use|rejected):`)
+
+func diagnosticFailure(f *session.Fault) map[string]string {
+	out := map[string]string{}
+	switch f.Stage {
+	case "compile", "catalog", "preflight", "persist", "prepare", "replace", "activate", "probe", "systemProxy", "privileged", "startup":
+		out["stage"] = f.Stage
+	}
+	switch f.Code {
+	case "DeployFailed", "CompileFailed", "PrepareFailed", "Interrupted", "SystemProxyFailed", "PrivilegedFailed":
+		out["code"] = f.Code
+	}
+	if m := checkHint.FindStringSubmatch(f.Message); m != nil {
+		out["engine"], out["reason"] = m[1], m[2]
+		return out
+	}
+	for _, hint := range []string{"mihomo configuration check", "Xray configuration check", "deadline exceeded", "stock mihomo unavailable", "stock Xray unavailable", "restore captured selection", "selection for group", "mihomo readiness", "Xray readiness", "choose a private IPv4", "profile could not produce a usable plan", "unable to compile profile", "address already in use", "only one usage", "access is denied"} {
+		if strings.Contains(strings.ToLower(f.Message), strings.ToLower(hint)) {
+			out["reason"] = hint
+			break
+		}
+	}
+	if strings.Contains(f.Message, "deadline exceeded") {
+		out["timeout"] = "true"
+	}
+	return out
+}
+
 // No config, error messages, host names, paths, logs, identifiers or user
 // strings enter this archive. Never derive it by filtering a backup.
 func (s *Server) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +163,20 @@ func (s *Server) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
 		report["active"] = runtimeLive(snap)
 		report["busy"] = snap.Operation != nil
 		report["hasFault"] = snap.Fault != nil
+		if f := s.coordinator.LastDeploymentFailure(); f != nil {
+			report["lastDeploymentFailure"] = diagnosticFailure(f)
+		}
+		if p := snap.Capabilities.Privileged; p != nil {
+			capture := map[string]any{"available": p.ServiceAvailable, "tun": p.TunSupported, "process": p.ProxifierSupported && p.NdisAvailable}
+			switch p.Reason {
+			case "ProtocolMismatch", "AccessDenied", "ServiceNotInstalled", "Unsupported", "DriverUnavailable":
+				capture["reason"] = p.Reason
+			}
+			report["capture"] = capture
+		}
+		for _, file := range s.geoFiles() {
+			report[file.Name] = file.Valid
+		}
 	}
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)

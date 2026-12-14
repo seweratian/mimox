@@ -226,6 +226,9 @@ func TestSwitchFailureRestoresExactPreviousDeployment(t *testing.T) {
 			if r.Status != Failed || r.Failure == nil || r.Failure.Stage != "activate" || r.Generation != 2 {
 				t.Fatalf("failed switch receipt: %+v", r)
 			}
+			if failure := c.LastDeploymentFailure(); failure == nil || failure.Stage != "activate" {
+				t.Fatalf("missing diagnostic after switch rollback: %+v", failure)
+			}
 			snapshot, err := c.Inspect(t.Context())
 			if err != nil {
 				t.Fatal(err)

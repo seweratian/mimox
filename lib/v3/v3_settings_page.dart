@@ -102,7 +102,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
           : (v) => c.saveSettings({key: v}),
     );
     final mode = s['mode'] is String ? s['mode'] as String : 'rule';
-    final caps = c.canTun || c.canProxify ? c.localCapture : null;
+    final caps = c.localCapture;
 
     final general = SettingsGroup(
       title: tr('常规'),
@@ -188,20 +188,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
                   leading: icon(Icons.admin_panel_settings_outlined),
                   title: Text(tr('安装或卸载服务与驱动')),
                   subtitle: const Text('mimox-svc · WPF / NDIS'),
-                  onTap: () => showDialog<void>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      scrollable: true,
-                      title: Text(tr('安装或卸载服务与驱动')),
-                      content: SelectableText(serviceInstructions),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: Text(tr('知道了')),
-                        ),
-                      ],
-                    ),
-                  ),
+                  onTap: () => showServiceSetup(context, c),
                 ),
               ],
               if (showTray)
@@ -394,7 +381,7 @@ class _PrivilegedTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
-    final ok = caps.serviceAvailable;
+    final ok = caps.canTun || caps.canProxify;
     return Padding(
       key: const Key('v3-settings-privileged'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -426,7 +413,7 @@ class _PrivilegedTile extends StatelessWidget {
                           ok ? 'mimox-svc' : tr('服务未就绪'),
                           color: ok ? m.good : m.fair,
                         ),
-                        if (ok && caps.serviceVersion.isNotEmpty)
+                        if (caps.serviceVersion.isNotEmpty)
                           Tag(tr('协议 v{0}', [caps.serviceVersion])),
                         if (caps.tunSupported) Tag('TUN', color: Mimo.cyan),
                         if (caps.canProxify) Tag('NDIS', color: Mimo.violet),

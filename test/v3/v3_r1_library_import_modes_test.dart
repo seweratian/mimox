@@ -1030,14 +1030,48 @@ void main() {
     expect(api.payloads.last.$1, 'setSystemProxy');
   });
 
-  testWidgets('without the service, hide unsupported takeover modes', (
-    tester,
-  ) async {
-    final api = _Api(privileged: {'serviceAvailable': false});
-    final c = await _start(api);
+  testWidgets(
+    'missing Windows service opens setup without requesting capture',
+    (tester) async {
+      final api = _Api(privileged: {'serviceAvailable': false});
+      final c = await _start(api);
+      await _pump(tester, c);
+      expect(find.byKey(const Key('v3-takeover-proc')), findsWidgets);
+      await _tap(tester, find.byKey(const Key('v3-takeover-tun')).first);
+      expect(find.text(tr('未安装或未运行 mimox-svc 特权服务')), findsOneWidget);
+      expect(c.preselectedPrivileged, 'off');
+    },
+  );
+
+  test(
+    'deployment messages distinguish engine rejection and selection errors',
+    () {
+      expect(
+        v3ErrorText(
+          'DeployFailed: mihomo configuration check: proxy[2]: exit status 1',
+        ),
+        tr('Mihomo 校验失败，请检查第 {0} 项{1}。', [3, tr('节点')]),
+      );
+      expect(
+        v3ErrorText('DeployFailed: restore captured selection: failed'),
+        tr('无法恢复节点选择，请检查策略组中是否仍有该节点。'),
+      );
+    },
+  );
+
+  testWidgets('an old service explains the protocol mismatch', (tester) async {
+    final c = await _start(
+      _Api(
+        privileged: {
+          'serviceAvailable': true,
+          'serviceVersion': '5',
+          'reason': 'ProtocolMismatch',
+        },
+      ),
+    );
     await _pump(tester, c);
-    expect(find.byKey(const Key('v3-takeover-tun')), findsNothing);
-    expect(find.byKey(const Key('v3-takeover-proc')), findsNothing);
+    await _tap(tester, find.byKey(const Key('v3-takeover-proc')).first);
+    expect(find.text(tr('当前服务协议为 v{0}，与此版本不兼容。', ['5'])), findsOneWidget);
     expect(c.preselectedPrivileged, 'off');
   });
 

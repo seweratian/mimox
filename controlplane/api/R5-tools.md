@@ -13,7 +13,7 @@ Use `GET /v1/hello` for supported operations. All IDs, log cursors, file sizes a
 | GET /v1/dns_guard/status | dns_guard.status | admin | Local preferences only. Append `?nodeId=1&probe=true` for an explicit system DNS and Google DoH comparison. |
 | POST /v1/nodes/location | node.location | admin | Send `{"nodeId":"1"}` for local GeoIP. With explicit `allowDoh:true` a stored domain may be sent to Google DoH. Returns country and IP family, empty when unknown. |
 
-The log buffer keeps at most 256 entries per deployment and 4096 bytes per message. Logs may contain browsing data. An inactive session returns 409. The diagnostics archive omits logs, configuration, per-user strings, node addresses and credentials.
+The log buffer keeps at most 256 entries per deployment and 4096 bytes per message. Logs may contain browsing data. An inactive session returns 409. The diagnostics archive includes the last retained start or switch failure category, database validity and capture readiness. It omits logs, configuration, per-user strings, node addresses and credentials.
 
 GeoData updates fetch only MetaCubeX release assets with their required SHA-256 sidecars. All requested files pass checks before publication. Each file uses a separate atomic replacement. Recheck status after an I/O failure. The running engine may require a restart to consume new data.
 

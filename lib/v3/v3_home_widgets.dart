@@ -12,6 +12,7 @@ import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_rules_page.dart';
 import 'v3_home_model.dart';
+import 'v3_startup.dart';
 
 /// The profile in use (or the one the button starts); tap to pick another.
 /// While connected, picking one switches to it.
@@ -333,8 +334,7 @@ class V3TakeoverModes extends StatelessWidget {
   static bool available(V3Controller c) =>
       !c.remote &&
       ((c.capabilities.systemProxySupported && !c.forceSystemProxy) ||
-          c.canTun ||
-          c.canProxify);
+          c.localCapture != null);
 
   @override
   Widget build(BuildContext context) {
@@ -419,14 +419,17 @@ class V3TakeoverModes extends StatelessWidget {
           )
         : null;
     Widget? capture;
-    if (c.canTun || c.canProxify) {
+    if (c.localCapture != null) {
       final procMode = c.canProxify ? 'proxify' : 'tun_only';
       final procWant = want == 'proxify' || want == 'tun_only';
       final procOn = active == 'proxify' || active == 'tun_only';
       void choose(String mode) =>
           live ? c.setPrivilegedMode(mode) : c.preselectPrivileged(mode);
-      VoidCallback? tap(bool chosen, String mode) =>
-          canPriv ? () => choose(chosen ? 'off' : mode) : null;
+      VoidCallback? tap(bool chosen, String mode) => !c.canTun && !c.canProxify
+          ? () => showServiceSetup(context, c)
+          : canPriv
+          ? () => choose(chosen ? 'off' : mode)
+          : null;
       final inner = BorderRadius.circular(dense ? 7 : 11);
       capture = Container(
         height: h,
@@ -440,7 +443,7 @@ class V3TakeoverModes extends StatelessWidget {
             Expanded(
               child: pill(
                 'proc',
-                c.canProxify ? tr('进程') : tr('仅规则进程 TUN'),
+                !c.canProxify && c.canTun ? tr('仅规则进程 TUN') : tr('进程'),
                 procWant,
                 procOn,
                 tap(procWant, procMode),
@@ -448,7 +451,7 @@ class V3TakeoverModes extends StatelessWidget {
                 framed: false,
               ),
             ),
-            if (c.canTun)
+            if (c.canTun || !c.canProxify)
               Expanded(
                 child: pill(
                   'tun',

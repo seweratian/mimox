@@ -1,6 +1,27 @@
 // English UI strings (SPEC F-SET-6). Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
+  '进程代理与 TUN': 'Process proxy and TUN',
+  '当前服务协议为 v{0}，与此版本不兼容。': 'Service protocol v{0} is incompatible with this version.',
+  '服务已就绪': 'Service ready',
+  '请断开连接后再安装服务。': 'Disconnect before installing the service.',
+  '安装会替换本机旧服务。请先退出旧版客户端，并在 Windows 提示时确认。': 'Installation replaces the old service. Quit older clients first and confirm when Windows asks.',
+  '安装或更新服务': 'Install or update service',
+  '已请求安装，服务就绪后将自动启用入口。': 'Installation requested. Controls will activate when the service is ready.',
+  '服务安装未启动，请检查授权和安装文件。': 'Could not start installation. Check permissions and installation files.',
+  '无法恢复节点选择，请检查策略组中是否仍有该节点。': 'Cannot restore the selection. Check that the node is still in its group.',
+  '请在局域网设置中选择本机的 IPv4 地址。': 'Select a local IPv4 address in LAN settings.',
+  '配置编译失败，请在配置页预览编译结果。': 'Compilation failed. Preview the result on the Profiles page.',
+  '内核未能启动，请检查端口占用和安全软件拦截记录。': 'Engine startup failed. Check for port conflicts and security software alerts.',
+  '找不到可用的内核文件，请检查安装是否完整。': 'Engine files unavailable. Check your installation.',
+  'Mihomo 校验失败，请检查第 {0} 项{1}。': 'Mihomo validation failed. Check {1} number {0}.',
+  '地理数据库异常，请在设置中更新地理数据。': 'Geographic database error. Update geographic data in Settings.',
+  '规则集加载失败，请检查规则来源及网络。': 'Rule set loading failed. Check the source and network.',
+  '策略组校验失败，请检查组成员和借用映射。': 'Check policy group members and borrowed group mappings.',
+  '监听端口已占用，请修改端口或退出其他代理。': 'Port in use. Change ports or quit other proxies.',
+  'Xray 校验失败，请检查节点的协议与传输参数。': 'Xray validation failed. Check protocol and transport settings.',
+  'Mihomo 校验失败，请检查节点、策略组和规则。': 'Mihomo validation failed. Check nodes, groups and rules.',
+  '内核部署失败，请检查内核文件、端口和目录权限。': 'Engine deployment failed. Check files, ports and directory permissions.',
   '模式已保存，但当前连接未切换。请重新连接。': 'Mode saved but not applied. Reconnect to use it.',
   '连接仍在运行或切换中，请先断开再删除。':
       'Disconnect before deleting while a session is active or switching.',
@@ -1000,7 +1021,7 @@ const en = <String, String>{
   "配置可能包含密码和密钥，请勿分享。":
       "This configuration may contain passwords and keys. Keep it private.",
   "导出失败": "Export failed",
-  "仅包含平台、版本、状态和计数，不含配置、日志或节点地址。": "Includes only platform, versions, status and counts. Excludes configuration, logs and node addresses.",
+  "包含运行状态、服务能力和最近启动失败的脱敏原因，不含配置、日志或节点地址。": "Includes runtime status, service capabilities and a sanitized reason for the last start failure. Excludes configuration, logs and node addresses.",
   "正在生成备份...": "Creating backup...",
   "输入备份口令": "Backup passphrase",
   "解密": "Decrypt",
