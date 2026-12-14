@@ -103,7 +103,11 @@ class V3SessionDetails extends StatelessWidget {
             V3ResourceCard(title: tr('内核'), resource: s.core),
             V3ResourceCard(
               key: const Key('v3-sysproxy-card'),
-              title: c.remote ? tr('网关接管 / 系统代理') : tr('系统代理'),
+              title: c.forceSystemProxy
+                  ? tr('VPN 接管')
+                  : c.remote
+                  ? tr('网关接管 / 系统代理')
+                  : tr('系统代理'),
               resource: proxy,
             ),
             if (privileged != null)
@@ -131,7 +135,11 @@ class V3SessionDetails extends StatelessWidget {
                 c.allows('session.setSystemProxy')) ||
             proxy.needsRepair)
           V3Section(
-            title: c.remote ? tr('网关接管 / 系统代理') : tr('系统代理'),
+            title: c.forceSystemProxy
+                ? tr('VPN 接管')
+                : c.remote
+                ? tr('网关接管 / 系统代理')
+                : tr('系统代理'),
             children: [
               SwitchListTile(
                 key: const Key('v3-sysproxy-switch'),
@@ -158,7 +166,11 @@ class V3SessionDetails extends StatelessWidget {
               ),
               if (proxy.needsRepair || s.fault?.code == 'ExternalConflict') ...[
                 const SizedBox(height: 8),
-                Text(tr('另一个程序修改了系统代理，MimoX 没有覆盖它。请选择如何处理：')),
+                Text(
+                  c.forceSystemProxy
+                      ? tr('VPN 权限被其他应用接管或已撤销，请选择如何处理：')
+                      : tr('另一个程序修改了系统代理，MimoX 没有覆盖它。请选择如何处理：'),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -170,7 +182,9 @@ class V3SessionDetails extends StatelessWidget {
                           c.busy || !c.allows('session.repairSystemProxy')
                           ? null
                           : () => c.repairSystemProxy(restore: true),
-                      child: Text(tr('恢复原代理')),
+                      child: Text(
+                        c.forceSystemProxy ? tr('释放 VPN') : tr('恢复原代理'),
+                      ),
                     ),
                     OutlinedButton(
                       key: const Key('v3-repair-keep'),

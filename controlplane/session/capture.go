@@ -146,6 +146,12 @@ func (c *Coordinator) captureCoupled() bool {
 	return ok && coupled.CaptureCoupledWithEngine()
 }
 
+// CaptureCoupled reports whether the platform capture shares one lifecycle with
+// the engine (such as the Android VpnService) and cannot be toggled separately.
+func (c *Coordinator) CaptureCoupled() bool {
+	return c.captureCoupled()
+}
+
 // settleWithoutDeployment applies the Idle invariant: with no deployment a
 // session is Idle only when MimoX provably holds nothing: the core is off,
 // and the system proxy and privileged capture are released (off,

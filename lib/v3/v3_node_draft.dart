@@ -361,7 +361,15 @@ class V3NodeDraft {
     }
     if (!visionAllowed) vision = false;
     if (!usesTls) echEnable = false;
-    if (usesReality) echEnable = false;
+    if (usesReality) {
+      echEnable = false;
+      if (fingerprint.trim().isEmpty) fingerprint = 'chrome';
+    }
+    if (!mihomoOk) frontType = '';
+    if (requiresUdpFront && (frontType == 'http' || frontType == 'https')) {
+      frontType = '';
+    }
+    if (!insecureAllowed) insecure = false;
     if (ovpnControlKeyType != 'tls-auth') ovpnKeyDirection = '';
     if (ovpnControlKeyType.isEmpty) ovpnControlKey = '';
   }
@@ -370,6 +378,94 @@ class V3NodeDraft {
   bool get usesTls =>
       hasBuiltinTls(proto) || (hasTransport && sec == NodeSec.tls);
   bool get usesReality => hasTransport && sec == NodeSec.reality;
+  bool get hasFrontProxy => frontType.trim().isNotEmpty;
+  bool get hasAmneziaWg =>
+      proto == NodeProto.wireguard &&
+      awg.values.any((v) => v.trim().isNotEmpty);
+
+  /// True when the outer handshake requires UDP (HTTP front proxy cannot relay it).
+  bool get requiresUdpFront =>
+      proto == NodeProto.wireguard ||
+      proto == NodeProto.hysteria2 ||
+      proto == NodeProto.tuic ||
+      (proto == NodeProto.openvpn && ovpnProto != 'tcp');
+
+  /// Skipping TLS certificate verification is only supported by mihomo (Xray
+  /// removed allowInsecure and requires pinned SHA-256 instead). Hiding /
+  /// clearing it whenever mihomo cannot run the node or a pin is set prevents
+  /// zero-core dead ends (matching 1.0.15).
+  bool get insecureAllowed => usesTls && mihomoOk && pinSha256.trim().isEmpty;
+
+  String get _echFallbackHost {
+    if (sni.trim().isNotEmpty) return sni.trim();
+    final s = server.trim();
+    if (s.isNotEmpty && !_isAddress(s, v6: false) && !_isAddress(s, v6: true)) {
+      return s;
+    }
+    return '';
+  }
+
+  bool get _hasXrayEchSource =>
+      echConfig.trim().isNotEmpty ||
+      echQueryServerName.trim().isNotEmpty ||
+      _echFallbackHost.isNotEmpty;
+
+  /// Why mihomo cannot run this draft, or null (matching 1.0.15).
+  String? get mihomoBlocker {
+    if ((proto == NodeProto.vmess || proto == NodeProto.trojan) &&
+        net == NodeNet.xhttp) {
+      return tr('mihomo 的 {0} 不支持 XHTTP', [proto.label]);
+    }
+    return null;
+  }
+
+  /// Why Xray cannot run this draft, or null (matching 1.0.15 + policy/xray.go).
+  String? get xrayBlocker {
+    switch (proto) {
+      case NodeProto.tuic || NodeProto.anytls || NodeProto.openvpn:
+        return tr('Xray 没有 {0} 出站', [proto.label]);
+      case NodeProto.socks5 || NodeProto.http:
+        return tr('MimoX 只用 mihomo 运行 {0} 节点', [proto.label]);
+      default:
+    }
+    if (hasTransport && net == NodeNet.h2) {
+      return tr('Xray 不支持 HTTP/2 传输，请用 mihomo 运行');
+    }
+    if (proto == NodeProto.shadowsocks && ssObfs.isNotEmpty) {
+      return tr('Xray 不支持 Shadowsocks 插件，请用 mihomo 运行');
+    }
+    if (hasAmneziaWg) {
+      return tr('Xray 不支持 AmneziaWG 混淆参数，只能用 mihomo 运行');
+    }
+    if (hasFrontProxy) {
+      return tr('前置代理只能由 mihomo 串联，Xray 运行时会绕过它');
+    }
+    if (proto == NodeProto.hysteria2) {
+      for (final b in [up, down]) {
+        final bps = _bandwidthBytesPerSec(b);
+        if (bps != null && bps > 0 && bps < _xrayMinBrutalBytesPerSec) {
+          return tr('Xray 要求带宽至少 0.5 Mbps');
+        }
+      }
+    }
+    if (insecure && pinSha256.trim().isEmpty && usesTls) {
+      return tr('Xray 已不支持跳过证书验证，可以改填证书指纹');
+    }
+    if (usesTls && echEnable && !_hasXrayEchSource && mihomoOk) {
+      return tr('Xray 启用 ECH 时需要填写 SNI、ECH 查询域名或静态配置');
+    }
+    return null;
+  }
+
+  bool get mihomoOk => mihomoBlocker == null;
+  bool get xrayOk => xrayBlocker == null;
+
+  /// The engine MimoX recommends (same rule as 1.0.15 / DecideEngine).
+  String get recommended {
+    if (!mihomoOk) return 'xray';
+    if (!xrayOk) return 'mihomo';
+    return net == NodeNet.xhttp && hasTransport ? 'xray' : 'mihomo';
+  }
 
   /// xtls-rprx-vision: VLESS over raw TCP with TLS or REALITY.
   bool get visionAllowed =>
@@ -416,6 +512,7 @@ class V3NodeDraft {
     final found = <String>[];
     void add(String message) => found.add(message);
 
+    if (!mihomoOk && !xrayOk) add('$mihomoBlocker；$xrayBlocker');
     if (server.trim().isEmpty) add(tr('请填写服务器地址'));
     final p = int.tryParse(port.trim());
     if (p == null || p <= 0 || p > 65535) {
@@ -513,6 +610,9 @@ class V3NodeDraft {
       case NodeProto.socks5 || NodeProto.http:
     }
 
+    if (usesTls && echEnable && !mihomoOk && !_hasXrayEchSource) {
+      add(tr('Xray 启用 ECH 时需要填写 SNI、ECH 查询域名或静态配置'));
+    }
     if (usesReality) {
       if (realityPublicKey.trim().isEmpty) add(tr('请填写 REALITY 公钥'));
       if (sni.trim().isEmpty) {
@@ -520,6 +620,9 @@ class V3NodeDraft {
       }
     }
     if (frontType.isNotEmpty) {
+      if (requiresUdpFront && (frontType == 'http' || frontType == 'https')) {
+        add(tr('此协议基于 UDP，前置代理仅支持 SOCKS5'));
+      }
       final fp = int.tryParse(frontPort.trim());
       if (frontServer.trim().isEmpty || fp == null || fp <= 0 || fp > 65535) {
         add(tr('前置代理需要服务器地址和 1–65535 的端口'));
@@ -622,7 +725,7 @@ class V3NodeDraft {
         text('client-fingerprint', fingerprint);
       }
     }
-    if (usesTls || usesReality) {
+    if (usesTls || (usesReality && alpn.trim().isNotEmpty)) {
       final alpns = [
         for (final a in alpn.split(','))
           if (a.trim().isNotEmpty) a.trim(),
@@ -631,7 +734,7 @@ class V3NodeDraft {
     }
     if (usesTls) {
       text('fingerprint', pinSha256.replaceAll(':', ''));
-      if (insecure) s['skip-cert-verify'] = true;
+      if (insecure && insecureAllowed) s['skip-cert-verify'] = true;
       if (echEnable) {
         s['ech-opts'] = {
           'enable': true,
@@ -757,6 +860,31 @@ class V3NodeDraft {
   static final _uuid = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
+}
+
+/// Xray's Hysteria2 Brutal minimum bandwidth (0.5 Mbps = 62,500 B/s).
+const _xrayMinBrutalBytesPerSec = 62500.0;
+
+double? _bandwidthBytesPerSec(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty) return null;
+  final m = RegExp(
+    r'^([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?)(bps|b)?$',
+    caseSensitive: false,
+  ).firstMatch(t);
+  if (m == null) return null;
+  final n = double.tryParse(m.group(1)!);
+  if (n == null) return null;
+  final scale = switch ((m.group(2) ?? '').toLowerCase()) {
+    'k' => 1e3,
+    'm' => 1e6,
+    'g' => 1e9,
+    't' => 1e12,
+    _ => (m.group(3) ?? '').isEmpty ? 1e6 : 1.0,
+  };
+  final unit = (m.group(3) ?? 'mbps').toLowerCase();
+  final bytes = unit == 'b' ? n * scale : (n * scale) / 8.0;
+  return bytes;
 }
 
 /// An IP address of its family; with [prefix], one with a prefix length.

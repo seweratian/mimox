@@ -128,6 +128,7 @@ class _RulesState extends State<RulesPage> {
       context: context,
       builder: (_) => _RuleEditor(
         process: process,
+        allowProcessTypes: !c.remote && c.hostBridge == null,
         profile: profile,
         groups: groups,
         rule:
@@ -391,11 +392,13 @@ class _RulesState extends State<RulesPage> {
 class _RuleEditor extends StatefulWidget {
   const _RuleEditor({
     required this.process,
+    required this.allowProcessTypes,
     required this.profile,
     required this.groups,
     required this.rule,
   });
   final bool process;
+  final bool allowProcessTypes;
   final V3Profile? profile;
   final List<String> groups;
   final V3Rule rule;
@@ -591,10 +594,21 @@ class _EditorState extends State<_RuleEditor> {
                 hint: 'DOMAIN-SUFFIX,example.com,DIRECT',
               )
             else ...[
-              drop(tr('类型'), type, {for (final t in types) t: t}, (v) {
-                type = v;
-                resolve = false;
-              }),
+              drop(
+                tr('类型'),
+                type,
+                {
+                  for (final t in types)
+                    if (widget.allowProcessTypes ||
+                        t == type ||
+                        (t != 'PROCESS-NAME' && t != 'PROCESS-PATH'))
+                      t: t,
+                },
+                (v) {
+                  type = v;
+                  resolve = false;
+                },
+              ),
               if (type != 'MATCH')
                 field(
                   tr('内容'),

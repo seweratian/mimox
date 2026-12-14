@@ -983,7 +983,9 @@ class _HealthAlert extends StatelessWidget {
                   s.fault != null
                       ? '${s.fault!.code}: ${s.fault!.message}'
                       : s.systemProxy.needsRepair
-                      ? tr('另一个程序修改了系统代理，MimoX 没有覆盖它。')
+                      ? (c.forceSystemProxy
+                            ? tr('VPN 权限被其他应用接管或已撤销。')
+                            : tr('另一个程序修改了系统代理，MimoX 没有覆盖它。'))
                       : tr('MimoX 正在核对实际状态'),
                   style: TextStyle(color: m.bad, fontSize: 13),
                 ),
@@ -1001,7 +1003,7 @@ class _HealthAlert extends StatelessWidget {
               onPressed: c.busy
                   ? null
                   : () => c.repairSystemProxy(restore: true),
-              child: Text(tr('恢复原代理')),
+              child: Text(c.forceSystemProxy ? tr('释放 VPN') : tr('恢复原代理')),
             ),
         ],
       ),
@@ -1102,7 +1104,13 @@ class V3ProStats extends StatelessWidget {
         Icons.alt_route_rounded,
         tr('出站模式'),
         modeLabel,
-        c.sessionSnapshot?.systemProxy.observed == 'on' ? tr('系统代理已开启') : null,
+        c.sessionSnapshot?.systemProxy.observed == 'on'
+            ? (c.forceSystemProxy
+                  ? tr('VPN 已开启')
+                  : c.remote
+                  ? tr('网关接管已开启')
+                  : tr('系统代理已开启'))
+            : null,
       ),
       _Stat(
         Icons.developer_board_rounded,

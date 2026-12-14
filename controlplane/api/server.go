@@ -206,7 +206,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		capabilities = s.coordinator.CapabilitiesWithContext(r.Context())
 	}
 	operations := []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
-		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode", "session.setSystemProxy", "session.repairSystemProxy", "session.set_privileged",
+		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode",
 		"webdav.test",
 		"webdav.list",
 		"webdav.upload",
@@ -216,10 +216,6 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"backup.export", "backup.import",
 		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set",
 		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node",
-		"proxifierRule.list",
-		"proxifierRule.upsert",
-		"proxifierRule.delete",
-		"proxifierRule.reorder",
 		"rule.list",
 		"rule.upsert",
 		"rule.delete",
@@ -229,6 +225,16 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"addition.delete",
 		"compile.raw", "diagnostics.export", "geodata.status", "geodata.update", "system.versions", "session.logs", "dns_guard.status", "node.location",
 		"node.detail", "node.archive", "node.delete", "node.export"}
+	if s.coordinator == nil || capabilities.SystemProxySupported {
+		operations = append(operations, "session.repairSystemProxy")
+		if s.coordinator == nil || !s.coordinator.CaptureCoupled() {
+			operations = append(operations, "session.setSystemProxy")
+		}
+	}
+	if s.coordinator == nil || capabilities.Privileged != nil {
+		operations = append(operations, "session.set_privileged",
+			"proxifierRule.list", "proxifierRule.upsert", "proxifierRule.delete", "proxifierRule.reorder")
+	}
 	if runtime.GOOS == "linux" {
 		operations = append(operations, "settings.routingMark")
 	}

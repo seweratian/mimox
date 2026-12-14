@@ -936,8 +936,6 @@ const en = <String, String>{
   "每行一个，留空 = 默认": "One per line, empty = default",
   "局域网认证": "LAN authentication",
   "已保存": "Saved",
-  "enable: false 会让 Android 无法解析域名":
-      "enable: false would stop Android from resolving names",
   "总是使用下面的 DNS": "Always use the DNS below",
   "订阅自带的 DNS 设置会被替换": "The subscription's own DNS settings are replaced",
   "订阅自带 DNS 时用订阅的；没有时（节点库、Base64 订阅、借用规则）用下面的": "Subscriptions with their own DNS keep it; others (node library, Base64, borrowed rules) use the one below",
@@ -1166,4 +1164,39 @@ const en = <String, String>{
   '已请求卸载服务，请在授权窗口确认。':
       'Service uninstall requested. Confirm in the administrator prompt.',
   '服务卸载未启动，请检查授权和安装文件。': 'Could not start service uninstall. Check permissions and installed files.',
+  '跟随「DNS」': 'Follow "DNS"',
+  'enable: false 会导致无法解析域名': 'enable: false prevents domain resolution',
+  '配置会先保存，安装 mimox-svc 服务并开启 TUN 后生效': 'Settings are saved now and take effect after installing mimox-svc and enabling TUN',
+  'VPN 接管': 'VPN takeover',
+  'VPN 权限被其他应用接管或已撤销，请选择如何处理：':
+      'VPN permission was taken over or revoked. Choose how to proceed:',
+  'VPN 权限被其他应用接管或已撤销。': 'VPN permission was taken over or revoked.',
+  '释放 VPN': 'Release VPN',
+  'VPN 已开启': 'VPN enabled',
+  '网关接管已开启': 'Gateway capture enabled',
+  'mihomo 的 {0} 不支持 XHTTP': 'mihomo does not support XHTTP for {0}',
+  'Xray 没有 {0} 出站': 'Xray has no {0} outbound',
+  'MimoX 只用 mihomo 运行 {0} 节点': 'MimoX runs {0} nodes on mihomo only',
+  'Xray 不支持 HTTP/2 传输，请用 mihomo 运行':
+      'Xray does not support HTTP/2 transport; run on mihomo',
+  'Xray 不支持 Shadowsocks 插件，请用 mihomo 运行':
+      'Xray does not support Shadowsocks plugins; run on mihomo',
+  'Xray 不支持 AmneziaWG 混淆参数，只能用 mihomo 运行':
+      'Xray does not support AmneziaWG options; run on mihomo',
+  '前置代理只能由 mihomo 串联，Xray 运行时会绕过它':
+      'Front proxy chaining is only supported by mihomo',
+  'Xray 要求带宽至少 0.5 Mbps': 'Xray requires bandwidth of at least 0.5 Mbps',
+  'Xray 已不支持跳过证书验证，可以改填证书指纹': 'Xray no longer supports skipping certificate verification; use a pinned SHA-256 fingerprint instead',
+  'Xray 启用 ECH 时需要填写 SNI、ECH 查询域名或静态配置':
+      'Xray ECH requires an SNI, ECH query domain, or static config',
+  '此协议基于 UDP，前置代理仅支持 SOCKS5':
+      'This protocol uses UDP; front proxy supports SOCKS5 only',
+  '此协议基于 UDP，前置代理仅支持 SOCKS5；只能由 mihomo 运行': 'This protocol uses UDP; front proxy supports SOCKS5 only and runs on mihomo',
+  '{0} 节点固定使用 TLS': '{0} nodes always use TLS',
+  '不安全；Xray 已不支持，只能用 mihomo 运行。自签证书请改填证书指纹': 'Insecure; unsupported by Xray (mihomo only). Use a pinned certificate fingerprint for self-signed certs.',
+  'XHTTP 是 Xray 自己的传输方式，用 Xray 运行更可靠':
+      'XHTTP is Xray\'s native transport; Xray is more reliable',
+  '两个内核都能运行，mihomo 更省电': 'Both cores support this node; mihomo uses less power',
+  '推荐': 'Recommended',
+  '{0} 节点': '{0} nodes',
 };

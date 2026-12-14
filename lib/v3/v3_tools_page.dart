@@ -221,6 +221,7 @@ class _ToolsState extends State<ToolsPage> {
                       trailing: Text(switch (v.installed[e.key]) {
                         'unverified' => tr('未核验'),
                         'missing' => tr('未安装'),
+                        'embedded' => tr('内置'),
                         null => '—',
                         final tag => tag,
                       }),

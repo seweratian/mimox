@@ -71,7 +71,7 @@ class V3NodeFields extends StatelessWidget {
           SettingsGroup(
             children: [_switch('udp', tr('允许 UDP'), d.udp, (v) => d.udp = v)],
           ),
-        _group(tr('前置代理'), _front()),
+        if (d.mihomoOk) _group(tr('前置代理'), _front()),
       ],
     );
   }
@@ -253,7 +253,13 @@ class V3NodeFields extends StatelessWidget {
               : null,
         ),
       if (d.visionAllowed)
-        _switch('vision', tr('XTLS Vision 流控'), d.vision, (v) => d.vision = v),
+        _switch(
+          'vision',
+          tr('XTLS Vision 流控'),
+          d.vision,
+          (v) => d.vision = v,
+          subtitle: 'flow: xtls-rprx-vision',
+        ),
       if (p == NodeProto.socks5 || p == NodeProto.http)
         _switch('proxy-tls', 'TLS', d.proxyTls, (v) => d.proxyTls = v),
     ];
@@ -335,8 +341,16 @@ class V3NodeFields extends StatelessWidget {
                 ),
             ],
             selected: {d.sec},
-            onSelectionChanged: (v) => onChange(() => d.sec = v.first),
+            onSelectionChanged: (v) => onChange(() {
+              d.sec = v.first;
+              if (d.sec == NodeSec.reality) d.alpn = '';
+            }),
           ),
+        ),
+      if (!hasBuiltinTls(d.proto) && secs.length == 1)
+        ListTile(
+          dense: true,
+          title: Text(tr('{0} 节点固定使用 TLS', [d.proto.label])),
         ),
       if (d.usesTls || d.usesReality) ...[
         _text(
@@ -348,7 +362,7 @@ class V3NodeFields extends StatelessWidget {
         ),
         if (d.proto != NodeProto.hysteria2 && d.proto != NodeProto.tuic)
           _drop('fingerprint', tr('浏览器指纹'), d.fingerprint, [
-            ('', tr('（不设置）')),
+            if (!d.usesReality) ('', tr('（不设置）')),
             for (final f in fingerprints) (f, f),
           ], (v) => d.fingerprint = v),
       ],
@@ -368,7 +382,7 @@ class V3NodeFields extends StatelessWidget {
           hint: tr('十六进制，可不填'),
         ),
       ],
-      if (d.usesTls || d.usesReality)
+      if (d.usesTls || (lockProto && d.usesReality && d.alpn.trim().isNotEmpty))
         _text(
           'alpn',
           'ALPN',
@@ -386,13 +400,16 @@ class V3NodeFields extends StatelessWidget {
           (v) => d.pinSha256 = v,
           hint: tr('可不填'),
         ),
-        _switch(
-          'insecure',
-          tr('跳过证书验证'),
-          d.insecure,
-          (v) => d.insecure = v,
-          subtitle: tr('不安全，只在自签证书又不知道指纹时用'),
-        ),
+        if (d.insecureAllowed)
+          _switch(
+            'insecure',
+            tr('跳过证书验证'),
+            d.insecure,
+            (v) => d.insecure = v,
+            subtitle: d.insecure
+                ? tr('不安全；Xray 已不支持，只能用 mihomo 运行。自签证书请改填证书指纹')
+                : tr('不安全，只在自签证书又不知道指纹时用'),
+          ),
         _switch(
           'ech',
           tr('启用 ECH（加密 SNI）'),
@@ -408,6 +425,7 @@ class V3NodeFields extends StatelessWidget {
             tr('ECH 查询域名（可不填）'),
             d.echQueryServerName,
             (v) => d.echQueryServerName = v,
+            hint: 'cloudflare-ech.com',
           ),
           _text(
             'ech-config',
@@ -440,20 +458,18 @@ class V3NodeFields extends StatelessWidget {
   ];
 
   List<Widget> _hysteria() => [
-    _text(
-      'hop-ports',
-      tr('端口跳跃（可不填）'),
-      d.hopPorts,
-      (v) => d.hopPorts = v,
-      hint: '20000-30000',
-    ),
-    _text(
-      'hop-interval',
-      tr('跳跃间隔（秒，可不填）'),
-      d.hopInterval,
-      (v) => d.hopInterval = v,
-      hint: tr('如 30 或 30-60；需要端口跳跃'),
-    ),
+    _text('hop-ports', tr('端口跳跃（可不填）'), d.hopPorts, (v) {
+      d.hopPorts = v;
+      if (v.trim().isEmpty) d.hopInterval = '';
+    }, hint: '20000-30000'),
+    if (d.hopPorts.trim().isNotEmpty || d.hopInterval.trim().isNotEmpty)
+      _text(
+        'hop-interval',
+        tr('跳跃间隔（秒，可不填）'),
+        d.hopInterval,
+        (v) => d.hopInterval = v,
+        hint: tr('如 30 或 30-60；需要端口跳跃'),
+      ),
     _text(
       'obfs-password',
       tr('混淆密码 salamander（可不填）'),
@@ -612,51 +628,61 @@ class V3NodeFields extends StatelessWidget {
     ),
   ];
 
-  List<Widget> _front() => [
-    _drop('front-type', tr('前置代理'), d.frontType, [
-      for (final t in frontProxyTypes)
-        (
-          t,
-          switch (t) {
-            '' => tr('（不使用）'),
-            'https' => 'HTTPS',
-            'socks5' => 'SOCKS5',
-            _ => 'HTTP',
-          },
+  List<Widget> _front() {
+    final types = d.requiresUdpFront ? const ['', 'socks5'] : frontProxyTypes;
+    return [
+      _drop('front-type', tr('前置代理'), d.frontType, [
+        for (final t in types)
+          (
+            t,
+            switch (t) {
+              '' => tr('（不使用）'),
+              'https' => 'HTTPS',
+              'socks5' => 'SOCKS5',
+              _ => 'HTTP',
+            },
+          ),
+      ], (v) => d.frontType = v),
+      if (d.frontType.isNotEmpty) ...[
+        _text(
+          'front-server',
+          tr('前置代理地址'),
+          d.frontServer,
+          (v) => d.frontServer = v,
+          hint: tr('域名或 IP'),
         ),
-    ], (v) => d.frontType = v),
-    if (d.frontType.isNotEmpty) ...[
-      _text(
-        'front-server',
-        tr('前置代理地址'),
-        d.frontServer,
-        (v) => d.frontServer = v,
-        hint: tr('域名或 IP'),
+        _text(
+          'front-port',
+          tr('前置代理端口'),
+          d.frontPort,
+          (v) => d.frontPort = v,
+          number: true,
+        ),
+        _text(
+          'front-user',
+          tr('用户名（可不填）'),
+          d.frontUser,
+          (v) => d.frontUser = v,
+        ),
+        _text(
+          'front-password',
+          tr('密码（可不填）'),
+          d.frontPassword,
+          (v) => d.frontPassword = v,
+          secret: true,
+        ),
+      ],
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+        child: Text(
+          d.requiresUdpFront
+              ? tr('此协议基于 UDP，前置代理仅支持 SOCKS5；只能由 mihomo 运行')
+              : tr('只有这个节点先经过前置代理再连服务器；只能由 mihomo 运行'),
+          style: const TextStyle(fontSize: 12.5),
+        ),
       ),
-      _text(
-        'front-port',
-        tr('前置代理端口'),
-        d.frontPort,
-        (v) => d.frontPort = v,
-        number: true,
-      ),
-      _text('front-user', tr('用户名（可不填）'), d.frontUser, (v) => d.frontUser = v),
-      _text(
-        'front-password',
-        tr('密码（可不填）'),
-        d.frontPassword,
-        (v) => d.frontPassword = v,
-        secret: true,
-      ),
-    ],
-    Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-      child: Text(
-        tr('只有这个节点先经过前置代理再连服务器；只能由 mihomo 运行'),
-        style: const TextStyle(fontSize: 12.5),
-      ),
-    ),
-  ];
+    ];
+  }
 }
 
 /// A private key in PEM: masked on one line until shown, then the whole

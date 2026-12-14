@@ -548,3 +548,9 @@ func (a *Adapter) StreamLogs(ctx context.Context, id string, emit func(string, s
 
 // GeoDirectory returns the private home passed to the stock engine.
 func (a *Adapter) GeoDirectory() string { return a.home }
+
+// InstalledVersions reports that Android links mihomo and bundles libxray.so
+// inside the APK rather than verifying external desktop executables.
+func (a *Adapter) InstalledVersions() map[string]string {
+	return map[string]string{"mihomo": "embedded", "xray": "embedded"}
+}

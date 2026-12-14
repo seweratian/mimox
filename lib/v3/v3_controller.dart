@@ -299,14 +299,17 @@ class V3Controller extends ChangeNotifier {
   }
 
   /// The system proxy chosen: what the session requests while live, the
-  /// pre-selection otherwise.
+  /// pre-selection otherwise (only when this platform supports system proxy).
   bool get wantSystemProxy => live
       ? sessionSnapshot?.systemProxy.requested ?? false
-      : _preSystemProxy ?? false;
+      : capabilities.systemProxySupported && (_preSystemProxy ?? false);
 
   /// The privileged mode chosen while disconnected (`off`, `tun`,
   /// `tun_only` or `proxify`).
-  String get preselectedPrivileged => _prePrivileged ?? 'off';
+  String get preselectedPrivileged {
+    if (localCapture == null) return 'off';
+    return _prePrivileged ?? 'off';
+  }
 
   /// Chooses the system proxy for the next start.
   void preselectSystemProxy(bool on) {
@@ -625,6 +628,12 @@ class V3Controller extends ChangeNotifier {
   }) async {
     final start = !live;
     final pre = _prePrivileged;
+    final canUsePrePriv =
+        start &&
+        localCapture != null &&
+        pre != null &&
+        ((pre == 'proxify' && canProxify) ||
+            ((pre == 'tun' || pre == 'tun_only') && canTun));
     await _ensureVpnConsent();
     await _submitCommand(
       start ? 'start' : 'switch',
@@ -632,12 +641,12 @@ class V3Controller extends ChangeNotifier {
         profileId: profileId,
         systemProxy: forceSystemProxy
             ? true
-            : systemProxy ?? (start ? _preSystemProxy : null),
+            : systemProxy ??
+                  (start && capabilities.systemProxySupported
+                      ? _preSystemProxy
+                      : null),
         privileged:
-            privileged ??
-            (start && pre != null && pre != 'off'
-                ? await _captureIntent(pre)
-                : null),
+            privileged ?? (canUsePrePriv ? await _captureIntent(pre) : null),
       ),
     );
   }

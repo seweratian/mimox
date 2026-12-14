@@ -208,7 +208,7 @@ class _DnsPageState extends State<DnsPage> {
     try {
       final dns = parseDnsText(_dns.text);
       if (dns['enable'] == false) {
-        throw FormatException(tr('enable: false 会让 Android 无法解析域名'));
+        throw FormatException(tr('enable: false 会导致无法解析域名'));
       }
       setState(() => _dnsError = null);
       await _save({
@@ -244,7 +244,9 @@ class _DnsPageState extends State<DnsPage> {
       final st = _DnsSettings(widget.c);
       return Scaffold(
         appBar: AppBar(
-          title: Text(widget.c.canTun ? tr('DNS 与 TUN') : tr('DNS')),
+          title: Text(
+            widget.c.localCapture != null ? tr('DNS 与 TUN') : tr('DNS'),
+          ),
         ),
         body: AdaptiveListView(
           padding: const EdgeInsets.only(bottom: 32),
@@ -341,8 +343,18 @@ class _DnsPageState extends State<DnsPage> {
                 await _save({'sniffer': v});
               },
             ),
-            if (widget.c.canTun) ...[
+            if (widget.c.localCapture != null) ...[
               const SectionTitle('TUN'),
+              if (!widget.c.canTun)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    tr('配置会先保存，安装 mimox-svc 服务并开启 TUN 后生效'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               ListTile(
                 title: Text(tr('协议栈')),
                 trailing: MimoDropdown<String>(

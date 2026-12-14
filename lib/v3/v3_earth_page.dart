@@ -506,25 +506,53 @@ class _BottomPanel extends StatelessWidget {
                 children: [
                   Expanded(
                     child: dense
-                        ? InkWell(
-                            onTap: c.homeLeaves.isEmpty
-                                ? null
-                                : () => showV3NodePicker(context, c),
-                            child: Text(
-                              leaf ?? c.homePlaceholder,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
+                        ? Material(
+                            color: Colors.white.withValues(alpha: 0.06),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(
+                                color: Colors.white.withValues(alpha: 0.12),
+                              ),
+                            ),
+                            child: InkWell(
+                              key: const Key('v3-earth-current-node'),
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: c.homeLeaves.isEmpty
+                                  ? null
+                                  : () => showV3NodePicker(context, c),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        leaf ?? c.homePlaceholder,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                    if (c.homeLeaves.isNotEmpty) ...[
+                                      const SizedBox(width: 6),
+                                      Icon(
+                                        Icons.unfold_more_rounded,
+                                        size: 16,
+                                        color: Colors.white.withValues(
+                                          alpha: 0.72,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ),
                           )
-                        : InkWell(
-                            onTap: c.homeLeaves.isEmpty
-                                ? null
-                                : () => showV3NodePicker(context, c),
-                            child: _CurrentNode(c: c, leaf: leaf),
-                          ),
+                        : _CurrentNode(c: c, leaf: leaf),
                   ),
                   const SizedBox(width: 12),
                   _Orb(c: c, size: dense ? 58 : 84),
@@ -580,8 +608,10 @@ class _CurrentNode extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
-    final r = leaf == null ? null : regionOf(leaf!);
-    return Row(
+    final r = leaf == null ? null : _nodeRegion(c, leaf!);
+    final count = c.homeLeaves.length;
+    final canPick = count > 0;
+    final content = Row(
       children: [
         _CodeBadge(r?.code ?? '··'),
         const SizedBox(width: 12),
@@ -619,7 +649,58 @@ class _CurrentNode extends StatelessWidget {
             ],
           ),
         ),
+        if (canPick) ...[
+          const SizedBox(width: 8),
+          Container(
+            key: const Key('v3-earth-expand-nodes'),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  tr('{0} 节点', [count]),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.82),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.unfold_more_rounded,
+                  size: 15,
+                  color: Colors.white.withValues(alpha: 0.78),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
+    );
+    return Material(
+      color: canPick
+          ? Colors.white.withValues(alpha: 0.04)
+          : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: canPick
+            ? BorderSide(color: Colors.white.withValues(alpha: 0.09))
+            : BorderSide.none,
+      ),
+      child: InkWell(
+        key: const Key('v3-earth-current-node'),
+        borderRadius: BorderRadius.circular(16),
+        onTap: canPick ? () => showV3NodePicker(context, c) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: content,
+        ),
+      ),
     );
   }
 }
@@ -874,7 +955,12 @@ class _SidePanel extends StatelessWidget {
                         ],
                       ),
                     ),
-                    DelayPill(best(r.nodes)),
+                    DelayPill(
+                      best(r.nodes),
+                      key: Key('v3-earth-region-probe-${r.id}'),
+                      testing: r.nodes.any(c.testing.contains),
+                      onTap: c.canProbe ? () => c.testMany(r.nodes) : null,
+                    ),
                   ],
                 ),
               ),

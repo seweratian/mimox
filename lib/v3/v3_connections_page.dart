@@ -50,8 +50,10 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                 conn.chains.any((ch) => ch.toLowerCase().contains(q)) ||
                 conn.processPath.toLowerCase().contains(q);
           }).toList();
+    final showPrograms = !c.remote && c.hostBridge == null;
+    final activeView = showPrograms ? view : 'all';
     final byPath = <String, List<V3Connection>>{};
-    if (view == 'programs') {
+    if (activeView == 'programs') {
       for (final conn in filtered) {
         (byPath[conn.processPath] ??= []).add(conn);
       }
@@ -80,24 +82,25 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
             onCloseAll: !canClose || all.isEmpty ? null : c.closeAllConnections,
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: SlidingSegments<String>(
-            height: 34,
-            radius: 12,
-            fontSize: 13,
-            segments: [
-              Segment('all', tr('全部连接'), icon: Icons.link),
-              Segment('programs', tr('按程序'), icon: Icons.apps_rounded),
-            ],
-            selected: view,
-            onChanged: (v) => setState(() => view = v),
+        if (showPrograms)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: SlidingSegments<String>(
+              height: 34,
+              radius: 12,
+              fontSize: 13,
+              segments: [
+                Segment('all', tr('全部连接'), icon: Icons.link),
+                Segment('programs', tr('按程序'), icon: Icons.apps_rounded),
+              ],
+              selected: activeView,
+              onChanged: (v) => setState(() => view = v),
+            ),
           ),
-        ),
         Expanded(
           child: filtered.isEmpty
               ? Empty(Icons.swap_vert_rounded, tr('暂无匹配连接'))
-              : view == 'programs'
+              : activeView == 'programs'
               ? ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   itemCount: paths.length,
@@ -363,7 +366,7 @@ Future<void> _createRuleFromConn(
     options.add((tr('目标 IP'), 'IP-CIDR,$ip$suffix,no-resolve'));
   }
   final proc = conn.processPath.split(RegExp(r'[\\/]')).last.trim();
-  if (proc.isNotEmpty) {
+  if (proc.isNotEmpty && !c.remote && c.hostBridge == null) {
     options.add((tr('进程名'), 'PROCESS-NAME,$proc'));
   }
   if (options.isEmpty) {

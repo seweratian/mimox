@@ -263,7 +263,9 @@ class AdvancedSettingsPage extends StatelessWidget {
           tr('域名嗅探'),
           tr('从 TLS / HTTP / QUIC 里读出真实域名，让域名规则对 IP 连接也生效'),
           _K.flag,
-          defaultLabel: tr('跟随「DNS 与 TUN」'),
+          defaultLabel: c.localCapture != null
+              ? tr('跟随「DNS 与 TUN」')
+              : tr('跟随「DNS」'),
         ),
         _Item(
           'sniffer.override-destination',
@@ -331,7 +333,7 @@ class AdvancedSettingsPage extends StatelessWidget {
         ),
       ],
     ),
-    if (c.hostBridge != null || c.localCapture != null)
+    if (c.hostBridge != null)
       (
         tr('TUN'),
         Icons.vpn_lock_rounded,
@@ -528,8 +530,10 @@ class AdvancedSettingsPage extends StatelessWidget {
                 LanSharingTile(c),
                 ListTile(
                   leading: icon(Icons.dns_rounded, Mimo.indigo),
-                  title: Text(c.canTun ? tr('DNS 与 TUN') : tr('DNS')),
-                  subtitle: c.canTun
+                  title: Text(
+                    c.localCapture != null ? tr('DNS 与 TUN') : tr('DNS'),
+                  ),
+                  subtitle: c.localCapture != null
                       ? Text(tr('整段 DNS 配置、域名嗅探模板、TUN 协议栈和 MTU'))
                       : null,
                   trailing: const Icon(Icons.chevron_right_rounded),

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/l10n.dart';
 import '../ui/adaptive.dart';
 import '../ui/common.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart' show SettingsGroup;
 import 'v3_client.dart';
 import 'v3_controller.dart';
@@ -54,6 +55,10 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
   void _change(void Function() f) => setState(() {
     f();
     d.normalize();
+    if ((_engine == 'mihomo' && !d.mihomoOk) ||
+        (_engine == 'xray' && !d.xrayOk)) {
+      _engine = 'auto';
+    }
     _refused = null;
   });
 
@@ -125,26 +130,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
             lockProto: editing != null,
           ),
           if (editing == null) ...[
-            RadioGroup<String>(
-              groupValue: _engine,
-              onChanged: (v) => setState(() => _engine = v ?? 'auto'),
-              child: SettingsGroup(
-                title: tr('运行内核'),
-                children: [
-                  for (final (e, title, sub) in [
-                    ('auto', tr('自动'), tr('由 MimoX 按节点参数选择内核')),
-                    ('mihomo', 'mihomo', tr('内置内核，省电，支持的协议最多')),
-                    ('xray', 'Xray', tr('由 Xray 插件运行，Xray 的新特性最全')),
-                  ])
-                    RadioListTile<String>(
-                      key: Key('v3-node-engine-$e'),
-                      value: e,
-                      title: Text(title),
-                      subtitle: Text(sub),
-                    ),
-                ],
-              ),
-            ),
+            _engines(context),
             SettingsGroup(
               title: tr('自建节点'),
               children: [
@@ -197,6 +183,76 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _engines(BuildContext context) {
+    final m = Mimo.of(context);
+    final rec = d.recommended;
+    final effectiveEngine =
+        (_engine == 'mihomo' && !d.mihomoOk) || (_engine == 'xray' && !d.xrayOk)
+        ? 'auto'
+        : _engine;
+    final why = rec == 'xray' && d.mihomoOk
+        ? tr('XHTTP 是 Xray 自己的传输方式，用 Xray 运行更可靠')
+        : rec == 'mihomo' && d.xrayOk
+        ? tr('两个内核都能运行，mihomo 更省电')
+        : null;
+    Widget tile(
+      String e,
+      String title,
+      String sub, {
+      bool recommended = false,
+    }) => RadioListTile<String>(
+      key: Key('v3-node-engine-$e'),
+      value: e,
+      title: Row(
+        children: [
+          Text(title),
+          if (recommended) ...[
+            const SizedBox(width: 8),
+            Tag(tr('推荐'), color: Mimo.violet),
+          ],
+        ],
+      ),
+      subtitle: Text(sub),
+    );
+    return RadioGroup<String>(
+      groupValue: effectiveEngine,
+      onChanged: (v) => setState(() => _engine = v ?? 'auto'),
+      child: SettingsGroup(
+        title: tr('运行内核'),
+        children: [
+          tile('auto', tr('自动'), tr('由 MimoX 按节点参数选择内核')),
+          if (d.mihomoOk)
+            tile(
+              'mihomo',
+              'mihomo',
+              tr('内置内核，省电，支持的协议最多'),
+              recommended: rec == 'mihomo',
+            ),
+          if (d.xrayOk)
+            tile(
+              'xray',
+              'Xray',
+              tr('由 Xray 插件运行，Xray 的新特性最全'),
+              recommended: rec == 'xray',
+            ),
+          if (why != null || !d.mihomoOk || !d.xrayOk)
+            Container(
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Text(
+                [
+                  ?why,
+                  if (!d.mihomoOk) d.mihomoBlocker!,
+                  if (!d.xrayOk && d.mihomoOk) d.xrayBlocker!,
+                ].join('\n'),
+                style: TextStyle(color: m.muted, fontSize: 12.5),
+              ),
+            ),
+        ],
       ),
     );
   }
