@@ -7,12 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
 	"github.com/seweratian/mimox/controlplane/compiler"
-	"github.com/seweratian/mimox/controlplane/session"
-	"go.yaml.in/yaml/v3"
 )
 
 type probeHost interface {
@@ -23,9 +20,12 @@ type probeHost interface {
 // interface, system proxy or controller is opened for a measurement.
 func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, url string, timeout int) (int, error) {
 	host, ok := a.bridge.(probeHost)
-	spec := r.ProxySpec(name)
-	if !ok || spec == nil || !slices.Contains(r.Nodes, name) || spec["dialer-proxy"] != nil {
-		return 0, errors.New("not a standalone proxy")
+	if !ok {
+		return 0, errors.New("probe unavailable")
+	}
+	spec, sidecar, err := stockengine.ProbeOutbound(ctx, r, name)
+	if err != nil {
+		return 0, err
 	}
 	dir, err := os.MkdirTemp(a.home, "probe-")
 	if err != nil {
@@ -34,22 +34,9 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, url
 	defer os.RemoveAll(dir)
 	input, output := filepath.Join(dir, "request"), filepath.Join(dir, "reply")
 	xray, port := "", ""
-	if slices.Contains(r.XrayRunIDs, r.NodeIDByName[name]) {
-		// Never probe the placeholder SOCKS port used by the compile preview.
-		hosted, err := stockengine.RenderHosted(ctx, session.Candidate{PlanID: *r.PlanID, Plan: r.Plan, Bindings: r.Bindings, Unbound: r.Unbound})
-		if err != nil {
-			return 0, err
-		}
-		var cfg map[string]any
-		if err = yaml.Unmarshal(hosted.Mihomo, &cfg); err != nil {
-			return 0, err
-		}
-		spec = (compiler.Result{Config: cfg}).ProxySpec(name)
-		if spec == nil || spec["type"] != "socks5" || spec["server"] != "127.0.0.1" || len(hosted.Xray) == 0 {
-			return 0, errors.New("invalid probe binding")
-		}
+	if len(sidecar) > 0 {
 		xray, port = filepath.Join(dir, "xray.json"), fmt.Sprint(spec["port"])
-		if err = os.WriteFile(xray, hosted.Xray, 0600); err != nil {
+		if err = os.WriteFile(xray, sidecar, 0600); err != nil {
 			return 0, err
 		}
 	}

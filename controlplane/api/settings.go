@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -309,7 +308,7 @@ func (p preferences) compile(ctx context.Context, store *catalog.Store, profileI
 		return compiler.Result{}, err
 	}
 	m := p.managed.ManagedSettings
-	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run, LibraryPicker: runtime.GOOS == "android"})
+	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run, LibraryPicker: true})
 }
 
 // Plan freezes the current catalog and settings for a session deployment.

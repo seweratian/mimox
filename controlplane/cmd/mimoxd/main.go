@@ -132,6 +132,9 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	if err != nil {
 		return err
 	}
+	if err := seedGeo(engine.GeoDirectory()); err != nil {
+		return fmt.Errorf("install bundled geodata: %w", err)
+	}
 	captureAdapter := injected
 	if captureAdapter == nil {
 		captureAdapter, err = newCapture(*captureMode, dir, flags, gateway, engine)

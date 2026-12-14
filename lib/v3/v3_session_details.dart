@@ -21,7 +21,7 @@ class V3SessionDetails extends StatelessWidget {
     final active = s.active;
     final proxy = s.systemProxy;
     final privileged = s.privileged;
-    final privCaps = c.capabilities.privileged;
+    final privCaps = c.localCapture;
     final supported = c.capabilities.systemProxySupported;
     final profile = c.profiles.where((p) => p.id == active?.profileId);
     return Column(
@@ -115,7 +115,10 @@ class V3SessionDetails extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        if (privCaps != null)
+        if (privCaps != null &&
+            (privCaps.canTun ||
+                privCaps.canProxify ||
+                privileged?.requested == true))
           _PrivilegedSection(
             key: const Key('v3-privileged-section'),
             controller: c,
@@ -123,59 +126,65 @@ class V3SessionDetails extends StatelessWidget {
             resource: privileged,
             active: active != null,
           ),
-        V3Section(
-          title: c.remote ? tr('网关接管 / 系统代理') : tr('系统代理'),
-          children: [
-            SwitchListTile(
-              key: const Key('v3-sysproxy-switch'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(c.remote ? tr('开启路由器的网关接管') : tr('设置为系统代理')),
-              subtitle: Text(
-                c.forceSystemProxy
-                    ? tr('Android VPN 模式下自动接管系统流量')
-                    : c.remote && supported
-                    ? tr('作用于远程路由器，不影响本机')
-                    : supported
-                    ? tr('连接后让浏览器等程序经由 MimoX')
-                    : tr('这个平台暂不支持由 MimoX 设置系统代理'),
+        if ((supported &&
+                !c.forceSystemProxy &&
+                c.allows('session.setSystemProxy')) ||
+            proxy.needsRepair)
+          V3Section(
+            title: c.remote ? tr('网关接管 / 系统代理') : tr('系统代理'),
+            children: [
+              SwitchListTile(
+                key: const Key('v3-sysproxy-switch'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(c.remote ? tr('开启路由器的网关接管') : tr('设置为系统代理')),
+                subtitle: Text(
+                  c.forceSystemProxy
+                      ? tr('Android VPN 模式下自动接管系统流量')
+                      : c.remote && supported
+                      ? tr('作用于远程路由器，不影响本机')
+                      : supported
+                      ? tr('连接后让浏览器等程序经由 MimoX')
+                      : tr('这个平台暂不支持由 MimoX 设置系统代理'),
+                ),
+                value: proxy.requested,
+                onChanged:
+                    c.forceSystemProxy ||
+                        !supported ||
+                        active == null ||
+                        c.busy ||
+                        !c.allows('session.setSystemProxy')
+                    ? null
+                    : c.setSystemProxy,
               ),
-              value: proxy.requested,
-              onChanged:
-                  c.forceSystemProxy ||
-                      !supported ||
-                      active == null ||
-                      c.busy ||
-                      !c.allows('session.setSystemProxy')
-                  ? null
-                  : c.setSystemProxy,
-            ),
-            if (proxy.needsRepair || s.fault?.code == 'ExternalConflict') ...[
-              const SizedBox(height: 8),
-              Text(tr('另一个程序修改了系统代理，MimoX 没有覆盖它。请选择如何处理：')),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton(
-                    key: const Key('v3-repair-restore'),
-                    onPressed: c.busy || !c.allows('session.repairSystemProxy')
-                        ? null
-                        : () => c.repairSystemProxy(restore: true),
-                    child: Text(tr('恢复原代理')),
-                  ),
-                  OutlinedButton(
-                    key: const Key('v3-repair-keep'),
-                    onPressed: c.busy || !c.allows('session.repairSystemProxy')
-                        ? null
-                        : () => c.repairSystemProxy(restore: false),
-                    child: Text(tr('保留当前')),
-                  ),
-                ],
-              ),
+              if (proxy.needsRepair || s.fault?.code == 'ExternalConflict') ...[
+                const SizedBox(height: 8),
+                Text(tr('另一个程序修改了系统代理，MimoX 没有覆盖它。请选择如何处理：')),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton(
+                      key: const Key('v3-repair-restore'),
+                      onPressed:
+                          c.busy || !c.allows('session.repairSystemProxy')
+                          ? null
+                          : () => c.repairSystemProxy(restore: true),
+                      child: Text(tr('恢复原代理')),
+                    ),
+                    OutlinedButton(
+                      key: const Key('v3-repair-keep'),
+                      onPressed:
+                          c.busy || !c.allows('session.repairSystemProxy')
+                          ? null
+                          : () => c.repairSystemProxy(restore: false),
+                      child: Text(tr('保留当前')),
+                    ),
+                  ],
+                ),
+              ],
             ],
-          ],
-        ),
+          ),
       ],
     );
   }
@@ -207,21 +216,15 @@ class _PrivilegedSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = v3PrivilegedMode(resource);
     final scheme = Theme.of(context).colorScheme;
-    final canTun = caps.serviceAvailable && caps.tunSupported && active;
-    final canProxify =
-        caps.serviceAvailable &&
-        caps.proxifierSupported &&
-        caps.ndisAvailable &&
-        active;
     final canOff = active || current != 'off';
     final modes = [
       ('off', tr('关闭'), canOff),
-      ('tun', tr('全局 TUN'), canTun),
-      ('tun_only', tr('仅规则进程 TUN'), canTun),
-      ('proxify', tr('进程代理 (NDIS)'), canProxify),
+      if (caps.canTun) ('tun', tr('全局 TUN'), active),
+      if (caps.canTun) ('tun_only', tr('仅规则进程 TUN'), active),
+      if (caps.canProxify) ('proxify', tr('进程代理 (NDIS)'), active),
     ];
     return V3Section(
-      title: tr('特权流量接管（TUN / 进程代理）'),
+      title: tr('特权流量接管'),
       children: [
         Text(
           caps.serviceAvailable
@@ -230,12 +233,7 @@ class _PrivilegedSection extends StatelessWidget {
                 ])
               : tr('服务状态：不可用（{0}）', [_reasonHint(caps.reason)]),
         ),
-        if (caps.serviceAvailable)
-          Text(
-            caps.ndisAvailable
-                ? tr('NDIS 驱动：已就绪')
-                : tr('NDIS 驱动：未检测到（进程代理不可用）'),
-          ),
+        if (caps.canProxify) Text(tr('NDIS 驱动：已就绪')),
         if (caps.reason.isNotEmpty && caps.serviceAvailable)
           Text(_reasonHint(caps.reason), style: TextStyle(color: scheme.error)),
         if (resource?.reason != null &&

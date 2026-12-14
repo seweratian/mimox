@@ -18,8 +18,8 @@
 	},
 	"luci-app-mimox-admin": {
 		"description": "Manage MimoX settings and archive removed nodes",
-		"read": { "ubus": { "mimox": [ "settings", "detail" ] } },
-		"write": { "ubus": { "mimox": [ "settings_set", "archive" ] } }
+		"read": { "ubus": { "mimox": [ "settings", "detail", "groups" ] } },
+		"write": { "ubus": { "mimox": [ "settings_set", "archive", "delay" ] } }
 	},
 	"luci-app-mimox-backup": {
 		"description": "Export and restore MimoX backups, which contain subscription credentials",

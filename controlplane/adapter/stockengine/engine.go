@@ -28,6 +28,7 @@ const readyTime = 12 * time.Second
 type Adapter struct {
 	mihomo, xray      string
 	versions          binaryVersions
+	probeSlots        chan struct{}
 	home, deployments string
 
 	// life serializes side effects, and state protects only publication of the
@@ -81,7 +82,7 @@ func New(dataDir, mihomoBin, xrayBin string) (*Adapter, error) {
 		xrayBin = "xray"
 	}
 	return &Adapter{
-		mihomo: mihomoBin, xray: xrayBin,
+		mihomo: mihomoBin, xray: xrayBin, probeSlots: make(chan struct{}, 2),
 		home: filepath.Join(root, "mihomo"), deployments: filepath.Join(root, "session", "deployments"),
 	}, nil
 }
@@ -132,6 +133,12 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		WorkDir: a.home, MixedPort: res.mixed, ControllerAddr: res.controller, ControllerSecret: res.secret,
 		PrivilegedSocksPort: res.privPort, PrivilegedSocksUser: res.privUser, PrivilegedSocksPass: res.privPass,
 		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), ConfigSHA256: artifactDigest(res.mihomo),
+	}
+	if candidate.GlobalTarget != "" && d.Selections["GLOBAL"] == "" {
+		if d.Selections == nil {
+			d.Selections = make(map[string]string)
+		}
+		d.Selections["GLOBAL"] = candidate.GlobalTarget
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.mihomo); err != nil {
 		return session.Deployment{}, err

@@ -11,7 +11,6 @@ import '../ui/widgets.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_rules_page.dart';
-import 'v3_startup.dart';
 import 'v3_home_model.dart';
 
 /// The profile in use (or the one the button starts); tap to pick another.
@@ -113,8 +112,7 @@ class V3ProfileChip extends StatelessWidget {
       ),
     );
     if (id == null || id == current) return;
-    // Switches while live, as a profile card does; the library keeps the
-    // single node it runs.
+    // Switching profiles preserves the library’s preferred exit.
     final p = c.profiles.where((p) => p.id == id).firstOrNull;
     await c.useProfile(id, soloNode: p?.soloNode);
   }
@@ -335,7 +333,8 @@ class V3TakeoverModes extends StatelessWidget {
   static bool available(V3Controller c) =>
       !c.remote &&
       ((c.capabilities.systemProxySupported && !c.forceSystemProxy) ||
-          c.capabilities.privileged != null);
+          c.canTun ||
+          c.canProxify);
 
   @override
   Widget build(BuildContext context) {
@@ -346,13 +345,12 @@ class V3TakeoverModes extends StatelessWidget {
     final live = c.live;
     final idle = !c.busy && (s?.operation == null);
     final proxy = s?.systemProxy;
-    final caps = c.capabilities.privileged;
     final active = v3PrivilegedMode(s?.privileged);
     final r = s?.privileged;
     final want = live
         ? (r != null && r.requested ? _modeOf(r.target) : 'off')
         : c.preselectedPrivileged;
-    final canPriv = idle && c.allows('session.set_privileged') && caps != null;
+    final canPriv = idle && c.allows('session.set_privileged');
     final showSys = c.capabilities.systemProxySupported && !c.forceSystemProxy;
     final h = dense ? 24.0 : 34.0;
 
@@ -421,26 +419,14 @@ class V3TakeoverModes extends StatelessWidget {
           )
         : null;
     Widget? capture;
-    if (caps != null) {
-      // Windows runs 进程 through the Packet Filter driver: without it the
-      // pill explains what to install rather than falling back silently.
-      final procMode = caps.proxifierSupported ? 'proxify' : 'tun_only';
-      final procOk = procMode == 'proxify'
-          ? caps.serviceAvailable && caps.ndisAvailable
-          : caps.serviceAvailable && caps.tunSupported;
-      final tunOk = caps.serviceAvailable && caps.tunSupported;
+    if (c.canTun || c.canProxify) {
+      final procMode = c.canProxify ? 'proxify' : 'tun_only';
       final procWant = want == 'proxify' || want == 'tun_only';
       final procOn = active == 'proxify' || active == 'tun_only';
       void choose(String mode) =>
           live ? c.setPrivilegedMode(mode) : c.preselectPrivileged(mode);
-      VoidCallback? tap(bool chosen, bool ok, String mode, bool process) =>
-          !canPriv
-          ? null
-          : chosen
-          ? () => choose('off')
-          : ok
-          ? () => choose(mode)
-          : () => showV3CaptureGuide(context, caps, process: process);
+      VoidCallback? tap(bool chosen, String mode) =>
+          canPriv ? () => choose(chosen ? 'off' : mode) : null;
       final inner = BorderRadius.circular(dense ? 7 : 11);
       capture = Container(
         height: h,
@@ -454,25 +440,26 @@ class V3TakeoverModes extends StatelessWidget {
             Expanded(
               child: pill(
                 'proc',
-                tr('进程'),
+                c.canProxify ? tr('进程') : tr('仅规则进程 TUN'),
                 procWant,
                 procOn,
-                tap(procWant, procOk, procMode, true),
+                tap(procWant, procMode),
                 radius: inner,
                 framed: false,
               ),
             ),
-            Expanded(
-              child: pill(
-                'tun',
-                'TUN',
-                want == 'tun',
-                active == 'tun',
-                tap(want == 'tun', tunOk, 'tun', false),
-                radius: inner,
-                framed: false,
+            if (c.canTun)
+              Expanded(
+                child: pill(
+                  'tun',
+                  'TUN',
+                  want == 'tun',
+                  active == 'tun',
+                  tap(want == 'tun', 'tun'),
+                  radius: inner,
+                  framed: false,
+                ),
               ),
-            ),
           ],
         ),
       );
@@ -482,7 +469,7 @@ class V3TakeoverModes extends StatelessWidget {
         if (sys != null) Expanded(child: sys),
         if (sys != null && capture != null) const SizedBox(width: 8),
         if (capture != null) Expanded(flex: 2, child: capture),
-        if (capture != null && c.supports('proxifierRule.list'))
+        if (capture != null && c.canConfigureProcesses)
           Builder(
             builder: (context) => IconButton(
               tooltip: tr('选择程序'),
@@ -494,42 +481,4 @@ class V3TakeoverModes extends StatelessWidget {
       ],
     );
   }
-}
-
-/// Why 进程 or TUN cannot be chosen on this PC, and what to install.
-Future<void> showV3CaptureGuide(
-  BuildContext context,
-  V3PrivilegedCapabilities caps, {
-  required bool process,
-}) {
-  final (title, body) = !caps.serviceAvailable
-      ? (tr('需要安装 MimoX 服务'), serviceInstructions)
-      : process && caps.proxifierSupported && !caps.ndisAvailable
-      ? (
-          tr('进程代理需要 Windows Packet Filter 驱动'),
-          tr(
-            '进程代理用 Windows Packet Filter 驱动（ProxiFyre 也用它）接管选中的程序，不建虚拟网卡，其他程序照常直连。请从官方发布页 https://github.com/wiresock/ndisapi/releases 下载安装，装好后重新打开 MimoX。',
-          ),
-        )
-      : (
-          process ? tr('此设备不支持进程代理') : tr('此设备不支持 TUN'),
-          caps.reason.isEmpty
-              ? tr('已安装的服务不提供这种接管方式，请更新 MimoX 服务。')
-              : caps.reason,
-        );
-  return showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      key: const Key('v3-capture-guide'),
-      title: Text(title),
-      scrollable: true,
-      content: SelectableText(body),
-      actions: [
-        FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('知道了')),
-        ),
-      ],
-    ),
-  );
 }

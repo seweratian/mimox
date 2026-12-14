@@ -119,7 +119,7 @@ func TestLibraryPicksOwnNodesAndSoloNodeCompile(t *testing.T) {
 		t.Fatalf("reordered library: %v", got)
 	}
 
-	// 仅导入: an own node outside the library still lists, and runs alone.
+	// 仅导入: an own node outside the library still lists, and can be preferred without dropping existing picks.
 	var alone struct {
 		NodeIDs []ID `json:"nodeIds"`
 	}
@@ -129,8 +129,8 @@ func TestLibraryPicksOwnNodesAndSoloNodeCompile(t *testing.T) {
 		t.Fatalf("library detail: %+v", d)
 	}
 	call(t, s, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": lib, "soloNode": alone.NodeIDs[0]}, http.StatusOK, nil)
-	if got := previewNames(t, s, lib); len(got) != 1 || got[0] != "Own3" {
-		t.Fatalf("solo node runs alone: %v", got)
+	if got := previewNames(t, s, lib); len(got) != 4 || got[0] != "Own2" || got[1] != "SubB" || got[2] != "Own1" || got[3] != "Own3" {
+		t.Fatalf("preferred node preserves library: %v", got)
 	}
 	call(t, s, http.MethodGet, "/v1/profiles", nil, http.StatusOK, &list)
 	for _, p := range list {

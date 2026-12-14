@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -245,9 +244,7 @@ class _DnsPageState extends State<DnsPage> {
       final st = _DnsSettings(widget.c);
       return Scaffold(
         appBar: AppBar(
-          title: Text(
-            widget.c.hostBridge == null ? tr('DNS 与 TUN') : tr('DNS'),
-          ),
+          title: Text(widget.c.canTun ? tr('DNS 与 TUN') : tr('DNS')),
         ),
         body: AdaptiveListView(
           padding: const EdgeInsets.only(bottom: 32),
@@ -344,15 +341,10 @@ class _DnsPageState extends State<DnsPage> {
                 await _save({'sniffer': v});
               },
             ),
-            if (widget.c.hostBridge == null) ...[
+            if (widget.c.canTun) ...[
               const SectionTitle('TUN'),
               ListTile(
                 title: Text(tr('协议栈')),
-                subtitle: Text(
-                  (Platform.isAndroid && !widget.c.remote)
-                      ? tr('Android 的 VPN 固定使用 gVisor')
-                      : tr('桌面 TUN 模式在 M5 提供'),
-                ),
                 trailing: MimoDropdown<String>(
                   value: st.tunStack,
                   items: const [
@@ -360,18 +352,14 @@ class _DnsPageState extends State<DnsPage> {
                     DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
                     DropdownMenuItem(value: 'system', child: Text('System')),
                   ],
-                  onChanged: (Platform.isAndroid && !widget.c.remote)
-                      ? null
-                      : (v) async {
-                          await _save({'tunStack': v!});
-                        },
+                  onChanged: (v) async {
+                    await _save({'tunStack': v!});
+                  },
                 ),
               ),
               ListTile(
                 title: const Text('MTU'),
-                subtitle: Text(
-                  '${st.tunMtu}${(Platform.isAndroid && !widget.c.remote) ? tr(' · 修改后重新连接生效') : ''}',
-                ),
+                subtitle: Text('${st.tunMtu}'),
                 onTap: () async {
                   final v = await promptText(
                     context,

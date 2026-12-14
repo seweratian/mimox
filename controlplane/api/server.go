@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -224,8 +225,17 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"addition.list",
 		"addition.add",
 		"addition.delete",
-		"apps.scan", "compile.raw", "diagnostics.export", "geodata.status", "geodata.update", "system.versions", "session.logs", "dns_guard.status", "node.location",
+		"compile.raw", "diagnostics.export", "geodata.status", "geodata.update", "system.versions", "session.logs", "dns_guard.status", "node.location",
 		"node.detail", "node.archive", "node.delete", "node.export"}
+	if runtime.GOOS == "linux" {
+		operations = append(operations, "settings.routingMark")
+	}
+	if runtime.GOOS == "windows" {
+		operations = append(operations, "apps.scan")
+	}
+	if _, ok := s.runtime.(offlineProber); ok {
+		operations = append(operations, "session.offlineDelay")
+	}
 	if _, ok := s.routes[shutdownPath]; ok {
 		operations = append(operations, "daemon.shutdown")
 	}

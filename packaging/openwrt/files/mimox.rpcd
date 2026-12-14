@@ -100,7 +100,9 @@ list)
 		"start": { "profile": "str", "gateway": false },
 		"switch": { "profile": "str" },
 		"stop": {},
-		"select": { "group": "str", "member": "str" },
+		"select": { "profile": "str", "group": "str", "member": "str" },
+		"groups": { "profile": "str" },
+		"delay": { "profile": "str", "member": "str" },
 		"gateway": { "enabled": false },
 		"gateway_repair": { "action": "str" },
 		"detail": { "profile": "str" },
@@ -146,11 +148,29 @@ call)
 		fi
 		;;
 	stop) ctl session stop ;;
+	groups)
+		json_get_var profile profile
+		is_id "$profile" || fail "invalid profile id"
+		ctl profile groups "$profile"
+		;;
+	delay)
+		json_get_var profile profile
+		json_get_var member member
+		is_name "$member" || fail "invalid proxy name"
+		if [ "$profile" = live ]; then
+			ctl session delay "$member" ""
+		else
+			is_id "$profile" || fail "invalid profile id"
+			ctl profile delay "$profile" "$member"
+		fi
+		;;
 	select)
+		json_get_var profile profile
+		is_id "$profile" || fail "invalid profile id"
 		json_get_var group group
 		json_get_var member member
 		is_name "$group" && is_name "$member" || fail "group and member must be names"
-		ctl session select "$group" "$member"
+		ctl profile select "$profile" "$group" "$member"
 		;;
 	gateway)
 		json_get_var enabled enabled

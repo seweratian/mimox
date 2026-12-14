@@ -13,7 +13,6 @@ import '../ui/theme.dart';
 import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
 import '../ui/common.dart' show Tag;
 import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
-import 'v3_android_platform.dart';
 import 'v3_android_settings.dart';
 import 'v3_backup_page.dart';
 import 'v3_update_ui.dart';
@@ -103,41 +102,42 @@ class _SettingsPageState extends State<V3SettingsPage> {
           : (v) => c.saveSettings({key: v}),
     );
     final mode = s['mode'] is String ? s['mode'] as String : 'rule';
-    final caps = c.remote ? null : c.capabilities.privileged;
+    final caps = c.canTun || c.canProxify ? c.localCapture : null;
 
     final general = SettingsGroup(
       title: tr('常规'),
       margin: _groupMargin,
       children: [
-        ListTile(
-          leading: icon(Icons.lan_rounded, Mimo.cyan),
-          title: Text(tr('混合端口')),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _port,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: tr('留空自动分配'),
+        if (c.allows('settings.set'))
+          ListTile(
+            leading: icon(Icons.lan_rounded, Mimo.cyan),
+            title: Text(tr('混合端口')),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _port,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: tr('留空自动分配'),
+                      ),
+                      onSubmitted: (_) => _savePort(),
                     ),
-                    onSubmitted: (_) => _savePort(),
                   ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.tonal(
-                  onPressed: c.busy || !c.allows('settings.set')
-                      ? null
-                      : _savePort,
-                  child: Text(tr('保存')),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: c.busy || !c.allows('settings.set')
+                        ? null
+                        : _savePort,
+                    child: Text(tr('保存')),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
         ListTile(
           leading: icon(Icons.alt_route_rounded, Mimo.violet),
           title: Text(tr('代理模式')),
@@ -162,19 +162,19 @@ class _SettingsPageState extends State<V3SettingsPage> {
             ),
           ),
         ),
-        LanSharingTile(c),
-        toggle('ipv6', 'IPv6', Icons.six_ft_apart_rounded),
-        toggle('sniffer', tr('域名嗅探'), Icons.travel_explore_rounded),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 8, 16, 12),
-          child: Text(tr('代理模式立即生效，其他设置在下次连接或切换时生效'), style: note),
-        ),
+        if (c.allows('settings.set')) ...[
+          LanSharingTile(c),
+          toggle('ipv6', 'IPv6', Icons.six_ft_apart_rounded),
+          toggle('sniffer', tr('域名嗅探'), Icons.travel_explore_rounded),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 16, 12),
+            child: Text(tr('代理模式立即生效，其他设置在下次连接或切换时生效'), style: note),
+          ),
+        ],
       ],
     );
 
-    final processRules =
-        (c.remote || V3AndroidPlatform.current == null) &&
-        c.supports('proxifierRule.list');
+    final processRules = c.canConfigureProcesses;
     final showTray = widget.showCloseToTray && !c.remote;
     final links = V3UrlSchemes.supported && !c.remote;
     final integration = showTray || caps != null || links
@@ -278,7 +278,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
 
     final left = <Widget>[
       if (widget.prefs case final prefs?) _Appearance(prefs),
-      general,
+      if (c.allows('settings.set') || c.allows('session.mode')) general,
       if (c.supports('settings.set') || hasTools(c))
         SettingsGroup(
           title: tr('工具'),
@@ -296,7 +296,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
               ),
               ListTile(
                 leading: icon(Icons.dns_rounded, Mimo.indigo),
-                title: Text(c.hostBridge == null ? tr('DNS 与 TUN') : tr('DNS')),
+                title: Text(c.canTun ? tr('DNS 与 TUN') : tr('DNS')),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.push(
                   context,
@@ -429,11 +429,7 @@ class _PrivilegedTile extends StatelessWidget {
                         if (ok && caps.serviceVersion.isNotEmpty)
                           Tag(tr('协议 v{0}', [caps.serviceVersion])),
                         if (caps.tunSupported) Tag('TUN', color: Mimo.cyan),
-                        if (caps.proxifierSupported)
-                          Tag(
-                            caps.ndisAvailable ? 'NDIS' : tr('NDIS 未就绪'),
-                            color: caps.ndisAvailable ? Mimo.violet : m.muted,
-                          ),
+                        if (caps.canProxify) Tag('NDIS', color: Mimo.violet),
                       ],
                     ),
                   ],
@@ -445,11 +441,6 @@ class _PrivilegedTile extends StatelessWidget {
             const SizedBox(height: 12),
             V3TakeoverModes(c),
           ],
-          const SizedBox(height: 6),
-          Text(
-            tr('关闭 / TUN / 进程代理；再点一次已选的模式即关闭。规则与网络栈在首页「会话详情」中设置'),
-            style: TextStyle(fontSize: 12, color: m.muted),
-          ),
         ],
       ),
     );

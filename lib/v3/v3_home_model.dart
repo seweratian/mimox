@@ -33,7 +33,7 @@ extension V3Home on V3Controller {
       if (runMode == 'global') {
         return target != null && target.selectable ? target : global;
       }
-      if (hostBridge != null && target != null && target.selectable) {
+      if (target != null && target.selectable) {
         return target;
       }
       for (final name in global.options) {

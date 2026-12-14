@@ -9,7 +9,6 @@ import 'v3_client.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/common.dart';
-import '../ui/mimo_dropdown.dart';
 import '../ui/theme.dart';
 import '../ui/card_panel.dart';
 import '../ui/widgets.dart';
@@ -437,13 +436,7 @@ class _ProgramTile extends StatelessWidget {
 
 /// What the picked programs' traffic does (one choice for all).
 class _ActionSheet extends StatefulWidget {
-  const _ActionSheet({
-    required this.profile,
-    required this.groups,
-    required this.count,
-  });
-  final V3Profile? profile;
-  final List<String> groups;
+  const _ActionSheet({required this.count});
   final int count;
   @override
   State<_ActionSheet> createState() => _ActionSheetState();
@@ -452,12 +445,9 @@ class _ActionSheet extends StatefulWidget {
 class _ActionSheetState extends State<_ActionSheet> {
   String _action = 'follow_rules';
   bool _children = false;
-  String? _group;
 
   @override
   Widget build(BuildContext context) {
-    final groups = widget.groups;
-    final m = Mimo.of(context);
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(
@@ -483,33 +473,6 @@ class _ActionSheetState extends State<_ActionSheet> {
                   title: Text(tr('按配置规则')),
                   subtitle: Text(tr('和浏览器一样按当前配置的规则分流')),
                 ),
-                RadioListTile(
-                  value: 'force_group',
-                  title: Text(tr('走指定的策略组')),
-                  subtitle: Text(tr('例如游戏总是走「游戏」组')),
-                ),
-                if (_action == 'force_group')
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-                    child: groups.isEmpty
-                        ? Text(
-                            tr('连接后才能选择策略组；也可以先选「按配置规则」，以后再改'),
-                            style: TextStyle(color: m.muted),
-                          )
-                        : MimoDropdownField<String>(
-                            initialValue: _group,
-                            decoration: InputDecoration(
-                              labelText: tr('策略组（属于当前配置「{0}」）', [
-                                widget.profile?.name ?? '',
-                              ]),
-                            ),
-                            items: [
-                              for (final g in groups)
-                                DropdownMenuItem(value: g, child: Text(g)),
-                            ],
-                            onChanged: (v) => setState(() => _group = v),
-                          ),
-                  ),
                 SwitchListTile(
                   title: Text(tr('包含子进程')),
                   value: _children,
@@ -524,13 +487,10 @@ class _ActionSheetState extends State<_ActionSheet> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
                   child: FilledButton(
-                    onPressed: _action == 'force_group' && _group == null
-                        ? null
-                        : () => Navigator.pop(context, (
-                            action: _action,
-                            group: _group,
-                            children: _children,
-                          )),
+                    onPressed: () => Navigator.pop(context, (
+                      action: _action,
+                      children: _children,
+                    )),
                     child: Text(tr('添加 {0} 条规则', [widget.count])),
                   ),
                 ),
@@ -547,8 +507,6 @@ Future<List<V3Rule>> pickPrograms(
   BuildContext context,
   V3Controller c,
   List<V3Rule> rows,
-  V3Profile? profile,
-  List<String> groups,
 ) async {
   final existing = rows.map((r) => r.pattern.toLowerCase()).toSet();
   final picker = ProgramPickerPage(c, existing: existing);
@@ -570,16 +528,12 @@ Future<List<V3Rule>> pickPrograms(
     snack(context, tr('已有规则'));
     return [];
   }
-  final choice =
-      await showModalBottomSheet<
-        ({String action, String? group, bool children})
-      >(
-        context: context,
-        showDragHandle: true,
-        isScrollControlled: true,
-        builder: (_) =>
-            _ActionSheet(profile: profile, groups: groups, count: fresh.length),
-      );
+  final choice = await showModalBottomSheet<({String action, bool children})>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => _ActionSheet(count: fresh.length),
+  );
   if (choice == null) return [];
   return [
     for (final p in fresh)
@@ -589,8 +543,6 @@ Future<List<V3Rule>> pickPrograms(
         pattern: p.pattern,
         action: choice.action,
         children: choice.children,
-        profileId: profile?.id,
-        targetGroup: choice.group,
       ),
   ];
 }

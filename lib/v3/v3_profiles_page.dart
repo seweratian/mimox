@@ -17,6 +17,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_home_model.dart';
 import 'v3_rules_page.dart';
 import 'v3_composition_page.dart';
 import 'v3_node_builder_page.dart';
@@ -420,7 +421,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   nodes: own,
                   activeId: _soloInUse(lib),
                   canDrag: _canPick,
-                  onTap: lib == null ? null : (n) => _runAlone(lib, n),
+                  onTap: lib == null ? null : (n) => _preferNode(lib, n),
                   onDrag: (d) => setState(() => _dragging = d),
                   onAdd: _canPick ? (n) => _addToLibrary(n) : null,
                   onRemove: _canPick ? _removeFromLibrary : null,
@@ -544,17 +545,30 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     );
   }
 
-  /// A tap on own node [n]: the library runs it alone, when this client
-  /// may make that change now.
-  VoidCallback? _runAlone(V3Profile lib, V3Node n) =>
+  /// An explicit tap supersedes an older selector choice, including when
+  /// this same library node was the last own node tapped.
+  VoidCallback? _preferNode(V3Profile lib, V3Node n) =>
       c.busy || !c.canActivateProfile(lib, soloNode: n.id)
       ? null
-      : () => c.useProfile(lib.id, soloNode: n.id);
+      : () async {
+          await c.useProfile(lib.id, soloNode: n.id);
+          if (!mounted ||
+              c.displayError != null ||
+              c.policy?.profileId != lib.id) {
+            return;
+          }
+          final name = c.policy!.nodeIds.entries
+              .where((e) => e.value == n.id)
+              .firstOrNull
+              ?.key;
+          if (name != null && c.exitNode != name && c.canSelectLeaf(name)) {
+            await c.selectLeaf(name);
+          }
+        };
 
-  /// The own node the library runs alone, when the library is the one in
-  /// use (or chosen for the next connect).
-  String? _soloInUse(V3Profile? lib) =>
-      lib != null && _current == lib.id ? lib.soloNode : null;
+  String? _soloInUse(V3Profile? lib) => lib != null && _current == lib.id
+      ? (c.policy == null ? lib.soloNode : c.policy!.nodeIds[c.exitNode])
+      : null;
 
   String? get _current =>
       c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
@@ -563,10 +577,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   /// start with.
   Widget _libraryCard(V3Profile? lib, V3ProfileDetail? d) {
     final m = Mimo.of(context);
-    final whole =
-        lib != null &&
-        _current == lib.id &&
-        (lib.soloNode == null || c.hostBridge != null);
+    final whole = lib != null && _current == lib.id;
     final picks = lib == null ? const <V3Node>[] : d?.nodes;
     final ownCount = picks?.where((n) => n.source == 'user').length;
     final subCount = picks == null ? null : picks.length - ownCount!;
@@ -575,7 +586,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       lib == null ? 'template:bypass_cn' : d?.ruleSource,
     );
     // An empty library cannot run: a tap opens it to set its rules.
-    final VoidCallback? tap = c.busy || whole
+    final VoidCallback? tap = c.busy || (whole && lib.soloNode == null)
         ? null
         : lib != null && (lib.nodeCount ?? 0) > 0
         ? (c.canActivateProfile(lib) ? () => c.useProfile(lib.id) : null)
@@ -676,7 +687,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       canDrag: _canReorder,
                       // Only an own node can run alone.
                       onTap: (n) =>
-                          n.source == 'user' ? _runAlone(lib!, n) : null,
+                          n.source == 'user' ? _preferNode(lib!, n) : null,
                       onReorder: _canReorder ? c.reorderLibrary : null,
                       onDrag: (x) => setState(() => _dragging = x),
                       onRemove: _canPick ? _removeFromLibrary : null,

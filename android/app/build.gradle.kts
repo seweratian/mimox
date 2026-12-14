@@ -39,7 +39,7 @@ val v3JniLibsDir: File = rootProject.file("../build/v3/android/jniLibs")
 android {
     namespace = "io.github.seweratian.mimox"
     compileSdk = flutter.compileSdkVersion
-    sourceSets.getByName("main").assets.srcDir(rootProject.file("../assets/geo"))
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("../controlplane/cmd/mimoxd/geo"))
     if (providers.gradleProperty("split-per-abi").orNull == "true") {
         splits.abi.isUniversalApk = true
     }

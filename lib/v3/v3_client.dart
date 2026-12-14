@@ -203,6 +203,9 @@ class V3PrivilegedCapabilities {
   final bool tunSupported;
   final bool proxifierSupported;
   final bool ndisAvailable;
+  bool get canTun => serviceAvailable && tunSupported;
+  bool get canProxify =>
+      serviceAvailable && proxifierSupported && ndisAvailable;
   final String reason;
 }
 

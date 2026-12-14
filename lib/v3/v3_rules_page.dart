@@ -22,7 +22,6 @@ Future<void> showProgramRules(BuildContext context, V3Controller c) =>
 
 Map<String, String> get _actions => {
   'follow_rules': tr('按配置规则'),
-  'force_group': tr('走指定的策略组'),
   'direct': tr('直连'),
   'reject': tr('拒绝'),
 };
@@ -81,7 +80,7 @@ class _RulesState extends State<RulesPage> {
         profileId: process || global ? null : owner?.id,
       );
       final names = <String>{};
-      if (owner != null) {
+      if (!process && owner != null) {
         if (c.sessionSnapshot?.active?.profileId == owner.id) {
           names.addAll(c.proxyGroups.map((g) => g.name));
         }
@@ -128,13 +127,11 @@ class _RulesState extends State<RulesPage> {
       context: context,
       builder: (_) => _RuleEditor(
         process: process,
-        profiles: c.profiles,
         profile: profile,
         groups: groups,
         rule:
             row ??
             V3Rule(profileId: global ? null : profile?.id, position: position),
-        c: c,
       ),
     );
     if (result == null || !mounted) return;
@@ -146,7 +143,7 @@ class _RulesState extends State<RulesPage> {
   }
 
   Future<void> pick(BuildContext from) async {
-    final batch = await pickPrograms(from, c, rows, profile, groups);
+    final batch = await pickPrograms(from, c, rows);
     if (mounted && batch.isNotEmpty) {
       await write(() => c.saveRules(widget.set, batch), expected: batch.length);
     }
@@ -375,18 +372,14 @@ class _RulesState extends State<RulesPage> {
 class _RuleEditor extends StatefulWidget {
   const _RuleEditor({
     required this.process,
-    required this.profiles,
     required this.profile,
     required this.groups,
     required this.rule,
-    required this.c,
   });
   final bool process;
-  final List<V3Profile> profiles;
   final V3Profile? profile;
   final List<String> groups;
   final V3Rule rule;
-  final V3Controller c;
   @override
   State<_RuleEditor> createState() => _EditorState();
 }
@@ -396,15 +389,12 @@ class _EditorState extends State<_RuleEditor> {
   late String name = r.name,
       pattern = r.pattern,
       kind = r.matchKind,
-      protocols = r.protocols,
       action = r.action,
       position = r.position,
       raw = r.raw;
   late bool children = r.children, global = r.profileId == null;
-  late String? owner = r.profileId ?? widget.profile?.id, group = r.targetGroup;
-  late List<String> groups = widget.groups;
+  List<String> get groups => widget.groups;
   bool error = false;
-  int request = 0;
   static const types = [
     'DOMAIN-SUFFIX',
     'DOMAIN',
@@ -438,28 +428,6 @@ class _EditorState extends State<_RuleEditor> {
           ? 'DIRECT'
           : parts.elementAtOrNull(type == 'MATCH' ? 1 : 2) ?? 'DIRECT';
   late bool resolve = parts.last == 'no-resolve';
-  @override
-  void initState() {
-    super.initState();
-    if (widget.process && owner != widget.profile?.id) loadGroups();
-  }
-
-  Future<void> loadGroups() async {
-    final token = ++request;
-    final id = owner;
-    if (id == null) return;
-    final names = <String>{};
-    try {
-      names.addAll((await widget.c.api.profileDetail(id)).groups);
-      if (mounted && widget.c.supports('compile.preview')) {
-        names.addAll((await widget.c.api.preview(id)).groups);
-      }
-    } on V3ApiException {
-      /* The target can still be edited before compilation. */
-    }
-    if (mounted && token == request) setState(() => groups = names.toList());
-  }
-
   Widget drop(
     String label,
     String? value,
@@ -506,7 +474,7 @@ class _EditorState extends State<_RuleEditor> {
               RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
                   .hasMatch(name + pattern) ||
               RegExp(r'''[,"'\x00-\x1f\x7f]''').hasMatch(pattern) ||
-              action == 'force_group' && (owner == null || group == null))
+              !_actions.containsKey(action))
         : (!global && widget.profile == null || !validRuleText(text));
     if (bad) {
       setState(() => error = true);
@@ -518,7 +486,7 @@ class _EditorState extends State<_RuleEditor> {
         id: r.id,
         enabled: r.enabled,
         profileId: widget.process
-            ? owner
+            ? null
             : global
             ? null
             : widget.profile?.id,
@@ -528,9 +496,7 @@ class _EditorState extends State<_RuleEditor> {
         pattern: pattern.trim(),
         matchKind: kind,
         action: action,
-        protocols: protocols,
         children: children,
-        targetGroup: group,
       ),
     );
   }
@@ -554,35 +520,18 @@ class _EditorState extends State<_RuleEditor> {
               'path_glob': tr('路径通配符'),
             }, (v) => kind = v),
             field(tr('匹配内容'), pattern, (v) => pattern = v, hint: r'D:\Games\*'),
-            drop(tr('协议'), protocols, {
-              'tcp': 'TCP',
-              'udp': 'UDP',
-              'tcp,udp': 'TCP + UDP',
-            }, (v) => protocols = v),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr('包含子进程')),
               value: children,
               onChanged: (v) => setState(() => children = v),
             ),
-            drop(tr('动作'), action, _actions, (v) => action = v),
-            if (action == 'force_group') ...[
-              drop(
-                tr('配置'),
-                owner,
-                {for (final p in widget.profiles) p.id: p.name},
-                (v) {
-                  owner = v;
-                  group = null;
-                  groups = [];
-                  loadGroups();
-                },
-              ),
-              drop(tr('策略组'), group, {
-                for (final g in groups) g: g,
-                ?group: group!,
-              }, (v) => group = v),
-            ],
+            drop(
+              tr('动作'),
+              _actions.containsKey(action) ? action : null,
+              _actions,
+              (v) => action = v,
+            ),
           ] else ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

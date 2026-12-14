@@ -17,7 +17,6 @@ import 'v3_connections_page.dart';
 import 'v3_controller.dart';
 import 'v3_home_model.dart';
 import 'v3_home_page.dart';
-import 'v3_home_widgets.dart';
 import 'v3_profiles_page.dart';
 import 'v3_proxies_page.dart';
 import 'v3_remote_ui.dart';
@@ -895,10 +894,6 @@ class _StatusCard extends StatelessWidget {
               _MiniPower(c),
             ],
           ),
-          if (V3TakeoverModes.available(c)) ...[
-            const SizedBox(height: 10),
-            V3TakeoverModes(c, dense: true),
-          ],
           const SizedBox(height: 10),
           RateChart(c.trafficHistory, height: 34, showGrid: false),
           const SizedBox(height: 6),
