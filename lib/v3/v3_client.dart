@@ -1537,15 +1537,22 @@ class V3Client implements V3Api, V3PolicyApi, V3UnpinApi {
     }
   }
 
+  String? get _updatePlatform => Platform.isAndroid
+      ? 'android'
+      : Platform.isWindows
+      ? 'windows'
+      : null;
+
   @override
   Future<AppRelease> checkUpdate() async {
     if (endpoint.remote) throw StateError('local daemon required');
+    final platform = _updatePlatform;
     return AppRelease.fromJson(
       _object(
         await _json(
           'POST',
           '/v1/update/check',
-          body: {'currentVersion': appVersion},
+          body: {'currentVersion': appVersion, 'platform': ?platform},
         ),
         'update',
       ),
@@ -1560,11 +1567,13 @@ class V3Client implements V3Api, V3PolicyApi, V3UnpinApi {
     void Function(double) progress,
   ) async {
     if (endpoint.remote || !asset.valid) throw const FormatException();
+    final platform = _updatePlatform;
     final response = await _open(
       'POST',
       '/v1/update/download',
       body: {
         'currentVersion': appVersion,
+        'platform': ?platform,
         'tag': tag,
         'name': asset.name,
         'sha256': asset.digest,

@@ -15,13 +15,19 @@ import (
 
 func TestPrototypeIsNotInTheProductionCores(t *testing.T) {
 	for _, tc := range []struct {
-		pkg string
-		env []string
+		pkg  string
+		tags string
+		env  []string
 	}{
-		{"../cmd/mimox-core", nil},
-		{"../android", []string{"GOOS=android", "GOARCH=arm64", "CGO_ENABLED=1"}},
+		{"../cmd/mimox-svc", "with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp", []string{"GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0"}},
+		{"../android", "", []string{"GOOS=android", "GOARCH=arm64", "CGO_ENABLED=1"}},
 	} {
-		cmd := exec.Command("go", "list", "-deps", tc.pkg)
+		args := []string{"list", "-deps"}
+		if tc.tags != "" {
+			args = append(args, "-tags", tc.tags)
+		}
+		args = append(args, tc.pkg)
+		cmd := exec.Command("go", args...)
 		cmd.Env = append(os.Environ(), tc.env...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {

@@ -126,3 +126,47 @@ func TestBetaUpdateChannel(t *testing.T) {
 		t.Fatal("stable switched to beta")
 	}
 }
+
+func TestUpdatePlatformAssetFiltering(t *testing.T) {
+	srv, _ := testAPI(t)
+	digest := strings.Repeat("a", 64)
+	list := fmt.Sprintf(`[
+  {"tag_name":"v3.0.0-beta.13","prerelease":true,"assets":[
+    {"name":"MimoX-3.0.0-beta.13-windows-x64-setup.exe","state":"uploaded","size":100,"digest":"sha256:%s"}
+  ]},
+  {"tag_name":"v3.0.0-beta.12","prerelease":true,"assets":[
+    {"name":"MimoX-3.0.0-beta.12-android-arm64-v8a.apk","state":"uploaded","size":100,"digest":"sha256:%s"},
+    {"name":"MimoX-3.0.0-beta.12-windows-x64-setup.exe","state":"uploaded","size":100,"digest":"sha256:%s"}
+  ]}
+]`, digest, digest, digest)
+	srv.transferTransport = transferStub(func(r *http.Request) *http.Response {
+		if r.URL.String() != releasesURL {
+			t.Fatalf("unexpected url %s", r.URL)
+		}
+		return upstream(200, list)
+	})
+
+	// Android on beta.10 skips Windows-only beta.13 and selects beta.12.
+	var info releaseInfo
+	call(t, srv, "POST", "/v1/update/check", updateInput{Current: "3.0.0-beta.10", Platform: "android"}, 200, &info)
+	if !info.Available || info.Tag != "v3.0.0-beta.12" {
+		t.Fatalf("android beta.10 expected beta.12, got %+v", info)
+	}
+
+	// Android already on beta.12 is NOT trapped by Windows-only beta.13, and still gets a non-empty tag.
+	info = releaseInfo{}
+	call(t, srv, "POST", "/v1/update/check", updateInput{Current: "3.0.0-beta.12", Platform: "android"}, 200, &info)
+	if info.Available || info.Tag == "" {
+		t.Fatalf("android beta.12 expected up-to-date with tag, got %+v", info)
+	}
+
+	// Windows on beta.12 still sees Windows-only beta.13.
+	info = releaseInfo{}
+	call(t, srv, "POST", "/v1/update/check", updateInput{Current: "3.0.0-beta.12", Platform: "windows"}, 200, &info)
+	if !info.Available || info.Tag != "v3.0.0-beta.13" {
+		t.Fatalf("windows beta.12 expected beta.13, got %+v", info)
+	}
+
+	// Unknown platform is rejected cleanly.
+	call(t, srv, "POST", "/v1/update/check", updateInput{Current: "3.0.0-beta.12", Platform: "plan9"}, 400, nil)
+}

@@ -12,17 +12,51 @@ import 'v3_client.dart';
 import 'v3_controller.dart';
 
 class UpdateController extends ChangeNotifier {
-  UpdateController(this.c, this.prefs, {this.quit});
+  UpdateController(
+    this.c,
+    this.prefs, {
+    this.quit,
+    this.isAndroid,
+    this.getAbi,
+  });
   final V3Controller c;
   final SharedPreferences prefs;
   final Future<void> Function()? quit;
+  final bool Function()? isAndroid;
+  final Future<String?> Function()? getAbi;
   static const channel = MethodChannel('mimox/v3');
   bool checking = false;
   bool _disposed = false;
   String? error;
   double? progress;
   AppRelease? latest;
-  bool get hasUpdate => latest?.available == true;
+  String? _abi;
+  bool _abiResolved = false;
+
+  bool get _android => isAndroid?.call() ?? Platform.isAndroid;
+
+  bool get hasUpdate {
+    final r = latest;
+    if (r == null || !r.available) return false;
+    return r.forDevice(android: _android, abi: _android ? _abi : null) != null;
+  }
+
+  Future<String?> _resolveAbi() async {
+    if (!_android) return null;
+    if (_abiResolved) return _abi;
+    _abiResolved = true;
+    try {
+      _abi = getAbi != null
+          ? await getAbi!()
+          : await channel.invokeMethod<String>('abi');
+    } on PlatformException {
+      _abi = null;
+    } on MissingPluginException {
+      _abi = null;
+    }
+    return _abi;
+  }
+
   bool get checkOnConnect => prefs.getBool('update.onConnect') ?? true;
   set checkOnConnect(bool v) {
     unawaited(prefs.setBool('update.onConnect', v));
@@ -66,6 +100,7 @@ class UpdateController extends ChangeNotifier {
     _notify();
     try {
       await prefs.setInt('update.lastCheck', now);
+      if (_android) await _resolveAbi();
       latest = await c.api.checkUpdate();
       if (_disposed || !hasUpdate) return null;
       if (automatic &&
@@ -97,11 +132,11 @@ class UpdateController extends ChangeNotifier {
     File? file;
     var handedOff = false;
     try {
-      final android = Platform.isAndroid;
+      final android = _android;
       if (!android && (!Platform.isWindows || quit == null)) {
         return tr('当前无法更新');
       }
-      final abi = android ? await channel.invokeMethod<String>('abi') : null;
+      final abi = android ? await _resolveAbi() : null;
       final asset = r.forDevice(android: android, abi: abi);
       if (asset == null) return tr('没有适用于此设备的更新包');
       final root = await getTemporaryDirectory();

@@ -50,10 +50,11 @@ var assetName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,180}\.(apk|zip
 var digestHex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type updateInput struct {
-	Current string `json:"currentVersion"`
-	Tag     string `json:"tag"`
-	Name    string `json:"name"`
-	SHA256  string `json:"sha256"`
+	Current  string `json:"currentVersion"`
+	Platform string `json:"platform,omitempty"`
+	Tag      string `json:"tag"`
+	Name     string `json:"name"`
+	SHA256   string `json:"sha256"`
 }
 type releaseFile struct {
 	Name   string `json:"name"`
@@ -89,7 +90,57 @@ func newerStable(tag, current string) bool {
 	return b[4] != ""
 }
 
-func checkRelease(client *http.Client, r *http.Request, current string) (releaseInfo, error) {
+func validUpdatePlatform(platform string) bool {
+	return platform == "" || platform == "android" || platform == "windows"
+}
+
+func parseReleaseAssets(release githubRelease) ([]releaseFile, bool) {
+	assets := make([]releaseFile, 0, len(release.Assets))
+	seen := map[string]bool{}
+	for _, a := range release.Assets {
+		sum, ok := strings.CutPrefix(a.Digest, "sha256:")
+		if !assetName.MatchString(a.Name) || !ok || !digestHex.MatchString(sum) || a.Size <= 0 || a.Size > maxUpdateBytes || a.State != "uploaded" {
+			continue
+		}
+		if seen[a.Name] {
+			return nil, false
+		}
+		seen[a.Name] = true
+		assets = append(assets, releaseFile{Name: a.Name, Size: a.Size, SHA256: sum})
+	}
+	return assets, true
+}
+
+func platformAssetMatch(tag, name, platform string) bool {
+	ver := strings.TrimPrefix(tag, "v")
+	prefix := "mimox-" + strings.ToLower(ver)
+	lower := strings.ToLower(name)
+	switch platform {
+	case "android":
+		if lower == "app-release.apk" || lower == prefix+"-android.apk" || lower == prefix+"-android-universal.apk" {
+			return true
+		}
+		return strings.HasPrefix(lower, prefix+"-android-") && strings.HasSuffix(lower, ".apk")
+	case "windows":
+		return lower == prefix+"-windows-x64-setup.exe" || lower == prefix+"-setup.exe"
+	default:
+		return false
+	}
+}
+
+func hasPlatformAsset(tag string, assets []releaseFile, platform string) bool {
+	if platform == "" {
+		return true
+	}
+	for _, a := range assets {
+		if platformAssetMatch(tag, a.Name, platform) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkRelease(client *http.Client, r *http.Request, current, platform string) (releaseInfo, error) {
 	info := releaseInfo{Assets: []releaseFile{}}
 	endpoint := latestRelease
 	if betaVersion.MatchString(current) {
@@ -117,40 +168,53 @@ func checkRelease(client *http.Client, r *http.Request, current string) (release
 		return info, err
 	}
 	var release githubRelease
+	var assets []releaseFile
 	if endpoint == releasesURL {
 		var list []githubRelease
 		if json.Unmarshal(data, &list) != nil {
 			return info, errTransfer
 		}
 		best := current
+		latestPublished := ""
 		for _, candidate := range list {
-			if candidate.Draft || candidate.Prerelease != betaVersion.MatchString(candidate.Tag) || !newerRelease(candidate.Tag, best) {
+			if candidate.Draft || candidate.Prerelease != betaVersion.MatchString(candidate.Tag) {
+				continue
+			}
+			if latestPublished == "" || newerRelease(candidate.Tag, latestPublished) {
+				latestPublished = candidate.Tag
+			}
+			if !newerRelease(candidate.Tag, best) {
+				continue
+			}
+			parsed, ok := parseReleaseAssets(candidate)
+			if !ok {
+				continue
+			}
+			if !hasPlatformAsset(candidate.Tag, parsed, platform) {
 				continue
 			}
 			release = candidate
+			assets = parsed
 			best = candidate.Tag
 		}
 		if release.Tag == "" {
+			info.Tag = latestPublished
 			return info, nil
 		}
-	} else if json.Unmarshal(data, &release) != nil || release.Draft || release.Prerelease || !stableTag(release.Tag) {
-		return info, errTransfer
+	} else {
+		if json.Unmarshal(data, &release) != nil || release.Draft || release.Prerelease || !stableTag(release.Tag) {
+			return info, errTransfer
+		}
+		var ok bool
+		assets, ok = parseReleaseAssets(release)
+		if !ok {
+			return info, errTransfer
+		}
 	}
 	info.Tag = release.Tag
 	info.Notes = release.Body
-	info.Available = newerRelease(info.Tag, current)
-	seen := map[string]bool{}
-	for _, a := range release.Assets {
-		sum, ok := strings.CutPrefix(a.Digest, "sha256:")
-		if !assetName.MatchString(a.Name) || !ok || !digestHex.MatchString(sum) || a.Size <= 0 || a.Size > maxUpdateBytes || a.State != "uploaded" {
-			continue
-		}
-		if seen[a.Name] {
-			return info, errTransfer
-		}
-		seen[a.Name] = true
-		info.Assets = append(info.Assets, releaseFile{Name: a.Name, Size: a.Size, SHA256: sum})
-	}
+	info.Assets = assets
+	info.Available = newerRelease(info.Tag, current) && hasPlatformAsset(info.Tag, assets, platform)
 	return info, nil
 }
 
@@ -162,7 +226,7 @@ func (s *Server) updateRequest(w http.ResponseWriter, r *http.Request, download 
 	if !readJSON(w, r, &in, 4096) {
 		return
 	}
-	if !appVersion.MatchString(in.Current) || download && (!newerRelease(in.Tag, in.Current) || !assetName.MatchString(in.Name) || !digestHex.MatchString(in.SHA256)) {
+	if !appVersion.MatchString(in.Current) || !validUpdatePlatform(in.Platform) || download && (!newerRelease(in.Tag, in.Current) || !assetName.MatchString(in.Name) || !digestHex.MatchString(in.SHA256)) {
 		fail(w, 400, "InvalidRequest", "invalid version or release asset")
 		return
 	}
@@ -170,7 +234,7 @@ func (s *Server) updateRequest(w http.ResponseWriter, r *http.Request, download 
 		return
 	}
 	defer s.transferBusy.Store(false)
-	info, err := checkRelease(s.transferClient(false), r, in.Current)
+	info, err := checkRelease(s.transferClient(false), r, in.Current, in.Platform)
 	if err != nil {
 		transferFailure(w, err)
 		return

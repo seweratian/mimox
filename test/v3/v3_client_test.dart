@@ -182,8 +182,18 @@ void main() {
       await client.downloadUpdate(r.tag, r.assets.last, f, progress.add);
       expect(progress.last, 1);
       expect(f.readAsBytesSync(), payload);
+      final expectedPlatform = Platform.isAndroid
+          ? 'android'
+          : Platform.isWindows
+          ? 'windows'
+          : null;
+      expect(d.requests['/v1/update/check']!.single, {
+        'currentVersion': appVersion,
+        'platform': ?expectedPlatform,
+      });
       expect(d.requests['/v1/update/download']!.single, {
         'currentVersion': appVersion,
+        'platform': ?expectedPlatform,
         'name': r.assets.last.name,
         'tag': r.tag,
         'sha256': digest,

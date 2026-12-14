@@ -30,10 +30,11 @@ Map<String, dynamic> release() => {
 
 class _Api implements V3Api {
   final calls = <String>[];
+  Map<String, dynamic> Function() releaseBuilder = release;
   @override
   Future<AppRelease> checkUpdate() async {
     calls.add('check');
-    return AppRelease.fromJson(release());
+    return AppRelease.fromJson(releaseBuilder());
   }
 
   @override
@@ -166,6 +167,39 @@ void main() {
     u.dispose();
     remote.dispose();
   });
+  test(
+    'releases without a matching platform package are not offered as updates',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      api.releaseBuilder = () => {
+        'tag': 'v3.0.0-beta.13',
+        'available': true,
+        'notes': 'Windows only',
+        'assets': [
+          {
+            'name': 'MimoX-3.0.0-beta.13-windows-x64-setup.exe',
+            'size': 3,
+            'sha256': digest,
+          },
+        ],
+      };
+      final androidUpdater = UpdateController(
+        c,
+        prefs,
+        isAndroid: () => true,
+        getAbi: () async => 'arm64-v8a',
+      );
+      addTearDown(androidUpdater.dispose);
+      expect(await androidUpdater.check(), isNull);
+      expect(androidUpdater.hasUpdate, isFalse);
+      expect(androidUpdater.latest?.tag, 'v3.0.0-beta.13');
+
+      final windowsUpdater = UpdateController(c, prefs, isAndroid: () => false);
+      addTearDown(windowsUpdater.dispose);
+      expect((await windowsUpdater.check())?.version, '3.0.0-beta.13');
+      expect(windowsUpdater.hasUpdate, isTrue);
+    },
+  );
   testWidgets('manual check shows notes and stores skipped version', (t) async {
     final prefs = await SharedPreferences.getInstance();
     final u = UpdateController(c, prefs);
