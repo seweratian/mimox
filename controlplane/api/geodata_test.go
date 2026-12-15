@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 func TestGeoPublishedFiles(t *testing.T) {
@@ -114,5 +116,52 @@ func TestGeoIPDecoderLimits(t *testing.T) {
 		if _, err := openGeoIP(b[:i]); err == nil {
 			t.Fatalf("accepted truncation %d", i)
 		}
+	}
+}
+
+func TestGeoUpdateHealsCorruptLocalAndUsesActiveProxy(t *testing.T) {
+	srv, store := openPersistenceServer(t)
+	good := []byte{10, 9, 10, 2, 'C', 'N', 18, 3, 18, 1, 'a'}
+	if err := os.MkdirAll(srv.geoDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	sitePath := filepath.Join(srv.geoDir(), "GeoSite.dat")
+	if err := os.WriteFile(sitePath, []byte("corrupt-partial-geosite"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv.geoFetch = func(_ context.Context, _ string, _ int64) ([]byte, error) {
+		return nil, fmt.Errorf("dial github.com: i/o timeout")
+	}
+	srv.SetGeoSeeder(func(dir string) error {
+		return os.WriteFile(filepath.Join(dir, "GeoSite.dat"), good, 0600)
+	})
+
+	// When local GeoSite.dat is corrupt and GitHub is unreachable, update heals from bundled copy.
+	var res struct {
+		RestoredBundled bool `json:"restoredBundled"`
+	}
+	call(t, srv, "POST", "/v1/geodata/update", map[string]string{"name": "GeoSite.dat"}, 200, &res)
+	if !res.RestoredBundled {
+		t.Fatal("expected restoredBundled=true")
+	}
+	if data, err := os.ReadFile(sitePath); err != nil || string(data) != string(good) {
+		t.Fatalf("GeoSite.dat not healed: %x %v", data, err)
+	}
+
+	// Once local file is valid, a failed online update still reports 502 instead of silently succeeding.
+	call(t, srv, "POST", "/v1/geodata/update", map[string]string{"name": "GeoSite.dat"}, 502, nil)
+
+	// activeLocalProxy returns nil when idle and 127.0.0.1:<mixedPort> when live.
+	if got := srv.activeLocalProxy(t.Context()); got != nil {
+		t.Fatalf("idle proxy = %v, want nil", got)
+	}
+	_ = store
+	sub := importFixtureProfile(t, srv, "GeoSub")
+	submitAndWait(t, srv, session.Request{
+		ClientID: "geo", RequestID: "start-1", Command: "start",
+		Payload: session.Payload{ProfileID: sub},
+	})
+	if got := srv.activeLocalProxy(t.Context()); got == nil || got.String() != "http://127.0.0.1:12000" {
+		t.Fatalf("live proxy = %v, want http://127.0.0.1:12000", got)
 	}
 }

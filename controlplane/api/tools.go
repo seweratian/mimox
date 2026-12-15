@@ -25,7 +25,6 @@ func (s *Server) addToolRoutes() {
 	s.routes["/v1/system/versions"] = route{"GET", s.versions}
 	s.routes["/v1/dns_guard/status"] = route{"GET", s.dnsGuard}
 	s.routes["/v1/nodes/location"] = route{"", s.nodeLocation}
-	s.geoFetch = fetchGeo
 }
 
 // Arbitrary plugin/provider keys, header names and rule strings can all

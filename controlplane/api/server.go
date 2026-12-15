@@ -53,6 +53,7 @@ type Server struct {
 	transferTransport http.RoundTripper
 	geoBusy           atomic.Bool
 	geo               geoCache
+	geoSeeder         func(string) error
 	nodeLocs          nodeLocationCache
 	dnsBusy           atomic.Int32
 	geoFetch          func(context.Context, string, int64) ([]byte, error)

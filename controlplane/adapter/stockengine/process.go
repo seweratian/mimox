@@ -120,6 +120,12 @@ var configIndex = regexp.MustCompile(`(proxy|proxy group|proxy-group|rules?|prox
 
 func (out checkOutput) category() string {
 	s := strings.ToLower(string(out))
+	switch {
+	case strings.Contains(s, "parse rule provider"), strings.Contains(s, "rule-set"):
+		return "rule-provider"
+	case strings.Contains(s, "mmdb"), strings.Contains(s, "geosite"), strings.Contains(s, "geoip"):
+		return "geodata"
+	}
 	if m := configIndex.FindStringSubmatch(s); m != nil {
 		switch m[1] {
 		case "proxy", "proxies":
@@ -131,10 +137,6 @@ func (out checkOutput) category() string {
 		}
 	}
 	switch {
-	case strings.Contains(s, "parse rule provider"), strings.Contains(s, "rule-set"):
-		return "rule-provider"
-	case strings.Contains(s, "mmdb"), strings.Contains(s, "geosite"), strings.Contains(s, "geoip"):
-		return "geodata"
 	case strings.Contains(s, "address already in use"), strings.Contains(s, "only one usage"):
 		return "port-in-use"
 	case strings.Contains(s, "proxy group"), strings.Contains(s, "proxy-group"):

@@ -227,7 +227,7 @@ class CoreVpnService : VpnService() {
         dir.mkdirs()
         for (name in listOf("GeoSite.dat", "geoip.metadb")) {
             val target = File(dir, name)
-            if (target.length() > 0) continue
+            if (io.github.seweratian.mimox.v3.GeoDataValidator.isValid(name, target)) continue
             val temp = File.createTempFile("geo", ".tmp", dir)
             try {
                 assets.open(name).use { input -> temp.outputStream().use { input.copyTo(it) } }

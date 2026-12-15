@@ -135,6 +135,7 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	if err := seedGeo(engine.GeoDirectory()); err != nil {
 		return fmt.Errorf("install bundled geodata: %w", err)
 	}
+	engine.SetGeoSeeder(seedGeo)
 	captureAdapter := injected
 	if captureAdapter == nil {
 		captureAdapter, err = newCapture(*captureMode, dir, flags, gateway, engine)
@@ -172,6 +173,7 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
 	product := api.New(store, coordinator, settings, token, engine)
+	product.SetGeoSeeder(seedGeo)
 	if reader, ok := privilegedAdapter.(api.PrivilegedConnectionsReader); ok {
 		product.SetPrivilegedConnections(reader)
 	}

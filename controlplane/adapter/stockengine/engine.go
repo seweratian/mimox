@@ -42,6 +42,15 @@ type Adapter struct {
 	// privilegedUpstream opens an authenticated loopback SOCKS5 inbound for
 	// Windows mimox-svc without adding authentication to mixed-port.
 	privilegedUpstream bool
+	// seedGeo repairs missing or damaged GeoSite.dat / geoip.metadb before and
+	// after mihomo preflight checks so mihomo never stalls downloading them.
+	seedGeo func(string) error
+}
+
+// SetGeoSeeder attaches an optional bundled geodata healer invoked before (and
+// on failure after) mihomo configuration checks. Call before serving.
+func (a *Adapter) SetGeoSeeder(fn func(string) error) {
+	a.seedGeo = fn
 }
 
 // EnablePrivilegedUpstream toggles injection of a control-plane-managed
@@ -157,7 +166,13 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 			return session.Deployment{}, err
 		}
 	}
+	if a.seedGeo != nil {
+		_ = a.seedGeo(a.home)
+	}
 	if err := check(ctx, "mihomo", mihomo, d.WorkDir, "-t", "-d", d.WorkDir, "-f", d.ConfigPath); err != nil {
+		if a.seedGeo != nil {
+			_ = a.seedGeo(a.home)
+		}
 		return session.Deployment{}, err
 	}
 	if err := res.close(); err != nil {

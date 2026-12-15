@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,19 +33,52 @@ func (s *Server) geoDir() string {
 	return filepath.Join(filepath.Dir(s.settings.path), "mihomo")
 }
 
+// SetGeoSeeder attaches a bundled geodata restorer used to self-heal missing
+// or damaged local GeoSite.dat / geoip.metadb files when remote download fails.
+// Call before serving.
+func (s *Server) SetGeoSeeder(fn func(string) error) {
+	s.geoSeeder = fn
+}
+
+func (s *Server) activeLocalProxy(ctx context.Context) *url.URL {
+	if s.coordinator == nil {
+		return nil
+	}
+	snap, err := s.coordinator.Inspect(ctx)
+	if err != nil || !runtimeLive(snap) || snap.Active == nil || snap.Active.MixedPort < 1 || snap.Active.MixedPort > 65535 {
+		return nil
+	}
+	return &url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(snap.Active.MixedPort)),
+	}
+}
+
 func fetchGeo(ctx context.Context, name string, max int64) ([]byte, error) {
+	return fetchGeoWithProxy(ctx, name, max, nil)
+}
+
+func fetchGeoWithProxy(ctx context.Context, name string, max int64, proxyURL *url.URL) ([]byte, error) {
 	const base = "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/"
 	req, err := http.NewRequestWithContext(ctx, "GET", base+name, nil)
 	if err != nil {
 		return nil, err
 	}
-	client := http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
-		u := next.URL
-		if len(via) > 5 || u.Scheme != "https" || u.User != nil || (u.Host != "github.com" && u.Host != "release-assets.githubusercontent.com" && u.Host != "objects.githubusercontent.com") {
-			return errGeo
-		}
-		return nil
-	}}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if proxyURL != nil {
+		tr.Proxy = http.ProxyURL(proxyURL)
+	}
+	defer tr.CloseIdleConnections()
+	client := http.Client{
+		Transport: tr,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			u := next.URL
+			if len(via) > 5 || u.Scheme != "https" || u.User != nil || (u.Host != "github.com" && u.Host != "release-assets.githubusercontent.com" && u.Host != "objects.githubusercontent.com") {
+				return errGeo
+			}
+			return nil
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -56,6 +92,12 @@ func fetchGeo(ctx context.Context, name string, max int64) ([]byte, error) {
 		return nil, errGeo
 	}
 	return b, nil
+}
+
+// ValidateGeo verifies that b is a syntactically valid GeoSite.dat protobuf
+// list or geoip.metadb MaxMind database within the size limit.
+func ValidateGeo(name string, b []byte) error {
+	return validateGeo(name, b)
 }
 
 func validateGeo(name string, b []byte) error {
@@ -188,9 +230,9 @@ func (s *Server) geoStatus(w http.ResponseWriter, _ *http.Request) {
 	respond(w, 200, map[string]any{"files": s.geoFiles(), "updating": s.geoBusy.Load()})
 }
 
-func (s *Server) downloadGeo(ctx context.Context, name string) ([]byte, error) {
+func (s *Server) downloadGeo(ctx context.Context, name string, fetcher func(context.Context, string, int64) ([]byte, error)) ([]byte, error) {
 	remote := strings.ToLower(name)
-	sum, err := s.geoFetch(ctx, remote+".sha256sum", 1024)
+	sum, err := fetcher(ctx, remote+".sha256sum", 1024)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +244,7 @@ func (s *Server) downloadGeo(ctx context.Context, name string) ([]byte, error) {
 	if err != nil || len(expected) != sha256.Size {
 		return nil, errGeo
 	}
-	b, err := s.geoFetch(ctx, remote, geoLimit)
+	b, err := fetcher(ctx, remote, geoLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -238,12 +280,23 @@ func (s *Server) geoUpdate(w http.ResponseWriter, r *http.Request) {
 	defer s.geoBusy.Store(false)
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	fetcher := s.geoFetch
+	if fetcher == nil {
+		proxyURL := s.activeLocalProxy(ctx)
+		fetcher = func(ctx context.Context, name string, max int64) ([]byte, error) {
+			return fetchGeoWithProxy(ctx, name, max, proxyURL)
+		}
+	}
 	// Check the entire download before publishing any file. The stock engine
 	// opens two independent filenames, each published by same-directory rename.
 	files := map[string][]byte{}
 	for _, name := range names {
-		b, err := s.downloadGeo(ctx, name)
+		b, err := s.downloadGeo(ctx, name, fetcher)
 		if err != nil {
+			if s.tryHealGeo(ctx, names) {
+				respond(w, 200, map[string]any{"files": s.geoFiles(), "updated": names, "restoredBundled": true})
+				return
+			}
 			fail(w, 502, "GeoDataRejected", "database download or verification failed")
 			return
 		}
@@ -271,4 +324,40 @@ func (s *Server) geoUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond(w, 200, map[string]any{"files": s.geoFiles(), "updated": names})
+}
+
+// tryHealGeo restores missing or damaged local databases from the bundled copy
+// when an online update cannot reach GitHub (for example, while disconnected
+// behind a firewall). Valid existing files are left untouched and do not
+// suppress an online update error.
+func (s *Server) tryHealGeo(ctx context.Context, names []string) bool {
+	if s.geoSeeder == nil {
+		return false
+	}
+	needHeal := false
+	for _, f := range s.geoFiles() {
+		for _, want := range names {
+			if f.Name == want && !f.Valid {
+				needHeal = true
+			}
+		}
+	}
+	if !needHeal {
+		return false
+	}
+	if err := s.acquire(ctx); err != nil {
+		return false
+	}
+	defer s.release()
+	if err := s.geoSeeder(s.geoDir()); err != nil {
+		return false
+	}
+	for _, f := range s.geoFiles() {
+		for _, want := range names {
+			if f.Name == want && !f.Valid {
+				return false
+			}
+		}
+	}
+	return true
 }

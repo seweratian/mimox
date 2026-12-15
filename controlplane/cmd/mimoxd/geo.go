@@ -2,30 +2,27 @@ package main
 
 import (
 	"embed"
-	"errors"
 	"os"
 	"path/filepath"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
+	"github.com/seweratian/mimox/controlplane/api"
 )
 
 //go:embed geo/GeoSite.dat geo/geoip.metadb
 var geo embed.FS
 
-// Run under the daemon's directory lock, after restore and before serving.
-// Keep user updates. A zero-length file can remain from an interrupted fetch.
+// Run under the daemon's directory lock, after restore and before serving (and
+// before each preflight check). Keep valid user updates; automatically repair
+// missing, empty, or corrupted/truncated files with the bundled databases.
 func seedGeo(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
 		path := filepath.Join(dir, name)
-		info, err := os.Lstat(path)
-		if err == nil && info.Size() > 0 {
+		if existing, err := os.ReadFile(path); err == nil && api.ValidateGeo(name, existing) == nil {
 			continue
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
 		}
 		b, err := geo.ReadFile("geo/" + name)
 		if err != nil {
