@@ -154,13 +154,13 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, id int64) (Snapshot, error) {
 }
 
 func loadProfile(ctx context.Context, tx *sql.Tx, id int64, lender bool) (Profile, error) {
-	query := `SELECT id,kind,name,rule_source,solo_node,base_extra_json FROM profiles WHERE id=?`
+	query := `SELECT id,kind,name,rule_source,primary_group,solo_node,base_extra_json FROM profiles WHERE id=?`
 	if lender {
 		query += ` AND kind IN ('subscription','local_yaml') AND rule_source IS NULL`
 	}
 	var p Profile
 	var raw string
-	if err := tx.QueryRowContext(ctx, query, id).Scan(&p.ID, &p.Kind, &p.Name, &p.RuleSource, &p.SoloNode, &raw); err != nil {
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&p.ID, &p.Kind, &p.Name, &p.RuleSource, &p.PrimaryGroup, &p.SoloNode, &raw); err != nil {
 		return p, err
 	}
 	cfg, err := decodeConfig(raw)

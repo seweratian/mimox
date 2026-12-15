@@ -34,14 +34,15 @@ func profileView(p catalog.Profile) Profile {
 // lastUpdatedAt Unix milliseconds.
 type profileListView struct {
 	Profile
-	NodeCount     ID     `json:"nodeCount"`
-	InfoUpload    *ID    `json:"infoUpload"`
-	InfoDownload  *ID    `json:"infoDownload"`
-	InfoTotal     *ID    `json:"infoTotal"`
-	InfoExpire    *ID    `json:"infoExpire"`
-	LastUpdatedAt *ID    `json:"lastUpdatedAt"`
-	LastError     string `json:"lastError,omitempty"`
-	SoloNode      *ID    `json:"soloNode"`
+	NodeCount     ID      `json:"nodeCount"`
+	InfoUpload    *ID     `json:"infoUpload"`
+	InfoDownload  *ID     `json:"infoDownload"`
+	InfoTotal     *ID     `json:"infoTotal"`
+	InfoExpire    *ID     `json:"infoExpire"`
+	LastUpdatedAt *ID     `json:"lastUpdatedAt"`
+	LastError     string  `json:"lastError,omitempty"`
+	PrimaryGroup  *string `json:"primaryGroup,omitempty"`
+	SoloNode      *ID     `json:"soloNode"`
 }
 
 func (s *Server) profiles(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +62,7 @@ func (s *Server) profiles(w http.ResponseWriter, r *http.Request) {
 			Profile: profileView(p.Profile), NodeCount: ID(p.NodeCount),
 			InfoUpload: wireID(p.InfoUpload), InfoDownload: wireID(p.InfoDownload), InfoTotal: wireID(p.InfoTotal),
 			InfoExpire: wireID(p.InfoExpire), LastUpdatedAt: wireID(p.LastUpdatedAt), LastError: p.LastError,
-			SoloNode: wireID(p.SoloNode),
+			PrimaryGroup: p.PrimaryGroup, SoloNode: wireID(p.SoloNode),
 		})
 	}
 	respond(w, http.StatusOK, out)
@@ -199,16 +200,18 @@ type previewNode struct {
 }
 
 type previewView struct {
-	PolicyGroups []compiler.PolicyGroup `json:"policyGroups,omitempty"`
-	Primary      string                 `json:"primary,omitempty"`
-	ProfileID    ID                     `json:"profileId"`
-	CatalogEpoch ID                     `json:"catalogEpoch"`
-	PlanID       string                 `json:"planId"`
-	Nodes        []previewNode          `json:"nodes"`
-	Groups       []string               `json:"groups"`
-	RuleCount    int                    `json:"ruleCount"`
-	Selections   map[string]string      `json:"selections"`
-	XrayRequired bool                   `json:"xrayRequired"`
+	PolicyGroups       []compiler.PolicyGroup `json:"policyGroups,omitempty"`
+	Primary            string                 `json:"primary,omitempty"`
+	PrimaryGroup       string                 `json:"primaryGroup,omitempty"`
+	PrimaryGroupStatus string                 `json:"primaryGroupStatus,omitempty"`
+	ProfileID          ID                     `json:"profileId"`
+	CatalogEpoch       ID                     `json:"catalogEpoch"`
+	PlanID             string                 `json:"planId"`
+	Nodes              []previewNode          `json:"nodes"`
+	Groups             []string               `json:"groups"`
+	RuleCount          int                    `json:"ruleCount"`
+	Selections         map[string]string      `json:"selections"`
+	XrayRequired       bool                   `json:"xrayRequired"`
 }
 
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
@@ -229,8 +232,16 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		}
 		nodes = append(nodes, n)
 	}
-	primary := result.TemplatePrimaryGroup
-	respond(w, http.StatusOK, previewView{ProfileID: id, CatalogEpoch: ID(epoch), PlanID: *result.PlanID, Nodes: nodes, Groups: result.Groups, RuleCount: len(result.Rules), Selections: result.Selections, XrayRequired: len(result.XrayRunIDs) > 0, PolicyGroups: result.PolicyGroups(result.Selections), Primary: primary})
+	primary := ""
+	if result.PrimaryGroupStatus == compiler.PrimaryGroupBound {
+		primary = result.PrimaryGroup
+	}
+	respond(w, http.StatusOK, previewView{
+		ProfileID: id, CatalogEpoch: ID(epoch), PlanID: *result.PlanID, Nodes: nodes, Groups: result.Groups,
+		RuleCount: len(result.Rules), Selections: result.Selections, XrayRequired: len(result.XrayRunIDs) > 0,
+		PolicyGroups: result.PolicyGroups(result.Selections), Primary: primary,
+		PrimaryGroup: result.PrimaryGroup, PrimaryGroupStatus: result.PrimaryGroupStatus,
+	})
 }
 
 func base64JSONLimit(payload int) int {

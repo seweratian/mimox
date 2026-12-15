@@ -12,11 +12,12 @@ type Config = map[string]any
 
 // Profile is the stored configuration source and its rule composition settings.
 type Profile struct {
-	ID         int64
-	Kind, Name string
-	RuleSource *string
-	SoloNode   *int64
-	BaseExtra  Config
+	ID           int64
+	Kind, Name   string
+	RuleSource   *string
+	PrimaryGroup *string
+	SoloNode     *int64
+	BaseExtra    Config
 }
 
 // Node retains a stored identity and both backend representations before policy.

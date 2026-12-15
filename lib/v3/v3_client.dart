@@ -235,6 +235,7 @@ class V3Profile {
     this.infoExpire,
     this.lastUpdatedAt,
     this.lastError = '',
+    this.primaryGroup,
     this.soloNode,
   });
   V3Profile.fromJson(Map<String, dynamic> j)
@@ -248,6 +249,11 @@ class V3Profile {
       infoExpire = _optInt(j['infoExpire'], 'infoExpire'),
       lastUpdatedAt = _optInt(j['lastUpdatedAt'], 'lastUpdatedAt'),
       lastError = _string(j['lastError']),
+      primaryGroup =
+          j['primaryGroup'] is String &&
+              (j['primaryGroup'] as String).isNotEmpty
+          ? j['primaryGroup'] as String
+          : null,
       soloNode = _optCounter(j['soloNode'], 'soloNode');
 
   final String id;
@@ -269,6 +275,9 @@ class V3Profile {
 
   /// The last refresh failure's code; empty when the last one worked.
   final String lastError;
+
+  /// User-bound primary selector group name for the home page, or null if unset.
+  final String? primaryGroup;
 
   /// The library's single own node it runs alone, if any.
   final String? soloNode;
@@ -438,6 +447,12 @@ class V3ProfileDetail {
       ruleSource = _object(j['profile'], 'profile')['ruleSource'] is String
           ? _object(j['profile'], 'profile')['ruleSource'] as String
           : null,
+      primaryGroup =
+          _object(j['profile'], 'profile')['primaryGroup'] is String &&
+              (_object(j['profile'], 'profile')['primaryGroup'] as String)
+                  .isNotEmpty
+          ? _object(j['profile'], 'profile')['primaryGroup'] as String
+          : null,
       autoUpdate = _object(j['profile'], 'profile')['autoUpdate'] == true,
       useProxyUpdate =
           _object(j['profile'], 'profile')['useProxyUpdate'] == true,
@@ -461,6 +476,14 @@ class V3ProfileDetail {
         for (final g in _list(j['groups']))
           _string(_object(g, 'group')['name']),
       ],
+      selectorGroups = [
+        for (final g in _list(j['groups']))
+          if (const {
+            'select',
+            'selector',
+          }.contains(_string(_object(g, 'group')['type']).toLowerCase()))
+            _string(_object(g, 'group')['name']),
+      ],
       overrides = [
         for (final o in _list(j['overrides']))
           V3Override.fromJson(_object(o, 'override')),
@@ -478,6 +501,7 @@ class V3ProfileDetail {
   final String urlOrigin;
   final bool hasUserAgent;
   final String? ruleSource;
+  final String? primaryGroup;
   final bool autoUpdate;
   final bool useProxyUpdate;
   final int? updateIntervalMin;
@@ -492,6 +516,7 @@ class V3ProfileDetail {
   /// For the library: its own nodes (自建节点), in or out of it.
   final List<V3Node> ownNodes;
   final List<String> groups;
+  final List<String> selectorGroups;
   final List<V3Override> overrides;
   final List<V3BorrowEntry> borrow;
   final List<V3Addition> additions;
@@ -513,12 +538,20 @@ class V3OwnImport {
 class V3Preview {
   final List<V3ProxyGroup> policyGroups;
   final String primary;
+  final String primaryGroup;
+  final String primaryGroupStatus;
   final Map<String, String> nodeIds;
   V3Preview.fromJson(Map<String, dynamic> j)
     : profileId = _counter(j['profileId'], 'profileId'),
       catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
       planId = _string(j['planId']),
       primary = _string(j['primary']),
+      primaryGroup = _string(j['primaryGroup']).isNotEmpty
+          ? _string(j['primaryGroup'])
+          : _string(j['primary']),
+      primaryGroupStatus = _string(j['primaryGroupStatus']).isNotEmpty
+          ? _string(j['primaryGroupStatus'])
+          : (_string(j['primary']).isNotEmpty ? 'bound' : 'unset'),
       policyGroups = [
         for (final group in _list(j['policyGroups']))
           V3ProxyGroup.fromJson(_object(group, 'group')),
@@ -728,8 +761,23 @@ class V3ProxyGroup {
   final List<String> options;
   final String fixed;
 
-  /// Only selector groups take a manual choice.
+  /// Only selector groups take a manual choice and can be bound as primaryGroup.
   bool get selectable => type.toLowerCase() == 'selector';
+
+  /// Automatic groups (URLTest / Fallback) support native Mihomo Pin & Unpin.
+  bool get isAutoGroup {
+    final t = type.toLowerCase();
+    return t == 'urltest' || t == 'url-test' || t == 'fallback';
+  }
+
+  /// LoadBalance has no single current exit and is strictly read-only.
+  bool get isLoadBalance {
+    final t = type.toLowerCase();
+    return t == 'loadbalance' || t == 'load-balance';
+  }
+
+  /// True when Mihomo accepts native PUT /proxies/{name} for this group.
+  bool get supportsManualSelect => selectable || isAutoGroup;
 }
 
 class V3Connection {

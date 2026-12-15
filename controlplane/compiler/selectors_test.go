@@ -50,8 +50,8 @@ func TestLibraryPickerKeepsBorrowedPolicyAndAllPicks(t *testing.T) {
 		if err != nil || r.Error != nil || len(r.Nodes) != 2 || len(r.Rules) != 2 || len(asMap(r.Config["rule-providers"])) != 1 || r.PreferredNode != "JP" {
 			t.Fatalf("compiled %v %v %v %v %v", err, r.Error, r.Nodes, r.Rules, r.PreferredNode)
 		}
-		if r.TemplatePrimaryGroup != "" {
-			t.Fatalf("borrow:* library must not guess primary group, got %q", r.TemplatePrimaryGroup)
+		if r.PrimaryGroup != "" || r.PrimaryGroupStatus != PrimaryGroupUnset {
+			t.Fatalf("borrow:* library must not guess primary group, got %q (%q)", r.PrimaryGroup, r.PrimaryGroupStatus)
 		}
 		opts := r.SelectorOptions()
 		if len(opts["Main"]) != 2 {
@@ -70,11 +70,11 @@ func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
 	if err != nil || r.Error != nil {
 		t.Fatalf("compile library template: %v %v", err, r.Error)
 	}
-	if r.TemplatePrimaryGroup != policy.TemplatePrimaryGroup {
-		t.Fatalf("expected template primary %q, got %q", policy.TemplatePrimaryGroup, r.TemplatePrimaryGroup)
+	if r.PrimaryGroup != policy.TemplatePrimaryGroup || r.PrimaryGroupStatus != PrimaryGroupBound {
+		t.Fatalf("expected template primary %q (bound), got %q (%q)", policy.TemplatePrimaryGroup, r.PrimaryGroup, r.PrimaryGroupStatus)
 	}
 	// If an override replaces the template groups so TemplatePrimaryGroup no
-	// longer exists as a select group, TemplatePrimaryGroup must be empty.
+	// longer exists as a select group, PrimaryGroup must become unset.
 	snap.Overrides = []catalog.Override{{
 		ID:      1,
 		Kind:    "yaml_merge",
@@ -88,8 +88,8 @@ func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
 		}
 		t.Fatalf("compile overridden library template: err=%v reject=%q", err, msg)
 	}
-	if r2.TemplatePrimaryGroup != "" {
-		t.Fatalf("expected empty TemplatePrimaryGroup when override removes %q, got %q", policy.TemplatePrimaryGroup, r2.TemplatePrimaryGroup)
+	if r2.PrimaryGroup != "" || r2.PrimaryGroupStatus != PrimaryGroupUnset {
+		t.Fatalf("expected empty/unset PrimaryGroup when override removes %q, got %q (%q)", policy.TemplatePrimaryGroup, r2.PrimaryGroup, r2.PrimaryGroupStatus)
 	}
 }
 

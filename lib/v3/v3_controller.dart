@@ -185,8 +185,19 @@ class V3Controller extends ChangeNotifier {
           (sessionSnapshot?.active?.profileId ?? selectedProfileId)
       ? _policy
       : null;
+
+  /// True when [proxyGroups] comes from a live Mihomo runtime query, rather
+  /// than the offline static compilation preview.
+  bool get isLiveGroups => serving && _liveGroups.isNotEmpty;
+
+  /// Live Mihomo runtime policy groups only (empty while offline).
+  List<V3ProxyGroup> get liveProxyGroups => _liveGroups;
+
+  /// Offline static compiled preview groups only.
+  List<V3ProxyGroup> get previewProxyGroups => policy?.policyGroups ?? const [];
+
   List<V3ProxyGroup> get proxyGroups =>
-      _liveGroups.isNotEmpty ? _liveGroups : policy?.policyGroups ?? const [];
+      isLiveGroups ? _liveGroups : previewProxyGroups;
   set proxyGroups(List<V3ProxyGroup> value) => _liveGroups = value;
   bool get canProbe =>
       allows('session.delay') &&
@@ -1630,10 +1641,16 @@ class V3Controller extends ChangeNotifier {
     await _guard(() async {
       await api.updateProfile(profileId, fields);
       await _reloadShown();
+      await _loadPolicy();
       ok = true;
     });
     return ok;
   }
+
+  /// Persists the user-chosen home primary selector group (or null to clear)
+  /// without disrupting an active engine deployment.
+  Future<bool> setPrimaryGroup(String profileId, String? groupName) =>
+      updateProfileSettings(profileId, {'primaryGroup': groupName});
 
   Future<bool> setProfileRuleSource(
     String profileId,

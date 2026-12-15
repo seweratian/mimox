@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 )
 
@@ -45,7 +46,27 @@ func (c *Coordinator) run(op *operation) {
 // DIRECT) untouched.
 func (plan *Candidate) PreferExit() {
 	root, leaf := plan.PrimaryGroup, plan.PreferredNode
-	if root == "" || leaf == "" {
+	if leaf == "" {
+		return
+	}
+	if root == "" {
+		// Unbound library borrow:* profile with an explicit PreferredNode:
+		// only act when exactly one manual selector directly contains leaf.
+		onlyGroup := ""
+		for group, members := range plan.SelectorOptions {
+			if slices.Contains(members, leaf) {
+				if onlyGroup != "" {
+					return
+				}
+				onlyGroup = group
+			}
+		}
+		if onlyGroup != "" {
+			if plan.Selections == nil {
+				plan.Selections = map[string]string{}
+			}
+			plan.Selections[onlyGroup] = leaf
+		}
 		return
 	}
 	parents := map[string]string{root: ""}
@@ -86,8 +107,10 @@ func (c *Coordinator) deploy(op *operation) outcome {
 		return c.recover(op, "catalog", reject("StaleEpoch", "catalog epoch changed during plan preparation"), false)
 	}
 	sameProfile := op.before != nil && op.before.ProfileID == int64(req.Payload.ProfileID)
-	if candidate.PreferredNode != "" && candidate.PrimaryGroup != "" &&
-		((sameProfile && op.before.PreferredNode != candidate.PreferredNode) || candidate.Selections[candidate.PrimaryGroup] == "") {
+	if candidate.PreferredNode != "" &&
+		((sameProfile && op.before.PreferredNode != candidate.PreferredNode) ||
+			(candidate.PrimaryGroup != "" && candidate.Selections[candidate.PrimaryGroup] == "") ||
+			(candidate.PrimaryGroup == "" && len(candidate.Selections) == 0)) {
 		candidate.PreferExit()
 	}
 	dep, err := c.driver.Prepare(op.ctx, candidate)

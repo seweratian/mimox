@@ -267,7 +267,8 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 			cand := session.Candidate{
 				PreferredNode:   compiled.PreferredNode,
 				SelectorOptions: compiled.SelectorOptions(),
-				PrimaryGroup:    compiled.TemplatePrimaryGroup,
+				PrimaryGroup:    compiled.PrimaryGroup,
+				GroupOrder:      compiled.Groups,
 				Inbounds:        session.Inbounds{Mixed: 0},
 				PlanID:          *compiled.PlanID,
 				Plan:            compiled.Plan,
@@ -350,8 +351,8 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 	t.Run("T01_B3_no_primary_group_guessing", func(t *testing.T) {
 		for _, fixture := range []string{"01_yukihasu_sanitized.yaml", "02_nested_groups_all_types.yaml"} {
 			_, _, _, compiled := importAndCompileFixture(t, fixture)
-			if compiled.TemplatePrimaryGroup != "" {
-				t.Fatalf("%s must never guess a primary group, got %q", fixture, compiled.TemplatePrimaryGroup)
+			if compiled.PrimaryGroup != "" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
+				t.Fatalf("%s must never guess a primary group, got %q (%q)", fixture, compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
 			}
 		}
 	})
@@ -544,4 +545,164 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 			t.Fatalf("stockengine.Prepare must never auto-write GLOBAL selection: %+v", dep.Selections)
 		}
 	})
+}
+
+// TestPhase2StockEngineNativeGroupOrderAndTypes exercises a live locked Mihomo
+// v1.19.34 process through stockengine.Adapter to verify Phase 2 runtime
+// guarantees: YAML GroupOrder preservation, native Selector/URLTest/Fallback/
+// LoadBalance/GLOBAL behavior, DIRECT default preservation, and URLTest
+// Pin/Unpin without mutating unrelated groups.
+func TestPhase2StockEngineNativeGroupOrderAndTypes(t *testing.T) {
+	mihomoBin := resolveStockMihomo(t)
+	const rawYAML = `
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  nameserver:
+    - 1.1.1.1
+proxies:
+  - {name: HK-01, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: p1}
+  - {name: JP-01, type: ss, server: 198.51.100.2, port: 443, cipher: aes-128-gcm, password: p2}
+proxy-groups:
+  - {name: Z-手动选择, type: select, proxies: [DIRECT, HK-01, JP-01, A-自动测速]}
+  - {name: A-自动测速, type: url-test, proxies: [HK-01, JP-01], url: https://www.gstatic.com/generate_204, interval: 300}
+  - {name: M-故障转移, type: fallback, proxies: [HK-01, JP-01], url: https://www.gstatic.com/generate_204, interval: 300}
+  - {name: B-负载均衡, type: load-balance, proxies: [HK-01, JP-01], url: https://www.gstatic.com/generate_204, interval: 300}
+  - {name: C-外层分流, type: select, proxies: [Z-手动选择, DIRECT]}
+rules:
+  - MATCH,C-外层分流
+`
+	ctx := t.Context()
+	root := t.TempDir()
+	store, err := catalog.OpenStore(ctx, filepath.Join(root, "catalog.db"), filepath.Join(root, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	profileID, err := store.CreateProfile(ctx, catalog.ProfileSettings{
+		Kind: "local_yaml",
+		Name: "phase2-live",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ApplySubscriptionContent(ctx, profileID, catalog.FetchResult{Body: []byte(rawYAML)}, catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.Snapshot(ctx, profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := compiler.DefaultManagedSettings()
+	managed.MixedPort = 0
+	compiled, err := compiler.Compile(ctx, snap, compiler.Options{Managed: &managed})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
+		t.Fatalf("unbound subscription status = %q, want unset", compiled.PrimaryGroupStatus)
+	}
+
+	adapter, err := New(t.TempDir(), mihomoBin, "")
+	if err != nil {
+		t.Fatalf("stockengine.New: %v", err)
+	}
+	cand := session.Candidate{
+		PlanID:     *compiled.PlanID,
+		Plan:       compiled.Plan,
+		Bindings:   compiled.Bindings,
+		Unbound:    compiled.Unbound,
+		GroupOrder: compiled.Groups,
+		Selections: map[string]string{},
+	}
+	dep, err := adapter.Prepare(ctx, cand)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if err := adapter.Activate(ctx, dep); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+	defer func() {
+		_ = adapter.Stop(ctx)
+	}()
+
+	groups, err := adapter.ProxyGroups(ctx, dep.ID)
+	if err != nil {
+		t.Fatalf("ProxyGroups: %v", err)
+	}
+	gotNames := make([]string, 0, len(groups))
+	byName := map[string]session.ProxyGroup{}
+	for _, g := range groups {
+		gotNames = append(gotNames, g.Name)
+		byName[g.Name] = g
+	}
+	wantNames := []string{"Z-手动选择", "A-自动测速", "M-故障转移", "B-负载均衡", "C-外层分流", "GLOBAL"}
+	if !reflect.DeepEqual(gotNames, wantNames) {
+		t.Fatalf("live ProxyGroups order = %v, want %v", gotNames, wantNames)
+	}
+	if byName["Z-手动选择"].Current != "DIRECT" {
+		t.Fatalf("Z-手动选择 must preserve DIRECT default, got %q", byName["Z-手动选择"].Current)
+	}
+	if byName["B-负载均衡"].Type != "LoadBalance" {
+		t.Fatalf("B-负载均衡 type = %q, want LoadBalance", byName["B-负载均衡"].Type)
+	}
+	if byName["A-自动测速"].Type != "URLTest" || byName["M-故障转移"].Type != "Fallback" {
+		t.Fatalf("auto group types mismatch: urltest=%q fallback=%q", byName["A-自动测速"].Type, byName["M-故障转移"].Type)
+	}
+
+	// Selecting on Z-手动选择 changes only Z-手动选择 and does not overwrite GLOBAL.
+	initialGlobal := byName["GLOBAL"].Current
+	if err := adapter.Select(ctx, "Z-手动选择", "JP-01"); err != nil {
+		t.Fatalf("Select Z-手动选择 -> JP-01: %v", err)
+	}
+	groups, err = adapter.ProxyGroups(ctx, dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		byName[g.Name] = g
+	}
+	if byName["Z-手动选择"].Current != "JP-01" {
+		t.Fatalf("Z-手动选择 current = %q, want JP-01", byName["Z-手动选择"].Current)
+	}
+	if byName["GLOBAL"].Current != initialGlobal {
+		t.Fatalf("GLOBAL changed unexpectedly from %q to %q", initialGlobal, byName["GLOBAL"].Current)
+	}
+
+	// Operating real Mihomo GLOBAL directly leaves Z-手动选择 untouched.
+	if err := adapter.Select(ctx, "GLOBAL", "HK-01"); err != nil {
+		t.Fatalf("Select GLOBAL -> HK-01: %v", err)
+	}
+	// Pin and unpin native URLTest group against real Mihomo v1.19.34.
+	if err := adapter.Select(ctx, "A-自动测速", "JP-01"); err != nil {
+		t.Fatalf("Pin A-自动测速 -> JP-01: %v", err)
+	}
+	groups, err = adapter.ProxyGroups(ctx, dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		byName[g.Name] = g
+	}
+	if byName["GLOBAL"].Current != "HK-01" {
+		t.Fatalf("GLOBAL current = %q, want HK-01", byName["GLOBAL"].Current)
+	}
+	if byName["Z-手动选择"].Current != "JP-01" {
+		t.Fatalf("Z-手动选择 mutated by GLOBAL switch: %q", byName["Z-手动选择"].Current)
+	}
+	if byName["A-自动测速"].Fixed != "JP-01" {
+		t.Fatalf("A-自动测速 fixed = %q, want JP-01", byName["A-自动测速"].Fixed)
+	}
+	if err := adapter.UnpinProxy(ctx, dep.ID, "A-自动测速"); err != nil {
+		t.Fatalf("UnpinProxy A-自动测速: %v", err)
+	}
+	groups, err = adapter.ProxyGroups(ctx, dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g.Name == "A-自动测速" && g.Fixed != "" {
+			t.Fatalf("A-自动测速 still fixed after UnpinProxy: %q", g.Fixed)
+		}
+	}
 }

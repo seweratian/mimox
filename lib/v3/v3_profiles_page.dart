@@ -782,8 +782,13 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
               .where((e) => e.value == n.id)
               .firstOrNull
               ?.key;
-          if (name != null && c.exitNode != name && c.canSelectLeaf(name)) {
-            await c.selectLeaf(name);
+          final root = c.primaryGroup;
+          if (name != null &&
+              root != null &&
+              root.options.contains(name) &&
+              c.exitNode != name &&
+              c.canSelectDirectMember(root.name, name)) {
+            await c.selectDirectMember(root.name, name);
           }
         };
 
@@ -2287,6 +2292,7 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
   final _userAgent = TextEditingController();
   late bool _autoUpdate;
   late bool _useProxyUpdate;
+  String? _primaryGroup;
   bool _clearUserAgent = false;
   String? _error;
 
@@ -2299,6 +2305,7 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
     _name = TextEditingController(text: widget.profile.name);
     _autoUpdate = d?.autoUpdate ?? true;
     _useProxyUpdate = d?.useProxyUpdate ?? false;
+    _primaryGroup = d?.primaryGroup ?? widget.profile.primaryGroup;
     final mins = d?.updateIntervalMin;
     if (mins != null && mins > 0) {
       _interval.text = '$mins';
@@ -2372,6 +2379,11 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
       } else if (uaText.isNotEmpty) {
         patch['userAgent'] = uaText;
       }
+    }
+    final prevPrimary =
+        widget.detail?.primaryGroup ?? widget.profile.primaryGroup;
+    if (_primaryGroup != prevPrimary) {
+      patch['primaryGroup'] = _primaryGroup;
     }
     Navigator.pop(context, patch);
   }
@@ -2474,6 +2486,46 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
                     onChanged: (v) =>
                         setState(() => _clearUserAgent = v == true),
                   ),
+              ],
+              if (d != null &&
+                  (d.selectorGroups.isNotEmpty || _primaryGroup != null)) ...[
+                const SizedBox(height: 12),
+                Builder(
+                  builder: (context) {
+                    final choices = <String>[...d.selectorGroups];
+                    final missingSaved =
+                        _primaryGroup != null &&
+                        !choices.contains(_primaryGroup);
+                    if (missingSaved) {
+                      choices.insert(0, _primaryGroup!);
+                    }
+                    return DropdownButtonFormField<String?>(
+                      key: const Key('v3-profile-edit-primary-group'),
+                      initialValue: _primaryGroup,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: tr('首页控制组（仅手动选择组）'),
+                      ),
+                      items: [
+                        DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text(tr('未指定（不猜测）')),
+                        ),
+                        for (final g in choices)
+                          DropdownMenuItem<String?>(
+                            value: g,
+                            child: Text(
+                              missingSaved && g == _primaryGroup
+                                  ? tr('{0}（当前已失效）', [g])
+                                  : g,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => _primaryGroup = v),
+                    );
+                  },
+                ),
               ],
               if (_error != null) ...[
                 const SizedBox(height: 8),

@@ -59,6 +59,7 @@ type Candidate struct {
 	// SelectorOptions maps each select group in the compiled plan to its static members.
 	SelectorOptions map[string][]string
 	PrimaryGroup    string
+	GroupOrder      []string
 	Inbounds        Inbounds
 	PlanID          string
 	Plan, Bindings  map[string]any
@@ -92,6 +93,7 @@ type Deployment struct {
 	PrivilegedSocksPass string            `json:"privilegedSocksPass,omitempty"`
 	Bindings            map[string]any    `json:"bindings"`
 	Selections          map[string]string `json:"selections"`
+	GroupOrder          []string          `json:"groupOrder,omitempty"`
 }
 
 // DeploymentView is the verified portion of a deployment safe for clients.

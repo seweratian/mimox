@@ -15,6 +15,7 @@ class _EarthApi implements V3Api {
   Future<V3Hello> hello() async => V3Hello.fromJson({
     'version': 'v1',
     'operations': [
+      'profiles.list',
       'settings.get',
       'session.inspect',
       'session.proxies',
@@ -51,14 +52,20 @@ class _EarthApi implements V3Api {
       'id': '1',
       'name': 'Main',
       'kind': 'subscription',
-      'nodeCount': 2,
+      'nodeCount': '2',
+      'primaryGroup': 'Proxy',
     }),
   ];
 
   @override
   Future<V3ProfileDetail> profileDetail(String id) async =>
       V3ProfileDetail.fromJson({
-        'profile': {'id': id, 'name': 'Main', 'kind': 'subscription'},
+        'profile': {
+          'id': id,
+          'name': 'Main',
+          'kind': 'subscription',
+          'primaryGroup': 'Proxy',
+        },
         'groups': [
           {'name': 'Proxy'},
         ],

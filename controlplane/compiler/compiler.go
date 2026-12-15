@@ -64,27 +64,36 @@ type Options struct {
 	Script             ScriptRunner
 }
 
+// PrimaryGroupStatus values reported by Compile.
+const (
+	PrimaryGroupBound       = "bound"
+	PrimaryGroupUnset       = "unset"
+	PrimaryGroupMissing     = "missing"
+	PrimaryGroupInvalidType = "invalid_type"
+)
+
 // Result is the plan, diagnostics and final configuration from one compile.
 // A configuration rejected at a compile stage has Layer and Error set.
 type Result struct {
-	PreferredNode        string               `json:"-"`
-	TemplatePrimaryGroup string               `json:"-"`
-	PlanID               *string              `json:"planId"`
-	Plan                 catalog.Config       `json:"plan"`
-	Bindings             catalog.Config       `json:"bindings"`
-	Unbound              []string             `json:"unbound"`
-	Config               catalog.Config       `json:"config"`
-	Layer                *string              `json:"layer"`
-	Error                *string              `json:"error"`
-	Nodes                []string             `json:"nodes"`
-	Groups               []string             `json:"groups"`
-	Rules                []string             `json:"rules"`
-	Selections           map[string]string    `json:"selections"`
-	FixedSelections      map[string]string    `json:"fixedSelections"`
-	Warnings             []catalog.Issue      `json:"warnings"`
-	EngineIssues         []policy.EngineIssue `json:"engineIssues"`
-	ProcessProblems      map[int64]string     `json:"processProblems"`
-	FrozenInput          catalog.Config       `json:"frozenInput"`
+	PreferredNode      string               `json:"-"`
+	PrimaryGroup       string               `json:"-"`
+	PrimaryGroupStatus string               `json:"-"`
+	PlanID             *string              `json:"planId"`
+	Plan               catalog.Config       `json:"plan"`
+	Bindings           catalog.Config       `json:"bindings"`
+	Unbound            []string             `json:"unbound"`
+	Config             catalog.Config       `json:"config"`
+	Layer              *string              `json:"layer"`
+	Error              *string              `json:"error"`
+	Nodes              []string             `json:"nodes"`
+	Groups             []string             `json:"groups"`
+	Rules              []string             `json:"rules"`
+	Selections         map[string]string    `json:"selections"`
+	FixedSelections    map[string]string    `json:"fixedSelections"`
+	Warnings           []catalog.Issue      `json:"warnings"`
+	EngineIssues       []policy.EngineIssue `json:"engineIssues"`
+	ProcessProblems    map[int64]string     `json:"processProblems"`
+	FrozenInput        catalog.Config       `json:"frozenInput"`
 
 	NameByNodeID        map[int64]string     `json:"-"`
 	NodeIDByName        map[string]int64     `json:"-"`
@@ -204,14 +213,39 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	if preferred != nil {
 		r.PreferredNode = r.NameByNodeID[*preferred]
 	}
-	if in.libraryTemplate {
-		if _, ok := r.SelectorOptions()[policy.TemplatePrimaryGroup]; ok {
-			r.TemplatePrimaryGroup = policy.TemplatePrimaryGroup
-		}
-	}
+	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.libraryTemplate, r.Config)
 	g.resolveSelections(snapshot.Selections)
 	r.ServiceRules, r.ProcessProblems = policy.ProcessRules(snapshot.ProcessRules, snapshot.Profile.ID, r.Groups, options.GroupPorts)
 	return r, nil
+}
+
+// resolvePrimaryGroup derives the primary control group and its four-state
+// status ("bound", "unset", "missing", "invalid_type") strictly against the
+// final post-override configuration without guessing.
+func resolvePrimaryGroup(saved *string, libraryTemplate bool, cfg catalog.Config) (string, string) {
+	groupTypes := map[string]string{}
+	for _, raw := range listOf(cfg["proxy-groups"]) {
+		group := asMap(raw)
+		name := text(group["name"])
+		if name != "" {
+			groupTypes[name] = strings.ToLower(strings.TrimSpace(text(group["type"])))
+		}
+	}
+	if saved != nil && strings.TrimSpace(*saved) != "" {
+		name := strings.TrimSpace(*saved)
+		kind, exists := groupTypes[name]
+		if !exists {
+			return name, PrimaryGroupMissing
+		}
+		if kind != "select" {
+			return name, PrimaryGroupInvalidType
+		}
+		return name, PrimaryGroupBound
+	}
+	if libraryTemplate && groupTypes[policy.TemplatePrimaryGroup] == "select" {
+		return policy.TemplatePrimaryGroup, PrimaryGroupBound
+	}
+	return "", PrimaryGroupUnset
 }
 
 func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions) input {

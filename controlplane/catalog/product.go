@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"unicode"
 )
 
 // ErrInvalidEdit identifies invalid product-level field changes.
@@ -24,10 +25,10 @@ type ProfileMetadata struct {
 // ProfilePatch changes only the fields supplied by the caller. The outer
 // pointer of a nullable field is non-nil when the column should be changed.
 type ProfilePatch struct {
-	Name                       *string
-	URL, UserAgent, RuleSource **string
-	AutoUpdate, UseProxyUpdate *bool
-	UpdateIntervalMin          **int64
+	Name                                     *string
+	URL, UserAgent, RuleSource, PrimaryGroup **string
+	AutoUpdate, UseProxyUpdate               *bool
+	UpdateIntervalMin                        **int64
 	// SoloNode runs the library with one own node only; nil inside clears it.
 	SoloNode **int64
 }
@@ -98,9 +99,9 @@ type OverrideSummary struct {
 
 func readProfileMetadata(ctx context.Context, tx *sql.Tx, id int64) (ProfileMetadata, error) {
 	var p ProfileMetadata
-	e := tx.QueryRowContext(ctx, `SELECT id,kind,name,url,user_agent,rule_source,auto_update,use_proxy_update,source_format,
+	e := tx.QueryRowContext(ctx, `SELECT id,kind,name,url,user_agent,rule_source,primary_group,auto_update,use_proxy_update,source_format,
         update_interval_min,last_updated_at,solo_node FROM profiles WHERE id=?`, id).
-		Scan(&p.ID, &p.Kind, &p.Name, &p.URL, &p.UserAgent, &p.RuleSource, &p.AutoUpdate, &p.UseProxyUpdate,
+		Scan(&p.ID, &p.Kind, &p.Name, &p.URL, &p.UserAgent, &p.RuleSource, &p.PrimaryGroup, &p.AutoUpdate, &p.UseProxyUpdate,
 			&p.SourceFormat, &p.UpdateIntervalMin, &p.LastUpdatedAt, &p.SoloNode)
 	return p, e
 }
@@ -264,6 +265,17 @@ func (s *Store) PatchProfile(ctx context.Context, id int64, edit ProfilePatch) e
 		if edit.RuleSource != nil {
 			p.RuleSource = *edit.RuleSource
 		}
+		if edit.PrimaryGroup != nil {
+			if *edit.PrimaryGroup == nil {
+				p.PrimaryGroup = nil
+			} else {
+				trimmed := strings.TrimSpace(**edit.PrimaryGroup)
+				if trimmed == "" || len(trimmed) > 1024 || strings.ContainsFunc(trimmed, unicode.IsControl) {
+					return fmt.Errorf("%w: primary group must be a non-empty name without control characters", ErrInvalidEdit)
+				}
+				p.PrimaryGroup = &trimmed
+			}
+		}
 		if edit.AutoUpdate != nil {
 			p.AutoUpdate = *edit.AutoUpdate
 		}
@@ -319,8 +331,8 @@ func (s *Store) PatchProfile(ctx context.Context, id int64, edit ProfilePatch) e
 				return fmt.Errorf("%w: update interval must be between 1 and 525600 minutes for subscriptions", ErrInvalidEdit)
 			}
 		}
-		if err := changeRow(ctx, tx, `UPDATE profiles SET name=?,url=?,user_agent=?,auto_update=?,use_proxy_update=?,rule_source=?,
-            update_interval_min=?,solo_node=? WHERE id=?`, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, interval, solo, id); err != nil {
+		if err := changeRow(ctx, tx, `UPDATE profiles SET name=?,url=?,user_agent=?,auto_update=?,use_proxy_update=?,rule_source=?,primary_group=?,
+            update_interval_min=?,solo_node=? WHERE id=?`, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, p.PrimaryGroup, interval, solo, id); err != nil {
 			return err
 		}
 		if !sameString(p.RuleSource, current.RuleSource) {

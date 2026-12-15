@@ -81,24 +81,52 @@ void main() {
       ..proxyGroups = await api.proxies();
   });
   tearDown(() => c.dispose());
-  test('home respects profile order and follows the global selector', () {
-    V3ProxyGroup group(String name, String current, List<String> options) =>
-        V3ProxyGroup.fromJson({
-          'name': name,
-          'type': 'Selector',
-          'current': current,
-          'options': options,
-        });
-    c.proxyGroups = [
-      group('Domestic', 'DIRECT', ['DIRECT', 'Main']),
-      group('GLOBAL', 'Main', ['DIRECT', 'us', 'vir jp', 'Main', 'Domestic']),
-      group('Main', 'vir jp', ['us', 'vir jp']),
-    ];
-    expect(c.exitNode, 'vir jp');
-    c.managedSettings = {'mode': 'global'};
-    expect(c.exitNode, 'vir jp');
-    expect(c.homeLeaves, ['us', 'vir jp']);
-  });
+  test(
+    'home does not guess from GLOBAL and uses real GLOBAL only in global mode',
+    () {
+      V3ProxyGroup group(String name, String current, List<String> options) =>
+          V3ProxyGroup.fromJson({
+            'name': name,
+            'type': 'Selector',
+            'current': current,
+            'options': options,
+          });
+      c.profiles = [
+        const V3Profile(id: '1', name: 'Sub', kind: 'subscription'),
+      ];
+      c.selectedProfileId = '1';
+      c.proxyGroups = [
+        group('Domestic', 'DIRECT', ['DIRECT', 'Main']),
+        group('GLOBAL', 'Main', ['DIRECT', 'us', 'vir jp', 'Main', 'Domestic']),
+        group('Main', 'vir jp', ['us', 'vir jp']),
+      ];
+      // Unbound rule mode never guesses from GLOBAL or first Selector.
+      expect(c.primaryGroup, isNull);
+      expect(c.primaryGroupStatus, 'unset');
+      expect(c.exitNode, isNull);
+
+      // Explicitly binding primaryGroup uses that Selector only.
+      c.profiles = [
+        const V3Profile(
+          id: '1',
+          name: 'Sub',
+          kind: 'subscription',
+          primaryGroup: 'Main',
+        ),
+      ];
+      expect(c.primaryGroup?.name, 'Main');
+      expect(c.exitNode, 'vir jp');
+      expect(c.homeMembers, ['us', 'vir jp']);
+      expect(c.homeLeaves, ['us', 'vir jp']);
+
+      // Global mode operates Mihomo's real GLOBAL group directly.
+      c.managedSettings = {'mode': 'global'};
+      expect(c.primaryGroup?.name, 'GLOBAL');
+      expect(c.homeMembers, ['DIRECT', 'us', 'vir jp', 'Main', 'Domestic']);
+      expect(c.homeLeaves, ['us', 'vir jp']);
+      expect(c.exitNode, 'vir jp');
+    },
+  );
   test('visible errors follow the selected language', () {
     final previous = L10n.english;
     addTearDown(() => L10n.english = previous);
@@ -122,15 +150,44 @@ void main() {
     c.dismissError();
     expect(c.displayError, isNull);
   });
-  test('automatic groups cannot hide a reachable manual route', () async {
-    expect(await c.selectLeaf('B'), isTrue);
-    expect(api.selections, ['manual', 'root']);
-    expect(c.exitNode, 'B');
-  });
-  test('inner selector failure keeps the old exit and error', () async {
+  test(
+    'Plan A direct selection never BFS-mutates nested selectors implicitly',
+    () async {
+      c.profiles = [
+        const V3Profile(
+          id: '1',
+          name: 'Sub',
+          kind: 'subscription',
+          primaryGroup: 'root',
+        ),
+      ];
+      c.selectedProfileId = '1';
+      // 'B' is only inside nested 'manual', not a direct member of 'root'.
+      expect(c.homeMembers, ['auto', 'manual']);
+      expect(c.canSelectLeaf('B'), isFalse);
+      expect(await c.selectLeaf('B'), isFalse);
+      expect(api.selections, isEmpty);
+
+      // Selecting direct members one group at a time works cleanly.
+      expect(await c.selectDirectMember('root', 'manual'), isTrue);
+      expect(await c.selectDirectMember('manual', 'B'), isTrue);
+      expect(api.selections, ['root', 'manual']);
+      expect(c.exitNode, 'B');
+    },
+  );
+  test('direct selector failure keeps the old choice and error', () async {
+    c.profiles = [
+      const V3Profile(
+        id: '1',
+        name: 'Sub',
+        kind: 'subscription',
+        primaryGroup: 'root',
+      ),
+    ];
+    c.selectedProfileId = '1';
     api.fail = true;
-    expect(await c.selectLeaf('B'), isFalse);
-    expect(api.selections, ['manual']);
+    expect(await c.selectDirectMember('root', 'manual'), isFalse);
+    expect(api.selections, ['root']);
     expect(c.lastErrorCode, 'Conflict');
     expect(c.exitNode, 'A');
   });

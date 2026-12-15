@@ -21,7 +21,7 @@ type ProfileSummary struct {
 func (s *Store) Profiles(ctx context.Context) ([]ProfileSummary, error) {
 	profiles := []ProfileSummary{}
 	err := s.Read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT p.id,p.kind,p.name,p.solo_node,
+		rows, err := tx.QueryContext(ctx, `SELECT p.id,p.kind,p.name,p.primary_group,p.solo_node,
             CASE WHEN p.kind='library' THEN (SELECT COUNT(*) FROM library_picks)
                  ELSE (SELECT COUNT(*) FROM nodes n WHERE n.owner_profile=p.id) END,
             p.info_upload,p.info_download,p.info_total,p.info_expire,p.last_updated_at,p.last_error
@@ -33,7 +33,7 @@ func (s *Store) Profiles(ctx context.Context) ([]ProfileSummary, error) {
 		for rows.Next() {
 			var p ProfileSummary
 			var message sql.NullString
-			if err := rows.Scan(&p.ID, &p.Kind, &p.Name, &p.SoloNode, &p.NodeCount, &p.InfoUpload, &p.InfoDownload,
+			if err := rows.Scan(&p.ID, &p.Kind, &p.Name, &p.PrimaryGroup, &p.SoloNode, &p.NodeCount, &p.InfoUpload, &p.InfoDownload,
 				&p.InfoTotal, &p.InfoExpire, &p.LastUpdatedAt, &message); err != nil {
 				return fmt.Errorf("scan catalog profile: %w", err)
 			}

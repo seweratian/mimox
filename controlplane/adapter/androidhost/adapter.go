@@ -129,7 +129,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(dir, "mihomo.yaml"), WorkDir: a.home,
 		ControllerAddr: a.socketPath(id), ControllerSecret: hosted.Secret, ConfigSHA256: digest(hosted.Mihomo),
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
-		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, Selections: maps.Clone(candidate.Selections),
+		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, Selections: maps.Clone(candidate.Selections), GroupOrder: slices.Clone(candidate.GroupOrder),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, hosted.Mihomo); err != nil {
 		return session.Deployment{}, err
@@ -418,7 +418,10 @@ func (a *Adapter) ProxyGroups(ctx context.Context, id string) ([]session.ProxyGr
 	if a.active() != d {
 		return nil, session.ErrDeploymentChanged
 	}
-	return groups, err
+	if err != nil {
+		return nil, err
+	}
+	return session.OrderProxyGroups(groups, d.GroupOrder), nil
 }
 
 // Delay implements the API's RuntimeReader.

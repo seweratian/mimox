@@ -672,6 +672,7 @@ func copyDeployment(d *Deployment) *Deployment {
 	copy := *d
 	copy.Selections = maps.Clone(d.Selections)
 	copy.Bindings = maps.Clone(d.Bindings)
+	copy.GroupOrder = slices.Clone(d.GroupOrder)
 	return &copy
 }
 

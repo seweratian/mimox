@@ -53,6 +53,8 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
     'planId': 'plan-1',
     'catalogEpoch': '1',
     'primary': 'Proxy',
+    'primaryGroup': 'Proxy',
+    'primaryGroupStatus': 'bound',
     'nodes': [
       {'id': '10', 'name': '🇯🇵 Japan-1'},
       {'id': '11', 'name': 'opaque-relay'},
@@ -99,7 +101,13 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
 
   @override
   Future<List<V3Profile>> profiles() async => [
-    const V3Profile(id: '1', name: 'Main', kind: 'local_yaml', nodeCount: 3),
+    const V3Profile(
+      id: '1',
+      name: 'Main',
+      kind: 'local_yaml',
+      nodeCount: 3,
+      primaryGroup: 'Proxy',
+    ),
   ];
 
   @override
@@ -112,6 +120,7 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
           'nodeCount': '3',
           'urlOrigin': '',
           'lastError': '',
+          'primaryGroup': 'Proxy',
         },
         'nodes': [],
         'ownNodes': [],

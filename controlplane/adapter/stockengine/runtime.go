@@ -24,7 +24,10 @@ func (a *Adapter) ProxyGroups(ctx context.Context, deploymentID string) ([]sessi
 	if a.active() != r || !r.primary.running() {
 		return nil, session.ErrDeploymentChanged
 	}
-	return groups, err
+	if err != nil {
+		return nil, err
+	}
+	return session.OrderProxyGroups(groups, r.deploy.GroupOrder), nil
 }
 
 // ProxyGroups lists the controller's groups sorted by name.

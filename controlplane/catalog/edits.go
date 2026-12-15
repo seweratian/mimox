@@ -11,9 +11,9 @@ import (
 
 // ProfileSettings are the editable settings for a subscription or local YAML.
 type ProfileSettings struct {
-	Kind, Name                 string
-	URL, UserAgent, RuleSource *string
-	AutoUpdate, UseProxyUpdate bool
+	Kind, Name                               string
+	URL, UserAgent, RuleSource, PrimaryGroup *string
+	AutoUpdate, UseProxyUpdate               bool
 }
 
 func validateProfile(p *ProfileSettings) error {
@@ -49,8 +49,8 @@ func (s *Store) CreateProfile(ctx context.Context, p ProfileSettings) (int64, er
 		if err := validateRuleSource(ctx, tx, 0, p.RuleSource); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name,url,user_agent,auto_update,use_proxy_update,rule_source)
-            VALUES(?,?,?,?,?,?,?) RETURNING id`, p.Kind, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource).Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name,url,user_agent,auto_update,use_proxy_update,rule_source,primary_group)
+            VALUES(?,?,?,?,?,?,?,?) RETURNING id`, p.Kind, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, p.PrimaryGroup).Scan(&id); err != nil {
 			return fmt.Errorf("insert profile: %w", err)
 		}
 		return nil
@@ -75,7 +75,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id int64, p ProfileSettings) 
 			return fmt.Errorf("read editable profile: %w", err)
 		}
 		if err := changeRow(ctx, tx, `UPDATE profiles SET name=?,url=?,user_agent=?,auto_update=?,
-            use_proxy_update=?,rule_source=? WHERE id=?`, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, id); err != nil {
+            use_proxy_update=?,rule_source=?,primary_group=? WHERE id=?`, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, p.PrimaryGroup, id); err != nil {
 			return err
 		}
 		if !sameString(p.RuleSource, oldRuleSource) {

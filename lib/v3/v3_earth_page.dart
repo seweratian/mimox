@@ -232,9 +232,9 @@ class _V3EarthPageState extends State<V3EarthPage> {
                     s: c,
                     leaf: leaf,
                     region: selRegion,
-                    onNode: leaves.isEmpty
-                        ? null
-                        : () => showV3NodePicker(context, c),
+                    onNode: c.canOpenHomePicker
+                        ? () => showV3NodePicker(context, c)
+                        : null,
                   ),
                   Positioned(
                     top: pad.top,
@@ -477,9 +477,9 @@ class _BottomPanel extends StatelessWidget {
                             child: InkWell(
                               key: const Key('v3-earth-current-node'),
                               borderRadius: BorderRadius.circular(12),
-                              onTap: c.homeLeaves.isEmpty
-                                  ? null
-                                  : () => showV3NodePicker(context, c),
+                              onTap: c.canOpenHomePicker
+                                  ? () => showV3NodePicker(context, c)
+                                  : null,
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
@@ -497,7 +497,7 @@ class _BottomPanel extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    if (c.homeLeaves.isNotEmpty) ...[
+                                    if (c.canOpenHomePicker) ...[
                                       const SizedBox(width: 6),
                                       Icon(
                                         Icons.unfold_more_rounded,
@@ -569,8 +569,10 @@ class _CurrentNode extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
     final r = leaf == null ? null : _nodeRegion(c, leaf!);
-    final count = c.homeLeaves.length;
-    final canPick = count > 0;
+    final count = c.homeMembers.length;
+    final canPick = c.canOpenHomePicker;
+    final heading = c.runMode == 'global' ? tr('全局出口（GLOBAL）') : tr('当前节点');
+    final primaryTag = c.runMode == 'global' ? null : c.primaryGroup?.name;
     final content = Row(
       children: [
         _CodeBadge(r?.code ?? '··'),
@@ -579,7 +581,22 @@ class _CurrentNode extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(tr('当前节点'), style: TextStyle(color: m.muted, fontSize: 12)),
+              Row(
+                children: [
+                  Text(heading, style: TextStyle(color: m.muted, fontSize: 12)),
+                  if (primaryTag != null) ...[
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        '· $primaryTag',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: m.muted, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
               Text(
                 leaf ?? c.homePlaceholder,
                 maxLines: 1,
@@ -623,7 +640,7 @@ class _CurrentNode extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  tr('{0} 节点', [count]),
+                  count > 0 ? tr('{0} 节点', [count]) : tr('绑定主组'),
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.82),
                     fontSize: 11.5,

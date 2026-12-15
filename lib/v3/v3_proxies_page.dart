@@ -262,6 +262,14 @@ class _Toolbar extends StatelessWidget {
         ),
         const SizedBox(width: 4),
         Tooltip(
+          message: c.isLiveGroups ? tr('Mihomo 实时运行状态') : tr('离线静态配置预览'),
+          child: Tag(
+            c.isLiveGroups ? tr('运行中') : tr('离线预览'),
+            color: c.isLiveGroups ? cs.primary : null,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Tooltip(
           message: tr('出站模式'),
           child: Tag(mode, color: cs.primary),
         ),
@@ -320,9 +328,21 @@ class _GroupCard extends StatelessWidget {
     final m = Mimo.of(context);
     final testing = g.options.any(c.testing.contains);
     final canPick =
-        g.selectable &&
+        !g.isLoadBalance &&
         !c.busy &&
-        c.allows(c.live ? 'session.submit' : 'selection.set');
+        (g.selectable
+            ? c.allows(c.live ? 'session.submit' : 'selection.set')
+            : g.isAutoGroup && c.isLiveGroups && c.allows('session.submit'));
+    final profile = c.currentProfile;
+    final declaredGlobal = c.policy?.groups.contains('GLOBAL') ?? false;
+    final canBindPrimary =
+        profile != null &&
+        g.selectable &&
+        (g.name != 'GLOBAL' || declaredGlobal) &&
+        !c.busy &&
+        c.allows('profile.update');
+    final isBoundPrimary =
+        c.primaryGroupStatus == 'bound' && c.savedPrimaryGroupName == g.name;
     return Container(
       key: Key('v3-proxy-group-${g.name}'),
       decoration: BoxDecoration(
@@ -359,6 +379,10 @@ class _GroupCard extends StatelessWidget {
                               ),
                               const SizedBox(width: 8),
                               Tag(groupTypeLabel(g.type)),
+                              if (isBoundPrimary) ...[
+                                const SizedBox(width: 4),
+                                Tag(tr('首页主组'), color: t.colorScheme.primary),
+                              ],
                               if (g.fixed.isNotEmpty) ...[
                                 const SizedBox(width: 4),
                                 Tag(tr('已固定'), color: t.colorScheme.tertiary),
@@ -389,7 +413,12 @@ class _GroupCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            tr('{0} · 当前：{1}', [g.type, g.current]),
+                            g.isLoadBalance
+                                ? tr('{0} · 负载均衡（只读）', [g.type])
+                                : tr('{0} · 当前：{1}', [
+                                    g.type,
+                                    g.current.isEmpty ? '-' : g.current,
+                                  ]),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: m.muted, fontSize: 12.5),
@@ -397,6 +426,26 @@ class _GroupCard extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (canBindPrimary)
+                      IconButton(
+                        key: Key('v3-proxy-set-primary-${g.name}'),
+                        tooltip: isBoundPrimary
+                            ? tr('取消首页主组绑定')
+                            : tr('设为首页控制组'),
+                        onPressed: () => c.setPrimaryGroup(
+                          profile.id,
+                          isBoundPrimary ? null : g.name,
+                        ),
+                        icon: Icon(
+                          isBoundPrimary
+                              ? Icons.home_rounded
+                              : Icons.home_outlined,
+                          size: 19,
+                          color: isBoundPrimary
+                              ? t.colorScheme.primary
+                              : m.muted,
+                        ),
+                      ),
                     Text(
                       '${g.options.length}',
                       style: TextStyle(color: m.muted, fontSize: 12.5),
@@ -454,11 +503,16 @@ class _GroupCard extends StatelessWidget {
                                     type: typeOf(mem),
                                     engine: engineOf(mem),
                                     family: familyOf(mem),
-                                    selected: mem == g.current,
+                                    selected:
+                                        !g.isLoadBalance && mem == g.current,
                                     isGroup: isGroup(mem),
                                     delay: c.delayOf(mem),
                                     testing: c.testing.contains(mem),
-                                    onTap: canPick && mem != g.current
+                                    onTap:
+                                        canPick &&
+                                            (g.isAutoGroup
+                                                ? mem != g.fixed
+                                                : mem != g.current)
                                         ? () => c.selectProxy(g.name, mem)
                                         : null,
                                     onTest:

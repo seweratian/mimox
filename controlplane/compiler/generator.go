@@ -497,12 +497,21 @@ func (r Result) PolicyGroups(choices map[string]string) []PolicyGroup {
 		if name == "" {
 			continue
 		}
-		if kind == "select" {
+		switch strings.ToLower(kind) {
+		case "select":
 			kind = "Selector"
+		case "url-test":
+			kind = "URLTest"
+		case "fallback":
+			kind = "Fallback"
+		case "load-balance":
+			kind = "LoadBalance"
 		}
 		members := stringsOf(group["proxies"])
 		current := choices[name]
-		if len(members) > 0 && !slices.Contains(members, current) {
+		if kind == "LoadBalance" {
+			current = ""
+		} else if len(members) > 0 && !slices.Contains(members, current) {
 			current = members[0]
 		}
 		groups = append(groups, PolicyGroup{name, kind, current, members})

@@ -141,7 +141,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		WorkDir: a.home, MixedPort: res.mixed, ControllerAddr: res.controller, ControllerSecret: res.secret,
 		PrivilegedSocksPort: res.privPort, PrivilegedSocksUser: res.privUser, PrivilegedSocksPass: res.privPass,
-		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), ConfigSHA256: artifactDigest(res.mihomo),
+		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), GroupOrder: slices.Clone(candidate.GroupOrder), ConfigSHA256: artifactDigest(res.mihomo),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.mihomo); err != nil {
 		return session.Deployment{}, err

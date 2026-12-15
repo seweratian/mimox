@@ -99,12 +99,13 @@ jobs:
           MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
         run: |
           set -euo pipefail
-          go test -count=1 -v -run '^(TestPhase0|TestPhase1)' ./adapter/stockengine | tee "$RUNNER_TEMP/native-first-phase01.txt"
-          grep -q -- '^--- PASS: TestPhase0FixturesMihomoValidation' "$RUNNER_TEMP/native-first-phase01.txt"
-          grep -q -- '^--- PASS: TestPhase0FixturesCatalogImportCompileAndRender' "$RUNNER_TEMP/native-first-phase01.txt"
-          grep -q -- '^--- PASS: TestPhase1NativeFirstInvariants' "$RUNNER_TEMP/native-first-phase01.txt"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/native-first-phase01.txt"; then
-            echo 'a Phase 0/1 stock mihomo test was skipped'
+          go test -count=1 -v -run '^(TestPhase0|TestPhase1|TestPhase2)' ./adapter/stockengine | tee "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase0FixturesMihomoValidation' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase0FixturesCatalogImportCompileAndRender' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase1NativeFirstInvariants' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase2StockEngineNativeGroupOrderAndTypes' "$RUNNER_TEMP/native-first-phase012.txt"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/native-first-phase012.txt"; then
+            echo 'a Phase 0/1/2 stock mihomo test was skipped'
             exit 1
           fi
       - name: Run real local daemon and stock engines

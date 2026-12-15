@@ -1,0 +1,596 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mimox/l10n/l10n.dart';
+import 'package:mimox/ui/theme.dart';
+import 'package:mimox/v3/v3_client.dart';
+import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_home_model.dart';
+import 'package:mimox/v3/v3_home_widgets.dart';
+import 'package:mimox/v3/v3_profiles_page.dart';
+import 'package:mimox/v3/v3_proxies_page.dart';
+
+class _Phase2Api implements V3Api, V3PolicyApi, V3UnpinApi {
+  bool isServing = true;
+  String? savedPrimaryGroup;
+  String previewStatus = 'unset';
+  String previewPrimaryGroup = '';
+  bool declaredGlobal = false;
+
+  final updatedPatches = <Map<String, dynamic>>[];
+  final selectedCalls = <(String, String)>[];
+  final unpinnedGroups = <String>[];
+
+  final Map<String, String> choices = {
+    '手动切换': 'DIRECT',
+    '地区组': '台湾 01',
+    '日本自动': '日本 01',
+    '负载均衡': '',
+    'GLOBAL': '手动切换',
+  };
+  final Map<String, String> fixedMap = {'日本自动': '日本 01'};
+
+  List<V3ProxyGroup> buildGroups({required bool includeRuntimeGlobal}) => [
+    if (declaredGlobal)
+      V3ProxyGroup.fromJson({
+        'name': 'GLOBAL',
+        'type': 'Selector',
+        'current': choices['GLOBAL'] ?? '手动切换',
+        'options': ['手动切换', '香港 01', 'DIRECT'],
+      }),
+    V3ProxyGroup.fromJson({
+      'name': '手动切换',
+      'type': 'Selector',
+      'current': choices['手动切换'] ?? 'DIRECT',
+      'options': ['DIRECT', '地区组', '日本自动', '负载均衡', '香港 01'],
+    }),
+    V3ProxyGroup.fromJson({
+      'name': '地区组',
+      'type': 'Selector',
+      'current': choices['地区组'] ?? '台湾 01',
+      'options': ['台湾 01', '新加坡 01'],
+    }),
+    V3ProxyGroup.fromJson({
+      'name': '日本自动',
+      'type': 'URLTest',
+      'current': choices['日本自动'] ?? '日本 01',
+      'fixed': fixedMap['日本自动'] ?? '',
+      'options': ['日本 01', '日本 02'],
+    }),
+    V3ProxyGroup.fromJson({
+      'name': '负载均衡',
+      'type': 'LoadBalance',
+      'current': '',
+      'options': ['美西 01', '美西 02'],
+    }),
+    if (includeRuntimeGlobal && !declaredGlobal)
+      V3ProxyGroup.fromJson({
+        'name': 'GLOBAL',
+        'type': 'Selector',
+        'current': choices['GLOBAL'] ?? '手动切换',
+        'options': ['DIRECT', '手动切换', '地区组', '香港 01'],
+      }),
+  ];
+
+  @override
+  Future<V3Hello> hello() async => V3Hello.fromJson({
+    'version': 'v1',
+    'operations': [
+      'profiles.list',
+      'profile.update',
+      'compile.preview',
+      'settings.get',
+      'session.inspect',
+      'session.proxies',
+      'session.submit',
+      'session.unpin',
+      'session.delay',
+    ],
+    'capabilities': {'systemProxySupported': true},
+  });
+
+  @override
+  Future<V3Snapshot> inspect() async => V3Snapshot.fromJson({
+    'instanceId': 'inst-p2',
+    'eventSeq': '1',
+    'generation': '1',
+    'catalogEpoch': '1',
+    'status': isServing ? 'Active' : 'Idle',
+    if (isServing)
+      'active': {
+        'deploymentId': 'dep-p2',
+        'profileId': '1',
+        'planId': 'plan-p2',
+        'mixedPort': 7890,
+      },
+    'resources': {
+      'core': {
+        'requested': isServing,
+        'observed': isServing ? 'on' : 'off',
+        'owner': 'mimox',
+      },
+    },
+  });
+
+  @override
+  Future<List<V3Profile>> profiles() async => [
+    V3Profile.fromJson({
+      'id': '1',
+      'name': 'Airport Sub',
+      'kind': 'subscription',
+      'nodeCount': '6',
+      if (savedPrimaryGroup != null) 'primaryGroup': savedPrimaryGroup,
+    }),
+  ];
+
+  @override
+  Future<V3ProfileDetail> profileDetail(String id) async =>
+      V3ProfileDetail.fromJson({
+        'profile': {
+          'id': id,
+          'name': 'Airport Sub',
+          'kind': 'subscription',
+          'nodeCount': '6',
+          'urlOrigin': 'https://airport.example',
+          if (savedPrimaryGroup != null) 'primaryGroup': savedPrimaryGroup,
+        },
+        'groups': [
+          {
+            'id': '101',
+            'sourceProfileId': id,
+            'name': '手动切换',
+            'type': 'select',
+            'source': 'subscription',
+            'members': [],
+          },
+          {
+            'id': '102',
+            'sourceProfileId': id,
+            'name': '地区组',
+            'type': 'select',
+            'source': 'subscription',
+            'members': [],
+          },
+          {
+            'id': '103',
+            'sourceProfileId': id,
+            'name': '日本自动',
+            'type': 'url-test',
+            'source': 'subscription',
+            'members': [],
+          },
+          {
+            'id': '104',
+            'sourceProfileId': id,
+            'name': '负载均衡',
+            'type': 'load-balance',
+            'source': 'subscription',
+            'members': [],
+          },
+        ],
+        'nodes': [],
+        'ownNodes': [],
+        'overrides': [],
+        'additions': [],
+        'borrow': [],
+      });
+
+  @override
+  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+
+  @override
+  Future<List<V3ProxyGroup>> proxies() async =>
+      isServing ? buildGroups(includeRuntimeGlobal: true) : const [];
+
+  @override
+  Future<V3Preview> preview(String profileId) async {
+    final groups = buildGroups(includeRuntimeGlobal: false);
+    final status = previewStatus;
+    final pg = previewPrimaryGroup.isNotEmpty
+        ? previewPrimaryGroup
+        : (savedPrimaryGroup ?? '');
+    return V3Preview.fromJson({
+      'profileId': profileId,
+      'planId': 'plan-p2',
+      'catalogEpoch': '1',
+      'primary': status == 'bound' ? pg : '',
+      'primaryGroup': pg,
+      'primaryGroupStatus': status,
+      'groups': [for (final g in groups) g.name],
+      'nodes': [
+        {'id': '10', 'name': '香港 01'},
+        {'id': '11', 'name': '台湾 01'},
+        {'id': '12', 'name': '新加坡 01'},
+        {'id': '13', 'name': '日本 01'},
+        {'id': '14', 'name': '日本 02'},
+        {'id': '15', 'name': '美西 01'},
+        {'id': '16', 'name': '美西 02'},
+      ],
+      'policyGroups': [
+        for (final g in groups)
+          {
+            'name': g.name,
+            'type': g.type,
+            'current': g.current,
+            'fixed': g.fixed,
+            'options': g.options,
+          },
+      ],
+    });
+  }
+
+  @override
+  Future<void> updateProfile(
+    String profileId,
+    Map<String, dynamic> patch,
+  ) async {
+    updatedPatches.add(Map<String, dynamic>.from(patch));
+    if (patch.containsKey('primaryGroup')) {
+      final v = patch['primaryGroup'];
+      if (v == null) {
+        savedPrimaryGroup = null;
+        previewPrimaryGroup = '';
+        previewStatus = 'unset';
+      } else if (v is String) {
+        savedPrimaryGroup = v;
+        previewPrimaryGroup = v;
+        previewStatus = 'bound';
+      }
+    }
+  }
+
+  @override
+  Future<V3Receipt> submit(
+    String command, [
+    V3Payload payload = const V3Payload(),
+  ]) async {
+    if (command == 'select' &&
+        payload.group != null &&
+        payload.member != null) {
+      selectedCalls.add((payload.group!, payload.member!));
+      choices[payload.group!] = payload.member!;
+    }
+    return V3Receipt.fromJson({
+      'generation': '2',
+      'catalogEpoch': '1',
+      'status': 'Succeeded',
+    });
+  }
+
+  @override
+  Future<void> remember(
+    String profileId,
+    String group,
+    Map<String, String> member,
+  ) async {}
+
+  @override
+  Future<void> unpinProxy(String group) async {
+    unpinnedGroups.add(group);
+    fixedMap.remove(group);
+  }
+
+  @override
+  Future<Map<String, V3NodeLocation>> nodeLocations() async => const {};
+
+  @override
+  Future<V3NodeLocation> locateNode(
+    String id, {
+    bool allowDoh = false,
+    bool exitProbe = false,
+    String? profileId,
+    String? proxyName,
+    bool refresh = false,
+  }) async => const V3NodeLocation(country: '', source: 'geoip');
+
+  @override
+  Future<String> country(String id, {bool allowDoh = false}) async => '';
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Widget _app(Widget child) => MaterialApp(
+  theme: buildMimoTheme(Brightness.dark, space: true),
+  home: child,
+);
+
+void main() {
+  setUp(() => L10n.english = false);
+
+  testWidgets(
+    'unbound subscription never guesses and opens V3PrimaryGroupPicker with Selectors only',
+    (tester) async {
+      final api = _Phase2Api();
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+
+      expect(c.primaryGroup, isNull);
+      expect(c.primaryGroupStatus, 'unset');
+      expect(c.homeMembers, isEmpty);
+      // Runtime-synthesized GLOBAL is excluded from selectablePrimaryGroups.
+      expect(c.selectablePrimaryGroups.map((g) => g.name).toList(), [
+        '手动切换',
+        '地区组',
+      ]);
+
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                key: const Key('open-picker'),
+                onPressed: () => showV3NodePicker(context, c),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('open-picker')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('选择首页控制组'), findsOneWidget);
+      expect(find.byKey(const Key('v3-bind-primary-手动切换')), findsOneWidget);
+      expect(find.byKey(const Key('v3-bind-primary-地区组')), findsOneWidget);
+      expect(find.byKey(const Key('v3-bind-primary-日本自动')), findsNothing);
+      expect(find.byKey(const Key('v3-bind-primary-负载均衡')), findsNothing);
+      expect(find.byKey(const Key('v3-bind-primary-GLOBAL')), findsNothing);
+
+      // Bind 手动切换 explicitly.
+      await tester.tap(find.byKey(const Key('v3-bind-primary-手动切换')));
+      await tester.pumpAndSettle();
+
+      expect(api.updatedPatches.last, {'primaryGroup': '手动切换'});
+      expect(c.primaryGroupStatus, 'bound');
+      expect(c.primaryGroup?.name, '手动切换');
+      expect(c.primaryGroup?.current, 'DIRECT');
+    },
+  );
+
+  testWidgets(
+    'missing and invalid_type states show explicit notice and support clearing binding',
+    (tester) async {
+      final api = _Phase2Api()
+        ..savedPrimaryGroup = '已删除主组'
+        ..previewPrimaryGroup = '已删除主组'
+        ..previewStatus = 'missing';
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+
+      expect(c.primaryGroupStatus, 'missing');
+      expect(c.primaryGroup, isNull);
+
+      var proxiesOpened = false;
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                key: const Key('open-missing'),
+                onPressed: () => showV3PrimaryGroupPicker(
+                  context,
+                  c,
+                  onOpenProxies: () => proxiesOpened = true,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('open-missing')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('原首页控制组「已删除主组」在当前配置中不存在，请重新选择或清除绑定。'), findsOneWidget);
+      expect(find.byKey(const Key('v3-clear-primary-group')), findsOneWidget);
+      expect(
+        find.byKey(const Key('v3-open-proxies-from-picker')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('v3-clear-primary-group')));
+      await tester.pumpAndSettle();
+
+      expect(api.updatedPatches.last, {'primaryGroup': null});
+      expect(c.primaryGroupStatus, 'unset');
+
+      // Test invalid_type notice and open proxies button.
+      api
+        ..savedPrimaryGroup = '日本自动'
+        ..previewPrimaryGroup = '日本自动'
+        ..previewStatus = 'invalid_type';
+      await c.start();
+      expect(c.primaryGroupStatus, 'invalid_type');
+      expect(c.primaryGroup, isNull);
+
+      await tester.tap(find.byKey(const Key('open-missing')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('原首页控制组「日本自动」已不再是手动选择组（Selector），请重新选择。'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('v3-open-proxies-from-picker')));
+      await tester.pumpAndSettle();
+      expect(proxiesOpened, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Plan A node picker shows direct members only, drills into sub-groups, enforces LoadBalance read-only and URLTest unpin',
+    (tester) async {
+      final api = _Phase2Api()
+        ..savedPrimaryGroup = '手动切换'
+        ..previewPrimaryGroup = '手动切换'
+        ..previewStatus = 'bound';
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+
+      // Plan A: direct members only, nested leaves NOT flattened.
+      expect(c.homeMembers, ['DIRECT', '地区组', '日本自动', '负载均衡', '香港 01']);
+      expect(c.homeLeaves, ['香港 01']);
+
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                key: const Key('open-plan-a'),
+                onPressed: () => showV3NodePicker(context, c),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('open-plan-a')));
+      await tester.pumpAndSettle();
+
+      // Shows live state badge and direct members ONLY (nested 新加坡 01 / 日本 01 not shown at root).
+      expect(find.text('Selector · 运行中'), findsOneWidget);
+      expect(find.text('DIRECT'), findsOneWidget);
+      expect(find.text('地区组'), findsOneWidget);
+      expect(find.text('香港 01'), findsOneWidget);
+      expect(find.text('新加坡 01'), findsNothing);
+
+      // Selecting direct sub-group '地区组' mutates ONLY 手动切换 (no BFS on 地区组!)
+      // and keeps the dialog open so the user can drill into it directly.
+      await tester.tap(find.text('地区组'));
+      await tester.pumpAndSettle();
+      expect(api.selectedCalls, [('手动切换', '地区组')]);
+      expect(api.choices['地区组'], '台湾 01');
+
+      // Drill into sub-group '地区组' via chevron.
+      await tester.tap(find.byKey(const Key('v3-picker-enter-地区组')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('v3-picker-back')), findsOneWidget);
+      expect(find.text('新加坡 01'), findsOneWidget);
+
+      // Select '新加坡 01' inside '地区组' -> mutates ONLY '地区组'.
+      await tester.tap(find.text('新加坡 01'));
+      await tester.pumpAndSettle();
+      expect(api.selectedCalls.last, ('地区组', '新加坡 01'));
+
+      // Return to root and drill into LoadBalance -> read-only notice, tap does not call submit.
+      await tester.tap(find.byKey(const Key('v3-picker-back')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('v3-picker-enter-负载均衡')));
+      await tester.pumpAndSettle();
+      expect(find.text('负载均衡组为只读模式，由 Mihomo 自动分配流量。'), findsOneWidget);
+      final beforeCalls = api.selectedCalls.length;
+      await tester.tap(find.text('美西 01'));
+      await tester.pumpAndSettle();
+      expect(api.selectedCalls.length, beforeCalls);
+
+      // Return to root via back button, then drill into URLTest '日本自动' and unpin.
+      await tester.tap(find.byKey(const Key('v3-picker-back')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('v3-picker-enter-日本自动')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('v3-picker-unpin-日本自动')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('v3-picker-unpin-日本自动')));
+      await tester.pumpAndSettle();
+      expect(api.unpinnedGroups, ['日本自动']);
+
+      // Return to root and select direct leaf '香港 01' (auto-closes dialog).
+      await tester.tap(find.byKey(const Key('v3-picker-back')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('香港 01'));
+      await tester.pumpAndSettle();
+      expect(api.selectedCalls.last, ('手动切换', '香港 01'));
+      expect(find.byKey(const Key('v3-plan-a-node-picker')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'GLOBAL mode operates real GLOBAL without confusing primaryGroup, and offline vs live status is distinguished',
+    (tester) async {
+      final api = _Phase2Api()
+        ..isServing = false
+        ..savedPrimaryGroup = '手动切换'
+        ..previewPrimaryGroup = '手动切换'
+        ..previewStatus = 'bound';
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+
+      // Offline static preview.
+      expect(c.isLiveGroups, isFalse);
+      expect(c.proxyGroups, isNotEmpty);
+      expect(c.primaryGroup?.name, '手动切换');
+
+      await tester.pumpWidget(_app(Scaffold(body: V3ProxiesPage(c))));
+      await tester.pumpAndSettle();
+      expect(find.text('离线预览'), findsOneWidget);
+      // Bound Selector card shows 首页主组 badge.
+      expect(find.text('首页主组'), findsOneWidget);
+      expect(
+        find.byKey(const Key('v3-proxy-set-primary-手动切换')),
+        findsOneWidget,
+      );
+
+      // Switch to online live state and check GLOBAL mode separation.
+      api.isServing = true;
+      await c.start();
+      expect(c.isLiveGroups, isTrue);
+
+      c.managedSettings = {'mode': 'global'};
+      expect(c.primaryGroup?.name, 'GLOBAL');
+      expect(c.savedPrimaryGroupName, '手动切换');
+      c.managedSettings = {'mode': 'rule'};
+      expect(c.primaryGroup?.name, '手动切换');
+    },
+  );
+
+  testWidgets(
+    'Profile edit dialog exposes Selector-only primaryGroup dropdown and saves patch',
+    (tester) async {
+      final api = _Phase2Api()
+        ..savedPrimaryGroup = '手动切换'
+        ..previewPrimaryGroup = '手动切换'
+        ..previewStatus = 'bound';
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_app(Scaffold(body: V3ProfilesPage(c))));
+      await tester.pumpAndSettle();
+
+      // Open profile overflow menu -> 编辑信息.
+      await tester.tap(find.byKey(const Key('v3-profile-menu-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('编辑信息'));
+      await tester.pumpAndSettle();
+
+      final dropdown = find.byKey(const Key('v3-profile-edit-primary-group'));
+      expect(dropdown, findsOneWidget);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+
+      // Only Selector groups appear in dropdown, never URLTest/LoadBalance.
+      expect(find.text('地区组').last, findsOneWidget);
+      expect(find.text('日本自动'), findsNothing);
+      expect(find.text('负载均衡'), findsNothing);
+
+      await tester.tap(find.text('地区组').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('v3-profile-edit-save')));
+      await tester.pumpAndSettle();
+
+      expect(api.updatedPatches.last['primaryGroup'], '地区组');
+    },
+  );
+}

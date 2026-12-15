@@ -1,6 +1,10 @@
 package session
 
-import "errors"
+import (
+	"errors"
+	"slices"
+	"strings"
+)
 
 // ErrDeploymentChanged indicates a runtime query crossed a deployment change.
 var ErrDeploymentChanged = errors.New("the live deployment changed")
@@ -18,6 +22,43 @@ type ProxyGroup struct {
 	Current string   `json:"current"`
 	Options []string `json:"options"`
 	Fixed   string   `json:"fixed,omitempty"`
+}
+
+// OrderProxyGroups orders live proxy groups by the deployment's declared YAML
+// GroupOrder first, followed by any extra runtime-only groups (such as
+// Mihomo's synthetic GLOBAL) in deterministic alphabetical order.
+func OrderProxyGroups(groups []ProxyGroup, order []string) []ProxyGroup {
+	if len(groups) <= 1 {
+		return groups
+	}
+	rank := make(map[string]int, len(order))
+	for i, name := range order {
+		if _, exists := rank[name]; !exists {
+			rank[name] = i
+		}
+	}
+	out := slices.Clone(groups)
+	slices.SortFunc(out, func(a, b ProxyGroup) int {
+		ra, oka := rank[a.Name]
+		rb, okb := rank[b.Name]
+		switch {
+		case oka && okb:
+			if ra < rb {
+				return -1
+			}
+			if ra > rb {
+				return 1
+			}
+			return 0
+		case oka:
+			return -1
+		case okb:
+			return 1
+		default:
+			return strings.Compare(a.Name, b.Name)
+		}
+	})
+	return out
 }
 
 // ConnectionInfo describes one active proxied connection reported by an engine.

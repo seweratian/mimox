@@ -299,7 +299,7 @@ class _NodeButton extends StatelessWidget {
       shape: StadiumBorder(side: BorderSide(color: m.border)),
       child: InkWell(
         customBorder: const StadiumBorder(),
-        onTap: c.homeLeaves.isEmpty ? null : () => showV3NodePicker(context, c),
+        onTap: c.canOpenHomePicker ? () => showV3NodePicker(context, c) : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
           child: Row(

@@ -73,6 +73,7 @@ type profileMetadataView struct {
 	URLOrigin         string  `json:"urlOrigin,omitempty"`
 	HasUserAgent      bool    `json:"hasUserAgent"`
 	RuleSource        *string `json:"ruleSource"`
+	PrimaryGroup      *string `json:"primaryGroup"`
 	SourceFormat      *string `json:"sourceFormat"`
 	SoloNode          *ID     `json:"soloNode"`
 	AutoUpdate        bool    `json:"autoUpdate"`
@@ -169,7 +170,7 @@ func (s *Server) profileDetail(w http.ResponseWriter, r *http.Request) {
 		Additions: additionViews(d.Additions),
 		Profile: profileMetadataView{
 			Profile: Profile{ID: id, Name: p.Name, Kind: p.Kind}, URLOrigin: sourceOrigin(p.URL),
-			HasUserAgent: p.UserAgent != nil && *p.UserAgent != "", RuleSource: p.RuleSource, SourceFormat: p.SourceFormat,
+			HasUserAgent: p.UserAgent != nil && *p.UserAgent != "", RuleSource: p.RuleSource, PrimaryGroup: p.PrimaryGroup, SourceFormat: p.SourceFormat,
 			SoloNode: wireID(p.SoloNode), AutoUpdate: p.AutoUpdate, UseProxyUpdate: p.UseProxyUpdate,
 			UpdateIntervalMin: wireID(p.UpdateIntervalMin), LastUpdatedAt: wireID(p.LastUpdatedAt), LastError: d.Refresh.LastError,
 		},
@@ -238,6 +239,7 @@ type profileUpdateRequest struct {
 	URL               json.RawMessage `json:"url"`
 	UserAgent         json.RawMessage `json:"userAgent"`
 	RuleSource        json.RawMessage `json:"ruleSource"`
+	PrimaryGroup      json.RawMessage `json:"primaryGroup"`
 	AutoUpdate        *bool           `json:"autoUpdate"`
 	UseProxyUpdate    *bool           `json:"useProxyUpdate"`
 	UpdateIntervalMin json.RawMessage `json:"updateIntervalMin"`
@@ -252,12 +254,13 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	u, okURL := nullableField[string](req.URL)
 	ua, okUA := nullableField[string](req.UserAgent)
 	rs, okRules := nullableField[string](req.RuleSource)
+	pg, okPrimary := nullableField[string](req.PrimaryGroup)
 	interval, okInterval := nullableField[ID](req.UpdateIntervalMin)
 	solo, okSolo := nullableField[ID](req.SoloNode)
 	if solo != nil && *solo != nil && **solo <= 0 {
 		okSolo = false
 	}
-	if req.ProfileID == 0 || req.Name != nil && !validLabel(*req.Name) || !okURL || !okUA || !okRules || !okInterval || !okSolo {
+	if req.ProfileID == 0 || req.Name != nil && !validLabel(*req.Name) || !okURL || !okUA || !okRules || !okPrimary || !okInterval || !okSolo {
 		invalidEdit(w, "invalid profile fields")
 		return
 	}
@@ -281,7 +284,7 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			soloNode = &node
 		}
 		return s.store.PatchProfile(ctx, int64(req.ProfileID), catalog.ProfilePatch{
-			Name: req.Name, URL: u, UserAgent: ua, RuleSource: rs, AutoUpdate: req.AutoUpdate,
+			Name: req.Name, URL: u, UserAgent: ua, RuleSource: rs, PrimaryGroup: pg, AutoUpdate: req.AutoUpdate,
 			UseProxyUpdate: req.UseProxyUpdate, UpdateIntervalMin: updateInterval, SoloNode: soloNode,
 		})
 	})
