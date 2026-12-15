@@ -6,6 +6,7 @@
 
 import 'dart:convert' show JsonEncoder, utf8;
 import 'dart:io' show Directory, Platform;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard;
@@ -18,14 +19,15 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_client.dart';
 import 'v3_controller.dart';
-import 'v3_deep_link.dart' show parseV3ImportLink;
 import 'v3_home_model.dart';
+import 'v3_incoming_import.dart';
 import 'v3_rules_page.dart';
 import 'v3_composition_page.dart';
 import 'v3_node_builder_page.dart';
 import 'v3_node_detail_page.dart';
 import 'v3_ovpn_bundle.dart';
 import 'v3_patch_review.dart';
+import 'v3_qr_image_decoder.dart';
 import 'v3_qr_scan_page.dart';
 
 class V3ProfilesPage extends StatefulWidget {
@@ -35,12 +37,17 @@ class V3ProfilesPage extends StatefulWidget {
     this.scanSupported,
     this.onScanQr,
     this.onPickDirectory,
+    this.onPickAndroidFolder,
+    this.onPickQrImage,
   });
 
   final V3Controller c;
   final bool? scanSupported;
   final Future<String?> Function(BuildContext)? onScanQr;
   final Future<String?> Function(BuildContext)? onPickDirectory;
+  final Future<Map<String, String>?> Function(BuildContext)?
+  onPickAndroidFolder;
+  final Future<String?> Function(BuildContext)? onPickQrImage;
 
   @override
   State<V3ProfilesPage> createState() => _ProfilesPageState();
@@ -54,7 +61,7 @@ class _Drag {
   final String list;
 }
 
-enum _Source { scan, clipboard, url, links, file, folder, builder }
+enum _Source { scan, qrImage, clipboard, url, links, file, folder, builder }
 
 class _ProfilesPageState extends State<V3ProfilesPage> {
   bool _libraryOpen = false;
@@ -105,6 +112,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     switch (src) {
       case _Source.scan:
         await _fromScan();
+      case _Source.qrImage:
+        await _fromQrImage();
       case _Source.clipboard:
         await _fromClipboard();
       case _Source.url:
@@ -180,6 +189,35 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     await _importText(text, fromQr: true);
   }
 
+  Future<void> _fromQrImage() async {
+    if (widget.onPickQrImage != null) {
+      final text = await widget.onPickQrImage!(context);
+      if (text == null || !mounted) return;
+      await _importText(text, fromQr: true);
+      return;
+    }
+    final file = await FilePicker.pickFile(
+      dialogTitle: tr('选择二维码图片'),
+      type: FileType.image,
+    );
+    if (file == null || !mounted) return;
+    final bytes = await readImportFile(file, 16 << 20);
+    if (!mounted) return;
+    if (bytes == null) {
+      snack(context, tr('图片过大或无法读取'));
+      return;
+    }
+    final text = await decodeQrFromImageBytes(
+      bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+    );
+    if (!mounted) return;
+    if (text == null || text.trim().isEmpty) {
+      snack(context, tr('未在图片中识别到有效二维码'));
+      return;
+    }
+    await _importText(text, fromQr: true);
+  }
+
   /// Whatever the clipboard holds: a Clash 配置, a subscription address,
   /// share links; a lone http(s) address that could be either a
   /// subscription or an HTTP proxy is put to the user first.
@@ -189,68 +227,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     await _importText(text, fromQr: false);
   }
 
-  Future<void> _importText(String text, {required bool fromQr}) async {
-    final trimmed = text.trim();
-    final deep = parseV3ImportLink(trimmed);
-    if (deep != null) {
-      await c.importUrl(deep.url, name: deep.name);
-      return;
-    }
-    switch (_classify(trimmed)) {
-      case _Guess.yaml:
-        await c.importFile(
-          utf8.encode(text),
-          name: fromQr ? tr('二维码') : tr('剪贴板'),
-        );
-      case _Guess.subscription:
-        await c.importUrl(trimmed);
-      case _Guess.links:
-        await _askLinks(trimmed);
-      case _Guess.ambiguousHttp:
-        final asNode = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            key: const Key('v3-import-http-choice'),
-            title: Text(tr('这是订阅还是 HTTP 代理？')),
-            content: Text(
-              fromQr
-                  ? tr('二维码里是一个 http(s) 地址，它可能是订阅地址，也可能是一个 HTTP 代理节点。')
-                  : tr('剪贴板里是一个 http(s) 地址，它可能是订阅地址，也可能是一个 HTTP 代理节点。'),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(tr('取消')),
-              ),
-              if (_canImportLinks)
-                TextButton(
-                  key: const Key('v3-import-as-node'),
-                  onPressed: () => Navigator.pop(context, true),
-                  child: Text(tr('作为 HTTP 代理节点')),
-                ),
-              FilledButton(
-                key: const Key('v3-import-as-subscription'),
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(tr('作为订阅导入')),
-              ),
-            ],
-          ),
-        );
-        if (asNode == null || !mounted) return;
-        if (asNode) {
-          await _importLinks(trimmed, pick: false);
-        } else {
-          await c.importUrl(trimmed);
-        }
-      case _Guess.unknown:
-        snack(
-          context,
-          fromQr
-              ? tr('无法识别二维码里的内容')
-              : (trimmed.isEmpty ? tr('剪贴板里没有文本') : tr('无法识别剪贴板里的内容')),
-        );
-    }
-  }
+  Future<void> _importText(String text, {required bool fromQr}) =>
+      runV3ImportText(context, c, text, fromQr: fromQr, onAskLinks: _askLinks);
 
   Future<void> _askUrl() async {
     final url = await showDialog<String>(
@@ -271,76 +249,28 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     await _importLinks(r.$1, pick: r.$2);
   }
 
-  Future<void> _importLinks(String text, {required bool pick}) async {
-    final r = await c.importLinks(text, pick: pick);
-    if (r == null || !mounted) return;
-    final msg = pick
-        ? tr('已导入 {0} 个节点并加入节点库', [r.nodeIds.length])
-        : tr('已导入 {0} 个节点', [r.nodeIds.length]);
-    if (r.warnings.isEmpty) {
-      snack(context, msg);
-      return;
-    }
-    // Lines that could not be read, or a node that still needs something
-    // before it runs (an .ovpn without credentials): all of it is shown.
-    final open = _openNode;
-    final edit = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        key: const Key('v3-import-warnings'),
-        scrollable: true,
-        title: Text(msg),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(tr('导入时有 {0} 条提示：', [r.warnings.length])),
-            const SizedBox(height: 8),
-            for (final w in r.warnings)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text('• $w'),
-              ),
-          ],
-        ),
-        actions: [
-          if (open != null && r.nodeIds.length == 1)
-            TextButton(
-              key: const Key('v3-import-warnings-edit'),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('打开节点')),
-            ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('知道了')),
-          ),
-        ],
-      ),
-    );
-    if (edit == true && mounted) {
-      await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) => V3NodeDetailPage(c, r.nodeIds.single),
-        ),
-      );
-    }
-  }
+  Future<void> _importLinks(String text, {required bool pick}) =>
+      importV3OwnNodesWithFeedback(context, c, text, pick: pick);
 
   bool get _canImportFolder =>
       _canImportLinks &&
       (widget.onPickDirectory != null ||
+          widget.onPickAndroidFolder != null ||
           Platform.isWindows ||
           Platform.isMacOS ||
-          Platform.isLinux);
+          Platform.isLinux ||
+          Platform.isAndroid);
+
+  bool get _canPickQrImage => !_canScan;
 
   /// A Clash YAML becomes a profile; a sing-box or Xray JSON, a WireGuard
   /// or AmneziaWG .conf, an OpenVPN .ovpn (single, multi-file with
-  /// certificates/keys, or ZIP archive) or a list of share links become
-  /// own nodes.
+  /// certificates/keys, or ZIP archive), QR image, or a list of share links
+  /// become own nodes or subscriptions.
   Future<void> _importFile() async {
     final files = await FilePicker.pickFiles(
       dialogTitle: _canImportLinks
-          ? tr('选择配置或节点文件（支持多选 OpenVPN 文件与 ZIP）')
+          ? tr('选择配置、节点或压缩包文件（支持多选）')
           : tr('选择 Clash YAML 文件'),
     );
     if (files.isEmpty || !mounted) return;
@@ -352,8 +282,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         snack(context, tr('请选择单个 Clash YAML 文件'));
         return;
       }
-      final texts = <String, String>{};
-      final ovpnNames = <String>[];
+      final picked = <({String name, Uint8List bytes})>[];
       var total = 0;
       for (final f in files) {
         final bytes = await readImportFile(f, limit - total);
@@ -363,20 +292,27 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
           return;
         }
         total += bytes.length;
-        texts[f.name] = utf8.decode(bytes, allowMalformed: true);
-        if (f.name.toLowerCase().endsWith('.ovpn')) {
-          ovpnNames.add(f.name);
-        }
+        picked.add((
+          name: f.name,
+          bytes: bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+        ));
       }
-      if (ovpnNames.isEmpty) {
-        snack(context, tr('多选文件导入仅用于 OpenVPN（需包含 .ovpn 文件和证书/密钥）'));
-        return;
+      try {
+        final report = buildImportBundleFromMemoryFiles(
+          picked,
+          maxTotalBytes: limit,
+        );
+        if (!mounted) return;
+        await runV3ImportBundleReport(
+          context,
+          c,
+          report,
+          emptyMessage: tr('所选文件中未找到可导入的配置或二维码'),
+          onAskLinks: _askLinks,
+        );
+      } on FormatException {
+        if (mounted) snack(context, tr('ZIP 压缩包无效或超过大小限制'));
       }
-      final bundles = [
-        for (final name in ovpnNames)
-          inlineOvpnBundle(texts[name]!, texts, name: name),
-      ];
-      await _importOvpnBundles(bundles);
       return;
     }
 
@@ -387,16 +323,30 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       snack(context, tr('文件超过 {0} 或大小未知，无法导入', [fmtBytes(limit)]));
       return;
     }
+    if (isQrImageFileName(file.name)) {
+      final decoded = await decodeQrFromImageBytes(
+        bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+      );
+      if (!mounted) return;
+      if (decoded == null || decoded.trim().isEmpty) {
+        snack(context, tr('未在图片中识别到有效二维码'));
+        return;
+      }
+      await _importText(decoded, fromQr: true);
+      return;
+    }
     final ext = file.name.toLowerCase().split('.').last;
     if (_canImportLinks && ext == 'zip') {
       try {
-        final bundles = extractOvpnFromZip(bytes, maxTotalBytes: limit);
+        final report = extractImportBundleFromZip(bytes, maxTotalBytes: limit);
         if (!mounted) return;
-        if (bundles.isEmpty) {
-          snack(context, tr('ZIP 压缩包中未找到 .ovpn 配置文件'));
-          return;
-        }
-        await _importOvpnBundles(bundles);
+        await runV3ImportBundleReport(
+          context,
+          c,
+          report,
+          emptyMessage: tr('ZIP 压缩包中未找到可导入的配置文件'),
+          onAskLinks: _askLinks,
+        );
       } on FormatException {
         if (mounted) snack(context, tr('ZIP 压缩包无效或超过大小限制'));
       }
@@ -409,12 +359,26 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
           ? await loadOvpnWithSiblings(path, text)
           : inlineOvpnBundle(text, const {}, name: file.name);
       if (!mounted) return;
-      await _importOvpnBundles([bundle]);
+      await runV3ImportBundleReport(
+        context,
+        c,
+        ImportBundleReport(
+          items: [
+            ImportBundleItem(
+              kind: ImportBundleKind.ovpn,
+              name: bundle.name,
+              text: bundle.text,
+              missing: bundle.missing,
+            ),
+          ],
+        ),
+        onAskLinks: _askLinks,
+      );
       return;
     }
     if (_canImportLinks && _ownNodeFiles.contains(ext)) {
       final text = utf8.decode(bytes, allowMalformed: true);
-      if (_classify(text.trim()) != _Guess.yaml) {
+      if (classifyV3ImportText(text.trim()) != V3TextGuess.yaml) {
         await _importLinks(text, pick: false);
         return;
       }
@@ -424,62 +388,47 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
 
   Future<void> _importFolder() async {
     if (!_canImportFolder) return;
+    if (widget.onPickAndroidFolder != null ||
+        (Platform.isAndroid && widget.onPickDirectory == null)) {
+      Map<String, String>? files;
+      try {
+        files = widget.onPickAndroidFolder != null
+            ? await widget.onPickAndroidFolder!(context)
+            : await pickV3AndroidFolderFiles();
+      } catch (_) {
+        if (mounted) snack(context, tr('无法打开文件夹选择器'));
+        return;
+      }
+      if (files == null || !mounted) return;
+      final report = extractImportBundleFromTexts(files);
+      await runV3ImportBundleReport(
+        context,
+        c,
+        report,
+        emptyMessage: tr('文件夹中未找到可导入的配置文件'),
+        onAskLinks: _askLinks,
+      );
+      return;
+    }
     String? dirPath;
     if (widget.onPickDirectory != null) {
       dirPath = await widget.onPickDirectory!(context);
     } else {
-      final uri = await FilePicker.pickDirectory(
-        dialogTitle: tr('选择包含 OpenVPN 配置的文件夹'),
-      );
+      final uri = await FilePicker.pickDirectory(dialogTitle: tr('选择配置文件夹'));
       if (uri != null && uri.isScheme('file')) {
         dirPath = uri.toFilePath();
       }
     }
     if (dirPath == null || dirPath.isEmpty || !mounted) return;
-    final bundles = await loadOvpnFromDirectory(Directory(dirPath));
+    final report = await loadImportBundleFromDirectory(Directory(dirPath));
     if (!mounted) return;
-    if (bundles.isEmpty) {
-      snack(context, tr('文件夹中未找到 .ovpn 配置文件'));
-      return;
-    }
-    await _importOvpnBundles(bundles);
-  }
-
-  Future<void> _importOvpnBundles(List<OvpnBundleResult> bundles) async {
-    final ready = [
-      for (final b in bundles)
-        if (b.missing.isEmpty) b,
-    ];
-    final missingFiles = <String>{for (final b in bundles) ...b.missing}
-        .toList();
-    if (ready.isEmpty) {
-      snack(
-        context,
-        tr('OpenVPN 缺少关联文件：{0}（请同时选择这些文件、导入整个文件夹或压缩为 ZIP 导入）', [
-          missingFiles.join('、'),
-        ]),
-      );
-      return;
-    }
-    if (ready.length == 1 && missingFiles.isEmpty) {
-      await _importLinks(ready.single.text, pick: false);
-      return;
-    }
-    var imported = 0;
-    for (final b in ready) {
-      final r = await c.importLinks(b.text, pick: false);
-      if (!mounted) return;
-      if (r != null) imported += r.nodeIds.length;
-    }
-    if (!mounted || imported == 0) return;
-    if (missingFiles.isEmpty) {
-      snack(context, tr('已导入 {0} 个节点', [imported]));
-    } else {
-      snack(
-        context,
-        tr('已导入 {0} 个节点；另有配置缺少关联文件：{1}', [imported, missingFiles.join('、')]),
-      );
-    }
+    await runV3ImportBundleReport(
+      context,
+      c,
+      report,
+      emptyMessage: tr('文件夹中未找到可导入的配置文件'),
+      onAskLinks: _askLinks,
+    );
   }
 
   static const _ownNodeFiles = {'json', 'conf', 'ovpn', 'txt'};
@@ -714,6 +663,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
               onToggle: () => setState(() => _dial = !_dial),
               onPick: _pick,
               scan: _canScan,
+              qrImage: _canPickQrImage,
               links: _canImportLinks,
               folder: _canImportFolder,
               builder: c.canCreateNodes,
@@ -1757,6 +1707,7 @@ class _ImportDial extends StatefulWidget {
     required this.onToggle,
     required this.onPick,
     required this.scan,
+    required this.qrImage,
     required this.links,
     required this.folder,
     required this.builder,
@@ -1768,10 +1719,13 @@ class _ImportDial extends StatefulWidget {
   /// Camera / gallery QR code scanning (mobile only).
   final bool scan;
 
+  /// Local QR code image decoding (desktop).
+  final bool qrImage;
+
   /// Share links can be imported (the daemon offers it to this client).
   final bool links;
 
-  /// Local OpenVPN folders can be selected directly on desktop.
+  /// Local folders can be selected directly on desktop and Android (SAF).
   final bool folder;
 
   /// Own nodes can be filled in by hand.
@@ -1860,6 +1814,8 @@ class _ImportDialState extends State<_ImportDial>
     final items = [
       if (widget.scan)
         (_Source.scan, Icons.qr_code_scanner_rounded, tr('扫码导入')),
+      if (widget.qrImage)
+        (_Source.qrImage, Icons.qr_code_2_rounded, tr('二维码图片')),
       (_Source.clipboard, Icons.content_paste_rounded, tr('剪贴板导入')),
       (_Source.url, Icons.link_rounded, tr('订阅链接')),
       if (widget.links)
@@ -2059,54 +2015,6 @@ class _ImportDialState extends State<_ImportDial>
       ),
     );
   }
-}
-
-enum _Guess { yaml, subscription, ambiguousHttp, links, unknown }
-
-/// What pasted text is, without touching the network: a Clash config, a
-/// subscription address, share links, or a lone http(s) address that may
-/// be either a subscription or an HTTP proxy.
-_Guess _classify(String text) {
-  if (text.isEmpty) return _Guess.unknown;
-  if (RegExp(
-    r'^(proxies|proxy-providers|proxy-groups):',
-    multiLine: true,
-  ).hasMatch(text)) {
-    return _Guess.yaml;
-  }
-  final lines = [
-    for (final l in text.split('\n'))
-      if (l.trim().isNotEmpty && !l.trim().startsWith('#')) l.trim(),
-  ];
-  if (lines.length == 1 &&
-      RegExp(r'^https?://', caseSensitive: false).hasMatch(lines.first)) {
-    return _httpIntent(lines.first);
-  }
-  if (lines.any((l) => l.contains('://'))) return _Guess.links;
-  // A sing-box or Xray JSON, a WireGuard .conf or an OpenVPN profile:
-  // mimoxd reads them as own nodes.
-  if (text.startsWith('{') ||
-      text.contains('[Interface]') ||
-      RegExp(r'^remote\s', multiLine: true).hasMatch(text)) {
-    return _Guess.links;
-  }
-  // A base64 body of share links, as subscriptions send them.
-  if (RegExp(r'^[A-Za-z0-9+/=_-]{16,}$').hasMatch(text)) return _Guess.links;
-  return _Guess.unknown;
-}
-
-/// 1.0.x's rule: a fragment and no path is a proxy (its name); user info,
-/// or no path or query, could be either; a path or query is a subscription.
-_Guess _httpIntent(String line) {
-  final hasFragment = line.contains('#');
-  final rest = line.substring(line.indexOf('://') + 3).split('#').first;
-  final authorityEnd = rest.indexOf(RegExp(r'[/?]'));
-  final authority = authorityEnd < 0 ? rest : rest.substring(0, authorityEnd);
-  final tail = authorityEnd < 0 ? '' : rest.substring(authorityEnd);
-  final hasPathOrQuery = tail.isNotEmpty && tail != '/';
-  if (hasFragment && !hasPathOrQuery) return _Guess.links;
-  if (authority.contains('@') || !hasPathOrQuery) return _Guess.ambiguousHttp;
-  return _Guess.subscription;
 }
 
 class _UrlDialog extends StatefulWidget {

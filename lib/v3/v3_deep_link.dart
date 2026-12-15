@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/l10n.dart';
 import 'v3_controller.dart';
 import 'v3_compact.dart';
+import 'v3_incoming_import.dart';
 import 'v3_remote_devices.dart';
 
 /// A subscription URL offered by a deep link, with its suggested name.
@@ -76,14 +77,15 @@ V3LinkImport? parseV3ImportLink(String raw) {
   return (rest, name);
 }
 
-/// Where deep links come from: the native runner's `mimox/app` channel
-/// (Android intents, Windows single-instance hand-off).
+/// Where deep links and OS-level imports (Windows Drag & Drop, Android Share /
+/// Open With) come from: the native runner's `mimox/app` channel.
 abstract interface class V3LinkSource {
-  /// Starts delivering raw links and window activations; returns the link
-  /// the app was launched with, if any.
+  /// Starts delivering raw links, incoming OS imports, and window activations;
+  /// returns the link the app was launched with, if any.
   Future<String?> listen({
     required void Function(String link) onLink,
     required void Function() onActivate,
+    void Function(V3IncomingImport payload)? onImport,
   });
 }
 
@@ -99,6 +101,7 @@ class MethodChannelV3LinkSource implements V3LinkSource {
   Future<String?> listen({
     required void Function(String link) onLink,
     required void Function() onActivate,
+    void Function(V3IncomingImport payload)? onImport,
   }) async {
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -107,20 +110,37 @@ class MethodChannelV3LinkSource implements V3LinkSource {
         case 'deepLink':
           onActivate();
           if (call.arguments is String) onLink(call.arguments as String);
+        case 'incomingImport':
+          onActivate();
+          final parsed = parseV3IncomingImport(call.arguments);
+          if (parsed != null) onImport?.call(parsed);
       }
     });
+    String? initialLink;
     try {
-      return await _channel.invokeMethod<String>('takeInitialLink');
+      initialLink = await _channel.invokeMethod<String>('takeInitialLink');
     } on MissingPluginException {
       return null; // A runner without the channel (Windows answers nothing).
     } on PlatformException {
-      return null;
+      initialLink = null;
     }
+    if (onImport != null) {
+      try {
+        final raw = await _channel.invokeMethod<Object?>('takePendingImport');
+        final parsed = parseV3IncomingImport(raw);
+        if (parsed != null) onImport(parsed);
+      } on MissingPluginException {
+        // Runner predates incomingImport support.
+      } on PlatformException {
+        // Ignore transient channel errors on startup.
+      }
+    }
+    return initialLink;
   }
 }
 
-/// Links waiting for the user, in arrival order: [V3LinkImport]s and
-/// [V3RemoteDevice] pairings.
+/// Links and incoming OS imports waiting for the user, in arrival order:
+/// [V3LinkImport]s, [V3RemoteDevice] pairings, and [V3IncomingImport] payloads.
 class V3LinkQueue extends ChangeNotifier {
   final _pending = <Object>[];
 
@@ -135,12 +155,20 @@ class V3LinkQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Queues an OS-delivered import (Windows Drag & Drop or Android Share /
+  /// Open With).
+  void addImport(V3IncomingImport payload) {
+    _pending.add(payload);
+    notifyListeners();
+  }
+
   Object take() => _pending.removeAt(0);
 }
 
 /// Shows one confirmation dialog per queued link over [child]; only a
 /// confirmed import reaches [V3Controller.importUrl], and only a confirmed
 /// pairing reaches [onPair]. Pairing links are dropped without [onPair].
+/// Also handles OS-delivered imports ([V3IncomingImport]) in arrival order.
 class V3LinkImporter extends StatefulWidget {
   const V3LinkImporter({
     super.key,
@@ -148,6 +176,7 @@ class V3LinkImporter extends StatefulWidget {
     required this.links,
     required this.child,
     this.onPair,
+    this.qrDecoder,
   });
 
   final V3Controller controller;
@@ -157,6 +186,9 @@ class V3LinkImporter extends StatefulWidget {
   /// Asks the user to confirm a pairing link; saves and connects on yes.
   final Future<void> Function(BuildContext context, V3RemoteDevice device)?
   onPair;
+
+  /// Optional QR image decoder override for tests.
+  final Future<String?> Function(Uint8List bytes)? qrDecoder;
 
   @override
   State<V3LinkImporter> createState() => _V3LinkImporterState();
@@ -193,8 +225,36 @@ class _V3LinkImporterState extends State<V3LinkImporter> {
     final next = widget.links.take();
     if (next is V3RemoteDevice) {
       await widget.onPair?.call(context, next);
-    } else {
-      await _confirmImport(next as V3LinkImport);
+    } else if (next is V3LinkImport) {
+      await _confirmImport(next);
+    } else if (next is V3IncomingImport) {
+      if (next is V3IncomingText) {
+        final remote = parseV3RemoteLink(next.text);
+        if (remote != null) {
+          await widget.onPair?.call(context, remote);
+        } else {
+          final deep = parseV3ImportLink(next.text);
+          if (deep != null) {
+            await _confirmImport(deep);
+          } else {
+            await handleV3IncomingImport(
+              context,
+              widget.controller,
+              next,
+              onPair: widget.onPair,
+              qrDecoder: widget.qrDecoder,
+            );
+          }
+        }
+      } else {
+        await handleV3IncomingImport(
+          context,
+          widget.controller,
+          next,
+          onPair: widget.onPair,
+          qrDecoder: widget.qrDecoder,
+        );
+      }
     }
     _open = false;
     if (mounted) _schedule();

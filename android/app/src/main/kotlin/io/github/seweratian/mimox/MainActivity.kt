@@ -29,7 +29,9 @@ import io.github.seweratian.mimox.core.CoreProtocol
 import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
 import io.github.seweratian.mimox.core.NodeTileService
+import io.github.seweratian.mimox.v3.IncomingShare
 import io.github.seweratian.mimox.v3.QrScanActivity
+import io.github.seweratian.mimox.v3.SafFolderReader
 import io.github.seweratian.mimox.v3.V3AndroidFiles
 import io.github.seweratian.mimox.v3.updateApk
 import io.github.seweratian.mimox.v3.V3AndroidVpnPrefs
@@ -175,12 +177,14 @@ class MainActivity : FlutterActivity() {
     private var pendingStart: Intent? = null
     private var appChannel: MethodChannel? = null
     private var dartLinkReady = false
+    private var dartImportReady = false
     private var pendingDeepLink: String? = null
+    private var pendingIncomingImport: Map<String, Any?>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            handleDeepLink(intent)
+            handleIncomingIntent(intent)
         }
     }
 
@@ -204,25 +208,44 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLink(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleDeepLink(i: Intent?) {
-        if (i?.action != Intent.ACTION_VIEW) return
-        val uri = i.data ?: return
-        val scheme = uri.scheme?.lowercase() ?: return
-        if (scheme != "clash" && scheme != "mimox") return
-        val raw = i.dataString ?: return
+    private fun handleIncomingIntent(i: Intent?) {
+        if (handleDeepLink(i)) return
+        if (i == null || !IncomingShare.isSupportedIntent(i)) return
+        io.execute {
+            val payload = runCatching { IncomingShare.readIntent(contentResolver, i) }.getOrNull()
+                ?: return@execute
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                if (dartImportReady && appChannel != null) {
+                    appChannel?.invokeMethod("incomingImport", payload)
+                } else {
+                    pendingIncomingImport = payload
+                }
+            }
+        }
+    }
+
+    private fun handleDeepLink(i: Intent?): Boolean {
+        if (i?.action != Intent.ACTION_VIEW) return false
+        val uri = i.data ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "clash" && scheme != "mimox") return false
+        val raw = i.dataString ?: return false
         if (dartLinkReady && appChannel != null) {
             appChannel?.invokeMethod("deepLink", raw)
         } else {
             pendingDeepLink = raw
         }
+        return true
     }
 
     private var pendingResult: MethodChannel.Result? = null
     private var pendingV3VpnResult: MethodChannel.Result? = null
     private var pendingQrResult: MethodChannel.Result? = null
+    private var pendingFolderResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -237,6 +260,12 @@ class MainActivity : FlutterActivity() {
                         val link = pendingDeepLink
                         pendingDeepLink = null
                         result.success(link)
+                    }
+                    "takePendingImport" -> {
+                        dartImportReady = true
+                        val payload = pendingIncomingImport
+                        pendingIncomingImport = null
+                        result.success(payload)
                     }
                     else -> result.notImplemented()
                 }
@@ -350,6 +379,8 @@ class MainActivity : FlutterActivity() {
         stopPowerEvents()
         appChannel = null
         dartLinkReady = false
+        dartImportReady = false
+        pendingIncomingImport = null
         failPending("activity destroyed")
         failWaitingBind("activity destroyed")
         pendingResult?.let { runCatching { it.success(false) } }
@@ -359,6 +390,8 @@ class MainActivity : FlutterActivity() {
         pendingV3VpnResult = null
         pendingQrResult?.let { runCatching { it.success(null) } }
         pendingQrResult = null
+        pendingFolderResult?.let { runCatching { it.success(null) } }
+        pendingFolderResult = null
         unbindCore()
         io.shutdown()
         icons.shutdownNow()
@@ -395,6 +428,21 @@ class MainActivity : FlutterActivity() {
                 if (!ok) {
                     pendingQrResult = null
                     result.error("qr_scan", "cannot open qr scanner", null)
+                }
+            }
+            "pickFolderFiles" -> {
+                pendingFolderResult?.let { runCatching { it.success(null) } }
+                pendingFolderResult = result
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val ok = runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_PICK_FOLDER)
+                }.isSuccess
+                if (!ok) {
+                    pendingFolderResult = null
+                    result.error("folder_pick", "cannot open folder picker", null)
                 }
             }
             "requestTile" -> requestTileService(
@@ -881,6 +929,18 @@ class MainActivity : FlutterActivity() {
             result?.success(text)
             return
         }
+        if (requestCode == REQ_PICK_FOLDER) {
+            val result = pendingFolderResult
+            pendingFolderResult = null
+            if (result == null) return
+            val treeUri = if (resultCode == RESULT_OK) data?.data else null
+            if (treeUri == null) {
+                result.success(null)
+            } else {
+                onIo(result) { SafFolderReader.readTree(contentResolver, treeUri) }
+            }
+            return
+        }
         if (requestCode == REQ_V3_VPN) {
             val result = pendingV3VpnResult
             pendingV3VpnResult = null
@@ -923,6 +983,21 @@ class MainActivity : FlutterActivity() {
                 if (!ok) {
                     pendingQrResult = null
                     result.error("qr_scan", "cannot open qr scanner", null)
+                }
+            }
+            "pickFolderFiles" -> {
+                pendingFolderResult?.let { runCatching { it.success(null) } }
+                pendingFolderResult = result
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val ok = runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_PICK_FOLDER)
+                }.isSuccess
+                if (!ok) {
+                    pendingFolderResult = null
+                    result.error("folder_pick", "cannot open folder picker", null)
                 }
             }
             "installApk" -> {
@@ -1195,6 +1270,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_NOTIFY = 1002
         private const val REQ_V3_VPN = 1003
         private const val REQ_QR_SCAN = 1004
+        private const val REQ_PICK_FOLDER = 1005
         /** At most this many apps are listed for the per-app page. */
         private const val MAX_APPS = 5000
     }

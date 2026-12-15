@@ -4,8 +4,41 @@
 
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+
+constexpr UINT kWmCopyGlobalData = 0x0049;
+
+std::string WideToUtf8(const std::wstring& wide) {
+  if (wide.empty()) return {};
+  const int needed = ::WideCharToMultiByte(
+      CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
+      nullptr, nullptr);
+  if (needed <= 0) return {};
+  std::string out(static_cast<size_t>(needed), '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                        out.data(), needed, nullptr, nullptr);
+  return out;
+}
+
+flutter::EncodableValue MakeDroppedPathsPayload(
+    const std::vector<std::string>& paths) {
+  flutter::EncodableList list;
+  list.reserve(paths.size());
+  for (const auto& p : paths) {
+    list.emplace_back(p);
+  }
+  flutter::EncodableMap map;
+  map[flutter::EncodableValue("kind")] = flutter::EncodableValue("paths");
+  map[flutter::EncodableValue("paths")] =
+      flutter::EncodableValue(std::move(list));
+  return flutter::EncodableValue(std::move(map));
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -28,10 +61,16 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  // Allow WM_COPYDATA from medium-IL callers (e.g. browsers invoking clash://
-  // or mimox://) even if MimoX was launched elevated (e.g. from the installer).
+  // Allow WM_COPYDATA and Explorer drag-and-drop messages from medium-IL
+  // callers (e.g. browsers invoking clash:// or Explorer dragging config files)
+  // even if MimoX was launched elevated (e.g. from the installer).
   ::ChangeWindowMessageFilterEx(GetHandle(), WM_COPYDATA, MSGFLT_ALLOW,
                                 nullptr);
+  ::ChangeWindowMessageFilterEx(GetHandle(), WM_DROPFILES, MSGFLT_ALLOW,
+                                nullptr);
+  ::ChangeWindowMessageFilterEx(GetHandle(), kWmCopyGlobalData, MSGFLT_ALLOW,
+                                nullptr);
+  ::DragAcceptFiles(GetHandle(), TRUE);
 
   app_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -47,6 +86,17 @@ bool FlutterWindow::OnCreate() {
             std::string link = std::move(pending_link_);
             pending_link_.clear();
             result->Success(flutter::EncodableValue(link));
+          } else {
+            result->Success();
+          }
+          return;
+        }
+        if (call.method_name() == "takePendingImport") {
+          dart_import_ready_ = true;
+          if (!pending_drop_paths_.empty()) {
+            auto payload = MakeDroppedPathsPayload(pending_drop_paths_);
+            pending_drop_paths_.clear();
+            result->Success(payload);
           } else {
             result->Success();
           }
@@ -70,8 +120,13 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (GetHandle() != nullptr) {
+    ::DragAcceptFiles(GetHandle(), FALSE);
+  }
   app_channel_ = nullptr;
   dart_link_ready_ = false;
+  dart_import_ready_ = false;
+  pending_drop_paths_.clear();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -86,6 +141,37 @@ void FlutterWindow::BringToFront(HWND hwnd) noexcept {
     ::ShowWindow(hwnd, SW_SHOW);
   }
   ::SetForegroundWindow(hwnd);
+}
+
+void FlutterWindow::HandleDropFiles(HWND hwnd, HDROP hdrop) noexcept {
+  if (hdrop == nullptr) return;
+  const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+  std::vector<std::string> paths;
+  const UINT capped = count > 256 ? 256 : count;
+  paths.reserve(capped);
+  for (UINT i = 0; i < capped; ++i) {
+    const UINT len = ::DragQueryFileW(hdrop, i, nullptr, 0);
+    if (len == 0) continue;
+    std::wstring wide(static_cast<size_t>(len), L'\0');
+    if (::DragQueryFileW(hdrop, i, wide.data(), len + 1) > 0) {
+      std::string utf8 = WideToUtf8(wide);
+      if (!utf8.empty()) {
+        paths.push_back(std::move(utf8));
+      }
+    }
+  }
+  ::DragFinish(hdrop);
+  if (paths.empty()) return;
+
+  BringToFront(hwnd);
+  if (dart_import_ready_ && app_channel_) {
+    app_channel_->InvokeMethod(
+        "incomingImport",
+        std::make_unique<flutter::EncodableValue>(
+            MakeDroppedPathsPayload(paths)));
+  } else {
+    pending_drop_paths_ = std::move(paths);
+  }
 }
 
 LRESULT
@@ -131,6 +217,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         return TRUE;
       }
       break;
+    }
+    case WM_DROPFILES: {
+      HandleDropFiles(hwnd, reinterpret_cast<HDROP>(wparam));
+      return 0;
     }
     case WM_FONTCHANGE:
       if (flutter_controller_ && flutter_controller_->engine()) {

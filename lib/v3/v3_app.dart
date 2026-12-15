@@ -23,6 +23,7 @@ import 'v3_desktop_shell.dart';
 import 'v3_home_shell.dart';
 import 'v3_home_page.dart';
 import 'v3_host_bridge.dart';
+import 'v3_incoming_import.dart';
 import 'v3_remote_devices.dart';
 import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
@@ -166,6 +167,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
           ?.listen(
             onLink: _onLink,
             onActivate: () => unawaited(_desktopShell?.show()),
+            onImport: _onIncomingImport,
           )
           .then((initial) {
             if (initial != null) _onLink(initial);
@@ -275,6 +277,10 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   /// The runner's channel outlives this state; drop links after dispose.
   void _onLink(String raw) {
     if (mounted) _links.add(raw);
+  }
+
+  void _onIncomingImport(V3IncomingImport payload) {
+    if (mounted) _links.addImport(payload);
   }
 
   V3HostBridge? get _hostBridge =>

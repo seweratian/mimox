@@ -6,8 +6,11 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 
+#include <shellapi.h>
+
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "win32_window.h"
 
@@ -35,6 +38,7 @@ class FlutterWindow : public Win32Window {
 
  private:
   void BringToFront(HWND hwnd) noexcept;
+  void HandleDropFiles(HWND hwnd, HDROP hdrop) noexcept;
 
   // The project to run.
   flutter::DartProject project_;
@@ -42,10 +46,13 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
-  // Channel used to notify Dart of window activation and incoming deep links.
+  // Channel used to notify Dart of window activation, deep links, and dropped
+  // files/folders.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> app_channel_;
   bool dart_link_ready_ = false;
+  bool dart_import_ready_ = false;
   std::string pending_link_;
+  std::vector<std::string> pending_drop_paths_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
