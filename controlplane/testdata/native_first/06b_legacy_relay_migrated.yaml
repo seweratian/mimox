@@ -1,0 +1,38 @@
+# Equivalent migrated config replacing legacy type: relay with dialer-proxy.
+# Expected to PASS locked Mihomo v1.19.34 -t validation.
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+
+proxies:
+  - name: Hop-1
+    type: socks5
+    server: 198.51.100.61
+    port: 1080
+    udp: true
+  - name: Hop-2
+    type: socks5
+    server: 198.51.100.62
+    port: 1080
+    udp: true
+  - name: "Relay-Chain » Hop-2"
+    type: socks5
+    server: 198.51.100.62
+    port: 1080
+    dialer-proxy: Hop-1
+    udp: true
+
+proxy-groups:
+  - name: Relay-Chain
+    type: select
+    proxies:
+      - "Relay-Chain » Hop-2"
+  - name: Main
+    type: select
+    proxies:
+      - Relay-Chain
+      - DIRECT
+
+rules:
+  - MATCH,Main

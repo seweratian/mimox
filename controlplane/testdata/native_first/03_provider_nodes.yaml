@@ -1,0 +1,11 @@
+proxies:
+  - name: Provider-HK-01
+    type: socks5
+    server: 198.51.100.34
+    port: 1080
+    udp: true
+  - name: Provider-JP-01
+    type: socks5
+    server: 198.51.100.35
+    port: 1080
+    udp: true

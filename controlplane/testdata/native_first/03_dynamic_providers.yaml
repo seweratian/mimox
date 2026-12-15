@@ -1,0 +1,69 @@
+# Dynamic proxy-providers (file + inline) and rule-providers (file + inline)
+# covering use, include-all, include-all-proxies, include-all-providers, filter.
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+
+proxies:
+  - name: Static-SG
+    type: socks5
+    server: 198.51.100.31
+    port: 1080
+    udp: true
+
+proxy-providers:
+  file-sub:
+    type: file
+    path: ./03_provider_nodes.yaml
+    health-check:
+      enable: false
+  inline-sub:
+    type: inline
+    payload:
+      - name: Inline-JP
+        type: socks5
+        server: 198.51.100.32
+        port: 1080
+        udp: true
+      - name: Inline-US
+        type: socks5
+        server: 198.51.100.33
+        port: 1080
+        udp: true
+
+rule-providers:
+  file-rules:
+    type: file
+    behavior: domain
+    format: yaml
+    path: ./03_provider_rules.yaml
+  inline-rules:
+    type: inline
+    behavior: domain
+    payload:
+      - '+.direct.example.test'
+
+proxy-groups:
+  - name: Provider-Select
+    type: select
+    use:
+      - file-sub
+      - inline-sub
+  - name: All-Mix
+    type: select
+    include-all: true
+  - name: Only-Static
+    type: select
+    include-all-proxies: true
+  - name: Filtered-Providers
+    type: url-test
+    include-all-providers: true
+    filter: "HK|JP"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+
+rules:
+  - RULE-SET,inline-rules,DIRECT
+  - RULE-SET,file-rules,Provider-Select
+  - MATCH,All-Mix

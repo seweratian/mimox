@@ -1,0 +1,33 @@
+# Legacy Clash subscription containing a removed type: relay group.
+# Expected to FAIL locked Mihomo v1.19.34 -t validation with relay removal error.
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+
+proxies:
+  - name: Hop-1
+    type: socks5
+    server: 198.51.100.61
+    port: 1080
+    udp: true
+  - name: Hop-2
+    type: socks5
+    server: 198.51.100.62
+    port: 1080
+    udp: true
+
+proxy-groups:
+  - name: Relay-Chain
+    type: relay
+    proxies:
+      - Hop-1
+      - Hop-2
+  - name: Main
+    type: select
+    proxies:
+      - Relay-Chain
+      - DIRECT
+
+rules:
+  - MATCH,Main

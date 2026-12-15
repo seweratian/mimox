@@ -1,0 +1,3 @@
+payload:
+  - '+.proxy.example.test'
+  - '+.sub.example.invalid'

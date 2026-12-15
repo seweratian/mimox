@@ -1,0 +1,105 @@
+# Sanitized yukihasu-style airport subscription fixture:
+# - Shared manual selector with leading DIRECT
+# - Service groups delegating to shared manual selector
+# - Subscription DNS with respect-rules: true and plain UDP 53 fallback/policy
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  respect-rules: true
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  fallback:
+    - 1.1.1.1
+    - 8.8.8.8
+  fallback-filter:
+    geoip: false
+    domain:
+      - '+.google.com'
+      - '+.github.com'
+  nameserver-policy:
+    '+.google.com':
+      - 1.1.1.1
+      - 8.8.8.8
+    '+.cn.example.test':
+      - 223.5.5.5
+
+proxies:
+  - name: HK-01
+    type: trojan
+    server: 198.51.100.11
+    port: 443
+    password: fixture-password-hk01
+    sni: hk01.example.invalid
+    udp: true
+  - name: JP-01
+    type: trojan
+    server: 198.51.100.12
+    port: 443
+    password: fixture-password-jp01
+    sni: jp01.example.invalid
+    udp: true
+  - name: US-01
+    type: trojan
+    server: node-us.example.invalid
+    port: 443
+    password: fixture-password-us01
+    sni: node-us.example.invalid
+    udp: true
+
+proxy-groups:
+  - name: "♻️ 手动切换"
+    type: select
+    proxies:
+      - DIRECT
+      - HK-01
+      - JP-01
+      - US-01
+  - name: "🔎 Google"
+    type: select
+    proxies:
+      - "♻️ 手动切换"
+      - DIRECT
+      - HK-01
+      - JP-01
+      - US-01
+  - name: "🧩 微软服务"
+    type: select
+    proxies:
+      - "♻️ 手动切换"
+      - DIRECT
+      - HK-01
+      - JP-01
+      - US-01
+  - name: "🌐 国内网站"
+    type: select
+    proxies:
+      - DIRECT
+      - "♻️ 手动切换"
+  - name: "🐟 漏网之鱼"
+    type: select
+    proxies:
+      - "♻️ 手动切换"
+      - DIRECT
+      - HK-01
+      - JP-01
+      - US-01
+
+rules:
+  - DOMAIN-SUFFIX,google.com,🔎 Google
+  - DOMAIN-SUFFIX,microsoft.com,🧩 微软服务
+  - DOMAIN-SUFFIX,cn.example.test,🌐 国内网站
+  - MATCH,🐟 漏网之鱼

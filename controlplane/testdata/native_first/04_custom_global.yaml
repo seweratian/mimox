@@ -1,0 +1,46 @@
+# Explicit user-defined GLOBAL selector whose member list deliberately omits
+# Backup-Select (proving GLOBAL.all cannot be used as a universal group directory).
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+
+proxies:
+  - name: HK-01
+    type: socks5
+    server: 198.51.100.41
+    port: 1080
+    udp: true
+  - name: JP-01
+    type: socks5
+    server: 198.51.100.42
+    port: 1080
+    udp: true
+  - name: US-01
+    type: socks5
+    server: 198.51.100.43
+    port: 1080
+    udp: true
+
+proxy-groups:
+  - name: Custom-Select
+    type: select
+    proxies:
+      - HK-01
+      - JP-01
+      - DIRECT
+  - name: Backup-Select
+    type: select
+    proxies:
+      - JP-01
+      - DIRECT
+  - name: GLOBAL
+    type: select
+    proxies:
+      - US-01
+      - Custom-Select
+      - DIRECT
+
+rules:
+  - DOMAIN-SUFFIX,backup.example.test,Backup-Select
+  - MATCH,Custom-Select

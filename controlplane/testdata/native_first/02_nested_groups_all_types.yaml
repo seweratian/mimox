@@ -1,0 +1,99 @@
+# Multi-layer nested proxy groups covering all 4 Mihomo v1.19.34 group types:
+# select (with default-selected), url-test, fallback, load-balance, plus an
+# independent business exit group.
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+
+proxies:
+  - name: HK-01
+    type: socks5
+    server: 198.51.100.21
+    port: 1080
+    udp: true
+  - name: HK-02
+    type: socks5
+    server: 198.51.100.22
+    port: 1080
+    udp: true
+  - name: JP-01
+    type: socks5
+    server: 198.51.100.23
+    port: 1080
+    udp: true
+  - name: JP-02
+    type: socks5
+    server: 198.51.100.24
+    port: 1080
+    udp: true
+  - name: US-01
+    type: socks5
+    server: 198.51.100.25
+    port: 1080
+    udp: true
+  - name: US-02
+    type: socks5
+    server: 198.51.100.26
+    port: 1080
+    udp: true
+  - name: SG-01
+    type: socks5
+    server: 198.51.100.27
+    port: 1080
+    udp: true
+  - name: TW-01
+    type: socks5
+    server: 198.51.100.28
+    port: 1080
+    udp: true
+
+proxy-groups:
+  - name: Main
+    type: select
+    default-selected: JP-Fallback
+    proxies:
+      - HK-Auto
+      - JP-Fallback
+      - US-LB
+      - Sub-Select
+      - DIRECT
+  - name: Sub-Select
+    type: select
+    proxies:
+      - SG-01
+      - TW-01
+      - DIRECT
+  - name: HK-Auto
+    type: url-test
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    proxies:
+      - HK-01
+      - HK-02
+  - name: JP-Fallback
+    type: fallback
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    proxies:
+      - JP-01
+      - JP-02
+  - name: US-LB
+    type: load-balance
+    strategy: round-robin
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    proxies:
+      - US-01
+      - US-02
+  - name: AI-Exit
+    type: select
+    proxies:
+      - US-01
+      - SG-01
+
+rules:
+  - DOMAIN-SUFFIX,openai.com,AI-Exit
+  - DOMAIN-SUFFIX,anthropic.com,AI-Exit
+  - MATCH,Main
