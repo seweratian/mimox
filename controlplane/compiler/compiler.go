@@ -70,21 +70,21 @@ type Result struct {
 	PreferredNode        string               `json:"-"`
 	TemplatePrimaryGroup string               `json:"-"`
 	PlanID               *string              `json:"planId"`
-	Plan            catalog.Config       `json:"plan"`
-	Bindings        catalog.Config       `json:"bindings"`
-	Unbound         []string             `json:"unbound"`
-	Config          catalog.Config       `json:"config"`
-	Layer           *string              `json:"layer"`
-	Error           *string              `json:"error"`
-	Nodes           []string             `json:"nodes"`
-	Groups          []string             `json:"groups"`
-	Rules           []string             `json:"rules"`
-	Selections      map[string]string    `json:"selections"`
-	FixedSelections map[string]string    `json:"fixedSelections"`
-	Warnings        []catalog.Issue      `json:"warnings"`
-	EngineIssues    []policy.EngineIssue `json:"engineIssues"`
-	ProcessProblems map[int64]string     `json:"processProblems"`
-	FrozenInput     catalog.Config       `json:"frozenInput"`
+	Plan                 catalog.Config       `json:"plan"`
+	Bindings             catalog.Config       `json:"bindings"`
+	Unbound              []string             `json:"unbound"`
+	Config               catalog.Config       `json:"config"`
+	Layer                *string              `json:"layer"`
+	Error                *string              `json:"error"`
+	Nodes                []string             `json:"nodes"`
+	Groups               []string             `json:"groups"`
+	Rules                []string             `json:"rules"`
+	Selections           map[string]string    `json:"selections"`
+	FixedSelections      map[string]string    `json:"fixedSelections"`
+	Warnings             []catalog.Issue      `json:"warnings"`
+	EngineIssues         []policy.EngineIssue `json:"engineIssues"`
+	ProcessProblems      map[int64]string     `json:"processProblems"`
+	FrozenInput          catalog.Config       `json:"frozenInput"`
 
 	NameByNodeID        map[int64]string     `json:"-"`
 	NodeIDByName        map[string]int64     `json:"-"`
@@ -157,7 +157,9 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		r.Layer, r.Error = &layer, &message
 		return r, nil
 	}
+	dnsOverridden := false
 	if len(snapshot.Overrides) > 0 {
+		dnsBeforeOverrides := copyOverrideValue(g.config["dns"])
 		overridden, err := applyOverrides(ctx, g.config, snapshot.Overrides, snapshot.Profile.Name, options.Script)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -168,6 +170,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 			return r, nil
 		}
 		r.OverrideNotes, r.ScriptLogs = overridden.Notes, overridden.Logs
+		dnsOverridden = !sameConfig(dnsBeforeOverrides, overridden.Config["dns"])
 		g.finalize(overridden.Config)
 		if len(g.errors) > 0 {
 			layer, message := finalLayer, strings.Join(g.errors, "\n")
@@ -181,6 +184,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		r.Layer, r.Error = &layer, &message
 		return r, nil
 	}
+	g.injectChainedDNS(dnsOverridden)
 	r.XrayRunIDs = []int64{}
 	for _, node := range g.xray {
 		if !g.rewritten[node.ID] {
@@ -275,7 +279,9 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 		name := displayName(n)
 		names[name] = true
 		spec := policy.EffectiveSpec(n)
-		userChained := spec[catalog.FrontProxyKey] != nil || strings.TrimSpace(text(n.UserPatch["dialer-proxy"])) != ""
+		userChained := spec[catalog.FrontProxyKey] != nil ||
+			strings.TrimSpace(text(n.UserPatch["dialer-proxy"])) != "" ||
+			(n.Source == "user" && strings.TrimSpace(text(spec["dialer-proxy"])) != "")
 		xray, issue := policy.DecideEngine(n, options)
 		return genNode{id: id, name: name, stale: n.Stale, userChained: userChained, spec: spec, xray: xray, issue: issue}
 	}

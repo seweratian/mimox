@@ -23,8 +23,9 @@ type generation struct {
 	errors         []string
 	// fronts are the outbounds expanded from embedded front proxies, in
 	// order. They belong to no group and no rule may target them.
-	fronts    map[string]bool
-	frontList []string
+	fronts      map[string]bool
+	frontList   []string
+	userChained map[string]bool
 }
 
 func (g *generation) warn(layer, format string, values ...any) {
@@ -199,7 +200,7 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 		cfg["rule-providers"] = providers(in.layers.RuleProviders)
 	}
 	g.config = mergeMaps(cfg, withoutManaged(m.Advanced))
-	g.injectChainedDNS(proxies, resolved, userChained)
+	g.userChained = userChained
 	if m.AllowLan && m.LanUser == nil {
 		g.fail("允许局域网连接时必须设置认证（SPEC F-SET-1）")
 	}
@@ -566,12 +567,11 @@ func applyManaged(cfg catalog.Config, m ManagedSettings, plugin catalog.Config) 
 			}
 		}
 	}
-	profile := catalog.Config{"store-selected": false, "store-fake-ip": true}
+	profile := catalog.Config{"store-fake-ip": true}
 	for k, v := range asMap(m.Advanced["profile"]) {
-		if strings.EqualFold(k, "store-selected") {
-			continue
+		if !strings.EqualFold(k, "store-selected") {
+			profile[k] = v
 		}
-		profile[k] = v
 	}
 	profile["store-selected"] = false
 	out["profile"] = profile

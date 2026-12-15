@@ -105,50 +105,75 @@ func uriComponent(s string) string {
 	return out.String()
 }
 
-func dnsPolicyMatchesHost(policyMap catalog.Config, host string) bool {
+// classifyDNSPolicy performs intentionally limited matching against existing
+// proxy-server-nameserver-policy keys (exact domain and simple +. / *. / .
+// suffixes). It never attempts to parse Mihomo geosite, rule-set, regexp, or
+// arbitrary wildcards: when any opaque key exists and coverage cannot be
+// confirmed, it returns those opaque keys so the caller preserves the existing
+// DNS policy and warns instead of overwriting or shadowing it.
+func classifyDNSPolicy(policyMap catalog.Config, host string) (covered bool, opaqueKeys []string) {
+	seenOpaque := map[string]bool{}
 	for rawKey := range policyMap {
 		for _, part := range strings.Split(rawKey, ",") {
 			pat := strings.ToLower(strings.TrimSpace(part))
 			if pat == "" {
 				continue
 			}
+			// Opaque Mihomo matcher (geosite:, rule-set:, regexp:, etc.)
+			if strings.Contains(pat, ":") {
+				if !seenOpaque[pat] {
+					seenOpaque[pat] = true
+					opaqueKeys = append(opaqueKeys, pat)
+				}
+				continue
+			}
 			switch {
 			case pat == host:
-				return true
-			case strings.HasPrefix(pat, "+."):
+				return true, nil
+			case strings.HasPrefix(pat, "+.") && !strings.ContainsAny(pat[2:], "*?+"):
 				suffix := pat[2:]
 				if host == suffix || strings.HasSuffix(host, "."+suffix) {
-					return true
+					return true, nil
 				}
-			case strings.HasPrefix(pat, "*."):
+			case strings.HasPrefix(pat, "*.") && !strings.ContainsAny(pat[2:], "*?+"):
 				suffix := pat[1:] // ".example.com"
 				if strings.HasSuffix(host, suffix) && !strings.Contains(host[:len(host)-len(suffix)], ".") {
-					return true
+					return true, nil
 				}
-			case strings.HasPrefix(pat, "."):
+			case strings.HasPrefix(pat, ".") && !strings.ContainsAny(pat[1:], "*?+"):
 				if strings.HasSuffix(host, pat) {
-					return true
+					return true, nil
+				}
+			case strings.ContainsAny(pat, "*?+"):
+				if !seenOpaque[pat] {
+					seenOpaque[pat] = true
+					opaqueKeys = append(opaqueKeys, pat)
 				}
 			}
 		}
 	}
-	return false
+	sort.Strings(opaqueKeys)
+	return false, opaqueKeys
 }
 
-// injectChainedDNS adds proxy-server-nameserver-policy bootstrap entries ONLY
-// for nodes explicitly chained by the user (embedded x-front-proxy or
-// UserPatch["dialer-proxy"]). Airport-native dialer-proxy nodes are never
-// scanned or mutated. If the active dns section lacks proxy-server-nameserver,
-// the original dns section is preserved untouched and a ChainedDNSConflict
-// warning is emitted instead of silently writing "system".
-func (g *generation) injectChainedDNS(proxies, groups []any, userChained map[string]bool) {
-	if len(userChained) == 0 {
+// injectChainedDNS runs once against the final post-override configuration
+// (g.config) and adds proxy-server-nameserver-policy bootstrap entries ONLY for
+// user-chained nodes (embedded x-front-proxy, UserPatch["dialer-proxy"], or
+// user-created own nodes with dialer-proxy). Airport-native dialer-proxy nodes
+// are never scanned or mutated. User explicit DNS overrides take highest
+// priority and are never mutated; opaque policy keys or missing
+// proxy-server-nameserver preserve the original dns section and emit an
+// explicit ChainedDNSConflict warning.
+func (g *generation) injectChainedDNS(dnsOverridden bool) {
+	if len(g.userChained) == 0 {
 		return
 	}
 	dns := asMap(g.config["dns"])
 	if dns == nil || dns["enable"] == false {
 		return
 	}
+	proxies := listOf(g.config["proxies"])
+	groups := listOf(g.config["proxy-groups"])
 	targets := map[string]bool{}
 	for _, list := range [][]any{proxies, groups} {
 		for _, raw := range list {
@@ -173,7 +198,7 @@ func (g *generation) injectChainedDNS(proxies, groups []any, userChained map[str
 	for _, raw := range proxies {
 		p := asMap(raw)
 		name, _ := p["name"].(string)
-		if !userChained[name] {
+		if !g.userChained[name] {
 			continue
 		}
 		d, _ := p["dialer-proxy"].(string)
@@ -196,27 +221,56 @@ func (g *generation) injectChainedDNS(proxies, groups []any, userChained map[str
 	if len(chained) == 0 {
 		return
 	}
+
 	policyMap := copyMap(asMap(dns["proxy-server-nameserver-policy"]))
 	hosts := make([]string, 0, len(chained))
+	var opaqueHosts []string
+	var opaqueKeys []string
 	for h := range chained {
-		if !dnsPolicyMatchesHost(policyMap, h) {
-			hosts = append(hosts, h)
+		covered, opaque := classifyDNSPolicy(policyMap, h)
+		if covered {
+			continue
 		}
+		if len(opaque) > 0 {
+			opaqueHosts = append(opaqueHosts, h)
+			for _, k := range opaque {
+				if !slices.Contains(opaqueKeys, k) {
+					opaqueKeys = append(opaqueKeys, k)
+				}
+			}
+			continue
+		}
+		hosts = append(hosts, h)
+	}
+	sort.Strings(opaqueHosts)
+	sort.Strings(opaqueKeys)
+	sort.Strings(hosts)
+
+	if len(opaqueHosts) > 0 {
+		affectedNodes := collectNodeNames(opaqueHosts, chainedNodes)
+		g.warn(
+			managedLayerName,
+			"ChainedDNSConflict: 现有 proxy-server-nameserver-policy 包含无法静态判定覆盖范围的规则（%s），为避免覆盖原有策略，已跳过为链式节点（%s）的域名（%s）自动注入引导解析",
+			strings.Join(opaqueKeys, "、"),
+			strings.Join(affectedNodes, "、"),
+			strings.Join(opaqueHosts, "、"),
+		)
 	}
 	if len(hosts) == 0 {
 		return
 	}
-	sort.Strings(hosts)
-
+	if dnsOverridden {
+		affectedNodes := collectNodeNames(hosts, chainedNodes)
+		g.warn(
+			managedLayerName,
+			"ChainedDNSConflict: 用户覆写已显式修改 DNS 配置（优先保留用户覆写），未自动为链式节点（%s）的域名（%s）追加 proxy-server-nameserver-policy",
+			strings.Join(affectedNodes, "、"),
+			strings.Join(hosts, "、"),
+		)
+		return
+	}
 	if len(listOf(dns["proxy-server-nameserver"])) == 0 {
-		affectedNodes := []string{}
-		for _, h := range hosts {
-			for _, n := range chainedNodes[h] {
-				if !slices.Contains(affectedNodes, n) {
-					affectedNodes = append(affectedNodes, n)
-				}
-			}
-		}
+		affectedNodes := collectNodeNames(hosts, chainedNodes)
 		g.warn(
 			managedLayerName,
 			"ChainedDNSConflict: 订阅自带 DNS 未配置 proxy-server-nameserver，无法安全为链式前置代理节点（%s）的域名（%s）注入 proxy-server-nameserver-policy；已保留原 DNS 配置，请在 DNS 设置中开启覆写或补充 proxy-server-nameserver",
@@ -238,4 +292,16 @@ func (g *generation) injectChainedDNS(proxies, groups []any, userChained map[str
 	dns = copyMap(dns)
 	dns["proxy-server-nameserver-policy"] = policyMap
 	g.config["dns"] = dns
+}
+
+func collectNodeNames(hosts []string, chainedNodes map[string][]string) []string {
+	out := []string{}
+	for _, h := range hosts {
+		for _, n := range chainedNodes[h] {
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }

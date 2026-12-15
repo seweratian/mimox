@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"context"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -365,4 +367,234 @@ func TestChainedDNSRespectsWildcardPolicyAndReportsConflictWithoutProxyServerNam
 	if !foundConflict {
 		t.Fatalf("expected ChainedDNSConflict warning mentioning edge.uncovered.invalid, got %+v", r2.Warnings)
 	}
+}
+
+// P1-01 regression: real Catalog.AddOwnNode stores dialer-proxy directly in
+// MihomoSpec with Source="user" and UserPatch=nil. It MUST receive chained DNS
+// bootstrap, while airport-native dialer-proxy (Source="upstream") MUST NOT.
+func TestAddOwnNodeDirectDialerProxyGetsChainedDNS(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := catalog.OpenStore(ctx, filepath.Join(root, "catalog.db"), filepath.Join(root, "data"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	_, _, err = store.AddOwnNode(ctx, catalog.SubscriptionNode{
+		Name: "MyFront",
+		Type: "socks5",
+		Spec: catalog.Config{"name": "MyFront", "type": "socks5", "server": "front.own.invalid", "port": int64(1080)},
+	}, "auto", true)
+	if err != nil {
+		t.Fatalf("AddOwnNode front: %v", err)
+	}
+	libID, _, err := store.AddOwnNode(ctx, catalog.SubscriptionNode{
+		Name: "MyExit",
+		Type: "socks5",
+		Spec: catalog.Config{"name": "MyExit", "type": "socks5", "server": "exit.own.invalid", "port": int64(1080), "dialer-proxy": "MyFront"},
+	}, "auto", true)
+	if err != nil {
+		t.Fatalf("AddOwnNode exit: %v", err)
+	}
+
+	snap, err := store.Snapshot(ctx, libID)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	r, err := Compile(ctx, snap, Options{})
+	if err != nil || r.Error != nil {
+		t.Fatalf("Compile: err=%v reject=%v", err, r.Error)
+	}
+	pol := asMap(asMap(r.Config["dns"])["proxy-server-nameserver-policy"])
+	servers := listOf(pol["exit.own.invalid"])
+	if len(servers) == 0 || !strings.Contains(text(servers[0]), "#MyFront") {
+		t.Fatalf("own node created via AddOwnNode must get chained DNS bootstrap via #MyFront, got policy=%#v", pol)
+	}
+	if pol["front.own.invalid"] != nil {
+		t.Fatalf("front node itself must resolve directly: %#v", pol)
+	}
+}
+
+// P1-02 regression: opaque Mihomo DNS policy matchers (geosite:, rule-set:,
+// arbitrary wildcards) cannot be statically proven to cover or not cover a
+// host; preserve original policy untouched and emit ChainedDNSConflict warning.
+func TestChainedDNSConservativeConflictOnOpaquePolicyKeys(t *testing.T) {
+	frontID, edgeID := int64(1), int64(2)
+	opaqueDNS := catalog.Config{
+		"enable":                  true,
+		"nameserver":              []any{"223.5.5.5"},
+		"proxy-server-nameserver": []any{"223.5.5.5"},
+		"proxy-server-nameserver-policy": catalog.Config{
+			"geosite:geolocation-!cn": []any{"https://1.1.1.1/dns-query"},
+			"rule-set:custom-proxy":   []any{"https://8.8.8.8/dns-query"},
+		},
+	}
+	snap := catalog.Snapshot{
+		Profile: catalog.Profile{ID: 1, Kind: "subscription", Name: "Sub", BaseExtra: catalog.Config{"dns": copyMap(opaqueDNS)}},
+		Nodes: []catalog.Node{
+			{
+				ID: frontID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Front", Type: "socks5",
+				MihomoSpec: catalog.Config{"name": "Front", "type": "socks5", "server": "front.invalid", "port": int64(1080)},
+			},
+			{
+				ID: edgeID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Edge", Type: "socks5",
+				MihomoSpec: catalog.Config{"name": "Edge", "type": "socks5", "server": "edge.opaque.invalid", "port": int64(1080)},
+				UserPatch:  catalog.Config{"dialer-proxy": "Front"},
+			},
+		},
+		Layers: catalog.Layers{
+			Groups: []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &edgeID}}}},
+			Rules:  []string{"MATCH,Main"},
+		},
+	}
+	r, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r.Error != nil {
+		t.Fatalf("compile: %v %v", err, r.Error)
+	}
+	if !reflect.DeepEqual(r.Config["dns"], opaqueDNS) {
+		t.Fatalf("opaque policy keys must preserve original dns untouched!\ngot:  %#v\nwant: %#v", r.Config["dns"], opaqueDNS)
+	}
+	foundWarn := false
+	for _, w := range r.Warnings {
+		if strings.Contains(w.Message, "ChainedDNSConflict") &&
+			strings.Contains(w.Message, "geosite:geolocation-!cn") &&
+			strings.Contains(w.Message, "edge.opaque.invalid") {
+			foundWarn = true
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected ChainedDNSConflict warning listing opaque policy key and host, got %+v", r.Warnings)
+	}
+}
+
+// P1-03 regression: injectChainedDNS runs once on the final post-override
+// config so node domain changes, dialer chain changes, front proxy removal,
+// and user explicit DNS overrides all stay consistent.
+func TestChainedDNSRunsOncePostOverrideAndHonorsUserDNSOverride(t *testing.T) {
+	frontA, frontB, edge := int64(1), int64(2), int64(3)
+	baseSnap := func() catalog.Snapshot {
+		return catalog.Snapshot{
+			Profile: catalog.Profile{ID: 1, Kind: "subscription", Name: "Sub"},
+			Nodes: []catalog.Node{
+				{
+					ID: frontA, OwnerProfile: 1, Source: "user", Engine: "auto", UpstreamName: "FrontA", Type: "socks5",
+					MihomoSpec: catalog.Config{"name": "FrontA", "type": "socks5", "server": "front-a.invalid", "port": int64(1080)},
+				},
+				{
+					ID: frontB, OwnerProfile: 1, Source: "user", Engine: "auto", UpstreamName: "FrontB", Type: "socks5",
+					MihomoSpec: catalog.Config{"name": "FrontB", "type": "socks5", "server": "front-b.invalid", "port": int64(1080)},
+				},
+				{
+					ID: edge, OwnerProfile: 1, Source: "user", Engine: "auto", UpstreamName: "Edge", Type: "socks5",
+					MihomoSpec: catalog.Config{"name": "Edge", "type": "socks5", "server": "old.edge.invalid", "port": int64(1080), "dialer-proxy": "FrontA"},
+				},
+			},
+			Layers: catalog.Layers{
+				Groups: []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &edge}, {Node: &frontA}, {Node: &frontB}}}},
+				Rules:  []string{"MATCH,Main"},
+			},
+		}
+	}
+
+	t.Run("override_changes_node_domain_and_dialer_chain", func(t *testing.T) {
+		snap := baseSnap()
+		snap.Overrides = []catalog.Override{{ID: 1, Kind: "script", Name: "RewriteEdge", Content: "rewrite"}}
+		r, err := Compile(t.Context(), snap, Options{
+			Script: func(_ context.Context, _ string, cfg catalog.Config, _ string) (ScriptOutcome, error) {
+				for _, raw := range listOf(cfg["proxies"]) {
+					if m := asMap(raw); m["name"] == "Edge" {
+						m["server"] = "new.edge.invalid"
+						m["dialer-proxy"] = "FrontB"
+					}
+				}
+				return ScriptOutcome{Config: cfg}, nil
+			},
+		})
+		if err != nil || r.Error != nil {
+			t.Fatalf("compile: %v %v", err, r.Error)
+		}
+		pol := asMap(asMap(r.Config["dns"])["proxy-server-nameserver-policy"])
+		if pol["old.edge.invalid"] != nil {
+			t.Fatalf("stale pre-override domain leaked into DNS policy: %#v", pol)
+		}
+		servers := listOf(pol["new.edge.invalid"])
+		if len(servers) == 0 || !strings.Contains(text(servers[0]), "#FrontB") {
+			t.Fatalf("new domain must bootstrap through updated dialer #FrontB, got %#v", pol)
+		}
+		for _, srv := range servers {
+			if strings.Contains(text(srv), "#FrontA") {
+				t.Fatalf("stale pre-override dialer #FrontA leaked: %#v", servers)
+			}
+		}
+	})
+
+	t.Run("override_deletes_front_proxy_and_clears_dialer", func(t *testing.T) {
+		snap := baseSnap()
+		snap.Overrides = []catalog.Override{{ID: 1, Kind: "script", Name: "RemoveFront", Content: "remove"}}
+		r, err := Compile(t.Context(), snap, Options{
+			Script: func(_ context.Context, _ string, cfg catalog.Config, _ string) (ScriptOutcome, error) {
+				var kept []any
+				for _, raw := range listOf(cfg["proxies"]) {
+					m := asMap(raw)
+					if m["name"] == "FrontA" {
+						continue
+					}
+					if m["name"] == "Edge" {
+						delete(m, "dialer-proxy")
+					}
+					kept = append(kept, m)
+				}
+				cfg["proxies"] = kept
+				cfg["proxy-groups"] = []any{catalog.Config{"name": "Main", "type": "select", "proxies": []any{"Edge", "FrontB"}}}
+				return ScriptOutcome{Config: cfg}, nil
+			},
+		})
+		if err != nil || r.Error != nil {
+			t.Fatalf("compile: %v %v", err, r.Error)
+		}
+		pol := asMap(asMap(r.Config["dns"])["proxy-server-nameserver-policy"])
+		if len(pol) != 0 {
+			t.Fatalf("deleted front proxy must leave zero chained DNS entries, got %#v", pol)
+		}
+	})
+
+	t.Run("user_explicit_dns_override_has_highest_priority_and_preserves_policy", func(t *testing.T) {
+		snap := baseSnap()
+		snap.Overrides = []catalog.Override{{
+			ID:   1,
+			Kind: "yaml_merge",
+			Name: "UserDNSOverride",
+			Content: `dns:
+  enable: true
+  nameserver:
+    - https://9.9.9.9/dns-query
+  proxy-server-nameserver:
+    - https://9.9.9.9/dns-query
+  proxy-server-nameserver-policy:
+    custom.user.invalid:
+      - https://9.9.9.9/dns-query
+`,
+		}}
+		r, err := Compile(t.Context(), snap, Options{})
+		if err != nil || r.Error != nil {
+			t.Fatalf("compile: %v %v", err, r.Error)
+		}
+		pol := asMap(asMap(r.Config["dns"])["proxy-server-nameserver-policy"])
+		if pol["custom.user.invalid"] == nil {
+			t.Fatalf("user explicit DNS policy entry must be preserved: %#v", pol)
+		}
+		if pol["old.edge.invalid"] != nil {
+			t.Fatalf("user explicit DNS override must not be mutated by automatic chained DNS injection: %#v", pol)
+		}
+		foundWarn := false
+		for _, w := range r.Warnings {
+			if strings.Contains(w.Message, "ChainedDNSConflict") && strings.Contains(w.Message, "old.edge.invalid") {
+				foundWarn = true
+			}
+		}
+		if !foundWarn {
+			t.Fatalf("expected warning explaining user DNS override took precedence, got %+v", r.Warnings)
+		}
+	})
 }

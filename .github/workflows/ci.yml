@@ -92,6 +92,21 @@ jobs:
           }
           stock_build https://github.com/MetaCubeX/mihomo.git v1.19.34 0455d0d28c4526937380505153e65a843d8612e8 . "$MIMOX_MIHOMO_BIN"
           stock_build https://github.com/XTLS/Xray-core.git v1.260327.0 d2758a023cd7f4174a5a5fa4ff66e487d4342ba0 ./main "$MIMOX_XRAY_BIN"
+      - name: Run Native-First Phase 0 & Phase 1 stock Mihomo tests
+        working-directory: controlplane
+        shell: bash
+        env:
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
+        run: |
+          set -euo pipefail
+          go test -count=1 -v -run '^(TestPhase0|TestPhase1)' ./adapter/stockengine | tee "$RUNNER_TEMP/native-first-phase01.txt"
+          grep -q -- '^--- PASS: TestPhase0FixturesMihomoValidation' "$RUNNER_TEMP/native-first-phase01.txt"
+          grep -q -- '^--- PASS: TestPhase0FixturesCatalogImportCompileAndRender' "$RUNNER_TEMP/native-first-phase01.txt"
+          grep -q -- '^--- PASS: TestPhase1NativeFirstInvariants' "$RUNNER_TEMP/native-first-phase01.txt"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/native-first-phase01.txt"; then
+            echo 'a Phase 0/1 stock mihomo test was skipped'
+            exit 1
+          fi
       - name: Run real local daemon and stock engines
         working-directory: controlplane
         shell: bash

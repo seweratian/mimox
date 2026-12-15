@@ -2,10 +2,15 @@ package stockengine
 
 import (
 	"context"
+	"crypto/sha256"
+	"debug/buildinfo"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -33,24 +38,87 @@ func readFixture(t *testing.T, name string) []byte {
 	return data
 }
 
+type pinnedMihomoManifest struct {
+	Engines struct {
+		Mihomo struct {
+			Tag       string `json:"tag"`
+			Commit    string `json:"commit"`
+			Artifacts map[string]struct {
+				SHA256 string `json:"sha256"`
+			} `json:"artifacts"`
+		} `json:"mihomo"`
+	} `json:"engines"`
+}
+
+func verifyStockMihomoIdentity(t *testing.T, bin string) {
+	t.Helper()
+	manifestBytes, err := os.ReadFile(filepath.Join("..", "..", "upstream-manifest.json"))
+	if err != nil {
+		t.Fatalf("read upstream-manifest.json: %v", err)
+	}
+	var manifest pinnedMihomoManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("parse upstream-manifest.json: %v", err)
+	}
+	wantCommit := manifest.Engines.Mihomo.Commit
+	if wantCommit == "" {
+		t.Fatal("upstream-manifest.json missing engines.mihomo.commit")
+	}
+
+	info, err := buildinfo.ReadFile(bin)
+	if err != nil {
+		t.Fatalf("read Go buildinfo from %q: %v", bin, err)
+	}
+	if info.Main.Path != "github.com/metacubex/mihomo" {
+		t.Fatalf("unexpected mihomo binary module path %q (want github.com/metacubex/mihomo)", info.Main.Path)
+	}
+	var gotCommit, gotModified string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			gotCommit = s.Value
+		case "vcs.modified":
+			gotModified = s.Value
+		}
+	}
+	if gotCommit != wantCommit || gotModified != "false" {
+		t.Fatalf("mihomo binary identity mismatch: vcs.revision=%q (want %q), vcs.modified=%q (want false)", gotCommit, wantCommit, gotModified)
+	}
+
+	target := runtime.GOOS + "/" + runtime.GOARCH
+	if wantSHA := manifest.Engines.Mihomo.Artifacts[target].SHA256; wantSHA != "" {
+		raw, err := os.ReadFile(bin)
+		if err != nil {
+			t.Fatalf("read mihomo binary %q: %v", bin, err)
+		}
+		sum := sha256.Sum256(raw)
+		gotSHA := hex.EncodeToString(sum[:])
+		if gotSHA != wantSHA {
+			t.Fatalf("mihomo binary SHA-256 mismatch for %s: got %s, want %s (from upstream-manifest.json)", target, gotSHA, wantSHA)
+		}
+	}
+}
+
 func resolveStockMihomo(t *testing.T) string {
 	t.Helper()
 	if bin := strings.TrimSpace(os.Getenv("MIMOX_MIHOMO_BIN")); bin != "" {
 		if _, err := os.Stat(bin); err != nil {
 			t.Fatalf("MIMOX_MIHOMO_BIN=%q unavailable: %v", bin, err)
 		}
+		verifyStockMihomoIdentity(t, bin)
 		return bin
+	}
+	if os.Getenv("MIMOX_REQUIRE_STOCK") != "" {
+		t.Fatal("MIMOX_REQUIRE_STOCK is set but MIMOX_MIHOMO_BIN is empty")
 	}
 	// Local Windows build output pinned by controlplane/upstream-manifest.json.
 	candidate := filepath.Join("..", "..", "..", "build", "windows", "x64", "runner", "Release", "mihomo.exe")
 	if _, err := os.Stat(candidate); err == nil {
 		abs, err := filepath.Abs(candidate)
 		if err == nil {
+			verifyStockMihomoIdentity(t, abs)
 			return abs
 		}
-	}
-	if os.Getenv("MIMOX_REQUIRE_STOCK") != "" {
-		t.Fatal("MIMOX_REQUIRE_STOCK is set but MIMOX_MIHOMO_BIN is empty")
 	}
 	t.Skip("stock mihomo binary unavailable; set MIMOX_MIHOMO_BIN to run real mihomo -t validation")
 	return ""
@@ -173,6 +241,7 @@ func TestPhase0FixturesMihomoValidation(t *testing.T) {
 // fixtures round-trip through Catalog import, Compiler, and StockEngine render,
 // and that the rendered configs pass real `mihomo -t`.
 func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
+	mihomoBin := resolveStockMihomo(t)
 	fixtures := []string{
 		"01_yukihasu_sanitized.yaml",
 		"02_nested_groups_all_types.yaml",
@@ -180,15 +249,6 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 		"04_custom_global.yaml",
 		"05_sub_dns_and_chained.yaml",
 		"06b_legacy_relay_migrated.yaml",
-	}
-	mihomoBin := ""
-	if bin := strings.TrimSpace(os.Getenv("MIMOX_MIHOMO_BIN")); bin != "" {
-		mihomoBin = bin
-	} else {
-		candidate := filepath.Join("..", "..", "..", "build", "windows", "x64", "runner", "Release", "mihomo.exe")
-		if _, err := os.Stat(candidate); err == nil {
-			mihomoBin, _ = filepath.Abs(candidate)
-		}
 	}
 
 	for _, name := range fixtures {
@@ -221,9 +281,6 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 			}
 			defer func() { _ = rendered.close() }()
 
-			if mihomoBin == "" {
-				return
-			}
 			workDir := t.TempDir()
 			for _, companion := range []string{"03_provider_nodes.yaml", "03_provider_rules.yaml"} {
 				if err := os.WriteFile(filepath.Join(workDir, companion), readFixture(t, companion), 0o600); err != nil {
@@ -290,11 +347,17 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T01_B3_B4_B5_no_primary_guessing_no_direct_skip_no_synthetic_global", func(t *testing.T) {
-		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
-		if compiled.TemplatePrimaryGroup != "" {
-			t.Fatalf("subscription must never guess primary group, got %q", compiled.TemplatePrimaryGroup)
+	t.Run("T01_B3_no_primary_group_guessing", func(t *testing.T) {
+		for _, fixture := range []string{"01_yukihasu_sanitized.yaml", "02_nested_groups_all_types.yaml"} {
+			_, _, _, compiled := importAndCompileFixture(t, fixture)
+			if compiled.TemplatePrimaryGroup != "" {
+				t.Fatalf("%s must never guess a primary group, got %q", fixture, compiled.TemplatePrimaryGroup)
+			}
 		}
+	})
+
+	t.Run("T01_B4_prefer_exit_preserves_leading_direct", func(t *testing.T) {
+		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
 		cand := session.Candidate{
 			SelectorOptions: compiled.SelectorOptions(),
 			PrimaryGroup:    "♻️ 手动切换",
@@ -304,12 +367,15 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		if len(cand.Selections) != 0 {
 			t.Fatalf("PreferExit must preserve leading DIRECT when PreferredNode is empty, got %+v", cand.Selections)
 		}
-		for _, g := range compiled.PolicyGroups(cand.Selections) {
+	})
+
+	t.Run("T01_B5_offline_preview_no_synthetic_global_but_keeps_declared_global", func(t *testing.T) {
+		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
+		for _, g := range compiled.PolicyGroups(nil) {
 			if g.Name == "GLOBAL" {
 				t.Fatal("offline PolicyGroups must not synthesize GLOBAL when profile omits it")
 			}
 		}
-		// Custom user-declared GLOBAL in 04_custom_global.yaml MUST still be preserved.
 		_, _, _, customGlobal := importAndCompileFixture(t, "04_custom_global.yaml")
 		foundDeclaredGlobal := false
 		for _, g := range customGlobal.PolicyGroups(nil) {
@@ -322,7 +388,8 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T26_B6_legacy_relay_preserved_and_rejected_by_stock_mihomo", func(t *testing.T) {
+	t.Run("T26_B6a_subscription_import_preserves_relay_and_stock_mihomo_rejects", func(t *testing.T) {
+		mihomoBin := resolveStockMihomo(t)
 		_, _, _, compiled := importAndCompileFixture(t, "06_legacy_relay.yaml")
 		groups, _ := compiled.Config["proxy-groups"].([]any)
 		foundRawRelay := false
@@ -332,9 +399,8 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 			}
 		}
 		if !foundRawRelay {
-			t.Fatalf("expected legacy type: relay to be preserved verbatim (not silently rewritten), got %v", groups)
+			t.Fatalf("expected legacy type: relay to be preserved verbatim at import (not silently rewritten), got %v", groups)
 		}
-		mihomoBin := resolveStockMihomo(t)
 		cand := session.Candidate{
 			PlanID:   *compiled.PlanID,
 			Plan:     compiled.Plan,
@@ -357,6 +423,54 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 		if cat := checkOutput(out).category(); cat != "relay-unsupported" {
 			t.Fatalf("expected relay-unsupported category, got %q (raw=%q)", cat, strings.TrimSpace(out))
+		}
+	})
+
+	t.Run("T26_B6b_override_added_relay_preserved_and_stock_mihomo_rejects", func(t *testing.T) {
+		mihomoBin := resolveStockMihomo(t)
+		_, _, snap, _ := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
+		snap.Overrides = []catalog.Override{{
+			ID:      1,
+			Kind:    "yaml_merge",
+			Name:    "InjectRelay",
+			Content: "append-proxy-groups:\n  - name: Override-Relay\n    type: relay\n    proxies: [HK-01, JP-01]\n",
+		}}
+		compiled, err := compiler.Compile(t.Context(), snap, compiler.Options{})
+		if err != nil || compiled.Error != nil {
+			t.Fatalf("compile with relay override: err=%v reject=%v", err, compiled.Error)
+		}
+		groups, _ := compiled.Config["proxy-groups"].([]any)
+		foundOverrideRelay := false
+		for _, raw := range groups {
+			if m, ok := raw.(map[string]any); ok && m["name"] == "Override-Relay" && m["type"] == "relay" {
+				foundOverrideRelay = true
+			}
+		}
+		if !foundOverrideRelay {
+			t.Fatalf("expected finalize() to preserve override-added type: relay verbatim, got %v", groups)
+		}
+		cand := session.Candidate{
+			PlanID:   *compiled.PlanID,
+			Plan:     compiled.Plan,
+			Bindings: compiled.Bindings,
+			Unbound:  compiled.Unbound,
+		}
+		rendered, err := render(t.Context(), cand, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rendered.close() }()
+		workDir := t.TempDir()
+		cfgPath := filepath.Join(workDir, "rendered-override-relay.yaml")
+		if err := os.WriteFile(cfgPath, rendered.mihomo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runMihomoTestCheck(t, mihomoBin, workDir, cfgPath)
+		if err == nil {
+			t.Fatalf("expected stock mihomo -t to reject override-added relay config:\n%s", out)
+		}
+		if cat := checkOutput(out).category(); cat != "relay-unsupported" {
+			t.Fatalf("expected relay-unsupported category for override relay, got %q (raw=%q)", cat, strings.TrimSpace(out))
 		}
 	})
 
