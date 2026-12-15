@@ -9,7 +9,7 @@ import 'dart:io' show Directory, Platform;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/services.dart' show Clipboard;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
@@ -445,6 +445,84 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     return (count, nodes);
   }());
 
+  Future<void> _editProfile(V3Profile p) async {
+    if (!c.allows('profile.update')) return;
+    V3ProfileDetail? detail;
+    if (c.selectedProfileDetail?.profile.id == p.id) {
+      detail = c.selectedProfileDetail;
+    } else {
+      try {
+        detail = await c.api.profileDetail(p.id);
+      } on Object {
+        detail = null;
+      }
+    }
+    if (!mounted) return;
+    final patch = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (_) => _ProfileEditDialog(profile: p, detail: detail),
+    );
+    if (patch == null || patch.isEmpty || !mounted) return;
+    final ok = await c.updateProfileSettings(p.id, patch);
+    if (ok && mounted) snack(context, tr('已保存配置信息'));
+  }
+
+  Future<void> _copyNodeExport(V3Node n, {required bool yaml}) async {
+    if (!c.canExportNodes) return;
+    try {
+      final exported = await c.exportNode(n.id);
+      if (!mounted) return;
+      final text = yaml ? exported.yaml : (exported.link ?? '');
+      if (text.trim().isEmpty) {
+        snack(context, tr('这种节点没有通用的分享链接格式，可以复制 YAML'));
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      snack(context, yaml ? tr('已复制节点 YAML') : tr('已复制分享链接'));
+    } on V3ApiException catch (e) {
+      if (!mounted) return;
+      snack(
+        context,
+        e.notExportable
+            ? tr('这个节点只有 Xray 出站，没有 mihomo 参数，不能导出为分享链接或 YAML')
+            : v3ErrorText(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _deleteNode(V3Node n) async {
+    if (!c.canDeleteNodes) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('删除节点？')),
+        content: Text(tr('删除节点「{0}」，它在节点库和各个策略组里的引用也会删除。', [n.label])),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('删除')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (await c.deleteNode(n.id)) {
+      if (mounted) snack(context, tr('已删除节点：{0}', [n.label]));
+    } else if (mounted) {
+      snack(
+        context,
+        c.lastErrorCode == 'ProfileInUse'
+            ? tr('这个节点正被连接使用，或当前部署还没重新加载：先断开连接，或重新应用配置后再删除。')
+            : (c.displayError ?? tr('删除失败')),
+      );
+    }
+  }
+
   Future<void> _delete(V3Profile p) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -550,6 +628,13 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   onAdd: _canPick ? (n) => _addToLibrary(n) : null,
                   onRemove: _canPick ? _removeFromLibrary : null,
                   onOpen: _openNode,
+                  onCopyLink: c.canExportNodes
+                      ? (n) => _copyNodeExport(n, yaml: false)
+                      : null,
+                  onCopyYaml: c.canExportNodes
+                      ? (n) => _copyNodeExport(n, yaml: true)
+                      : null,
+                  onDelete: c.canDeleteNodes ? _deleteNode : null,
                 ),
               ),
       ],
@@ -585,9 +670,18 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             onDrag: (d) => setState(() => _dragging = d),
             onAdd: _addToLibrary,
             onRemove: _removeFromLibrary,
+            onEdit: () => _editProfile(p),
+            onInspect: () => c.selectProfile(p.id),
             onDelete: () => _delete(p),
             onRefresh: () => _refresh(p),
             onOpen: _openNode,
+            onCopyLink: c.canExportNodes
+                ? (n) => _copyNodeExport(n, yaml: false)
+                : null,
+            onCopyYaml: c.canExportNodes
+                ? (n) => _copyNodeExport(n, yaml: true)
+                : null,
+            onDeleteNode: c.canDeleteNodes ? _deleteNode : null,
           ),
         ),
     ];
@@ -819,6 +913,13 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       onDrag: (x) => setState(() => _dragging = x),
                       onRemove: _canPick ? _removeFromLibrary : null,
                       onOpen: _openNode,
+                      onCopyLink: c.canExportNodes
+                          ? (n) => _copyNodeExport(n, yaml: false)
+                          : null,
+                      onCopyYaml: c.canExportNodes
+                          ? (n) => _copyNodeExport(n, yaml: true)
+                          : null,
+                      onDelete: c.canDeleteNodes ? _deleteNode : null,
                     ),
           ],
         ),
@@ -1205,9 +1306,14 @@ class _SubscriptionCard extends StatelessWidget {
     required this.onDrag,
     required this.onAdd,
     required this.onRemove,
+    required this.onEdit,
+    required this.onInspect,
     required this.onDelete,
     required this.onRefresh,
     required this.onOpen,
+    this.onCopyLink,
+    this.onCopyYaml,
+    this.onDeleteNode,
   });
   final V3Controller c;
   final V3Profile p;
@@ -1215,8 +1321,8 @@ class _SubscriptionCard extends StatelessWidget {
   final bool canPick;
   final ValueChanged<_Drag?> onDrag;
   final ValueChanged<V3Node> onAdd, onRemove;
-  final VoidCallback onDelete, onRefresh;
-  final ValueChanged<V3Node>? onOpen;
+  final VoidCallback onEdit, onInspect, onDelete, onRefresh;
+  final ValueChanged<V3Node>? onOpen, onCopyLink, onCopyYaml, onDeleteNode;
 
   @override
   Widget build(BuildContext context) {
@@ -1316,18 +1422,85 @@ class _SubscriptionCard extends StatelessWidget {
                     onPressed: c.busy ? null : onRefresh,
                     icon: Icon(Icons.refresh_rounded, color: m.muted, size: 20),
                   ),
-                if (c.allows('profile.delete'))
-                  PopupMenuButton<String>(
-                    key: Key('v3-profile-menu-${p.id}'),
-                    icon: Icon(Icons.more_vert_rounded, color: m.muted),
-                    enabled: !c.busy,
-                    onSelected: (_) => onDelete(),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(value: 'delete', child: Text(tr('删除'))),
-                    ],
-                  )
-                else
-                  const SizedBox(width: 8),
+                Builder(
+                  builder: (context) {
+                    final canEdit = c.allows('profile.update');
+                    final canRefresh = !local && c.allows('profile.refresh');
+                    final canDelete = c.allows('profile.delete');
+                    final items = <PopupMenuEntry<String>>[
+                      if (canEdit)
+                        PopupMenuItem(
+                          key: Key('v3-profile-edit-${p.id}'),
+                          value: 'edit',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.edit_outlined, size: 18),
+                            title: Text(tr('编辑信息')),
+                          ),
+                        ),
+                      if (canRefresh)
+                        PopupMenuItem(
+                          value: 'refresh',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(
+                              Icons.refresh_rounded,
+                              size: 18,
+                            ),
+                            title: Text(tr('立即更新')),
+                          ),
+                        ),
+                      PopupMenuItem(
+                        value: 'inspect',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.tune_rounded, size: 18),
+                          title: Text(tr('规则与覆写')),
+                        ),
+                      ),
+                      if (canDelete) ...[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: 'delete',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: cs.error,
+                            ),
+                            title: Text(
+                              tr('删除'),
+                              style: TextStyle(color: cs.error),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ];
+                    return PopupMenuButton<String>(
+                      key: Key('v3-profile-menu-${p.id}'),
+                      icon: Icon(Icons.more_vert_rounded, color: m.muted),
+                      enabled: !c.busy,
+                      onSelected: (v) {
+                        switch (v) {
+                          case 'edit':
+                            onEdit();
+                          case 'refresh':
+                            onRefresh();
+                          case 'inspect':
+                            onInspect();
+                          case 'delete':
+                            onDelete();
+                        }
+                      },
+                      itemBuilder: (_) => items,
+                    );
+                  },
+                ),
               ],
             ),
             if (!local) ...[
@@ -1432,6 +1605,9 @@ class _SubscriptionCard extends StatelessWidget {
                     onRemove: canPick ? onRemove : null,
                     star: true,
                     onOpen: onOpen,
+                    onCopyLink: onCopyLink,
+                    onCopyYaml: onCopyYaml,
+                    onDelete: onDeleteNode,
                   ),
                 ),
               ),
@@ -1461,12 +1637,16 @@ class _NodeList extends StatelessWidget {
     this.activeId,
     this.star = false,
     this.onOpen,
+    this.onCopyLink,
+    this.onCopyYaml,
+    this.onDelete,
   });
   final String list;
   final List<V3Node> nodes;
 
   /// Opens a node's detail page; null where this client cannot.
   final ValueChanged<V3Node>? onOpen;
+  final ValueChanged<V3Node>? onCopyLink, onCopyYaml, onDelete;
   final ValueChanged<_Drag?> onDrag;
   final bool canDrag;
 
@@ -1555,11 +1735,74 @@ class _NodeList extends StatelessWidget {
     final m = Mimo.of(context);
     final cs = Theme.of(context).colorScheme;
     final active = n.id == activeId;
+    final canDeleteNode = onDelete != null && (n.source == 'user' || n.stale);
     final menu = <PopupMenuEntry<String>>[
-      if (list != 'lib' && !n.inLibrary && onAdd != null)
-        PopupMenuItem(value: 'lib', child: Text(tr('加入节点库'))),
-      if (n.inLibrary && onRemove != null)
-        PopupMenuItem(value: 'unlib', child: Text(tr('移出节点库'))),
+      if (onOpen != null)
+        PopupMenuItem(
+          key: Key('v3-node-open-$list-${n.id}'),
+          value: 'open',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.edit_outlined, size: 18),
+            title: Text(tr('详情与编辑')),
+          ),
+        ),
+      if (!star && list != 'lib' && !n.inLibrary && onAdd != null)
+        PopupMenuItem(
+          value: 'lib',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.star_outline_rounded, size: 18),
+            title: Text(tr('加入节点库')),
+          ),
+        ),
+      if (!star && n.inLibrary && onRemove != null)
+        PopupMenuItem(
+          value: 'unlib',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.star_rounded, size: 18),
+            title: Text(tr('移出节点库')),
+          ),
+        ),
+      if (onCopyLink != null)
+        PopupMenuItem(
+          value: 'copy_link',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.link_rounded, size: 18),
+            title: Text(tr('复制分享链接')),
+          ),
+        ),
+      if (onCopyYaml != null)
+        PopupMenuItem(
+          value: 'copy_yaml',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.code_rounded, size: 18),
+            title: Text(tr('复制 YAML')),
+          ),
+        ),
+      if (canDeleteNode) ...[
+        if (onOpen != null ||
+            onCopyLink != null ||
+            (!star && (onAdd != null || onRemove != null)))
+          const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'delete',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.delete_outline, size: 18, color: cs.error),
+            title: Text(tr('删除'), style: TextStyle(color: cs.error)),
+          ),
+        ),
+      ],
     ];
     return Material(
       key: Key('v3-$list-node-${n.id}'),
@@ -1619,20 +1862,28 @@ class _NodeList extends StatelessWidget {
                   color: n.inLibrary ? cs.primary : m.muted,
                   size: 20,
                 ),
-              )
-            else if (menu.isNotEmpty)
+              ),
+            if (menu.isNotEmpty)
               PopupMenuButton<String>(
                 key: Key('v3-node-menu-$list-${n.id}'),
                 icon: Icon(Icons.more_vert_rounded, color: m.muted, size: 20),
-                onSelected: (v) => v == 'lib' ? onAdd!(n) : onRemove!(n),
+                onSelected: (v) {
+                  switch (v) {
+                    case 'open':
+                      onOpen!(n);
+                    case 'lib':
+                      onAdd!(n);
+                    case 'unlib':
+                      onRemove!(n);
+                    case 'copy_link':
+                      onCopyLink!(n);
+                    case 'copy_yaml':
+                      onCopyYaml!(n);
+                    case 'delete':
+                      onDelete!(n);
+                  }
+                },
                 itemBuilder: (_) => menu,
-              ),
-            if (onOpen != null)
-              IconButton(
-                key: Key('v3-node-open-$list-${n.id}'),
-                tooltip: tr('详情与编辑'),
-                onPressed: () => onOpen!(n),
-                icon: Icon(Icons.chevron_right_rounded, color: m.muted),
               ),
           ],
         ),
@@ -2013,6 +2264,239 @@ class _ImportDialState extends State<_ImportDial>
           _button(m),
         ],
       ),
+    );
+  }
+}
+
+class _ProfileEditDialog extends StatefulWidget {
+  const _ProfileEditDialog({required this.profile, this.detail});
+
+  final V3Profile profile;
+  final V3ProfileDetail? detail;
+
+  @override
+  State<_ProfileEditDialog> createState() => _ProfileEditDialogState();
+}
+
+class _ProfileEditDialogState extends State<_ProfileEditDialog> {
+  static const _intervalPresets = [60, 360, 720, 1440];
+
+  late final TextEditingController _name;
+  final _url = TextEditingController();
+  final _interval = TextEditingController();
+  final _userAgent = TextEditingController();
+  late bool _autoUpdate;
+  late bool _useProxyUpdate;
+  bool _clearUserAgent = false;
+  String? _error;
+
+  bool get _isSubscription => widget.profile.kind == 'subscription';
+
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.detail;
+    _name = TextEditingController(text: widget.profile.name);
+    _autoUpdate = d?.autoUpdate ?? true;
+    _useProxyUpdate = d?.useProxyUpdate ?? false;
+    final mins = d?.updateIntervalMin;
+    if (mins != null && mins > 0) {
+      _interval.text = '$mins';
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _url.dispose();
+    _interval.dispose();
+    _userAgent.dispose();
+    super.dispose();
+  }
+
+  String _presetLabel(int mins) => switch (mins) {
+    60 => tr('1 小时'),
+    360 => tr('6 小时'),
+    720 => tr('12 小时'),
+    1440 => tr('24 小时'),
+    _ => tr('{0} 分钟', [mins]),
+  };
+
+  void _submit() {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = tr('名称不能为空'));
+      return;
+    }
+    final patch = <String, Object?>{};
+    if (name != widget.profile.name) {
+      patch['name'] = name;
+    }
+    if (_isSubscription) {
+      final urlText = _url.text.trim();
+      if (urlText.isNotEmpty) {
+        final uri = Uri.tryParse(urlText);
+        if (uri == null ||
+            (uri.scheme != 'http' && uri.scheme != 'https') ||
+            uri.host.isEmpty) {
+          setState(() => _error = tr('请输入有效的 http(s) 订阅链接'));
+          return;
+        }
+        patch['url'] = urlText;
+      }
+      final prevAuto = widget.detail?.autoUpdate ?? true;
+      if (_autoUpdate != prevAuto) {
+        patch['autoUpdate'] = _autoUpdate;
+      }
+      final prevProxy = widget.detail?.useProxyUpdate ?? false;
+      if (_useProxyUpdate != prevProxy) {
+        patch['useProxyUpdate'] = _useProxyUpdate;
+      }
+      final intervalText = _interval.text.trim();
+      int? parsedInterval;
+      if (intervalText.isNotEmpty) {
+        parsedInterval = int.tryParse(intervalText);
+        if (parsedInterval == null || parsedInterval < 5) {
+          setState(() => _error = tr('更新间隔需为不小于 5 的整数分钟'));
+          return;
+        }
+      }
+      if (parsedInterval != widget.detail?.updateIntervalMin) {
+        patch['updateIntervalMin'] = parsedInterval == null
+            ? null
+            : '$parsedInterval';
+      }
+      final uaText = _userAgent.text.trim();
+      if (_clearUserAgent) {
+        patch['userAgent'] = null;
+      } else if (uaText.isNotEmpty) {
+        patch['userAgent'] = uaText;
+      }
+    }
+    Navigator.pop(context, patch);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.detail;
+    final cs = Theme.of(context).colorScheme;
+    final currentMins = int.tryParse(_interval.text.trim());
+    return AlertDialog(
+      key: const Key('v3-profile-edit-dialog'),
+      title: Text(_isSubscription ? tr('编辑订阅') : tr('编辑配置')),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                key: const Key('v3-profile-edit-name'),
+                controller: _name,
+                decoration: InputDecoration(labelText: tr('名称')),
+              ),
+              if (_isSubscription) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('v3-profile-edit-url'),
+                  controller: _url,
+                  decoration: InputDecoration(
+                    labelText: tr('订阅地址（留空保留原地址）'),
+                    hintText: d != null && d.urlOrigin.isNotEmpty
+                        ? '${d.urlOrigin}/…'
+                        : 'https://',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const Key('v3-profile-edit-auto'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(tr('自动更新')),
+                  value: _autoUpdate,
+                  onChanged: (v) => setState(() => _autoUpdate = v),
+                ),
+                if (_autoUpdate) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final mins in _intervalPresets)
+                        ChoiceChip(
+                          label: Text(_presetLabel(mins)),
+                          selected: currentMins == mins,
+                          onSelected: (_) => setState(() {
+                            _interval.text = '$mins';
+                            _error = null;
+                          }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('v3-profile-edit-interval'),
+                    controller: _interval,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: tr('更新间隔（分钟，留空使用默认）'),
+                      hintText: '720',
+                    ),
+                    onChanged: (_) => setState(() => _error = null),
+                  ),
+                ],
+                SwitchListTile(
+                  key: const Key('v3-profile-edit-proxy'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(tr('通过代理更新')),
+                  subtitle: Text(tr('直连无法拉取订阅时开启')),
+                  value: _useProxyUpdate,
+                  onChanged: (v) => setState(() => _useProxyUpdate = v),
+                ),
+                const SizedBox(height: 4),
+                TextField(
+                  key: const Key('v3-profile-edit-ua'),
+                  controller: _userAgent,
+                  enabled: !_clearUserAgent,
+                  decoration: InputDecoration(
+                    labelText: tr('自定义 User-Agent（可选）'),
+                    hintText: d?.hasUserAgent == true
+                        ? tr('已自定义；留空保持不变')
+                        : 'clash.meta',
+                  ),
+                ),
+                if (d?.hasUserAgent == true)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(tr('恢复默认 User-Agent')),
+                    value: _clearUserAgent,
+                    onChanged: (v) =>
+                        setState(() => _clearUserAgent = v == true),
+                  ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: TextStyle(color: cs.error, fontSize: 12.5),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('取消')),
+        ),
+        FilledButton(
+          key: const Key('v3-profile-edit-save'),
+          onPressed: _submit,
+          child: Text(tr('保存')),
+        ),
+      ],
     );
   }
 }

@@ -215,31 +215,32 @@ func TestIdlePreviewSelectionAndDelay(t *testing.T) {
 	var profile Profile
 	call(t, srv, "POST", "/v1/profiles/import", ImportRequest{Name: "Sample", Content: []byte(`proxies:
   - {name: HK, type: socks5, server: private.invalid, port: 1080}
+  - {name: US, type: socks5, server: private.invalid, port: 1081}
 proxy-groups:
-  - {name: Main, type: select, proxies: [DIRECT, HK]}
+  - {name: Main, type: select, proxies: [DIRECT, HK, US]}
 rules: ["MATCH,Main"]
 `)}, 201, &profile)
 	var preview previewView
 	request := ProfileRequest{ProfileID: profile.ID}
 	body := call(t, srv, "POST", "/v1/compile/preview", request, 200, &preview)
-	if strings.Contains(string(body), "private.invalid") || len(preview.Nodes) != 1 || len(preview.PolicyGroups) != 2 || preview.PolicyGroups[1].Current != "Main" || preview.Primary != "Main" || preview.PolicyGroups[0].Current != "DIRECT" {
-		t.Fatal("invalid initial preview")
+	if strings.Contains(string(body), "private.invalid") || len(preview.Nodes) != 2 || len(preview.PolicyGroups) != 2 || preview.PolicyGroups[1].Current != "Main" || preview.Primary != "Main" || preview.PolicyGroups[0].Current != "HK" {
+		t.Fatalf("invalid initial preview: %+v", preview.PolicyGroups)
 	}
-	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "Main", "member": map[string]any{"node": preview.Nodes[0].ID}}, 200, nil)
-	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "GLOBAL", "member": map[string]any{"node": preview.Nodes[0].ID}}, 200, nil)
+	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "Main", "member": map[string]any{"node": preview.Nodes[1].ID}}, 200, nil)
+	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "GLOBAL", "member": map[string]any{"node": preview.Nodes[1].ID}}, 200, nil)
 	call(t, srv, "POST", "/v1/compile/preview", request, 200, &preview)
-	if preview.PolicyGroups[0].Current != "HK" || preview.PolicyGroups[1].Current != "HK" {
+	if preview.PolicyGroups[0].Current != "US" || preview.PolicyGroups[1].Current != "US" {
 		t.Fatal(preview.PolicyGroups)
 	}
 	var res struct {
 		DelayMS int `json:"delayMs"`
 	}
-	call(t, srv, "POST", "/v1/session/delay", map[string]any{"profileId": profile.ID, "name": "HK"}, 200, &res)
+	call(t, srv, "POST", "/v1/session/delay", map[string]any{"profileId": profile.ID, "name": "US"}, 200, &res)
 	if res.DelayMS != 37 {
 		t.Fatal(res)
 	}
 	plan, err := srv.settings.Plan(t.Context(), store, int64(profile.ID))
-	if err != nil || plan.Selections["Main"] != "HK" {
+	if err != nil || plan.Selections["Main"] != "US" {
 		t.Fatal(err, plan.Selections)
 	}
 }

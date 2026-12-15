@@ -71,9 +71,8 @@ class _SettingsPageState extends State<V3SettingsPage> {
   }
 
   Future<void> _savePort() async {
-    final port = _port.text.trim().isEmpty
-        ? 0
-        : int.tryParse(_port.text.trim());
+    final text = _port.text.trim();
+    final port = text.isEmpty ? 7890 : int.tryParse(text);
     if (!validProxyPort(context, widget.c.managedSettings, 'mixedPort', port)) {
       return;
     }
@@ -87,7 +86,8 @@ class _SettingsPageState extends State<V3SettingsPage> {
     final s = c.managedSettings;
     if (!identical(_shown, s)) {
       _shown = s;
-      _port.text = s['mixedPort'] == 0 ? '' : '${s['mixedPort'] ?? ''}';
+      final mp = s['mixedPort'];
+      _port.text = mp == null ? '7890' : '$mp';
     }
     final m = Mimo.of(context);
     final note = TextStyle(fontSize: 12, color: m.muted);
@@ -122,7 +122,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: tr('留空自动分配'),
+                        hintText: tr('默认 7890（填 0 自动分配）'),
                       ),
                       onSubmitted: (_) => _savePort(),
                     ),

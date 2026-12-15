@@ -1622,6 +1622,19 @@ class V3Controller extends ChangeNotifier {
   Future<int> removeMember(String id) =>
       _ruleWrites('addition.delete', [() => api.removeMember(id)]);
 
+  Future<bool> updateProfileSettings(
+    String profileId,
+    Map<String, Object?> fields,
+  ) async {
+    var ok = false;
+    await _guard(() async {
+      await api.updateProfile(profileId, fields);
+      await _reloadShown();
+      ok = true;
+    });
+    return ok;
+  }
+
   Future<bool> setProfileRuleSource(
     String profileId,
     String? ruleSource,

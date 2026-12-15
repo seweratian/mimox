@@ -434,10 +434,17 @@ class V3ProfileDetail {
   V3ProfileDetail.fromJson(Map<String, dynamic> j)
     : profile = V3Profile.fromJson(_object(j['profile'], 'profile')),
       urlOrigin = _string(_object(j['profile'], 'profile')['urlOrigin']),
+      hasUserAgent = _object(j['profile'], 'profile')['hasUserAgent'] == true,
       ruleSource = _object(j['profile'], 'profile')['ruleSource'] is String
           ? _object(j['profile'], 'profile')['ruleSource'] as String
           : null,
       autoUpdate = _object(j['profile'], 'profile')['autoUpdate'] == true,
+      useProxyUpdate =
+          _object(j['profile'], 'profile')['useProxyUpdate'] == true,
+      updateIntervalMin = _optInt(
+        _object(j['profile'], 'profile')['updateIntervalMin'],
+        'updateIntervalMin',
+      ),
       lastUpdatedAt = _optCounter(
         _object(j['profile'], 'profile')['lastUpdatedAt'],
         'lastUpdatedAt',
@@ -469,8 +476,11 @@ class V3ProfileDetail {
 
   final V3Profile profile;
   final String urlOrigin;
+  final bool hasUserAgent;
   final String? ruleSource;
   final bool autoUpdate;
+  final bool useProxyUpdate;
+  final int? updateIntervalMin;
 
   /// Unix milliseconds as a decimal string.
   final String? lastUpdatedAt;

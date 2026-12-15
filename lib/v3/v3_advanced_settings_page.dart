@@ -507,11 +507,11 @@ class AdvancedSettingsPage extends StatelessWidget {
                     final v = await promptText(
                       context,
                       tr('本地端口'),
-                      initial: st.mixedPort == 0 ? '' : '${st.mixedPort}',
-                      hint: tr('留空自动分配'),
+                      initial: '${st.mixedPort}',
+                      hint: tr('默认 7890（填 0 自动分配）'),
                     );
                     if (v == null || !context.mounted) return;
-                    final n = v.trim().isEmpty ? 0 : int.tryParse(v);
+                    final n = v.trim().isEmpty ? 7890 : int.tryParse(v.trim());
                     if (!validProxyPort(context, st.data, 'mixedPort', n)) {
                       return;
                     }

@@ -86,6 +86,7 @@ func (s *Server) patchManaged(patch map[string]json.RawMessage) (productSettings
 	}
 	raw["managed"] = fields
 	raw["net.inboundsV1"] = true
+	raw["net.fixedMixedPortV1"] = true
 	next, err := decodePreferences(raw)
 	if err != nil {
 		return productSettings{}, errInvalidSetting

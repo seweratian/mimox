@@ -381,6 +381,7 @@ Future<void> _enter(WidgetTester tester, String field, String text) async {
 
 /// Opens own node [id]'s detail page from the node library.
 Future<void> _openNode(WidgetTester tester, String id) async {
+  await _tap(tester, find.byKey(Key('v3-node-menu-own-$id')));
   await _tap(tester, find.byKey(Key('v3-node-open-own-$id')));
   expect(find.byKey(const Key('v3-node-detail')), findsOneWidget);
 }
@@ -1420,6 +1421,7 @@ void main() {
       await c.toggleNodeList(_sub);
       await _pump(tester, c);
       await _open(tester, 'profiles');
+      await _tap(tester, find.byKey(const Key('v3-node-menu-sub:42-2')));
       await _tap(tester, find.byKey(const Key('v3-node-open-sub:42-2')));
       expect(find.byKey(const Key('v3-node-delete')), findsOneWidget);
       await _tap(tester, find.byKey(const Key('v3-node-archive')));
@@ -1433,6 +1435,7 @@ void main() {
       await c.toggleNodeList(_sub);
       await _pump(tester, c);
       await _open(tester, 'profiles');
+      await _tap(tester, find.byKey(const Key('v3-node-menu-sub:42-2')));
       await _tap(tester, find.byKey(const Key('v3-node-open-sub:42-2')));
       expect(find.byKey(const Key('v3-node-detail')), findsOneWidget);
       expect(find.byKey(const Key('v3-node-delete')), findsNothing);

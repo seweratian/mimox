@@ -43,3 +43,45 @@ func TestLibraryPickerKeepsBorrowedPolicyAndAllPicks(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectorsFollowsSharedMasterGroupFromMatch(t *testing.T) {
+	fallback := "🐟 漏网之鱼"
+	groups := []any{
+		map[string]any{"type": "select", "name": "♻️ 手动切换", "proxies": []any{"DIRECT", "HK-1", "JP-1"}},
+		map[string]any{"type": "select", "name": "🔎 Google", "proxies": []any{"♻️ 手动切换", "DIRECT", "HK-1", "JP-1"}},
+		map[string]any{"type": "select", "name": fallback, "proxies": []any{"♻️ 手动切换", "DIRECT", "HK-1", "JP-1"}},
+	}
+	result := Result{MatchTarget: &fallback, Config: map[string]any{"proxy-groups": groups}}
+	_, target := result.Selectors()
+	if target != "♻️ 手动切换" {
+		t.Fatalf("expected shared master selector ♻️ 手动切换, got %q", target)
+	}
+}
+
+func TestHardenRespectRulesDNSAddsDoHForPlainUDPResolvers(t *testing.T) {
+	cfg := catalog.Config{
+		"dns": catalog.Config{
+			"enable":        true,
+			"respect-rules": true,
+			"fallback":      []any{"1.1.1.1", "8.8.8.8"},
+			"nameserver-policy": catalog.Config{
+				"geosite:gfw": []any{"1.1.1.1", "8.8.8.8"},
+				"geosite:cn":  []any{"223.5.5.5"},
+			},
+		},
+	}
+	hardenRespectRulesDNS(cfg)
+	dns := asMap(cfg["dns"])
+	fb := stringsOf(dns["fallback"])
+	if len(fb) != 4 || fb[2] != "https://1.1.1.1/dns-query" || fb[3] != "https://8.8.8.8/dns-query" {
+		t.Fatalf("unexpected hardened fallback: %v", fb)
+	}
+	gfw := stringsOf(asMap(dns["nameserver-policy"])["geosite:gfw"])
+	if len(gfw) != 4 || gfw[2] != "https://1.1.1.1/dns-query" {
+		t.Fatalf("unexpected hardened geosite:gfw policy: %v", gfw)
+	}
+	cn := stringsOf(asMap(dns["nameserver-policy"])["geosite:cn"])
+	if len(cn) != 1 || cn[0] != "223.5.5.5" {
+		t.Fatalf("unexpected cn policy change: %v", cn)
+	}
+}

@@ -17,3 +17,14 @@ func TestPreferredLibraryExit(t *testing.T) {
 		t.Fatal(plan.Selections)
 	}
 }
+
+func TestPreferExitSkipsLeadingDirectWhenUnset(t *testing.T) {
+	plan := Candidate{
+		GlobalTarget:    "♻️ 手动切换",
+		SelectorOptions: map[string][]string{"♻️ 手动切换": {"DIRECT", "HK-1", "JP-1"}},
+	}
+	plan.PreferExit()
+	if plan.Selections["♻️ 手动切换"] != "HK-1" {
+		t.Fatalf("expected HK-1 instead of DIRECT, got %+v", plan.Selections)
+	}
+}

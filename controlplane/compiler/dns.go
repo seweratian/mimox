@@ -173,3 +173,98 @@ func injectChainedDNS(config catalog.Config, proxies, groups []any) {
 	dns["proxy-server-nameserver-policy"] = policyMap
 	config["dns"] = dns
 }
+
+var publicPlainUDPDNS = map[string]string{
+	"1.1.1.1": "https://1.1.1.1/dns-query",
+	"1.0.0.1": "https://1.0.0.1/dns-query",
+	"8.8.8.8": "https://8.8.8.8/dns-query",
+	"8.8.4.4": "https://8.8.4.4/dns-query",
+	"9.9.9.9": "https://9.9.9.9/dns-query",
+}
+
+func appendDoHForPlainUDP(servers []any) ([]any, bool) {
+	if len(servers) == 0 {
+		return servers, false
+	}
+	var additions []any
+	for _, raw := range servers {
+		s, ok := raw.(string)
+		if !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(s)
+		lower := strings.ToLower(trimmed)
+		// Already has a TCP/DoH/DoT/DoQ resolver: leave the list untouched.
+		if strings.HasPrefix(lower, "https://") ||
+			strings.HasPrefix(lower, "tls://") ||
+			strings.HasPrefix(lower, "tcp://") ||
+			strings.HasPrefix(lower, "quic://") ||
+			strings.HasPrefix(lower, "h3://") {
+			return servers, false
+		}
+		if strings.Contains(trimmed, "#") {
+			continue
+		}
+		host := strings.TrimPrefix(lower, "udp://")
+		host = strings.TrimSuffix(host, ":53")
+		if doh, ok := publicPlainUDPDNS[host]; ok && !slices.Contains(additions, any(doh)) {
+			additions = append(additions, doh)
+		}
+	}
+	if len(additions) == 0 {
+		return servers, false
+	}
+	out := make([]any, 0, len(servers)+len(additions))
+	out = append(out, servers...)
+	out = append(out, additions...)
+	return out, true
+}
+
+// hardenRespectRulesDNS protects subscriptions whose `dns:` sets
+// `respect-rules: true` and uses only plain UDP:53 public resolvers (1.1.1.1 /
+// 8.8.8.8) in `fallback` or `nameserver-policy`. Many relay/SS2022 nodes drop
+// raw UDP:53 while TCP:443 works; racing the matching IP-DoH endpoint prevents
+// total `dns resolve failed: couldn't find ip` failures without removing the
+// subscription's original resolvers.
+func hardenRespectRulesDNS(config catalog.Config) {
+	dns := asMap(config["dns"])
+	if dns == nil || dns["enable"] == false || dns["respect-rules"] != true {
+		return
+	}
+	changed := false
+	nextDNS := copyMap(dns)
+
+	if fb := listOf(dns["fallback"]); len(fb) > 0 {
+		if updated, ok := appendDoHForPlainUDP(fb); ok {
+			nextDNS["fallback"] = updated
+			changed = true
+		}
+	}
+
+	if np := asMap(dns["nameserver-policy"]); len(np) > 0 {
+		nextPolicy := copyMap(np)
+		policyChanged := false
+		for k, v := range np {
+			switch typed := v.(type) {
+			case string:
+				if updated, ok := appendDoHForPlainUDP([]any{typed}); ok {
+					nextPolicy[k] = updated
+					policyChanged = true
+				}
+			case []any:
+				if updated, ok := appendDoHForPlainUDP(typed); ok {
+					nextPolicy[k] = updated
+					policyChanged = true
+				}
+			}
+		}
+		if policyChanged {
+			nextDNS["nameserver-policy"] = nextPolicy
+			changed = true
+		}
+	}
+
+	if changed {
+		config["dns"] = nextDNS
+	}
+}

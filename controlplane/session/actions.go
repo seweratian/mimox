@@ -55,10 +55,37 @@ func (plan *Candidate) preserveSelections(previous map[string]string) {
 	plan.Selections = choices
 }
 
+func isBuiltinTarget(name string) bool {
+	switch name {
+	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+		return true
+	default:
+		return false
+	}
+}
+
 // PreferExit follows only manual selectors. Keep unrelated policy groups intact.
 func (plan *Candidate) PreferExit() {
 	root, leaf := plan.GlobalTarget, plan.PreferredNode
-	if root == "" || leaf == "" {
+	if root == "" {
+		return
+	}
+	if leaf == "" {
+		// Some subscriptions list DIRECT first in their master manual selector
+		// (e.g. `♻️ 手动切换: [DIRECT, HK1, JP1, ...]`). Avoid silently starting
+		// on DIRECT when no explicit user choice exists yet.
+		members := plan.SelectorOptions[root]
+		if len(members) > 0 && isBuiltinTarget(members[0]) {
+			for _, m := range members[1:] {
+				if !isBuiltinTarget(m) {
+					if plan.Selections == nil {
+						plan.Selections = map[string]string{}
+					}
+					plan.Selections[root] = m
+					return
+				}
+			}
+		}
 		return
 	}
 	parents := map[string]string{root: ""}

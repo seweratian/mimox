@@ -196,6 +196,7 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	}
 	g.config = mergeMaps(cfg, withoutManaged(m.Advanced))
 	injectChainedDNS(g.config, proxies, resolved)
+	hardenRespectRulesDNS(g.config)
 	if m.AllowLan && m.LanUser == nil {
 		g.fail("允许局域网连接时必须设置认证（SPEC F-SET-1）")
 	}
@@ -474,6 +475,40 @@ func (r Result) Selectors() (map[string][]string, string) {
 	}
 	if customGlobal {
 		return options, ""
+	}
+	// If the MATCH group (e.g. "🐟 漏网之鱼") delegates by default to a shared
+	// master selector (e.g. "♻️ 手动切换" / "🚀 节点选择") referenced by other
+	// groups, treat that master selector as the primary exit group so switching
+	// nodes on the home page updates all service groups together.
+	if target != "" {
+		inDegree := map[string]int{}
+		for name, members := range options {
+			for _, m := range members {
+				if m != name {
+					if _, isSelect := options[m]; isSelect {
+						inDegree[m]++
+					}
+				}
+			}
+		}
+		seen := map[string]bool{target: true}
+		for {
+			next := ""
+			for _, m := range options[target] {
+				if policy.Builtin(m) {
+					continue
+				}
+				if _, isSelect := options[m]; isSelect && inDegree[m] >= 2 && !seen[m] {
+					next = m
+				}
+				break
+			}
+			if next == "" {
+				break
+			}
+			seen[next] = true
+			target = next
+		}
 	}
 	if target == "" && len(r.Groups) > 0 {
 		target = r.Groups[0]

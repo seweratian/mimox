@@ -99,6 +99,25 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     }
   }
 
+  Future<void> _editChainProxy(V3NodeDetail d) async {
+    if (!c.canEditNodes || d.mihomoSpec == null) return;
+    final edit = V3NodeEdit(d);
+    final picked = await showV3ChainTargetPicker(
+      context,
+      controller: c,
+      current: edit.draft.dialerProxy.trim(),
+      requireUdp: edit.draft.requiresUdpFront,
+      excludeNodeId: d.node.id,
+      ownerProfileId: d.node.ownerProfileId,
+    );
+    if (picked == null || !mounted) return;
+    edit.draft.dialerProxy = picked.trim();
+    edit.draft.legacyFrontProxy = null;
+    await _apply(
+      () => c.updateNode(d.node.id, userPatch: (value: edit.patch())),
+    );
+  }
+
   Future<void> _exportNode() async {
     if (!c.canExportNodes) return;
     try {
@@ -248,11 +267,11 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
                   (front is Map
                       ? '${front['type']}${front['tls'] == true ? ' (TLS)' : ''} '
                             '${front['server']}:${front['port']}'
-                      : tr('未使用；在「编辑参数」里设置')),
+                      : tr('未使用；点击选择前置节点或策略组')),
             ),
             enabled: c.canEditNodes && d.mihomoSpec != null && !busy,
             onTap: c.canEditNodes && d.mihomoSpec != null && !busy
-                ? () => _editParams(d)
+                ? () => _editChainProxy(d)
                 : null,
           ),
           if (d.userPatch != null && c.canEditNodes)

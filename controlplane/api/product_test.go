@@ -299,7 +299,18 @@ func TestManagedInbounds(t *testing.T) {
 	}
 	delete(raw, "net.inboundsV1")
 	old, err := decodePreferences(raw)
-	if err != nil || old.inbounds != (session.Inbounds{}) || old.managed.AllowLan {
-		t.Fatalf("preview settings activated: %v", err)
+	if err != nil || old.inbounds != (session.Inbounds{Mixed: 7890}) || old.managed.AllowLan {
+		t.Fatalf("preview settings activated: %+v %v", old.inbounds, err)
+	}
+	// Legacy beta settings that accidentally persisted mixedPort=0 migrate to 7890.
+	legacyZero := catalog.Config{"managed": catalog.Config{"mixedPort": 0}, "net.inboundsV1": true}
+	migrated, err := decodePreferences(legacyZero)
+	if err != nil || migrated.managed.MixedPort != 7890 || migrated.inbounds.Mixed != 7890 {
+		t.Fatalf("expected legacy mixedPort=0 migration to 7890, got %+v %v", migrated.managed.MixedPort, err)
+	}
+	// Explicit user save of mixedPort=0 is still respected.
+	patch(`{"mixedPort":0}`, 200)
+	if got := s.settings.snapshot().managed.MixedPort; got != 0 {
+		t.Fatalf("explicit mixedPort=0 should be respected, got %d", got)
 	}
 }

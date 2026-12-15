@@ -46,7 +46,11 @@ func OpenSettings(dataDir string) (*Settings, error) {
 	var raw catalog.Config
 	f, err := os.Open(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		raw = catalog.Config{"managed": compiler.DefaultManagedSettings()}
+		raw = catalog.Config{
+			"managed":              compiler.DefaultManagedSettings(),
+			"net.inboundsV1":       true,
+			"net.fixedMixedPortV1": true,
+		}
 		p, err := decodePreferences(raw)
 		if err != nil {
 			return nil, err
@@ -193,15 +197,19 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 	if m.LastProfileID != nil && *m.LastProfileID <= 0 {
 		return preferences{}, errors.New("invalid lastProfileId")
 	}
-	// Earlier versions only previewed these options. Upgrading must not
-	// enable network sharing or activate old, unvalidated preview ports.
+	// Earlier versions only previewed LAN sharing and separate HTTP/SOCKS
+	// ports. Upgrading must not enable network sharing or activate those
+	// unvalidated preview listeners, while keeping the standard 7890 mixed port.
 	if raw["net.inboundsV1"] != true {
 		m.AllowLan = false
-		if m.MixedPort == compiler.DefaultManagedSettings().MixedPort {
-			m.MixedPort = 0
-		}
 		delete(m.Advanced, "port")
 		delete(m.Advanced, "socks-port")
+	}
+	// Earlier betas auto-zeroed mixedPort to 0 (random port per start) and then
+	// persisted 0 on unrelated settings writes. Migrate unpinned 0 once to the
+	// standard fixed 7890 port; explicit user saves with 0 remain respected.
+	if raw["net.fixedMixedPortV1"] != true && m.MixedPort == 0 {
+		m.MixedPort = compiler.DefaultManagedSettings().MixedPort
 	}
 	in, err := inboundSettings(m)
 	if err != nil {

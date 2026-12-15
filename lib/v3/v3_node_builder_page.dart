@@ -63,25 +63,18 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
   });
 
   Future<void> _pickChainTarget() async {
-    final targets = await c.availableDialerTargets(
+    final chosen = await showV3ChainTargetPicker(
+      context,
+      controller: c,
+      current: d.dialerProxy.trim(),
+      requireUdp: d.requiresUdpFront,
       excludeNodeId: widget.editing?.node.id,
       ownerProfileId: widget.editing?.node.ownerProfileId,
-      requireUdp: d.requiresUdpFront,
-    );
-    if (!mounted) return;
-    final chosen = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => _ChainTargetSheet(
-        current: d.dialerProxy.trim(),
-        groups: targets.groups,
-        nodes: targets.nodes,
-      ),
     );
     if (chosen != null && mounted) {
       _change(() {
         d.dialerProxy = chosen;
+        if (chosen.isNotEmpty) d.legacyFrontProxy = null;
         _gen++;
       });
     }
@@ -317,6 +310,34 @@ class V3NodeEdit {
     )..remove('type');
     return p.isEmpty ? null : p;
   }
+}
+
+/// Opens the searchable node / policy-group picker for `dialer-proxy`.
+/// Returns the chosen target name, `""` when cleared, or `null` when dismissed.
+Future<String?> showV3ChainTargetPicker(
+  BuildContext context, {
+  required V3Controller controller,
+  required String current,
+  required bool requireUdp,
+  String? excludeNodeId,
+  String? ownerProfileId,
+}) async {
+  final targets = await controller.availableDialerTargets(
+    excludeNodeId: excludeNodeId,
+    ownerProfileId: ownerProfileId,
+    requireUdp: requireUdp,
+  );
+  if (!context.mounted) return null;
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => _ChainTargetSheet(
+      current: current,
+      groups: targets.groups,
+      nodes: targets.nodes,
+    ),
+  );
 }
 
 class _ChainTargetSheet extends StatefulWidget {
