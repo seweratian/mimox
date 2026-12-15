@@ -30,15 +30,16 @@ x-source-extension:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Format != "clash_yaml" || len(got.Nodes) != 3 || len(got.Groups) != 2 {
+	if got.Format != "clash_yaml" || len(got.Nodes) != 2 || len(got.Groups) != 2 {
 		t.Fatalf("unexpected source layers: %#v", got)
 	}
-	first, relay := got.Nodes[0], got.Nodes[2]
+	first := got.Nodes[0]
 	if first.Spec["port"] != int64(443) || first.UpstreamID == nil || *first.UpstreamID != "upstream-1" || first.Caps != 23 || first.XrayOutbound != nil {
 		t.Fatalf("wrong YAML proxy: %#v", first)
 	}
-	if relay.Name != "Relay » Last" || relay.Spec["dialer-proxy"] != "First" || !reflect.DeepEqual(got.Groups[0].Members, []string{"Relay » Last"}) || got.Groups[0].Spec["type"] != "select" {
-		t.Fatalf("wrong relay projection: %#v %#v", relay, got.Groups[0])
+	// Legacy type: relay must be preserved verbatim at import time (never silently rewritten).
+	if got.Groups[0].Name != "Relay" || got.Groups[0].Spec["type"] != "relay" || !reflect.DeepEqual(got.Groups[0].Members, []string{"First", "Last"}) {
+		t.Fatalf("relay group must be preserved verbatim: %#v", got.Groups[0])
 	}
 	extension := got.BaseExtra["x-source-extension"].(Config)
 	if extension["date"] != "2026-12-07" || !reflect.DeepEqual(extension["nested"], []any{"on", "YES", "yes", nil, float64(4)}) {

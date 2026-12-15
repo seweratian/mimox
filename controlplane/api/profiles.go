@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/seweratian/mimox/controlplane/session"
-	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -231,12 +229,8 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		}
 		nodes = append(nodes, n)
 	}
-	options, primary := result.Selectors()
-	plan := session.Candidate{SelectorOptions: options, GlobalTarget: primary, PreferredNode: result.PreferredNode, Selections: maps.Clone(result.Selections)}
-	if plan.Selections[primary] == "" {
-		plan.PreferExit()
-	}
-	respond(w, http.StatusOK, previewView{ProfileID: id, CatalogEpoch: ID(epoch), PlanID: *result.PlanID, Nodes: nodes, Groups: result.Groups, RuleCount: len(result.Rules), Selections: result.Selections, XrayRequired: len(result.XrayRunIDs) > 0, PolicyGroups: result.PolicyGroups(plan.Selections), Primary: primary})
+	primary := result.TemplatePrimaryGroup
+	respond(w, http.StatusOK, previewView{ProfileID: id, CatalogEpoch: ID(epoch), PlanID: *result.PlanID, Nodes: nodes, Groups: result.Groups, RuleCount: len(result.Rules), Selections: result.Selections, XrayRequired: len(result.XrayRunIDs) > 0, PolicyGroups: result.PolicyGroups(result.Selections), Primary: primary})
 }
 
 func base64JSONLimit(payload int) int {

@@ -81,7 +81,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -361,7 +361,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -474,7 +474,7 @@
           }
         }
       },
-      "planId": "2e88c6b6e57c571b4ad31b8a88be86195ac463de86677142f2f1c36ea6f32139",
+      "planId": "b63b6fee3740b7a3639d9b8e1df3f63d6c12aca3b18ef4ee9abc024af7c12c32",
       "processProblems": {},
       "rules": [
         "MATCH,Main"

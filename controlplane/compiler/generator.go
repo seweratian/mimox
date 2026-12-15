@@ -13,7 +13,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/policy"
 )
 
-var managedKeys = strings.Fields("external-controller external-controller-tls external-controller-unix external-controller-pipe external-controller-cors external-ui external-ui-url external-ui-name external-doh-server secret port socks-port redir-port tproxy-port mixed-port listeners tunnels allow-lan bind-address authentication skip-auth-prefixes lan-allowed-ips lan-disallowed-ips tun profile ipv6 mode " + xrayKey + " " + selectKey)
+var managedKeys = strings.Fields("external-controller external-controller-tls external-controller-unix external-controller-pipe external-controller-cors external-ui external-ui-url external-ui-name external-doh-server secret port socks-port redir-port tproxy-port mixed-port listeners tunnels allow-lan bind-address authentication skip-auth-prefixes lan-allowed-ips lan-disallowed-ips tun profile ipv6 mode " + xrayKey + " x-mimox-select")
 
 type generation struct {
 	out            *Result
@@ -47,6 +47,7 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	}
 	proxies, inbounds, outbounds, routing := []any{}, []any{}, []any{}, []any{}
 	var chained []chainedNode
+	userChained := map[string]bool{}
 	stale := map[int64]bool{}
 	for _, node := range in.nodes {
 		if node.stale {
@@ -116,6 +117,9 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 			if mtu(spec["mtu"]) <= 0 {
 				spec["mtu"] = 1280
 			}
+		}
+		if node.userChained {
+			userChained[name] = true
 		}
 		if front, ok := spec[catalog.FrontProxyKey].(catalog.Config); ok {
 			chained = append(chained, chainedNode{spec, front})
@@ -195,8 +199,7 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 		cfg["rule-providers"] = providers(in.layers.RuleProviders)
 	}
 	g.config = mergeMaps(cfg, withoutManaged(m.Advanced))
-	injectChainedDNS(g.config, proxies, resolved)
-	hardenRespectRulesDNS(g.config)
+	g.injectChainedDNS(proxies, resolved, userChained)
 	if m.AllowLan && m.LanUser == nil {
 		g.fail("允许局域网连接时必须设置认证（SPEC F-SET-1）")
 	}
@@ -453,70 +456,20 @@ func (g *generation) checkRules(rules []string, targets map[string]bool, layer s
 	}
 }
 
-// Selectors preserves configuration order for the default exit. The
-// synthetic GLOBAL selector starts on DIRECT unless explicitly directed.
-func (r Result) Selectors() (map[string][]string, string) {
+// SelectorOptions returns the static member list for every select group in the
+// compiled configuration. It never guesses a primary group or falls back to
+// implicit groups or nodes.
+func (r Result) SelectorOptions() map[string][]string {
 	options := map[string][]string{}
-	target := ""
-	customGlobal := false
 	for _, raw := range listOf(r.Config["proxy-groups"]) {
 		group := asMap(raw)
 		name := text(group["name"])
-		if name == "GLOBAL" {
-			customGlobal = true
-		}
-		if !strings.EqualFold(text(group["type"]), "select") {
+		if name == "" || !strings.EqualFold(text(group["type"]), "select") {
 			continue
 		}
 		options[name] = stringsOf(group["proxies"])
-		if target == "" || r.MatchTarget != nil && *r.MatchTarget == name {
-			target = name
-		}
 	}
-	if customGlobal {
-		return options, ""
-	}
-	// If the MATCH group (e.g. "🐟 漏网之鱼") delegates by default to a shared
-	// master selector (e.g. "♻️ 手动切换" / "🚀 节点选择") referenced by other
-	// groups, treat that master selector as the primary exit group so switching
-	// nodes on the home page updates all service groups together.
-	if target != "" {
-		inDegree := map[string]int{}
-		for name, members := range options {
-			for _, m := range members {
-				if m != name {
-					if _, isSelect := options[m]; isSelect {
-						inDegree[m]++
-					}
-				}
-			}
-		}
-		seen := map[string]bool{target: true}
-		for {
-			next := ""
-			for _, m := range options[target] {
-				if policy.Builtin(m) {
-					continue
-				}
-				if _, isSelect := options[m]; isSelect && inDegree[m] >= 2 && !seen[m] {
-					next = m
-				}
-				break
-			}
-			if next == "" {
-				break
-			}
-			seen[next] = true
-			target = next
-		}
-	}
-	if target == "" && len(r.Groups) > 0 {
-		target = r.Groups[0]
-	}
-	if target == "" && len(r.Nodes) > 0 {
-		target = r.Nodes[0]
-	}
-	return options, target
+	return options
 }
 
 // PolicyGroup contains only names and group topology, never outbound specs.
@@ -552,12 +505,6 @@ func (r Result) PolicyGroups(choices map[string]string) []PolicyGroup {
 			current = members[0]
 		}
 		groups = append(groups, PolicyGroup{name, kind, current, members})
-	}
-	if _, target := r.Selectors(); target != "" {
-		if saved := choices["GLOBAL"]; saved != "" {
-			target = saved
-		}
-		groups = append(groups, PolicyGroup{"GLOBAL", "Selector", target, r.globalMembers()})
 	}
 	return groups
 }
@@ -619,10 +566,14 @@ func applyManaged(cfg catalog.Config, m ManagedSettings, plugin catalog.Config) 
 			}
 		}
 	}
-	profile := catalog.Config{"store-selected": true, "store-fake-ip": true}
+	profile := catalog.Config{"store-selected": false, "store-fake-ip": true}
 	for k, v := range asMap(m.Advanced["profile"]) {
+		if strings.EqualFold(k, "store-selected") {
+			continue
+		}
 		profile[k] = v
 	}
+	profile["store-selected"] = false
 	out["profile"] = profile
 	prev := asMap(cfg["tun"])
 	tun := copyMap(asMap(m.Advanced["tun"]))

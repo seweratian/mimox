@@ -4,6 +4,7 @@ import (
 	"net"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -104,8 +105,47 @@ func uriComponent(s string) string {
 	return out.String()
 }
 
-func injectChainedDNS(config catalog.Config, proxies, groups []any) {
-	dns := asMap(config["dns"])
+func dnsPolicyMatchesHost(policyMap catalog.Config, host string) bool {
+	for rawKey := range policyMap {
+		for _, part := range strings.Split(rawKey, ",") {
+			pat := strings.ToLower(strings.TrimSpace(part))
+			if pat == "" {
+				continue
+			}
+			switch {
+			case pat == host:
+				return true
+			case strings.HasPrefix(pat, "+."):
+				suffix := pat[2:]
+				if host == suffix || strings.HasSuffix(host, "."+suffix) {
+					return true
+				}
+			case strings.HasPrefix(pat, "*."):
+				suffix := pat[1:] // ".example.com"
+				if strings.HasSuffix(host, suffix) && !strings.Contains(host[:len(host)-len(suffix)], ".") {
+					return true
+				}
+			case strings.HasPrefix(pat, "."):
+				if strings.HasSuffix(host, pat) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// injectChainedDNS adds proxy-server-nameserver-policy bootstrap entries ONLY
+// for nodes explicitly chained by the user (embedded x-front-proxy or
+// UserPatch["dialer-proxy"]). Airport-native dialer-proxy nodes are never
+// scanned or mutated. If the active dns section lacks proxy-server-nameserver,
+// the original dns section is preserved untouched and a ChainedDNSConflict
+// warning is emitted instead of silently writing "system".
+func (g *generation) injectChainedDNS(proxies, groups []any, userChained map[string]bool) {
+	if len(userChained) == 0 {
+		return
+	}
+	dns := asMap(g.config["dns"])
 	if dns == nil || dns["enable"] == false {
 		return
 	}
@@ -129,16 +169,27 @@ func injectChainedDNS(config catalog.Config, proxies, groups []any) {
 		}
 	}
 	chained := map[string][]string{}
+	chainedNodes := map[string][]string{}
 	for _, raw := range proxies {
 		p := asMap(raw)
+		name, _ := p["name"].(string)
+		if !userChained[name] {
+			continue
+		}
 		d, _ := p["dialer-proxy"].(string)
 		d = strings.TrimSpace(d)
-		if d == "" || policy.Builtin(d) || !targets[d] || d == p["name"] || strings.ContainsAny(d, "&=\r\n") {
+		if d == "" || policy.Builtin(d) || !targets[d] || d == name || strings.ContainsAny(d, "&=\r\n") {
 			continue
 		}
 		for _, h := range proxyHosts(p) {
-			if !direct[h] && !slices.Contains(chained[h], d) {
+			if direct[h] {
+				continue
+			}
+			if !slices.Contains(chained[h], d) {
 				chained[h] = append(chained[h], d)
+			}
+			if !slices.Contains(chainedNodes[h], name) {
+				chainedNodes[h] = append(chainedNodes[h], name)
 			}
 		}
 	}
@@ -146,125 +197,45 @@ func injectChainedDNS(config catalog.Config, proxies, groups []any) {
 		return
 	}
 	policyMap := copyMap(asMap(dns["proxy-server-nameserver-policy"]))
-	existing := map[string]bool{}
-	for key := range policyMap {
-		existing[strings.ToLower(strings.TrimSpace(key))] = true
-	}
-	added := false
-	for h, dialers := range chained {
-		if existing[h] {
-			continue
+	hosts := make([]string, 0, len(chained))
+	for h := range chained {
+		if !dnsPolicyMatchesHost(policyMap, h) {
+			hosts = append(hosts, h)
 		}
+	}
+	if len(hosts) == 0 {
+		return
+	}
+	sort.Strings(hosts)
+
+	if len(listOf(dns["proxy-server-nameserver"])) == 0 {
+		affectedNodes := []string{}
+		for _, h := range hosts {
+			for _, n := range chainedNodes[h] {
+				if !slices.Contains(affectedNodes, n) {
+					affectedNodes = append(affectedNodes, n)
+				}
+			}
+		}
+		g.warn(
+			managedLayerName,
+			"ChainedDNSConflict: 订阅自带 DNS 未配置 proxy-server-nameserver，无法安全为链式前置代理节点（%s）的域名（%s）注入 proxy-server-nameserver-policy；已保留原 DNS 配置，请在 DNS 设置中开启覆写或补充 proxy-server-nameserver",
+			strings.Join(affectedNodes, "、"),
+			strings.Join(hosts, "、"),
+		)
+		return
+	}
+
+	for _, h := range hosts {
+		dialers := chained[h]
 		servers := []any{}
 		for _, d := range dialers[:min(len(dialers), 3)] {
 			servers = append(servers, "https://1.1.1.1/dns-query#"+uriComponent(d))
 		}
 		servers = append(servers, "https://8.8.8.8/dns-query#"+uriComponent(dialers[0]))
 		policyMap[h] = servers
-		added = true
-	}
-	if !added {
-		return
 	}
 	dns = copyMap(dns)
-	if len(listOf(dns["proxy-server-nameserver"])) == 0 {
-		dns["proxy-server-nameserver"] = []any{"system"}
-	}
 	dns["proxy-server-nameserver-policy"] = policyMap
-	config["dns"] = dns
-}
-
-var publicPlainUDPDNS = map[string]string{
-	"1.1.1.1": "https://1.1.1.1/dns-query",
-	"1.0.0.1": "https://1.0.0.1/dns-query",
-	"8.8.8.8": "https://8.8.8.8/dns-query",
-	"8.8.4.4": "https://8.8.4.4/dns-query",
-	"9.9.9.9": "https://9.9.9.9/dns-query",
-}
-
-func appendDoHForPlainUDP(servers []any) ([]any, bool) {
-	if len(servers) == 0 {
-		return servers, false
-	}
-	var additions []any
-	for _, raw := range servers {
-		s, ok := raw.(string)
-		if !ok {
-			continue
-		}
-		trimmed := strings.TrimSpace(s)
-		lower := strings.ToLower(trimmed)
-		// Already has a TCP/DoH/DoT/DoQ resolver: leave the list untouched.
-		if strings.HasPrefix(lower, "https://") ||
-			strings.HasPrefix(lower, "tls://") ||
-			strings.HasPrefix(lower, "tcp://") ||
-			strings.HasPrefix(lower, "quic://") ||
-			strings.HasPrefix(lower, "h3://") {
-			return servers, false
-		}
-		if strings.Contains(trimmed, "#") {
-			continue
-		}
-		host := strings.TrimPrefix(lower, "udp://")
-		host = strings.TrimSuffix(host, ":53")
-		if doh, ok := publicPlainUDPDNS[host]; ok && !slices.Contains(additions, any(doh)) {
-			additions = append(additions, doh)
-		}
-	}
-	if len(additions) == 0 {
-		return servers, false
-	}
-	out := make([]any, 0, len(servers)+len(additions))
-	out = append(out, servers...)
-	out = append(out, additions...)
-	return out, true
-}
-
-// hardenRespectRulesDNS protects subscriptions whose `dns:` sets
-// `respect-rules: true` and uses only plain UDP:53 public resolvers (1.1.1.1 /
-// 8.8.8.8) in `fallback` or `nameserver-policy`. Many relay/SS2022 nodes drop
-// raw UDP:53 while TCP:443 works; racing the matching IP-DoH endpoint prevents
-// total `dns resolve failed: couldn't find ip` failures without removing the
-// subscription's original resolvers.
-func hardenRespectRulesDNS(config catalog.Config) {
-	dns := asMap(config["dns"])
-	if dns == nil || dns["enable"] == false || dns["respect-rules"] != true {
-		return
-	}
-	changed := false
-	nextDNS := copyMap(dns)
-
-	if fb := listOf(dns["fallback"]); len(fb) > 0 {
-		if updated, ok := appendDoHForPlainUDP(fb); ok {
-			nextDNS["fallback"] = updated
-			changed = true
-		}
-	}
-
-	if np := asMap(dns["nameserver-policy"]); len(np) > 0 {
-		nextPolicy := copyMap(np)
-		policyChanged := false
-		for k, v := range np {
-			switch typed := v.(type) {
-			case string:
-				if updated, ok := appendDoHForPlainUDP([]any{typed}); ok {
-					nextPolicy[k] = updated
-					policyChanged = true
-				}
-			case []any:
-				if updated, ok := appendDoHForPlainUDP(typed); ok {
-					nextPolicy[k] = updated
-					policyChanged = true
-				}
-			}
-		}
-		if policyChanged {
-			nextDNS["nameserver-policy"] = nextPolicy
-			changed = true
-		}
-	}
-
-	if changed {
-		config["dns"] = nextDNS
-	}
+	g.config["dns"] = dns
 }

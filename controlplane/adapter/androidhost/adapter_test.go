@@ -1032,3 +1032,16 @@ func TestStandaloneProbeUsesOnlyRequestedNode(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareNeverAutoWritesGlobalSelection(t *testing.T) {
+	a, _ := testAdapter(t, newFakeHost())
+	cand := testCandidate(t)
+	cand.PrimaryGroup = "Main"
+	d, err := a.Prepare(t.Context(), cand)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if _, hasGlobal := d.Selections["GLOBAL"]; hasGlobal {
+		t.Fatalf("androidhost.Prepare must never auto-write GLOBAL selection: %+v", d.Selections)
+	}
+}

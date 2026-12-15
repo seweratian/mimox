@@ -1,21 +1,34 @@
 package compiler
 
 import (
-	"github.com/seweratian/mimox/controlplane/catalog"
+	"reflect"
 	"testing"
+
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/policy"
 )
 
-func TestGlobalSelectorUsesMatchExitAndHonorsCustomGlobal(t *testing.T) {
+func TestSelectorOptionsReturnsSelectGroupsWithoutGuessing(t *testing.T) {
 	main := "Main"
-	groups := []any{map[string]any{"type": "select", "name": "Domestic", "proxies": []any{"DIRECT", "Main"}}, map[string]any{"type": "select", "name": main, "proxies": []any{"vir jp", "us"}}}
-	result := Result{MatchTarget: &main, Config: map[string]any{"proxy-groups": groups}}
-	options, target := result.Selectors()
-	if target != main || len(options[main]) != 2 {
-		t.Fatal(options, target)
+	groups := []any{
+		map[string]any{"type": "select", "name": "Domestic", "proxies": []any{"DIRECT", "Main"}},
+		map[string]any{"type": "select", "name": main, "proxies": []any{"vir jp", "us"}},
+		map[string]any{"type": "url-test", "name": "Auto", "proxies": []any{"vir jp", "us"}},
 	}
-	result.Config["proxy-groups"] = append(groups, map[string]any{"type": "select", "name": "GLOBAL"})
-	if _, target = result.Selectors(); target != "" {
-		t.Fatal("custom GLOBAL overridden")
+	result := Result{MatchTarget: &main, Config: map[string]any{"proxy-groups": groups}}
+	options := result.SelectorOptions()
+	if len(options) != 2 || len(options[main]) != 2 || len(options["Domestic"]) != 2 {
+		t.Fatalf("unexpected selector options: %v", options)
+	}
+	if _, hasAuto := options["Auto"]; hasAuto {
+		t.Fatalf("non-select group should not be in SelectorOptions: %v", options)
+	}
+	// PolicyGroups must never synthesize GLOBAL when profile omits it.
+	pg := result.PolicyGroups(nil)
+	for _, g := range pg {
+		if g.Name == "GLOBAL" {
+			t.Fatalf("offline PolicyGroups synthesized GLOBAL: %+v", pg)
+		}
 	}
 }
 
@@ -37,51 +50,119 @@ func TestLibraryPickerKeepsBorrowedPolicyAndAllPicks(t *testing.T) {
 		if err != nil || r.Error != nil || len(r.Nodes) != 2 || len(r.Rules) != 2 || len(asMap(r.Config["rule-providers"])) != 1 || r.PreferredNode != "JP" {
 			t.Fatalf("compiled %v %v %v %v %v", err, r.Error, r.Nodes, r.Rules, r.PreferredNode)
 		}
-		opts, root := r.Selectors()
-		if root != "Main" || len(opts[root]) != 2 {
-			t.Fatal(root, opts)
+		if r.TemplatePrimaryGroup != "" {
+			t.Fatalf("borrow:* library must not guess primary group, got %q", r.TemplatePrimaryGroup)
+		}
+		opts := r.SelectorOptions()
+		if len(opts["Main"]) != 2 {
+			t.Fatal(opts)
 		}
 	}
 }
 
-func TestSelectorsFollowsSharedMasterGroupFromMatch(t *testing.T) {
-	fallback := "🐟 漏网之鱼"
-	groups := []any{
-		map[string]any{"type": "select", "name": "♻️ 手动切换", "proxies": []any{"DIRECT", "HK-1", "JP-1"}},
-		map[string]any{"type": "select", "name": "🔎 Google", "proxies": []any{"♻️ 手动切换", "DIRECT", "HK-1", "JP-1"}},
-		map[string]any{"type": "select", "name": fallback, "proxies": []any{"♻️ 手动切换", "DIRECT", "HK-1", "JP-1"}},
+func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
+	snap := frontSnapshot(socksNode(1, "JP", false), socksNode(2, "US", false))
+	snap.Nodes[0].UpstreamName = "JP"
+	snap.Nodes[1].UpstreamName = "US"
+	src := "template:bypass_cn"
+	snap.Profile.RuleSource = &src
+	r, err := Compile(t.Context(), snap, Options{LibraryPicker: true})
+	if err != nil || r.Error != nil {
+		t.Fatalf("compile library template: %v %v", err, r.Error)
 	}
-	result := Result{MatchTarget: &fallback, Config: map[string]any{"proxy-groups": groups}}
-	_, target := result.Selectors()
-	if target != "♻️ 手动切换" {
-		t.Fatalf("expected shared master selector ♻️ 手动切换, got %q", target)
+	if r.TemplatePrimaryGroup != policy.TemplatePrimaryGroup {
+		t.Fatalf("expected template primary %q, got %q", policy.TemplatePrimaryGroup, r.TemplatePrimaryGroup)
+	}
+	// If an override replaces the template groups so TemplatePrimaryGroup no
+	// longer exists as a select group, TemplatePrimaryGroup must be empty.
+	snap.Overrides = []catalog.Override{{
+		ID:      1,
+		Kind:    "yaml_merge",
+		Content: "proxy-groups:\n  - {name: CustomOnly, type: select, proxies: [JP]}\nrules:\n  - MATCH,CustomOnly\n",
+	}}
+	r2, err := Compile(t.Context(), snap, Options{LibraryPicker: true})
+	if err != nil || r2.Error != nil {
+		msg := ""
+		if r2.Error != nil {
+			msg = *r2.Error
+		}
+		t.Fatalf("compile overridden library template: err=%v reject=%q", err, msg)
+	}
+	if r2.TemplatePrimaryGroup != "" {
+		t.Fatalf("expected empty TemplatePrimaryGroup when override removes %q, got %q", policy.TemplatePrimaryGroup, r2.TemplatePrimaryGroup)
 	}
 }
 
-func TestHardenRespectRulesDNSAddsDoHForPlainUDPResolvers(t *testing.T) {
-	cfg := catalog.Config{
-		"dns": catalog.Config{
-			"enable":        true,
-			"respect-rules": true,
-			"fallback":      []any{"1.1.1.1", "8.8.8.8"},
-			"nameserver-policy": catalog.Config{
-				"geosite:gfw": []any{"1.1.1.1", "8.8.8.8"},
-				"geosite:cn":  []any{"223.5.5.5"},
-			},
+func TestSubscriptionDNSVerbatimNoAutoDoH(t *testing.T) {
+	origDNS := catalog.Config{
+		"enable":        true,
+		"respect-rules": true,
+		"nameserver":    []any{"223.5.5.5"},
+		"fallback":      []any{"1.1.1.1", "8.8.8.8"},
+		"nameserver-policy": catalog.Config{
+			"geosite:gfw": []any{"1.1.1.1", "8.8.8.8"},
+			"geosite:cn":  []any{"223.5.5.5"},
 		},
 	}
-	hardenRespectRulesDNS(cfg)
-	dns := asMap(cfg["dns"])
-	fb := stringsOf(dns["fallback"])
-	if len(fb) != 4 || fb[2] != "https://1.1.1.1/dns-query" || fb[3] != "https://8.8.8.8/dns-query" {
-		t.Fatalf("unexpected hardened fallback: %v", fb)
+	n1 := int64(1)
+	snap := catalog.Snapshot{
+		Profile: catalog.Profile{
+			ID:        1,
+			Kind:      "subscription",
+			Name:      "Sub",
+			BaseExtra: catalog.Config{"dns": copyMap(origDNS)},
+		},
+		Nodes: []catalog.Node{{
+			ID:           1,
+			OwnerProfile: 1,
+			Source:       "upstream",
+			Engine:       "auto",
+			UpstreamName: "HK-1",
+			Type:         "ss",
+			MihomoSpec:   catalog.Config{"name": "HK-1", "type": "ss", "server": "hk.example.invalid", "port": int64(443), "cipher": "aes-128-gcm", "password": "pw"},
+		}},
+		Layers: catalog.Layers{
+			Groups: []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &n1}}}},
+			Rules:  []string{"MATCH,Main"},
+		},
 	}
-	gfw := stringsOf(asMap(dns["nameserver-policy"])["geosite:gfw"])
-	if len(gfw) != 4 || gfw[2] != "https://1.1.1.1/dns-query" {
-		t.Fatalf("unexpected hardened geosite:gfw policy: %v", gfw)
+	r, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r.Error != nil {
+		t.Fatalf("compile: %v %v", err, r.Error)
 	}
-	cn := stringsOf(asMap(dns["nameserver-policy"])["geosite:cn"])
-	if len(cn) != 1 || cn[0] != "223.5.5.5" {
-		t.Fatalf("unexpected cn policy change: %v", cn)
+	if !reflect.DeepEqual(r.Config["dns"], origDNS) {
+		t.Fatalf("subscription dns was mutated!\ngot:  %#v\nwant: %#v", r.Config["dns"], origDNS)
+	}
+}
+
+func TestCompilerOmitsXMimoxSelectAndForcesStoreSelectedFalse(t *testing.T) {
+	n1 := int64(1)
+	snap := chainedSnapshot(
+		[]catalog.Group{{Name: "Sel", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &n1}}}},
+		socksNode(1, "HK", false),
+	)
+	snap.Selections = map[string]catalog.Selection{
+		"Sel": {Member: catalog.Member{Node: &n1}},
+	}
+	managed := DefaultManagedSettings()
+	managed.Advanced = catalog.Config{
+		"profile": catalog.Config{
+			"store-selected": true,
+			"store-fake-ip":  false,
+		},
+	}
+	r, err := Compile(t.Context(), snap, Options{Managed: &managed})
+	if err != nil || r.Error != nil {
+		t.Fatalf("compile: %v %v", err, r.Error)
+	}
+	if _, hasDeadKey := r.Config["x-mimox-select"]; hasDeadKey {
+		t.Fatalf("dead field x-mimox-select must not be emitted: %v", r.Config["x-mimox-select"])
+	}
+	prof := asMap(r.Config["profile"])
+	if prof["store-selected"] != false {
+		t.Fatalf("profile.store-selected must be forced false even when advanced sets true, got %v", prof["store-selected"])
+	}
+	if prof["store-fake-ip"] != false {
+		t.Fatalf("explicit profile.store-fake-ip=false must be respected, got %v", prof["store-fake-ip"])
 	}
 }

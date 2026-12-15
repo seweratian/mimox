@@ -19,7 +19,6 @@ const (
 	managedLayerName = "托管层"
 	userLayer        = "用户层"
 	sourceLayer      = "订阅层"
-	selectKey        = "x-mimox-select"
 	xrayKey          = "x-mimox-xray"
 )
 
@@ -68,8 +67,9 @@ type Options struct {
 // Result is the plan, diagnostics and final configuration from one compile.
 // A configuration rejected at a compile stage has Layer and Error set.
 type Result struct {
-	PreferredNode   string               `json:"-"`
-	PlanID          *string              `json:"planId"`
+	PreferredNode        string               `json:"-"`
+	TemplatePrimaryGroup string               `json:"-"`
+	PlanID               *string              `json:"planId"`
 	Plan            catalog.Config       `json:"plan"`
 	Bindings        catalog.Config       `json:"bindings"`
 	Unbound         []string             `json:"unbound"`
@@ -98,20 +98,22 @@ type Result struct {
 }
 
 type genNode struct {
-	id         int64
-	name       string
-	stale      bool
-	spec, xray catalog.Config
-	issue      *policy.EngineIssue
+	id          int64
+	name        string
+	stale       bool
+	userChained bool
+	spec, xray  catalog.Config
+	issue       *policy.EngineIssue
 }
 
 type input struct {
-	baseExtra catalog.Config
-	nodes     []genNode
-	layers    catalog.Layers
-	additions []catalog.Addition
-	notes     []catalog.Issue
-	managed   ManagedSettings
+	baseExtra       catalog.Config
+	nodes           []genNode
+	layers          catalog.Layers
+	additions       []catalog.Addition
+	notes           []catalog.Issue
+	managed         ManagedSettings
+	libraryTemplate bool
 }
 
 // Compile applies the frozen catalog policy, overrides and managed settings.
@@ -198,10 +200,12 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	if preferred != nil {
 		r.PreferredNode = r.NameByNodeID[*preferred]
 	}
-	g.resolveSelections(snapshot.Selections)
-	if len(r.Selections) > 0 {
-		r.Config[selectKey] = r.Selections
+	if in.libraryTemplate {
+		if _, ok := r.SelectorOptions()[policy.TemplatePrimaryGroup]; ok {
+			r.TemplatePrimaryGroup = policy.TemplatePrimaryGroup
+		}
 	}
+	g.resolveSelections(snapshot.Selections)
 	r.ServiceRules, r.ProcessProblems = policy.ProcessRules(snapshot.ProcessRules, snapshot.Profile.ID, r.Groups, options.GroupPorts)
 	return r, nil
 }
@@ -270,8 +274,10 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 		id := n.ID
 		name := displayName(n)
 		names[name] = true
+		spec := policy.EffectiveSpec(n)
+		userChained := spec[catalog.FrontProxyKey] != nil || strings.TrimSpace(text(n.UserPatch["dialer-proxy"])) != ""
 		xray, issue := policy.DecideEngine(n, options)
-		return genNode{id: id, name: name, stale: n.Stale, spec: policy.EffectiveSpec(n), xray: xray, issue: issue}
+		return genNode{id: id, name: name, stale: n.Stale, userChained: userChained, spec: spec, xray: xray, issue: issue}
 	}
 	for _, n := range included {
 		in.nodes = append(in.nodes, build(n))
@@ -332,6 +338,7 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 		in.layers.Groups, in.layers.Rules, in.layers.RuleProviders = policy.Template(src, own)
 		in.layers.ProxyProviders = nil
 		in.baseExtra = nil
+		in.libraryTemplate = p.Kind == "library"
 	}
 	return in
 }

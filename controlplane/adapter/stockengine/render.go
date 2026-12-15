@@ -246,11 +246,18 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 			config["listeners"] = []any{privListener}
 		}
 	}
-	if profile, ok := config["profile"].(catalog.Config); ok {
-		// Controller readback against the captured choices is the only restore
-		// source. The upstream cache can contain a different deployment's choices.
-		profile["store-selected"] = false
+	profile, ok := config["profile"].(catalog.Config)
+	if !ok || profile == nil {
+		profile = catalog.Config{}
 	}
+	// Catalog is the single source of truth for selection persistence across
+	// restarts and profile switches. Force store-selected=false unconditionally
+	// while keeping store-fake-ip=true unless explicitly disabled.
+	profile["store-selected"] = false
+	if _, hasFakeIP := profile["store-fake-ip"]; !hasFakeIP {
+		profile["store-fake-ip"] = true
+	}
+	config["profile"] = profile
 	r.mihomo, err = yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("encode mihomo configuration: %w", err)

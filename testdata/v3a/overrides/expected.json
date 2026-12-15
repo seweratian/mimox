@@ -86,7 +86,7 @@
         "port": 8088,
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -282,7 +282,7 @@
         },
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -326,7 +326,7 @@
           "second"
         ]
       },
-      "planId": "fa6201fb213c5e52ddaa91ba3a57e6a65db62c61ba8d78722b806404b4a7d92a",
+      "planId": "2ceae745089c3a17174130b27db1655727c75a24e96308a2ec69efdbb413293d",
       "processProblems": {},
       "rules": [
         "DOMAIN,script.invalid,DIRECT",

@@ -159,14 +159,13 @@ func TestPhase0FixturesMihomoValidation(t *testing.T) {
 		if !strings.Contains(lower, "relay") || !strings.Contains(lower, "dialer-proxy") {
 			t.Fatalf("expected Mihomo relay removal error mentioning dialer-proxy, got:\n%s", out)
 		}
-		// Baseline observation B6b: stockengine.checkOutput.category() currently
-		// collapses the relay-unsupported error to generic "group[0]", losing the
-		// actionable relay removal / dialer-proxy hint.
+		// Native-First Phase 1: checkOutput.category() must classify Mihomo's
+		// removed-relay error specifically as "relay-unsupported".
 		cat := checkOutput(out).category()
-		if cat != "group[0]" {
-			t.Fatalf("expected baseline checkOutput.category() == \"group[0]\", got %q", cat)
+		if cat != "relay-unsupported" {
+			t.Fatalf("expected checkOutput.category() == \"relay-unsupported\", got %q (raw=%q)", cat, strings.TrimSpace(out))
 		}
-		t.Logf("baseline checkOutput.category() for relay error = %q (raw=%q)", cat, strings.TrimSpace(out))
+		t.Logf("checkOutput.category() for relay error = %q", cat)
 	})
 }
 
@@ -205,11 +204,10 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 				"nameserver":    []any{"223.5.5.5"},
 			}
 			_, _, _, compiled := importAndCompileFixture(t, name, compiler.Options{Managed: &managed})
-			opts, target := compiled.Selectors()
 			cand := session.Candidate{
 				PreferredNode:   compiled.PreferredNode,
-				SelectorOptions: opts,
-				GlobalTarget:    target,
+				SelectorOptions: compiled.SelectorOptions(),
+				PrimaryGroup:    compiled.TemplatePrimaryGroup,
 				Inbounds:        session.Inbounds{Mixed: 0},
 				PlanID:          *compiled.PlanID,
 				Plan:            compiled.Plan,
@@ -244,11 +242,10 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 	}
 }
 
-// TestPhase0BaselineDefectSnapshots records the exact pre-refactoring defects
-// present on main@dd32e178 so subsequent Phases 1-4 can replace these baseline
-// snapshots with Native-First assertions.
-func TestPhase0BaselineDefectSnapshots(t *testing.T) {
-	t.Run("B1_hardenRespectRulesDNS_mutates_yukihasu_dns", func(t *testing.T) {
+// TestPhase1NativeFirstInvariants verifies that all Phase 0 baseline defects
+// (B1–B7) have been eliminated in Phase 1 under Mihomo Native-First v1.7.1.
+func TestPhase1NativeFirstInvariants(t *testing.T) {
+	t.Run("T11_B1_subscription_dns_preserved_verbatim_no_auto_doh", func(t *testing.T) {
 		var rawDoc map[string]any
 		if err := yaml.Unmarshal(readFixture(t, "01_yukihasu_sanitized.yaml"), &rawDoc); err != nil {
 			t.Fatal(err)
@@ -256,77 +253,88 @@ func TestPhase0BaselineDefectSnapshots(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
 		origDNS := rawDoc["dns"]
 		compiledDNS := compiled.Config["dns"]
-		if reflect.DeepEqual(origDNS, compiledDNS) {
-			t.Fatal("expected baseline dd32e178 hardenRespectRulesDNS to mutate subscription dns")
+		// Re-marshal both via YAML to compare normalized structure cleanly.
+		origBytes, err := yaml.Marshal(origDNS)
+		if err != nil {
+			t.Fatal(err)
 		}
-		dnsMap, _ := compiledDNS.(map[string]any)
-		fb, _ := dnsMap["fallback"].([]any)
-		if len(fb) <= 2 {
-			t.Fatalf("expected baseline hardenRespectRulesDNS to append DoH to fallback, got %v", fb)
+		gotBytes, err := yaml.Marshal(compiledDNS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var normOrig, normGot any
+		if err := yaml.Unmarshal(origBytes, &normOrig); err != nil {
+			t.Fatal(err)
+		}
+		if err := yaml.Unmarshal(gotBytes, &normGot); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(normOrig, normGot) {
+			t.Fatalf("subscription dns was mutated by compiler!\ngot:\n%s\nwant:\n%s", string(gotBytes), string(origBytes))
 		}
 	})
 
-	t.Run("B2_injectChainedDNS_mutates_airport_native_dialer_proxy_dns", func(t *testing.T) {
+	t.Run("T12_B2_airport_native_dialer_proxy_does_not_mutate_subscription_dns", func(t *testing.T) {
+		var rawDoc map[string]any
+		if err := yaml.Unmarshal(readFixture(t, "05_sub_dns_and_chained.yaml"), &rawDoc); err != nil {
+			t.Fatal(err)
+		}
 		_, _, _, compiled := importAndCompileFixture(t, "05_sub_dns_and_chained.yaml")
-		dnsMap, _ := compiled.Config["dns"].(map[string]any)
-		policyMap, _ := dnsMap["proxy-server-nameserver-policy"].(map[string]any)
-		if _, injected := policyMap["airport-exit.example.invalid"]; !injected {
-			t.Fatalf("expected baseline dd32e178 injectChainedDNS to inject airport-native dialer-proxy host, got %v", policyMap)
+		origBytes, _ := yaml.Marshal(rawDoc["dns"])
+		gotBytes, _ := yaml.Marshal(compiled.Config["dns"])
+		var normOrig, normGot any
+		_ = yaml.Unmarshal(origBytes, &normOrig)
+		_ = yaml.Unmarshal(gotBytes, &normGot)
+		if !reflect.DeepEqual(normOrig, normGot) {
+			t.Fatalf("airport-native dialer-proxy mutated subscription dns!\ngot:\n%s\nwant:\n%s", string(gotBytes), string(origBytes))
 		}
 	})
 
-	t.Run("B3_B4_B5_selectors_guess_preferExit_skips_direct_and_synthetic_global", func(t *testing.T) {
+	t.Run("T01_B3_B4_B5_no_primary_guessing_no_direct_skip_no_synthetic_global", func(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
-		opts, guessed := compiled.Selectors()
-		if guessed != "♻️ 手动切换" {
-			t.Fatalf("expected baseline Selectors() to guess ♻️ 手动切换, got %q", guessed)
+		if compiled.TemplatePrimaryGroup != "" {
+			t.Fatalf("subscription must never guess primary group, got %q", compiled.TemplatePrimaryGroup)
 		}
 		cand := session.Candidate{
-			SelectorOptions: opts,
-			GlobalTarget:    guessed,
+			SelectorOptions: compiled.SelectorOptions(),
+			PrimaryGroup:    "♻️ 手动切换",
 			Selections:      map[string]string{},
 		}
 		cand.PreferExit()
-		if cand.Selections["♻️ 手动切换"] != "HK-01" {
-			t.Fatalf("expected baseline PreferExit() to skip leading DIRECT to HK-01, got %q", cand.Selections["♻️ 手动切换"])
+		if len(cand.Selections) != 0 {
+			t.Fatalf("PreferExit must preserve leading DIRECT when PreferredNode is empty, got %+v", cand.Selections)
 		}
-		groups := compiled.PolicyGroups(cand.Selections)
-		hasSyntheticGlobal := false
-		for _, g := range groups {
+		for _, g := range compiled.PolicyGroups(cand.Selections) {
 			if g.Name == "GLOBAL" {
-				hasSyntheticGlobal = true
+				t.Fatal("offline PolicyGroups must not synthesize GLOBAL when profile omits it")
 			}
 		}
-		if !hasSyntheticGlobal {
-			t.Fatal("expected baseline PolicyGroups() to synthesize GLOBAL when profile omits it")
+		// Custom user-declared GLOBAL in 04_custom_global.yaml MUST still be preserved.
+		_, _, _, customGlobal := importAndCompileFixture(t, "04_custom_global.yaml")
+		foundDeclaredGlobal := false
+		for _, g := range customGlobal.PolicyGroups(nil) {
+			if g.Name == "GLOBAL" {
+				foundDeclaredGlobal = true
+			}
+		}
+		if !foundDeclaredGlobal {
+			t.Fatal("explicitly declared GLOBAL in 04_custom_global.yaml must be preserved")
 		}
 	})
 
-	t.Run("B6_legacy_relay_silently_rewritten_at_catalog_import_time", func(t *testing.T) {
-		// Baseline defect discovered on dd32e178: catalog/subscription.go:195
-		// silently rewrites `type: relay` into `type: select` + synthetic
-		// `"Relay-Chain » Hop-2"` dialer-proxy node at import time (in addition
-		// to compiler/finalize.go:160 after overrides), preventing native Mihomo
-		// validation from ever seeing `type: relay`.
+	t.Run("T26_B6_legacy_relay_preserved_and_rejected_by_stock_mihomo", func(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "06_legacy_relay.yaml")
 		groups, _ := compiled.Config["proxy-groups"].([]any)
-		foundRewrittenSelect := false
+		foundRawRelay := false
 		for _, raw := range groups {
-			if m, ok := raw.(map[string]any); ok && m["name"] == "Relay-Chain" && m["type"] == "select" {
-				foundRewrittenSelect = true
+			if m, ok := raw.(map[string]any); ok && m["name"] == "Relay-Chain" && m["type"] == "relay" {
+				foundRawRelay = true
 			}
 		}
-		if !foundRewrittenSelect {
-			t.Fatalf("expected baseline catalog/subscription.go to rewrite Relay-Chain to select, got %v", groups)
+		if !foundRawRelay {
+			t.Fatalf("expected legacy type: relay to be preserved verbatim (not silently rewritten), got %v", groups)
 		}
-	})
-
-	t.Run("B7_compiler_emits_store_selected_true_while_render_flips_false", func(t *testing.T) {
-		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
-		prof, _ := compiled.Config["profile"].(map[string]any)
-		if prof["store-selected"] != true {
-			t.Fatalf("expected baseline compiler to emit store-selected=true, got %v", prof["store-selected"])
-		}
+		mihomoBin := resolveStockMihomo(t)
 		cand := session.Candidate{
 			PlanID:   *compiled.PlanID,
 			Plan:     compiled.Plan,
@@ -338,13 +346,88 @@ func TestPhase0BaselineDefectSnapshots(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = rendered.close() }()
-		var doc map[string]any
-		if err := yaml.Unmarshal(rendered.mihomo, &doc); err != nil {
+		workDir := t.TempDir()
+		cfgPath := filepath.Join(workDir, "rendered-relay.yaml")
+		if err := os.WriteFile(cfgPath, rendered.mihomo, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		rprof, _ := doc["profile"].(map[string]any)
-		if rprof["store-selected"] != false {
-			t.Fatalf("expected baseline render to flip store-selected=false, got %v", rprof["store-selected"])
+		out, err := runMihomoTestCheck(t, mihomoBin, workDir, cfgPath)
+		if err == nil {
+			t.Fatalf("expected stock mihomo -t to reject rendered legacy relay config:\n%s", out)
+		}
+		if cat := checkOutput(out).category(); cat != "relay-unsupported" {
+			t.Fatalf("expected relay-unsupported category, got %q (raw=%q)", cat, strings.TrimSpace(out))
+		}
+	})
+
+	t.Run("T06_T19_B7_D6_store_selected_forced_false_and_no_x_mimox_select", func(t *testing.T) {
+		managed := compiler.DefaultManagedSettings()
+		managed.Advanced = catalog.Config{
+			"profile": catalog.Config{"store-selected": true},
+		}
+		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml", compiler.Options{Managed: &managed})
+		if _, hasDead := compiled.Config["x-mimox-select"]; hasDead {
+			t.Fatalf("dead key x-mimox-select must not be emitted")
+		}
+		prof, _ := compiled.Config["profile"].(map[string]any)
+		if prof["store-selected"] != false {
+			t.Fatalf("compiler must force profile.store-selected=false even when advanced sets true, got %v", prof["store-selected"])
+		}
+		if prof["store-fake-ip"] != true {
+			t.Fatalf("compiler must keep profile.store-fake-ip=true by default, got %v", prof["store-fake-ip"])
+		}
+		cand := session.Candidate{
+			PlanID:   *compiled.PlanID,
+			Plan:     compiled.Plan,
+			Bindings: compiled.Bindings,
+			Unbound:  compiled.Unbound,
+		}
+		// Check both desktop render() and Android RenderHosted().
+		rendered, err := render(t.Context(), cand, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rendered.close() }()
+		hosted, err := RenderHosted(t.Context(), cand)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for label, rawYAML := range map[string][]byte{"desktop": rendered.mihomo, "hosted": hosted.Mihomo} {
+			var doc map[string]any
+			if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
+				t.Fatalf("%s unmarshal: %v", label, err)
+			}
+			rprof, _ := doc["profile"].(map[string]any)
+			if rprof["store-selected"] != false {
+				t.Fatalf("%s render must force profile.store-selected=false, got %v", label, rprof["store-selected"])
+			}
+			if rprof["store-fake-ip"] != true {
+				t.Fatalf("%s render must preserve profile.store-fake-ip=true, got %v", label, rprof["store-fake-ip"])
+			}
+		}
+	})
+
+	t.Run("D4_stockengine_prepare_never_auto_writes_global", func(t *testing.T) {
+		mihomoBin := resolveStockMihomo(t)
+		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
+		adapter, err := New(t.TempDir(), mihomoBin, "")
+		if err != nil {
+			t.Fatalf("stockengine.New: %v", err)
+		}
+		cand := session.Candidate{
+			PrimaryGroup: "♻️ 手动切换",
+			PlanID:       *compiled.PlanID,
+			Plan:         compiled.Plan,
+			Bindings:     compiled.Bindings,
+			Unbound:      compiled.Unbound,
+			Selections:   map[string]string{},
+		}
+		dep, err := adapter.Prepare(t.Context(), cand)
+		if err != nil {
+			t.Fatalf("stockengine.Prepare: %v", err)
+		}
+		if _, hasGlobal := dep.Selections["GLOBAL"]; hasGlobal {
+			t.Fatalf("stockengine.Prepare must never auto-write GLOBAL selection: %+v", dep.Selections)
 		}
 	})
 }

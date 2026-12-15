@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"time"
 )
 
@@ -41,51 +40,12 @@ func (c *Coordinator) run(op *operation) {
 	c.finish(op, result)
 }
 
-func (plan *Candidate) preserveSelections(previous map[string]string) {
-	if len(previous) == 0 || len(plan.SelectorOptions) == 0 {
-		return
-	}
-	choices := make(map[string]string, len(previous))
-	maps.Copy(choices, plan.Selections)
-	for name, member := range previous {
-		if _, explicit := choices[name]; !explicit && slices.Contains(plan.SelectorOptions[name], member) {
-			choices[name] = member
-		}
-	}
-	plan.Selections = choices
-}
-
-func isBuiltinTarget(name string) bool {
-	switch name {
-	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
-		return true
-	default:
-		return false
-	}
-}
-
-// PreferExit follows only manual selectors. Keep unrelated policy groups intact.
+// PreferExit follows only manual selectors for an explicitly picked library
+// node. Keep unrelated policy groups and airport defaults (including leading
+// DIRECT) untouched.
 func (plan *Candidate) PreferExit() {
-	root, leaf := plan.GlobalTarget, plan.PreferredNode
-	if root == "" {
-		return
-	}
-	if leaf == "" {
-		// Some subscriptions list DIRECT first in their master manual selector
-		// (e.g. `♻️ 手动切换: [DIRECT, HK1, JP1, ...]`). Avoid silently starting
-		// on DIRECT when no explicit user choice exists yet.
-		members := plan.SelectorOptions[root]
-		if len(members) > 0 && isBuiltinTarget(members[0]) {
-			for _, m := range members[1:] {
-				if !isBuiltinTarget(m) {
-					if plan.Selections == nil {
-						plan.Selections = map[string]string{}
-					}
-					plan.Selections[root] = m
-					return
-				}
-			}
-		}
+	root, leaf := plan.PrimaryGroup, plan.PreferredNode
+	if root == "" || leaf == "" {
 		return
 	}
 	parents := map[string]string{root: ""}
@@ -126,10 +86,8 @@ func (c *Coordinator) deploy(op *operation) outcome {
 		return c.recover(op, "catalog", reject("StaleEpoch", "catalog epoch changed during plan preparation"), false)
 	}
 	sameProfile := op.before != nil && op.before.ProfileID == int64(req.Payload.ProfileID)
-	if sameProfile {
-		candidate.preserveSelections(op.before.Selections)
-	}
-	if (sameProfile && op.before.PreferredNode != candidate.PreferredNode) || candidate.Selections[candidate.GlobalTarget] == "" {
+	if candidate.PreferredNode != "" && candidate.PrimaryGroup != "" &&
+		((sameProfile && op.before.PreferredNode != candidate.PreferredNode) || candidate.Selections[candidate.PrimaryGroup] == "") {
 		candidate.PreferExit()
 	}
 	dep, err := c.driver.Prepare(op.ctx, candidate)

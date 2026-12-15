@@ -143,12 +143,6 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		PrivilegedSocksPort: res.privPort, PrivilegedSocksUser: res.privUser, PrivilegedSocksPass: res.privPass,
 		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), ConfigSHA256: artifactDigest(res.mihomo),
 	}
-	if candidate.GlobalTarget != "" && d.Selections["GLOBAL"] == "" {
-		if d.Selections == nil {
-			d.Selections = make(map[string]string)
-		}
-		d.Selections["GLOBAL"] = candidate.GlobalTarget
-	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.mihomo); err != nil {
 		return session.Deployment{}, err
 	}

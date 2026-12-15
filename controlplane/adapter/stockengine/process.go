@@ -121,6 +121,8 @@ var configIndex = regexp.MustCompile(`(proxy|proxy group|proxy-group|rules?|prox
 func (out checkOutput) category() string {
 	s := strings.ToLower(string(out))
 	switch {
+	case strings.Contains(s, "relay type was removed"), strings.Contains(s, "with relay type"):
+		return "relay-unsupported"
 	case strings.Contains(s, "parse rule provider"), strings.Contains(s, "rule-set"):
 		return "rule-provider"
 	case strings.Contains(s, "mmdb"), strings.Contains(s, "geosite"), strings.Contains(s, "geoip"):

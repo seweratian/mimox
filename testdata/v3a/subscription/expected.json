@@ -79,7 +79,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -167,10 +167,6 @@
           "enable": false,
           "mtu": 1500,
           "stack": "gvisor"
-        },
-        "x-mimox-select": {
-          "Fallback": "DIRECT",
-          "Main": "duplicate ②"
         },
         "x-upstream": {
           "future-option": [
@@ -394,7 +390,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -493,7 +489,7 @@
           ]
         }
       },
-      "planId": "fdd02d94a77207937ac2bf1d4ea21930d596ceed5922eb2c3a8db616c6eb3b5c",
+      "planId": "1de4a981c7d326e4d0740fd26b68b1be1bb62c8fa5e92309677d7616f9120a98",
       "processProblems": {},
       "rules": [
         "DOMAIN,first.invalid,DIRECT",

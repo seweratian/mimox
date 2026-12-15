@@ -1,30 +1,90 @@
 package session
 
-import "testing"
-
-func TestReapplyKeepsOnlyValidSelectorChoices(t *testing.T) {
-	plan := Candidate{SelectorOptions: map[string][]string{"Main": {"DIRECT", "us", "vir jp"}, "Removed": {"us"}, "Saved": {"us", "vir jp"}}, Selections: map[string]string{"Saved": "us"}}
-	plan.preserveSelections(map[string]string{"Main": "vir jp", "Removed": "gone", "Saved": "vir jp", "Missing": "us"})
-	if len(plan.Selections) != 2 || plan.Selections["Main"] != "vir jp" || plan.Selections["Saved"] != "us" {
-		t.Fatal(plan.Selections)
-	}
-}
+import (
+	"context"
+	"errors"
+	"testing"
+)
 
 func TestPreferredLibraryExit(t *testing.T) {
-	plan := Candidate{GlobalTarget: "Main", PreferredNode: "JP", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"Main", "US", "JP"}}, Selections: map[string]string{"Video": "DIRECT"}}
+	plan := Candidate{PrimaryGroup: "Main", PreferredNode: "JP", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"Main", "US", "JP"}}, Selections: map[string]string{"Video": "DIRECT"}}
 	plan.PreferExit()
 	if plan.Selections["Main"] != "Region" || plan.Selections["Region"] != "JP" || plan.Selections["Video"] != "DIRECT" {
 		t.Fatal(plan.Selections)
 	}
 }
 
-func TestPreferExitSkipsLeadingDirectWhenUnset(t *testing.T) {
+func TestPreferExitPreservesLeadingDirectWhenNoPreferredNode(t *testing.T) {
 	plan := Candidate{
-		GlobalTarget:    "♻️ 手动切换",
+		PrimaryGroup:    "♻️ 手动切换",
 		SelectorOptions: map[string][]string{"♻️ 手动切换": {"DIRECT", "HK-1", "JP-1"}},
 	}
 	plan.PreferExit()
-	if plan.Selections["♻️ 手动切换"] != "HK-1" {
-		t.Fatalf("expected HK-1 instead of DIRECT, got %+v", plan.Selections)
+	if len(plan.Selections) != 0 {
+		t.Fatalf("PreferExit must not skip leading DIRECT when PreferredNode is empty, got %+v", plan.Selections)
+	}
+}
+
+func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
+	journal := &memoryJournal{}
+	engine := &fakeEngine{}
+	planSeq := 0
+	var nextSelections map[string]string
+	planner := func(_ context.Context, _ int64) (Candidate, error) {
+		planSeq++
+		id := []string{"A", "B", "C"}[planSeq-1]
+		return Candidate{
+			PlanID:          id,
+			PrimaryGroup:    "Main",
+			SelectorOptions: map[string][]string{"Main": {"DIRECT", "HK", "JP"}},
+			Selections:      nextSelections,
+		}, nil
+	}
+	epoch := func(context.Context) (int64, error) { return 1, nil }
+	coord, err := Open(t.Context(), journal, engine, epoch, planner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = coord.Shutdown(context.Background()) })
+
+	runCmd := func(req Request) Receipt {
+		t.Helper()
+		if _, err := coord.Submit(t.Context(), req); err != nil {
+			t.Fatalf("submit %s: %v", req.RequestID, err)
+		}
+		return result(t, coord, req)
+	}
+
+	// 1. Start with explicit Catalog selection Main=HK.
+	nextSelections = map[string]string{"Main": "HK"}
+	r1 := runCmd(Request{ClientID: "c", RequestID: "1", CatalogEpoch: 1, Command: "start", Payload: Payload{ProfileID: 7}})
+	if r1.Status != Succeeded || r1.Active == nil || r1.Active.Selections["Main"] != "HK" {
+		t.Fatalf("start failed: %+v", r1)
+	}
+
+	// 2. Switch same profile after Catalog cleared Main selection:
+	// must obey latest Catalog (empty Selections) rather than implicitly carrying over HK.
+	nextSelections = map[string]string{}
+	r2 := runCmd(Request{ClientID: "c", RequestID: "2", CatalogEpoch: 1, ExpectedGeneration: r1.Generation, Command: "switch", Payload: Payload{ProfileID: 7}})
+	if r2.Status != Succeeded || r2.Active == nil || r2.Active.Selections["Main"] != "" {
+		t.Fatalf("switch carried over stale selection instead of obeying Catalog: %+v", r2.Active)
+	}
+
+	// 3. Re-select JP live, then trigger a failing switch (Activate fails on C):
+	// rollback must restore previous deployment B's actual state (Main=JP).
+	r3 := runCmd(Request{ClientID: "c", RequestID: "3", CatalogEpoch: 1, ExpectedGeneration: r2.Generation, Command: "select", Payload: Payload{Group: "Main", Member: "JP"}})
+	if r3.Status != Succeeded || r3.Active == nil || r3.Active.Selections["Main"] != "JP" {
+		t.Fatalf("live select failed: %+v", r3)
+	}
+	engine.activate = func(_ context.Context, d Deployment) error {
+		if d.PlanID == "C" {
+			return errors.New("boom on C")
+		}
+		return nil
+	}
+	nextSelections = map[string]string{"Main": "HK"}
+	r4 := runCmd(Request{ClientID: "c", RequestID: "4", CatalogEpoch: 1, ExpectedGeneration: r3.Generation, Command: "switch", Payload: Payload{ProfileID: 7}})
+	if r4.Status != Failed || r4.Active == nil || r4.Active.ID != r3.Active.ID || r4.Active.Selections["Main"] != "JP" {
+		t.Fatalf("rollback did not restore previous deployment state: %+v", r4)
 	}
 }

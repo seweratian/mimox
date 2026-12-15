@@ -140,7 +140,11 @@ func TestData02DartRefresh(t *testing.T) {
 			t.Fatalf("profile %d rejected: %s", want.ProfileID, *result.Error)
 		}
 		if result.PlanID == nil || *result.PlanID != want.PlanID {
-			t.Errorf("profile %d plan ID differs from Dart, want %s", want.ProfileID, want.PlanID)
+			gotID := "<nil>"
+			if result.PlanID != nil {
+				gotID = *result.PlanID
+			}
+			t.Errorf("profile %d plan ID differs from expected: got %s, want %s", want.ProfileID, gotID, want.PlanID)
 		}
 		sameGolden(t, "selections", result.Selections, want.Selections)
 	}

@@ -56,9 +56,9 @@ type Inbounds struct {
 // Candidate is a compiled plan and its input bindings, before host adaptation.
 type Candidate struct {
 	PreferredNode string
-	// Selector options in the new plan, used to keep valid live choices on reapply.
+	// SelectorOptions maps each select group in the compiled plan to its static members.
 	SelectorOptions map[string][]string
-	GlobalTarget    string
+	PrimaryGroup    string
 	Inbounds        Inbounds
 	PlanID          string
 	Plan, Bindings  map[string]any

@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -192,27 +191,6 @@ func parseClashSubscription(doc subscriptionMap) (Subscription, error) {
 		}
 		delete(group.Spec, "name")
 		delete(group.Spec, "proxies")
-		if group.Spec["type"] == "relay" {
-			if len(group.Members) < 2 {
-				return Subscription{}, fmt.Errorf("relay group at index %d needs at least two members", i)
-			}
-			previous := group.Members[0]
-			for _, member := range group.Members[1:] {
-				if names[member] == nil {
-					return Subscription{}, fmt.Errorf("relay group at index %d cannot chain a group or provider", i)
-				}
-				spec := maps.Clone(names[member])
-				alias := name + " » " + member
-				spec["name"], spec["dialer-proxy"] = alias, previous
-				sub.Nodes = append(sub.Nodes, nativeSubscriptionNode(spec, nil))
-				names[alias] = spec
-				previous = alias
-			}
-			group.Spec["type"] = "select"
-			group.Members = []string{previous}
-			delete(group.Spec, "use")
-			sub.Warnings = append(sub.Warnings, fmt.Sprintf("converted relay group at index %d to a dialer-proxy chain", i))
-		}
 		sub.Groups = append(sub.Groups, group)
 	}
 

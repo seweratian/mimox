@@ -78,7 +78,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -337,7 +337,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -399,7 +399,7 @@
           "stack": "gvisor"
         }
       },
-      "planId": "f2006e15fd813dd3ac5d1063c3f288a3e8fd270927579f4df29a6cd1efecf193",
+      "planId": "4f0652cbab1aaedb743ac5896c2bab5f889f5a1e992157643fb138f0a8ef8d49",
       "processProblems": {},
       "rules": [
         "MATCH,节点选择"
@@ -486,7 +486,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -737,7 +737,7 @@
         "mode": "rule",
         "profile": {
           "store-fake-ip": true,
-          "store-selected": true
+          "store-selected": false
         },
         "proxies": [
           {
@@ -800,7 +800,7 @@
           "stack": "gvisor"
         }
       },
-      "planId": "6bc62d2f9a61393d97e8bbbc800b4226746a09bc0b51f27154f53e835b00f36b",
+      "planId": "9e3023ef50e3e80029f1ff1d2d578aeaf5f2c45e2b8ad492a5f9ebfe74da10d5",
       "processProblems": {},
       "rules": [
         "GEOSITE,private,DIRECT",

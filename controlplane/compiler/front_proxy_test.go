@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -252,5 +253,116 @@ func TestAutomaticGroupsExcludeStaleMembers(t *testing.T) {
 		if !slices.Contains(members, "live") || slices.Contains(members, "retired") != (group["type"] == "select") {
 			t.Fatalf("members: %v", group)
 		}
+	}
+}
+
+func TestChainedDNSIgnoresAirportNativeDialerProxy(t *testing.T) {
+	frontID, exitID := int64(1), int64(2)
+	origDNS := catalog.Config{
+		"enable":                  true,
+		"nameserver":              []any{"223.5.5.5"},
+		"proxy-server-nameserver": []any{"223.5.5.5"},
+	}
+	snap := catalog.Snapshot{
+		Profile: catalog.Profile{
+			ID:        1,
+			Kind:      "subscription",
+			Name:      "AirportSub",
+			BaseExtra: catalog.Config{"dns": copyMap(origDNS)},
+		},
+		Nodes: []catalog.Node{
+			{
+				ID: frontID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Front-Airport", Type: "socks5",
+				MihomoSpec: catalog.Config{"name": "Front-Airport", "type": "socks5", "server": "front.airport.invalid", "port": int64(1080)},
+			},
+			{
+				ID: exitID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Exit-Airport", Type: "socks5",
+				MihomoSpec: catalog.Config{"name": "Exit-Airport", "type": "socks5", "server": "exit.airport.invalid", "port": int64(1080), "dialer-proxy": "Front-Airport"},
+			},
+		},
+		Layers: catalog.Layers{
+			Groups: []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &exitID}, {Node: &frontID}}}},
+			Rules:  []string{"MATCH,Main"},
+		},
+	}
+	r, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r.Error != nil {
+		t.Fatalf("compile: %v %v", err, r.Error)
+	}
+	if !reflect.DeepEqual(r.Config["dns"], origDNS) {
+		t.Fatalf("airport-native dialer-proxy must not mutate subscription dns!\ngot:  %#v\nwant: %#v", r.Config["dns"], origDNS)
+	}
+}
+
+func TestChainedDNSRespectsWildcardPolicyAndReportsConflictWithoutProxyServerNameserver(t *testing.T) {
+	frontID, coveredID, uncID := int64(1), int64(2), int64(3)
+	// Case 1: Subscription has proxy-server-nameserver and wildcard policy.
+	// User sets UserPatch["dialer-proxy"] on two nodes; wildcard-covered host
+	// stays untouched, uncovered host gets chained bootstrap entry.
+	subDNS := catalog.Config{
+		"enable":                  true,
+		"nameserver":              []any{"223.5.5.5"},
+		"proxy-server-nameserver": []any{"223.5.5.5"},
+		"proxy-server-nameserver-policy": catalog.Config{
+			"+.covered.invalid, *.single.invalid": []any{"119.29.29.29"},
+		},
+	}
+	snap := catalog.Snapshot{
+		Profile: catalog.Profile{ID: 1, Kind: "subscription", Name: "Sub", BaseExtra: catalog.Config{"dns": copyMap(subDNS)}},
+		Nodes: []catalog.Node{
+			{
+				ID: frontID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Front", Type: "socks5",
+				MihomoSpec: catalog.Config{"name": "Front", "type": "socks5", "server": "front.invalid", "port": int64(1080)},
+			},
+			{
+				ID: coveredID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Covered", Type: "socks5",
+				MihomoSpec: catalog.Config{"name": "Covered", "type": "socks5", "server": "a.covered.invalid", "port": int64(1080)},
+				UserPatch:  catalog.Config{"dialer-proxy": "Front"},
+			},
+			{
+				ID: uncID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Uncovered", Type: "socks5",
+				MihomoSpec: catalog.Config{"name": "Uncovered", "type": "socks5", "server": "edge.uncovered.invalid", "port": int64(1080)},
+				UserPatch:  catalog.Config{"dialer-proxy": "Front"},
+			},
+		},
+		Layers: catalog.Layers{
+			Groups: []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &coveredID}, {Node: &uncID}}}},
+			Rules:  []string{"MATCH,Main"},
+		},
+	}
+	r, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r.Error != nil {
+		t.Fatalf("compile case 1: %v %v", err, r.Error)
+	}
+	pol := asMap(asMap(r.Config["dns"])["proxy-server-nameserver-policy"])
+	if pol["a.covered.invalid"] != nil {
+		t.Fatalf("wildcard-covered host must not be overwritten: %#v", pol)
+	}
+	if len(listOf(pol["edge.uncovered.invalid"])) == 0 {
+		t.Fatalf("uncovered user-chained host must be injected: %#v", pol)
+	}
+
+	// Case 2: Subscription dns lacks proxy-server-nameserver.
+	// Must preserve original dns untouched (NEVER write "system") and emit ChainedDNSConflict warning.
+	noPSN := catalog.Config{
+		"enable":     true,
+		"nameserver": []any{"223.5.5.5"},
+	}
+	snap.Profile.BaseExtra = catalog.Config{"dns": copyMap(noPSN)}
+	r2, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r2.Error != nil {
+		t.Fatalf("compile case 2: %v %v", err, r2.Error)
+	}
+	if !reflect.DeepEqual(r2.Config["dns"], noPSN) {
+		t.Fatalf("dns without proxy-server-nameserver must stay untouched (no silent system injection)!\ngot:  %#v\nwant: %#v", r2.Config["dns"], noPSN)
+	}
+	foundConflict := false
+	for _, w := range r2.Warnings {
+		if strings.Contains(w.Message, "ChainedDNSConflict") && strings.Contains(w.Message, "edge.uncovered.invalid") {
+			foundConflict = true
+		}
+	}
+	if !foundConflict {
+		t.Fatalf("expected ChainedDNSConflict warning mentioning edge.uncovered.invalid, got %+v", r2.Warnings)
 	}
 }

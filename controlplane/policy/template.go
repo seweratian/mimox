@@ -7,6 +7,12 @@ import (
 )
 
 const (
+	// TemplatePrimaryGroup is the single known entry select group emitted by
+	// MimoX's built-in rule templates (template:bypass_cn, template:global,
+	// template:fine). Never used for airport subscriptions, local YAML, or
+	// borrow:* profiles.
+	TemplatePrimaryGroup = mainName
+
 	mainName     = "节点选择"
 	autoName     = "自动选择"
 	fallbackName = "故障转移"
