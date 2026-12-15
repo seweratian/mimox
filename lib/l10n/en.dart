@@ -667,8 +667,18 @@ const en = <String, String>{
   '这次更新改动了 {0} 个你修改过的节点。你的修改仍然生效；看一下参数，没问题就确认。': 'This update changed {0} nodes you edited. Your edits still apply; check the parameters and confirm.',
   '这种节点没有通用的分享链接格式，可以复制 YAML':
       'This kind of node has no common share-link format; copy the YAML',
-  '选择 Clash YAML、sing-box / Xray JSON、.conf 或 .ovpn 文件':
-      'Choose a Clash YAML, sing-box / Xray JSON, .conf or .ovpn file',
+  '选择配置或节点文件（支持多选 OpenVPN 文件与 ZIP）':
+      'Choose config or node files (supports multi-select OpenVPN & ZIP)',
+  '本地文件夹': 'Local folder',
+  '请选择单个 Clash YAML 文件': 'Please choose a single Clash YAML file',
+  '多选文件导入仅用于 OpenVPN（需包含 .ovpn 文件和证书/密钥）': 'Multi-file import is for OpenVPN only (include the .ovpn and cert/key files)',
+  'ZIP 压缩包中未找到 .ovpn 配置文件': 'No .ovpn configuration found in the ZIP archive',
+  'ZIP 压缩包无效或超过大小限制': 'Invalid ZIP archive or exceeds size limit',
+  '选择包含 OpenVPN 配置的文件夹': 'Choose a folder containing OpenVPN files',
+  '文件夹中未找到 .ovpn 配置文件': 'No .ovpn configuration found in the folder',
+  'OpenVPN 缺少关联文件：{0}（请同时选择这些文件、导入整个文件夹或压缩为 ZIP 导入）': 'OpenVPN is missing companion files: {0} (select them together, import the folder, or import a ZIP)',
+  '已导入 {0} 个节点；另有配置缺少关联文件：{1}':
+      'Imported {0} nodes; another profile is missing companion files: {1}',
   '链接': 'Link',
   '链接里放不下这些字段，对方导入后会缺失：{0}。需要完整信息请用 YAML。': 'The link cannot carry these fields, so they are lost on import: {0}. Use the YAML for everything.',
   '随机生成': 'Generate',

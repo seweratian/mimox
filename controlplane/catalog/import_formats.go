@@ -497,10 +497,16 @@ func parseOVPN(text string) (Config, error) {
 	if remote == "" {
 		return nil, errors.New(".ovpn has no remote server")
 	}
-	if creds := strings.Fields(inline["auth-user-pass"]); len(creds) > 0 {
-		username = creds[0]
-		if len(creds) > 1 {
-			password = creds[1]
+	if rawCreds := strings.TrimSpace(inline["auth-user-pass"]); rawCreds != "" {
+		lines := strings.Split(strings.ReplaceAll(rawCreds, "\r", ""), "\n")
+		if len(lines) >= 2 {
+			username = strings.TrimSpace(lines[0])
+			password = strings.TrimRight(lines[1], "\r\n")
+		} else if creds := strings.Fields(rawCreds); len(creds) > 0 {
+			username = creds[0]
+			if len(creds) > 1 {
+				password = creds[1]
+			}
 		}
 	}
 	if port == 0 {

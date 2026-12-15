@@ -5,7 +5,7 @@
 // node outside the library and drop it on the library to add it.
 
 import 'dart:convert' show JsonEncoder, utf8;
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard;
@@ -24,15 +24,23 @@ import 'v3_rules_page.dart';
 import 'v3_composition_page.dart';
 import 'v3_node_builder_page.dart';
 import 'v3_node_detail_page.dart';
+import 'v3_ovpn_bundle.dart';
 import 'v3_patch_review.dart';
 import 'v3_qr_scan_page.dart';
 
 class V3ProfilesPage extends StatefulWidget {
-  const V3ProfilesPage(this.c, {super.key, this.scanSupported, this.onScanQr});
+  const V3ProfilesPage(
+    this.c, {
+    super.key,
+    this.scanSupported,
+    this.onScanQr,
+    this.onPickDirectory,
+  });
 
   final V3Controller c;
   final bool? scanSupported;
   final Future<String?> Function(BuildContext)? onScanQr;
+  final Future<String?> Function(BuildContext)? onPickDirectory;
 
   @override
   State<V3ProfilesPage> createState() => _ProfilesPageState();
@@ -46,7 +54,7 @@ class _Drag {
   final String list;
 }
 
-enum _Source { scan, clipboard, url, links, file, builder }
+enum _Source { scan, clipboard, url, links, file, folder, builder }
 
 class _ProfilesPageState extends State<V3ProfilesPage> {
   bool _libraryOpen = false;
@@ -105,6 +113,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         await _askLinks('');
       case _Source.file:
         await _importFile();
+      case _Source.folder:
+        await _importFolder();
       case _Source.builder:
         await _openBuilder();
     }
@@ -316,18 +326,61 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     }
   }
 
+  bool get _canImportFolder =>
+      _canImportLinks &&
+      (widget.onPickDirectory != null ||
+          Platform.isWindows ||
+          Platform.isMacOS ||
+          Platform.isLinux);
+
   /// A Clash YAML becomes a profile; a sing-box or Xray JSON, a WireGuard
-  /// or AmneziaWG .conf, an OpenVPN .ovpn or a list of share links become
+  /// or AmneziaWG .conf, an OpenVPN .ovpn (single, multi-file with
+  /// certificates/keys, or ZIP archive) or a list of share links become
   /// own nodes.
   Future<void> _importFile() async {
-    final file = await FilePicker.pickFile(
+    final files = await FilePicker.pickFiles(
       dialogTitle: _canImportLinks
-          ? tr('选择 Clash YAML、sing-box / Xray JSON、.conf 或 .ovpn 文件')
+          ? tr('选择配置或节点文件（支持多选 OpenVPN 文件与 ZIP）')
           : tr('选择 Clash YAML 文件'),
     );
-    if (file == null || !mounted) return;
+    if (files.isEmpty || !mounted) return;
     final max = c.hello?.maxSourceBytes ?? 0;
     final limit = max > 0 ? max : 32 << 20;
+
+    if (files.length > 1) {
+      if (!_canImportLinks) {
+        snack(context, tr('请选择单个 Clash YAML 文件'));
+        return;
+      }
+      final texts = <String, String>{};
+      final ovpnNames = <String>[];
+      var total = 0;
+      for (final f in files) {
+        final bytes = await readImportFile(f, limit - total);
+        if (!mounted) return;
+        if (bytes == null) {
+          snack(context, tr('文件超过 {0} 或大小未知，无法导入', [fmtBytes(limit)]));
+          return;
+        }
+        total += bytes.length;
+        texts[f.name] = utf8.decode(bytes, allowMalformed: true);
+        if (f.name.toLowerCase().endsWith('.ovpn')) {
+          ovpnNames.add(f.name);
+        }
+      }
+      if (ovpnNames.isEmpty) {
+        snack(context, tr('多选文件导入仅用于 OpenVPN（需包含 .ovpn 文件和证书/密钥）'));
+        return;
+      }
+      final bundles = [
+        for (final name in ovpnNames)
+          inlineOvpnBundle(texts[name]!, texts, name: name),
+      ];
+      await _importOvpnBundles(bundles);
+      return;
+    }
+
+    final file = files.single;
     final bytes = await readImportFile(file, limit);
     if (!mounted) return;
     if (bytes == null) {
@@ -335,6 +388,30 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       return;
     }
     final ext = file.name.toLowerCase().split('.').last;
+    if (_canImportLinks && ext == 'zip') {
+      try {
+        final bundles = extractOvpnFromZip(bytes, maxTotalBytes: limit);
+        if (!mounted) return;
+        if (bundles.isEmpty) {
+          snack(context, tr('ZIP 压缩包中未找到 .ovpn 配置文件'));
+          return;
+        }
+        await _importOvpnBundles(bundles);
+      } on FormatException {
+        if (mounted) snack(context, tr('ZIP 压缩包无效或超过大小限制'));
+      }
+      return;
+    }
+    if (_canImportLinks && ext == 'ovpn') {
+      final text = utf8.decode(bytes, allowMalformed: true);
+      final path = file.path;
+      final bundle = path != null && path.isNotEmpty
+          ? await loadOvpnWithSiblings(path, text)
+          : inlineOvpnBundle(text, const {}, name: file.name);
+      if (!mounted) return;
+      await _importOvpnBundles([bundle]);
+      return;
+    }
     if (_canImportLinks && _ownNodeFiles.contains(ext)) {
       final text = utf8.decode(bytes, allowMalformed: true);
       if (_classify(text.trim()) != _Guess.yaml) {
@@ -343,6 +420,66 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       }
     }
     await c.importFile(bytes, name: file.name);
+  }
+
+  Future<void> _importFolder() async {
+    if (!_canImportFolder) return;
+    String? dirPath;
+    if (widget.onPickDirectory != null) {
+      dirPath = await widget.onPickDirectory!(context);
+    } else {
+      final uri = await FilePicker.pickDirectory(
+        dialogTitle: tr('选择包含 OpenVPN 配置的文件夹'),
+      );
+      if (uri != null && uri.isScheme('file')) {
+        dirPath = uri.toFilePath();
+      }
+    }
+    if (dirPath == null || dirPath.isEmpty || !mounted) return;
+    final bundles = await loadOvpnFromDirectory(Directory(dirPath));
+    if (!mounted) return;
+    if (bundles.isEmpty) {
+      snack(context, tr('文件夹中未找到 .ovpn 配置文件'));
+      return;
+    }
+    await _importOvpnBundles(bundles);
+  }
+
+  Future<void> _importOvpnBundles(List<OvpnBundleResult> bundles) async {
+    final ready = [
+      for (final b in bundles)
+        if (b.missing.isEmpty) b,
+    ];
+    final missingFiles = <String>{for (final b in bundles) ...b.missing}
+        .toList();
+    if (ready.isEmpty) {
+      snack(
+        context,
+        tr('OpenVPN 缺少关联文件：{0}（请同时选择这些文件、导入整个文件夹或压缩为 ZIP 导入）', [
+          missingFiles.join('、'),
+        ]),
+      );
+      return;
+    }
+    if (ready.length == 1 && missingFiles.isEmpty) {
+      await _importLinks(ready.single.text, pick: false);
+      return;
+    }
+    var imported = 0;
+    for (final b in ready) {
+      final r = await c.importLinks(b.text, pick: false);
+      if (!mounted) return;
+      if (r != null) imported += r.nodeIds.length;
+    }
+    if (!mounted || imported == 0) return;
+    if (missingFiles.isEmpty) {
+      snack(context, tr('已导入 {0} 个节点', [imported]));
+    } else {
+      snack(
+        context,
+        tr('已导入 {0} 个节点；另有配置缺少关联文件：{1}', [imported, missingFiles.join('、')]),
+      );
+    }
   }
 
   static const _ownNodeFiles = {'json', 'conf', 'ovpn', 'txt'};
@@ -578,6 +715,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
               onPick: _pick,
               scan: _canScan,
               links: _canImportLinks,
+              folder: _canImportFolder,
               builder: c.canCreateNodes,
             )
           : null,
@@ -1620,6 +1758,7 @@ class _ImportDial extends StatefulWidget {
     required this.onPick,
     required this.scan,
     required this.links,
+    required this.folder,
     required this.builder,
   });
   final bool open, busy;
@@ -1631,6 +1770,9 @@ class _ImportDial extends StatefulWidget {
 
   /// Share links can be imported (the daemon offers it to this client).
   final bool links;
+
+  /// Local OpenVPN folders can be selected directly on desktop.
+  final bool folder;
 
   /// Own nodes can be filled in by hand.
   final bool builder;
@@ -1723,6 +1865,8 @@ class _ImportDialState extends State<_ImportDial>
       if (widget.links)
         (_Source.links, Icons.edit_note_rounded, tr('粘贴分享链接/文本')),
       (_Source.file, Icons.file_open_rounded, tr('本地文件')),
+      if (widget.folder)
+        (_Source.folder, Icons.folder_open_rounded, tr('本地文件夹')),
       if (widget.builder)
         (_Source.builder, Icons.add_box_outlined, tr('新建自建节点')),
     ];
