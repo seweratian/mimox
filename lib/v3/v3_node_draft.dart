@@ -66,9 +66,6 @@ const ovpnCiphers = [
 const ovpnAuths = ['SHA256', 'SHA512', 'SHA384', 'SHA1', 'MD5'];
 const ovpnControlKeyTypes = ['', 'tls-auth', 'tls-crypt', 'tls-crypt-v2'];
 
-/// Front proxies a node can dial through (`x-front-proxy`): '' for none.
-const frontProxyTypes = ['', 'http', 'https', 'socks5'];
-
 /// The WireGuard default: the whole tunnel.
 const wgFullTunnel = '0.0.0.0/0, ::/0';
 
@@ -180,9 +177,12 @@ class V3NodeDraft {
 
   bool udp = true;
 
-  // front proxy (x-front-proxy)
-  String frontType = '', frontServer = '', frontPort = '';
-  String frontUser = '', frontPassword = '';
+  // Chained front proxy (`dialer-proxy`: name of any existing node or policy group).
+  String dialerProxy = '';
+
+  // Read-only preservation of legacy inline `x-front-proxy` on existing nodes
+  // until the user clears it or switches to `dialer-proxy`.
+  Map<String, Object?>? legacyFrontProxy;
 
   /// What the form wrote for the node as it was read; an edit changes
   /// only what differs from it (see [applyTo]).
@@ -334,15 +334,12 @@ class V3NodeDraft {
       ..echEnable = ech['enable'] == true
       ..echConfig = _str(ech['config'])
       ..echQueryServerName = _str(ech['query-server-name']);
-    final front = _map(s['x-front-proxy']);
-    if (front.isNotEmpty) {
-      final type = _str(front['type']);
-      d
-        ..frontType = type == 'http' && front['tls'] == true ? 'https' : type
-        ..frontServer = _str(front['server'])
-        ..frontPort = _str(front['port'])
-        ..frontUser = _str(front['username'])
-        ..frontPassword = _str(front['password']);
+    d.dialerProxy = _str(s['dialer-proxy']);
+    if (d.dialerProxy.trim().isEmpty) {
+      final front = _map(s['x-front-proxy']);
+      if (front.isNotEmpty) {
+        d.legacyFrontProxy = Map<String, Object?>.from(front);
+      }
     }
     d.normalize();
     d
@@ -365,9 +362,15 @@ class V3NodeDraft {
       echEnable = false;
       if (fingerprint.trim().isEmpty) fingerprint = 'chrome';
     }
-    if (!mihomoOk) frontType = '';
-    if (requiresUdpFront && (frontType == 'http' || frontType == 'https')) {
-      frontType = '';
+    if (!mihomoOk) {
+      dialerProxy = '';
+      legacyFrontProxy = null;
+    }
+    if (hasDialerProxy) legacyFrontProxy = null;
+    if (requiresUdpFront &&
+        hasLegacyFrontProxy &&
+        legacyFrontProxy!['type'] == 'http') {
+      legacyFrontProxy = null;
     }
     if (!insecureAllowed) insecure = false;
     if (ovpnControlKeyType != 'tls-auth') ovpnKeyDirection = '';
@@ -378,7 +381,10 @@ class V3NodeDraft {
   bool get usesTls =>
       hasBuiltinTls(proto) || (hasTransport && sec == NodeSec.tls);
   bool get usesReality => hasTransport && sec == NodeSec.reality;
-  bool get hasFrontProxy => frontType.trim().isNotEmpty;
+  bool get hasDialerProxy => dialerProxy.trim().isNotEmpty;
+  bool get hasLegacyFrontProxy =>
+      legacyFrontProxy != null && legacyFrontProxy!.isNotEmpty;
+  bool get hasFrontProxy => hasDialerProxy || hasLegacyFrontProxy;
   bool get hasAmneziaWg =>
       proto == NodeProto.wireguard &&
       awg.values.any((v) => v.trim().isNotEmpty);
@@ -438,7 +444,7 @@ class V3NodeDraft {
       return tr('Xray 不支持 AmneziaWG 混淆参数，只能用 mihomo 运行');
     }
     if (hasFrontProxy) {
-      return tr('前置代理只能由 mihomo 串联，Xray 运行时会绕过它');
+      return tr('链式代理只能由 mihomo 串联，Xray 运行时会绕过它');
     }
     if (proto == NodeProto.hysteria2) {
       for (final b in [up, down]) {
@@ -619,14 +625,10 @@ class V3NodeDraft {
         add(tr('REALITY 需要填写 SNI（伪装的网站域名）'));
       }
     }
-    if (frontType.isNotEmpty) {
-      if (requiresUdpFront && (frontType == 'http' || frontType == 'https')) {
-        add(tr('此协议基于 UDP，前置代理仅支持 SOCKS5'));
-      }
-      final fp = int.tryParse(frontPort.trim());
-      if (frontServer.trim().isEmpty || fp == null || fp <= 0 || fp > 65535) {
-        add(tr('前置代理需要服务器地址和 1–65535 的端口'));
-      }
+    if (hasDialerProxy &&
+        name.trim().isNotEmpty &&
+        dialerProxy.trim() == name.trim()) {
+      add(tr('链式前置代理不能指向节点自身'));
     }
     return found;
   }
@@ -756,15 +758,10 @@ class V3NodeDraft {
       text('up', up);
       text('down', down);
     }
-    if (frontType.isNotEmpty) {
-      s['x-front-proxy'] = {
-        'type': frontType == 'socks5' ? 'socks5' : 'http',
-        'server': frontServer.trim(),
-        'port': int.tryParse(frontPort.trim()),
-        if (frontUser.trim().isNotEmpty) 'username': frontUser.trim(),
-        if (frontPassword.isNotEmpty) 'password': frontPassword,
-        if (frontType == 'https') 'tls': true,
-      };
+    if (hasDialerProxy) {
+      s['dialer-proxy'] = dialerProxy.trim();
+    } else if (hasLegacyFrontProxy) {
+      s['x-front-proxy'] = Map<String, Object?>.from(legacyFrontProxy!);
     }
     return s;
   }

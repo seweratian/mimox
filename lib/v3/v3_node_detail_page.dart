@@ -174,7 +174,11 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     final effective = d.mihomoSpec == null
         ? null
         : mergePatch(d.mihomoSpec!, d.userPatch);
+    final dialer = effective?['dialer-proxy'];
     final front = effective?['x-front-proxy'];
+    final dialerText = dialer is String && dialer.trim().isNotEmpty
+        ? dialer.trim()
+        : null;
     final busy = c.busy;
     return [
       Padding(
@@ -238,13 +242,18 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
           ListTile(
             key: const Key('v3-node-front'),
             leading: const Icon(Icons.account_tree_outlined),
-            title: Text(tr('前置代理')),
+            title: Text(tr('链式代理')),
             subtitle: Text(
-              front is Map
-                  ? '${front['type']}${front['tls'] == true ? ' (TLS)' : ''} '
-                        '${front['server']}:${front['port']}'
-                  : tr('未使用；在「编辑参数」里设置'),
+              dialerText ??
+                  (front is Map
+                      ? '${front['type']}${front['tls'] == true ? ' (TLS)' : ''} '
+                            '${front['server']}:${front['port']}'
+                      : tr('未使用；在「编辑参数」里设置')),
             ),
+            enabled: c.canEditNodes && d.mihomoSpec != null && !busy,
+            onTap: c.canEditNodes && d.mihomoSpec != null && !busy
+                ? () => _editParams(d)
+                : null,
           ),
           if (d.userPatch != null && c.canEditNodes)
             ListTile(

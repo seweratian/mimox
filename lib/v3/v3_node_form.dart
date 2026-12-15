@@ -22,6 +22,7 @@ class V3NodeFields extends StatelessWidget {
     required this.onFill,
     required this.gen,
     this.lockProto = false,
+    this.onPickChainTarget,
   });
 
   final V3NodeDraft d;
@@ -37,6 +38,10 @@ class V3NodeFields extends StatelessWidget {
 
   /// An edit keeps the node's protocol (mimoxd refuses a type change).
   final bool lockProto;
+
+  /// Opens the selector sheet to pick an existing node or policy group for
+  /// `dialer-proxy` chaining.
+  final VoidCallback? onPickChainTarget;
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +77,7 @@ class V3NodeFields extends StatelessWidget {
           SettingsGroup(
             children: [_switch('udp', tr('允许 UDP'), d.udp, (v) => d.udp = v)],
           ),
-        if (d.mihomoOk) _group(tr('前置代理'), _front()),
+        if (d.mihomoOk) _group(tr('链式代理'), _chain(context)),
       ],
     );
   }
@@ -725,56 +730,64 @@ class V3NodeFields extends StatelessWidget {
     ),
   ];
 
-  List<Widget> _front() {
-    final types = d.requiresUdpFront ? const ['', 'socks5'] : frontProxyTypes;
+  List<Widget> _chain(BuildContext context) {
+    final legacy = d.legacyFrontProxy;
     return [
-      _drop('front-type', tr('前置代理'), d.frontType, [
-        for (final t in types)
-          (
-            t,
-            switch (t) {
-              '' => tr('（不使用）'),
-              'https' => 'HTTPS',
-              'socks5' => 'SOCKS5',
-              _ => 'HTTP',
-            },
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+        child: TextFormField(
+          key: Key('v3-node-field-dialer-proxy-$gen'),
+          initialValue: d.dialerProxy,
+          decoration: InputDecoration(
+            labelText: tr('前置节点或策略组（可不填）'),
+            hintText: tr('点右侧图标选择任意已有节点或策略组'),
+            suffixIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (d.hasDialerProxy)
+                  IconButton(
+                    key: const Key('v3-node-clear-chain'),
+                    tooltip: tr('不使用链式代理'),
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => onFill(() => d.dialerProxy = ''),
+                  ),
+                if (onPickChainTarget != null)
+                  IconButton(
+                    key: const Key('v3-node-pick-chain'),
+                    tooltip: tr('选择前置节点或策略组'),
+                    icon: const Icon(Icons.account_tree_outlined),
+                    onPressed: onPickChainTarget,
+                  ),
+              ],
+            ),
           ),
-      ], (v) => d.frontType = v),
-      if (d.frontType.isNotEmpty) ...[
-        _text(
-          'front-server',
-          tr('前置代理地址'),
-          d.frontServer,
-          (v) => d.frontServer = v,
-          hint: tr('域名或 IP'),
+          onChanged: (v) => onChange(() => d.dialerProxy = v),
         ),
-        _text(
-          'front-port',
-          tr('前置代理端口'),
-          d.frontPort,
-          (v) => d.frontPort = v,
-          number: true,
+      ),
+      if (legacy != null && legacy.isNotEmpty)
+        ListTile(
+          key: const Key('v3-node-legacy-front'),
+          dense: true,
+          leading: const Icon(Icons.history_rounded, size: 20),
+          title: Text(
+            tr('旧版内嵌前置：{0}', [
+              '${legacy['type']}${legacy['tls'] == true ? ' (TLS)' : ''} '
+                  '${legacy['server']}:${legacy['port']}',
+            ]),
+          ),
+          subtitle: Text(tr('填写上方链式代理或点击清除将移除此旧配置')),
+          trailing: TextButton(
+            key: const Key('v3-node-clear-legacy-front'),
+            onPressed: () => onChange(() => d.legacyFrontProxy = null),
+            child: Text(tr('清除')),
+          ),
         ),
-        _text(
-          'front-user',
-          tr('用户名（可不填）'),
-          d.frontUser,
-          (v) => d.frontUser = v,
-        ),
-        _text(
-          'front-password',
-          tr('密码（可不填）'),
-          d.frontPassword,
-          (v) => d.frontPassword = v,
-          secret: true,
-        ),
-      ],
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
         child: Text(
           d.requiresUdpFront
-              ? tr('此协议基于 UDP，前置代理仅支持 SOCKS5；只能由 mihomo 运行')
-              : tr('只有这个节点先经过前置代理再连服务器；只能由 mihomo 运行'),
+              ? tr('此协议基于 UDP，请选择支持 UDP 的前置节点（已自动过滤 HTTP 节点）；只能由 mihomo 运行')
+              : tr('支持选择任意协议的已有节点或策略组串联访问；只能由 mihomo 运行'),
           style: const TextStyle(fontSize: 12.5),
         ),
       ),

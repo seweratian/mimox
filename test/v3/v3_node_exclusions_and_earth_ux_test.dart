@@ -107,20 +107,20 @@ void main() {
   setUp(() => L10n.english = false);
 
   group('1.0.15 node parameter mutual exclusions', () {
-    test('VMess/Trojan + XHTTP disables mihomo, insecure and front proxy', () {
+    test('VMess/Trojan + XHTTP disables mihomo, insecure and dialer-proxy', () {
       final d = V3NodeDraft()
         ..proto = NodeProto.vmess
         ..net = NodeNet.xhttp
         ..sec = NodeSec.tls
         ..insecure = true
-        ..frontType = 'socks5';
+        ..dialerProxy = 'Transit-VLESS';
       d.normalize();
       expect(d.mihomoOk, isFalse);
       expect(d.xrayOk, isTrue);
       expect(d.recommended, 'xray');
       expect(d.insecureAllowed, isFalse);
       expect(d.insecure, isFalse);
-      expect(d.frontType, isEmpty);
+      expect(d.dialerProxy, isEmpty);
     });
 
     test('pinned SHA-256 disables insecure skip-cert-verify', () {
@@ -146,20 +146,19 @@ void main() {
       expect(d.fingerprint, 'chrome');
     });
 
-    test('UDP protocols restrict front proxy to SOCKS5 and disable Xray', () {
-      final d = V3NodeDraft()
-        ..proto = NodeProto.hysteria2
-        ..frontType = 'http';
-      d.normalize();
-      expect(d.requiresUdpFront, isTrue);
-      expect(d.frontType, isEmpty);
-
-      d.frontType = 'socks5';
-      d.normalize();
-      expect(d.frontType, 'socks5');
-      expect(d.xrayOk, isFalse);
-      expect(d.mihomoOk, isTrue);
-    });
+    test(
+      'UDP protocols require UDP front proxy and disable Xray when chained',
+      () {
+        final d = V3NodeDraft()
+          ..proto = NodeProto.hysteria2
+          ..dialerProxy = 'Airport-VLESS';
+        d.normalize();
+        expect(d.requiresUdpFront, isTrue);
+        expect(d.dialerProxy, 'Airport-VLESS');
+        expect(d.xrayOk, isFalse);
+        expect(d.mihomoOk, isTrue);
+      },
+    );
 
     test('Xray blockers match 1.0.15 for h2, SS plugin, AWG, low Hy2 bw', () {
       expect(
@@ -305,4 +304,56 @@ void main() {
       expect(find.text('美国 01'), findsOneWidget);
     });
   });
+
+  test('availableDialerTargets returns any protocol node/group and filters HTTP for UDP', () async {
+    final api = _ChainApi();
+    final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    await c.start();
+
+    final all = await c.availableDialerTargets(excludeNodeId: '1');
+    expect(all.groups, ['Proxy']);
+    expect(all.nodes.map((n) => (n.name, n.type)).toList(), [
+      ('Transit-VLESS', 'vless'),
+      ('Jump-HTTP', 'http'),
+      ('Exit-S5', 'socks5'),
+    ]);
+
+    final udpOnly = await c.availableDialerTargets(
+      excludeNodeId: '1',
+      requireUdp: true,
+    );
+    expect(udpOnly.nodes.map((n) => (n.name, n.type)).toList(), [
+      ('Transit-VLESS', 'vless'),
+      ('Exit-S5', 'socks5'),
+    ]);
+  });
+}
+
+class _ChainApi extends _EarthApi {
+  @override
+  Future<List<V3Profile>> profiles() async => [
+    V3Profile.fromJson({
+      'id': '1',
+      'name': 'Main',
+      'kind': 'subscription',
+      'nodeCount': '4',
+    }),
+  ];
+
+  @override
+  Future<V3ProfileDetail> profileDetail(String id) async =>
+      V3ProfileDetail.fromJson({
+        'profile': {'id': id, 'name': 'Main', 'kind': 'subscription'},
+        'groups': [
+          {'name': 'Proxy'},
+          {'name': 'GLOBAL'},
+        ],
+        'nodes': [
+          {'id': '1', 'name': 'Self-Trojan', 'type': 'trojan'},
+          {'id': '2', 'name': 'Transit-VLESS', 'type': 'vless'},
+          {'id': '3', 'name': 'Jump-HTTP', 'type': 'http'},
+          {'id': '4', 'name': 'Exit-S5', 'type': 'socks5'},
+        ],
+      });
 }

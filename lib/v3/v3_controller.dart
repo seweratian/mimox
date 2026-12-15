@@ -631,6 +631,84 @@ class V3Controller extends ChangeNotifier {
     ];
   }
 
+  /// Available policy groups and nodes that can serve as a `dialer-proxy`
+  /// front hop. Excludes [excludeNodeId], hidden/stale/review nodes, and
+  /// HTTP-only nodes when [requireUdp] is true (matching 1.0.15).
+  Future<
+    ({
+      List<String> groups,
+      List<({String name, String type, String source})> nodes,
+    })
+  >
+  availableDialerTargets({
+    String? excludeNodeId,
+    String? ownerProfileId,
+    bool requireUdp = false,
+  }) async {
+    final groups = <String>[];
+    final seenGroups = <String>{};
+    void addGroup(String name) {
+      final t = name.trim();
+      if (t.isEmpty || t == 'GLOBAL' || !seenGroups.add(t)) return;
+      groups.add(t);
+    }
+
+    for (final g in proxyGroups) {
+      addGroup(g.name);
+    }
+
+    // Order profiles: owner profile first, then library, then selected, then rest.
+    final ordered = <V3Profile>[];
+    final seenProfile = <String>{};
+    void addProfile(String? id) {
+      if (id == null || !seenProfile.add(id)) return;
+      final p = profiles.where((x) => x.id == id).firstOrNull;
+      if (p != null) ordered.add(p);
+    }
+
+    addProfile(ownerProfileId);
+    addProfile(library?.id);
+    addProfile(selectedProfileId);
+    for (final p in profiles) {
+      addProfile(p.id);
+    }
+
+    final nodes = <({String name, String type, String source})>[];
+    final seenNodes = <String>{};
+    for (final p in ordered) {
+      V3ProfileDetail? detail;
+      if (selectedProfileDetail?.profile.id == p.id) {
+        detail = selectedProfileDetail;
+      } else if (libraryDetail?.profile.id == p.id) {
+        detail = libraryDetail;
+      } else if (nodeLists.containsKey(p.id)) {
+        detail = nodeLists[p.id];
+      } else if (allows('profile.detail')) {
+        try {
+          detail = await api.profileDetail(p.id);
+        } catch (_) {
+          detail = null;
+        }
+      }
+      if (detail == null) continue;
+      if (p.id == ownerProfileId ||
+          (ownerProfileId == null && p.id == selectedProfileId)) {
+        for (final g in detail.groups) {
+          addGroup(g);
+        }
+      }
+      for (final n in [...detail.ownNodes, ...detail.nodes]) {
+        if (excludeNodeId != null && n.id == excludeNodeId) continue;
+        if (n.hidden || n.stale || n.needsReview) continue;
+        if (requireUdp && n.type.toLowerCase() == 'http') continue;
+        final label = n.label.trim();
+        if (label.isEmpty || !seenNodes.add(label)) continue;
+        nodes.add((name: label, type: n.type, source: p.name));
+      }
+    }
+    return (groups: groups, nodes: nodes);
+  }
+
   Future<void> deleteProfile(String id) => _guard(() async {
     await api.deleteProfile(id);
     if (managedSettings['lastProfileId'] == id) {

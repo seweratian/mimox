@@ -62,6 +62,31 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
     _refused = null;
   });
 
+  Future<void> _pickChainTarget() async {
+    final targets = await c.availableDialerTargets(
+      excludeNodeId: widget.editing?.node.id,
+      ownerProfileId: widget.editing?.node.ownerProfileId,
+      requireUdp: d.requiresUdpFront,
+    );
+    if (!mounted) return;
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => _ChainTargetSheet(
+        current: d.dialerProxy.trim(),
+        groups: targets.groups,
+        nodes: targets.nodes,
+      ),
+    );
+    if (chosen != null && mounted) {
+      _change(() {
+        d.dialerProxy = chosen;
+        _gen++;
+      });
+    }
+  }
+
   Future<void> _save() async {
     if (!_canSave) return;
     final problem = _problem;
@@ -128,6 +153,7 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
             }),
             gen: _gen,
             lockProto: editing != null,
+            onPickChainTarget: _pickChainTarget,
           ),
           if (editing == null) ...[
             _engines(context),
@@ -290,5 +316,133 @@ class V3NodeEdit {
       draft.applyTo(_effective),
     )..remove('type');
     return p.isEmpty ? null : p;
+  }
+}
+
+class _ChainTargetSheet extends StatefulWidget {
+  const _ChainTargetSheet({
+    required this.current,
+    required this.groups,
+    required this.nodes,
+  });
+
+  final String current;
+  final List<String> groups;
+  final List<({String name, String type, String source})> nodes;
+
+  @override
+  State<_ChainTargetSheet> createState() => _ChainTargetSheetState();
+}
+
+class _ChainTargetSheetState extends State<_ChainTargetSheet> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final q = _query.trim().toLowerCase();
+    final groups = [
+      for (final g in widget.groups)
+        if (q.isEmpty || g.toLowerCase().contains(q)) g,
+    ];
+    final nodes = [
+      for (final n in widget.nodes)
+        if (q.isEmpty ||
+            n.name.toLowerCase().contains(q) ||
+            n.type.toLowerCase().contains(q) ||
+            n.source.toLowerCase().contains(q))
+          n,
+    ];
+    final total = widget.groups.length + widget.nodes.length;
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr('选择前置节点或策略组'),
+                      style: t.textTheme.titleMedium,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (total > 6)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: TextField(
+                  key: const Key('v3-chain-target-search'),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    hintText: tr('搜索节点或策略组'),
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  ListTile(
+                    key: const Key('v3-chain-target-none'),
+                    leading: const Icon(Icons.close),
+                    title: Text(tr('不使用链式代理')),
+                    selected: widget.current.isEmpty,
+                    onTap: () => Navigator.pop(context, ''),
+                  ),
+                  if (groups.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                      child: Text(tr('策略组'), style: t.textTheme.labelMedium),
+                    ),
+                    for (final g in groups)
+                      ListTile(
+                        leading: const Icon(Icons.layers_outlined),
+                        title: Text(g),
+                        selected: widget.current == g,
+                        onTap: () => Navigator.pop(context, g),
+                      ),
+                  ],
+                  if (nodes.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                      child: Text(tr('已有节点'), style: t.textTheme.labelMedium),
+                    ),
+                    for (final n in nodes)
+                      ListTile(
+                        leading: const Icon(Icons.dns_outlined),
+                        title: Text(n.name),
+                        subtitle: n.source.isNotEmpty ? Text(n.source) : null,
+                        trailing: Tag(n.type),
+                        selected: widget.current == n.name,
+                        onTap: () => Navigator.pop(context, n.name),
+                      ),
+                  ],
+                  if (groups.isEmpty && nodes.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Center(
+                        child: Text(
+                          tr('没有可选的前置节点或策略组'),
+                          style: TextStyle(color: t.colorScheme.outline),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

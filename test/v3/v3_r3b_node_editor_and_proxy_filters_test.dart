@@ -430,34 +430,23 @@ void main() {
       expect(d.problem, isNotNull);
     });
 
-    test('a front proxy becomes x-front-proxy; HTTPS is HTTP with TLS', () {
+    test('chained dialer-proxy accepts any existing node or group and rejects self-reference', () {
       final d = V3NodeDraft()
         ..proto = NodeProto.trojan
+        ..name = 'Landing-US'
         ..server = 't.invalid'
         ..port = '443'
         ..password = 'pw'
         ..sec = NodeSec.tls
-        ..frontType = 'https'
-        ..frontServer = 'front.invalid';
+        ..dialerProxy = 'Landing-US';
       d.normalize();
-      expect(d.problem, tr('前置代理需要服务器地址和 1–65535 的端口'));
-      d.frontPort = '8443';
+      expect(d.problem, tr('链式前置代理不能指向节点自身'));
+      d.dialerProxy = 'Transit-VLESS';
       expect(d.problem, isNull);
-      expect(d.toSpec()['x-front-proxy'], {
-        'type': 'http',
-        'server': 'front.invalid',
-        'port': 8443,
-        'tls': true,
-      });
-      d
-        ..frontType = 'socks5'
-        ..frontUser = 'u';
-      expect(d.toSpec()['x-front-proxy'], {
-        'type': 'socks5',
-        'server': 'front.invalid',
-        'port': 8443,
-        'username': 'u',
-      });
+      expect(d.toSpec()['dialer-proxy'], 'Transit-VLESS');
+      expect(d.toSpec().containsKey('x-front-proxy'), isFalse);
+      expect(d.xrayOk, isFalse);
+      expect(d.mihomoOk, isTrue);
     });
 
     test('VLESS REALITY with Vision writes the REALITY options', () {
@@ -509,17 +498,10 @@ void main() {
       expect(edit.patch(), isNull);
       edit.draft.server = 'tokyo2.invalid';
       expect(edit.patch(), {'server': 'tokyo2.invalid'});
-      edit.draft
-        ..frontType = 'socks5'
-        ..frontServer = 'f.invalid'
-        ..frontPort = '1080';
+      edit.draft.dialerProxy = 'Osaka';
       expect(edit.patch(), {
         'server': 'tokyo2.invalid',
-        'x-front-proxy': {
-          'type': 'socks5',
-          'server': 'f.invalid',
-          'port': 1080,
-        },
+        'dialer-proxy': 'Osaka',
       });
       // The type is never part of a patch.
       expect(edit.patch()!.containsKey('type'), isFalse);
@@ -559,15 +541,22 @@ void main() {
       },
     );
 
-    test('clearing a front proxy the user had set removes it', () async {
+    test('clearing a legacy front proxy or switching to dialer-proxy removes x-front-proxy', () async {
       final api = _Api()
         ..patches['2'] = {
           'x-front-proxy': {'type': 'http', 'server': 'f.invalid', 'port': 1},
         };
       final edit = V3NodeEdit(await api.nodeDetail('2'));
-      expect(edit.draft.frontType, 'http');
-      edit.draft.frontType = '';
+      expect(edit.draft.hasLegacyFrontProxy, isTrue);
+      edit.draft.legacyFrontProxy = null;
       expect(edit.patch(), isNull);
+
+      final edit2 = V3NodeEdit(await api.nodeDetail('2'));
+      edit2.draft
+        ..dialerProxy = 'Tokyo'
+        ..normalize();
+      expect(edit2.draft.hasLegacyFrontProxy, isFalse);
+      expect(edit2.patch(), {'dialer-proxy': 'Tokyo'});
     });
   });
 
@@ -696,7 +685,18 @@ void main() {
           'password': '',
         },
       };
-      expect(patchOf(front, (d) => d.frontType = ''), {'x-front-proxy': null});
+      expect(patchOf(front, (d) => d.legacyFrontProxy = null), {
+        'x-front-proxy': null,
+      });
+      expect(
+        patchOf(
+          front,
+          (d) => d
+            ..dialerProxy = 'Transit-VLESS'
+            ..normalize(),
+        ),
+        {'x-front-proxy': null, 'dialer-proxy': 'Transit-VLESS'},
+      );
 
       const reality = {
         ...vless,
@@ -1270,36 +1270,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.updates.last, {'nodeId': '1', 'remark': 'Mine'});
 
-      // Parameters and the front proxy, through the editor.
+      // Parameters and chained dialer-proxy (picked from existing nodes), through the editor.
       await _tap(tester, find.byKey(const Key('v3-node-edit-params')));
       expect(find.byType(V3NodeBuilderPage), findsOneWidget);
       await _enter(tester, 'port', '8443');
-      await _tap(
-        tester,
-        find.byWidgetPredicate(
-          (w) =>
-              w.key is ValueKey<String> &&
-              (w.key! as ValueKey<String>).value == 'v3-node-drop-front-type-',
-        ),
-      );
-      await tester.tap(find.text('SOCKS5').last);
+      await _tap(tester, find.byKey(const Key('v3-node-pick-chain')));
+      expect(find.text('Osaka'), findsOneWidget);
+      await tester.tap(find.text('Osaka').last);
       await tester.pumpAndSettle();
-      await _enter(tester, 'front-server', 'front.invalid');
-      await _enter(tester, 'front-port', '1080');
       await _tap(tester, find.byKey(const Key('v3-node-save')));
       expect(api.updates.last, {
         'nodeId': '1',
-        'userPatch': {
-          'port': 8443,
-          'x-front-proxy': {
-            'type': 'socks5',
-            'server': 'front.invalid',
-            'port': 1080,
-          },
-        },
+        'userPatch': {'port': 8443, 'dialer-proxy': 'Osaka'},
       });
       expect(find.byKey(const Key('v3-node-revert')), findsOneWidget);
-      expect(find.textContaining('socks5 front.invalid:1080'), findsOneWidget);
+      expect(find.text('Osaka'), findsOneWidget);
 
       // Back to the upstream values.
       await _tap(tester, find.byKey(const Key('v3-node-revert')));
