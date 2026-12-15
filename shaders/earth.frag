@@ -48,9 +48,23 @@ vec3 toView(vec3 w, float cl, float sl, float cp, float sp) {
   return vec3(x1, w.y * cp - z1 * sp, w.y * sp + z1 * cp);
 }
 
-float water(vec2 uv) {
-  vec3 c = texture(uDay, uv).rgb;
+float waterColor(vec3 c) {
   return 1.0 - smoothstep(0.03, 0.09, distance(c, kOcean));
+}
+
+// Fold horizontal UV around 0.5 so both texture coordinates stay C0-continuous
+// across the 0/1 wrap seam. This eliminates 2x2 quad mipmap derivative spikes
+// without needing textureGrad (unsupported in Flutter runtime effects).
+float water(vec2 uv) {
+  float u = fract(uv.x);
+  float v = clamp(uv.y, 0.0, 1.0);
+  float du = abs(u - 0.5);
+  vec3 c = mix(
+    texture(uDay, vec2(0.5 - du, v)).rgb,
+    texture(uDay, vec2(0.5 + du, v)).rgb,
+    step(0.5, u)
+  );
+  return waterColor(c);
 }
 
 void main() {
@@ -79,8 +93,13 @@ void main() {
     float lon = atan(n.x, n.z);
     vec2 uv = vec2((lon + PI) / (2.0 * PI), (PI * 0.5 - lat) / PI);
 
-    vec3 day = texture(uDay, uv).rgb;
-    float w = water(uv);
+    float du = abs(uv.x - 0.5);
+    vec2 uvL = vec2(0.5 - du, uv.y);
+    vec2 uvR = vec2(0.5 + du, uv.y);
+    float side = step(0.5, uv.x);
+
+    vec3 day = mix(texture(uDay, uvL).rgb, texture(uDay, uvR).rgb, side);
+    float w = waterColor(day);
 
     // ---- ocean: deep blue, lighter over the continental shelf near coasts
     float nearLand = 0.0;
@@ -102,8 +121,12 @@ void main() {
     vec3 surface = mix(land, ocean, w);
 
     // ---- clouds drift eastward slowly
-    vec2 cuv = vec2(fract(uv.x + uTime * 0.0006), uv.y);
-    float cloud = texture(uClouds, cuv).r;
+    float cu = fract(uv.x + uTime * 0.0006);
+    float cdu = abs(cu - 0.5);
+    float cL = texture(uClouds, vec2(0.5 - cdu, uv.y)).r;
+    float cR = texture(uClouds, vec2(0.5 + cdu, uv.y)).r;
+    float cWrap = smoothstep(0.498, 0.5, cdu);
+    float cloud = mix(mix(cL, cR, step(0.5, cu)), 0.5 * (cL + cR), cWrap);
     cloud = smoothstep(0.12, 0.85, cloud);
 
     // ---- lighting
@@ -120,7 +143,7 @@ void main() {
 
     // ---- night: Black Marble lights, faint moonlit continents
     float night = 1.0 - dayAmt;
-    float lights = texture(uNight, uv).r;
+    float lights = mix(texture(uNight, uvL).r, texture(uNight, uvR).r, side);
     lights = smoothstep(0.08, 0.9, lights);
     col += vec3(1.0, 0.72, 0.40) * lights * night * 1.25 * (1.0 - cloud * 0.75);
     col += (surface * 0.07 + vec3(0.004, 0.008, 0.022)) * night;

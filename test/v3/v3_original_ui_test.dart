@@ -578,5 +578,9 @@ void main() {
     // impellerc warns when main() returns early beside texture samples.
     expect(RegExp(r'\breturn\b').hasMatch(body), isFalse);
     expect(body, contains('texture('));
+    // Horizontal UVs are folded around 0.5 to prevent +-180 deg and cloud-wrap
+    // 2x2 quad mipmap seams.
+    expect(src, contains('abs(uv.x - 0.5)'));
+    expect(src, contains('abs(cu - 0.5)'));
   });
 }
