@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"sync"
@@ -141,6 +142,8 @@ dns: {enable: false}
 `
 	var profile api.Profile
 	call("POST", "/v1/profiles/import", api.ImportRequest{Name: "System proxy fixture", Content: []byte(source)}, 201, &profile)
+	// Automatic-port mode: explicitly opt into mixedPort=0 (production default is fixed 7890).
+	call("PUT", "/v1/settings", map[string]any{"mixedPort": 0}, 200, nil)
 	enabled := true
 	started := submit("start", session.Payload{ProfileID: profile.ID, SystemProxy: &enabled})
 	if started.Status != session.Succeeded || started.Active == nil || started.Resources.SystemProxy.Owner != session.OwnerMimoX {
@@ -195,10 +198,28 @@ dns: {enable: false}
 		t.Fatalf("restoreOriginal did not restore the initial registry bytes: %+v", store.snapshot())
 	}
 
+	// Fixed-port mode: switching must keep the configured fixed mixedPort and
+	// preserve system proxy targeting on the same port.
+	fixedPort := pickFreeLoopbackPort(t)
+	call("PUT", "/v1/settings", map[string]any{"mixedPort": fixedPort}, 200, nil)
 	started = submit("start", session.Payload{ProfileID: profile.ID, SystemProxy: &enabled})
-	if started.Status != session.Succeeded || started.Active == nil {
-		t.Fatalf("second system proxy start failed: %+v", started)
+	if started.Status != session.Succeeded || started.Active == nil || started.Active.MixedPort != fixedPort {
+		t.Fatalf("fixed-port system proxy start failed (want port %d): %+v", fixedPort, started)
 	}
+	if got := store.snapshot()["ProxyServer"]; !got.Equal(capture.SZ(fmt.Sprintf("127.0.0.1:%d", fixedPort))) {
+		t.Fatalf("registry target after fixed-port start = %+v", got)
+	}
+	fixedSwitched := submit("switch", session.Payload{ProfileID: profile.ID})
+	if fixedSwitched.Status != session.Succeeded || fixedSwitched.Active == nil || fixedSwitched.Active.MixedPort != fixedPort {
+		t.Fatalf("fixed-port switch did not preserve mixed port %d: %+v", fixedPort, fixedSwitched)
+	}
+	if fixedSwitched.Resources.SystemProxy.Target != fmt.Sprintf("127.0.0.1:%d", fixedPort) {
+		t.Fatalf("fixed-port switch did not keep system proxy target: %+v", fixedSwitched)
+	}
+	if got := store.snapshot()["ProxyServer"]; !got.Equal(capture.SZ(fmt.Sprintf("127.0.0.1:%d", fixedPort))) {
+		t.Fatalf("registry target after fixed-port switch = %+v", got)
+	}
+
 	// Exit the way the Windows desktop app asks a console-less daemon to:
 	// the shutdown request must release exactly as SIGTERM does.
 	call("POST", "/v1/daemon/shutdown", nil, 202, nil)
@@ -214,6 +235,17 @@ dns: {enable: false}
 	if !snapshotsEqualE2E(store.snapshot(), original) {
 		t.Fatalf("daemon exit did not restore original registry values: %+v", store.snapshot())
 	}
+}
+
+func pickFreeLoopbackPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve free tcp4 port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
 }
 
 func snapshotsEqualE2E(a, b capture.Snapshot) bool {
