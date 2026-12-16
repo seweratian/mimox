@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
-	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -84,7 +84,7 @@ func New(dataDir string, bridge HostBridge) (*Adapter, error) {
 	a := &Adapter{
 		bridge: bridge, home: filepath.Join(root, "engine"), deployments: filepath.Join(root, "deployments"),
 		sockets:    filepath.Join(root, "run"),
-		controller: func(socket, secret string) Controller { return stockengine.UnixController(socket, secret) },
+		controller: func(socket, secret string) Controller { return shared.UnixController(socket, secret) },
 	}
 	if len(a.socketPath(strings.Repeat("0", 32))) > maxSocketPath {
 		return nil, fmt.Errorf("data directory %q is too long for a controller socket", root)
@@ -107,7 +107,7 @@ func (a *Adapter) request(d session.Deployment, epoch uint64) StartRequest {
 // Prepare renders the candidate into private artifacts and has the linked
 // core validate them while the previous deployment keeps running.
 func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ session.Deployment, err error) {
-	hosted, err := stockengine.RenderHosted(ctx, candidate)
+	hosted, err := shared.RenderHosted(ctx, candidate)
 	if err != nil {
 		return session.Deployment{}, err
 	}
@@ -198,7 +198,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
 	epoch := a.epoch
 	a.mu.Unlock()
 
-	if err := stockengine.CheckLAN(ctx, d); err != nil {
+	if err := shared.CheckLAN(ctx, d); err != nil {
 		return err
 	}
 	startErr := a.bridge.Start(ctx, a.request(d, epoch))

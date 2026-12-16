@@ -9,6 +9,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/capture"
 	"github.com/seweratian/mimox/controlplane/adapter/openwrt"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -123,8 +124,8 @@ func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags, engine *
 // engineGateway is the engine side of spec. The mark only exempts the
 // engine's own sockets from the router-self (output) chain, so a LAN-only
 // gateway sets none and its engines need no CAP_NET_ADMIN.
-func engineGateway(spec openwrt.GatewaySpec) stockengine.Gateway {
-	g := stockengine.Gateway{RedirPort: spec.RedirectPort, DNSPort: spec.DNSPort}
+func engineGateway(spec openwrt.GatewaySpec) shared.Gateway {
+	g := shared.Gateway{RedirPort: spec.RedirectPort, DNSPort: spec.DNSPort}
 	if spec.RouterSelf {
 		g.RoutingMark = spec.RoutingMark
 	}

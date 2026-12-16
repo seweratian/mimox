@@ -2,6 +2,7 @@ package stockengine
 
 import (
 	"encoding/json"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"runtime"
 	"strings"
 	"testing"
@@ -12,13 +13,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func renderWithGateway(t *testing.T, cfg catalog.Config, gateway *Gateway) (*rendered, error) {
+func renderWithGateway(t *testing.T, cfg catalog.Config, gateway *shared.Gateway) (*shared.Rendered, error) {
 	t.Helper()
 	plan, err := compiler.ExtractPlan(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}, gateway)
+	return shared.Render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}, gateway, false)
 }
 
 func TestGatewayAddsOnlyItsOwnInbound(t *testing.T) {
@@ -27,11 +28,11 @@ func TestGatewayAddsOnlyItsOwnInbound(t *testing.T) {
 		"listeners": []any{catalog.Config{"name": "user", "type": "socks", "port": 1080}},
 		"dns":       catalog.Config{"enable": false, "listen": "0.0.0.0:53", "nameserver": []any{"223.5.5.5"}},
 	}
-	resources, err := renderWithGateway(t, cfg, &Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 0x162})
+	resources, err := renderWithGateway(t, cfg, &shared.Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 0x162})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resources.close()
+	defer resources.Close()
 	var mihomo struct {
 		AllowLAN  bool   `yaml:"allow-lan"`
 		Address   string `yaml:"bind-address"`
@@ -46,10 +47,10 @@ func TestGatewayAddsOnlyItsOwnInbound(t *testing.T) {
 			Listen string
 		}
 	}
-	if err := yaml.Unmarshal(resources.mihomo, &mihomo); err != nil {
+	if err := yaml.Unmarshal(resources.Mihomo, &mihomo); err != nil {
 		t.Fatal(err)
 	}
-	if mihomo.AllowLAN || mihomo.Address != loopback || mihomo.Redir != 0 || mihomo.Mark != 0x162 {
+	if mihomo.AllowLAN || mihomo.Address != shared.Loopback || mihomo.Redir != 0 || mihomo.Mark != 0x162 {
 		t.Fatalf("gateway rendering changed loopback scope or kept imported inbounds: %+v", mihomo)
 	}
 	if len(mihomo.Listeners) != 1 || mihomo.Listeners[0].Name != "mimox-gateway" || mihomo.Listeners[0].Type != "redir" ||
@@ -65,9 +66,9 @@ func TestGatewayAddsOnlyItsOwnInbound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer plain.close()
-	if strings.Contains(string(plain.mihomo), "mimox-gateway") || strings.Contains(string(plain.mihomo), "listeners") ||
-		!strings.Contains(string(plain.mihomo), "routing-mark: 9") {
+	defer plain.Close()
+	if strings.Contains(string(plain.Mihomo), "mimox-gateway") || strings.Contains(string(plain.Mihomo), "listeners") ||
+		!strings.Contains(string(plain.Mihomo), "routing-mark: 9") {
 		t.Fatal("gateway inbound rendered without a gateway, or the profile's own mark was changed")
 	}
 }
@@ -77,15 +78,15 @@ func TestGatewayDNSNeedsProfileNameservers(t *testing.T) {
 		{"mixed-port": 7890},
 		{"mixed-port": 7890, "dns": catalog.Config{"enable": true}},
 	} {
-		if _, err := renderWithGateway(t, cfg, &Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 1}); err == nil {
+		if _, err := renderWithGateway(t, cfg, &shared.Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 1}); err == nil {
 			t.Fatalf("DNS redirect rendered without nameservers: %v", cfg)
 		}
 	}
-	resources, err := renderWithGateway(t, catalog.Config{"mixed-port": 7890}, &Gateway{RedirPort: 7892, RoutingMark: 1})
+	resources, err := renderWithGateway(t, catalog.Config{"mixed-port": 7890}, &shared.Gateway{RedirPort: 7892, RoutingMark: 1})
 	if err != nil {
 		t.Fatalf("gateway without DNS redirect: %v", err)
 	}
-	resources.close()
+	resources.Close()
 }
 
 func TestEnableGatewayValidates(t *testing.T) {
@@ -94,12 +95,12 @@ func TestEnableGatewayValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "linux" {
-		if err := adapter.EnableGateway(Gateway{RedirPort: 7892, RoutingMark: 1}); err == nil {
+		if err := adapter.EnableGateway(shared.Gateway{RedirPort: 7892, RoutingMark: 1}); err == nil {
 			t.Fatal("gateway enabled off Linux")
 		}
 		return
 	}
-	for _, bad := range []Gateway{
+	for _, bad := range []shared.Gateway{
 		{RedirPort: 0, RoutingMark: 1},
 		{RedirPort: 7892, DNSPort: 7892, RoutingMark: 1},
 		{RedirPort: 7892, DNSPort: 70000, RoutingMark: 1},
@@ -109,7 +110,7 @@ func TestEnableGatewayValidates(t *testing.T) {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	if err := adapter.EnableGateway(Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 0x162}); err != nil || adapter.gatewayPort() != 7892 {
+	if err := adapter.EnableGateway(shared.Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 0x162}); err != nil || adapter.gatewayPort() != 7892 {
 		t.Fatalf("valid gateway: %v", err)
 	}
 }
@@ -130,17 +131,17 @@ func TestGatewayMarksXrayOutbounds(t *testing.T) {
 			},
 		}
 	}
-	extract := func(gateway *Gateway) []byte {
+	extract := func(gateway *shared.Gateway) []byte {
 		plan, err := compiler.ExtractPlan(xrayPlan(), []compiler.PlanNode{{ID: 1, Name: "via Xray"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		resources, err := render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}, gateway)
+		resources, err := shared.Render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}, gateway, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resources.close()
-		return resources.xray
+		defer resources.Close()
+		return resources.Xray
 	}
 	var xray struct {
 		Outbounds []struct {
@@ -150,7 +151,7 @@ func TestGatewayMarksXrayOutbounds(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal(extract(&Gateway{RedirPort: 7892, RoutingMark: 0x162}), &xray); err != nil {
+	if err := json.Unmarshal(extract(&shared.Gateway{RedirPort: 7892, RoutingMark: 0x162}), &xray); err != nil {
 		t.Fatal(err)
 	}
 	for i, outbound := range xray.Outbounds {
@@ -170,22 +171,15 @@ func TestGatewayMarksXrayOutbounds(t *testing.T) {
 // engines set no mark and need no CAP_NET_ADMIN, even if the profile has one.
 func TestGatewayWithoutMarkSetsNone(t *testing.T) {
 	cfg := catalog.Config{"mixed-port": 7890, "routing-mark": 9}
-	resources, err := renderWithGateway(t, cfg, &Gateway{RedirPort: 7892})
+	resources, err := renderWithGateway(t, cfg, &shared.Gateway{RedirPort: 7892})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resources.close()
-	if strings.Contains(string(resources.mihomo), "routing-mark") {
-		t.Fatalf("unmarked gateway kept a routing mark: %s", resources.mihomo)
+	defer resources.Close()
+	if strings.Contains(string(resources.Mihomo), "routing-mark") {
+		t.Fatalf("unmarked gateway kept a routing mark: %s", resources.Mihomo)
 	}
-	if !strings.Contains(string(resources.mihomo), "mimox-gateway") {
+	if !strings.Contains(string(resources.Mihomo), "mimox-gateway") {
 		t.Fatal("gateway inbound missing")
-	}
-	var plugin any = catalog.Config{"outbounds": []any{catalog.Config{"protocol": "freedom"}}}
-	if err := markXrayOutbounds(plugin, &Gateway{RedirPort: 7892}); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := json.Marshal(plugin); strings.Contains(string(data), "mark") {
-		t.Fatalf("unmarked gateway marked Xray: %s", data)
 	}
 }

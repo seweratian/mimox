@@ -1,4 +1,4 @@
-package stockengine
+package shared
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/netip"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,23 +23,23 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const loopback = "127.0.0.1"
+const Loopback = "127.0.0.1"
 
-type rendered struct {
-	mihomo, xray []byte
-	mixed        int
+type Rendered struct {
+	Mihomo, Xray []byte
+	Mixed        int
 	excluded     []int
-	controller   string
-	secret       string
-	privPort     int
-	privUser     string
-	privPass     string
-	bindings     catalog.Config
-	endpoints    []socksEndpoint
+	Controller   string
+	Secret       string
+	PrivPort     int
+	PrivUser     string
+	PrivPass     string
+	Bindings     catalog.Config
+	Endpoints    []SOCKSEndpoint
 	reservations []io.Closer
 }
 
-func (r *rendered) close() error {
+func (r *Rendered) Close() error {
 	var err error
 	for _, reservation := range r.reservations {
 		err = errors.Join(err, reservation.Close())
@@ -46,12 +48,11 @@ func (r *rendered) close() error {
 	return err
 }
 
-func render(ctx context.Context, candidate session.Candidate, gateway *Gateway) (*rendered, error) {
-	return renderWith(ctx, candidate, gateway, false, false)
-}
-
-func renderFor(ctx context.Context, candidate session.Candidate, gateway *Gateway, privilegedUpstream bool) (*rendered, error) {
-	return renderWith(ctx, candidate, gateway, false, privilegedUpstream)
+// Render renders candidate for a desktop or router engine with its own
+// loopback controller. The returned reservations hold every allocated port
+// until Close.
+func Render(ctx context.Context, candidate session.Candidate, gateway *Gateway, privilegedUpstream bool) (*Rendered, error) {
+	return render(ctx, candidate, gateway, false, privilegedUpstream)
 }
 
 // Hosted is a deployment rendered for a platform host that runs the stock
@@ -69,27 +70,27 @@ type Hosted struct {
 // at start, as the stock engine's managed options allow. The loopback ports
 // are released on return, as Prepare releases them before Activate.
 func RenderHosted(ctx context.Context, candidate session.Candidate) (Hosted, error) {
-	r, err := renderWith(ctx, candidate, nil, true, false)
+	r, err := render(ctx, candidate, nil, true, false)
 	if err != nil {
 		return Hosted{}, err
 	}
-	if err := r.close(); err != nil {
+	if err := r.Close(); err != nil {
 		return Hosted{}, err
 	}
-	return Hosted{Mihomo: r.mihomo, Xray: r.xray, MixedPort: r.mixed, Secret: r.secret, Bindings: r.bindings}, nil
+	return Hosted{Mihomo: r.Mihomo, Xray: r.Xray, MixedPort: r.Mixed, Secret: r.Secret, Bindings: r.Bindings}, nil
 }
 
-func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted, privilegedUpstream bool) (_ *rendered, err error) {
+func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted, privilegedUpstream bool) (_ *Rendered, err error) {
 	if candidate.PlanID == "" || len(candidate.Unbound) != 0 {
 		return nil, errors.New("semantic plan has missing or conflicting runtime bindings")
 	}
-	r := &rendered{bindings: maps.Clone(candidate.Bindings)}
+	r := &Rendered{Bindings: maps.Clone(candidate.Bindings)}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, r.close())
+			err = errors.Join(err, r.Close())
 		}
 	}()
-	if _, ok := r.bindings["managed.mixed-port"]; !ok {
+	if _, ok := r.Bindings["managed.mixed-port"]; !ok {
 		return nil, errors.New("semantic plan has no mixed-port slot")
 	}
 	in := candidate.Inbounds
@@ -102,9 +103,9 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		}
 		r.excluded = append(r.excluded, gateway.RedirPort, gateway.DNSPort)
 	}
-	r.mixed = in.Mixed
-	if r.mixed == 0 {
-		r.mixed, err = r.reserve(ctx, true)
+	r.Mixed = in.Mixed
+	if r.Mixed == 0 {
+		r.Mixed, err = r.reserve(ctx, true)
 		if err != nil {
 			return nil, err
 		}
@@ -114,30 +115,30 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		if err != nil {
 			return nil, err
 		}
-		r.controller = address(controller)
+		r.Controller = Address(controller)
 		if privilegedUpstream {
 			port, err := r.reserve(ctx, true)
 			if err != nil {
 				return nil, err
 			}
-			user, err := randomToken(12)
+			user, err := RandomToken(12)
 			if err != nil {
 				return nil, err
 			}
-			pass, err := randomToken(16)
+			pass, err := RandomToken(16)
 			if err != nil {
 				return nil, err
 			}
-			r.privPort, r.privUser, r.privPass = port, user, pass
+			r.PrivPort, r.PrivUser, r.PrivPass = port, user, pass
 		}
 	}
-	if r.secret, err = randomToken(32); err != nil {
+	if r.Secret, err = RandomToken(32); err != nil {
 		return nil, err
 	}
-	r.bindings["managed.mixed-port"] = r.mixed
+	r.Bindings["managed.mixed-port"] = r.Mixed
 	for slot, value := range (catalog.Config{"managed.port": in.HTTP, "managed.socks-port": in.SOCKS, "managed.authentication": nil}) {
-		if _, exists := r.bindings[slot]; exists {
-			r.bindings[slot] = value
+		if _, exists := r.Bindings[slot]; exists {
+			r.Bindings[slot] = value
 		}
 	}
 	for _, slot := range slices.Sorted(maps.Keys(candidate.Bindings)) {
@@ -145,8 +146,8 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 			continue
 		}
 		stem := strings.TrimSuffix(slot, ".port")
-		_, hasUser := r.bindings[stem+".user"]
-		_, hasPassword := r.bindings[stem+".pass"]
+		_, hasUser := r.Bindings[stem+".user"]
+		_, hasPassword := r.Bindings[stem+".pass"]
 		if !hasUser || !hasPassword {
 			return nil, errors.New("Xray SOCKS account slots missing")
 		}
@@ -154,19 +155,19 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		if err != nil {
 			return nil, err
 		}
-		user, err := randomToken(16)
+		user, err := RandomToken(16)
 		if err != nil {
 			return nil, err
 		}
-		password, err := randomToken(24)
+		password, err := RandomToken(24)
 		if err != nil {
 			return nil, err
 		}
-		r.bindings[slot], r.bindings[stem+".user"], r.bindings[stem+".pass"] = port, user, password
-		r.endpoints = append(r.endpoints, socksEndpoint{port: port, user: user, password: password})
+		r.Bindings[slot], r.Bindings[stem+".user"], r.Bindings[stem+".pass"] = port, user, password
+		r.Endpoints = append(r.Endpoints, SOCKSEndpoint{Port: port, User: user, Password: password})
 	}
 	plan := compiler.SemanticPlan{ID: candidate.PlanID, Body: candidate.Plan, Bindings: candidate.Bindings}
-	config, err := plan.Materialize(r.bindings)
+	config, err := plan.Materialize(r.Bindings)
 	if err != nil {
 		return nil, fmt.Errorf("materialize runtime configuration: %w", err)
 	}
@@ -174,23 +175,23 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		if err := markXrayOutbounds(plugin, gateway); err != nil {
 			return nil, err
 		}
-		r.xray, err = json.MarshalIndent(plugin, "", "  ")
+		r.Xray, err = json.MarshalIndent(plugin, "", "  ")
 		if err != nil {
 			return nil, fmt.Errorf("encode Xray configuration: %w", err)
 		}
-		actual, err := readSocksEndpoints(r.xray)
+		actual, err := ReadSOCKSEndpoints(r.Xray)
 		if err != nil {
 			return nil, err
 		}
-		if len(actual) != len(r.endpoints) {
+		if len(actual) != len(r.Endpoints) {
 			return nil, errors.New("Xray inbounds do not match the bound SOCKS endpoints")
 		}
 		for _, endpoint := range actual {
-			if !slices.Contains(r.endpoints, endpoint) {
+			if !slices.Contains(r.Endpoints, endpoint) {
 				return nil, errors.New("Xray inbound escaped its owned SOCKS binding")
 			}
 		}
-	} else if len(r.endpoints) != 0 {
+	} else if len(r.Endpoints) != 0 {
 		return nil, errors.New("semantic plan binds Xray but has no Xray configuration")
 	}
 
@@ -208,12 +209,12 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		delete(config, key)
 	}
 	config["allow-lan"] = false
-	config["bind-address"] = loopback
+	config["bind-address"] = Loopback
 	if !hosted {
-		config["external-controller"] = r.controller
-		config["secret"] = r.secret
+		config["external-controller"] = r.Controller
+		config["secret"] = r.Secret
 	}
-	config["mixed-port"] = r.mixed
+	config["mixed-port"] = r.Mixed
 	if dns, ok := config["dns"].(catalog.Config); ok {
 		delete(dns, "listen")
 	}
@@ -223,21 +224,21 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 	if err := renderGateway(config, gateway); err != nil {
 		return nil, err
 	}
-	if err := installInbounds(config, in, r.mixed); err != nil {
+	if err := installInbounds(config, in, r.Mixed); err != nil {
 		return nil, err
 	}
-	if r.privPort != 0 {
+	if r.PrivPort != 0 {
 		// Dedicated authenticated loopback SOCKS5 listener for the Windows
 		// privileged service (mimox-svc); the unauthenticated mixed-port stays
 		// untouched for desktop system proxy users.
 		privListener := catalog.Config{
 			"name":   "mimox-privileged-socks",
 			"type":   "socks",
-			"listen": loopback,
-			"port":   r.privPort,
+			"listen": Loopback,
+			"port":   r.PrivPort,
 			"udp":    true,
 			"users": []any{
-				catalog.Config{"username": r.privUser, "password": r.privPass},
+				catalog.Config{"username": r.PrivUser, "password": r.PrivPass},
 			},
 		}
 		if existing, ok := config["listeners"].([]any); ok {
@@ -258,18 +259,18 @@ func renderWith(ctx context.Context, candidate session.Candidate, gateway *Gatew
 		profile["store-fake-ip"] = true
 	}
 	config["profile"] = profile
-	r.mihomo, err = yaml.Marshal(config)
+	r.Mihomo, err = yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("encode mihomo configuration: %w", err)
 	}
 	return r, nil
 }
 
-func (r *rendered) reserve(ctx context.Context, udp bool) (int, error) {
+func (r *Rendered) reserve(ctx context.Context, udp bool) (int, error) {
 	// Fixed ports may still belong to the previous deployment. Skip them
 	// during allocation and verify their availability only after it stops.
 	for {
-		port, held, err := reservePort(ctx, &net.ListenConfig{}, udp)
+		port, held, err := ReservePort(ctx, &net.ListenConfig{}, udp)
 		r.reservations = append(r.reservations, held...)
 		if err != nil || !slices.Contains(r.excluded, port) {
 			return port, err
@@ -294,7 +295,7 @@ const (
 	randomPortHigh  = 49000
 )
 
-// reservePort binds a loopback port, on UDP as well when udp is set, and
+// ReservePort binds a loopback port, on UDP as well when udp is set, and
 // returns the sockets that hold it. For a shared port it alternates which
 // protocol binds first: Windows excludes port ranges per protocol (Hyper-V,
 // WinNAT), so a TCP port the system picks can sit in a UDP exclusion and
@@ -304,9 +305,9 @@ const (
 // system hands out ports from it in order, so it can keep picking from one
 // block; the later attempts then pick at random below that range, which
 // one step takes out of any block.
-func reservePort(ctx context.Context, lc loopbackListener, udp bool) (int, []io.Closer, error) {
+func ReservePort(ctx context.Context, lc loopbackListener, udp bool) (int, []io.Closer, error) {
 	if !udp {
-		l, err := lc.Listen(ctx, "tcp4", address(0))
+		l, err := lc.Listen(ctx, "tcp4", Address(0))
 		if err != nil {
 			return 0, nil, fmt.Errorf("allocate loopback TCP port: %w", err)
 		}
@@ -331,22 +332,22 @@ func reservePort(ctx context.Context, lc loopbackListener, udp bool) (int, []io.
 			if port, err = randomPort(); err != nil {
 				return 0, nil, fmt.Errorf("allocate shared TCP and UDP loopback port: %w", err)
 			}
-			if tcp, err = lc.Listen(ctx, "tcp4", address(port)); err == nil {
-				if packet, err = lc.ListenPacket(ctx, "udp4", address(port)); err != nil {
+			if tcp, err = lc.Listen(ctx, "tcp4", Address(port)); err == nil {
+				if packet, err = lc.ListenPacket(ctx, "udp4", Address(port)); err != nil {
 					_ = tcp.Close() // a random port is not handed out again anyway
 				}
 			}
 		} else if i%2 == 0 {
-			if tcp, err = lc.Listen(ctx, "tcp4", address(0)); err == nil {
+			if tcp, err = lc.Listen(ctx, "tcp4", Address(0)); err == nil {
 				port = tcp.Addr().(*net.TCPAddr).Port
-				if packet, err = lc.ListenPacket(ctx, "udp4", address(port)); err != nil {
+				if packet, err = lc.ListenPacket(ctx, "udp4", Address(port)); err != nil {
 					held = append(held, tcp)
 				}
 			}
 		} else {
-			if packet, err = lc.ListenPacket(ctx, "udp4", address(0)); err == nil {
+			if packet, err = lc.ListenPacket(ctx, "udp4", Address(0)); err == nil {
 				port = packet.LocalAddr().(*net.UDPAddr).Port
-				if tcp, err = lc.Listen(ctx, "tcp4", address(port)); err != nil {
+				if tcp, err = lc.Listen(ctx, "tcp4", Address(port)); err != nil {
 					held = append(held, packet)
 				}
 			}
@@ -367,14 +368,163 @@ func randomPort() (int, error) {
 	return randomPortLow + int(binary.BigEndian.Uint32(b[:])%(randomPortHigh-randomPortLow)), nil
 }
 
-func address(port int) string {
-	return net.JoinHostPort(loopback, strconv.Itoa(port))
+func Address(port int) string {
+	return net.JoinHostPort(Loopback, strconv.Itoa(port))
 }
 
-func randomToken(bytes int) (string, error) {
+func RandomToken(bytes int) (string, error) {
 	data := make([]byte, bytes)
 	if _, err := rand.Read(data); err != nil {
 		return "", fmt.Errorf("generate private engine binding: %w", err)
 	}
 	return hex.EncodeToString(data), nil
+}
+
+func ProxyPorts(d session.Deployment) []int {
+	ports := []int{d.MixedPort}
+	if d.HTTPPort != 0 {
+		ports = append(ports, d.HTTPPort)
+	}
+	if d.SocksPort != 0 {
+		ports = append(ports, d.SocksPort)
+	}
+	return ports
+}
+
+// Keep local system proxy traffic on loopback. LAN clients use separate
+// authenticated TCP listeners on one private interface, never wildcard UDP.
+func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
+	if in.HTTP != 0 {
+		cfg["port"] = in.HTTP
+	}
+	if in.SOCKS != 0 {
+		cfg["socks-port"] = in.SOCKS
+	}
+	if in.Address == "" && in.User == "" && in.Password == "" {
+		return nil
+	}
+	addr, err := netip.ParseAddr(in.Address)
+	if err != nil || !addr.Is4() || !addr.IsPrivate() || in.User == "" || in.Password == "" {
+		return errors.New("invalid LAN listener settings")
+	}
+	listeners, _ := cfg["listeners"].([]any)
+	for _, entry := range []struct {
+		kind string
+		port int
+	}{{"mixed", mixed}, {"http", in.HTTP}, {"socks", in.SOCKS}} {
+		if entry.port == 0 {
+			continue
+		}
+		listeners = append(listeners, catalog.Config{"name": "mimox-lan-" + entry.kind, "type": entry.kind, "port": entry.port, "listen": in.Address, "udp": false,
+			"users": []any{catalog.Config{"username": in.User, "password": in.Password}}})
+	}
+	cfg["listeners"] = listeners
+	return nil
+}
+
+// CheckLAN checks the requested interface after the old deployment stops.
+// Startup cleanup must not require an old DHCP address to still exist.
+func CheckLAN(ctx context.Context, d session.Deployment) error {
+	if d.LANAddress == "" {
+		return nil
+	}
+	for _, port := range ProxyPorts(d) {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", net.JoinHostPort(d.LANAddress, strconv.Itoa(port)))
+		if err != nil {
+			return fmt.Errorf("LAN TCP listener %d unavailable: %w", port, err)
+		}
+		if err := listener.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Gateway adds the inbound a router gateway redirects to. The same values
+// configure the firewall adapter, so both sides agree without a handshake.
+type Gateway struct {
+	// RedirPort receives TCP redirected by the firewall (all addresses).
+	RedirPort int
+	// DNSPort, when set, serves the profile's DNS on all addresses.
+	DNSPort int
+	// RoutingMark tags mihomo's and Xray's own outbound sockets so the
+	// firewall can exempt them and never loop the proxy back into itself.
+	// Only a takeover of the router's own traffic needs it, and setting it
+	// needs CAP_NET_ADMIN; 0 sets no mark, so a LAN-only gateway engine runs
+	// without privileges.
+	RoutingMark uint32
+}
+
+func (g Gateway) Validate() error {
+	if runtime.GOOS != "linux" {
+		return errors.New("the router gateway inbound is only supported on Linux")
+	}
+	if g.RedirPort < 1 || g.RedirPort > 65535 || g.DNSPort < 0 || g.DNSPort > 65535 || g.DNSPort == g.RedirPort {
+		return errors.New("gateway ports must be distinct and within 1-65535")
+	}
+	if g.RoutingMark > 1<<31-1 {
+		return errors.New("gateway routing mark must be within 0-2147483647")
+	}
+	return nil
+}
+
+// renderGateway adds the gateway inbound after the loopback-only cleanup.
+func renderGateway(config catalog.Config, g *Gateway) error {
+	if g == nil {
+		return nil
+	}
+	config["listeners"] = []any{catalog.Config{
+		"name": "mimox-gateway", "type": "redir", "port": g.RedirPort, "listen": "0.0.0.0",
+	}}
+	// The gateway owns the mark: a profile's own would need privileges too.
+	delete(config, "routing-mark")
+	if g.RoutingMark != 0 {
+		config["routing-mark"] = int(g.RoutingMark)
+	}
+	if g.DNSPort == 0 {
+		return nil
+	}
+	dns, _ := config["dns"].(catalog.Config)
+	if dns == nil || !hasEntries(dns["nameserver"]) {
+		return errors.New("gateway DNS redirect requires the profile to define dns.nameserver")
+	}
+	dns["enable"] = true
+	dns["listen"] = fmt.Sprintf("0.0.0.0:%d", g.DNSPort)
+	return nil
+}
+
+func hasEntries(value any) bool {
+	list, ok := value.([]any)
+	return ok && len(list) != 0
+}
+
+// markXrayOutbounds gives the Xray side process's own sockets the same mark,
+// so redirecting router traffic cannot loop through Xray back into mihomo.
+func markXrayOutbounds(plugin any, g *Gateway) error {
+	if g == nil || g.RoutingMark == 0 {
+		return nil
+	}
+	cfg, ok := plugin.(catalog.Config)
+	if !ok {
+		return errors.New("Xray configuration is not an object")
+	}
+	outbounds, _ := cfg["outbounds"].([]any)
+	for _, item := range outbounds {
+		outbound, ok := item.(catalog.Config)
+		if !ok {
+			return errors.New("Xray outbound is not an object")
+		}
+		stream, _ := outbound["streamSettings"].(catalog.Config)
+		if stream == nil {
+			stream = catalog.Config{}
+			outbound["streamSettings"] = stream
+		}
+		sockopt, _ := stream["sockopt"].(catalog.Config)
+		if sockopt == nil {
+			sockopt = catalog.Config{}
+			stream["sockopt"] = sockopt
+		}
+		sockopt["mark"] = int(g.RoutingMark)
+	}
+	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -274,13 +275,13 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 				Plan:            compiled.Plan,
 				Bindings:        compiled.Bindings,
 				Unbound:         compiled.Unbound,
-				Selections:      compiled.Selections,
+				Selections:      memberNames(compiled.Selections),
 			}
-			rendered, err := render(t.Context(), cand, nil)
+			rendered, err := shared.Render(t.Context(), cand, nil, false)
 			if err != nil {
 				t.Fatalf("render(%s): %v", name, err)
 			}
-			defer func() { _ = rendered.close() }()
+			defer func() { _ = rendered.Close() }()
 
 			workDir := t.TempDir()
 			for _, companion := range []string{"03_provider_nodes.yaml", "03_provider_rules.yaml"} {
@@ -289,12 +290,12 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 				}
 			}
 			cfgPath := filepath.Join(workDir, "rendered.yaml")
-			if err := os.WriteFile(cfgPath, rendered.mihomo, 0o600); err != nil {
+			if err := os.WriteFile(cfgPath, rendered.Mihomo, 0o600); err != nil {
 				t.Fatalf("write rendered yaml: %v", err)
 			}
 			out, err := runMihomoTestCheck(t, mihomoBin, workDir, cfgPath)
 			if err != nil {
-				t.Fatalf("rendered %s failed mihomo -t: %v\noutput:\n%s\nyaml:\n%s", name, err, out, string(rendered.mihomo))
+				t.Fatalf("rendered %s failed mihomo -t: %v\noutput:\n%s\nyaml:\n%s", name, err, out, string(rendered.Mihomo))
 			}
 		})
 	}
@@ -372,14 +373,14 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 
 	t.Run("T01_B5_offline_preview_no_synthetic_global_but_keeps_declared_global", func(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
-		for _, g := range compiled.PolicyGroups(nil) {
+		for _, g := range compiled.PolicyGroups() {
 			if g.Name == "GLOBAL" {
 				t.Fatal("offline PolicyGroups must not synthesize GLOBAL when profile omits it")
 			}
 		}
 		_, _, _, customGlobal := importAndCompileFixture(t, "04_custom_global.yaml")
 		foundDeclaredGlobal := false
-		for _, g := range customGlobal.PolicyGroups(nil) {
+		for _, g := range customGlobal.PolicyGroups() {
 			if g.Name == "GLOBAL" {
 				foundDeclaredGlobal = true
 			}
@@ -408,14 +409,14 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 			Bindings: compiled.Bindings,
 			Unbound:  compiled.Unbound,
 		}
-		rendered, err := render(t.Context(), cand, nil)
+		rendered, err := shared.Render(t.Context(), cand, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = rendered.close() }()
+		defer func() { _ = rendered.Close() }()
 		workDir := t.TempDir()
 		cfgPath := filepath.Join(workDir, "rendered-relay.yaml")
-		if err := os.WriteFile(cfgPath, rendered.mihomo, 0o600); err != nil {
+		if err := os.WriteFile(cfgPath, rendered.Mihomo, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		out, err := runMihomoTestCheck(t, mihomoBin, workDir, cfgPath)
@@ -456,14 +457,14 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 			Bindings: compiled.Bindings,
 			Unbound:  compiled.Unbound,
 		}
-		rendered, err := render(t.Context(), cand, nil)
+		rendered, err := shared.Render(t.Context(), cand, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = rendered.close() }()
+		defer func() { _ = rendered.Close() }()
 		workDir := t.TempDir()
 		cfgPath := filepath.Join(workDir, "rendered-override-relay.yaml")
-		if err := os.WriteFile(cfgPath, rendered.mihomo, 0o600); err != nil {
+		if err := os.WriteFile(cfgPath, rendered.Mihomo, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		out, err := runMihomoTestCheck(t, mihomoBin, workDir, cfgPath)
@@ -497,17 +498,17 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 			Bindings: compiled.Bindings,
 			Unbound:  compiled.Unbound,
 		}
-		// Check both desktop render() and Android RenderHosted().
-		rendered, err := render(t.Context(), cand, nil)
+		// Check both desktop render() and Android shared.RenderHosted().
+		rendered, err := shared.Render(t.Context(), cand, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = rendered.close() }()
-		hosted, err := RenderHosted(t.Context(), cand)
+		defer func() { _ = rendered.Close() }()
+		hosted, err := shared.RenderHosted(t.Context(), cand)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for label, rawYAML := range map[string][]byte{"desktop": rendered.mihomo, "hosted": hosted.Mihomo} {
+		for label, rawYAML := range map[string][]byte{"desktop": rendered.Mihomo, "hosted": hosted.Mihomo} {
 			var doc map[string]any
 			if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
 				t.Fatalf("%s unmarshal: %v", label, err)
@@ -705,4 +706,12 @@ rules:
 			t.Fatalf("A-自动测速 still fixed after UnpinProxy: %q", g.Fixed)
 		}
 	}
+}
+
+func memberNames(intents map[string]compiler.SelectionIntent) map[string]string {
+	out := map[string]string{}
+	for group, intent := range intents {
+		out[group] = intent.Member
+	}
+	return out
 }

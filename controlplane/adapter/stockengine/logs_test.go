@@ -3,10 +3,13 @@ package stockengine
 import (
 	"context"
 	"fmt"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
+	"github.com/seweratian/mimox/controlplane/session"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,7 +28,7 @@ func TestLogStreamPrivateController(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	c := Controller{client: srv.Client(), base: srv.URL, secret: "test"}
+	c := shared.TCPController(session.Deployment{ControllerAddr: strings.TrimPrefix(srv.URL, "http://"), ControllerSecret: "test"})
 	seen := false
 	err := c.StreamLogs(ctx, func(level, msg string) { seen = level == "warning" && msg == "fixture"; cancel() })
 	if !seen || err == nil || ctx.Err() != context.Canceled {

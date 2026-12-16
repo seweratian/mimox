@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"maps"
 	"net"
 	"os"
@@ -38,7 +39,7 @@ type Adapter struct {
 	current *run
 
 	// gateway is fixed before first use; nil keeps every listener loopback.
-	gateway *Gateway
+	gateway *shared.Gateway
 	// privilegedUpstream opens an authenticated loopback SOCKS5 inbound for
 	// Windows mimox-svc without adding authentication to mixed-port.
 	privilegedUpstream bool
@@ -69,7 +70,7 @@ func WithPrivilegedUpstream(enabled bool) func(*Adapter) {
 type run struct {
 	deploy        session.Deployment
 	primary, side *child
-	endpoints     []socksEndpoint
+	endpoints     []shared.SOCKSEndpoint
 	gatewayPort   int
 }
 
@@ -111,11 +112,11 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if err != nil {
 		return session.Deployment{}, fmt.Errorf("stock mihomo unavailable: %w", err)
 	}
-	res, err := renderFor(ctx, candidate, a.gateway, a.privilegedUpstream)
+	res, err := shared.Render(ctx, candidate, a.gateway, a.privilegedUpstream)
 	if err != nil {
 		return session.Deployment{}, err
 	}
-	defer func() { err = errors.Join(err, res.close()) }()
+	defer func() { err = errors.Join(err, res.Close()) }()
 
 	if err := os.MkdirAll(a.home, 0700); err != nil {
 		return session.Deployment{}, err
@@ -123,7 +124,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if err := os.MkdirAll(a.deployments, 0700); err != nil {
 		return session.Deployment{}, err
 	}
-	id, err := randomToken(16)
+	id, err := shared.RandomToken(16)
 	if err != nil {
 		return session.Deployment{}, err
 	}
@@ -139,21 +140,21 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	d := session.Deployment{
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(path, "mihomo.yaml"),
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
-		WorkDir: a.home, MixedPort: res.mixed, ControllerAddr: res.controller, ControllerSecret: res.secret,
-		PrivilegedSocksPort: res.privPort, PrivilegedSocksUser: res.privUser, PrivilegedSocksPass: res.privPass,
-		Bindings: res.bindings, Selections: maps.Clone(candidate.Selections), GroupOrder: slices.Clone(candidate.GroupOrder), ConfigSHA256: artifactDigest(res.mihomo),
+		WorkDir: a.home, MixedPort: res.Mixed, ControllerAddr: res.Controller, ControllerSecret: res.Secret,
+		PrivilegedSocksPort: res.PrivPort, PrivilegedSocksUser: res.PrivUser, PrivilegedSocksPass: res.PrivPass,
+		Bindings: res.Bindings, Selections: maps.Clone(candidate.Selections), GroupOrder: slices.Clone(candidate.GroupOrder), ConfigSHA256: artifactDigest(res.Mihomo),
 	}
-	if err := localhost.WritePrivate(d.ConfigPath, res.mihomo); err != nil {
+	if err := localhost.WritePrivate(d.ConfigPath, res.Mihomo); err != nil {
 		return session.Deployment{}, err
 	}
-	if len(res.xray) > 0 {
+	if len(res.Xray) > 0 {
 		xray, err := executable(a.xray)
 		if err != nil {
 			return session.Deployment{}, fmt.Errorf("stock Xray unavailable: %w", err)
 		}
 		d.XrayPath = filepath.Join(path, "xray.json")
-		d.XraySHA256 = artifactDigest(res.xray)
-		if err := localhost.WritePrivate(d.XrayPath, res.xray); err != nil {
+		d.XraySHA256 = artifactDigest(res.Xray)
+		if err := localhost.WritePrivate(d.XrayPath, res.Xray); err != nil {
 			return session.Deployment{}, err
 		}
 		if err := check(ctx, "Xray", xray, d.WorkDir, "run", "-test", "-c", d.XrayPath); err != nil {
@@ -169,7 +170,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		}
 		return session.Deployment{}, err
 	}
-	if err := res.close(); err != nil {
+	if err := res.Close(); err != nil {
 		return session.Deployment{}, err
 	}
 	return d, nil
@@ -191,13 +192,13 @@ func readArtifact(path, digest string) ([]byte, error) {
 	return data, nil
 }
 
-func (a *Adapter) endpoints(d session.Deployment) ([]socksEndpoint, error) {
+func (a *Adapter) endpoints(d session.Deployment) ([]shared.SOCKSEndpoint, error) {
 	_, idErr := hex.DecodeString(d.ID)
 	_, secretErr := hex.DecodeString(d.ControllerSecret)
 	host, port, addrErr := net.SplitHostPort(d.ControllerAddr)
 	controllerPort, portErr := strconv.Atoi(port)
 	if len(d.ID) != 32 || idErr != nil || len(d.ControllerSecret) != 64 || secretErr != nil ||
-		d.WorkDir != a.home || host != loopback || addrErr != nil || portErr != nil ||
+		d.WorkDir != a.home || host != shared.Loopback || addrErr != nil || portErr != nil ||
 		d.MixedPort < 1 || d.MixedPort > 65535 || controllerPort < 1 || controllerPort > 65535 ||
 		controllerPort == d.MixedPort {
 		return nil, errors.New("invalid owned deployment")
@@ -228,13 +229,13 @@ func (a *Adapter) endpoints(d session.Deployment) ([]socksEndpoint, error) {
 	if err != nil {
 		return nil, fmt.Errorf("verify Xray artifact: %w", err)
 	}
-	endpoints, err := readSocksEndpoints(data)
+	endpoints, err := shared.ReadSOCKSEndpoints(data)
 	if err != nil {
 		return nil, err
 	}
 	for _, endpoint := range endpoints {
-		if endpoint.port == d.MixedPort || endpoint.port == controllerPort ||
-			(d.PrivilegedSocksPort != 0 && endpoint.port == d.PrivilegedSocksPort) {
+		if endpoint.Port == d.MixedPort || endpoint.Port == controllerPort ||
+			(d.PrivilegedSocksPort != 0 && endpoint.Port == d.PrivilegedSocksPort) {
 			return nil, errors.New("deployment listener bindings collide")
 		}
 	}
@@ -281,7 +282,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error
 	if err != nil {
 		return err
 	}
-	if err := CheckLAN(ctx, d); err != nil {
+	if err := shared.CheckLAN(ctx, d); err != nil {
 		return err
 	}
 	if err := portsFree(ctx, d, endpoints, a.gatewayPort()); err != nil {
@@ -326,7 +327,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error
 		return err
 	}
 	for _, group := range slices.Sorted(maps.Keys(d.Selections)) {
-		if err := tcpController(d).Select(ctx, group, d.Selections[group]); err != nil {
+		if err := shared.TCPController(d).Select(ctx, group, d.Selections[group]); err != nil {
 			return fmt.Errorf("restore captured selection: %w", err)
 		}
 	}
@@ -373,13 +374,13 @@ func probeOwnedXray(ctx context.Context, r *run) error {
 	}
 	ports := make([]int, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		ports = append(ports, endpoint.port)
+		ports = append(ports, endpoint.Port)
 	}
 	if err := ownsTCP(r.side.cmd.Process, ports); err != nil {
 		return fmt.Errorf("verify Xray listener ownership: %w", err)
 	}
 	for _, endpoint := range r.endpoints {
-		if err := probeSOCKS(ctx, endpoint); err != nil {
+		if err := shared.ProbeSOCKS(ctx, endpoint); err != nil {
 			return fmt.Errorf("authenticate Xray SOCKS inbound: %w", err)
 		}
 	}
@@ -395,9 +396,9 @@ func verifyMihomoListeners(r *run) error {
 	if err != nil {
 		return err
 	}
-	ports := append(proxyPorts(r.deploy), controller)
+	ports := append(shared.ProxyPorts(r.deploy), controller)
 	if r.deploy.LANAddress != "" {
-		if err := ownsAddress(r.primary.cmd.Process, r.deploy.LANAddress, proxyPorts(r.deploy)); err != nil {
+		if err := ownsAddress(r.primary.cmd.Process, r.deploy.LANAddress, shared.ProxyPorts(r.deploy)); err != nil {
 			return fmt.Errorf("verify LAN listeners: %w", err)
 		}
 	}
@@ -427,12 +428,12 @@ func probeOwnedMihomo(ctx context.Context, r *run) (map[string]string, error) {
 		return nil, err
 	}
 	if r.deploy.PrivilegedSocksPort != 0 {
-		ep := socksEndpoint{
-			port:     r.deploy.PrivilegedSocksPort,
-			user:     r.deploy.PrivilegedSocksUser,
-			password: r.deploy.PrivilegedSocksPass,
+		ep := shared.SOCKSEndpoint{
+			Port:     r.deploy.PrivilegedSocksPort,
+			User:     r.deploy.PrivilegedSocksUser,
+			Password: r.deploy.PrivilegedSocksPass,
 		}
-		if err := probeSOCKS(ctx, ep); err != nil {
+		if err := shared.ProbeSOCKS(ctx, ep); err != nil {
 			return nil, fmt.Errorf("authenticate privileged SOCKS inbound: %w", err)
 		}
 	}
@@ -486,7 +487,7 @@ func (a *Adapter) Select(ctx context.Context, group, member string) error {
 	if _, err := probeOwnedMihomo(ctx, r); err != nil {
 		return err
 	}
-	return tcpController(r.deploy).Select(ctx, group, member)
+	return shared.TCPController(r.deploy).Select(ctx, group, member)
 }
 
 func stopRun(ctx context.Context, r *run) error {

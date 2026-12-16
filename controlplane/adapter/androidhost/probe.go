@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/compiler"
 )
 
@@ -23,7 +23,7 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, url
 	if !ok {
 		return 0, errors.New("probe unavailable")
 	}
-	spec, sidecar, err := stockengine.ProbeOutbound(ctx, r, name)
+	spec, sidecar, err := shared.ProbeOutbound(ctx, r, name)
 	if err != nil {
 		return 0, err
 	}
@@ -75,7 +75,7 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 	if !ok {
 		return "", "", errors.New("probe unavailable")
 	}
-	spec, sidecar, err := stockengine.ProbeOutbound(ctx, r, name)
+	spec, sidecar, err := shared.ProbeOutbound(ctx, r, name)
 	if err != nil {
 		return "", "", err
 	}

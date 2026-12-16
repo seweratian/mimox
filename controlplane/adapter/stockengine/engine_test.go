@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"io"
 	"net"
 	"net/http"
@@ -85,11 +87,11 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resources, err := render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}, nil)
+	resources, err := shared.Render(t.Context(), session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resources.close()
+	defer resources.Close()
 	var mihomo struct {
 		AllowLAN bool   `yaml:"allow-lan"`
 		Mixed    int    `yaml:"mixed-port"`
@@ -105,18 +107,25 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 		}
 		DNS struct{ Listen string }
 	}
-	if err := yaml.Unmarshal(resources.mihomo, &mihomo); err != nil {
+	if err := yaml.Unmarshal(resources.Mihomo, &mihomo); err != nil {
 		t.Fatal(err)
 	}
-	ep := resources.endpoints[0]
-	if mihomo.Control != resources.controller || mihomo.Secret == "" || mihomo.Port != 0 || mihomo.MimoX != nil || mihomo.Select != nil || mihomo.AllowLAN || mihomo.Address != "127.0.0.1" || mihomo.DNS.Listen != "" {
+	ep := resources.Endpoints[0]
+	if mihomo.Control != resources.Controller || mihomo.Secret == "" || mihomo.Port != 0 || mihomo.MimoX != nil || mihomo.Select != nil || mihomo.AllowLAN || mihomo.Address != "127.0.0.1" || mihomo.DNS.Listen != "" {
 		t.Fatalf("headless renderer exposed unscoped listeners or private keys")
 	}
-	if mihomo.Mixed != resources.mixed || mihomo.Mixed == 0 || mihomo.Mixed == ep.port || ep.port == 20000 || ep.user == "check" || ep.password == "check" {
+	if mihomo.Mixed != resources.Mixed || mihomo.Mixed == 0 || mihomo.Mixed == ep.Port || ep.Port == 20000 || ep.User == "check" || ep.Password == "check" {
 		t.Fatal("renderer did not allocate distinct runtime bindings")
 	}
-	var plugin xrayConfig
-	if err := json.Unmarshal(resources.xray, &plugin); err != nil {
+	var plugin struct {
+		Inbounds []struct {
+			Port     int `json:"port"`
+			Settings struct {
+				Accounts []struct{ User, Pass string } `json:"accounts"`
+			} `json:"settings"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal(resources.Xray, &plugin); err != nil {
 		t.Fatal(err)
 	}
 	inbound := plugin.Inbounds[0]
@@ -129,7 +138,7 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 }
 
 func TestUnboundPlanIsRejected(t *testing.T) {
-	_, err := render(t.Context(), session.Candidate{PlanID: "invalid", Unbound: []string{"xray.1.port"}}, nil)
+	_, err := shared.Render(t.Context(), session.Candidate{PlanID: "invalid", Unbound: []string{"xray.1.port"}}, nil, false)
 	if err == nil {
 		t.Fatal("unbound runtime plan was accepted")
 	}
@@ -171,8 +180,8 @@ func TestSOCKSReadinessAuthenticatesOwnedInbound(t *testing.T) {
 		_, err = conn.Write([]byte{1, response})
 		serverResult <- err
 	}()
-	endpoint := socksEndpoint{port: listener.Addr().(*net.TCPAddr).Port, user: "user", password: "pass"}
-	if err = probeSOCKS(t.Context(), endpoint); err != nil {
+	endpoint := shared.SOCKSEndpoint{Port: listener.Addr().(*net.TCPAddr).Port, User: "user", Password: "pass"}
+	if err = shared.ProbeSOCKS(t.Context(), endpoint); err != nil {
 		t.Fatal(err)
 	}
 	if err = <-serverResult; err != nil {
@@ -225,11 +234,11 @@ func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(
 
 	// Opt-in enabled: keeps unauthenticated mixed-port, strips user listeners,
 	// injects one managed loopback SOCKS5 listener with strong credentials.
-	res, err := renderFor(t.Context(), candidate, nil, true)
+	res, err := shared.Render(t.Context(), candidate, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.close()
+	defer res.Close()
 
 	var mihomo struct {
 		AllowLAN       bool  `yaml:"allow-lan"`
@@ -247,10 +256,10 @@ func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(
 			} `yaml:"users"`
 		} `yaml:"listeners"`
 	}
-	if err := yaml.Unmarshal(res.mihomo, &mihomo); err != nil {
+	if err := yaml.Unmarshal(res.Mihomo, &mihomo); err != nil {
 		t.Fatal(err)
 	}
-	if mihomo.AllowLAN || mihomo.MixedPort != res.mixed || len(mihomo.Authentication) != 0 {
+	if mihomo.AllowLAN || mihomo.MixedPort != res.Mixed || len(mihomo.Authentication) != 0 {
 		t.Fatalf("mixed-port or loopback isolation broken: %+v", mihomo)
 	}
 	if len(mihomo.Listeners) != 1 {
@@ -258,11 +267,11 @@ func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(
 	}
 	l := mihomo.Listeners[0]
 	if l.Name != "mimox-privileged-socks" || l.Type != "socks" || l.Listen != "127.0.0.1" || !l.UDP ||
-		l.Port != res.privPort || l.Port == res.mixed || len(l.Users) != 1 {
+		l.Port != res.PrivPort || l.Port == res.Mixed || len(l.Users) != 1 {
 		t.Fatalf("unexpected managed listener: %+v", l)
 	}
 	u := l.Users[0]
-	if u.Username != res.privUser || u.Password != res.privPass ||
+	if u.Username != res.PrivUser || u.Password != res.PrivPass ||
 		!validPrivilegedAccount(u.Username) || !validPrivilegedAccount(u.Password) ||
 		len(u.Username) < 24 || len(u.Password) < 24 {
 		t.Fatalf("invalid privileged credentials: user=%q pass=%q", u.Username, u.Password)
@@ -273,25 +282,25 @@ func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(
 		ID:        "dep-1",
 		PlanID:    plan.ID,
 		ProfileID: 1,
-		MixedPort: res.mixed,
+		MixedPort: res.Mixed,
 	}
 	rawView, err := json.Marshal(view)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(rawView), res.privUser) || strings.Contains(string(rawView), res.privPass) ||
+	if strings.Contains(string(rawView), res.PrivUser) || strings.Contains(string(rawView), res.PrivPass) ||
 		strings.Contains(string(rawView), "privilegedSocks") {
 		t.Fatalf("DeploymentView leaked privileged upstream details: %s", rawView)
 	}
 
 	// Disabled (default): no listeners injected at all.
-	plain, err := renderFor(t.Context(), candidate, nil, false)
+	plain, err := shared.Render(t.Context(), candidate, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer plain.close()
-	if plain.privPort != 0 || plain.privUser != "" || plain.privPass != "" || strings.Contains(string(plain.mihomo), "listeners") {
-		t.Fatalf("disabled privileged upstream rendered a listener: port=%d\n%s", plain.privPort, plain.mihomo)
+	defer plain.Close()
+	if plain.PrivPort != 0 || plain.PrivUser != "" || plain.PrivPass != "" || strings.Contains(string(plain.Mihomo), "listeners") {
+		t.Fatalf("disabled privileged upstream rendered a listener: port=%d\n%s", plain.PrivPort, plain.Mihomo)
 	}
 }
 
@@ -301,18 +310,26 @@ func TestManagedListeners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ports rendered
-	defer ports.close()
+	var held []io.Closer
+	release := func() (err error) {
+		for _, c := range held {
+			err = errors.Join(err, c.Close())
+		}
+		held = nil
+		return err
+	}
+	defer release()
 	next := func() int {
-		port, err := ports.reserve(t.Context(), true)
+		port, ports, err := shared.ReservePort(t.Context(), &net.ListenConfig{}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
+		held = append(held, ports...)
 		return port
 	}
 	in := session.Inbounds{Mixed: next(), HTTP: next(), SOCKS: next(), Address: "192.168.42.123", User: "fixture", Password: "test-only"}
 	candidate := session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Inbounds: in}
-	hosted, err := RenderHosted(t.Context(), candidate)
+	hosted, err := shared.RenderHosted(t.Context(), candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,15 +356,15 @@ func TestManagedListeners(t *testing.T) {
 		}
 	}
 	candidate.Inbounds.Password = ""
-	if _, err := RenderHosted(t.Context(), candidate); err == nil {
+	if _, err := shared.RenderHosted(t.Context(), candidate); err == nil {
 		t.Fatal("accepted missing password")
 	}
 	candidate.Inbounds = in
-	if _, err := render(t.Context(), candidate, &Gateway{RedirPort: in.HTTP}); err == nil {
+	if _, err := shared.Render(t.Context(), candidate, &shared.Gateway{RedirPort: in.HTTP}, false); err == nil {
 		t.Fatal("accepted gateway collision")
 	}
 	if bin := os.Getenv("MIMOX_MIHOMO_BIN"); bin != "" {
-		if err := ports.close(); err != nil {
+		if err := release(); err != nil {
 			t.Fatal(err)
 		}
 		testLiveListeners(t, bin, candidate)
@@ -391,7 +408,7 @@ func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 			user *url.Userinfo
 			ok   bool
 		}{
-			{loopback, nil, true}, {host, nil, false}, {host, url.UserPassword("fixture", "wrong"), false}, {host, url.UserPassword("fixture", "test-only"), true},
+			{shared.Loopback, nil, true}, {host, nil, false}, {host, url.UserPassword("fixture", "wrong"), false}, {host, url.UserPassword("fixture", "test-only"), true},
 		} {
 			proxy := &url.URL{Scheme: tc.scheme, Host: net.JoinHostPort(test.ip, strconv.Itoa(tc.port)), User: test.user}
 			tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
+	"io"
 	"net"
 	"strconv"
 	"time"
@@ -11,27 +13,9 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-// CheckLAN checks the requested interface after the old deployment stops.
-// Startup cleanup must not require an old DHCP address to still exist.
-func CheckLAN(ctx context.Context, d session.Deployment) error {
-	if d.LANAddress == "" {
-		return nil
-	}
-	for _, port := range proxyPorts(d) {
-		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", net.JoinHostPort(d.LANAddress, strconv.Itoa(port)))
-		if err != nil {
-			return fmt.Errorf("LAN TCP listener %d unavailable: %w", port, err)
-		}
-		if err := listener.Close(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // portsFree proves a deployment's loopback listeners, and the fixed gateway
 // inbound when one is configured, can be bound again.
-func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpoint, gateway int) (err error) {
+func portsFree(ctx context.Context, deploy session.Deployment, xray []shared.SOCKSEndpoint, gateway int) (err error) {
 	_, raw, err := net.SplitHostPort(deploy.ControllerAddr)
 	if err != nil {
 		return err
@@ -40,31 +24,35 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpo
 	if err != nil {
 		return err
 	}
-	var reservations rendered
-	defer func() { err = errors.Join(err, reservations.close()) }()
-	ports := append(proxyPorts(deploy), controller)
+	var held []io.Closer
+	defer func() {
+		for _, c := range held {
+			err = errors.Join(err, c.Close())
+		}
+	}()
+	ports := append(shared.ProxyPorts(deploy), controller)
 	if deploy.PrivilegedSocksPort != 0 {
 		ports = append(ports, deploy.PrivilegedSocksPort)
 	}
 	for _, endpoint := range xray {
-		ports = append(ports, endpoint.port)
+		ports = append(ports, endpoint.Port)
 	}
 	for _, port := range ports {
 		if port < 1 || port > 65535 {
 			return errors.New("invalid captured listener port")
 		}
 		lc := &net.ListenConfig{}
-		listener, err := lc.Listen(ctx, "tcp4", address(port))
+		listener, err := lc.Listen(ctx, "tcp4", shared.Address(port))
 		if err != nil {
 			return fmt.Errorf("deployment TCP listener %d is occupied: %w", port, err)
 		}
-		reservations.reservations = append(reservations.reservations, listener)
+		held = append(held, listener)
 		if port != controller && port != deploy.HTTPPort {
-			packet, err := lc.ListenPacket(ctx, "udp4", address(port))
+			packet, err := lc.ListenPacket(ctx, "udp4", shared.Address(port))
 			if err != nil {
 				return fmt.Errorf("deployment UDP listener %d is occupied: %w", port, err)
 			}
-			reservations.reservations = append(reservations.reservations, packet)
+			held = append(held, packet)
 		}
 	}
 	if gateway != 0 {
@@ -72,7 +60,7 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []socksEndpo
 		if err != nil {
 			return fmt.Errorf("gateway TCP listener %d is occupied: %w", gateway, err)
 		}
-		reservations.reservations = append(reservations.reservations, listener)
+		held = append(held, listener)
 	}
 	return nil
 }

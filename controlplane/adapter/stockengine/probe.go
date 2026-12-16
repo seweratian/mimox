@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"io"
 	"net"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -21,36 +21,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
-	"go.yaml.in/yaml/v3"
 )
-
-// ProbeOutbound resolves a standalone node, including the actual authenticated
-// loopback binding for Xray. Never measure a preview placeholder or bypass a chain.
-func ProbeOutbound(ctx context.Context, r compiler.Result, name string) (catalog.Config, []byte, error) {
-	spec := r.ProxySpec(name)
-	if spec == nil || !slices.Contains(r.Nodes, name) || spec["dialer-proxy"] != nil {
-		return nil, nil, errors.New("not a standalone proxy")
-	}
-	if !slices.Contains(r.XrayRunIDs, r.NodeIDByName[name]) {
-		return spec, nil, nil
-	}
-	if r.PlanID == nil {
-		return nil, nil, errors.New("missing probe plan")
-	}
-	hosted, err := RenderHosted(ctx, session.Candidate{PlanID: *r.PlanID, Plan: r.Plan, Bindings: r.Bindings, Unbound: r.Unbound})
-	if err != nil {
-		return nil, nil, err
-	}
-	var cfg catalog.Config
-	if err = yaml.Unmarshal(hosted.Mihomo, &cfg); err != nil {
-		return nil, nil, err
-	}
-	spec = (compiler.Result{Config: cfg}).ProxySpec(name)
-	if spec == nil || spec["type"] != "socks5" || spec["server"] != loopback || len(hosted.Xray) == 0 {
-		return nil, nil, errors.New("invalid probe binding")
-	}
-	return spec, hosted.Xray, nil
-}
 
 // OfflineDelay starts only a private controller and the requested outbound.
 // No user listeners, capture, rules, provider downloads or live session state.
@@ -61,7 +32,7 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, tar
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
-	spec, sidecar, err := ProbeOutbound(ctx, r, name)
+	spec, sidecar, err := shared.ProbeOutbound(ctx, r, name)
 	if err != nil {
 		return 0, err
 	}
@@ -72,7 +43,7 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, tar
 	task := &run{}
 	defer func() { err = errors.Join(err, stopRun(context.WithoutCancel(ctx), task), os.RemoveAll(dir)) }()
 	if len(sidecar) > 0 {
-		task.endpoints, err = readSocksEndpoints(sidecar)
+		task.endpoints, err = shared.ReadSOCKSEndpoints(sidecar)
 		if err != nil {
 			return 0, err
 		}
@@ -96,17 +67,17 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, tar
 	if err != nil {
 		return 0, err
 	}
-	secret, err := randomToken(32)
+	secret, err := shared.RandomToken(32)
 	if err != nil {
 		return 0, err
 	}
-	port, held, err := reservePort(ctx, &net.ListenConfig{}, false)
+	port, held, err := shared.ReservePort(ctx, &net.ListenConfig{}, false)
 	if err != nil {
 		return 0, err
 	}
-	task.deploy = session.Deployment{ControllerAddr: address(port), ControllerSecret: secret}
+	task.deploy = session.Deployment{ControllerAddr: shared.Address(port), ControllerSecret: secret}
 	path := filepath.Join(dir, "probe.json")
-	data, err := json.Marshal(catalog.Config{"external-controller": address(port), "secret": secret, "proxies": []any{spec}})
+	data, err := json.Marshal(catalog.Config{"external-controller": shared.Address(port), "secret": secret, "proxies": []any{spec}})
 	if err == nil {
 		err = localhost.WritePrivate(path, data)
 	}
@@ -117,72 +88,18 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, tar
 	if err != nil {
 		return 0, err
 	}
-	ctl := tcpController(task.deploy)
+	ctl := shared.TCPController(task.deploy)
 	err = waitReady(ctx, "mihomo", task.primary, func(ctx context.Context) error {
 		if err := ownsTCP(task.primary.cmd.Process, []int{port}); err != nil {
 			return err
 		}
-		_, err := ctl.proxies(ctx)
+		_, err := ctl.Selections(ctx)
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return ctl.Delay(ctx, name, target, time.Duration(timeout)*time.Millisecond)
-}
-
-// ProbeChainOutbounds resolves a node and any dialer-proxy front chain it
-// depends on (up to 4 hops), hosting Xray bindings if any hop uses Xray.
-func ProbeChainOutbounds(ctx context.Context, r compiler.Result, name string) ([]catalog.Config, []byte, error) {
-	names := make([]string, 0, 4)
-	seen := map[string]bool{}
-	cur := name
-	needsXray := false
-	for cur != "" {
-		if seen[cur] || len(names) >= 4 {
-			return nil, nil, errors.New("invalid proxy chain")
-		}
-		seen[cur] = true
-		spec := r.ProxySpec(cur)
-		if spec == nil || !slices.Contains(r.Nodes, cur) {
-			return nil, nil, errors.New("proxy not found")
-		}
-		names = append(names, cur)
-		if slices.Contains(r.XrayRunIDs, r.NodeIDByName[cur]) {
-			needsXray = true
-		}
-		next, _ := spec["dialer-proxy"].(string)
-		cur = strings.TrimSpace(next)
-	}
-	source := r
-	var sidecar []byte
-	if needsXray {
-		if r.PlanID == nil {
-			return nil, nil, errors.New("missing probe plan")
-		}
-		hosted, err := RenderHosted(ctx, session.Candidate{PlanID: *r.PlanID, Plan: r.Plan, Bindings: r.Bindings, Unbound: r.Unbound})
-		if err != nil {
-			return nil, nil, err
-		}
-		var cfg catalog.Config
-		if err = yaml.Unmarshal(hosted.Mihomo, &cfg); err != nil {
-			return nil, nil, err
-		}
-		if len(hosted.Xray) == 0 {
-			return nil, nil, errors.New("invalid probe binding")
-		}
-		source = compiler.Result{Config: cfg}
-		sidecar = hosted.Xray
-	}
-	specs := make([]catalog.Config, 0, len(names))
-	for _, n := range names {
-		spec := source.ProxySpec(n)
-		if spec == nil {
-			return nil, nil, errors.New("missing hosted proxy")
-		}
-		specs = append(specs, spec)
-	}
-	return specs, sidecar, nil
 }
 
 var exitTraceEndpoints = []string{
@@ -227,7 +144,7 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 	case <-ctx.Done():
 		return "", "", ctx.Err()
 	}
-	specs, sidecar, err := ProbeChainOutbounds(ctx, r, name)
+	specs, sidecar, err := shared.ProbeChainOutbounds(ctx, r, name)
 	if err != nil {
 		return "", "", err
 	}
@@ -238,7 +155,7 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 	task := &run{}
 	defer func() { err = errors.Join(err, stopRun(context.WithoutCancel(ctx), task), os.RemoveAll(dir)) }()
 	if len(sidecar) > 0 {
-		task.endpoints, err = readSocksEndpoints(sidecar)
+		task.endpoints, err = shared.ReadSOCKSEndpoints(sidecar)
 		if err != nil {
 			return "", "", err
 		}
@@ -262,20 +179,20 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 	if err != nil {
 		return "", "", err
 	}
-	secret, err := randomToken(32)
+	secret, err := shared.RandomToken(32)
 	if err != nil {
 		return "", "", err
 	}
-	ctlPort, ctlHeld, err := reservePort(ctx, &net.ListenConfig{}, false)
+	ctlPort, ctlHeld, err := shared.ReservePort(ctx, &net.ListenConfig{}, false)
 	if err != nil {
 		return "", "", err
 	}
-	mixedPort, mixedHeld, err := reservePort(ctx, &net.ListenConfig{}, false)
+	mixedPort, mixedHeld, err := shared.ReservePort(ctx, &net.ListenConfig{}, false)
 	if err != nil {
 		_ = ctlHeld[0].Close()
 		return "", "", err
 	}
-	task.deploy = session.Deployment{ControllerAddr: address(ctlPort), ControllerSecret: secret}
+	task.deploy = session.Deployment{ControllerAddr: shared.Address(ctlPort), ControllerSecret: secret}
 	path := filepath.Join(dir, "probe.json")
 	proxyList := make([]any, len(specs))
 	for i, sp := range specs {
@@ -283,9 +200,9 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 	}
 	data, err := json.Marshal(catalog.Config{
 		"mixed-port":          mixedPort,
-		"bind-address":        loopback,
+		"bind-address":        shared.Loopback,
 		"mode":                "rule",
-		"external-controller": address(ctlPort),
+		"external-controller": shared.Address(ctlPort),
 		"secret":              secret,
 		"proxies":             proxyList,
 		"rules":               []string{"MATCH," + name},
@@ -300,19 +217,19 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 	if err != nil {
 		return "", "", err
 	}
-	ctl := tcpController(task.deploy)
+	ctl := shared.TCPController(task.deploy)
 	err = waitReady(ctx, "mihomo", task.primary, func(ctx context.Context) error {
 		if err := ownsTCP(task.primary.cmd.Process, []int{ctlPort, mixedPort}); err != nil {
 			return err
 		}
-		_, err := ctl.proxies(ctx)
+		_, err := ctl.Selections(ctx)
 		return err
 	})
 	if err != nil {
 		return "", "", err
 	}
 
-	proxyURL, err := url.Parse(fmt.Sprintf("http://%s", address(mixedPort)))
+	proxyURL, err := url.Parse(fmt.Sprintf("http://%s", shared.Address(mixedPort)))
 	if err != nil {
 		return "", "", err
 	}

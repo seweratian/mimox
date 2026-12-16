@@ -1,4 +1,4 @@
-package stockengine
+package shared
 
 import (
 	"encoding/json"
@@ -58,7 +58,7 @@ func TestUnixControllerAuthenticatesAndReadsBack(t *testing.T) {
 	go server.Serve(l)
 	defer server.Close()
 
-	var status controllerStatusError
+	var status StatusError
 	if _, err := UnixController(socket, "wrong").Selections(t.Context()); !errors.As(err, &status) || status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated request = %v", err)
 	}

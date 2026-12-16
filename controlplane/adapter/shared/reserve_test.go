@@ -1,4 +1,4 @@
-package stockengine
+package shared
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 func TestReservePortSharesTCPAndUDPUnderLoad(t *testing.T) {
 	lc := &net.ListenConfig{}
 	for i := 0; i < 64; i++ {
-		taken, err := lc.ListenPacket(t.Context(), "udp4", address(0))
+		taken, err := lc.ListenPacket(t.Context(), "udp4", Address(0))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +32,7 @@ func TestReservePortSharesTCPAndUDPUnderLoad(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < each; i++ {
-				port, held, err := reservePort(t.Context(), lc, true)
+				port, held, err := ReservePort(t.Context(), lc, true)
 				if err != nil {
 					errs <- err
 					return
@@ -48,12 +48,12 @@ func TestReservePortSharesTCPAndUDPUnderLoad(t *testing.T) {
 					return
 				}
 				// Held means exclusive on both protocols.
-				if l, err := lc.Listen(t.Context(), "tcp4", address(port)); err == nil {
+				if l, err := lc.Listen(t.Context(), "tcp4", Address(port)); err == nil {
 					_ = l.Close()
 					errs <- errors.New("TCP port " + strconv.Itoa(port) + " was free again")
 					return
 				}
-				if p, err := lc.ListenPacket(t.Context(), "udp4", address(port)); err == nil {
+				if p, err := lc.ListenPacket(t.Context(), "udp4", Address(port)); err == nil {
 					_ = p.Close()
 					errs <- errors.New("UDP port " + strconv.Itoa(port) + " was free again")
 					return
@@ -146,7 +146,7 @@ func (f *faultyListener) ListenPacket(ctx context.Context, network, addr string)
 // works, so another order has to.
 func TestReservePortBindsUDPFirstWhenTCPFirstKeepsFailing(t *testing.T) {
 	f := &faultyListener{excludeTCPPicks: errors.New("udp port excluded")}
-	port, held, err := reservePort(t.Context(), f, true)
+	port, held, err := ReservePort(t.Context(), f, true)
 	if err != nil || port == 0 {
 		t.Fatalf("reservePort = %d, %v", port, err)
 	}
@@ -162,7 +162,7 @@ var errExcluded = errors.New("An attempt was made to access a socket in a way fo
 
 func TestReservePortKeepsTheSystemErrorAndClosesWhatItHeld(t *testing.T) {
 	f := &faultyListener{refuseUDPOnPort: errExcluded, refuseTCPOnPort: errExcluded}
-	_, held, err := reservePort(t.Context(), f, true)
+	_, held, err := ReservePort(t.Context(), f, true)
 	if !errors.Is(err, errExcluded) || held != nil {
 		t.Fatalf("reservePort = %v, held %v; want the system error", err, held)
 	}
@@ -172,7 +172,7 @@ func TestReservePortKeepsTheSystemErrorAndClosesWhatItHeld(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err = reservePort(ctx, f, true)
+	_, _, err = ReservePort(ctx, f, true)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled reservePort = %v", err)
 	}
@@ -273,7 +273,7 @@ func (f *fakeNet) ListenPacket(_ context.Context, network, addr string) (net.Pac
 // port below the dynamic range gets out of the block.
 func TestReservePortEscapesContiguousExcludedBlock(t *testing.T) {
 	f := newFakeNet()
-	port, held, err := reservePort(t.Context(), f, true)
+	port, held, err := ReservePort(t.Context(), f, true)
 	if err != nil {
 		t.Fatalf("reservePort = %v", err)
 	}
