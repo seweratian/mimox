@@ -138,3 +138,50 @@ func TestRuntimeMemberRecordsAProviderOnlyWhenUnambiguous(t *testing.T) {
 		t.Fatalf("two providers = %+v", got)
 	}
 }
+
+// The pending contract: only Delete clears a choice. A non-delete entry
+// without member JSON, or with JSON that is no member, is obsolete and
+// leaves the saved choice as it is; a real choice and a real delete apply.
+func TestApplyPendingDeletesOnlyWhenAsked(t *testing.T) {
+	s, store := openPersistenceServer(t)
+	dep := persisterDeployment(t, s, store)
+	p := NewSelectionPersister(store)
+	saved := func() *catalog.Selection {
+		t.Helper()
+		snap, err := store.Snapshot(t.Context(), dep.ProfileID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sel, ok := snap.Selections["Main"]; ok {
+			return &sel
+		}
+		return nil
+	}
+	pending := func(member json.RawMessage, del bool) session.PendingSelectionEntry {
+		t.Helper()
+		snap, err := p.PrepareUnpin(t.Context(), dep, "Main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session.PendingSelectionEntry{ProfileID: dep.ProfileID, Group: "Main", CatalogEpoch: snap.CatalogEpoch, CatalogRevision: snap.CatalogRevision,
+			BaseSelectionVersion: snap.BaseSelectionVersion, MemberJSON: member, Intent: session.SelectionIntent{Member: "DIRECT"}, Delete: del}
+	}
+
+	if status, err := p.ApplyPending(t.Context(), pending(json.RawMessage(`{"builtin":"DIRECT"}`), false)); err != nil || status != session.PendingApplied {
+		t.Fatalf("a choice = %v, %v", status, err)
+	}
+	for name, member := range map[string]json.RawMessage{"no member": nil, "empty": {}, "not JSON": json.RawMessage(`{`), "no member field": json.RawMessage(`{}`)} {
+		if status, err := p.ApplyPending(t.Context(), pending(member, false)); err != nil || status != session.PendingObsolete {
+			t.Fatalf("%s = %v, %v", name, status, err)
+		}
+		if got := saved(); got == nil || got.Member.Builtin == nil || *got.Member.Builtin != "DIRECT" {
+			t.Fatalf("%s changed the saved choice to %+v", name, got)
+		}
+	}
+	if status, err := p.ApplyPending(t.Context(), pending(nil, true)); err != nil || status != session.PendingApplied {
+		t.Fatalf("a delete = %v, %v", status, err)
+	}
+	if got := saved(); got != nil {
+		t.Fatalf("the delete left %+v", got)
+	}
+}

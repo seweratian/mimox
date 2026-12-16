@@ -3,6 +3,7 @@ package shared
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -13,11 +14,14 @@ import (
 )
 
 // replayController holds groups; a Fallback in unhealthy drops its pin.
+// fault, when set, replaces a select: it changes the groups as the engine
+// would and returns what the request returned.
 type replayController struct {
 	groups    map[string]session.ObservedGroup
 	unhealthy map[string]bool
 	providers map[string]ProviderStatus
 	readErr   error
+	fault     func(c *replayController, group, member string) error
 	selects   []string
 	updates   []string
 }
@@ -46,6 +50,9 @@ func (c *replayController) Groups(context.Context) (map[string]session.ObservedG
 
 func (c *replayController) Select(_ context.Context, group, member string) error {
 	c.selects = append(c.selects, group)
+	if c.fault != nil {
+		return c.fault(c, group, member)
+	}
 	g := c.groups[group]
 	if g.Type == "Selector" {
 		g.Now = member
@@ -54,7 +61,7 @@ func (c *replayController) Select(_ context.Context, group, member string) error
 	}
 	c.groups[group] = g
 	if g.Type != "Selector" && g.Fixed != member {
-		return errors.New("mihomo selection did not match the requested member")
+		return ErrSelectionNotApplied // as Controller.Select reads it back
 	}
 	return nil
 }
@@ -120,6 +127,80 @@ func TestReplayRules(t *testing.T) {
 	c.readErr = errors.New("connection refused")
 	if _, err := Replay(t.Context(), c, d); err == nil {
 		t.Fatal("a failed read was reported as stale selections")
+	}
+}
+
+// A select whose request failed is decided by what the engine runs, read
+// once: a pin the engine shows is applied, a group or member that went
+// away is stale, a pin mihomo accepted and dropped is fixed_unhealthy, and
+// anything else, or a failed read, stays an error.
+func TestReplayClassifiesAFailedSelectByTheEngineState(t *testing.T) {
+	timeout := fmt.Errorf("set mihomo selection: %w", context.DeadlineExceeded)
+	backup := func() map[string]session.ObservedGroup {
+		return map[string]session.ObservedGroup{"Backup": {Type: "Fallback", Now: "HK", All: []string{"HK", "JP"}}}
+	}
+	pin := func(member string) func(*replayController, string, string) {
+		return func(c *replayController, group, _ string) {
+			g := c.groups[group]
+			g.Fixed = member
+			c.groups[group] = g
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		engine  func(c *replayController, group, member string) // what the engine did
+		err     error                                           // what the request returned
+		readErr error
+		applied map[string]session.SelectionIntent
+		warning string
+		fails   bool
+		fixed   string // the engine's pin afterwards
+	}{
+		{name: "A timed out but applied", engine: pin("JP"), err: timeout,
+			applied: map[string]session.SelectionIntent{"Backup": {Member: "JP", Fixed: true}}, fixed: "JP"},
+		{name: "B accepted and dropped by the health check", engine: pin(""), err: ErrSelectionNotApplied,
+			applied: map[string]session.SelectionIntent{"Backup": {Member: "JP"}}, warning: "fixed_unhealthy"},
+		{name: "B' timed out with no pin is not a health check", engine: pin(""), err: timeout, fails: true},
+		{name: "C group gone", engine: func(c *replayController, group, _ string) { delete(c.groups, group) }, err: StatusError(404),
+			applied: map[string]session.SelectionIntent{}, warning: "group_missing"},
+		{name: "D member gone", engine: func(c *replayController, group, _ string) {
+			g := c.groups[group]
+			g.All = []string{"HK"}
+			c.groups[group] = g
+		}, err: StatusError(400), applied: map[string]session.SelectionIntent{}, warning: "member_missing"},
+		{name: "E pinned to another member", engine: pin("HK"), err: ErrSelectionNotApplied, fails: true, fixed: "HK"},
+		{name: "F read fails", engine: pin("JP"), err: timeout, readErr: errors.New("connection refused"), fails: true, fixed: "JP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &replayController{groups: backup()}
+			d := session.Deployment{Selections: map[string]session.SelectionIntent{"Backup": {Member: "JP", Fixed: true}}}
+			c.fault = func(c *replayController, group, member string) error {
+				tc.engine(c, group, member)
+				c.readErr = tc.readErr // the read after the failed request
+				return tc.err
+			}
+			res, err := Replay(t.Context(), c, d)
+			if tc.fails {
+				if err == nil || !errors.Is(err, tc.err) {
+					t.Fatalf("err = %v, want one wrapping %v", err, tc.err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.fails && !reflect.DeepEqual(res.AppliedSelections, tc.applied) {
+				t.Fatalf("applied = %+v, want %+v", res.AppliedSelections, tc.applied)
+			}
+			var want []session.SelectionWarning
+			if tc.warning != "" {
+				want = []session.SelectionWarning{{Group: "Backup", Member: "JP", Fixed: true, Code: "SelectionStale", Reason: tc.warning}}
+			}
+			if !reflect.DeepEqual(res.Warnings, want) {
+				t.Fatalf("warnings = %+v, want %+v", res.Warnings, want)
+			}
+			if g, ok := c.groups["Backup"]; ok && g.Fixed != tc.fixed {
+				t.Fatalf("engine pin = %q, want %q", g.Fixed, tc.fixed)
+			}
+		})
 	}
 }
 

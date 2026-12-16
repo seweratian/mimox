@@ -2,6 +2,7 @@ package shared
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -85,13 +86,33 @@ func Replay(ctx context.Context, c ProviderController, d session.Deployment) (se
 		}
 		applied := session.SelectionIntent{Member: intent.Member, Fixed: g.Type != "Selector"}
 		if err := c.Select(ctx, name, intent.Member); err != nil {
-			// A Fallback drops a pin on a member that fails its health check.
+			// What the engine runs decides, not the request: a request that
+			// timed out may have been applied.
 			after, readErr := c.Groups(ctx)
-			if readErr != nil || g.Type != "Fallback" || after[name].Fixed != "" {
+			if readErr != nil {
+				return res, fmt.Errorf("restore selection of %q: %w", name, errors.Join(err, readErr))
+			}
+			now, shown := after[name], after[name].Fixed
+			if now.Type == "Selector" {
+				shown = now.Now
+			}
+			switch {
+			case now.Type == "":
+				warn("SelectionStale", "group_missing", nil)
+				continue
+			case !slices.Contains(now.All, intent.Member):
+				warn("SelectionStale", "member_missing", nil)
+				continue
+			case shown == intent.Member:
+				// Applied although the request failed.
+			case now.Type == "Fallback" && now.Fixed == "" && errors.Is(err, ErrSelectionNotApplied):
+				// mihomo accepted the pin (204) and dropped it at once: a
+				// Fallback pin on a member that fails its health check.
+				applied.Fixed = false
+				warn("SelectionStale", "fixed_unhealthy", nil)
+			default:
 				return res, fmt.Errorf("restore selection of %q: %w", name, err)
 			}
-			applied.Fixed = false
-			warn("SelectionStale", "fixed_unhealthy", nil)
 		}
 		res.AppliedSelections[name] = applied
 	}

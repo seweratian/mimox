@@ -59,13 +59,12 @@ var pendingStatus = map[catalog.PendingResult]session.PendingApplyStatus{
 }
 
 func (p selectionPersister) ApplyPending(ctx context.Context, e session.PendingSelectionEntry) (session.PendingApplyStatus, error) {
-	member := e.MemberJSON
-	if e.Delete {
-		member = nil
-	}
-	w, err := selectionWrite(e.ProfileID, e.Group, e.CatalogEpoch, e.CatalogRevision, e.BaseSelectionVersion, member, e.Intent.Fixed)
-	if err != nil {
-		return session.PendingObsolete, nil // it can never be stored
+	w := selectionDelete(e.ProfileID, e.Group, e.CatalogEpoch, e.CatalogRevision, e.BaseSelectionVersion)
+	if !e.Delete {
+		var err error
+		if w, err = selectionWrite(e.ProfileID, e.Group, e.CatalogEpoch, e.CatalogRevision, e.BaseSelectionVersion, e.MemberJSON, e.Intent.Fixed); err != nil {
+			return session.PendingObsolete, nil // no member it could store: never a delete
+		}
 	}
 	result, err := p.store.ApplyPendingSelection(ctx, w)
 	if errors.Is(err, catalog.ErrInvalidEdit) {
@@ -79,13 +78,10 @@ func selectionDelete(profileID int64, group string, epoch session.Counter, revis
 	return catalog.SelectionWrite{ProfileID: profileID, Group: group, Base: catalog.SelectionBase{Epoch: int64(epoch), Revision: revision, Version: version}}
 }
 
-// selectionWrite rebuilds a catalog write from a snapshot; no member JSON
-// means a delete.
+// selectionWrite rebuilds the catalog write of a choice from a snapshot.
+// The member JSON is required: only selectionDelete clears a choice.
 func selectionWrite(profileID int64, group string, epoch session.Counter, revision string, version int64, member json.RawMessage, fixed bool) (catalog.SelectionWrite, error) {
 	w := selectionDelete(profileID, group, epoch, revision, version)
-	if len(member) == 0 {
-		return w, nil
-	}
 	var m catalog.Member
 	if err := json.Unmarshal(member, &m); err != nil {
 		return w, fmt.Errorf("%w: %v", session.ErrSelectionRejected, err)

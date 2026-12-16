@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -410,5 +411,28 @@ rules:
 	}
 	if groups, err = shared.TCPController(dep).Groups(ctx); err != nil || groups["GLOBAL"].Now != "Local" {
 		t.Fatalf("restored GLOBAL = %+v, %v", groups["GLOBAL"], err)
+	}
+}
+
+// Fallback replay on real stock mihomo: a saved pin on a member that fails
+// its health check is accepted by the controller (204), URL-tested and
+// dropped, so Replay reports fixed_unhealthy and runs the group
+// automatically; a pin on a member that cannot be tested is never applied.
+func TestPhase3StockEngineFallbackReplayOfAnUnhealthyPin(t *testing.T) {
+	_, dep, res := startPhase3(t, `
+proxies:
+  - {name: Dead, type: ss, server: 127.0.0.1, port: 9, cipher: aes-128-gcm, password: p}
+proxy-groups:
+  - {name: Backup, type: fallback, url: "http://127.0.0.1:9/generate_204", interval: 0, proxies: [DIRECT, Dead]}
+rules:
+  - MATCH,Backup
+`, map[string]session.SelectionIntent{"Backup": {Member: "Dead", Fixed: true}})
+	want := []session.SelectionWarning{{Group: "Backup", Member: "Dead", Fixed: true, Code: "SelectionStale", Reason: "fixed_unhealthy"}}
+	if !reflect.DeepEqual(res.Warnings, want) || res.AppliedSelections["Backup"] != (session.SelectionIntent{Member: "Dead"}) {
+		t.Fatalf("replay = %+v", res)
+	}
+	groups, err := shared.TCPController(dep).Groups(t.Context())
+	if err != nil || groups["Backup"].Fixed != "" {
+		t.Fatalf("engine Backup = %+v, %v", groups["Backup"], err)
 	}
 }
