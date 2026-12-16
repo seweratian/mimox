@@ -137,13 +137,15 @@ func TestUserRuleScopeAndSource(t *testing.T) {
 	if err != nil || len(snap.Layers.PrependRules) != 1 || snap.Layers.PrependRules[0] != b.Raw || len(snap.Layers.AppendRules) != 1 || len(snap.Layers.Rules) != 1 {
 		t.Fatal(snap.Layers, err)
 	}
-	for _, raw := range []string{"", "MATCH,", "DOMAIN,,DIRECT", "BAD,x,DIRECT", "DOMAIN,x,DIRECT\n", "IP-CIDR,bad,REJECT", "DST-PORT,65536,DIRECT", "DST-PORT,80-10,DIRECT", "AND,((NETWORK,tcp)),DIRECT", "DOMAIN,x,DIRECT,extra"} {
+	for _, raw := range []string{"", "MATCH,", "MATCH,a,b", "DOMAIN,,DIRECT", "DOMAIN,x", "DOMAIN,x,", "DOMAIN,x,DIRECT\n", ",x,DIRECT"} {
 		r.Raw = raw
 		if _, err := s.SaveUserRule(ctx, r); !errors.Is(err, ErrInvalidEdit) {
 			t.Error(raw, err)
 		}
 	}
-	for _, raw := range []string{"MATCH,DIRECT", "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve", "AND,((NETWORK,tcp),(DOMAIN,test)),DIRECT"} {
+	for _, raw := range []string{"MATCH,DIRECT", "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve", "AND,((NETWORK,tcp),(DOMAIN,test)),DIRECT",
+		// Well formed; whether they mean anything is mihomo's to say (§5.3 ⑤).
+		"NEW-TYPE,x,DIRECT", "IP-CIDR,bad,REJECT", "DST-PORT,65536,DIRECT", "AND,((NETWORK,tcp)),DIRECT", "DOMAIN,x,DIRECT,extra"} {
 		if !ValidUserRule(raw) {
 			t.Error(raw)
 		}
@@ -238,17 +240,6 @@ func TestProcessRuleNameAndTarget(t *testing.T) {
 		rows, err := s.ProcessRules(ctx)
 		if err != nil || len(rows) != 1 || rows[0].TargetProfileID != nil || rows[0].TargetGroup != nil {
 			t.Fatal(action, rows, err)
-		}
-	}
-}
-
-func TestRulePortBounds(t *testing.T) {
-	for _, kind := range []string{"SRC-PORT", "DST-PORT", "IN-PORT"} {
-		for ports, want := range map[string]bool{"0": false, "0-80": false, "80/0": false, "1-0": false, "65536": false, "1-65535": true, "1/65535": true} {
-			raw := kind + "," + ports + ",DIRECT"
-			if ValidUserRule(raw) != want {
-				t.Error(raw)
-			}
 		}
 	}
 }

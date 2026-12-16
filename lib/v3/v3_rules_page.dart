@@ -738,29 +738,18 @@ class _EditorState extends State<_RuleEditor> {
   );
 }
 
+/// The form of a hand-written rule, as the daemon checks it: one line, a
+/// type, a payload unless MATCH, and a target, with trailing `no-resolve` /
+/// `src` options. What the type, payload and target mean is the engine's to
+/// check when the profile is deployed.
 bool validRuleText(String raw) {
   if (RegExp(r'[\x00-\x1f\x7f\u2028\u2029]').hasMatch(raw)) return false;
-  final parts = raw.split(',').map((v) => v.trim()).toList();
-  if (parts.any((p) => p.isEmpty)) return false;
-  final kind = parts.first.toUpperCase();
-  if (kind == 'MATCH') return parts.length == 2;
-  if (parts.length < 3) return false;
-  if (kind == 'NETWORK' && !['tcp', 'udp'].contains(parts[1].toLowerCase())) {
-    return false;
+  final parts = raw.trim().split(',');
+  while (parts.length > 2 &&
+      const ['no-resolve', 'src'].contains(parts.last.trim())) {
+    parts.removeLast();
   }
-  if (!['AND', 'OR', 'NOT'].contains(kind) &&
-      parts.skip(3).any((opt) => opt != 'src' && opt != 'no-resolve')) {
-    return false;
-  }
-
-  if (const ['DST-PORT', 'SRC-PORT', 'IN-PORT'].contains(kind)) {
-    for (final range in parts[1].split('/')) {
-      if (!RegExp(r'^\d+(-\d+)?$').hasMatch(range)) return false;
-      final ends = range.split('-');
-      final lo = int.tryParse(ends.first) ?? 0,
-          hi = int.tryParse(ends.last) ?? 0;
-      if (ends.length > 2 || lo < 1 || hi > 65535 || lo > hi) return false;
-    }
-  }
-  return true;
+  if (parts.any((p) => p.trim().isEmpty)) return false;
+  if (parts.first.trim().toUpperCase() == 'MATCH') return parts.length == 2;
+  return parts.length >= 3;
 }

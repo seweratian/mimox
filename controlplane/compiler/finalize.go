@@ -19,42 +19,18 @@ func (g *generation) finalize(config catalog.Config) {
 		}
 	}
 	g.config = config
-	groups := objectNames(config["proxy-groups"])
-	groupNames := map[string]bool{}
-	for _, name := range groups {
-		groupNames[name] = true
-	}
-	targets := map[string]bool{}
-	for _, name := range append(objectNames(config["proxies"]), groups...) {
-		if targets[name] || policy.Builtin(name) {
+	// Names must stay unique: the compiled plan maps each name back to one
+	// node or group. Members, empty groups, cycles and rule targets after
+	// the overrides are mihomo's to check.
+	seen := map[string]bool{}
+	for _, name := range append(objectNames(config["proxies"]), objectNames(config["proxy-groups"])...) {
+		if seen[name] || policy.Builtin(name) {
 			g.fail("名称「%s」重复", name)
 		}
-		targets[name] = true
+		seen[name] = true
 	}
-	edges := map[string][]string{}
-	for _, raw := range listOf(config["proxy-groups"]) {
-		spec := asMap(raw)
-		if spec == nil {
-			continue
-		}
-		name := dartString(spec["name"])
-		members := stringsOf(spec["proxies"])
-		edges[name] = nil
-		for _, member := range members {
-			if groupNames[member] {
-				edges[name] = append(edges[name], member)
-			}
-			if !policy.Builtin(member) && !targets[member] {
-				g.fail("策略组「%s」引用了不存在的「%s」", name, member)
-			}
-		}
-		if len(members) == 0 && !dynamicMembers(spec) {
-			g.fail("策略组「%s」为空", name)
-		}
-	}
-	g.checkCycles(groups, edges)
 	g.out.MatchTarget = nil
-	g.checkRules(stringsOf(config["rules"]), targets, finalLayer)
+	g.checkRules(stringsOf(config["rules"]), finalLayer)
 }
 
 func byProxyName(config catalog.Config) map[string]catalog.Config {

@@ -56,7 +56,7 @@ proxy-groups:
   - {name: Group, type: select, proxies: [Fixture]}
 rules: [MATCH,Group]
 `
-	invalid := strings.ReplaceAll(valid, "proxies: [Fixture]", "proxies: [Missing]")
+	invalid := strings.ReplaceAll(valid, "proxies: [Fixture]", "proxies: [Fixture") // not YAML
 	reqBody, _ := json.Marshal(ImportRequest{Name: "broken", Content: []byte(invalid)})
 	req := httptest.NewRequest(http.MethodPost, "/v1/profiles/import", bytes.NewReader(reqBody))
 	req.Header.Set("Authorization", "Bearer test-token")
@@ -122,7 +122,7 @@ rules: ["MATCH,Group"]
 	subscription := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := valid
 		if broken.Load() {
-			body = strings.ReplaceAll(valid, "proxies: [Fixture]", "proxies: [Missing]")
+			body = strings.ReplaceAll(valid, "proxies: [Fixture]", "proxies: [Fixture") // not YAML
 		}
 		_, _ = w.Write([]byte(body))
 	}))

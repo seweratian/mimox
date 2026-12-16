@@ -111,14 +111,28 @@ void main() {
   });
   tearDown(() => c.dispose());
   test('rule boundaries and folder patterns', () {
-    for (final type in ['SRC-PORT', 'DST-PORT', 'IN-PORT']) {
-      expect(validRuleText('$type,0,DIRECT'), isFalse);
-      expect(validRuleText('$type,1-65535,DIRECT'), isTrue);
-      expect(validRuleText('$type,65536,DIRECT'), isFalse);
+    // The form only, as the daemon checks it; meaning is the engine's.
+    for (final raw in [
+      '',
+      'NETWORK',
+      'MATCH,',
+      'MATCH,a,b',
+      'DOMAIN,,DIRECT',
+      'DOMAIN,x',
+      'A\nB,x,DIRECT',
+    ]) {
+      expect(validRuleText(raw), isFalse, reason: raw);
     }
-    expect(validRuleText('NETWORK'), isFalse);
-    expect(validRuleText('NETWORK,icmp,DIRECT'), isFalse);
-    expect(validRuleText('NETWORK,udp,DIRECT'), isTrue);
+    for (final raw in [
+      'MATCH,DIRECT',
+      'NETWORK,udp,DIRECT',
+      'DST-PORT,65536,DIRECT',
+      'NEW-TYPE,x,DIRECT',
+      'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
+      'AND,((NETWORK,tcp),(DOMAIN,test)),DIRECT',
+    ]) {
+      expect(validRuleText(raw), isTrue, reason: raw);
+    }
     expect(folderPattern(r'C:\Games\'), r'C:\Games\*');
     expect(
       const V3Rule(

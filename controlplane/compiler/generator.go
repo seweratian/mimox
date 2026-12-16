@@ -158,14 +158,7 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	}
 	resolved := g.groups(groups, in.additions, names, stale)
 	rules := policy.AppendRules(append(append([]string{}, in.layers.PrependRules...), in.layers.Rules...), in.layers.AppendRules)
-	targets := map[string]bool{}
-	for n := range names {
-		targets[n] = true
-	}
-	for _, n := range g.out.NameByNodeID {
-		targets[n] = true
-	}
-	g.checkRules(rules, targets, staticLayer)
+	g.checkRules(rules, staticLayer)
 
 	m := in.managed
 	cfg := withoutManaged(in.baseExtra)
@@ -330,19 +323,12 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 			g.warn(userLayer, "%d 个加入的节点所在的策略组已不存在，暂时放进「%s」，请重新选择目标组", len(orphaned), name)
 		}
 	}
+	// Whether a member exists, a group is empty or groups form a cycle is
+	// mihomo's to decide when it checks the config (-t / bridge.Validate).
 	out := []any{}
-	order := []string{}
-	edges := map[string][]string{}
 	for _, row := range groups {
 		name := row.Name
-		order = append(order, name)
-		edges[name] = nil
 		members := []string{}
-		for _, m := range row.Members {
-			if m.Group != nil {
-				edges[name] = append(edges[name], *m.Group)
-			}
-		}
 		kind := text(row.Spec["type"])
 		automatic := kind == "url-test" || kind == "fallback" || kind == "load-balance"
 		seen := map[string]bool{}
@@ -358,10 +344,6 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 			}
 			member, _ := g.memberName(ref)
 			if member == "" {
-				return
-			}
-			if ref.Group != nil && !names[member] {
-				g.fail("策略组「%s」引用了不存在的策略组「%s」", name, member)
 				return
 			}
 			if member != name && !seen[member] {
@@ -383,9 +365,6 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 				add(a.Member)
 			}
 		}
-		if len(members) == 0 && !dynamicMembers(row.Spec) {
-			g.fail("策略组「%s」为空", name)
-		}
 		spec := copyMap(row.Spec)
 		delete(spec, "proxies")
 		spec["name"], spec["type"] = name, row.Spec["type"]
@@ -394,7 +373,6 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 		}
 		out = append(out, spec)
 	}
-	g.checkCycles(order, edges)
 	return out
 }
 
@@ -420,40 +398,12 @@ func dynamicMembers(spec catalog.Config) bool {
 	return len(listOf(spec["use"])) > 0 || spec["include-all"] == true || spec["include-all-proxies"] == true || spec["include-all-providers"] == true
 }
 
-func (g *generation) checkCycles(order []string, edges map[string][]string) {
-	state := map[string]int{}
-	var visit func(string, []string) bool
-	visit = func(n string, path []string) bool {
-		switch state[n] {
-		case 2:
-			return false
-		case 1:
-			g.fail("策略组循环引用：%s", strings.Join(append(path, n), " → "))
-			return true
-		}
-		state[n] = 1
-		for _, next := range edges[n] {
-			if visit(next, append(path, n)) {
-				return true
-			}
-		}
-		state[n] = 2
-		return false
-	}
-	for _, n := range order {
-		if visit(n, nil) {
-			return
-		}
-	}
-}
-
-func (g *generation) checkRules(rules []string, targets map[string]bool, layer string) {
+// checkRules records the MATCH target and warns of rules after it. A rule
+// whose target does not exist is mihomo's to reject.
+func (g *generation) checkRules(rules []string, layer string) {
 	terminal := -1
 	for i, rule := range rules {
 		target := policy.RuleTarget(rule)
-		if target != nil && !policy.Builtin(*target) && !targets[*target] {
-			g.fail("规则 #%d「%s」的目标「%s」不存在", i+1, rule, *target)
-		}
 		if terminal < 0 && policy.Terminal(rule) {
 			terminal = i
 			g.out.MatchTarget = target
