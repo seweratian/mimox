@@ -622,8 +622,10 @@ rules:
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	if compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
-		t.Fatalf("unbound subscription status = %q, want unset", compiled.PrimaryGroupStatus)
+	// No primary group saved: the select group the first MATCH targets is
+	// the automatic one (V2.3 §3.1).
+	if compiled.PrimaryGroup != "C-外层分流" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
+		t.Fatalf("unsaved primary group = %q (%q), want the MATCH target C-外层分流 (auto)", compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
 	}
 
 	adapter, err := New(t.TempDir(), mihomoBin, "")
