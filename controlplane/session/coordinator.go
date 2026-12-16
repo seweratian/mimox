@@ -655,11 +655,9 @@ func makeFault(code, stage string, err error) *Fault {
 	if err == nil {
 		return nil
 	}
-	text := err.Error()
-	if len(text) > 2048 {
-		text = text[:2048]
-	}
-	return &Fault{Code: code, Stage: stage, Message: text}
+	// Every fault reaches receipts, the journal and the API: whatever
+	// wrapped the error, no credential it echoes goes further.
+	return &Fault{Code: code, Stage: stage, Message: clip(SanitizeEngineMessage(err.Error()), 2048)}
 }
 
 func view(d *Deployment) *DeploymentView {

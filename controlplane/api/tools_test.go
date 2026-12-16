@@ -61,10 +61,12 @@ rules:
 `
 
 func TestDiagnosticFailureAllowlist(t *testing.T) {
-	f := session.Fault{Code: "DeployFailed", Stage: "preflight", Message: "mihomo configuration check: proxy[12]: secret"}
-	d := diagnosticFailure(&f)
-	if d["engine"] != "mihomo" || d["reason"] != "proxy[12]" || d["stage"] != "preflight" || len(d) != 4 {
-		t.Fatal(d)
+	for _, reason := range []string{"proxy[12]", "dns-config", "relay-unsupported", "unknown"} {
+		f := session.Fault{Code: "DeployFailed", Stage: "preflight", Message: "mihomo configuration check: " + reason + ": secret"}
+		d := diagnosticFailure(&f)
+		if d["engine"] != "mihomo" || d["reason"] != reason || d["stage"] != "preflight" || len(d) != 4 {
+			t.Fatal(d)
+		}
 	}
 	if d := diagnosticFailure(&session.Fault{Code: "secret", Stage: "secret", Message: "secret"}); len(d) != 0 {
 		t.Fatal(d)
@@ -138,9 +140,10 @@ type logsStub struct {
 }
 
 func (f logsStub) StreamLogs(ctx context.Context, id string, emit func(string, string)) error {
-	for range 300 {
+	for range 299 {
 		emit("info", "event")
 	}
+	emit("warning", `[Provider] P pull error: Get "https://alice:p4ss-word@sub.example.com/x?token=abc123def": EOF`)
 	close(f.sent)
 	<-ctx.Done()
 	return ctx.Err()
@@ -186,5 +189,8 @@ func TestLogsAndConfiguredProbe(t *testing.T) {
 	call(t, srv, "GET", "/v1/session/logs?after=299", nil, 200, &page)
 	if len(page.Entries) != 1 || page.Reset || page.Entries[0].Seq != 300 {
 		t.Fatal("bad cursor")
+	}
+	if msg := page.Entries[0].Message; strings.Contains(msg, "p4ss-word") || strings.Contains(msg, "abc123def") || !strings.Contains(msg, "sub.example.com/x") {
+		t.Fatalf("log entry not sanitized: %q", msg)
 	}
 }

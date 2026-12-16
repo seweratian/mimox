@@ -50,6 +50,12 @@ String v3ErrorText(String error) {
       };
       return tr('Mihomo 校验失败，请检查第 {0} 项{1}。', [int.parse(index[2]!) + 1, kind]);
     }
+    if (error.contains('check: relay-unsupported:')) {
+      return tr('配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。');
+    }
+    if (error.contains('check: dns-config:')) {
+      return tr('DNS 配置无效，请检查订阅或覆写中的 dns 设置。');
+    }
     if (error.contains('check: geodata:')) return tr('地理数据库异常，请在设置中更新地理数据。');
     if (error.contains('check: rule-provider:')) {
       return tr('规则集加载失败，请检查规则来源及网络。');

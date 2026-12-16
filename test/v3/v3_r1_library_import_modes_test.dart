@@ -1053,6 +1053,18 @@ void main() {
         tr('Mihomo 校验失败，请检查第 {0} 项{1}。', [3, tr('节点')]),
       );
       expect(
+        v3ErrorText(
+          'DeployFailed: mihomo configuration check: relay-unsupported: proxy group[0]: relay type was removed',
+        ),
+        tr('配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。'),
+      );
+      expect(
+        v3ErrorText(
+          'DeployFailed: mihomo configuration check: dns-config: if DNS configuration is turned on, NameServer cannot be empty',
+        ),
+        tr('DNS 配置无效，请检查订阅或覆写中的 dns 设置。'),
+      );
+      expect(
         v3ErrorText('DeployFailed: restore captured selection: failed'),
         tr('无法恢复节点选择，请检查策略组中是否仍有该节点。'),
       );

@@ -108,7 +108,7 @@ func (s *Server) versions(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{"engines": controlplane.EngineVersions(), "source": "upstream-manifest", "installed": installed, "geodata": s.geoFiles(), "protocol": Version})
 }
 
-var checkHint = regexp.MustCompile(`^(mihomo|Xray) configuration check: ((proxy|rule|group)\[[0-9]{1,7}\]|geodata|group|rule-provider|port-in-use|rejected):`)
+var checkHint = regexp.MustCompile(`^(mihomo|Xray) configuration check: ((proxy|rule|group)\[[0-9]{1,7}\]|geodata|group|dns-config|relay-unsupported|rule-provider|port-in-use|unknown):`)
 
 func diagnosticFailure(f *session.Fault) map[string]string {
 	out := map[string]string{}

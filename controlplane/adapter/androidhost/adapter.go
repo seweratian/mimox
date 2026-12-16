@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane"
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -154,9 +155,27 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		return session.Deployment{}, err
 	}
 	if err := a.bridge.Validate(ctx, a.request(d, 0)); err != nil {
-		return session.Deployment{}, fmt.Errorf("validate with the Android core: %w", err)
+		return session.Deployment{}, validateError(err)
 	}
 	return d, nil
+}
+
+// validateError turns the linked core's rejection into the same
+// *session.EngineCheckError the desktop's mihomo -t gives, at stage
+// "validate"; the host's raw message goes no further. A failure to reach
+// the host stays as it is.
+func validateError(err error) error {
+	var host *HostError
+	if !errors.As(err, &host) || host.Code != "ValidateFailed" {
+		return fmt.Errorf("validate with the Android core: %w", err)
+	}
+	engine, output := "mihomo", host.Message
+	if rest, ok := strings.CutPrefix(output, "xray: "); ok {
+		engine, output = "Xray", rest
+	}
+	check := shared.EngineCheck(engine, controlplane.EngineVersions()[strings.ToLower(engine)], "validate", -1, output, nil)
+	check.Err = &HostError{Code: host.Code, Message: check.SanitizedMessage}
+	return check
 }
 
 func digest(data []byte) string {

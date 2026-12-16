@@ -101,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           # -race checks MimoX's side against the real engine process.
-          go test -race -count=1 -v -run '^(TestPhase0|TestPhase1|TestPhase2|TestPhase3)' ./adapter/stockengine | tee "$RUNNER_TEMP/native-first-phase012.txt"
+          go test -race -count=1 -v -run '^(TestPhase0|TestPhase1|TestPhase2|TestPhase3|TestPhase4)' ./adapter/stockengine | tee "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase0FixturesMihomoValidation' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase0FixturesCatalogImportCompileAndRender' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase1NativeFirstInvariants' "$RUNNER_TEMP/native-first-phase012.txt"
@@ -112,8 +112,10 @@ jobs:
           grep -q -- '^--- PASS: TestPhase3StockEngineSameProfileProviderCache' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase3StockEngineSyntheticGlobalSelectionRestores' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase3StockEngineFallbackReplayOfAnUnhealthyPin' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase4StockEngineCheckErrorRedactsEndToEnd' "$RUNNER_TEMP/native-first-phase012.txt"
           if grep -q -- '--- SKIP' "$RUNNER_TEMP/native-first-phase012.txt"; then
-            echo 'a Phase 0-3 stock mihomo test was skipped'
+            echo 'a Phase 0-4 stock mihomo test was skipped'
             exit 1
           fi
       - name: Run real local daemon and stock engines

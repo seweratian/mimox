@@ -228,13 +228,13 @@ func TestPhase0FixturesMihomoValidation(t *testing.T) {
 		if !strings.Contains(lower, "relay") || !strings.Contains(lower, "dialer-proxy") {
 			t.Fatalf("expected Mihomo relay removal error mentioning dialer-proxy, got:\n%s", out)
 		}
-		// Native-First Phase 1: checkOutput.category() must classify Mihomo's
+		// Native-First Phase 1: the check error must classify Mihomo's
 		// removed-relay error specifically as "relay-unsupported".
-		cat := checkOutput(out).category()
+		cat := shared.EngineCheck("mihomo", "", "preflight", 1, out, nil).Category
 		if cat != "relay-unsupported" {
-			t.Fatalf("expected checkOutput.category() == \"relay-unsupported\", got %q (raw=%q)", cat, strings.TrimSpace(out))
+			t.Fatalf("expected category \"relay-unsupported\", got %q (raw=%q)", cat, strings.TrimSpace(out))
 		}
-		t.Logf("checkOutput.category() for relay error = %q", cat)
+		t.Logf("category for relay error = %q", cat)
 	})
 }
 
@@ -423,7 +423,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected stock mihomo -t to reject rendered legacy relay config:\n%s", out)
 		}
-		if cat := checkOutput(out).category(); cat != "relay-unsupported" {
+		if cat := shared.EngineCheck("mihomo", "", "preflight", 1, out, nil).Category; cat != "relay-unsupported" {
 			t.Fatalf("expected relay-unsupported category, got %q (raw=%q)", cat, strings.TrimSpace(out))
 		}
 	})
@@ -471,7 +471,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected stock mihomo -t to reject override-added relay config:\n%s", out)
 		}
-		if cat := checkOutput(out).category(); cat != "relay-unsupported" {
+		if cat := shared.EngineCheck("mihomo", "", "preflight", 1, out, nil).Category; cat != "relay-unsupported" {
 			t.Fatalf("expected relay-unsupported category for override relay, got %q (raw=%q)", cat, strings.TrimSpace(out))
 		}
 	})

@@ -19,6 +19,8 @@ const en = <String, String>{
   '找不到可用的内核文件，请检查安装是否完整。': 'Engine files unavailable. Check your installation.',
   'Mihomo 校验失败，请检查第 {0} 项{1}。':
       'Mihomo validation failed. Check {1} number {0}.',
+  '配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。': 'This profile uses the removed relay group type. Migrate the relays from the profile menu and save them as a new profile.',
+  'DNS 配置无效，请检查订阅或覆写中的 dns 设置。': 'Invalid DNS configuration. Check the dns section of the subscription or overrides.',
   '地理数据库异常，请在设置中更新地理数据。':
       'Geographic database error. Update geographic data in Settings.',
   '规则集加载失败，请检查规则来源及网络。':

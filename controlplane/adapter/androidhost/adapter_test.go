@@ -652,6 +652,42 @@ func TestFailedValidationRemovesTheDeployment(t *testing.T) {
 	}
 }
 
+type validatingHost struct {
+	*fakeHost
+	err error
+}
+
+func (h validatingHost) Validate(context.Context, StartRequest) error { return h.err }
+
+// The linked core's rejection comes back as the desktop's does: a
+// structured check error, credentials taken out, the host error still
+// reachable — and only sanitized — through errors.As.
+func TestValidateFailureIsASanitizedEngineCheckError(t *testing.T) {
+	for _, c := range []struct{ message, engine, category, secret string }{
+		{"proxy 1: trojan: password: tr0jan-secret, sni: a.example", "mihomo", "proxy[1]", "tr0jan-secret"},
+		{`parse proxy provider P error: Get "https://sub.example.com/s?token=9f8e7d6c": EOF`, "mihomo", "unknown", "9f8e7d6c"},
+		{"xray: infra/conf: id 1b671a64-40d5-491e-99b0-da01ff1f3341 invalid", "Xray", "unknown", "1b671a64-40d5-491e-99b0-da01ff1f3341"},
+	} {
+		a, _ := testAdapter(t, newFakeHost())
+		a.bridge = validatingHost{newFakeHost(), &HostError{Code: "ValidateFailed", Message: c.message}}
+		_, err := a.Prepare(t.Context(), testCandidate(t))
+		var check *session.EngineCheckError
+		var host *HostError
+		if !errors.As(err, &check) || !errors.As(err, &host) {
+			t.Fatalf("prepare = %v", err)
+		}
+		if check.Engine != c.engine || check.Stage != "validate" || check.Category != c.category || check.EngineVersion == "" ||
+			strings.Contains(err.Error(), c.secret) || strings.Contains(host.Message, c.secret) {
+			t.Errorf("%q: %+v / %q", c.message, check, host.Message)
+		}
+	}
+	a, _ := testAdapter(t, newFakeHost())
+	a.bridge = validatingHost{newFakeHost(), &HostError{Code: "HostFailed", Message: "binder died"}}
+	if _, err := a.Prepare(t.Context(), testCandidate(t)); errors.As(err, new(*session.EngineCheckError)) || !strings.Contains(err.Error(), "binder died") {
+		t.Errorf("a host failure was taken for an engine verdict: %v", err)
+	}
+}
+
 // T18: a plan whose providers could not load within 180s is refused
 // before anything is written or started.
 func TestPrepareRefusesAProviderBudgetOver180s(t *testing.T) {

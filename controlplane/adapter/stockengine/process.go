@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 )
 
 const (
@@ -98,8 +99,9 @@ func (c *child) stop(ctx context.Context) error {
 	}
 }
 
-// Only return known categories and numeric indexes. Engine diagnostics can
-// contain complete proxy definitions, credentials and subscription URLs.
+// checkOutput keeps the tail of what a configuration check printed. Engine
+// diagnostics can contain complete proxy definitions, credentials and
+// subscription URLs: only shared.EngineCheck reads it.
 type checkOutput []byte
 
 func (out *checkOutput) Write(p []byte) (int, error) {
@@ -116,38 +118,9 @@ func (out *checkOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-var configIndex = regexp.MustCompile(`(proxy|proxy group|proxy-group|rules?|proxies)\s*\[([0-9]{1,7})\]`)
-
-func (out checkOutput) category() string {
-	s := strings.ToLower(string(out))
-	switch {
-	case strings.Contains(s, "relay type was removed"), strings.Contains(s, "with relay type"):
-		return "relay-unsupported"
-	case strings.Contains(s, "parse rule provider"), strings.Contains(s, "rule-set"):
-		return "rule-provider"
-	case strings.Contains(s, "mmdb"), strings.Contains(s, "geosite"), strings.Contains(s, "geoip"):
-		return "geodata"
-	}
-	if m := configIndex.FindStringSubmatch(s); m != nil {
-		switch m[1] {
-		case "proxy", "proxies":
-			return "proxy[" + m[2] + "]"
-		case "rule", "rules":
-			return "rule[" + m[2] + "]"
-		default:
-			return "group[" + m[2] + "]"
-		}
-	}
-	switch {
-	case strings.Contains(s, "address already in use"), strings.Contains(s, "only one usage"):
-		return "port-in-use"
-	case strings.Contains(s, "proxy group"), strings.Contains(s, "proxy-group"):
-		return "group"
-	}
-	return "rejected"
-}
-
-func check(ctx context.Context, engine, command, workDir string, args ...string) error {
+// check runs the engine's own configuration check; a rejection is a
+// *session.EngineCheckError at stage "preflight".
+func check(ctx context.Context, engine, version, command, workDir string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -165,7 +138,12 @@ func check(ctx context.Context, engine, command, workDir string, args ...string)
 	select {
 	case <-c.done:
 		if c.waitErr != nil {
-			return fmt.Errorf("%s configuration check: %s: %w", engine, output.category(), c.waitErr)
+			exit := -1
+			var exited *exec.ExitError
+			if errors.As(c.waitErr, &exited) {
+				exit = exited.ExitCode()
+			}
+			return shared.EngineCheck(engine, version, "preflight", exit, string(output), c.waitErr)
 		}
 		return nil
 	case <-ctx.Done():

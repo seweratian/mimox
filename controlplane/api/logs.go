@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 type logReader interface {
@@ -56,6 +58,9 @@ func (b *logBuffer) subscribe(src logReader, id string) {
 	go func() {
 		defer cancel()
 		err := src.StreamLogs(ctx, id, func(level, msg string) {
+			// The engine logs provider URLs and proxy errors as it
+			// meets them; no credential they echo reaches a client.
+			msg = session.SanitizeEngineMessage(msg)
 			if len(msg) > 4096 {
 				msg = strings.Clone(msg[:4096])
 				for !utf8.ValidString(msg) {

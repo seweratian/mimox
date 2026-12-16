@@ -160,7 +160,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		if err := localhost.WritePrivate(d.XrayPath, res.Xray); err != nil {
 			return session.Deployment{}, err
 		}
-		if err := check(ctx, "Xray", xray, d.WorkDir, "run", "-test", "-c", d.XrayPath); err != nil {
+		if err := check(ctx, "Xray", a.InstalledVersions()["xray"], xray, d.WorkDir, "run", "-test", "-c", d.XrayPath); err != nil {
 			return session.Deployment{}, err
 		}
 	}
@@ -170,7 +170,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if err := shared.SeedProviderCache(d.WorkDir, d.ProviderCache); err != nil {
 		return session.Deployment{}, err
 	}
-	if err := check(ctx, "mihomo", mihomo, d.WorkDir, "-t", "-d", d.WorkDir, "-f", d.ConfigPath); err != nil {
+	if err := check(ctx, "mihomo", a.InstalledVersions()["mihomo"], mihomo, d.WorkDir, "-t", "-d", d.WorkDir, "-f", d.ConfigPath); err != nil {
 		if a.seedGeo != nil {
 			_ = a.seedGeo(a.home)
 		}
