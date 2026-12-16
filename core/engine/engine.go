@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -125,7 +126,7 @@ func Start(opts Options, configYAML []byte) error {
 	wgs := installWireGuardDualStack(cfg, configYAML)
 	applyManaged(cfg, opts)
 	applySelections(cfg, sel)
-	hub.ApplyConfig(cfg)
+	replace(func() { hub.ApplyConfig(cfg) })
 	applySelections(cfg, sel)
 	verified := false
 	if shouldVerifyDesktopMixedPort(opts, cfg.General.MixedPort) {
@@ -233,7 +234,7 @@ func (p prepared) apply() ([]*dualStackWG, error) {
 	applySelections(p.cfg, p.sel)
 	// Keep the managed controller servers running instead of tearing down and
 	// recreating them asynchronously on every reload.
-	executor.ApplyConfig(p.cfg, true)
+	replace(func() { executor.ApplyConfig(p.cfg, true) })
 	applySelections(p.cfg, p.sel)
 	if p.verifyMixed {
 		if err := verifyListener(p.cfg.General.MixedPort, p.cfg.Users); err != nil {
@@ -335,6 +336,27 @@ func coded(err error) error {
 	return err
 }
 
+// replace runs apply, which swaps mihomo's running config, then closes the
+// providers it replaced. Mihomo closes those only when they are collected;
+// until then their fetchers keep downloading into their caches and calling
+// onUpdate after a later deployment took over.
+func replace(apply func()) {
+	proxies, rules := tunnel.Providers(), tunnel.RuleProviders()
+	apply()
+	for _, p := range proxies {
+		closeProvider(p)
+	}
+	for _, p := range rules {
+		closeProvider(p)
+	}
+}
+
+func closeProvider(p any) {
+	if c, ok := p.(io.Closer); ok {
+		_ = c.Close()
+	}
+}
+
 // Stop shuts down every listener (TUN included) and the controller.
 func Stop() {
 	mu.Lock()
@@ -353,7 +375,7 @@ func shutdown() {
 	empty, err := config.Parse([]byte("mode: direct\n"))
 	if err == nil {
 		empty.General.Tun.Enable = false
-		hub.ApplyConfig(empty)
+		replace(func() { hub.ApplyConfig(empty) })
 	}
 	executor.Shutdown()
 	xrayplug.Default.Stop()
