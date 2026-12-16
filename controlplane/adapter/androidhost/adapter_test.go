@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -648,6 +649,24 @@ func TestFailedValidationRemovesTheDeployment(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(a.deployments); err != nil || len(entries) != 0 {
 		t.Fatalf("failed preparation left %v, %v", entries, err)
+	}
+}
+
+// T18: a plan whose providers could not load within 180s is refused
+// before anything is written or started.
+func TestPrepareRefusesAProviderBudgetOver180s(t *testing.T) {
+	a, _ := testAdapter(t, newFakeHost())
+	c := testCandidate(t)
+	c.Identity.Providers = map[string]session.ProviderMeta{}
+	for i := range 1000 {
+		key := session.ProviderKey("rule", strconv.Itoa(i))
+		c.Identity.Providers[key] = session.ProviderMeta{Kind: "rule", Name: strconv.Itoa(i), VehicleType: "inline"}
+	}
+	if _, err := a.Prepare(t.Context(), c); err == nil || !strings.Contains(err.Error(), "ProviderBudgetExceeded") {
+		t.Fatalf("prepare = %v", err)
+	}
+	if entries, err := os.ReadDir(a.deployments); err != nil || len(entries) != 0 {
+		t.Fatalf("a refused plan left %v, %v", entries, err)
 	}
 }
 

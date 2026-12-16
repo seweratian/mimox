@@ -11,7 +11,9 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -197,6 +199,53 @@ rules:
 	for _, g := range groups {
 		if g.Name == "Sub" && g.Current != "Remote-01" {
 			t.Fatalf("Sub runs %q", g.Current)
+		}
+	}
+}
+
+// T24 ①: while slow proxy and rule providers download, the deployment is
+// not reported ready; once Activate returns, both have loaded.
+func TestPhase3StockEngineWaitsForSlowProviders(t *testing.T) {
+	const delay = 2 * time.Second
+	slow := func(body string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(delay)
+			w.Write([]byte(body))
+		}))
+		t.Cleanup(server.Close)
+		return server.URL
+	}
+	proxies := slow("proxies:\n  - {name: Slow-01, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n")
+	rules := slow("payload:\n  - slow.mimox.test\n")
+	began := time.Now()
+	_, dep, _ := startPhase3(t, `
+proxy-providers:
+  slow: {type: http, url: `+proxies+`/p.yaml, interval: 0}
+rule-providers:
+  slow-rules: {type: http, behavior: domain, url: `+rules+`/r.yaml, interval: 0}
+proxies: []
+proxy-groups:
+  - {name: Sub, type: select, use: [slow], proxies: [DIRECT]}
+rules:
+  - RULE-SET,slow-rules,Sub
+  - MATCH,DIRECT
+`, map[string]session.SelectionIntent{})
+	if took := time.Since(began); took < delay {
+		t.Fatalf("ready after %s, before the providers loaded", took)
+	}
+	c := shared.TCPController(dep)
+	for kind, check := range map[string]func(shared.ProviderStatus) bool{
+		"proxy": func(p shared.ProviderStatus) bool { return len(p.Members) == 1 },
+		"rule":  func(p shared.ProviderStatus) bool { return p.RuleCount == 1 },
+	} {
+		loaded, err := c.Providers(t.Context(), kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, p := range loaded {
+			if p.VehicleType == "http" && !check(p) {
+				t.Fatalf("%s provider %s not loaded at ready: %+v", kind, name, p)
+			}
 		}
 	}
 }

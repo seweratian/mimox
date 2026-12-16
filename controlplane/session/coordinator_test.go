@@ -47,6 +47,11 @@ type fakeEngine struct {
 	observeErr error
 	// types adds groups of another type than Selector.
 	types map[string]string
+	// missing groups are not run: Activate reports them stale.
+	missing map[string]bool
+	// selectFault, when set, decides whether a select lands and what
+	// the request returns, like a Fallback select that times out.
+	selectFault func(group string) (applied bool, err error)
 }
 
 // fakeMembers are the members of every fake group; Main always runs.
@@ -76,7 +81,15 @@ func (f *fakeEngine) Activate(ctx context.Context, d Deployment) (ActivateResult
 	if f.active.Selections == nil {
 		f.active.Selections = map[string]SelectionIntent{}
 	}
-	return ActivateResult{AppliedSelections: maps.Clone(d.Selections)}, nil
+	res := ActivateResult{AppliedSelections: maps.Clone(d.Selections)}
+	for group := range f.missing {
+		if intent, ok := d.Selections[group]; ok {
+			delete(f.active.Selections, group)
+			delete(res.AppliedSelections, group)
+			res.Warnings = append(res.Warnings, SelectionWarning{Group: group, Member: intent.Member, Code: "SelectionStale", Reason: "group_missing"})
+		}
+	}
+	return res, nil
 }
 func (f *fakeEngine) Observe(context.Context) (Observation, error) {
 	f.mu.Lock()
@@ -109,8 +122,14 @@ func (f *fakeEngine) Select(_ context.Context, group, member string) error {
 	if f.active == nil {
 		return errors.New("no active stack")
 	}
-	f.active.Selections[group] = SelectionIntent{Member: member, Fixed: f.types[group] != ""}
-	return nil
+	applied, err := true, error(nil)
+	if f.selectFault != nil {
+		applied, err = f.selectFault(group)
+	}
+	if applied {
+		f.active.Selections[group] = SelectionIntent{Member: member, Fixed: f.types[group] != ""}
+	}
+	return err
 }
 func (f *fakeEngine) Unpin(_ context.Context, group string) error {
 	f.mu.Lock()
