@@ -316,7 +316,7 @@ profiles (                          -- 配置
   web_page_url      TEXT NULL,
   rule_source       TEXT NULL,      -- 仅纯节点来源使用：'template:bypass_cn'（默认）| 'template:global' | ...
                                     --                    | 'borrow:<profile_id>'（借用该订阅的规则，§3.8.2）
-  primary_group     TEXT NULL,      -- 首页「默认出口」显示哪个组；NULL = 自动取 MATCH 的目标组
+  primary_group     TEXT NULL,      -- 首页「默认出口」显示哪个组；NULL = 自动取第一条 MATCH 的直接目标（必须是手选组），首页标注「自动」；不是手选组时显示未绑定
   sort_order        INTEGER,
   is_active         BOOL
 )
@@ -498,7 +498,7 @@ sealed class ProxySpec { /* 有类型的视图：VlessSpec / VmessSpec / TrojanS
 
 ### 3.6 选择的持久化
 
-- 不依赖 mihomo 的 `store-selected` 来保证正确性。仍然开着它，只是作为兜底。
+- 不使用 mihomo 的 `store-selected`，高级设置也不能打开。选择偏好完全由 App 管理；没有偏好的组不带入任何选择，初始选择由 Mihomo 按原始配置决定，App 读取实际的 `now` 显示。
 - App 订阅 `/proxies` 的变化（选择操作都经过 App，App 写完 API 就同步写入 `selections`）。
 - 每次启动或重载成功后，App 按 `selections` 逐组调用 `PUT /proxies/{group}`，恢复选择。
   - 节点 ID 先通过 §3.3 的映射翻译成本次生成的名称；
