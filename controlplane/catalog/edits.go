@@ -112,25 +112,35 @@ func removeNodeReferences(ctx context.Context, tx *sql.Tx, column string, id int
 func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
 	var previous *string
 	err := s.Write(ctx, func(tx *sql.Tx) error {
-		var kind string
-		if err := tx.QueryRowContext(ctx, `SELECT kind,raw_rel_path FROM profiles WHERE id=?`, id).Scan(&kind, &previous); err != nil {
-			return err
-		}
-		if kind == "library" {
-			return ErrLibraryProtected
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET rule_source='template:bypass_cn' WHERE rule_source=?`, fmt.Sprintf("borrow:%d", id)); err != nil {
-			return fmt.Errorf("reset deleted lender: %w", err)
-		}
-		if err := removeNodeReferences(ctx, tx, "owner_profile", id); err != nil {
-			return err
-		}
-		return changeRow(ctx, tx, `DELETE FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id)
+		var err error
+		previous, err = deleteProfile(ctx, tx, id)
+		return err
 	})
 	if err == nil {
-		s.discardRaw(ctx, id, previous)
+		s.discardRaw(ctx, previous)
 	}
 	return err
+}
+
+// deleteProfile removes a source profile in tx: borrowers fall back to the
+// default rules, references to its nodes go, then the row. It returns the
+// source file the profile referred to.
+func deleteProfile(ctx context.Context, tx *sql.Tx, id int64) (*string, error) {
+	var kind string
+	var previous *string
+	if err := tx.QueryRowContext(ctx, `SELECT kind,raw_rel_path FROM profiles WHERE id=?`, id).Scan(&kind, &previous); err != nil {
+		return nil, err
+	}
+	if kind == "library" {
+		return nil, ErrLibraryProtected
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE profiles SET rule_source='template:bypass_cn' WHERE rule_source=?`, fmt.Sprintf("borrow:%d", id)); err != nil {
+		return nil, fmt.Errorf("reset deleted lender: %w", err)
+	}
+	if err := removeNodeReferences(ctx, tx, "owner_profile", id); err != nil {
+		return nil, err
+	}
+	return previous, changeRow(ctx, tx, `DELETE FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id)
 }
 
 // SetNodePatch replaces the stored merge patch. A nil patch clears it.

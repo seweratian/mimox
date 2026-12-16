@@ -14,11 +14,11 @@ func seedSelectionProfile(t *testing.T, s *Store) (profile, own, foreign int64) 
 	t.Helper()
 	ctx := t.Context()
 	err := s.Write(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name) VALUES('local_yaml','a') RETURNING id`).Scan(&profile); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name,last_updated_at) VALUES('local_yaml','a',1) RETURNING id`).Scan(&profile); err != nil {
 			return err
 		}
 		var other int64
-		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name) VALUES('local_yaml','b') RETURNING id`).Scan(&other); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name,last_updated_at) VALUES('local_yaml','b',1) RETURNING id`).Scan(&other); err != nil {
 			return err
 		}
 		insert := `INSERT INTO nodes(owner_profile,source,type,upstream_name,fp_full,fp_core) VALUES(?,'yaml','ss',?,?,?) RETURNING id`

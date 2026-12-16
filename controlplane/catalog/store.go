@@ -101,6 +101,9 @@ func OpenStore(ctx context.Context, dbPath, dataDir string) (_ *Store, err error
 	}); err != nil {
 		return nil, err
 	}
+	if err := s.recoverSources(ctx); err != nil {
+		return nil, err
+	}
 	s.reader, err = sql.Open(sqliteDriver, storeDSN(path, "ro"))
 	if err != nil {
 		return nil, fmt.Errorf("open catalog reader: %w", err)

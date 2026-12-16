@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -283,13 +285,23 @@ func (s *Store) ApplySubscriptionContent(ctx context.Context, id int64, res Fetc
 	return s.applyContent(ctx, ticket, res, opts)
 }
 
-func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResult, opts RefreshOptions) (_ RefreshReport, err error) {
-	if len(res.Body) > maxSubscriptionBytes {
-		return RefreshReport{}, errors.New("subscription content exceeds size limit")
+// parseContent parses a source body and prepares its nodes.
+func parseContent(body []byte) (Subscription, []preparedNode, error) {
+	if len(body) > maxSubscriptionBytes {
+		return Subscription{}, nil, errors.New("subscription content exceeds size limit")
 	}
-	sub, err := ParseSubscription(res.Body)
+	sub, err := ParseSubscription(body)
 	if err != nil {
-		return RefreshReport{}, fmt.Errorf("parse subscription: %w", err)
+		return Subscription{}, nil, fmt.Errorf("parse subscription: %w", err)
+	}
+	incoming, err := prepareNodes(sub.Nodes)
+	return sub, incoming, err
+}
+
+func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResult, opts RefreshOptions) (_ RefreshReport, err error) {
+	sub, incoming, err := parseContent(res.Body)
+	if err != nil {
+		return RefreshReport{}, err
 	}
 	var old []StoredIdentity
 	err = s.Read(ctx, func(tx *sql.Tx) error {
@@ -306,15 +318,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 	if err != nil {
 		return RefreshReport{}, err
 	}
-	incoming, err := prepareNodes(sub.Nodes)
-	if err != nil {
-		return RefreshReport{}, err
-	}
-	identities := make([]IncomingIdentity, len(incoming))
-	for i, n := range incoming {
-		identities[i] = n.identity
-	}
-	plan := PlanUpdate(old, identities)
+	plan := PlanUpdate(old, identitiesOf(incoming))
 	if err := ctx.Err(); err != nil {
 		return RefreshReport{}, err
 	}
@@ -328,7 +332,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		return RefreshReport{}, fmt.Errorf("open catalog data root: %w", err)
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
-	path, err := stageRaw(root, t.sourceID, res.Body)
+	path, err := stageRaw(root, strconv.FormatInt(t.sourceID, 10), res.Body)
 	if err != nil {
 		return RefreshReport{}, err
 	}
@@ -348,24 +352,8 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 			return err
 		}
 		previous = src.rawPath
-		nameIDs, err := applyNodes(ctx, tx, t.sourceID, plan, incoming, &report)
-		if err != nil {
+		if err := writeContent(ctx, tx, t.sourceID, src, sub, incoming, plan, res, path, opts, &report); err != nil {
 			return err
-		}
-		if err := replaceSourceLayers(ctx, tx, t.sourceID, sub, nameIDs, &report); err != nil {
-			return err
-		}
-		if err := updateSource(ctx, tx, t.sourceID, src, sub, res, path); err != nil {
-			return err
-		}
-		if opts.Validate != nil {
-			snap, err := loadSnapshot(ctx, tx, t.sourceID)
-			if err != nil {
-				return err
-			}
-			if err := opts.Validate(ctx, snap); err != nil {
-				return fmt.Errorf("validate source candidate: %w", err)
-			}
 		}
 		if t.network {
 			var pending *string
@@ -384,21 +372,55 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		return RefreshReport{}, err
 	}
 	committed = true
-	s.discardRaw(ctx, t.sourceID, previous)
+	s.discardRaw(ctx, previous)
 	return report, nil
 }
 
+func identitiesOf(nodes []preparedNode) []IncomingIdentity {
+	out := make([]IncomingIdentity, len(nodes))
+	for i, n := range nodes {
+		out[i] = n.identity
+	}
+	return out
+}
+
+// writeContent stores a parsed source as profile id's nodes, layers and
+// source row, then validates the candidate, all in the caller's
+// transaction.
+func writeContent(ctx context.Context, tx *sql.Tx, id int64, src refreshSource, sub Subscription, incoming []preparedNode, plan IdentityPlan,
+	res FetchResult, path string, opts RefreshOptions, report *RefreshReport) error {
+	nameIDs, err := applyNodes(ctx, tx, id, plan, incoming, report)
+	if err != nil {
+		return err
+	}
+	if err := replaceSourceLayers(ctx, tx, id, sub, nameIDs, report); err != nil {
+		return err
+	}
+	if err := updateSource(ctx, tx, id, src, sub, res, path); err != nil {
+		return err
+	}
+	if opts.Validate == nil {
+		return nil
+	}
+	snap, err := loadSnapshot(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := opts.Validate(ctx, snap); err != nil {
+		return fmt.Errorf("validate source candidate: %w", err)
+	}
+	return nil
+}
+
+// generatedRaw matches the source files stageRaw writes, staged (.tmp) or
+// published. Nothing else under raw/ — a restore's raw/restore-*
+// directory, a file someone put there — is ever removed.
+var generatedRaw = regexp.MustCompile(`^raw/(?:[0-9]+|local)-[0-9a-f]{32}\.txt(?:\.tmp)?$`)
+
 // Only release files we generated ourselves, after commit and only when
 // no profile still refers to them. A cleanup failure cannot undo the commit.
-func (s *Store) discardRaw(ctx context.Context, id int64, previous *string) {
-	if previous == nil {
-		return
-	}
-	nonce, ok := strings.CutPrefix(*previous, fmt.Sprintf("raw/%d-", id))
-	if !ok || len(nonce) != 36 || !strings.HasSuffix(nonce, ".txt") {
-		return
-	}
-	if _, err := hex.DecodeString(nonce[:32]); err != nil {
+func (s *Store) discardRaw(ctx context.Context, previous *string) {
+	if previous == nil || !generatedRaw.MatchString(*previous) || strings.HasSuffix(*previous, ".tmp") {
 		return
 	}
 	_ = s.Read(ctx, func(tx *sql.Tx) error {
@@ -415,7 +437,12 @@ func (s *Store) discardRaw(ctx context.Context, id int64, previous *string) {
 	})
 }
 
-func stageRaw(root *os.Root, profileID int64, data []byte) (_ string, err error) {
+// stageRaw writes data as a new source file of owner (a profile ID, or
+// "local" for a profile not created yet): a fresh temporary file, synced,
+// renamed to a fresh name and the directory entry synced. On error nothing
+// of it is left; once it returns, the file outlives a crash, and until a
+// committed profile refers to it OpenStore removes it.
+func stageRaw(root *os.Root, owner string, data []byte) (_ string, err error) {
 	if err := root.MkdirAll("raw", 0700); err != nil {
 		return "", fmt.Errorf("create raw directory: %w", err)
 	}
@@ -423,28 +450,50 @@ func stageRaw(root *os.Root, profileID int64, data []byte) (_ string, err error)
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
 	}
-	dest := fmt.Sprintf("raw/%d-%s.txt", profileID, hex.EncodeToString(nonce[:]))
+	dest := "raw/" + owner + "-" + hex.EncodeToString(nonce[:]) + ".txt"
 	temp := dest + ".tmp"
+	if err := failpoint("create"); err != nil {
+		return "", fmt.Errorf("stage source: %w", err)
+	}
 	f, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "", fmt.Errorf("stage source: %w", err)
 	}
+	published := false
 	defer func() {
 		if err != nil {
-			if removeErr := root.Remove(temp); removeErr != nil {
+			name := temp
+			if published {
+				name = dest
+			}
+			if removeErr := root.Remove(name); removeErr != nil {
 				err = errors.Join(err, removeErr)
 			}
 		}
 	}()
-	_, err = f.Write(data)
+	if err = failpoint("write"); err == nil {
+		_, err = f.Write(data)
+	}
 	if err == nil {
-		err = f.Sync()
+		if err = failpoint("sync"); err == nil {
+			err = f.Sync()
+		}
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return "", fmt.Errorf("write staged source: %w", err)
 	}
-	if err = root.Rename(temp, dest); err != nil {
+	if err = failpoint("rename"); err == nil {
+		err = root.Rename(temp, dest)
+	}
+	if err != nil {
 		return "", fmt.Errorf("publish staged source: %w", err)
+	}
+	published = true
+	if err = failpoint("syncdir"); err == nil {
+		err = syncDir(root, "raw")
+	}
+	if err != nil {
+		return "", fmt.Errorf("sync raw directory: %w", err)
 	}
 	return dest, nil
 }

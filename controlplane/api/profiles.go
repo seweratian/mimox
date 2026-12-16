@@ -85,7 +85,7 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	source := catalog.ProfileSettings{Kind: "local_yaml", Name: input.Name}
-	downloaded := catalog.FetchResult{Body: input.Content}
+	var downloaded catalog.FetchResult
 	if input.URL != "" {
 		source.Kind, source.URL, source.AutoUpdate = "subscription", &input.URL, true
 		var err error
@@ -98,20 +98,32 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadGateway, "FetchFailed", "could not download subscription")
 			return
 		}
-	} else if source.Name == "" {
-		source.Name = "Local YAML"
 	}
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)
 		return
 	}
 	defer s.release()
+	validate := catalog.RefreshOptions{Validate: compiler.ValidateSource}
+	if source.Kind == "local_yaml" {
+		id, _, err := s.store.CreateLocalYAML(ctx, source.Name, input.Content, validate)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				transportError(w, err)
+				return
+			}
+			fail(w, http.StatusUnprocessableEntity, "SourceRejected", "subscription or local YAML is unusable")
+			return
+		}
+		s.respondProfile(ctx, w, id)
+		return
+	}
 	id, err := s.store.CreateProfile(ctx, source)
 	if err != nil {
 		transportError(w, err)
 		return
 	}
-	_, err = s.store.ApplySubscriptionContent(ctx, id, downloaded, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	_, err = s.store.ApplySubscriptionContent(ctx, id, downloaded, validate)
 	if err != nil {
 		// A disconnected client must still leave a failed import unpublished.
 		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -127,6 +139,11 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, "SourceRejected", "subscription or local YAML is unusable")
 		return
 	}
+	s.respondProfile(ctx, w, id)
+}
+
+// respondProfile answers 201 with the profile just created.
+func (s *Server) respondProfile(ctx context.Context, w http.ResponseWriter, id int64) {
 	snap, err := s.store.Snapshot(ctx, id)
 	if err != nil {
 		transportError(w, err)
