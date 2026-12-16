@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"runtime"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -13,8 +16,28 @@ import (
 type replayController struct {
 	groups    map[string]session.ObservedGroup
 	unhealthy map[string]bool
+	providers map[string]ProviderStatus
 	readErr   error
 	selects   []string
+	updates   []string
+}
+
+func (c *replayController) Providers(_ context.Context, kind string) (map[string]ProviderStatus, error) {
+	if kind == "rule" {
+		return map[string]ProviderStatus{"rules-a": {VehicleType: "http"}}, nil
+	}
+	return c.providers, nil
+}
+
+func (c *replayController) UpdateProvider(_ context.Context, kind, name string) error {
+	c.updates = append(c.updates, kind+":"+name)
+	if name == "sub-a" {
+		c.providers[name] = ProviderStatus{VehicleType: "http", Members: []string{"Remote"}}
+		g := c.groups["Sub"]
+		g.All = append(g.All, "Remote")
+		c.groups["Sub"] = g
+	}
+	return nil
 }
 
 func (c *replayController) Groups(context.Context) (map[string]session.ObservedGroup, error) {
@@ -45,14 +68,20 @@ func TestReplayRules(t *testing.T) {
 		"Backup":  {Type: "Fallback", Now: "HK", All: all},
 		"Balance": {Type: "LoadBalance", All: all},
 		"Sub":     {Type: "Selector", Now: "HK", All: all},
-	}, unhealthy: map[string]bool{"Backup": true}}
+		"Loaded":  {Type: "Selector", Now: "HK", All: all},
+	}, unhealthy: map[string]bool{"Backup": true}, providers: map[string]ProviderStatus{"sub-b": {VehicleType: "http", Members: []string{"HK"}}}}
 	d := session.Deployment{
 		Selections: map[string]session.SelectionIntent{
 			"Main": {Member: "JP"}, "Auto": {Member: "JP", Fixed: true}, "Soft": {Member: "JP"},
 			"Backup": {Member: "JP", Fixed: true}, "Balance": {Member: "JP"}, "Gone": {Member: "JP"},
-			"Sub": {Member: "Remote"},
+			"Sub": {Member: "Remote"}, "Loaded": {Member: "Gone"},
 		},
-		Identity: session.DeploymentIdentity{GroupProviders: map[string][]string{"Sub": {"sub-a"}}},
+		Identity: session.DeploymentIdentity{GroupProviders: map[string][]string{"Sub": {"sub-a"}, "Loaded": {"sub-b"}},
+			Providers: map[string]session.ProviderMeta{
+				"proxy:sub-a":  {Kind: "proxy", Name: "sub-a", VehicleType: "http"},
+				"proxy:sub-b":  {Kind: "proxy", Name: "sub-b", VehicleType: "http", Interval: 3600},
+				"rule:rules-a": {Kind: "rule", Name: "rules-a", VehicleType: "http"},
+			}},
 	}
 	res, err := Replay(t.Context(), c, d)
 	if err != nil {
@@ -66,6 +95,7 @@ func TestReplayRules(t *testing.T) {
 		{Group: "Backup", Member: "JP", Fixed: true, Code: "SelectionStale", Reason: "fixed_unhealthy"},
 		{Group: "Balance", Member: "JP", Code: "SelectionStale", Reason: "not_selectable"},
 		{Group: "Gone", Member: "JP", Code: "SelectionStale", Reason: "group_missing"},
+		{Group: "Loaded", Member: "Gone", Code: "SelectionStale", Reason: "member_missing"},
 		{Group: "Sub", Member: "Remote", Code: "ProviderFailed", Reason: "provider_initial_failed", PendingProviders: []string{"proxy:sub-a"}},
 	}
 	if !reflect.DeepEqual(res.Warnings, wantWarnings) {
@@ -75,19 +105,86 @@ func TestReplayRules(t *testing.T) {
 		t.Fatalf("selects = %v: a LoadBalance or an unpinned group was set", c.selects)
 	}
 
-	// A late provider replays only its waiting choice and keeps the rest.
+	// Reconcile updates only HTTP providers the engine never refreshes,
+	// then replays only the choice that waited and keeps the rest.
 	d.SelectionWarnings = res.Warnings
-	g := c.groups["Sub"]
-	g.All = append(g.All, "Remote")
-	c.groups["Sub"] = g
-	res, err = ReconcileProviders(t.Context(), c, d)
-	if err != nil || !reflect.DeepEqual(res.AppliedSelections, map[string]session.SelectionIntent{"Sub": {Member: "Remote"}}) || len(res.Warnings) != 3 {
+	res, err = ReconcileProviders(t.Context(), c, &Flights{}, d)
+	if err != nil || !reflect.DeepEqual(res.AppliedSelections, map[string]session.SelectionIntent{"Sub": {Member: "Remote"}}) || len(res.Warnings) != 4 {
 		t.Fatalf("reconcile = %+v, %v", res, err)
+	}
+	if !reflect.DeepEqual(c.updates, []string{"proxy:sub-a", "rule:rules-a"}) {
+		t.Fatalf("updates = %v", c.updates)
 	}
 
 	// A failed read is an error, never a missing member.
 	c.readErr = errors.New("connection refused")
 	if _, err := Replay(t.Context(), c, d); err == nil {
 		t.Fatal("a failed read was reported as stale selections")
+	}
+}
+
+// blockingProvider answers an update only when told to.
+type blockingProvider struct {
+	replayController
+	answer chan error
+	calls  chan string
+}
+
+func (c *blockingProvider) UpdateProvider(_ context.Context, kind, name string) error {
+	c.calls <- name
+	return <-c.answer
+}
+
+func TestFlightsReleaseOnlyOnAControllerAnswer(t *testing.T) {
+	c := &blockingProvider{answer: make(chan error), calls: make(chan string, 4)}
+	var f Flights
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := f.Update(gone, c, "dep", "proxy", "a"); !errors.Is(err, ErrUpdateInFlight) {
+		t.Fatalf("a caller giving up = %v", err)
+	}
+	<-c.calls
+	if err := f.Update(gone, c, "dep", "proxy", "a"); !errors.Is(err, ErrUpdateInFlight) || len(c.calls) != 0 {
+		t.Fatalf("a second update did not join the flight: %v", err)
+	}
+	c.answer <- errors.New("EOF") // the socket closed: no answer
+	for f.Update(gone, c, "dep", "proxy", "a") == ErrUpdateInFlight {
+	}
+	if err := f.Update(t.Context(), c, "dep", "proxy", "a"); err == nil || len(c.calls) != 0 {
+		t.Fatalf("a dropped connection released the flight: %v", err)
+	}
+	// Another deployment is never blocked by it, and an HTTP answer releases.
+	go func() { c.answer <- StatusError(503) }()
+	if err := f.Update(t.Context(), c, "dep-2", "proxy", "a"); !errors.As(err, new(StatusError)) {
+		t.Fatalf("update = %v", err)
+	}
+	<-c.calls
+	go func() { c.answer <- nil }()
+	if err := f.Update(t.Context(), c, "dep-2", "proxy", "a"); err != nil {
+		t.Fatalf("an answered flight was not released: %v", err)
+	}
+}
+
+func TestReadyBudget(t *testing.T) {
+	id := session.DeploymentIdentity{Providers: map[string]session.ProviderMeta{}}
+	if got, err := ReadyBudget(id); err != nil || got != 17*time.Second {
+		t.Fatalf("empty budget = %v, %v", got, err)
+	}
+	for i := range 6 {
+		id.Providers[session.ProviderKey("proxy", string(rune('a'+i)))] = session.ProviderMeta{Kind: "proxy", VehicleType: "http"}
+		id.Providers[session.ProviderKey("rule", string(rune('a'+i)))] = session.ProviderMeta{Kind: "rule", VehicleType: "file"}
+	}
+	want := 12*time.Second + 20*time.Second + 5*time.Second + 2*time.Second
+	if runtime.GOARCH == "arm" {
+		want += 20 * time.Second
+	}
+	if got, err := ReadyBudget(id); err != nil || got != want {
+		t.Fatalf("budget = %v, %v; want %v", got, err, want)
+	}
+	for i := range 1000 {
+		id.Providers[session.ProviderKey("rule", "x"+strconv.Itoa(i))] = session.ProviderMeta{Kind: "rule", VehicleType: "inline"}
+	}
+	if _, err := ReadyBudget(id); err == nil {
+		t.Fatal("a budget over 180s was accepted")
 	}
 }

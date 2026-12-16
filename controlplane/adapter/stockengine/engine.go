@@ -44,6 +44,8 @@ type Adapter struct {
 	// seedGeo repairs missing or damaged GeoSite.dat / geoip.metadb before and
 	// after mihomo preflight checks so mihomo never stalls downloading them.
 	seedGeo func(string) error
+	// flights guards manual provider updates across reconciles.
+	flights shared.Flights
 }
 
 // SetGeoSeeder attaches an optional bundled geodata healer invoked before (and
@@ -106,6 +108,9 @@ func executable(name string) (string, error) {
 // Prepare writes a private candidate and tests both configurations while the
 // previous deployment can continue to serve requests.
 func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ session.Deployment, err error) {
+	if _, err := shared.ReadyBudget(candidate.Identity); err != nil {
+		return session.Deployment{}, err
+	}
 	mihomo, err := executable(a.mihomo)
 	if err != nil {
 		return session.Deployment{}, fmt.Errorf("stock mihomo unavailable: %w", err)
@@ -140,7 +145,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		WorkDir: a.home, MixedPort: res.Mixed, ControllerAddr: res.Controller, ControllerSecret: res.Secret,
 		PrivilegedSocksPort: res.PrivPort, PrivilegedSocksUser: res.PrivUser, PrivilegedSocksPass: res.PrivPass,
-		Bindings: res.Bindings, ConfigSHA256: artifactDigest(res.Mihomo),
+		ReadyProbePort: res.Probe, Bindings: res.Bindings, ConfigSHA256: artifactDigest(res.Mihomo),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.Mihomo); err != nil {
 		return session.Deployment{}, err
@@ -318,9 +323,15 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 	if err != nil {
 		return res, fmt.Errorf("start mihomo: %w", err)
 	}
-	if err := waitReady(ctx, "mihomo", r.primary, func(ctx context.Context) error {
-		_, err := probeOwnedMihomo(ctx, r)
-		return err
+	budget, err := shared.ReadyBudget(d.Identity)
+	if err != nil {
+		return res, err
+	}
+	if err := waitReadyWithin(ctx, budget, "mihomo", r.primary, func(ctx context.Context) error {
+		if _, err := probeOwnedMihomo(ctx, r); err != nil {
+			return err
+		}
+		return shared.ProbeReady(ctx, d.ReadyProbePort)
 	}); err != nil {
 		return res, err
 	}
@@ -342,7 +353,11 @@ func launch(bin, dir string, args ...string) (*child, error) {
 }
 
 func waitReady(parent context.Context, engine string, proc *child, probe func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(parent, readyTime)
+	return waitReadyWithin(parent, readyTime, engine, proc, probe)
+}
+
+func waitReadyWithin(parent context.Context, limit time.Duration, engine string, proc *child, probe func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
@@ -400,6 +415,9 @@ func verifyMihomoListeners(r *run) error {
 	}
 	if r.deploy.PrivilegedSocksPort != 0 {
 		ports = append(ports, r.deploy.PrivilegedSocksPort)
+	}
+	if r.deploy.ReadyProbePort != 0 {
+		ports = append(ports, r.deploy.ReadyProbePort)
 	}
 	if err := ownsTCP(r.primary.cmd.Process, ports); err != nil {
 		return fmt.Errorf("verify mihomo listener ownership: %w", err)
@@ -497,15 +515,15 @@ func (a *Adapter) Unpin(ctx context.Context, group string) error {
 	return shared.TCPController(r.deploy).Unpin(ctx, group)
 }
 
-// ReconcileProviders replays the choices of d that waited for a provider.
+// ReconcileProviders updates the providers the choices of d wait for and
+// replays them. It does not hold the lifecycle lock through a provider
+// wait, so a stop never queues behind it.
 func (a *Adapter) ReconcileProviders(ctx context.Context, d session.Deployment) (session.ActivateResult, error) {
-	a.life.Lock()
-	defer a.life.Unlock()
 	r := a.active()
 	if r == nil || !r.primary.running() || r.deploy.ID != d.ID {
 		return session.ActivateResult{}, errors.New("the deployment is not running")
 	}
-	return shared.ReconcileProviders(ctx, shared.TCPController(r.deploy), d)
+	return shared.ReconcileProviders(ctx, shared.TCPController(r.deploy), &a.flights, d)
 }
 
 func stopRun(ctx context.Context, r *run) error {

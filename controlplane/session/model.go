@@ -136,22 +136,25 @@ type Planner func(context.Context, int64) (Candidate, error)
 // Deployment is a private receipt for exact, restorable engine artifacts.
 // It is persisted by the session store and deliberately omitted from API views.
 type Deployment struct {
-	PreferredNode       string         `json:"preferredNode,omitempty"`
-	HTTPPort            int            `json:"httpPort,omitempty"`
-	SocksPort           int            `json:"socksPort,omitempty"`
-	LANAddress          string         `json:"lanAddress,omitempty"`
-	ID                  string         `json:"deploymentId"`
-	PlanID              string         `json:"planId"`
-	ProfileID           int64          `json:"profileId,string"`
-	ConfigPath          string         `json:"configPath"`
-	XrayPath            string         `json:"xrayPath,omitempty"`
-	WorkDir             string         `json:"workDir"`
-	ControllerAddr      string         `json:"controllerAddr"`
-	ControllerSecret    string         `json:"controllerSecret"`
-	ConfigSHA256        string         `json:"configSha256"`
-	XraySHA256          string         `json:"xraySha256,omitempty"`
-	MixedPort           int            `json:"mixedPort"`
-	PrivilegedSocksPort int            `json:"privilegedSocksPort,omitempty"`
+	PreferredNode       string `json:"preferredNode,omitempty"`
+	HTTPPort            int    `json:"httpPort,omitempty"`
+	SocksPort           int    `json:"socksPort,omitempty"`
+	LANAddress          string `json:"lanAddress,omitempty"`
+	ID                  string `json:"deploymentId"`
+	PlanID              string `json:"planId"`
+	ProfileID           int64  `json:"profileId,string"`
+	ConfigPath          string `json:"configPath"`
+	XrayPath            string `json:"xrayPath,omitempty"`
+	WorkDir             string `json:"workDir"`
+	ControllerAddr      string `json:"controllerAddr"`
+	ControllerSecret    string `json:"controllerSecret"`
+	ConfigSHA256        string `json:"configSha256"`
+	XraySHA256          string `json:"xraySha256,omitempty"`
+	MixedPort           int    `json:"mixedPort"`
+	PrivilegedSocksPort int    `json:"privilegedSocksPort,omitempty"`
+	// ReadyProbePort is the private DIRECT SOCKS listener that proves the
+	// engine left its loading state.
+	ReadyProbePort      int            `json:"readyProbePort,omitempty"`
 	PrivilegedSocksUser string         `json:"privilegedSocksUser,omitempty"`
 	PrivilegedSocksPass string         `json:"privilegedSocksPass,omitempty"`
 	Bindings            map[string]any `json:"bindings"`

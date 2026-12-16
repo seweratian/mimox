@@ -262,8 +262,11 @@ func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(
 	if mihomo.AllowLAN || mihomo.MixedPort != res.Mixed || len(mihomo.Authentication) != 0 {
 		t.Fatalf("mixed-port or loopback isolation broken: %+v", mihomo)
 	}
-	if len(mihomo.Listeners) != 1 {
-		t.Fatalf("listeners = %+v, want exactly 1 managed listener", mihomo.Listeners)
+	if len(mihomo.Listeners) != 2 {
+		t.Fatalf("listeners = %+v, want the managed listener and the ready probe", mihomo.Listeners)
+	}
+	if p := mihomo.Listeners[1]; !strings.HasPrefix(p.Name, "mimox-probe-") || p.Listen != "127.0.0.1" || p.UDP || p.Port != res.Probe || len(p.Users) != 0 {
+		t.Fatalf("unexpected ready probe: %+v", p)
 	}
 	l := mihomo.Listeners[0]
 	if l.Name != "mimox-privileged-socks" || l.Type != "socks" || l.Listen != "127.0.0.1" || !l.UDP ||
@@ -293,13 +296,13 @@ func TestPrivilegedUpstreamInjectsManagedSocksListenerWithoutLeakingCredentials(
 		t.Fatalf("DeploymentView leaked privileged upstream details: %s", rawView)
 	}
 
-	// Disabled (default): no listeners injected at all.
+	// Disabled (default): no privileged listener, only the ready probe.
 	plain, err := shared.Render(t.Context(), candidate, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer plain.Close()
-	if plain.PrivPort != 0 || plain.PrivUser != "" || plain.PrivPass != "" || strings.Contains(string(plain.Mihomo), "listeners") {
+	if plain.PrivPort != 0 || plain.PrivUser != "" || plain.PrivPass != "" || strings.Contains(string(plain.Mihomo), "mimox-privileged") {
 		t.Fatalf("disabled privileged upstream rendered a listener: port=%d\n%s", plain.PrivPort, plain.Mihomo)
 	}
 }

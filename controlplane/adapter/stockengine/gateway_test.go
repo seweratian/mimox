@@ -53,7 +53,7 @@ func TestGatewayAddsOnlyItsOwnInbound(t *testing.T) {
 	if mihomo.AllowLAN || mihomo.Address != shared.Loopback || mihomo.Redir != 0 || mihomo.Mark != 0x162 {
 		t.Fatalf("gateway rendering changed loopback scope or kept imported inbounds: %+v", mihomo)
 	}
-	if len(mihomo.Listeners) != 1 || mihomo.Listeners[0].Name != "mimox-gateway" || mihomo.Listeners[0].Type != "redir" ||
+	if len(mihomo.Listeners) != 2 || !strings.HasPrefix(mihomo.Listeners[1].Name, "mimox-probe-") || mihomo.Listeners[0].Name != "mimox-gateway" || mihomo.Listeners[0].Type != "redir" ||
 		mihomo.Listeners[0].Port != 7892 || mihomo.Listeners[0].Listen != "0.0.0.0" {
 		t.Fatalf("gateway listeners = %+v", mihomo.Listeners)
 	}
@@ -67,7 +67,7 @@ func TestGatewayAddsOnlyItsOwnInbound(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer plain.Close()
-	if strings.Contains(string(plain.Mihomo), "mimox-gateway") || strings.Contains(string(plain.Mihomo), "listeners") ||
+	if strings.Contains(string(plain.Mihomo), "mimox-gateway") || strings.Count(string(plain.Mihomo), "name: mimox-") != 1 ||
 		!strings.Contains(string(plain.Mihomo), "routing-mark: 9") {
 		t.Fatal("gateway inbound rendered without a gateway, or the profile's own mark was changed")
 	}

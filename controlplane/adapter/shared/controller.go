@@ -36,8 +36,15 @@ func (p proxyStatus) selection() string {
 	return p.Fixed
 }
 
+// Per-operation controller timeouts. The client itself has none: a
+// provider update must outlive any short deadline, so each call sets its own.
+const (
+	opTimeout = 2 * time.Second
+	// fallbackSelectTimeout covers a Fallback's 5s health check on select.
+	fallbackSelectTimeout = 8 * time.Second
+)
+
 var localHTTP = &http.Client{
-	Timeout: time.Second,
 	Transport: &http.Transport{
 		DialContext:       (&net.Dialer{Timeout: time.Second}).DialContext,
 		DisableKeepAlives: true,
@@ -77,6 +84,16 @@ func UnixController(socket, secret string) Controller {
 }
 
 func (c Controller) request(ctx context.Context, method, route string, body []byte, result any) error {
+	return c.call(ctx, opTimeout, method, route, body, result)
+}
+
+// call sends one request within timeout; 0 sets no deadline of its own.
+func (c Controller) call(ctx context.Context, timeout time.Duration, method, route string, body []byte, result any) error {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+route, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -182,10 +199,18 @@ func (c Controller) Select(ctx context.Context, group, member string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.request(ctx, http.MethodPut, "/proxies/"+url.PathEscape(group), body, nil); err != nil {
+	proxies, err := c.proxies(ctx)
+	if err != nil {
+		return fmt.Errorf("read mihomo group: %w", err)
+	}
+	timeout := opTimeout
+	if proxies[group].Type == "Fallback" {
+		timeout = fallbackSelectTimeout
+	}
+	if err := c.call(ctx, timeout, http.MethodPut, "/proxies/"+url.PathEscape(group), body, nil); err != nil {
 		return fmt.Errorf("set mihomo selection: %w", err)
 	}
-	proxies, err := c.proxies(ctx)
+	proxies, err = c.proxies(ctx)
 	if err != nil {
 		return fmt.Errorf("read back mihomo selection: %w", err)
 	}
@@ -363,9 +388,7 @@ func (c Controller) TrafficSample(ctx context.Context) (session.TrafficSnapshot,
 		return session.TrafficSnapshot{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.secret)
-	client := *c.client
-	client.Timeout = 0
-	res, err := client.Do(req)
+	res, err := c.client.Do(req)
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(sampleCtx.Err(), context.DeadlineExceeded) {
 			return session.TrafficSnapshot{}, nil
@@ -430,15 +453,10 @@ func (c Controller) Delay(ctx context.Context, name, target string, timeout time
 	}
 	values := url.Values{"url": {target}, "timeout": {strconv.FormatInt(timeout.Milliseconds(), 10)}}
 	route := "/proxies/" + url.PathEscape(name) + "/delay?" + values.Encode()
-	deadline, cancel := context.WithTimeout(ctx, timeout+time.Second)
-	defer cancel()
-	client := *c.client
-	client.Timeout = 0 // timeout is set by the upstream query and our context
-	c.client = &client
 	var response struct {
 		Delay int `json:"delay"`
 	}
-	err := c.request(deadline, http.MethodGet, route, nil, &response)
+	err := c.call(ctx, timeout+time.Second, http.MethodGet, route, nil, &response)
 	var status StatusError
 	if errors.As(err, &status) {
 		switch status {
@@ -464,9 +482,8 @@ func (c Controller) StreamLogs(ctx context.Context, emit func(string, string)) e
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.secret)
-	client := *c.client
-	client.Timeout = 0 // The log subscriber owns the deadline, including quiet periods.
-	res, err := client.Do(req)
+	// The log subscriber owns the deadline, including quiet periods.
+	res, err := c.client.Do(req)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
@@ -129,6 +130,12 @@ func (c *fakeController) Groups(context.Context) (map[string]session.ObservedGro
 }
 
 func (c *fakeController) Unpin(context.Context, string) error { return nil }
+
+func (c *fakeController) Providers(context.Context, string) (map[string]shared.ProviderStatus, error) {
+	return map[string]shared.ProviderStatus{}, nil
+}
+
+func (c *fakeController) UpdateProvider(context.Context, string, string) error { return nil }
 
 func (c *fakeController) Select(_ context.Context, group, member string) error {
 	c.mu.Lock()

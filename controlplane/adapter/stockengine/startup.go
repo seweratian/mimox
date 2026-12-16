@@ -34,6 +34,9 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []shared.SOC
 	if deploy.PrivilegedSocksPort != 0 {
 		ports = append(ports, deploy.PrivilegedSocksPort)
 	}
+	if deploy.ReadyProbePort != 0 {
+		ports = append(ports, deploy.ReadyProbePort)
+	}
 	for _, endpoint := range xray {
 		ports = append(ports, endpoint.Port)
 	}
@@ -47,7 +50,7 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []shared.SOC
 			return fmt.Errorf("deployment TCP listener %d is occupied: %w", port, err)
 		}
 		held = append(held, listener)
-		if port != controller && port != deploy.HTTPPort {
+		if port != controller && port != deploy.HTTPPort && port != deploy.ReadyProbePort {
 			packet, err := lc.ListenPacket(ctx, "udp4", shared.Address(port))
 			if err != nil {
 				return fmt.Errorf("deployment UDP listener %d is occupied: %w", port, err)

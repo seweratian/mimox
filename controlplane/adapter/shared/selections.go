@@ -35,7 +35,9 @@ func (c Controller) Groups(ctx context.Context) (map[string]session.ObservedGrou
 // choices it could not apply. A Selector is set; a URLTest or Fallback is
 // pinned only for a fixed choice; a LoadBalance is never set. A member is
 // missing only when the engine says so: a failed read or write is an error.
-func Replay(ctx context.Context, c SelectionController, d session.Deployment) (session.ActivateResult, error) {
+// A missing member of a group whose provider delivered nothing waits for
+// that provider instead.
+func Replay(ctx context.Context, c ProviderController, d session.Deployment) (session.ActivateResult, error) {
 	res := session.ActivateResult{AppliedSelections: map[string]session.SelectionIntent{}}
 	if len(d.Selections) == 0 {
 		return res, nil
@@ -44,6 +46,7 @@ func Replay(ctx context.Context, c SelectionController, d session.Deployment) (s
 	if err != nil {
 		return res, err
 	}
+	var loaded map[string]ProviderStatus
 	for _, name := range slices.Sorted(maps.Keys(d.Selections)) {
 		intent, g := d.Selections[name], groups[name]
 		warn := func(code, reason string, providers []string) {
@@ -60,12 +63,21 @@ func Replay(ctx context.Context, c SelectionController, d session.Deployment) (s
 		case g.Type != "Selector" && !intent.Fixed:
 			continue // automatic selection is the engine's own
 		case !slices.Contains(g.All, intent.Member):
+			var empty []string
 			if names := d.Identity.GroupProviders[name]; len(names) > 0 {
-				keys := make([]string, len(names))
-				for i, provider := range names {
-					keys[i] = session.ProviderKey("proxy", provider)
+				if loaded == nil {
+					if loaded, err = c.Providers(ctx, "proxy"); err != nil {
+						return res, err
+					}
 				}
-				warn("ProviderFailed", "provider_initial_failed", keys)
+				for _, provider := range names {
+					if len(loaded[provider].Members) == 0 {
+						empty = append(empty, session.ProviderKey("proxy", provider))
+					}
+				}
+			}
+			if len(empty) > 0 {
+				warn("ProviderFailed", "provider_initial_failed", empty)
 			} else {
 				warn("SelectionStale", "member_missing", nil)
 			}
@@ -84,22 +96,4 @@ func Replay(ctx context.Context, c SelectionController, d session.Deployment) (s
 		res.AppliedSelections[name] = applied
 	}
 	return res, nil
-}
-
-// ReconcileProviders replays the choices that waited for a provider and
-// keeps every other warning of d. A choice the user changed since has no
-// warning left, so a late provider never overrides it.
-func ReconcileProviders(ctx context.Context, c SelectionController, d session.Deployment) (session.ActivateResult, error) {
-	retry := session.Deployment{Identity: d.Identity, Selections: map[string]session.SelectionIntent{}}
-	var kept []session.SelectionWarning
-	for _, w := range d.SelectionWarnings {
-		if w.Code == "ProviderFailed" {
-			retry.Selections[w.Group] = session.SelectionIntent{Member: w.Member, Fixed: w.Fixed}
-		} else {
-			kept = append(kept, w)
-		}
-	}
-	res, err := Replay(ctx, c, retry)
-	res.Warnings = append(kept, res.Warnings...)
-	return res, err
 }

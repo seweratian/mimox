@@ -34,6 +34,7 @@ type Rendered struct {
 	PrivPort     int
 	PrivUser     string
 	PrivPass     string
+	Probe        int // ready probe listener, desktop and router only
 	Bindings     catalog.Config
 	Endpoints    []SOCKSEndpoint
 	reservations []io.Closer
@@ -116,6 +117,9 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 			return nil, err
 		}
 		r.Controller = Address(controller)
+		if r.Probe, err = r.reserve(ctx, false); err != nil {
+			return nil, err
+		}
 		if privilegedUpstream {
 			port, err := r.reserve(ctx, true)
 			if err != nil {
@@ -247,6 +251,16 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 			config["listeners"] = []any{privListener}
 		}
 	}
+	if r.Probe != 0 {
+		token, err := RandomToken(6)
+		if err != nil {
+			return nil, err
+		}
+		listeners, _ := config["listeners"].([]any)
+		config["listeners"] = append(listeners, catalog.Config{"name": "mimox-probe-" + token, "type": "socks",
+			"listen": Loopback, "port": r.Probe, "udp": false, "proxy": "DIRECT"})
+	}
+	isolateProviderCache(config, candidate.ProfileID)
 	profile, ok := config["profile"].(catalog.Config)
 	if !ok || profile == nil {
 		profile = catalog.Config{}

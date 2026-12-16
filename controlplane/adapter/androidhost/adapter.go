@@ -27,6 +27,8 @@ type Controller interface {
 	Groups(context.Context) (map[string]session.ObservedGroup, error)
 	Select(context.Context, string, string) error
 	Unpin(context.Context, string) error
+	Providers(ctx context.Context, kind string) (map[string]shared.ProviderStatus, error)
+	UpdateProvider(ctx context.Context, kind, name string) error
 	ProxyGroups(context.Context) ([]session.ProxyGroup, error)
 	Delay(context.Context, string, string, time.Duration) (int, error)
 	Connections(context.Context) (session.ConnectionsSnapshot, error)
@@ -60,6 +62,8 @@ type Adapter struct {
 	revocation string
 	// reconcile actively converges the session coordinator on system events.
 	reconcile func(context.Context) error
+	// flights guards manual provider updates; it has its own lock.
+	flights shared.Flights
 }
 
 // SetReconciler binds a callback (such as session.Coordinator.Reconcile) that
@@ -106,6 +110,11 @@ func (a *Adapter) request(d session.Deployment, epoch uint64) StartRequest {
 // Prepare renders the candidate into private artifacts and has the linked
 // core validate them while the previous deployment keeps running.
 func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ session.Deployment, err error) {
+	// The linked core loads every provider before Start returns, within
+	// the same budget a desktop engine gets.
+	if _, err := shared.ReadyBudget(candidate.Identity); err != nil {
+		return session.Deployment{}, err
+	}
 	hosted, err := shared.RenderHosted(ctx, candidate)
 	if err != nil {
 		return session.Deployment{}, err
@@ -374,7 +383,7 @@ func (a *Adapter) ReconcileProviders(ctx context.Context, d session.Deployment) 
 	if active := a.active(); active == nil || active.ID != d.ID {
 		return session.ActivateResult{}, errors.New("the deployment is not running")
 	}
-	return shared.ReconcileProviders(ctx, a.controller(d.ControllerAddr, d.ControllerSecret), d)
+	return shared.ReconcileProviders(ctx, a.controller(d.ControllerAddr, d.ControllerSecret), &a.flights, d)
 }
 
 // CleanupStartup reconciles an interrupted journal with the single Android
