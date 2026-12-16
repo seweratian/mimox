@@ -208,7 +208,17 @@ func (c *Coordinator) recordDesired(op *operation, d Deployment) error {
 
 // confirm proves dep is the running deployment and shows each of its
 // selections, then records what the engine actually replays.
+// confirm returns dep with the selections its engine runs, once the engine
+// shows every one of them, as a start or a rollback requires.
 func (c *Coordinator) confirm(ctx context.Context, dep *Deployment) (*Deployment, error) {
+	return c.confirmChanged(ctx, dep, nil)
+}
+
+// confirmChanged is confirm for a command on running groups: only the
+// groups in changed must show dep's choice. Any other group that no longer
+// does, as when the engine drops an unhealthy Fallback pin by itself,
+// keeps running as it is with a warning. A nil changed confirms all.
+func (c *Coordinator) confirmChanged(ctx context.Context, dep *Deployment, changed []string) (*Deployment, error) {
 	observation, err := c.driver.Observe(ctx)
 	if err != nil {
 		return nil, err
@@ -216,12 +226,18 @@ func (c *Coordinator) confirm(ctx context.Context, dep *Deployment) (*Deployment
 	if !observation.Running || observation.DeploymentID != dep.ID {
 		return nil, errors.New("required deployment is not observable")
 	}
-	for group, intent := range dep.Selections {
-		if !confirmed(observation.Groups[group], intent) {
+	actual := copyDeployment(dep)
+	for _, group := range slices.Sorted(maps.Keys(dep.Selections)) {
+		intent, g := dep.Selections[group], observation.Groups[group]
+		if confirmed(g, intent) {
+			continue
+		}
+		if changed == nil || slices.Contains(changed, group) {
 			return nil, fmt.Errorf("selection for group %q was not confirmed", group)
 		}
+		actual.SelectionWarnings = append(withoutGroup(actual.SelectionWarnings, group),
+			SelectionWarning{Group: group, Member: intent.Member, Fixed: intent.Fixed, Code: "SelectionStale", Reason: drift(g, intent)})
 	}
-	actual := copyDeployment(dep)
 	actual.Selections = observedIntents(observation)
 	return actual, nil
 }

@@ -176,3 +176,49 @@ func TestFallbackSelectTimeoutIsConfirmedByTheEngine(t *testing.T) {
 		t.Fatalf("a pin the engine never took was saved: %+v", p.saved)
 	}
 }
+
+// P1 audit: a select confirms its own group. A Fallback whose pin the
+// engine dropped by itself neither blocks it nor goes unreported: the new
+// choice is applied and saved, the deployment shows what the engine runs,
+// the Fallback carries a warning and its saved pin stays for the next start.
+func TestSelectConfirmsItsGroupAndWarnsOfAnotherGroupsDrift(t *testing.T) {
+	f, p := &fakeEngine{types: map[string]string{"Auto": "Fallback"}}, &fakePersister{}
+	c := openTx(t, &memoryJournal{}, f, p)
+	got := startTx(t, c)
+	for _, s := range []Payload{{Group: "Main", Member: "HK"}, {Group: "Auto", Member: "JP"}} {
+		if got = execute(t, c, txCommand("select", "pre-"+s.Group, got.Generation, s)); got.Status != Succeeded {
+			t.Fatalf("select %+v = %+v", s, got)
+		}
+	}
+	// The engine drops the Fallback pin, as on a failed health check.
+	f.mu.Lock()
+	delete(f.active.Selections, "Auto")
+	f.mu.Unlock()
+	drifted := []SelectionWarning{{Group: "Auto", Member: "JP", Fixed: true, Code: "SelectionStale", Reason: "fixed_unhealthy"}}
+
+	got = execute(t, c, txCommand("select", "main", got.Generation, Payload{Group: "Main", Member: "US"}))
+	if got.Status != Succeeded || got.Failure != nil {
+		t.Fatalf("select of Main = %+v %+v", got, got.Failure)
+	}
+	if p.saved["1:Main"] != (SelectionIntent{Member: "US"}) || p.saved["1:Auto"] != (SelectionIntent{Member: "JP", Fixed: true}) {
+		t.Fatalf("catalog = %+v", p.saved)
+	}
+	if got.Active.Selections["Main"] != "US" || got.Active.Selections["Auto"] != "" || !reflect.DeepEqual(got.Active.SelectionWarnings, drifted) {
+		t.Fatalf("deployment = %+v", got.Active)
+	}
+	obs, _ := f.Observe(t.Context())
+	if !reflect.DeepEqual(c.readState().Active.Selections, observedIntents(obs)) {
+		t.Fatalf("active %v differs from the engine %v", c.readState().Active.Selections, observedIntents(obs))
+	}
+
+	// A provider reconcile that replays nothing follows the same rule.
+	got = execute(t, c, txCommand("reconcile_providers", "reconcile", got.Generation, Payload{}))
+	if got.Status != Succeeded || !reflect.DeepEqual(got.Active.SelectionWarnings, drifted) {
+		t.Fatalf("reconcile = %+v %+v", got, got.Failure)
+	}
+	// The target group itself must still show the choice.
+	f.selectFault = func(string) (bool, error) { return false, nil }
+	if got = execute(t, c, txCommand("select", "lost", got.Generation, Payload{Group: "Main", Member: "HK"})); got.Status != Failed {
+		t.Fatalf("a select the engine never took = %+v", got)
+	}
+}

@@ -1324,6 +1324,7 @@ const en = <String, String>{
   '该组已没有这个成员': 'The group no longer has this member',
   '该组不能手动选择': 'This group cannot be chosen manually',
   '固定的节点不可用，已恢复自动': 'The pinned node is unavailable; back to automatic',
+  '运行中的选择已被内核改变': 'The engine changed this choice while running',
   '订阅节点首次加载失败': 'Subscription nodes failed to load',
   '订阅节点更新失败': 'Subscription node update failed',
   '订阅节点仍在更新': 'Subscription nodes are still updating',

@@ -41,6 +41,19 @@ func confirmed(g ObservedGroup, intent SelectionIntent) bool {
 	return member == intent.Member && slices.Contains(g.All, intent.Member)
 }
 
+// drift names why g no longer shows intent.
+func drift(g ObservedGroup, intent SelectionIntent) string {
+	switch {
+	case g.Type == "":
+		return "group_missing"
+	case !slices.Contains(g.All, intent.Member):
+		return "member_missing"
+	case intent.Fixed && g.Fixed == "":
+		return "fixed_unhealthy"
+	}
+	return "runtime_changed"
+}
+
 func pendingKey(profileID int64, group string) string {
 	return strconv.FormatInt(profileID, 10) + ":" + group
 }
@@ -136,7 +149,7 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 	desired.CompileWarnings = withoutGroup(desired.CompileWarnings, group)
 	// A Fallback select may time out after the engine applied it: what the
 	// engine shows decides, and the request error only explains a mismatch.
-	selected, confirmErr := c.confirm(op.ctx, desired)
+	selected, confirmErr := c.confirmChanged(op.ctx, desired, []string{group})
 	if confirmErr != nil {
 		return c.settleSelection(op, live, makeFault("SelectionFailed", req.Command, errors.Join(err, confirmErr)))
 	}
@@ -198,7 +211,11 @@ func (c *Coordinator) reconcileProviders(op *operation) outcome {
 		maps.Copy(desired.Selections, replayed.AppliedSelections)
 		desired.SelectionWarnings = replayed.Warnings
 		var actual *Deployment
-		if actual, err = c.confirm(op.ctx, desired); err == nil {
+		changed := make([]string, 0, len(replayed.AppliedSelections))
+		for group := range replayed.AppliedSelections {
+			changed = append(changed, group)
+		}
+		if actual, err = c.confirmChanged(op.ctx, desired, changed); err == nil {
 			return live(actual)
 		}
 	}

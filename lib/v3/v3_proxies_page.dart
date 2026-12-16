@@ -319,6 +319,7 @@ String _warningReason(V3SelectionWarning w) => switch (w.reason) {
   'member_missing' => tr('该组已没有这个成员'),
   'not_selectable' => tr('该组不能手动选择'),
   'fixed_unhealthy' => tr('固定的节点不可用，已恢复自动'),
+  'runtime_changed' => tr('运行中的选择已被内核改变'),
   'provider_initial_failed' => tr('订阅节点首次加载失败'),
   'provider_update_failed' => tr('订阅节点更新失败'),
   'provider_update_in_flight' => tr('订阅节点仍在更新'),
