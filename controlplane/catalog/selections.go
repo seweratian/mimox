@@ -204,7 +204,7 @@ func encodeSelection(w SelectionWrite) (string, error) {
 	switch {
 	case m.Group != nil && !cleanLabel(*m.Group), m.Builtin != nil && !builtinRef(*m.Builtin):
 		return "", fmt.Errorf("%w: invalid selection member", ErrInvalidEdit)
-	case m.RuntimeProxy != nil && (m.RuntimeProxy.Group != w.Group || !cleanLabel(m.RuntimeProxy.Name)):
+	case m.RuntimeProxy != nil && (m.RuntimeProxy.Group != w.Group || !m.RuntimeProxy.Valid()):
 		return "", fmt.Errorf("%w: a runtime proxy must name this group and a proxy", ErrInvalidEdit)
 	}
 	encoded, err := json.Marshal(m)

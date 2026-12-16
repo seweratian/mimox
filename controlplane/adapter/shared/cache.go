@@ -24,9 +24,6 @@ const committedFile = "current"
 // with the profile's committed generation. A profile with none starts
 // empty.
 func SeedProviderCache(home, cache string) error {
-	if cache == "" {
-		return nil
-	}
 	profile := filepath.Join(home, filepath.Dir(cache))
 	committed, err := os.ReadFile(filepath.Join(profile, committedFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -75,9 +72,6 @@ func copyCacheFile(from, to string) error {
 // one and removes every generation but it and the one it replaces, which
 // a rollback may still run.
 func CommitProviderCache(home, cache string) error {
-	if cache == "" {
-		return nil
-	}
 	profile, generation := filepath.Join(home, filepath.Dir(cache)), filepath.Base(cache)
 	previous, err := os.ReadFile(filepath.Join(profile, committedFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -67,8 +67,7 @@ func (m memberRef) catalogMember() (catalog.Member, bool) {
 		}
 	}
 	if r := m.RuntimeProxy; r != nil {
-		if !validLabel(r.Group) || !validLabel(r.Name) || (r.Provider == "") != (r.ProviderKind == "") ||
-			r.Provider != "" && (r.ProviderKind != "proxy" || !validLabel(r.Provider)) {
+		if !r.Valid() {
 			return out, false
 		}
 		n++

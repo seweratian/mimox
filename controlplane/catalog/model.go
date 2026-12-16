@@ -71,10 +71,13 @@ func (m memberFields) valid() bool {
 	if set != 1 {
 		return false
 	}
-	if r := m.RuntimeProxy; r != nil {
-		return r.Group != "" && r.Name != "" && (r.Provider == "" && r.ProviderKind == "" || r.Provider != "" && r.ProviderKind == "proxy")
-	}
-	return true
+	return m.RuntimeProxy == nil || m.RuntimeProxy.Valid()
+}
+
+// Valid reports a well-formed reference: a group, a proxy name, and either
+// no provider or a proxy provider.
+func (r RuntimeProxyRef) Valid() bool {
+	return cleanLabel(r.Group) && cleanLabel(r.Name) && (r.Provider == "" && r.ProviderKind == "" || cleanLabel(r.Provider) && r.ProviderKind == "proxy")
 }
 
 // UnmarshalJSON reads the discriminators used by schema v6.

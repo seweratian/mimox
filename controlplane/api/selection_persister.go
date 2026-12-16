@@ -48,8 +48,7 @@ func (p selectionPersister) PersistSelection(ctx context.Context, dep session.De
 }
 
 func (p selectionPersister) DeleteSelection(ctx context.Context, dep session.Deployment, group string, snap session.SelectionSnapshot) (int64, error) {
-	w, _ := selectionWrite(dep.ProfileID, group, snap.CatalogEpoch, snap.CatalogRevision, snap.BaseSelectionVersion, nil, false)
-	version, err := p.store.WriteSelection(ctx, w)
+	version, err := p.store.WriteSelection(ctx, selectionDelete(dep.ProfileID, group, snap.CatalogEpoch, snap.CatalogRevision, snap.BaseSelectionVersion))
 	return version, sessionError(err)
 }
 
@@ -75,10 +74,15 @@ func (p selectionPersister) ApplyPending(ctx context.Context, e session.PendingS
 	return pendingStatus[result], err
 }
 
+// selectionDelete is the catalog write that clears group under a snapshot.
+func selectionDelete(profileID int64, group string, epoch session.Counter, revision string, version int64) catalog.SelectionWrite {
+	return catalog.SelectionWrite{ProfileID: profileID, Group: group, Base: catalog.SelectionBase{Epoch: int64(epoch), Revision: revision, Version: version}}
+}
+
 // selectionWrite rebuilds a catalog write from a snapshot; no member JSON
 // means a delete.
 func selectionWrite(profileID int64, group string, epoch session.Counter, revision string, version int64, member json.RawMessage, fixed bool) (catalog.SelectionWrite, error) {
-	w := catalog.SelectionWrite{ProfileID: profileID, Group: group, Base: catalog.SelectionBase{Epoch: int64(epoch), Revision: revision, Version: version}}
+	w := selectionDelete(profileID, group, epoch, revision, version)
 	if len(member) == 0 {
 		return w, nil
 	}
