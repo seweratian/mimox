@@ -73,7 +73,7 @@ func startControlPlane(dataDir string, bridge androidhost.HostBridge, epoch uint
 	}
 	adapter.SetEpoch(epoch)
 	coordinator, err := session.Open(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), adapter, store.Epoch,
-		func(ctx context.Context, id int64) (session.Candidate, error) { return settings.Plan(ctx, store, id) },
+		func(ctx context.Context, id int64) (session.Candidate, error) { return settings.Plan(ctx, store, id) }, api.NewSelectionPersister(store),
 		adapter.Capture())
 	if err != nil {
 		return nil, err

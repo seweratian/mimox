@@ -47,7 +47,7 @@ func TestHelloOperationsMatchPlatformCapabilities(t *testing.T) {
 			store.Epoch,
 			func(ctx context.Context, id int64) (session.Candidate, error) {
 				return srv.settings.Plan(ctx, store, id)
-			},
+			}, NewSelectionPersister(store),
 			cap,
 			priv,
 		)

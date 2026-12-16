@@ -109,7 +109,6 @@ var routeOperations = map[string]string{
 	"POST /v1/session/result":        "session.result",
 	"POST /v1/session/submit":        "session.submit",
 	"GET /v1/session/proxies":        "session.proxies",
-	"POST /v1/session/unpin":         "session.unpin",
 	"POST /v1/session/delay":         "session.delay",
 	"GET /v1/session/connections":    "session.connections",
 	"DELETE /v1/session/connections": "session.closeConnection",
@@ -306,6 +305,8 @@ func remoteOperation(w http.ResponseWriter, r *http.Request) (string, bool) {
 			}
 		case "setSystemProxy":
 			return "session.setSystemProxy", true
+		case "unpin":
+			return "session.unpin", true
 		case "repairSystemProxy":
 			return "session.repairSystemProxy", true
 		}

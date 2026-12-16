@@ -68,8 +68,8 @@ func proxyHosts(p catalog.Config) []string {
 		}
 		// Dart's IPv4 parser accepts leading zeroes, unlike net.ParseIP.
 		if dottedIP.MatchString(h) {
-			if mtu(strings.Split(h, ".")[0]) <= 255 && mtu(strings.Split(h, ".")[1]) <= 255 &&
-				mtu(strings.Split(h, ".")[2]) <= 255 && mtu(strings.Split(h, ".")[3]) <= 255 {
+			if integer(strings.Split(h, ".")[0]) <= 255 && integer(strings.Split(h, ".")[1]) <= 255 &&
+				integer(strings.Split(h, ".")[2]) <= 255 && integer(strings.Split(h, ".")[3]) <= 255 {
 				return
 			}
 		}

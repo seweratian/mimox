@@ -173,21 +173,6 @@ func (c Controller) VerifyInbounds(ctx context.Context, deploy session.Deploymen
 	return nil
 }
 
-// Selections reads back each group's replayable choice.
-func (c Controller) Selections(ctx context.Context) (map[string]string, error) {
-	proxies, err := c.proxies(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read back mihomo proxies: %w", err)
-	}
-	choices := make(map[string]string)
-	for name, proxy := range proxies {
-		if selectName := proxy.selection(); selectName != "" {
-			choices[name] = selectName
-		}
-	}
-	return choices, nil
-}
-
 // Select changes one group and confirms the choice by reading it back.
 func (c Controller) Select(ctx context.Context, group, member string) error {
 	if strings.TrimSpace(group) == "" || strings.TrimSpace(member) == "" {

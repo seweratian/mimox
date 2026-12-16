@@ -28,7 +28,13 @@ const (
 
 	historyLimit = 128
 	eventLimit   = 64
-	commandLimit = 2 * time.Minute
+	// commandLimit covers the 180s provider budget and 60s to check, replay
+	// and take over.
+	commandLimit = 240 * time.Second
+
+	durable  = "durable"
+	volatile = "volatile"
+	unknown  = "unknown"
 )
 
 type operation struct {
@@ -51,6 +57,7 @@ type Coordinator struct {
 	privileged PrivilegedAdapter
 	epoch      func(context.Context) (int64, error)
 	planner    Planner
+	persister  SelectionPersister
 	instance   string
 
 	gate              chan struct{}
@@ -67,7 +74,6 @@ type Coordinator struct {
 	events       []Event
 	journalFault *Fault
 	onDeploy     func(context.Context, int64)
-	onSelect     func(context.Context, int64, string, string)
 }
 
 // SetOnDeploy registers an optional hook called when a start or switch
@@ -75,14 +81,6 @@ type Coordinator struct {
 func (c *Coordinator) SetOnDeploy(fn func(context.Context, int64)) {
 	c.mu.Lock()
 	c.onDeploy = fn
-	c.mu.Unlock()
-}
-
-// SetOnSelect registers an optional hook called when a live group selection
-// is confirmed by the engine. Call before serving.
-func (c *Coordinator) SetOnSelect(fn func(context.Context, int64, string, string)) {
-	c.mu.Lock()
-	c.onSelect = fn
 	c.mu.Unlock()
 }
 
@@ -95,30 +93,22 @@ func (c *Coordinator) notifyDeploy(ctx context.Context, profileID int64) {
 	}
 }
 
-func (c *Coordinator) notifySelect(ctx context.Context, profileID int64, group, member string) {
-	c.mu.RLock()
-	fn := c.onSelect
-	c.mu.RUnlock()
-	if fn != nil && profileID > 0 {
-		fn(ctx, profileID, group, member)
-	}
-}
-
 // Open loads a journal and reconciles interrupted operations before admitting
-// new requests. A restart never creates a deployment from old catalog data.
-func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, captures ...CaptureAdapter) (*Coordinator, error) {
+// new requests. A restart never creates a deployment from old catalog data,
+// but it settles the confirmed selections the last instance could not save.
+func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, persister SelectionPersister, captures ...CaptureAdapter) (*Coordinator, error) {
 	var captureAdapter CaptureAdapter
 	if len(captures) > 0 {
 		captureAdapter = captures[0]
 	}
-	return OpenWithPrivileged(ctx, storage, driver, epoch, planner, captureAdapter, nil)
+	return OpenWithPrivileged(ctx, storage, driver, epoch, planner, persister, captureAdapter, nil)
 }
 
 // OpenWithPrivileged is like Open, adding an optional privileged capture
 // adapter (such as Windows mimox-svc). Passing nil keeps all privileged fields
 // omitted from snapshots and capabilities.
-func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, captureAdapter CaptureAdapter, privilegedAdapter PrivilegedAdapter) (*Coordinator, error) {
-	if storage == nil || driver == nil || epoch == nil || planner == nil {
+func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, persister SelectionPersister, captureAdapter CaptureAdapter, privilegedAdapter PrivilegedAdapter) (*Coordinator, error) {
+	if storage == nil || driver == nil || epoch == nil || planner == nil || persister == nil {
 		return nil, errors.New("session dependencies are required")
 	}
 	state, err := storage.Load(ctx)
@@ -129,7 +119,7 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, epoch: epoch, planner: planner, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, epoch: epoch, planner: planner, persister: persister, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
 	// Journals written before V3-D1a carry no resource facts.
 	if state.Resources.Core.Observed == "" {
 		state.Resources.Core = coreOff()
@@ -167,11 +157,20 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 		for i := range state.Records {
 			r := &state.Records[i]
 			if r.Receipt.Status == Accepted {
-				r.Receipt.Status, r.Receipt.Active = Failed, nil
+				r.Receipt.Status, r.Receipt.Active, r.Receipt.Durability = Failed, nil, unknown
 				r.Receipt.Failure = makeFault("Interrupted", "startup", errors.New("operation did not finish in the previous instance"))
 				r.Receipt.RecoveryFailure = state.Fault
 			}
 		}
+	}
+	// Receipts settled before durability was recorded were read back from disk.
+	for i := range state.Records {
+		if r := &state.Records[i].Receipt; r.Status != Accepted && r.Durability == "" {
+			r.Durability = durable
+		}
+	}
+	for _, key := range c.settlePending(ctx, state.PendingSelectionSync, 0) {
+		delete(state.PendingSelectionSync, key)
 	}
 	if err := storage.Save(ctx, state); err != nil {
 		return nil, fmt.Errorf("persist reconciled session: %w", err)
@@ -224,6 +223,7 @@ func (c *Coordinator) readState() State {
 	s.Capabilities = cloneCapabilities(s.Capabilities)
 	s.Resources = cloneResources(s.Resources)
 	s.PrivilegedIntent = clonePrivilegedIntent(s.PrivilegedIntent)
+	s.PendingSelectionSync = maps.Clone(s.PendingSelectionSync)
 	if s.Reconnect != nil {
 		intent := *s.Reconnect
 		s.Reconnect = &intent
@@ -477,7 +477,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if c.running != nil && (r.Command != "stop" || c.stopNext != nil || c.running.request.Command == "stop") {
 		return Receipt{}, reject("Busy", "a session command is executing")
 	}
-	if (r.Command == "switch" || r.Command == "select" || r.Command == "setSystemProxy") && s.Active == nil {
+	if (r.Command == "switch" || r.Command == "select" || r.Command == "unpin" || r.Command == "reconcile_providers" || r.Command == "setSystemProxy") && s.Active == nil {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
 	if r.Command == "setSystemProxy" && !*r.Payload.SystemProxy && c.captureCoupled() {
@@ -608,6 +608,10 @@ func validateRequest(r Request) error {
 		if p.ProfileID != 0 || p.SystemProxy != nil || p.Privileged != nil || p.Action != "" || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
 			return reject("InvalidRequest", "select requires a group and member")
 		}
+	case "unpin":
+		if p.ProfileID != 0 || p.SystemProxy != nil || p.Privileged != nil || p.Action != "" || p.Member != "" || strings.TrimSpace(p.Group) == "" || len(p.Group) > 1024 {
+			return reject("InvalidRequest", "unpin requires only a group")
+		}
 	case "setSystemProxy":
 		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy == nil || p.Privileged != nil || p.Action != "" {
 			return reject("InvalidRequest", "setSystemProxy requires a systemProxy boolean")
@@ -623,9 +627,9 @@ func validateRequest(r Request) error {
 		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || p.Privileged != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
 			return reject("InvalidRequest", "repairSystemProxy requires restoreOriginal or keepCurrent")
 		}
-	case "stop":
+	case "stop", "reconcile_providers", "sync_pending_selections":
 		if p != (Payload{}) {
-			return reject("InvalidRequest", "stop has no payload")
+			return reject("InvalidRequest", r.Command+" has no payload")
 		}
 	default:
 		return reject("InvalidRequest", "unknown session command")
@@ -662,7 +666,12 @@ func view(d *Deployment) *DeploymentView {
 	if d == nil {
 		return nil
 	}
-	return &DeploymentView{ID: d.ID, PlanID: d.PlanID, ProfileID: Counter(d.ProfileID), MixedPort: d.MixedPort, XrayActive: d.XrayPath != "", Selections: maps.Clone(d.Selections)}
+	members := make(map[string]string, len(d.Selections))
+	for group, intent := range d.Selections {
+		members[group] = intent.Member
+	}
+	return &DeploymentView{ID: d.ID, PlanID: d.PlanID, ProfileID: Counter(d.ProfileID), MixedPort: d.MixedPort, XrayActive: d.XrayPath != "",
+		Selections: members, SelectionWarnings: append(cloneWarnings(d.CompileWarnings), cloneWarnings(d.SelectionWarnings)...)}
 }
 
 func copyDeployment(d *Deployment) *Deployment {
@@ -671,9 +680,26 @@ func copyDeployment(d *Deployment) *Deployment {
 	}
 	copy := *d
 	copy.Selections = maps.Clone(d.Selections)
+	copy.SelectionWarnings = cloneWarnings(d.SelectionWarnings)
+	copy.CompileWarnings = cloneWarnings(d.CompileWarnings)
 	copy.Bindings = maps.Clone(d.Bindings)
 	copy.GroupOrder = slices.Clone(d.GroupOrder)
+	copy.Identity = DeploymentIdentity{NodeIDByName: maps.Clone(d.Identity.NodeIDByName), Providers: maps.Clone(d.Identity.Providers)}
+	if d.Identity.GroupProviders != nil {
+		copy.Identity.GroupProviders = make(map[string][]string, len(d.Identity.GroupProviders))
+		for group, names := range d.Identity.GroupProviders {
+			copy.Identity.GroupProviders[group] = slices.Clone(names)
+		}
+	}
 	return &copy
+}
+
+func cloneWarnings(in []SelectionWarning) []SelectionWarning {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].PendingProviders = slices.Clone(out[i].PendingProviders)
+	}
+	return out
 }
 
 func cloneFault(f *Fault) *Fault {
@@ -690,6 +716,7 @@ func cloneView(d *DeploymentView) *DeploymentView {
 	}
 	copy := *d
 	copy.Selections = maps.Clone(d.Selections)
+	copy.SelectionWarnings = cloneWarnings(d.SelectionWarnings)
 	return &copy
 }
 

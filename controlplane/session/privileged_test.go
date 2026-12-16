@@ -109,8 +109,8 @@ func openWithPrivileged(t *testing.T, j *memoryJournal, engine EngineAdapter, ca
 	c, err := OpenWithPrivileged(t.Context(), j, engine, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			name := map[int64]string{1: "A", 2: "B"}[id]
-			return Candidate{PlanID: name, Selections: map[string]string{"Main": "DIRECT"}}, ctx.Err()
-		}, capture, priv)
+			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
+		}, &fakePersister{}, capture, priv)
 	if err != nil {
 		t.Fatal(err)
 	}

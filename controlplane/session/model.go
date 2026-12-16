@@ -4,6 +4,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 )
@@ -53,8 +54,67 @@ type Inbounds struct {
 	Address, User, Password string
 }
 
+// SelectionIntent is the choice a deployment replays for one group. Fixed
+// pins a URLTest or Fallback group; a Selector choice is never fixed.
+type SelectionIntent struct {
+	Member string `json:"member"`
+	Fixed  bool   `json:"fixed,omitempty"`
+}
+
+// UnmarshalJSON also reads the bare member string of older journals as a
+// fixed choice: a Selector replays it as its current member, and a URLTest
+// or Fallback keeps the pin it had before the upgrade.
+func (s *SelectionIntent) UnmarshalJSON(data []byte) error {
+	var member string
+	if err := json.Unmarshal(data, &member); err == nil {
+		*s = SelectionIntent{Member: member, Fixed: true}
+		return nil
+	}
+	type plain SelectionIntent
+	return json.Unmarshal(data, (*plain)(s))
+}
+
+// SelectionWarning reports a saved choice a deployment does not apply, or a
+// provider that has not delivered the members a choice needs.
+type SelectionWarning struct {
+	Group  string `json:"group"`
+	Member string `json:"member"`
+	Fixed  bool   `json:"fixed,omitempty"`
+	// Code is SelectionStale, ProviderFailed or PreferredNodeUnapplied.
+	Code string `json:"code"`
+	// Reason is group_missing, node_deleted, member_missing, not_selectable,
+	// fixed_unhealthy, provider_initial_failed, provider_update_failed,
+	// provider_update_in_flight, primary_unbound or not_direct_member.
+	Reason string `json:"reason"`
+	// PendingProviders are "<kind>:<name>" keys, such as "proxy:sub-a".
+	PendingProviders []string `json:"pendingProviders,omitempty"`
+}
+
+// ProviderMeta describes one proxy or rule provider of a deployment.
+type ProviderMeta struct {
+	Kind        string `json:"kind"`        // "proxy" | "rule"
+	Name        string `json:"name"`        // provider name
+	VehicleType string `json:"vehicleType"` // "http" | "file" | "inline" | "compatible"
+	// Interval in seconds; an HTTP provider with a positive interval is
+	// refreshed by the engine itself and is never updated by MimoX.
+	Interval int `json:"interval"`
+}
+
+// DeploymentIdentity maps runtime names back to stable catalog identities.
+type DeploymentIdentity struct {
+	NodeIDByName map[string]int64 `json:"nodeIdByName,omitempty"`
+	// GroupProviders lists the proxy providers each group uses.
+	GroupProviders map[string][]string `json:"groupProviders,omitempty"`
+	// Providers is keyed by "<kind>:<name>".
+	Providers map[string]ProviderMeta `json:"providers,omitempty"`
+}
+
+// ProviderKey is the "<kind>:<name>" key of a provider.
+func ProviderKey(kind, name string) string { return kind + ":" + name }
+
 // Candidate is a compiled plan and its input bindings, before host adaptation.
 type Candidate struct {
+	ProfileID     int64
 	PreferredNode string
 	// SelectorOptions maps each select group in the compiled plan to its static members.
 	SelectorOptions map[string][]string
@@ -64,7 +124,10 @@ type Candidate struct {
 	PlanID          string
 	Plan, Bindings  map[string]any
 	Unbound         []string
-	Selections      map[string]string
+	Selections      map[string]SelectionIntent
+	// Warnings are choices the compiler could not apply.
+	Warnings []SelectionWarning
+	Identity DeploymentIdentity
 }
 
 // Planner resolves a profile into a fresh candidate. Rollback never calls it.
@@ -73,54 +136,137 @@ type Planner func(context.Context, int64) (Candidate, error)
 // Deployment is a private receipt for exact, restorable engine artifacts.
 // It is persisted by the session store and deliberately omitted from API views.
 type Deployment struct {
-	PreferredNode       string            `json:"preferredNode,omitempty"`
-	HTTPPort            int               `json:"httpPort,omitempty"`
-	SocksPort           int               `json:"socksPort,omitempty"`
-	LANAddress          string            `json:"lanAddress,omitempty"`
-	ID                  string            `json:"deploymentId"`
-	PlanID              string            `json:"planId"`
-	ProfileID           int64             `json:"profileId,string"`
-	ConfigPath          string            `json:"configPath"`
-	XrayPath            string            `json:"xrayPath,omitempty"`
-	WorkDir             string            `json:"workDir"`
-	ControllerAddr      string            `json:"controllerAddr"`
-	ControllerSecret    string            `json:"controllerSecret"`
-	ConfigSHA256        string            `json:"configSha256"`
-	XraySHA256          string            `json:"xraySha256,omitempty"`
-	MixedPort           int               `json:"mixedPort"`
-	PrivilegedSocksPort int               `json:"privilegedSocksPort,omitempty"`
-	PrivilegedSocksUser string            `json:"privilegedSocksUser,omitempty"`
-	PrivilegedSocksPass string            `json:"privilegedSocksPass,omitempty"`
-	Bindings            map[string]any    `json:"bindings"`
-	Selections          map[string]string `json:"selections"`
-	GroupOrder          []string          `json:"groupOrder,omitempty"`
+	PreferredNode       string         `json:"preferredNode,omitempty"`
+	HTTPPort            int            `json:"httpPort,omitempty"`
+	SocksPort           int            `json:"socksPort,omitempty"`
+	LANAddress          string         `json:"lanAddress,omitempty"`
+	ID                  string         `json:"deploymentId"`
+	PlanID              string         `json:"planId"`
+	ProfileID           int64          `json:"profileId,string"`
+	ConfigPath          string         `json:"configPath"`
+	XrayPath            string         `json:"xrayPath,omitempty"`
+	WorkDir             string         `json:"workDir"`
+	ControllerAddr      string         `json:"controllerAddr"`
+	ControllerSecret    string         `json:"controllerSecret"`
+	ConfigSHA256        string         `json:"configSha256"`
+	XraySHA256          string         `json:"xraySha256,omitempty"`
+	MixedPort           int            `json:"mixedPort"`
+	PrivilegedSocksPort int            `json:"privilegedSocksPort,omitempty"`
+	PrivilegedSocksUser string         `json:"privilegedSocksUser,omitempty"`
+	PrivilegedSocksPass string         `json:"privilegedSocksPass,omitempty"`
+	Bindings            map[string]any `json:"bindings"`
+	// Selections are the intents the engine confirmed for this deployment.
+	Selections map[string]SelectionIntent `json:"selections"`
+	// SelectionWarnings are what the last activation or provider reconcile
+	// left unapplied; CompileWarnings are the compiler's and PreferExit's.
+	SelectionWarnings []SelectionWarning `json:"selectionWarnings,omitempty"`
+	CompileWarnings   []SelectionWarning `json:"compileWarnings,omitempty"`
+	GroupOrder        []string           `json:"groupOrder,omitempty"`
+	Identity          DeploymentIdentity `json:"identity"`
 }
 
 // DeploymentView is the verified portion of a deployment safe for clients.
 type DeploymentView struct {
-	XrayActive bool              `json:"xrayActive"`
-	ID         string            `json:"deploymentId"`
-	PlanID     string            `json:"planId"`
-	ProfileID  Counter           `json:"profileId"`
-	MixedPort  int               `json:"mixedPort"`
-	Selections map[string]string `json:"selections"`
+	XrayActive        bool               `json:"xrayActive"`
+	ID                string             `json:"deploymentId"`
+	PlanID            string             `json:"planId"`
+	ProfileID         Counter            `json:"profileId"`
+	MixedPort         int                `json:"mixedPort"`
+	Selections        map[string]string  `json:"selections"` // group -> member
+	SelectionWarnings []SelectionWarning `json:"selectionWarnings,omitempty"`
 }
 
-// Observation describes the actual owned processes and selected members.
+// ObservedGroup is one proxy group as the running engine reports it.
+type ObservedGroup struct {
+	Type  string   `json:"type"`            // "Selector" | "URLTest" | "Fallback" | "LoadBalance" | ...
+	Now   string   `json:"now,omitempty"`   // current member; empty for LoadBalance
+	Fixed string   `json:"fixed,omitempty"` // a URLTest or Fallback pin; empty when automatic
+	All   []string `json:"all,omitempty"`   // every member the engine knows
+}
+
+// Observation describes the actual owned processes and their groups.
 type Observation struct {
-	Running      bool
-	DeploymentID string
-	Selections   map[string]string
+	Running      bool                     `json:"running"`
+	DeploymentID string                   `json:"deploymentId"`
+	Groups       map[string]ObservedGroup `json:"groups"`
+}
+
+// ActivateResult is what an activation or provider reconcile actually
+// applied, and the choices it left unapplied.
+type ActivateResult struct {
+	AppliedSelections map[string]SelectionIntent `json:"appliedSelections"`
+	Warnings          []SelectionWarning         `json:"warnings,omitempty"`
 }
 
 // EngineAdapter performs the external actions for one owned engine stack.
 // Observe confirms the actual stack, and Stop returns after releasing it.
 type EngineAdapter interface {
 	Prepare(context.Context, Candidate) (Deployment, error)
-	Activate(context.Context, Deployment) error
+	// Activate starts d and replays its selections and warnings.
+	Activate(context.Context, Deployment) (ActivateResult, error)
 	Observe(context.Context) (Observation, error)
-	Select(context.Context, string, string) error
+	Select(ctx context.Context, group, member string) error
+	// Unpin returns a URLTest or Fallback group to automatic selection.
+	Unpin(ctx context.Context, group string) error
+	// ReconcileProviders updates the providers MimoX may update and replays
+	// the choices that waited for them.
+	ReconcileProviders(ctx context.Context, d Deployment) (ActivateResult, error)
 	Stop(context.Context) error
+}
+
+// Selection persistence errors that mean another write won: never retried.
+var (
+	ErrSelectionSuperseded     = errors.New("a newer selection was saved")
+	ErrEpochMismatch           = errors.New("the catalog epoch changed")
+	ErrCatalogRevisionMismatch = errors.New("the profile structure changed")
+	// ErrSelectionRejected is a choice the catalog refuses to store.
+	ErrSelectionRejected = errors.New("the catalog refused the selection")
+)
+
+// SelectionSnapshot is read from the catalog before the engine is touched.
+type SelectionSnapshot struct {
+	CatalogEpoch         Counter         `json:"catalogEpoch"`
+	CatalogRevision      string          `json:"catalogRevision"`
+	BaseSelectionVersion int64           `json:"baseSelectionVersion"`
+	MemberJSON           json.RawMessage `json:"memberJson,omitempty"` // empty for an unpin
+}
+
+// PendingSelectionEntry is the latest confirmed choice of a group that could
+// not be persisted, kept per "<profileId>:<group>" until it settles.
+type PendingSelectionEntry struct {
+	ProfileID            int64           `json:"profileId,string"`
+	Group                string          `json:"group"`
+	DeploymentID         string          `json:"deploymentId"`
+	Generation           Counter         `json:"generation"`
+	CatalogEpoch         Counter         `json:"catalogEpoch"`
+	CatalogRevision      string          `json:"catalogRevision"`
+	BaseSelectionVersion int64           `json:"baseSelectionVersion"`
+	MemberJSON           json.RawMessage `json:"memberJson,omitempty"`
+	Intent               SelectionIntent `json:"intent"`
+	Delete               bool            `json:"delete,omitempty"`
+	UpdatedAtUnixMs      int64           `json:"updatedAtUnixMs,string"`
+}
+
+// PendingApplyStatus is how a pending selection settled.
+type PendingApplyStatus int
+
+const (
+	PendingApplied        PendingApplyStatus = iota // written
+	PendingAlreadyApplied                           // the catalog already holds it
+	PendingSuperseded                               // a newer version won
+	PendingObsolete                                 // another epoch, a deleted profile or a changed structure
+	PendingUnresolved                               // its order cannot be decided; kept
+)
+
+// SelectionPersister stores confirmed runtime selections in the catalog. It
+// is given to Open and must never call back into the Coordinator or take
+// the API gate: it only runs catalog transactions.
+type SelectionPersister interface {
+	PrepareSelect(ctx context.Context, dep Deployment, group, member string) (SelectionSnapshot, error)
+	PrepareUnpin(ctx context.Context, dep Deployment, group string) (SelectionSnapshot, error)
+	PersistSelection(ctx context.Context, dep Deployment, group string, snap SelectionSnapshot, intent SelectionIntent) (int64, error)
+	DeleteSelection(ctx context.Context, dep Deployment, group string, snap SelectionSnapshot) (int64, error)
+	ApplyPending(ctx context.Context, entry PendingSelectionEntry) (PendingApplyStatus, error)
 }
 
 // StartupCleaner can independently identify and release leftovers using
@@ -138,17 +284,20 @@ type Fault struct {
 
 // Receipt is the durable, replayable outcome of a submitted request.
 type Receipt struct {
-	ClientID        string          `json:"clientId"`
-	RequestID       string          `json:"requestId"`
-	Command         string          `json:"command"`
-	Status          string          `json:"status"`
-	Generation      Counter         `json:"generation"`
-	CatalogEpoch    Counter         `json:"catalogEpoch"`
-	Failure         *Fault          `json:"failure,omitempty"`
-	RecoveryFailure *Fault          `json:"recoveryFailure,omitempty"`
-	Active          *DeploymentView `json:"active,omitempty"`
-	Capabilities    Capabilities    `json:"capabilities"`
-	Resources       Resources       `json:"resources"`
+	ClientID        string  `json:"clientId"`
+	RequestID       string  `json:"requestId"`
+	Command         string  `json:"command"`
+	Status          string  `json:"status"`
+	Generation      Counter `json:"generation"`
+	CatalogEpoch    Counter `json:"catalogEpoch"`
+	Failure         *Fault  `json:"failure,omitempty"`
+	RecoveryFailure *Fault  `json:"recoveryFailure,omitempty"`
+	// Durability is "durable" once the outcome is on disk, "volatile" when
+	// its journal write failed, and "unknown" when the process stopped first.
+	Durability   string          `json:"durability,omitempty"`
+	Active       *DeploymentView `json:"active,omitempty"`
+	Capabilities Capabilities    `json:"capabilities"`
+	Resources    Resources       `json:"resources"`
 }
 
 // Snapshot is an atomic view of session state and its watch cursor.
@@ -205,6 +354,8 @@ type State struct {
 	PrivilegedIntent *PrivilegedIntent `json:"privilegedIntent,omitempty"`
 	Reconnect        *ReconnectIntent  `json:"reconnect,omitempty"`
 	Records          []Record          `json:"records"`
+	// PendingSelectionSync holds confirmed choices not yet in the catalog.
+	PendingSelectionSync map[string]PendingSelectionEntry `json:"pendingSelectionSync,omitempty"`
 }
 
 // ReconnectIntent is the session last confirmed running, kept so a daemon

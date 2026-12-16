@@ -3,14 +3,19 @@ package session
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
-func TestPreferredLibraryExit(t *testing.T) {
-	plan := Candidate{PrimaryGroup: "Main", PreferredNode: "JP", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"Main", "US", "JP"}}, Selections: map[string]string{"Video": "DIRECT"}}
+func TestPreferExitNeverWalksNestedSelectors(t *testing.T) {
+	plan := Candidate{PrimaryGroup: "Main", PreferredNode: "JP", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"Main", "US", "JP"}}, Selections: map[string]SelectionIntent{"Video": {Member: "DIRECT"}}}
 	plan.PreferExit()
-	if plan.Selections["Main"] != "Region" || plan.Selections["Region"] != "JP" || plan.Selections["Video"] != "DIRECT" {
-		t.Fatal(plan.Selections)
+	want := map[string]SelectionIntent{"Video": {Member: "DIRECT"}}
+	if !reflect.DeepEqual(plan.Selections, want) {
+		t.Fatalf("PreferExit walked into a nested Selector: %+v", plan.Selections)
+	}
+	if want := []SelectionWarning{{Group: "Main", Member: "JP", Code: "PreferredNodeUnapplied", Reason: "not_direct_member"}}; !reflect.DeepEqual(plan.Warnings, want) {
+		t.Fatalf("warnings = %+v", plan.Warnings)
 	}
 }
 
@@ -29,7 +34,7 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 	journal := &memoryJournal{}
 	engine := &fakeEngine{}
 	planSeq := 0
-	var nextSelections map[string]string
+	var nextSelections map[string]SelectionIntent
 	planner := func(_ context.Context, _ int64) (Candidate, error) {
 		planSeq++
 		id := []string{"A", "B", "C"}[planSeq-1]
@@ -41,7 +46,7 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 		}, nil
 	}
 	epoch := func(context.Context) (int64, error) { return 1, nil }
-	coord, err := Open(t.Context(), journal, engine, epoch, planner)
+	coord, err := Open(t.Context(), journal, engine, epoch, planner, &fakePersister{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +61,7 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 	}
 
 	// 1. Start with explicit Catalog selection Main=HK.
-	nextSelections = map[string]string{"Main": "HK"}
+	nextSelections = map[string]SelectionIntent{"Main": {Member: "HK"}}
 	r1 := runCmd(Request{ClientID: "c", RequestID: "1", CatalogEpoch: 1, Command: "start", Payload: Payload{ProfileID: 7}})
 	if r1.Status != Succeeded || r1.Active == nil || r1.Active.Selections["Main"] != "HK" {
 		t.Fatalf("start failed: %+v", r1)
@@ -64,8 +69,9 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 
 	// 2. Switch same profile after Catalog cleared Main selection:
 	// must obey latest Catalog (empty Selections) rather than implicitly carrying over HK.
-	nextSelections = map[string]string{}
+	nextSelections = map[string]SelectionIntent{}
 	r2 := runCmd(Request{ClientID: "c", RequestID: "2", CatalogEpoch: 1, ExpectedGeneration: r1.Generation, Command: "switch", Payload: Payload{ProfileID: 7}})
+	// The engine keeps a Selector's native default; MimoX replays no choice.
 	if r2.Status != Succeeded || r2.Active == nil || r2.Active.Selections["Main"] != "" {
 		t.Fatalf("switch carried over stale selection instead of obeying Catalog: %+v", r2.Active)
 	}
@@ -82,7 +88,7 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 		}
 		return nil
 	}
-	nextSelections = map[string]string{"Main": "HK"}
+	nextSelections = map[string]SelectionIntent{"Main": {Member: "HK"}}
 	r4 := runCmd(Request{ClientID: "c", RequestID: "4", CatalogEpoch: 1, ExpectedGeneration: r3.Generation, Command: "switch", Payload: Payload{ProfileID: 7}})
 	if r4.Status != Failed || r4.Active == nil || r4.Active.ID != r3.Active.ID || r4.Active.Selections["Main"] != "JP" {
 		t.Fatalf("rollback did not restore previous deployment state: %+v", r4)

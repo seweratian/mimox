@@ -239,7 +239,7 @@ rules: ["MATCH,Main"]
 		t.Fatal(res)
 	}
 	plan, err := srv.settings.Plan(t.Context(), store, int64(profile.ID))
-	if err != nil || plan.Selections["Main"] != "US" {
+	if err != nil || plan.Selections["Main"].Member != "US" {
 		t.Fatal(err, plan.Selections)
 	}
 }

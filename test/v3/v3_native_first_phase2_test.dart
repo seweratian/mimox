@@ -9,7 +9,7 @@ import 'package:mimox/v3/v3_home_widgets.dart';
 import 'package:mimox/v3/v3_profiles_page.dart';
 import 'package:mimox/v3/v3_proxies_page.dart';
 
-class _Phase2Api implements V3Api, V3PolicyApi, V3UnpinApi {
+class _Phase2Api implements V3Api, V3PolicyApi {
   bool isServing = true;
   String? savedPrimaryGroup;
   String previewStatus = 'unset';
@@ -249,6 +249,10 @@ class _Phase2Api implements V3Api, V3PolicyApi, V3UnpinApi {
       selectedCalls.add((payload.group!, payload.member!));
       choices[payload.group!] = payload.member!;
     }
+    if (command == 'unpin') {
+      unpinnedGroups.add(payload.group!);
+      fixedMap.remove(payload.group!);
+    }
     return V3Receipt.fromJson({
       'generation': '2',
       'catalogEpoch': '1',
@@ -262,12 +266,6 @@ class _Phase2Api implements V3Api, V3PolicyApi, V3UnpinApi {
     String group,
     Map<String, String> member,
   ) async {}
-
-  @override
-  Future<void> unpinProxy(String group) async {
-    unpinnedGroups.add(group);
-    fixedMap.remove(group);
-  }
 
   @override
   Future<Map<String, V3NodeLocation>> nodeLocations() async => const {};

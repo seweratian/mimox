@@ -62,25 +62,28 @@ func (e *secretPrivEngine) Prepare(_ context.Context, c session.Candidate) (sess
 		PrivilegedSocksPort: 17891,
 		PrivilegedSocksUser: "priv_user_secret_12345678",
 		PrivilegedSocksPass: "priv_pass_secret_87654321",
-		Selections:          c.Selections,
 	}, nil
 }
 
-func (e *secretPrivEngine) Activate(_ context.Context, d session.Deployment) error {
+func (e *secretPrivEngine) Activate(_ context.Context, d session.Deployment) (session.ActivateResult, error) {
 	cp := d
 	e.active = &cp
-	return nil
+	return session.ActivateResult{}, nil
 }
 
 func (e *secretPrivEngine) Observe(context.Context) (session.Observation, error) {
 	if e.active == nil {
 		return session.Observation{}, nil
 	}
-	return session.Observation{Running: true, DeploymentID: e.active.ID, Selections: e.active.Selections}, nil
+	return session.Observation{Running: true, DeploymentID: e.active.ID}, nil
 }
 
 func (e *secretPrivEngine) Select(context.Context, string, string) error { return nil }
-func (e *secretPrivEngine) Stop(context.Context) error                   { e.active = nil; return nil }
+func (e *secretPrivEngine) Unpin(context.Context, string) error          { return nil }
+func (e *secretPrivEngine) ReconcileProviders(context.Context, session.Deployment) (session.ActivateResult, error) {
+	return session.ActivateResult{}, nil
+}
+func (e *secretPrivEngine) Stop(context.Context) error { e.active = nil; return nil }
 
 func doPrivRequest(t *testing.T, srv *Server, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
@@ -117,8 +120,8 @@ func TestAPIPrivilegedCommandsAndCredentialIsolation(t *testing.T) {
 		&secretPrivEngine{},
 		store.Epoch,
 		func(context.Context, int64) (session.Candidate, error) {
-			return session.Candidate{PlanID: "p1", Selections: map[string]string{}}, nil
-		},
+			return session.Candidate{PlanID: "p1", Selections: map[string]session.SelectionIntent{}}, nil
+		}, NewSelectionPersister(store),
 		nil,
 		priv,
 	)

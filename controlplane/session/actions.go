@@ -18,6 +18,10 @@ type outcome struct {
 	resources         Resources
 	capabilities      Capabilities
 	privilegedIntent  *PrivilegedIntent
+	// pendingPut keeps a confirmed choice the catalog could not save;
+	// pendingDrop lists the pending keys that settled.
+	pendingPut  *PendingSelectionEntry
+	pendingDrop []string
 }
 
 func (c *Coordinator) run(op *operation) {
@@ -27,8 +31,12 @@ func (c *Coordinator) run(op *operation) {
 	switch op.request.Command {
 	case "start", "switch":
 		result = c.deploy(op)
-	case "select":
-		result = c.selectProxy(op)
+	case "select", "unpin":
+		result = c.runtimeSelection(op)
+	case "reconcile_providers":
+		result = c.reconcileProviders(op)
+	case "sync_pending_selections":
+		result = c.syncPending(op)
 	case "setSystemProxy":
 		result = c.setSystemProxy(op)
 	case "set_privileged":
@@ -41,60 +49,34 @@ func (c *Coordinator) run(op *operation) {
 	c.finish(op, result)
 }
 
-// PreferExit follows only manual selectors for an explicitly picked library
-// node. Keep unrelated policy groups and airport defaults (including leading
-// DIRECT) untouched.
+// PreferExit points the bound primary Selector at an explicitly picked
+// library node when the node is one of its direct members. It never walks
+// nested Selectors or guesses a group: otherwise the pick is a warning.
 func (plan *Candidate) PreferExit() {
-	root, leaf := plan.PrimaryGroup, plan.PreferredNode
+	group, leaf := plan.PrimaryGroup, plan.PreferredNode
 	if leaf == "" {
 		return
 	}
-	if root == "" {
-		// Unbound library borrow:* profile with an explicit PreferredNode:
-		// only act when exactly one manual selector directly contains leaf.
-		onlyGroup := ""
-		for group, members := range plan.SelectorOptions {
-			if slices.Contains(members, leaf) {
-				if onlyGroup != "" {
-					return
-				}
-				onlyGroup = group
-			}
+	reason := "not_direct_member"
+	switch {
+	case group == "":
+		reason = "primary_unbound"
+	case slices.Contains(plan.SelectorOptions[group], leaf):
+		if plan.Selections == nil {
+			plan.Selections = map[string]SelectionIntent{}
 		}
-		if onlyGroup != "" {
-			if plan.Selections == nil {
-				plan.Selections = map[string]string{}
-			}
-			plan.Selections[onlyGroup] = leaf
-		}
+		plan.Selections[group] = SelectionIntent{Member: leaf}
 		return
 	}
-	parents := map[string]string{root: ""}
-	queue := []string{root}
-	for len(queue) > 0 {
-		group := queue[0]
-		queue = queue[1:]
-		for _, member := range plan.SelectorOptions[group] {
-			if member == leaf {
-				if plan.Selections == nil {
-					plan.Selections = map[string]string{}
-				}
-				for group != "" {
-					plan.Selections[group] = member
-					member, group = group, parents[group]
-				}
-				return
-			}
-			if _, seen := parents[member]; !seen && len(plan.SelectorOptions[member]) > 0 {
-				parents[member] = group
-				queue = append(queue, member)
-			}
-		}
-	}
+	plan.Warnings = append(plan.Warnings, SelectionWarning{Group: group, Member: leaf, Code: "PreferredNodeUnapplied", Reason: reason})
 }
 
 func (c *Coordinator) deploy(op *operation) outcome {
 	req := op.request
+	// Settle the target profile's pending choices so this compile has them.
+	if err := c.syncProfilePending(op, int64(req.Payload.ProfileID)); err != nil {
+		return c.recover(op, "persist", err, false)
+	}
 	candidate, err := c.planner(op.ctx, int64(req.Payload.ProfileID))
 	if err != nil {
 		return c.recover(op, "compile", err, false)
@@ -109,8 +91,7 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	sameProfile := op.before != nil && op.before.ProfileID == int64(req.Payload.ProfileID)
 	if candidate.PreferredNode != "" &&
 		((sameProfile && op.before.PreferredNode != candidate.PreferredNode) ||
-			(candidate.PrimaryGroup != "" && candidate.Selections[candidate.PrimaryGroup] == "") ||
-			(candidate.PrimaryGroup == "" && len(candidate.Selections) == 0)) {
+			candidate.Selections[candidate.PrimaryGroup].Member == "") {
 		candidate.PreferExit()
 	}
 	dep, err := c.driver.Prepare(op.ctx, candidate)
@@ -122,6 +103,10 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	}
 	dep.ProfileID = int64(req.Payload.ProfileID)
 	dep.PreferredNode = candidate.PreferredNode
+	dep.Selections = maps.Clone(candidate.Selections)
+	dep.GroupOrder = slices.Clone(candidate.GroupOrder)
+	dep.CompileWarnings = cloneWarnings(candidate.Warnings)
+	dep.Identity = candidate.Identity
 	if err := c.recordDesired(op, dep); err != nil {
 		return c.recover(op, "persist", err, false)
 	}
@@ -134,9 +119,11 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	if err := op.ctx.Err(); err != nil {
 		return c.recover(op, "replace", err, true)
 	}
-	if err := c.driver.Activate(op.ctx, dep); err != nil {
+	activated, err := c.driver.Activate(op.ctx, dep)
+	if err != nil {
 		return c.recover(op, "activate", err, true)
 	}
+	dep.Selections, dep.SelectionWarnings = activated.AppliedSelections, activated.Warnings
 	actual, err := c.confirm(op.ctx, &dep)
 	if err != nil {
 		return c.recover(op, "probe", err, true)
@@ -219,6 +206,8 @@ func (c *Coordinator) recordDesired(op *operation, d Deployment) error {
 	return nil
 }
 
+// confirm proves dep is the running deployment and shows each of its
+// selections, then records what the engine actually replays.
 func (c *Coordinator) confirm(ctx context.Context, dep *Deployment) (*Deployment, error) {
 	observation, err := c.driver.Observe(ctx)
 	if err != nil {
@@ -227,13 +216,13 @@ func (c *Coordinator) confirm(ctx context.Context, dep *Deployment) (*Deployment
 	if !observation.Running || observation.DeploymentID != dep.ID {
 		return nil, errors.New("required deployment is not observable")
 	}
-	for group, member := range dep.Selections {
-		if observation.Selections[group] != member {
+	for group, intent := range dep.Selections {
+		if !confirmed(observation.Groups[group], intent) {
 			return nil, fmt.Errorf("selection for group %q was not confirmed", group)
 		}
 	}
 	actual := copyDeployment(dep)
-	actual.Selections = maps.Clone(observation.Selections)
+	actual.Selections = observedIntents(observation)
 	return actual, nil
 }
 
@@ -309,7 +298,8 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 		result.resources.Core = coreOff()
 		return result
 	}
-	if activateErr := c.driver.Activate(ctx, *op.before); activateErr != nil {
+	replayed, activateErr := c.driver.Activate(ctx, *op.before)
+	if activateErr != nil {
 		cleanup := c.driver.Stop(ctx)
 		privFact, privErr := c.releasePrivileged(ctx)
 		fact, captureErr := c.releaseSystemProxy(ctx)
@@ -322,7 +312,9 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 		result.capabilities = c.capabilities(ctx)
 		return result
 	}
-	actual, confirmErr := c.confirm(ctx, op.before)
+	restored := copyDeployment(op.before)
+	restored.Selections, restored.SelectionWarnings = replayed.AppliedSelections, replayed.Warnings
+	actual, confirmErr := c.confirm(ctx, restored)
 	if confirmErr != nil {
 		cleanup := c.driver.Stop(ctx)
 		privFact, privErr := c.releasePrivileged(ctx)
@@ -351,60 +343,6 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 		result.recovery = privilegedFailure(privFact, privErr, "rollback")
 	} else {
 		result.status = Active
-	}
-	return result
-}
-
-func (c *Coordinator) selectProxy(op *operation) outcome {
-	req := op.request
-	group, member := req.Payload.Group, req.Payload.Member
-	current := c.readState()
-	resources := current.Resources
-	prevPriv := current.PrivilegedIntent
-	caps := c.capabilities(op.ctx)
-	// A selection does not touch system proxy or privileged capture; keep any
-	// outstanding issue so the session stays Degraded with the same fault.
-	live := func(deployment *Deployment) outcome {
-		res := outcome{status: Active, deployment: deployment, resources: resources, capabilities: caps, privilegedIntent: prevPriv}
-		proxy := resources.SystemProxy
-		if !c.proxySettled(proxy, nil, proxy.Requested, deployment) {
-			res.status, res.recovery = Degraded, captureFailure(proxy, nil, "systemProxy")
-		} else if !c.privilegedSettled(resources.Privileged, nil, prevPriv, deployment) {
-			res.status, res.recovery = Degraded, privilegedFailure(resources.Privileged, nil, privilegedStage)
-		}
-		return res
-	}
-	err := c.driver.Select(op.ctx, group, member)
-	if err == nil {
-		desired := copyDeployment(op.before)
-		if desired.Selections == nil {
-			desired.Selections = map[string]string{}
-		}
-		desired.Selections[group] = member
-		selected, confirmErr := c.confirm(op.ctx, desired)
-		if confirmErr == nil {
-			c.notifySelect(op.ctx, selected.ProfileID, group, member)
-			return live(selected)
-		}
-		err = confirmErr
-	}
-	failure := makeFault("SelectionFailed", "select", err)
-	if c.stopWaiting() {
-		return outcome{status: Recovering, failure: failure, resources: resources, capabilities: caps, privilegedIntent: prevPriv}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
-	defer cancel()
-	actual, observeErr := c.driver.Observe(ctx)
-	if observeErr == nil && actual.Running && actual.DeploymentID == op.before.ID {
-		deployment := copyDeployment(op.before)
-		deployment.Selections = maps.Clone(actual.Selections)
-		result := live(deployment)
-		result.failure = failure
-		return result
-	}
-	result := outcome{status: Degraded, failure: failure, resources: resources, capabilities: caps, privilegedIntent: prevPriv}
-	if observeErr != nil {
-		result.recovery = makeFault("ObservationFailed", "select", observeErr)
 	}
 	return result
 }
@@ -551,7 +489,7 @@ func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
 	if engineErr != nil && before != nil {
 		if obs, err := c.driver.Observe(ctx); err == nil && obs.Running && obs.DeploymentID == before.ID {
 			res.deployment = copyDeployment(before)
-			res.deployment.Selections = maps.Clone(obs.Selections)
+			res.deployment.Selections = observedIntents(obs)
 			res.privilegedIntent = current.PrivilegedIntent
 		}
 	}
@@ -575,6 +513,15 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 		receipt.Failure, receipt.RecoveryFailure, receipt.Active = res.failure, res.recovery, view(res.deployment)
 		receipt.Capabilities, receipt.Resources = cloneCapabilities(res.capabilities), cloneResources(res.resources)
 		s.Active, s.Status, s.Fault = res.deployment, res.status, res.recovery
+		for _, key := range res.pendingDrop {
+			delete(s.PendingSelectionSync, key)
+		}
+		if e := res.pendingPut; e != nil {
+			if s.PendingSelectionSync == nil {
+				s.PendingSelectionSync = map[string]PendingSelectionEntry{}
+			}
+			s.PendingSelectionSync[pendingKey(e.ProfileID, e.Group)] = *e
+		}
 		s.Capabilities, s.Resources = cloneCapabilities(res.capabilities), cloneResources(res.resources)
 		if res.deployment == nil {
 			s.PrivilegedIntent = nil
@@ -604,7 +551,14 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 		if c.stopNext != nil {
 			s.Status = Recovering
 		}
+		receipt.Durability = durable
 		if err := c.save(ctx, s); err != nil {
+			// Publish the outcome from memory, never as durable and never
+			// left Accepted, and hold the journal fault until a save succeeds.
+			fault := makeFault("JournalFailed", "persist", err)
+			receipt.Status, receipt.Durability, receipt.Failure = Failed, volatile, fault
+			s.Status, s.Fault = Degraded, fault
+			c.publish(s, r.CatalogEpoch, receipt)
 			c.setJournalFault(err)
 		} else {
 			c.publish(s, r.CatalogEpoch, receipt)
@@ -691,6 +645,7 @@ func (c *Coordinator) drain() {
 		r := &s.Records[i].Receipt
 		if r.Status == Accepted {
 			r.Status, r.Failure, r.Active = Failed, makeFault("Interrupted", "shutdown", errors.New("operation interrupted by shutdown")), view(s.Active)
+			r.Durability = durable
 			r.Capabilities, r.Resources = s.Capabilities, cloneResources(s.Resources)
 		}
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]string, error) {
+func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]session.ObservedGroup, error) {
 	c := shared.TCPController(deploy)
 	if _, err := c.Version(ctx); err != nil {
 		return nil, fmt.Errorf("probe authenticated mihomo version: %w", err)
@@ -16,5 +16,5 @@ func observeMihomo(ctx context.Context, deploy session.Deployment) (map[string]s
 	if err := c.VerifyInbounds(ctx, deploy); err != nil {
 		return nil, err
 	}
-	return c.Selections(ctx)
+	return c.Groups(ctx)
 }

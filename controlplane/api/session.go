@@ -6,12 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/api/wire"
-	"github.com/seweratian/mimox/controlplane/catalog"
-	"github.com/seweratian/mimox/controlplane/policy"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -99,36 +96,6 @@ func (s *Server) persistLastProfile(ctx context.Context, profileID int64) {
 	}
 	defer s.release()
 	s.rememberLastProfile(profileID)
-}
-
-func (s *Server) persistRuntimeSelection(ctx context.Context, profileID int64, group, member string) {
-	if s.store == nil || s.settings == nil || profileID <= 0 || !validLabel(group) || !validLabel(member) {
-		return
-	}
-	hookCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	if err := s.acquire(hookCtx); err != nil {
-		return
-	}
-	defer s.release()
-	compiled, err := s.settings.compile(hookCtx, s.store, profileID)
-	if err != nil || compiled.Error != nil {
-		return
-	}
-	var target catalog.Member
-	if id, ok := compiled.NodeIDByName[member]; ok && id > 0 {
-		target.Node = &id
-	} else if slices.Contains(compiled.Groups, member) {
-		name := member
-		target.Group = &name
-	} else if policy.Builtin(member) {
-		name := member
-		target.Builtin = &name
-	} else {
-		return
-	}
-	fixed := compiled.Selections[group].Fixed
-	_ = s.store.SetSelection(hookCtx, profileID, group, catalog.Selection{Member: target, Fixed: fixed})
 }
 
 func (s *Server) result(w http.ResponseWriter, r *http.Request) {

@@ -970,14 +970,10 @@ class V3Controller extends ChangeNotifier {
     _onPrivilegedPref?.call(mode);
   });
 
-  /// Restores automatic selection on a fixed URLTest / Fallback group.
+  /// Restores automatic selection on a fixed URLTest / Fallback group. The
+  /// daemon unpins, confirms and clears the saved pin in one command.
   Future<void> unpinProxy(String group) => _guard(() async {
-    final Object target = api;
-    if (target is! V3UnpinApi) {
-      throw V3ApiException(0, 'RuntimeUnsupported', 'group unpin unavailable');
-    }
-    await target.unpinProxy(group);
-    await _loadSnapshot();
+    await _submitCommand('unpin', V3Payload(group: group));
     await _loadPolicy();
   });
 
@@ -1002,8 +998,9 @@ class V3Controller extends ChangeNotifier {
       if (_disposed || sessionSnapshot?.active?.id != deployment) return;
       if (deployment != null) {
         if (!serving) return;
+        // The daemon saves a confirmed choice itself; never write it twice.
         await _submitCommand('select', V3Payload(group: group, member: member));
-        if (sessionSnapshot?.active?.id != deployment) return;
+        continue;
       }
       if (plan == null || !allows('selection.set')) continue;
       final node = plan.nodeIds[member];

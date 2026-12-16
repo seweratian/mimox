@@ -9,12 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
-	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -142,7 +140,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		WorkDir: a.home, MixedPort: res.Mixed, ControllerAddr: res.Controller, ControllerSecret: res.Secret,
 		PrivilegedSocksPort: res.PrivPort, PrivilegedSocksUser: res.PrivUser, PrivilegedSocksPass: res.PrivPass,
-		Bindings: res.Bindings, Selections: maps.Clone(candidate.Selections), GroupOrder: slices.Clone(candidate.GroupOrder), ConfigSHA256: artifactDigest(res.Mihomo),
+		Bindings: res.Bindings, ConfigSHA256: artifactDigest(res.Mihomo),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.Mihomo); err != nil {
 		return session.Deployment{}, err
@@ -269,28 +267,28 @@ func (a *Adapter) publish(r *run) {
 
 // Activate starts the verified configuration from its recorded snapshot.
 // Xray is authenticated before mihomo starts. A failed partial start is reaped.
-func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error) {
+func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res session.ActivateResult, err error) {
 	a.life.Lock()
 	defer a.life.Unlock()
 	if a.active() != nil {
-		return errors.New("stop the owned deployment before activating another")
+		return res, errors.New("stop the owned deployment before activating another")
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return res, err
 	}
 	endpoints, err := a.endpoints(d)
 	if err != nil {
-		return err
+		return res, err
 	}
 	if err := shared.CheckLAN(ctx, d); err != nil {
-		return err
+		return res, err
 	}
 	if err := portsFree(ctx, d, endpoints, a.gatewayPort()); err != nil {
-		return err
+		return res, err
 	}
 	mihomo, err := executable(a.mihomo)
 	if err != nil {
-		return fmt.Errorf("stock mihomo unavailable: %w", err)
+		return res, fmt.Errorf("stock mihomo unavailable: %w", err)
 	}
 	r := &run{deploy: d, endpoints: endpoints, gatewayPort: a.gatewayPort()}
 	defer func() {
@@ -304,38 +302,36 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (err error
 	if d.XrayPath != "" {
 		xray, err := executable(a.xray)
 		if err != nil {
-			return fmt.Errorf("stock Xray unavailable: %w", err)
+			return res, fmt.Errorf("stock Xray unavailable: %w", err)
 		}
 		r.side, err = launch(xray, d.WorkDir, "run", "-c", d.XrayPath)
 		if err != nil {
-			return fmt.Errorf("start Xray: %w", err)
+			return res, fmt.Errorf("start Xray: %w", err)
 		}
 		if err := waitReady(ctx, "Xray", r.side, func(ctx context.Context) error {
 			return probeOwnedXray(ctx, r)
 		}); err != nil {
-			return err
+			return res, err
 		}
 	}
 	r.primary, err = launch(mihomo, d.WorkDir, "-d", d.WorkDir, "-f", d.ConfigPath)
 	if err != nil {
-		return fmt.Errorf("start mihomo: %w", err)
+		return res, fmt.Errorf("start mihomo: %w", err)
 	}
 	if err := waitReady(ctx, "mihomo", r.primary, func(ctx context.Context) error {
 		_, err := probeOwnedMihomo(ctx, r)
 		return err
 	}); err != nil {
-		return err
+		return res, err
 	}
-	for _, group := range slices.Sorted(maps.Keys(d.Selections)) {
-		if err := shared.TCPController(d).Select(ctx, group, d.Selections[group]); err != nil {
-			return fmt.Errorf("restore captured selection: %w", err)
-		}
+	if res, err = shared.Replay(ctx, shared.TCPController(d), d); err != nil {
+		return res, err
 	}
 	if _, err := observeRun(ctx, r); err != nil {
-		return err
+		return res, err
 	}
 	a.publish(r)
-	return nil
+	return res, nil
 }
 
 func launch(bin, dir string, args ...string) (*child, error) {
@@ -423,7 +419,7 @@ func (a *Adapter) gatewayPort() int {
 	return a.gateway.RedirPort
 }
 
-func probeOwnedMihomo(ctx context.Context, r *run) (map[string]string, error) {
+func probeOwnedMihomo(ctx context.Context, r *run) (map[string]session.ObservedGroup, error) {
 	if err := verifyMihomoListeners(r); err != nil {
 		return nil, err
 	}
@@ -460,14 +456,14 @@ func observeRun(ctx context.Context, r *run) (session.Observation, error) {
 	if err := probeOwnedXray(ctx, r); err != nil {
 		return observation, err
 	}
-	choices, err := probeOwnedMihomo(ctx, r)
+	groups, err := probeOwnedMihomo(ctx, r)
 	if err != nil {
 		return observation, err
 	}
 	if !r.primary.running() || (r.deploy.XrayPath != "" && !r.side.running()) {
 		return observation, errors.New("an owned engine exited during readback")
 	}
-	observation.Selections = choices
+	observation.Groups = groups
 	return observation, nil
 }
 
@@ -488,6 +484,28 @@ func (a *Adapter) Select(ctx context.Context, group, member string) error {
 		return err
 	}
 	return shared.TCPController(r.deploy).Select(ctx, group, member)
+}
+
+// Unpin returns a URLTest or Fallback group to automatic selection.
+func (a *Adapter) Unpin(ctx context.Context, group string) error {
+	a.life.Lock()
+	defer a.life.Unlock()
+	r := a.active()
+	if r == nil || !r.primary.running() {
+		return errors.New("no owned mihomo is running")
+	}
+	return shared.TCPController(r.deploy).Unpin(ctx, group)
+}
+
+// ReconcileProviders replays the choices of d that waited for a provider.
+func (a *Adapter) ReconcileProviders(ctx context.Context, d session.Deployment) (session.ActivateResult, error) {
+	a.life.Lock()
+	defer a.life.Unlock()
+	r := a.active()
+	if r == nil || !r.primary.running() || r.deploy.ID != d.ID {
+		return session.ActivateResult{}, errors.New("the deployment is not running")
+	}
+	return shared.ReconcileProviders(ctx, shared.TCPController(r.deploy), d)
 }
 
 func stopRun(ctx context.Context, r *run) error {

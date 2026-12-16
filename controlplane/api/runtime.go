@@ -39,10 +39,6 @@ type PrivilegedConnectionsReader interface {
 	Connections(context.Context) ([]session.ConnectionInfo, error)
 }
 
-type proxyUnpinner interface {
-	UnpinProxy(context.Context, string, string) error
-}
-
 // SetPrivilegedConnections attaches an optional helper connection reader.
 // Call before serving.
 func (s *Server) SetPrivilegedConnections(reader PrivilegedConnectionsReader) {
@@ -311,44 +307,6 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request) {
 	}
 	snap.DeploymentID = active.Active.ID
 	respond(w, http.StatusOK, snap)
-}
-
-func (s *Server) unpinProxy(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Group string `json:"group"`
-	}
-	if !readJSON(w, r, &req, maxJSON) {
-		return
-	}
-	group := strings.TrimSpace(req.Group)
-	if group == "" || len(group) > 1024 || strings.ContainsFunc(group, unicode.IsControl) {
-		fail(w, http.StatusBadRequest, "InvalidRequest", "group is required")
-		return
-	}
-	active, ok := s.runtimeActive(w, r)
-	if !ok {
-		return
-	}
-	unpinner, ok := s.runtime.(proxyUnpinner)
-	if !ok {
-		fail(w, http.StatusServiceUnavailable, "RuntimeUnsupported", "group unpin is unavailable")
-		return
-	}
-	if err := unpinner.UnpinProxy(r.Context(), active.Active.ID, group); !s.runtimeResult(w, active, err) {
-		return
-	}
-	s.coordinator.ClearSelection(active.Active.ID, group)
-	if s.store != nil && active.Active.ProfileID > 0 {
-		if err := s.acquire(r.Context()); err == nil {
-			_ = s.store.DeleteSelection(r.Context(), int64(active.Active.ProfileID), group)
-			s.release()
-		}
-	}
-	respond(w, http.StatusOK, struct {
-		DeploymentID string `json:"deploymentId"`
-		Group        string `json:"group"`
-		OK           bool   `json:"ok"`
-	}{active.Active.ID, group, true})
 }
 
 func connMatchKey(c session.ConnectionInfo) string {

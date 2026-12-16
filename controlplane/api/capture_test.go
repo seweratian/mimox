@@ -69,7 +69,7 @@ func setCoordinatorWithCapture(t *testing.T, srv *Server, store *catalog.Store, 
 	state := &memoryJournal{state: initial}
 	c, err := session.Open(t.Context(), state, driver, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
 		return srv.settings.Plan(ctx, store, id)
-	}, capture)
+	}, NewSelectionPersister(store), capture)
 	if err != nil {
 		t.Fatal(err)
 	}

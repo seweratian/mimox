@@ -33,11 +33,11 @@ func (e *reconnectEngine) Prepare(_ context.Context, c session.Candidate) (sessi
 	return session.Deployment{ID: c.PlanID, PlanID: c.PlanID, MixedPort: 17890}, nil
 }
 
-func (e *reconnectEngine) Activate(_ context.Context, d session.Deployment) error {
+func (e *reconnectEngine) Activate(_ context.Context, d session.Deployment) (session.ActivateResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.running = d.ID
-	return nil
+	return session.ActivateResult{}, nil
 }
 
 func (e *reconnectEngine) Observe(context.Context) (session.Observation, error) {
@@ -47,6 +47,10 @@ func (e *reconnectEngine) Observe(context.Context) (session.Observation, error) 
 }
 
 func (e *reconnectEngine) Select(context.Context, string, string) error { return nil }
+func (e *reconnectEngine) Unpin(context.Context, string) error          { return nil }
+func (e *reconnectEngine) ReconcileProviders(context.Context, session.Deployment) (session.ActivateResult, error) {
+	return session.ActivateResult{}, nil
+}
 
 func (e *reconnectEngine) Stop(context.Context) error {
 	e.mu.Lock()
@@ -89,8 +93,8 @@ func (r *reconnectRig) open() *session.Coordinator {
 	r.t.Helper()
 	c, err := session.Open(r.t.Context(), statefile.New(filepath.Join(r.dir, "session", "state.json")), r.engine,
 		r.store.Epoch, func(_ context.Context, id int64) (session.Candidate, error) {
-			return session.Candidate{PlanID: "plan", Selections: map[string]string{}}, nil
-		})
+			return session.Candidate{PlanID: "plan", Selections: map[string]session.SelectionIntent{}}, nil
+		}, nopPersister{})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -210,4 +214,23 @@ func TestAutoReconnectFailureOnlyLogs(t *testing.T) {
 	if next.ReconnectIntent() == nil {
 		t.Fatal("a failed reconnect dropped the intent")
 	}
+}
+
+// nopPersister accepts every selection write without a catalog.
+type nopPersister struct{}
+
+func (nopPersister) PrepareSelect(context.Context, session.Deployment, string, string) (session.SelectionSnapshot, error) {
+	return session.SelectionSnapshot{}, nil
+}
+func (nopPersister) PrepareUnpin(context.Context, session.Deployment, string) (session.SelectionSnapshot, error) {
+	return session.SelectionSnapshot{}, nil
+}
+func (nopPersister) PersistSelection(context.Context, session.Deployment, string, session.SelectionSnapshot, session.SelectionIntent) (int64, error) {
+	return 1, nil
+}
+func (nopPersister) DeleteSelection(context.Context, session.Deployment, string, session.SelectionSnapshot) (int64, error) {
+	return 1, nil
+}
+func (nopPersister) ApplyPending(context.Context, session.PendingSelectionEntry) (session.PendingApplyStatus, error) {
+	return session.PendingApplied, nil
 }

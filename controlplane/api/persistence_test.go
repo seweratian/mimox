@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -14,31 +13,6 @@ import (
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
-
-type recordingDriver struct {
-	testDriver
-}
-
-func (d *recordingDriver) Activate(_ context.Context, p session.Deployment) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	p.Selections = maps.Clone(p.Selections)
-	if p.Selections == nil {
-		p.Selections = map[string]string{}
-	}
-	d.active = p
-	return nil
-}
-
-func (d *recordingDriver) Select(_ context.Context, group, member string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.active.Selections == nil {
-		d.active.Selections = map[string]string{}
-	}
-	d.active.Selections[group] = member
-	return nil
-}
 
 func openPersistenceServer(t *testing.T) (*Server, *catalog.Store) {
 	t.Helper()
@@ -52,9 +26,9 @@ func openPersistenceServer(t *testing.T) (*Server, *catalog.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	coord, err := session.Open(t.Context(), &memoryJournal{}, &recordingDriver{}, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
+	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{groups: map[string][]string{"Main": {"Alpha", "Beta", "Backup", "DIRECT"}, "Backup": {"Beta", "Alpha"}}}, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
 		return settings.Plan(ctx, store, id)
-	})
+	}, NewSelectionPersister(store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +167,7 @@ func TestRuntimeSelectPersistsToCatalogAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := plan.Selections["Main"]; got != "Beta" {
+	if got := plan.Selections["Main"].Member; got != "Beta" {
 		t.Fatalf("recompiled plan selection Main = %q, want Beta", got)
 	}
 	var pv previewView
@@ -211,8 +185,8 @@ func TestRuntimeSelectPersistsToCatalogAcrossRestart(t *testing.T) {
 		t.Fatalf("preview policyGroup Main.current = %q, want Beta", mainCurrent)
 	}
 
-	// Verify selecting a group member and a builtin also persists, and an
-	// existing Fixed=true flag is preserved when re-selecting the group.
+	// Verify selecting a group member and a node also persists. A Selector
+	// choice is never fixed, even over a stored fixed flag.
 	err = store.Write(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE selections SET fixed=1 WHERE profile_id=? AND group_name='Main'`, int64(sub))
 		return err
@@ -241,8 +215,8 @@ func TestRuntimeSelectPersistsToCatalogAcrossRestart(t *testing.T) {
 	}
 	call(t, s, http.MethodGet, "/v1/profiles/detail?profileId="+strconv.FormatInt(int64(sub), 10), nil, http.StatusOK, &detail)
 	mainSel := detail.Selections["Main"]
-	if mainSel.Member.Group == nil || *mainSel.Member.Group != "Backup" || !mainSel.Fixed {
-		t.Fatalf("Main selection = %+v, want group=Backup fixed=true", mainSel)
+	if mainSel.Member.Group == nil || *mainSel.Member.Group != "Backup" || mainSel.Fixed {
+		t.Fatalf("Main selection = %+v, want group=Backup fixed=false", mainSel)
 	}
 	backupSel := detail.Selections["Backup"]
 	if backupSel.Member.Node == nil {

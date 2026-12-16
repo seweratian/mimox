@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -15,6 +16,8 @@ import (
 type memoryJournal struct {
 	mu    sync.Mutex
 	state State
+	// saveErr fails every save while set.
+	saveErr error
 }
 
 func (m *memoryJournal) Load(context.Context) (State, error) {
@@ -25,6 +28,9 @@ func (m *memoryJournal) Load(context.Context) (State, error) {
 func (m *memoryJournal) Save(_ context.Context, s State) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.saveErr != nil {
+		return m.saveErr
+	}
 	s.Records = slices.Clone(s.Records)
 	m.state = s
 	return nil
@@ -39,7 +45,12 @@ type fakeEngine struct {
 	stopErr  error
 	// observeErr makes Observe fail.
 	observeErr error
+	// types adds groups of another type than Selector.
+	types map[string]string
 }
+
+// fakeMembers are the members of every fake group; Main always runs.
+var fakeMembers = []string{"DIRECT", "HK", "JP", "US"}
 
 func (f *fakeEngine) Prepare(ctx context.Context, p Candidate) (Deployment, error) {
 	if f.prepare != nil {
@@ -48,21 +59,24 @@ func (f *fakeEngine) Prepare(ctx context.Context, p Candidate) (Deployment, erro
 		}
 	}
 	ports := map[string]int{"A": 11001, "B": 11002, "C": 11003}
-	return Deployment{ID: p.PlanID, PlanID: p.PlanID, ConfigPath: "snapshot/" + p.PlanID, MixedPort: ports[p.PlanID], Selections: p.Selections}, nil
+	return Deployment{ID: p.PlanID, PlanID: p.PlanID, ConfigPath: "snapshot/" + p.PlanID, MixedPort: ports[p.PlanID]}, nil
 }
-func (f *fakeEngine) Activate(ctx context.Context, d Deployment) error {
+func (f *fakeEngine) Activate(ctx context.Context, d Deployment) (ActivateResult, error) {
 	f.mu.Lock()
 	f.called = append(f.called, d.ConfigPath)
 	f.mu.Unlock()
 	if f.activate != nil {
 		if err := f.activate(ctx, d); err != nil {
-			return err
+			return ActivateResult{}, err
 		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.active = copyDeployment(&d)
-	return nil
+	if f.active.Selections == nil {
+		f.active.Selections = map[string]SelectionIntent{}
+	}
+	return ActivateResult{AppliedSelections: maps.Clone(d.Selections)}, nil
 }
 func (f *fakeEngine) Observe(context.Context) (Observation, error) {
 	f.mu.Lock()
@@ -73,7 +87,21 @@ func (f *fakeEngine) Observe(context.Context) (Observation, error) {
 	if f.active == nil {
 		return Observation{}, nil
 	}
-	return Observation{Running: true, DeploymentID: f.active.ID, Selections: copyDeployment(f.active).Selections}, nil
+	groups := map[string]ObservedGroup{}
+	for _, name := range append(slices.Collect(maps.Keys(f.active.Selections)), append(slices.Collect(maps.Keys(f.types)), "Main")...) {
+		g := ObservedGroup{Type: "Selector", All: fakeMembers}
+		if t := f.types[name]; t != "" {
+			g.Type = t
+		}
+		intent := f.active.Selections[name]
+		if g.Type == "Selector" {
+			g.Now = intent.Member
+		} else if intent.Fixed {
+			g.Now, g.Fixed = intent.Member, intent.Member
+		}
+		groups[name] = g
+	}
+	return Observation{Running: true, DeploymentID: f.active.ID, Groups: groups}, nil
 }
 func (f *fakeEngine) Select(_ context.Context, group, member string) error {
 	f.mu.Lock()
@@ -81,8 +109,20 @@ func (f *fakeEngine) Select(_ context.Context, group, member string) error {
 	if f.active == nil {
 		return errors.New("no active stack")
 	}
-	f.active.Selections[group] = member
+	f.active.Selections[group] = SelectionIntent{Member: member, Fixed: f.types[group] != ""}
 	return nil
+}
+func (f *fakeEngine) Unpin(_ context.Context, group string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.active == nil {
+		return errors.New("no active stack")
+	}
+	delete(f.active.Selections, group)
+	return nil
+}
+func (f *fakeEngine) ReconcileProviders(_ context.Context, d Deployment) (ActivateResult, error) {
+	return ActivateResult{Warnings: d.SelectionWarnings}, nil
 }
 func (f *fakeEngine) Stop(context.Context) error {
 	f.mu.Lock()
@@ -94,6 +134,80 @@ func (f *fakeEngine) Stop(context.Context) error {
 	return nil
 }
 
+// fakePersister keeps per-group selection versions like the catalog.
+type fakePersister struct {
+	mu       sync.Mutex
+	versions map[string]int64
+	saved    map[string]SelectionIntent
+	applied  []PendingSelectionEntry
+	// persistErr fails the next writes; prepare runs inside each prepare.
+	persistErr error
+	prepare    func()
+	applyErr   error
+	status     PendingApplyStatus
+}
+
+func (p *fakePersister) snapshot(dep Deployment, group string, member []byte) SelectionSnapshot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return SelectionSnapshot{CatalogEpoch: 1, CatalogRevision: "rev", BaseSelectionVersion: p.versions[pendingKey(dep.ProfileID, group)], MemberJSON: member}
+}
+func (p *fakePersister) PrepareSelect(_ context.Context, dep Deployment, group, member string) (SelectionSnapshot, error) {
+	snap := p.snapshot(dep, group, []byte(`{"builtin":"`+member+`"}`))
+	if p.prepare != nil {
+		p.prepare()
+	}
+	return snap, nil
+}
+func (p *fakePersister) PrepareUnpin(_ context.Context, dep Deployment, group string) (SelectionSnapshot, error) {
+	snap := p.snapshot(dep, group, nil)
+	if p.prepare != nil {
+		p.prepare()
+	}
+	return snap, nil
+}
+func (p *fakePersister) write(dep Deployment, group string, snap SelectionSnapshot, intent *SelectionIntent) (int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.persistErr != nil {
+		return 0, p.persistErr
+	}
+	key := pendingKey(dep.ProfileID, group)
+	if p.versions[key] != snap.BaseSelectionVersion {
+		return 0, ErrSelectionSuperseded
+	}
+	if p.versions == nil {
+		p.versions, p.saved = map[string]int64{}, map[string]SelectionIntent{}
+	}
+	p.versions[key]++
+	if intent == nil {
+		delete(p.saved, key)
+	} else {
+		p.saved[key] = *intent
+	}
+	return p.versions[key], nil
+}
+func (p *fakePersister) PersistSelection(_ context.Context, dep Deployment, group string, snap SelectionSnapshot, intent SelectionIntent) (int64, error) {
+	return p.write(dep, group, snap, &intent)
+}
+func (p *fakePersister) DeleteSelection(_ context.Context, dep Deployment, group string, snap SelectionSnapshot) (int64, error) {
+	return p.write(dep, group, snap, nil)
+}
+func (p *fakePersister) ApplyPending(_ context.Context, e PendingSelectionEntry) (PendingApplyStatus, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.applied = append(p.applied, e)
+	return p.status, p.applyErr
+}
+func (p *fakePersister) bump(profile int64, group string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.versions == nil {
+		p.versions, p.saved = map[string]int64{}, map[string]SelectionIntent{}
+	}
+	p.versions[pendingKey(profile, group)]++
+}
+
 func newSession(t *testing.T, j *memoryJournal, f *fakeEngine, epoch *atomic.Int64) (*Coordinator, *atomic.Int64) {
 	t.Helper()
 	var plans atomic.Int64
@@ -101,8 +215,8 @@ func newSession(t *testing.T, j *memoryJournal, f *fakeEngine, epoch *atomic.Int
 		func(ctx context.Context, id int64) (Candidate, error) {
 			plans.Add(1)
 			name := map[int64]string{1: "A", 2: "B", 3: "C"}[id]
-			return Candidate{PlanID: name, Selections: map[string]string{"Main": "DIRECT"}}, ctx.Err()
-		})
+			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
+		}, &fakePersister{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +471,7 @@ func TestRestartSettlesPendingAndFencesUnknownResources(t *testing.T) {
 		func(context.Context, int64) (Candidate, error) {
 			t.Error("restart replanned an old deployment")
 			return Candidate{}, nil
-		})
+		}, &fakePersister{})
 	if err != nil {
 		t.Fatal(err)
 	}

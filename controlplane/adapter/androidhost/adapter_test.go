@@ -118,15 +118,17 @@ type fakeController struct {
 
 func (c *fakeController) VerifyInbounds(context.Context, session.Deployment) error { return nil }
 
-func (c *fakeController) Selections(context.Context) (map[string]string, error) {
+func (c *fakeController) Groups(context.Context) (map[string]session.ObservedGroup, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := map[string]string{}
-	for k, v := range c.selections {
-		out[k] = v
+	now := c.selections["Main"]
+	if now == "" {
+		now = "a"
 	}
-	return out, nil
+	return map[string]session.ObservedGroup{"Main": {Type: "Selector", Now: now, All: []string{"a", "b"}}}, nil
 }
+
+func (c *fakeController) Unpin(context.Context, string) error { return nil }
 
 func (c *fakeController) Select(_ context.Context, group, member string) error {
 	c.mu.Lock()
@@ -186,7 +188,7 @@ func testCandidate(t *testing.T) session.Candidate {
 		t.Fatal(err)
 	}
 	return session.Candidate{PlanID: plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound,
-		Selections: map[string]string{"Main": "b"}}
+		Selections: map[string]session.SelectionIntent{"Main": {Member: "b"}}}
 }
 
 // shortDir keeps controller socket paths within sun_path, as on a device.
@@ -246,7 +248,7 @@ func reopenHarness(t *testing.T, host *fakeHost, saved session.State) *harness {
 	candidate := testCandidate(t)
 	coord, err := session.Open(t.Context(), store, a,
 		func(context.Context) (int64, error) { return 1, nil },
-		func(context.Context, int64) (session.Candidate, error) { return candidate, nil }, a.Capture())
+		func(context.Context, int64) (session.Candidate, error) { return candidate, nil }, nopPersister{}, a.Capture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +454,10 @@ func TestRevocationWinsOverALateStartAndIsReleasedInPlace(t *testing.T) {
 	gate, entered := make(chan struct{}), make(chan struct{})
 	host.gate, host.entered = gate, entered
 	done := make(chan error, 1)
-	go func() { done <- a.Activate(context.Background(), d) }()
+	go func() {
+		_, err := a.Activate(context.Background(), d)
+		done <- err
+	}()
 	<-entered
 	if err := a.OnRevoked(t.Context(), 1); err != nil {
 		t.Fatalf("revocation release = %v", err)
@@ -470,7 +475,7 @@ func TestRevocationWinsOverALateStartAndIsReleasedInPlace(t *testing.T) {
 		t.Fatalf("revoked fact = %+v", fact)
 	}
 	// Nothing starts again until the host reports a new grant.
-	if err := a.Activate(t.Context(), d); !errors.Is(err, ErrRevoked) {
+	if _, err := a.Activate(t.Context(), d); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("start after revocation = %v", err)
 	}
 	if starts, _ := host.counts(); starts != 1 {
@@ -479,7 +484,7 @@ func TestRevocationWinsOverALateStartAndIsReleasedInPlace(t *testing.T) {
 	if err := a.OnGranted(2); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Activate(t.Context(), d); err != nil || host.allOff() {
+	if _, err := a.Activate(t.Context(), d); err != nil || host.allOff() {
 		t.Fatalf("start after a new grant = %v", err)
 	}
 	if req := host.requests[len(host.requests)-1]; req.GrantEpoch != 2 {
@@ -600,14 +605,14 @@ func TestActivateRefusesForeignOrTamperedArtifacts(t *testing.T) {
 	for name, change := range cases {
 		changed := d
 		change(&changed)
-		if err := a.Activate(t.Context(), changed); !errors.Is(err, ErrArtifact) {
+		if _, err := a.Activate(t.Context(), changed); !errors.Is(err, ErrArtifact) {
 			t.Errorf("%s: activate = %v", name, err)
 		}
 	}
 	if err := os.WriteFile(d.ConfigPath, append(data, []byte("\nmode: direct\n")...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Activate(t.Context(), d); !errors.Is(err, ErrArtifact) {
+	if _, err := a.Activate(t.Context(), d); !errors.Is(err, ErrArtifact) {
 		t.Errorf("tampered config: activate = %v", err)
 	}
 	if starts, _ := host.counts(); starts != 0 {
@@ -835,7 +840,7 @@ func TestAdapterUnixControllerConnectionsAndTraffic(t *testing.T) {
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	if err := a.Activate(t.Context(), d); err != nil {
+	if _, err := a.Activate(t.Context(), d); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
 	conns, err := a.Connections(t.Context(), d.ID)
@@ -870,7 +875,7 @@ func TestGrantEpochsComeFromTheHostAndStaleCallbacksAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Activate(t.Context(), d); err != nil {
+	if _, err := a.Activate(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
 	if req := host.requests[len(host.requests)-1]; req.GrantEpoch != 7 {
@@ -889,7 +894,7 @@ func TestGrantEpochsComeFromTheHostAndStaleCallbacksAreRefused(t *testing.T) {
 	if err := a.OnGranted(3); !errors.Is(err, ErrStaleEpoch) {
 		t.Fatalf("stale grant = %v", err)
 	}
-	if err := a.Activate(t.Context(), d); err != nil {
+	if _, err := a.Activate(t.Context(), d); err != nil {
 		t.Fatalf("start after the grant = %v", err)
 	}
 	if req := host.requests[len(host.requests)-1]; req.GrantEpoch != 9 {
@@ -922,7 +927,7 @@ func TestAGrantDeliveredAfterANewerRevocationIsDropped(t *testing.T) {
 				t.Fatalf("late grant = %v, want ErrStaleEpoch", err)
 			}
 		}
-		if err := a.Activate(t.Context(), d); !errors.Is(err, ErrRevoked) {
+		if _, err := a.Activate(t.Context(), d); !errors.Is(err, ErrRevoked) {
 			t.Fatalf("grant first %v: start = %v, want ErrRevoked", grantFirst, err)
 		}
 	}
@@ -1044,4 +1049,23 @@ func TestPrepareNeverAutoWritesGlobalSelection(t *testing.T) {
 	if _, hasGlobal := d.Selections["GLOBAL"]; hasGlobal {
 		t.Fatalf("androidhost.Prepare must never auto-write GLOBAL selection: %+v", d.Selections)
 	}
+}
+
+// nopPersister accepts every selection write without a catalog.
+type nopPersister struct{}
+
+func (nopPersister) PrepareSelect(context.Context, session.Deployment, string, string) (session.SelectionSnapshot, error) {
+	return session.SelectionSnapshot{}, nil
+}
+func (nopPersister) PrepareUnpin(context.Context, session.Deployment, string) (session.SelectionSnapshot, error) {
+	return session.SelectionSnapshot{}, nil
+}
+func (nopPersister) PersistSelection(context.Context, session.Deployment, string, session.SelectionSnapshot, session.SelectionIntent) (int64, error) {
+	return 1, nil
+}
+func (nopPersister) DeleteSelection(context.Context, session.Deployment, string, session.SelectionSnapshot) (int64, error) {
+	return 1, nil
+}
+func (nopPersister) ApplyPending(context.Context, session.PendingSelectionEntry) (session.PendingApplyStatus, error) {
+	return session.PendingApplied, nil
 }

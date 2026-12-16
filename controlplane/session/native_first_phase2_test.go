@@ -45,7 +45,7 @@ func TestPhase2PreferExitPrimaryAndBorrowLibrarySemantics(t *testing.T) {
 			SelectorOptions: map[string][]string{"节点选择": {"自动选择", "Own-JP", "DIRECT"}},
 		}
 		c.PreferExit()
-		want := map[string]string{"节点选择": "Own-JP"}
+		want := map[string]SelectionIntent{"节点选择": {Member: "Own-JP"}}
 		if !reflect.DeepEqual(c.Selections, want) {
 			t.Fatalf("PreferExit = %v, want %v", c.Selections, want)
 		}
@@ -63,36 +63,24 @@ func TestPhase2PreferExitPrimaryAndBorrowLibrarySemantics(t *testing.T) {
 		}
 	})
 
-	t.Run("unbound borrow library selects unambiguous single Selector containing preferred node", func(t *testing.T) {
-		c := Candidate{
-			PrimaryGroup:  "",
-			PreferredNode: "Own-JP",
-			SelectorOptions: map[string][]string{
-				"国内直连": {"DIRECT", "代理出口"},
-				"代理出口": {"自动测速", "Own-JP", "DIRECT"},
-			},
-		}
-		c.PreferExit()
-		want := map[string]string{"代理出口": "Own-JP"}
-		if !reflect.DeepEqual(c.Selections, want) {
-			t.Fatalf("unbound unambiguous borrow PreferExit = %v, want %v", c.Selections, want)
-		}
-	})
-
-	t.Run("unbound borrow library with ambiguous multiple Selectors does not guess", func(t *testing.T) {
-		c := Candidate{
-			PrimaryGroup:  "",
-			PreferredNode: "Own-JP",
-			SelectorOptions: map[string][]string{
-				"出口A": {"DIRECT", "Own-JP"},
-				"出口B": {"DIRECT", "Own-JP"},
-			},
-		}
-		c.PreferExit()
-		if len(c.Selections) != 0 {
-			t.Fatalf("ambiguous unbound borrow must not guess: got %v", c.Selections)
-		}
-	})
+	// Phase 3 leftover A: an unbound primary group is never inferred, even
+	// when only one Selector contains the node.
+	for name, options := range map[string]map[string][]string{
+		"single containing selector":   {"国内直连": {"DIRECT", "代理出口"}, "代理出口": {"自动测速", "Own-JP", "DIRECT"}},
+		"several containing selectors": {"出口A": {"DIRECT", "Own-JP"}, "出口B": {"DIRECT", "Own-JP"}},
+	} {
+		t.Run("unbound borrow library warns: "+name, func(t *testing.T) {
+			c := Candidate{PreferredNode: "Own-JP", SelectorOptions: options}
+			c.PreferExit()
+			if len(c.Selections) != 0 {
+				t.Fatalf("unbound borrow must not guess a group: got %v", c.Selections)
+			}
+			want := []SelectionWarning{{Member: "Own-JP", Code: "PreferredNodeUnapplied", Reason: "primary_unbound"}}
+			if !reflect.DeepEqual(c.Warnings, want) {
+				t.Fatalf("warnings = %+v, want %+v", c.Warnings, want)
+			}
+		})
+	}
 }
 
 func TestPhase2CopyDeploymentDeepClonesGroupOrder(t *testing.T) {

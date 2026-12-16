@@ -7,10 +7,12 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -139,7 +141,7 @@ func setCoordinator(t *testing.T, srv *Server, store *catalog.Store, driver sess
 	state := &memoryJournal{state: initial}
 	c, err := session.Open(t.Context(), state, driver, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
 		return srv.settings.Plan(ctx, store, id)
-	})
+	}, NewSelectionPersister(store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,26 +222,54 @@ func (m *memoryJournal) Save(_ context.Context, state session.State) error {
 	return nil
 }
 
+// testDriver runs Selector groups: those in groups, and any group a
+// deployment replays a choice for.
 type testDriver struct {
 	mu     sync.Mutex
 	active session.Deployment
+	groups map[string][]string
 }
 
 func (d *testDriver) Prepare(_ context.Context, c session.Candidate) (session.Deployment, error) {
-	return session.Deployment{ID: rand.Text(), PlanID: c.PlanID, MixedPort: 12000, Selections: c.Selections}, nil
+	return session.Deployment{ID: rand.Text(), PlanID: c.PlanID, MixedPort: 12000}, nil
 }
-func (d *testDriver) Activate(_ context.Context, p session.Deployment) error {
+func (d *testDriver) Activate(_ context.Context, p session.Deployment) (session.ActivateResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	p.Selections = maps.Clone(p.Selections)
+	if p.Selections == nil {
+		p.Selections = map[string]session.SelectionIntent{}
+	}
 	d.active = p
-	return nil
+	return session.ActivateResult{AppliedSelections: maps.Clone(p.Selections)}, nil
 }
 func (d *testDriver) Observe(context.Context) (session.Observation, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return session.Observation{Running: d.active.ID != "", DeploymentID: d.active.ID, Selections: d.active.Selections}, nil
+	groups := map[string]session.ObservedGroup{}
+	for name, members := range d.groups {
+		groups[name] = session.ObservedGroup{Type: "Selector", Now: members[0], All: members}
+	}
+	for name, intent := range d.active.Selections {
+		g := groups[name]
+		g.Type, g.Now = "Selector", intent.Member
+		if !slices.Contains(g.All, intent.Member) {
+			g.All = append(slices.Clone(g.All), intent.Member)
+		}
+		groups[name] = g
+	}
+	return session.Observation{Running: d.active.ID != "", DeploymentID: d.active.ID, Groups: groups}, nil
 }
-func (d *testDriver) Select(context.Context, string, string) error { return nil }
+func (d *testDriver) Select(_ context.Context, group, member string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.active.Selections[group] = session.SelectionIntent{Member: member}
+	return nil
+}
+func (d *testDriver) Unpin(context.Context, string) error { return nil }
+func (d *testDriver) ReconcileProviders(_ context.Context, p session.Deployment) (session.ActivateResult, error) {
+	return session.ActivateResult{Warnings: p.SelectionWarnings}, nil
+}
 func (d *testDriver) Stop(context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -393,7 +393,7 @@ func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 	if err := os.WriteFile(d.ConfigPath, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Activate(ctx, d); err != nil {
+	if _, err := a.Activate(ctx, d); err != nil {
 		t.Fatal(err)
 	}
 	defer a.Stop(ctx)

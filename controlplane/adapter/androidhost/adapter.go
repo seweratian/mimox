@@ -7,11 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,8 +24,9 @@ import (
 // through the host's private Unix socket. The secret never leaves Go.
 type Controller interface {
 	VerifyInbounds(context.Context, session.Deployment) error
-	Selections(context.Context) (map[string]string, error)
+	Groups(context.Context) (map[string]session.ObservedGroup, error)
 	Select(context.Context, string, string) error
+	Unpin(context.Context, string) error
 	ProxyGroups(context.Context) ([]session.ProxyGroup, error)
 	Delay(context.Context, string, string, time.Duration) (int, error)
 	Connections(context.Context) (session.ConnectionsSnapshot, error)
@@ -129,7 +128,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(dir, "mihomo.yaml"), WorkDir: a.home,
 		ControllerAddr: a.socketPath(id), ControllerSecret: hosted.Secret, ConfigSHA256: digest(hosted.Mihomo),
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
-		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, Selections: maps.Clone(candidate.Selections), GroupOrder: slices.Clone(candidate.GroupOrder),
+		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings,
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, hosted.Mihomo); err != nil {
 		return session.Deployment{}, err
@@ -186,20 +185,20 @@ func verifyFile(path, want, sum string) error {
 
 // Activate starts the host stack for d, then replays its selections. A start
 // that returns after a revocation is released at once and fails (R6).
-func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
+func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (session.ActivateResult, error) {
 	if err := a.verify(d); err != nil {
-		return err
+		return session.ActivateResult{}, err
 	}
 	a.mu.Lock()
 	if a.revoked {
 		a.mu.Unlock()
-		return ErrRevoked
+		return session.ActivateResult{}, ErrRevoked
 	}
 	epoch := a.epoch
 	a.mu.Unlock()
 
 	if err := shared.CheckLAN(ctx, d); err != nil {
-		return err
+		return session.ActivateResult{}, err
 	}
 	startErr := a.bridge.Start(ctx, a.request(d, epoch))
 
@@ -213,21 +212,20 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) error {
 	if late {
 		stopErr := a.release(ctx)
 		a.recordRelease("a start that completed after the revocation", stopErr)
-		return errors.Join(ErrRevoked, startErr, stopErr)
+		return session.ActivateResult{}, errors.Join(ErrRevoked, startErr, stopErr)
 	}
 	if startErr != nil {
-		return errors.Join(startErr, a.release(ctx))
+		return session.ActivateResult{}, errors.Join(startErr, a.release(ctx))
 	}
 	c := a.controller(d.ControllerAddr, d.ControllerSecret)
 	if err := c.VerifyInbounds(ctx, d); err != nil {
-		return errors.Join(err, a.release(ctx))
+		return session.ActivateResult{}, errors.Join(err, a.release(ctx))
 	}
-	for _, group := range slices.Sorted(maps.Keys(d.Selections)) {
-		if err := c.Select(ctx, group, d.Selections[group]); err != nil {
-			return errors.Join(fmt.Errorf("restore selection of %q: %w", group, err), a.release(ctx))
-		}
+	res, err := shared.Replay(ctx, c, d)
+	if err != nil {
+		return res, errors.Join(err, a.release(ctx))
 	}
-	return nil
+	return res, nil
 }
 
 // release stops the host stack even if ctx is done, and succeeds only when
@@ -349,7 +347,7 @@ func (a *Adapter) Observe(ctx context.Context) (session.Observation, error) {
 	if st.Core != session.ResourceOn || d == nil || st.DeploymentID != d.ID {
 		return obs, nil
 	}
-	obs.Selections, err = a.controller(d.ControllerAddr, d.ControllerSecret).Selections(ctx)
+	obs.Groups, err = a.controller(d.ControllerAddr, d.ControllerSecret).Groups(ctx)
 	return obs, err
 }
 
@@ -360,6 +358,23 @@ func (a *Adapter) Select(ctx context.Context, group, member string) error {
 		return errors.New("no Android deployment is running")
 	}
 	return a.controller(d.ControllerAddr, d.ControllerSecret).Select(ctx, group, member)
+}
+
+// Unpin returns a URLTest or Fallback group to automatic selection.
+func (a *Adapter) Unpin(ctx context.Context, group string) error {
+	d := a.active()
+	if d == nil {
+		return errors.New("no Android deployment is running")
+	}
+	return a.controller(d.ControllerAddr, d.ControllerSecret).Unpin(ctx, group)
+}
+
+// ReconcileProviders replays the choices of d that waited for a provider.
+func (a *Adapter) ReconcileProviders(ctx context.Context, d session.Deployment) (session.ActivateResult, error) {
+	if active := a.active(); active == nil || active.ID != d.ID {
+		return session.ActivateResult{}, errors.New("the deployment is not running")
+	}
+	return shared.ReconcileProviders(ctx, a.controller(d.ControllerAddr, d.ControllerSecret), d)
 }
 
 // CleanupStartup reconciles an interrupted journal with the single Android

@@ -275,7 +275,7 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 				Plan:            compiled.Plan,
 				Bindings:        compiled.Bindings,
 				Unbound:         compiled.Unbound,
-				Selections:      memberNames(compiled.Selections),
+				Selections:      intents(compiled.Selections),
 			}
 			rendered, err := shared.Render(t.Context(), cand, nil, false)
 			if err != nil {
@@ -363,7 +363,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		cand := session.Candidate{
 			SelectorOptions: compiled.SelectorOptions(),
 			PrimaryGroup:    "♻️ 手动切换",
-			Selections:      map[string]string{},
+			Selections:      map[string]session.SelectionIntent{},
 		}
 		cand.PreferExit()
 		if len(cand.Selections) != 0 {
@@ -536,7 +536,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 			Plan:         compiled.Plan,
 			Bindings:     compiled.Bindings,
 			Unbound:      compiled.Unbound,
-			Selections:   map[string]string{},
+			Selections:   map[string]session.SelectionIntent{},
 		}
 		dep, err := adapter.Prepare(t.Context(), cand)
 		if err != nil {
@@ -614,13 +614,14 @@ rules:
 		Bindings:   compiled.Bindings,
 		Unbound:    compiled.Unbound,
 		GroupOrder: compiled.Groups,
-		Selections: map[string]string{},
+		Selections: map[string]session.SelectionIntent{},
 	}
 	dep, err := adapter.Prepare(ctx, cand)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	if err := adapter.Activate(ctx, dep); err != nil {
+	dep.GroupOrder = cand.GroupOrder // as the Coordinator copies it
+	if _, err := adapter.Activate(ctx, dep); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
 	defer func() {
@@ -708,10 +709,10 @@ rules:
 	}
 }
 
-func memberNames(intents map[string]compiler.SelectionIntent) map[string]string {
-	out := map[string]string{}
-	for group, intent := range intents {
-		out[group] = intent.Member
+func intents(in map[string]compiler.SelectionIntent) map[string]session.SelectionIntent {
+	out := map[string]session.SelectionIntent{}
+	for group, intent := range in {
+		out[group] = session.SelectionIntent{Member: intent.Member, Fixed: intent.Fixed}
 	}
 	return out
 }

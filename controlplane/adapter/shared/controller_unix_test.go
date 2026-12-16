@@ -59,15 +59,15 @@ func TestUnixControllerAuthenticatesAndReadsBack(t *testing.T) {
 	defer server.Close()
 
 	var status StatusError
-	if _, err := UnixController(socket, "wrong").Selections(t.Context()); !errors.As(err, &status) || status != http.StatusUnauthorized {
+	if _, err := UnixController(socket, "wrong").Groups(t.Context()); !errors.As(err, &status) || status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated request = %v", err)
 	}
 	c := UnixController(socket, "s3cret")
 	if err := c.Select(t.Context(), "Main", "b"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := c.Selections(t.Context()); err != nil || got["Main"] != "b" {
-		t.Fatalf("selections = %v, %v", got, err)
+	if got, err := c.Groups(t.Context()); err != nil || got["Main"].Now != "b" {
+		t.Fatalf("groups = %v, %v", got, err)
 	}
 	if groups, err := c.ProxyGroups(t.Context()); err != nil || len(groups) != 1 || groups[0].Current != "b" {
 		t.Fatalf("groups = %+v, %v", groups, err)

@@ -106,7 +106,7 @@ type orderedEngine struct {
 func (e *orderedEngine) Prepare(ctx context.Context, c Candidate) (Deployment, error) {
 	return e.inner.Prepare(ctx, c)
 }
-func (e *orderedEngine) Activate(ctx context.Context, d Deployment) error {
+func (e *orderedEngine) Activate(ctx context.Context, d Deployment) (ActivateResult, error) {
 	return e.inner.Activate(ctx, d)
 }
 func (e *orderedEngine) Observe(ctx context.Context) (Observation, error) {
@@ -114,6 +114,10 @@ func (e *orderedEngine) Observe(ctx context.Context) (Observation, error) {
 }
 func (e *orderedEngine) Select(ctx context.Context, g, m string) error {
 	return e.inner.Select(ctx, g, m)
+}
+func (e *orderedEngine) Unpin(ctx context.Context, g string) error { return e.inner.Unpin(ctx, g) }
+func (e *orderedEngine) ReconcileProviders(ctx context.Context, d Deployment) (ActivateResult, error) {
+	return e.inner.ReconcileProviders(ctx, d)
 }
 func (e *orderedEngine) Stop(ctx context.Context) error {
 	if e.events != nil {
@@ -127,8 +131,8 @@ func openWithCapture(t *testing.T, j *memoryJournal, engine EngineAdapter, captu
 	c, err := Open(t.Context(), j, engine, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			name := map[int64]string{1: "A", 2: "B", 3: "C"}[id]
-			return Candidate{PlanID: name, Selections: map[string]string{"Main": "DIRECT"}}, ctx.Err()
-		}, capture)
+			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
+		}, &fakePersister{}, capture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +412,7 @@ func TestShutdownReleasesSystemProxyBeforeEngine(t *testing.T) {
 	j, inner, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
 	var epoch atomic.Int64
 	c, err := Open(t.Context(), j, &orderedEngine{inner: inner, events: &events}, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
-		func(ctx context.Context, id int64) (Candidate, error) { return Candidate{PlanID: "A"}, ctx.Err() }, capture)
+		func(ctx context.Context, id int64) (Candidate, error) { return Candidate{PlanID: "A"}, ctx.Err() }, &fakePersister{}, capture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +443,7 @@ func TestSelectKeepsActiveOrOutstandingProxyFault(t *testing.T) {
 	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on})); got.Status != Succeeded {
 		t.Fatalf("start: %+v", got)
 	}
-	if got := execute(t, c, captureCommand("select", "select", 1, Payload{Group: "Main", Member: "Other"})); got.Status != Succeeded {
+	if got := execute(t, c, captureCommand("select", "select", 1, Payload{Group: "Main", Member: "HK"})); got.Status != Succeeded {
 		t.Fatalf("select: %+v", got)
 	}
 	if snapshot, err := c.Inspect(t.Context()); err != nil || snapshot.Status != Active || c.ActiveDeployment() == nil {

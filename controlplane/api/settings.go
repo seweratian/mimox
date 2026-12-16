@@ -352,14 +352,33 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 	return session.Candidate{
 		PreferredNode: compiled.PreferredNode, SelectorOptions: options, PrimaryGroup: primary,
 		GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
-		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: members(compiled.Selections),
+		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: intents(compiled.Selections),
+		ProfileID: profileID, Identity: identity(compiled), Warnings: staleWarnings(compiled.StaleSelections),
 	}, nil
 }
 
-func members(intents map[string]compiler.SelectionIntent) map[string]string {
-	out := make(map[string]string, len(intents))
-	for group, intent := range intents {
-		out[group] = intent.Member
+func staleWarnings(stale []compiler.StaleSelection) []session.SelectionWarning {
+	var out []session.SelectionWarning
+	for _, s := range stale {
+		out = append(out, session.SelectionWarning{Group: s.Group, Member: s.Member, Fixed: s.Fixed, Code: "SelectionStale", Reason: s.Reason})
 	}
 	return out
+}
+
+func intents(in map[string]compiler.SelectionIntent) map[string]session.SelectionIntent {
+	out := make(map[string]session.SelectionIntent, len(in))
+	for group, intent := range in {
+		out[group] = session.SelectionIntent{Member: intent.Member, Fixed: intent.Fixed}
+	}
+	return out
+}
+
+// identity maps the runtime names of a compiled plan to catalog identities.
+func identity(compiled compiler.Result) session.DeploymentIdentity {
+	groups, providers := compiled.Providers()
+	id := session.DeploymentIdentity{NodeIDByName: maps.Clone(compiled.NodeIDByName), GroupProviders: groups, Providers: map[string]session.ProviderMeta{}}
+	for _, p := range providers {
+		id.Providers[session.ProviderKey(p.Kind, p.Name)] = session.ProviderMeta{Kind: p.Kind, Name: p.Name, VehicleType: p.VehicleType, Interval: p.Interval}
+	}
+	return id
 }

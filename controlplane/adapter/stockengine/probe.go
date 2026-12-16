@@ -93,7 +93,7 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, tar
 		if err := ownsTCP(task.primary.cmd.Process, []int{port}); err != nil {
 			return err
 		}
-		_, err := ctl.Selections(ctx)
+		_, err := ctl.Groups(ctx)
 		return err
 	})
 	if err != nil {
@@ -222,7 +222,7 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 		if err := ownsTCP(task.primary.cmd.Process, []int{ctlPort, mixedPort}); err != nil {
 			return err
 		}
-		_, err := ctl.Selections(ctx)
+		_, err := ctl.Groups(ctx)
 		return err
 	})
 	if err != nil {
