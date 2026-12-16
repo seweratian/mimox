@@ -254,6 +254,11 @@ class _DnsPageState extends State<DnsPage> {
             const SectionTitle('DNS'),
             if (widget.c.supports('dns_guard.status'))
               _Guard(widget.c, onRepair: _repair),
+            if (widget.c.api case final V3DiagnosticsApi api
+                when widget.c.serving &&
+                    widget.c.supports('session.dnsQuery') &&
+                    widget.c.allows('session.dnsQuery'))
+              _DnsQuery(api),
             SwitchListTile(
               title: Text(tr('总是使用下面的 DNS')),
               subtitle: Text(
@@ -394,6 +399,113 @@ class _DnsPageState extends State<DnsPage> {
         ),
       );
     },
+  );
+}
+
+/// Asks the running engine's own resolver, with its cache and nameserver
+/// policy, so the answer is the one connections get.
+class _DnsQuery extends StatefulWidget {
+  const _DnsQuery(this.api);
+  final V3DiagnosticsApi api;
+  @override
+  State<_DnsQuery> createState() => _DnsQueryState();
+}
+
+class _DnsQueryState extends State<_DnsQuery> {
+  final _name = TextEditingController();
+  var _type = 'A';
+  var _busy = false;
+  String? _result;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _query() async {
+    final name = _name.text.trim();
+    if (name.isEmpty || _busy) return;
+    setState(() => _busy = true);
+    String result;
+    try {
+      final a = await widget.api.dnsQuery(name, _type);
+      result = a.dnsDisabled
+          ? tr('当前配置未启用 DNS，域名由系统解析')
+          : a.rcode != 0
+          ? tr('{0}：解析失败（代码 {1}）', [a.name, a.rcode])
+          : a.records.isEmpty
+          ? tr('{0}：没有记录', [a.name])
+          : '${a.name}\n${a.records.join('\n')}';
+    } on V3ApiException catch (e) {
+      result = switch (e.code) {
+        'InvalidDomain' => tr('域名格式不正确'),
+        'TooManyQueries' => tr('查询过多，请稍后再试'),
+        'ProbeTimeout' => tr('查询超时'),
+        _ => tr('查询失败'),
+      };
+    }
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _result = result;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('v3-dns-query-name'),
+                controller: _name,
+                decoration: InputDecoration(labelText: tr('用内核查询域名')),
+                onSubmitted: (_) => _query(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            MimoDropdown<String>(
+              value: _type,
+              items: [
+                for (final t in const [
+                  'A',
+                  'AAAA',
+                  'CNAME',
+                  'HTTPS',
+                  'MX',
+                  'NS',
+                  'SRV',
+                  'TXT',
+                ])
+                  DropdownMenuItem(value: t, child: Text(t)),
+              ],
+              onChanged: (v) => setState(() => _type = v ?? 'A'),
+            ),
+            IconButton(
+              key: const Key('v3-dns-query-run'),
+              tooltip: tr('查询'),
+              onPressed: _busy ? null : _query,
+              icon: const Icon(Icons.search_rounded),
+            ),
+          ],
+        ),
+        if (_result case final r?)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: SelectableText(
+              r,
+              key: const Key('v3-dns-query-result'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+      ],
+    ),
   );
 }
 

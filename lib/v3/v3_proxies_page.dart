@@ -70,6 +70,9 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
           onHideTimeout: (v) => setState(() => _hideTimeout = v),
         ),
         const SizedBox(height: 12),
+        if (c.sessionSnapshot?.active?.selectionWarnings ?? const []
+            case final warnings when warnings.isNotEmpty)
+          _SelectionWarnings(c: c, warnings: warnings),
         for (final g in c.proxyGroups)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
@@ -299,6 +302,87 @@ IconData _groupIcon(String type) => switch (type) {
   _ => Icons.hub_rounded,
 };
 
+/// What a group runs now. Offline, it says where the choice comes from and
+/// never names a member an automatic group has not chosen yet.
+String currentLabel(V3ProxyGroup g) => switch (g.currentSource) {
+  'saved' => tr('{0}（已保存）', [g.current]),
+  'fixed' => tr('{0}（已保存的固定）', [g.current]),
+  'native_default' => tr('{0}（默认）', [g.current]),
+  'provider_pending' => tr('等待订阅节点加载'),
+  'auto_unknown' => tr('连接后由内核自动选择'),
+  _ => g.current.isEmpty ? '-' : g.current,
+};
+
+String _warningReason(V3SelectionWarning w) => switch (w.reason) {
+  'group_missing' => tr('策略组已不存在'),
+  'node_deleted' => tr('节点已删除'),
+  'member_missing' => tr('该组已没有这个成员'),
+  'not_selectable' => tr('该组不能手动选择'),
+  'fixed_unhealthy' => tr('固定的节点不可用，已恢复自动'),
+  'provider_initial_failed' => tr('订阅节点首次加载失败'),
+  'provider_update_failed' => tr('订阅节点更新失败'),
+  'provider_update_in_flight' => tr('订阅节点仍在更新'),
+  'primary_unbound' => tr('未绑定首页主组'),
+  'not_direct_member' => tr('不是首页主组的直接成员'),
+  _ => w.reason,
+};
+
+/// Saved choices the running engine could not apply. A choice waiting for
+/// a provider can be retried by fetching it.
+class _SelectionWarnings extends StatelessWidget {
+  const _SelectionWarnings({required this.c, required this.warnings});
+  final V3Controller c;
+  final List<V3SelectionWarning> warnings;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final retry =
+        warnings.any((w) => w.waitsForProvider) && c.allows('session.submit');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        key: const Key('v3-selection-warnings'),
+        margin: EdgeInsets.zero,
+        color: t.colorScheme.errorContainer,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr('{0} 个已保存的选择未生效', [warnings.length]),
+                style: t.textTheme.titleSmall,
+              ),
+              const SizedBox(height: 4),
+              for (final w in warnings)
+                Text(
+                  w.group.isEmpty
+                      ? _warningReason(w)
+                      : tr('{0} → {1}：{2}', [
+                          w.group,
+                          w.member,
+                          _warningReason(w),
+                        ]),
+                  style: t.textTheme.bodySmall,
+                ),
+              if (retry)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    key: const Key('v3-selection-reconcile'),
+                    onPressed: c.busy ? null : c.reconcileProviders,
+                    child: Text(tr('重新拉取订阅节点')),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _GroupCard extends StatelessWidget {
   const _GroupCard({
     required this.c,
@@ -415,10 +499,7 @@ class _GroupCard extends StatelessWidget {
                           Text(
                             g.isLoadBalance
                                 ? tr('{0} · 负载均衡（只读）', [g.type])
-                                : tr('{0} · 当前：{1}', [
-                                    g.type,
-                                    g.current.isEmpty ? '-' : g.current,
-                                  ]),
+                                : tr('{0} · 当前：{1}', [g.type, currentLabel(g)]),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: m.muted, fontSize: 12.5),

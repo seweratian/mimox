@@ -4,13 +4,21 @@ import 'package:mimox/l10n/l10n.dart';
 import 'package:mimox/ui/theme.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_dns_page.dart';
 import 'package:mimox/v3/v3_home_model.dart';
 import 'package:mimox/v3/v3_home_widgets.dart';
 import 'package:mimox/v3/v3_profiles_page.dart';
 import 'package:mimox/v3/v3_proxies_page.dart';
+import 'package:mimox/v3/v3_rules_page.dart';
 
-class _Phase2Api implements V3Api, V3PolicyApi {
+class _Phase2Api implements V3Api, V3PolicyApi, V3DiagnosticsApi {
   bool isServing = true;
+
+  /// Phase 3: what the daemon reports and receives.
+  List<Map<String, dynamic>> selectionWarnings = [];
+  Map<String, String> previewSources = {};
+  final commands = <String>[];
+  bool dnsDisabled = false;
   String? savedPrimaryGroup;
   String previewStatus = 'unset';
   String previewPrimaryGroup = '';
@@ -84,6 +92,8 @@ class _Phase2Api implements V3Api, V3PolicyApi {
       'session.submit',
       'session.unpin',
       'session.delay',
+      'session.rules',
+      'session.dnsQuery',
     ],
     'capabilities': {'systemProxySupported': true},
   });
@@ -91,7 +101,7 @@ class _Phase2Api implements V3Api, V3PolicyApi {
   @override
   Future<V3Snapshot> inspect() async => V3Snapshot.fromJson({
     'instanceId': 'inst-p2',
-    'eventSeq': '1',
+    'eventSeq': '${commands.length + 1}',
     'generation': '1',
     'catalogEpoch': '1',
     'status': isServing ? 'Active' : 'Idle',
@@ -101,6 +111,7 @@ class _Phase2Api implements V3Api, V3PolicyApi {
         'profileId': '1',
         'planId': 'plan-p2',
         'mixedPort': 7890,
+        'selectionWarnings': selectionWarnings,
       },
     'resources': {
       'core': {
@@ -210,7 +221,10 @@ class _Phase2Api implements V3Api, V3PolicyApi {
           {
             'name': g.name,
             'type': g.type,
-            'current': g.current,
+            'current': previewSources[g.name] == 'auto_unknown'
+                ? ''
+                : g.current,
+            'currentSource': ?previewSources[g.name],
             'fixed': g.fixed,
             'options': g.options,
           },
@@ -243,6 +257,8 @@ class _Phase2Api implements V3Api, V3PolicyApi {
     String command, [
     V3Payload payload = const V3Payload(),
   ]) async {
+    commands.add(command);
+    if (command == 'reconcile_providers') selectionWarnings = [];
     if (command == 'select' &&
         payload.group != null &&
         payload.member != null) {
@@ -269,6 +285,37 @@ class _Phase2Api implements V3Api, V3PolicyApi {
 
   @override
   Future<Map<String, V3NodeLocation>> nodeLocations() async => const {};
+
+  @override
+  Future<List<V3RuntimeRule>> runtimeRules() async => [
+    V3RuntimeRule.fromJson({
+      'type': 'DomainSuffix',
+      'payload': 'example.com',
+      'proxy': '手动切换',
+    }),
+    V3RuntimeRule.fromJson({'type': 'Match', 'payload': '', 'proxy': 'DIRECT'}),
+  ];
+
+  @override
+  Future<V3DnsAnswer> dnsQuery(String name, String type) async =>
+      V3DnsAnswer.fromJson(
+        dnsDisabled
+            ? {'dnsDisabled': true, 'status': 'dns_disabled'}
+            : {
+                'name': 'xn--mnchen-3ya.de',
+                'type': type,
+                'status': 'ok',
+                'rcode': 0,
+                'answer': [
+                  {
+                    'name': 'xn--mnchen-3ya.de.',
+                    'type': 1,
+                    'ttl': 60,
+                    'data': '192.0.2.1',
+                  },
+                ],
+              },
+      );
 
   @override
   Future<V3NodeLocation> locateNode(
@@ -591,4 +638,154 @@ void main() {
       expect(api.updatedPatches.last['primaryGroup'], '地区组');
     },
   );
+
+  group('phase 3', () {
+    test('offline current says where it comes from and never guesses', () {
+      V3ProxyGroup g(String source, [String current = 'HK']) =>
+          V3ProxyGroup.fromJson({
+            'name': 'G',
+            'type': 'Selector',
+            'current': current,
+            'currentSource': source,
+          });
+      expect(currentLabel(g('saved')), 'HK（已保存）');
+      expect(currentLabel(g('fixed')), 'HK（已保存的固定）');
+      expect(currentLabel(g('native_default')), 'HK（默认）');
+      expect(currentLabel(g('provider_pending', '')), '等待订阅节点加载');
+      expect(currentLabel(g('auto_unknown', '')), '连接后由内核自动选择');
+      expect(currentLabel(g('', 'JP')), 'JP'); // a live group
+      expect(currentLabel(g('', '')), '-');
+    });
+
+    testWidgets('offline groups show the source of their current choice', (
+      tester,
+    ) async {
+      final api = _Phase2Api()
+        ..isServing = false
+        ..previewSources = {'手动切换': 'saved', '日本自动': 'auto_unknown'};
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+      await tester.pumpWidget(_app(Scaffold(body: V3ProxiesPage(c))));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('DIRECT（已保存）'), findsOneWidget);
+      expect(find.textContaining('连接后由内核自动选择'), findsOneWidget);
+      expect(find.textContaining('负载均衡（只读）'), findsOneWidget);
+    });
+
+    testWidgets(
+      'unapplied choices are shown and a provider wait is fetched again',
+      (tester) async {
+        final api = _Phase2Api()
+          ..selectionWarnings = [
+            {
+              'group': '地区组',
+              'member': '远程 01',
+              'code': 'ProviderFailed',
+              'reason': 'provider_initial_failed',
+              'pendingProviders': ['proxy:remote'],
+            },
+            {
+              'group': '已删除组',
+              'member': '香港 01',
+              'code': 'SelectionStale',
+              'reason': 'group_missing',
+            },
+          ];
+        final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+        addTearDown(c.dispose);
+        await c.start();
+        // The shell rebuilds the page as the controller changes.
+        await tester.pumpWidget(
+          _app(
+            Scaffold(
+              body: ListenableBuilder(
+                listenable: c,
+                builder: (_, _) => V3ProxiesPage(c),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('2 个已保存的选择未生效'), findsOneWidget);
+        expect(find.text('地区组 → 远程 01：订阅节点首次加载失败'), findsOneWidget);
+        expect(find.text('已删除组 → 香港 01：策略组已不存在'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('v3-selection-reconcile')));
+        await tester.pumpAndSettle();
+        expect(api.commands, contains('reconcile_providers'));
+        expect(find.byKey(const Key('v3-selection-warnings')), findsNothing);
+      },
+    );
+
+    testWidgets('a stale-only warning offers no provider fetch', (
+      tester,
+    ) async {
+      final api = _Phase2Api()
+        ..selectionWarnings = [
+          {
+            'group': '地区组',
+            'member': '旧节点',
+            'code': 'SelectionStale',
+            'reason': 'member_missing',
+          },
+        ];
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+      await tester.pumpWidget(_app(Scaffold(body: V3ProxiesPage(c))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('v3-selection-warnings')), findsOneWidget);
+      expect(find.byKey(const Key('v3-selection-reconcile')), findsNothing);
+    });
+
+    testWidgets('the running rules are listed read-only', (tester) async {
+      final api = _Phase2Api();
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+      await tester.pumpWidget(_app(RulesPage(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('v3-runtime-rules')));
+      await tester.pumpAndSettle();
+      expect(find.text('DomainSuffix,example.com'), findsOneWidget);
+      expect(find.text('Match'), findsOneWidget);
+    });
+
+    testWidgets('the DNS page asks the running core', (tester) async {
+      final api = _Phase2Api();
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+      tester.view.physicalSize = const Size(1000, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(_app(DnsPage(c)));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('v3-dns-query-name')),
+        'münchen.de',
+      );
+      await tester.tap(find.byKey(const Key('v3-dns-query-run')));
+      await tester.pumpAndSettle();
+      expect(find.text('xn--mnchen-3ya.de\n192.0.2.1'), findsOneWidget);
+
+      api.dnsDisabled = true;
+      await tester.tap(find.byKey(const Key('v3-dns-query-run')));
+      await tester.pumpAndSettle();
+      expect(find.text('当前配置未启用 DNS，域名由系统解析'), findsOneWidget);
+
+      // With no running core there is nothing to ask.
+      final idle = V3Controller(
+        _Phase2Api()..isServing = false,
+        refreshEvery: const Duration(hours: 1),
+      );
+      addTearDown(idle.dispose);
+      await idle.start();
+      await tester.pumpWidget(_app(DnsPage(idle)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('v3-dns-query-name')), findsNothing);
+    });
+  });
 }

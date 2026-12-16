@@ -31,6 +31,55 @@ Map<String, String> get _positions => {
   'append': tr('最后一条 MATCH 之前'),
 };
 
+/// The rules the engine matches with now, in order: what the compiled
+/// profile and the user's rules became. Read-only.
+class _RuntimeRules extends StatelessWidget {
+  const _RuntimeRules(this.api);
+  final V3DiagnosticsApi api;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('运行中的规则')),
+    content: SizedBox(
+      width: 520,
+      height: 480,
+      child: FutureBuilder<List<V3RuntimeRule>>(
+        future: api.runtimeRules(),
+        builder: (context, snap) {
+          if (snap.hasError) return Center(child: Text(tr('读取失败')));
+          final rules = snap.data;
+          if (rules == null) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return ListView.builder(
+            key: const Key('v3-runtime-rules-list'),
+            itemCount: rules.length,
+            itemBuilder: (context, i) {
+              final r = rules[i];
+              return ListTile(
+                dense: true,
+                enabled: !r.disabled,
+                leading: Text('${i + 1}'),
+                title: Text(
+                  r.payload.isEmpty ? r.type : '${r.type},${r.payload}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Text(r.proxy),
+              );
+            },
+          );
+        },
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('关闭')),
+      ),
+    ],
+  );
+}
+
 class RulesPage extends StatefulWidget {
   const RulesPage(this.c, {super.key, this.set = RuleSet.user, this.profile});
   final V3Controller c;
@@ -169,6 +218,20 @@ class _RulesState extends State<RulesPage> {
               tooltip: tr('手动添加'),
               icon: const Icon(Icons.edit_outlined),
               onPressed: add ? () => edit() : null,
+            ),
+          if (c.api case final V3DiagnosticsApi api
+              when !process &&
+                  c.serving &&
+                  c.supports('session.rules') &&
+                  c.allows('session.rules'))
+            IconButton(
+              key: const Key('v3-runtime-rules'),
+              tooltip: tr('运行中的规则'),
+              icon: const Icon(Icons.playlist_play_rounded),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => _RuntimeRules(api),
+              ),
             ),
           IconButton(
             tooltip: tr('刷新'),

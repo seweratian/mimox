@@ -648,7 +648,11 @@ class V3Deployment {
         for (final e
             in (j['selections'] as Map<String, dynamic>? ?? const {}).entries)
           if (e.value is String) e.key: e.value as String,
-      };
+      },
+      selectionWarnings = [
+        for (final w in _list(j['selectionWarnings']))
+          if (w is Map<String, dynamic>) V3SelectionWarning.fromJson(w),
+      ];
 
   final String id;
   final String planId;
@@ -656,6 +660,65 @@ class V3Deployment {
   final int mixedPort;
   final bool xrayActive;
   final Map<String, String> selections;
+
+  /// Saved choices the running engine could not apply, and why.
+  final List<V3SelectionWarning> selectionWarnings;
+}
+
+class V3SelectionWarning {
+  V3SelectionWarning.fromJson(Map<String, dynamic> j)
+    : group = _string(j['group']),
+      member = _string(j['member']),
+      code = _string(j['code']),
+      reason = _string(j['reason']),
+      pendingProviders = _list(j['pendingProviders'])
+          .whereType<String>()
+          .toList();
+
+  final String group;
+  final String member;
+
+  /// SelectionStale, ProviderFailed or PreferredNodeUnapplied.
+  final String code;
+  final String reason;
+
+  /// `kind:name` keys of the providers the choice waits for.
+  final List<String> pendingProviders;
+
+  /// A manual provider update may still apply this choice.
+  bool get waitsForProvider => code == 'ProviderFailed';
+}
+
+/// One rule the running engine matches with, in order.
+class V3RuntimeRule {
+  V3RuntimeRule.fromJson(Map<String, dynamic> j)
+    : type = _string(j['type']),
+      payload = _string(j['payload']),
+      proxy = _string(j['proxy']),
+      disabled = j['disabled'] == true;
+
+  final String type;
+  final String payload;
+  final String proxy;
+  final bool disabled;
+}
+
+/// The engine resolver's answer; [dnsDisabled] when the running profile
+/// has no DNS section.
+class V3DnsAnswer {
+  V3DnsAnswer.fromJson(Map<String, dynamic> j)
+    : dnsDisabled = j['dnsDisabled'] == true,
+      name = _string(j['name']),
+      rcode = (j['rcode'] as num?)?.toInt() ?? 0,
+      records = [
+        for (final r in _list(j['answer']))
+          if (r is Map<String, dynamic>) _string(r['data']),
+      ];
+
+  final bool dnsDisabled;
+  final String name;
+  final int rcode;
+  final List<String> records;
 }
 
 class V3Receipt {
@@ -752,12 +815,17 @@ class V3ProxyGroup {
     : name = _string(j['name']),
       type = _string(j['type']),
       current = _string(j['current']),
+      currentSource = _string(j['currentSource']),
       options = _list(j['options']).whereType<String>().toList(),
       fixed = _string(j['fixed']);
 
   final String name;
   final String type;
   final String current;
+
+  /// Offline only: where [current] comes from (saved, fixed, native_default,
+  /// provider_pending, auto_unknown or none). Empty for a live group.
+  final String currentSource;
   final List<String> options;
   final String fixed;
 
@@ -1075,6 +1143,13 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
 }
 
 /// Local support for profile choices and standalone probes.
+/// Read-only views into the running engine, offered by daemons that
+/// advertise session.rules and session.dnsQuery.
+abstract interface class V3DiagnosticsApi {
+  Future<List<V3RuntimeRule>> runtimeRules();
+  Future<V3DnsAnswer> dnsQuery(String name, String type);
+}
+
 abstract interface class V3PolicyApi {
   Future<void> remember(
     String profileId,
@@ -1085,7 +1160,7 @@ abstract interface class V3PolicyApi {
 }
 
 /// HTTP client for one discovered daemon.
-class V3Client implements V3Api, V3PolicyApi {
+class V3Client implements V3Api, V3PolicyApi, V3DiagnosticsApi {
   V3Client(
     this.endpoint, {
     Duration pollInterval = const Duration(milliseconds: 100),
@@ -1183,6 +1258,25 @@ class V3Client implements V3Api, V3PolicyApi {
       'geo',
     ),
   );
+  @override
+  Future<List<V3RuntimeRule>> runtimeRules() async => [
+    for (final r in _list(
+      _object(await _json('GET', '/v1/session/rules'), 'rules')['rules'],
+    ))
+      V3RuntimeRule.fromJson(_object(r, 'rule')),
+  ];
+  @override
+  Future<V3DnsAnswer> dnsQuery(String name, String type) async =>
+      V3DnsAnswer.fromJson(
+        _object(
+          await _json(
+            'POST',
+            '/v1/session/dns/query',
+            body: {'name': name, 'type': type},
+          ),
+          'dns',
+        ),
+      );
   @override
   Future<String> dnsStatus({String? nodeId}) async => _string(
     _object(

@@ -977,6 +977,12 @@ class V3Controller extends ChangeNotifier {
     await _loadPolicy();
   });
 
+  /// Fetch the providers that saved choices wait for, then apply them.
+  Future<void> reconcileProviders() => _guard(() async {
+    await _submitCommand('reconcile_providers');
+    await _loadPolicy();
+  });
+
   /// [restore]: write back the saved original values; otherwise keep the
   /// current values and forget MimoX's receipt.
   Future<void> repairSystemProxy({required bool restore}) => _command(
