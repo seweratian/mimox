@@ -31,7 +31,20 @@ func startPhase3(t *testing.T, rawYAML string, saved map[string]session.Selectio
 // phase3Candidate compiles rawYAML as one profile and makes an adapter.
 func phase3Candidate(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Candidate) {
 	t.Helper()
-	mihomoBin := resolveStockMihomo(t)
+	store, profileID := phase3Profile(t, rawYAML)
+	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
+	cand, _ := phase3Compile(t, store, profileID)
+	cand.Selections = saved
+	return adapter, cand
+}
+
+// phase3Profile stores rawYAML as a local profile in a new catalog.
+func phase3Profile(t *testing.T, rawYAML string) (*catalog.Store, int64) {
+	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
 	store, err := catalog.OpenStore(ctx, filepath.Join(root, "catalog.db"), filepath.Join(root, "data"))
@@ -46,13 +59,23 @@ func phase3Candidate(t *testing.T, rawYAML string, saved map[string]session.Sele
 	if _, err := store.ApplySubscriptionContent(ctx, profileID, catalog.FetchResult{Body: []byte(rawYAML)}, catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := store.Snapshot(ctx, profileID)
+	return store, profileID
+}
+
+// phase3Compile compiles the profile with its saved selections, as the
+// planner does.
+func phase3Compile(t *testing.T, store *catalog.Store, profileID int64) (session.Candidate, compiler.Result) {
+	t.Helper()
+	snap, err := store.Snapshot(t.Context(), profileID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	managed := compiler.DefaultManagedSettings()
 	managed.MixedPort = 0
-	compiled, err := compiler.Compile(ctx, snap, compiler.Options{Managed: &managed})
+	// The default DNS template makes `mihomo -t` download geodata; a
+	// profile with its own dns section keeps it.
+	managed.DNS = catalog.Config{"enable": true, "enhanced-mode": "fake-ip", "nameserver": []any{"223.5.5.5"}}
+	compiled, err := compiler.Compile(t.Context(), snap, compiler.Options{Managed: &managed})
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
@@ -61,14 +84,12 @@ func phase3Candidate(t *testing.T, rawYAML string, saved map[string]session.Sele
 	for _, p := range providers {
 		identity.Providers[session.ProviderKey(p.Kind, p.Name)] = session.ProviderMeta{Kind: p.Kind, Name: p.Name, VehicleType: p.VehicleType, Interval: p.Interval}
 	}
-	adapter, err := New(t.TempDir(), mihomoBin, "")
-	if err != nil {
-		t.Fatal(err)
+	selections := map[string]session.SelectionIntent{}
+	for group, intent := range compiled.Selections {
+		selections[group] = session.SelectionIntent{Member: intent.Member, Fixed: intent.Fixed}
 	}
-	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
-	cand := session.Candidate{PlanID: *compiled.PlanID, ProfileID: profileID, Plan: compiled.Plan, Bindings: compiled.Bindings,
-		Unbound: compiled.Unbound, GroupOrder: compiled.Groups, Selections: saved, Identity: identity}
-	return adapter, cand
+	return session.Candidate{PlanID: *compiled.PlanID, ProfileID: profileID, Plan: compiled.Plan, Bindings: compiled.Bindings,
+		Unbound: compiled.Unbound, GroupOrder: compiled.Groups, Selections: selections, Identity: identity}, compiled
 }
 
 // deployPhase3 prepares and activates cand as the Coordinator does.
@@ -321,5 +342,73 @@ rules:
 	c, _ := deployPhase3(t, adapter, cand)
 	if got := members(c); !slices.Equal(got, []string{"Remote-B"}) {
 		t.Fatalf("the offline start runs %v, want B's data", got)
+	}
+}
+
+// P2 audit: the GLOBAL that mihomo adds when a profile defines none lists
+// DIRECT, REJECT, the profile's own proxies and its groups, never provider
+// proxies, and mihomo refuses to select one there. Its choices are a node
+// or a group of the profile, saved and restored like any other group's.
+func TestPhase3StockEngineSyntheticGlobalSelectionRestores(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("proxies:\n  - {name: Remote-A, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n"))
+	}))
+	defer server.Close()
+	store, profileID := phase3Profile(t, `
+proxy-providers:
+  remote: {type: http, url: `+server.URL+`/sub.yaml, interval: 0}
+proxies:
+  - {name: Local, type: ss, server: 198.51.100.8, port: 443, cipher: aes-128-gcm, password: p}
+proxy-groups:
+  - {name: Sub, type: select, use: [remote], proxies: [DIRECT]}
+rules:
+  - MATCH,Sub
+`)
+	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
+	ctx := t.Context()
+	cand, compiled := phase3Compile(t, store, profileID)
+	dep, _ := deployPhase3(t, adapter, cand)
+	c := shared.TCPController(dep)
+	groups, err := c.Groups(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := groups["GLOBAL"].All; !slices.Equal(got, []string{"DIRECT", "REJECT", "Local", "Sub"}) {
+		t.Fatalf("synthetic GLOBAL = %v", got)
+	}
+	if err := c.Select(ctx, "GLOBAL", "Remote-A"); err == nil {
+		t.Fatal("mihomo selected a provider proxy in the synthetic GLOBAL")
+	}
+	if err := c.Select(ctx, "GLOBAL", "Local"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Saved as the session's persister does: the profile's node by its ID.
+	base, err := store.SelectionBase(ctx, profileID, "GLOBAL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := compiled.NodeIDByName["Local"]
+	if _, err := store.WriteSelection(ctx, catalog.SelectionWrite{ProfileID: profileID, Group: "GLOBAL",
+		Selection: &catalog.Selection{Member: catalog.Member{Node: &local}}, Base: base}); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cand, compiled = phase3Compile(t, store, profileID)
+	if len(compiled.StaleSelections) != 0 || cand.Selections["GLOBAL"] != (session.SelectionIntent{Member: "Local"}) {
+		t.Fatalf("recompiled GLOBAL = %+v, stale %+v", cand.Selections, compiled.StaleSelections)
+	}
+	dep, res := deployPhase3(t, adapter, cand)
+	if len(res.Warnings) != 0 {
+		t.Fatalf("restore warnings = %+v", res.Warnings)
+	}
+	if groups, err = shared.TCPController(dep).Groups(ctx); err != nil || groups["GLOBAL"].Now != "Local" {
+		t.Fatalf("restored GLOBAL = %+v, %v", groups["GLOBAL"], err)
 	}
 }

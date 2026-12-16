@@ -497,7 +497,11 @@ type PolicyGroup struct {
 	Options       []string `json:"options"`
 }
 
-// Mihomo adds GLOBAL at startup unless the profile defines it.
+// Mihomo adds GLOBAL at startup unless the profile defines it: a Selector
+// over DIRECT, REJECT, the profile's proxies and its groups. Provider
+// proxies are never members (config.parseProxies), and mihomo refuses to
+// select one there, so its saved choices are static members. Being no
+// proxy-groups entry, it can never be the primary group.
 func (r Result) globalMembers() []string {
 	members := append([]string{"DIRECT", "REJECT"}, r.Nodes...)
 	return append(members, r.Groups...)
