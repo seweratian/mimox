@@ -112,6 +112,8 @@ jobs:
           grep -q -- '^--- PASS: TestPhase3StockEngineSameProfileProviderCache' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase3StockEngineSyntheticGlobalSelectionRestores' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase3StockEngineFallbackReplayOfAnUnhealthyPin' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase3TrimStockEnginePathSelect' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase3TrimStockEngineProviderSources' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase4StockEngineCheckErrorRedactsEndToEnd' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase4StockEngineRelayMigrationSavesARunningProfile' "$RUNNER_TEMP/native-first-phase012.txt"

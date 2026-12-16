@@ -23,6 +23,9 @@ func TestSelectorOptionsReturnsSelectGroupsWithoutGuessing(t *testing.T) {
 	if _, hasAuto := options["Auto"]; hasAuto {
 		t.Fatalf("non-select group should not be in SelectorOptions: %v", options)
 	}
+	if autos := result.AutoOptions(); !reflect.DeepEqual(autos, map[string][]string{"Auto": {"vir jp", "us"}}) {
+		t.Fatalf("AutoOptions = %v", autos)
+	}
 	// PolicyGroups must never synthesize GLOBAL when profile omits it.
 	pg := result.PolicyGroups()
 	for _, g := range pg {

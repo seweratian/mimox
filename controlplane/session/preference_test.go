@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/seweratian/mimox/controlplane/selectpath"
 )
 
 func member(name string) json.RawMessage {
@@ -129,8 +132,8 @@ func TestPathSelectSettlesEachGroupInTurn(t *testing.T) {
 	j, p := &memoryJournal{}, &fakePersister{}
 	c := openTx(t, j, f, p)
 	got := startTx(t, c)
-	for _, step := range []pathStep{{"Japan", "JP-1"}, {"Asia", "US"}, {"Main", "DIRECT"}} {
-		got = leavePending(t, c, p, got.Generation, step.group, step.member)
+	for _, step := range []selectpath.Step{{Group: "Japan", Member: "JP-1"}, {Group: "Asia", Member: "US"}, {Group: "Main", Member: "DIRECT"}} {
+		got = leavePending(t, c, p, got.Generation, step.Group, step.Member)
 	}
 	f.selectFault = func(group string) (bool, error) {
 		if group == "Asia" {
@@ -173,11 +176,11 @@ func TestPathSelectSettlesEachGroupInTurn(t *testing.T) {
 // providers that hold it, read from the engine at the time; when they
 // cannot be read, with none.
 func TestSelectRecordsTheProvidersThatHoldTheProxy(t *testing.T) {
-	f := &fakeEngine{providers: map[string][]string{"a": {"JP"}, "b": {"HK", "JP"}, "c": {"US"}}}
+	f := &fakeEngine{providers: map[string][]string{"a": {"JP"}, "b": {"HK", "JP"}, "c": {"US"}, "d": {"HK"}}, types: map[string]string{"Other": "Selector"}}
 	p := &fakePersister{}
 	c, err := Open(t.Context(), &memoryJournal{}, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
-			return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: map[string][]string{"Main": {"a", "c"}}}}, ctx.Err()
+			return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: map[string][]string{"Main": {"a", "c"}, "Other": {"b", "d"}}}}, ctx.Err()
 		}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -199,8 +202,19 @@ func TestSelectRecordsTheProvidersThatHoldTheProxy(t *testing.T) {
 	f.mu.Lock()
 	f.providersErr = nil
 	f.mu.Unlock()
-	execute(t, c, txCommand("select", "direct", got.Generation, Payload{Group: "Main", Member: "DIRECT"}))
+	got = execute(t, c, txCommand("select", "direct", got.Generation, Payload{Group: "Main", Member: "DIRECT"}))
 	if p.sources["Main"] != nil {
 		t.Fatalf("sources for DIRECT = %v", p.sources["Main"])
+	}
+	// T10: HK is in two of Other's providers, so it is saved with both and
+	// the deployment warns; a later choice clears the warning.
+	got = execute(t, c, txCommand("select", "hk", got.Generation, Payload{Group: "Other", Member: "HK"}))
+	want := []SelectionWarning{{Group: "Other", Member: "HK", Code: "AmbiguousRuntimeMember", Reason: "ambiguous"}}
+	if got.Status != Succeeded || !slices.Equal(p.sources["Other"], []string{"b", "d"}) || !reflect.DeepEqual(got.Active.SelectionWarnings, want) {
+		t.Fatalf("select = %+v, sources %v", got.Active, p.sources)
+	}
+	got = execute(t, c, txCommand("select", "direct2", got.Generation, Payload{Group: "Other", Member: "DIRECT"}))
+	if len(got.Active.SelectionWarnings) != 0 {
+		t.Fatalf("warnings after a new choice = %+v", got.Active.SelectionWarnings)
 	}
 }

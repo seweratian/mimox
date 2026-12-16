@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/seweratian/mimox/controlplane/selectpath"
 )
 
 const settleTimeout = 20 * time.Second
@@ -48,15 +50,17 @@ func (c *Coordinator) run(op *operation) {
 }
 
 // PreferExit points the plan at an explicitly picked library node. From the
-// primary group it sets every Selector on the shortest path down to the
-// node, as the globe does. Without a primary group it uses the one Selector
-// that holds the node directly, and never guesses between several.
+// primary group it takes the shortest path down to the node through the
+// Selector, URLTest and Fallback groups, as the globe does, and pins the
+// URLTest and Fallback groups on it. Without a primary group it uses the
+// one Selector that holds the node directly, and never guesses between
+// several.
 func (plan *Candidate) PreferExit() {
 	root, leaf := plan.PrimaryGroup, plan.PreferredNode
 	if leaf == "" {
 		return
 	}
-	steps, code, reason := preferredSteps(plan.SelectorOptions, root, leaf)
+	steps, code, reason := plan.preferredSteps(root, leaf)
 	if code != "" {
 		plan.Warnings = append(plan.Warnings, SelectionWarning{Group: root, Member: leaf, Code: code, Reason: reason})
 		return
@@ -65,21 +69,27 @@ func (plan *Candidate) PreferExit() {
 		plan.Selections = map[string]SelectionIntent{}
 	}
 	for _, step := range steps {
-		plan.Selections[step.group] = SelectionIntent{Member: step.member}
+		_, auto := plan.AutoOptions[step.Group]
+		plan.Selections[step.Group] = SelectionIntent{Member: step.Member, Fixed: auto}
 	}
 }
 
-func preferredSteps(selectors map[string][]string, root, leaf string) ([]pathStep, string, string) {
+func (plan *Candidate) preferredSteps(root, leaf string) ([]selectpath.Step, string, string) {
 	if root != "" {
-		if steps, found := pathTo(selectors, root, leaf); found {
+		groups := maps.Clone(plan.AutoOptions)
+		if groups == nil {
+			groups = map[string][]string{}
+		}
+		maps.Copy(groups, plan.SelectorOptions)
+		if steps, found := selectpath.Shortest(groups, root, leaf); found {
 			return steps, "", ""
 		}
 		return nil, "PreferredNodeUnapplied", "not_reachable"
 	}
-	var holders []pathStep
-	for _, group := range slices.Sorted(maps.Keys(selectors)) {
-		if slices.Contains(selectors[group], leaf) {
-			holders = append(holders, pathStep{group, leaf})
+	var holders []selectpath.Step
+	for _, group := range slices.Sorted(maps.Keys(plan.SelectorOptions)) {
+		if slices.Contains(plan.SelectorOptions[group], leaf) {
+			holders = append(holders, selectpath.Step{Group: group, Member: leaf})
 		}
 	}
 	switch len(holders) {

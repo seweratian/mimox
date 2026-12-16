@@ -90,7 +90,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			}
 		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/remote", "adapter/statefile", "adapter/stockengine", "adapter/winsvc", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android", "cmd/mimox-gateway"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "selectpath", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/remote", "adapter/statefile", "adapter/stockengine", "adapter/winsvc", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android", "cmd/mimox-gateway"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
@@ -211,8 +211,10 @@ func allowedDirectImport(source, imported string) bool {
 	if withinPackage(imported, controlplaneModule) {
 		dep, _, _ := strings.Cut(strings.TrimPrefix(imported, controlplaneModule+"/"), "/")
 		switch layer {
-		case "catalog", "session":
+		case "catalog", "selectpath":
 			return dep == layer
+		case "session":
+			return dep == layer || dep == "selectpath"
 		case "archive", "policy":
 			return dep == layer || dep == "catalog"
 		case "compiler":

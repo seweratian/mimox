@@ -350,7 +350,7 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 		primary = compiled.PrimaryGroup
 	}
 	return session.Candidate{
-		PreferredNode: compiled.PreferredNode, SelectorOptions: options, PrimaryGroup: primary,
+		PreferredNode: compiled.PreferredNode, SelectorOptions: options, AutoOptions: compiled.AutoOptions(), PrimaryGroup: primary,
 		GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
 		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: intents(compiled.Selections),
 		ProfileID: profileID, Identity: identity(compiled), Warnings: staleWarnings(compiled.StaleSelections),

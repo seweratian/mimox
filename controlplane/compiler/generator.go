@@ -417,12 +417,18 @@ func (g *generation) checkRules(rules []string, layer string) {
 // SelectorOptions returns the static member list for every select group in the
 // compiled configuration. It never guesses a primary group or falls back to
 // implicit groups or nodes.
-func (r Result) SelectorOptions() map[string][]string {
+func (r Result) SelectorOptions() map[string][]string { return r.groupOptions("select") }
+
+// AutoOptions returns the static member list for every url-test and
+// fallback group in the compiled config.
+func (r Result) AutoOptions() map[string][]string { return r.groupOptions("url-test", "fallback") }
+
+func (r Result) groupOptions(types ...string) map[string][]string {
 	options := map[string][]string{}
 	for _, raw := range listOf(r.Config["proxy-groups"]) {
 		group := asMap(raw)
 		name := text(group["name"])
-		if name == "" || !strings.EqualFold(text(group["type"]), "select") {
+		if name == "" || !slices.ContainsFunc(types, func(t string) bool { return strings.EqualFold(text(group["type"]), t) }) {
 			continue
 		}
 		options[name] = stringsOf(group["proxies"])

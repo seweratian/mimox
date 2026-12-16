@@ -89,8 +89,8 @@ type SelectionWarning struct {
 	Member string `json:"member"`
 	Fixed  bool   `json:"fixed,omitempty"`
 	// Code is SelectionStale, ProviderFailed, PreferredNodeUnapplied,
-	// PreferredNodeAmbiguous, PendingSelectionUnsynced or
-	// PendingSelectionDiscarded.
+	// PreferredNodeAmbiguous, AmbiguousRuntimeMember,
+	// PendingSelectionUnsynced or PendingSelectionDiscarded.
 	Code string `json:"code"`
 	// Reason is group_missing, node_deleted, member_missing, not_selectable,
 	// fixed_unhealthy, provider_initial_failed, provider_update_failed,
@@ -130,13 +130,16 @@ type Candidate struct {
 	PreferredNode string
 	// SelectorOptions maps each select group in the compiled plan to its static members.
 	SelectorOptions map[string][]string
-	PrimaryGroup    string
-	GroupOrder      []string
-	Inbounds        Inbounds
-	PlanID          string
-	Plan, Bindings  map[string]any
-	Unbound         []string
-	Selections      map[string]SelectionIntent
+	// AutoOptions maps each url-test and fallback group to its static
+	// members: a preferred node reached through one pins it.
+	AutoOptions    map[string][]string
+	PrimaryGroup   string
+	GroupOrder     []string
+	Inbounds       Inbounds
+	PlanID         string
+	Plan, Bindings map[string]any
+	Unbound        []string
+	Selections     map[string]SelectionIntent
 	// Warnings are choices the compiler could not apply.
 	Warnings []SelectionWarning
 	Identity DeploymentIdentity

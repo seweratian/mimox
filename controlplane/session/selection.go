@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/seweratian/mimox/controlplane/selectpath"
 )
 
 // providerTimeout bounds the provider read a runtime selection makes to
@@ -100,7 +102,7 @@ func (c *Coordinator) liveOutcome(ctx context.Context) func(*Deployment) outcome
 // and returns the groups to set, innermost first. A path select walks the
 // Selector, URLTest and Fallback groups from the named group down to the
 // member; any other command names one group.
-func selectionSteps(obs Observation, req Request) ([]pathStep, string, error) {
+func selectionSteps(obs Observation, req Request) ([]selectpath.Step, string, error) {
 	group, member := req.Payload.Group, req.Payload.Member
 	unpin := req.Command == "unpin"
 	g, ok := obs.Groups[group]
@@ -111,12 +113,12 @@ func selectionSteps(obs Observation, req Request) ([]pathStep, string, error) {
 		!unpin && g.Type != "Selector" && g.Type != "URLTest" && g.Type != "Fallback":
 		return nil, "UnsupportedGroupAction", fmt.Errorf("a %s group cannot be changed by %s", g.Type, req.Command)
 	case unpin:
-		return []pathStep{{group, ""}}, "", nil
+		return []selectpath.Step{{Group: group, Member: ""}}, "", nil
 	case !req.Payload.Path:
 		if !slices.Contains(g.All, member) {
 			return nil, "MemberMissing", fmt.Errorf("group %q has no member %q", group, member)
 		}
-		return []pathStep{{group, member}}, "", nil
+		return []selectpath.Step{{Group: group, Member: member}}, "", nil
 	}
 	members := map[string][]string{}
 	for name, og := range obs.Groups {
@@ -124,7 +126,7 @@ func selectionSteps(obs Observation, req Request) ([]pathStep, string, error) {
 			members[name] = og.All
 		}
 	}
-	steps, found := pathTo(members, group, member)
+	steps, found := selectpath.Shortest(members, group, member)
 	if !found {
 		return nil, "NotReachable", fmt.Errorf("%q cannot be reached from group %q", member, group)
 	}
@@ -164,41 +166,48 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 	}
 	var persistFault *Fault
 	for _, step := range steps {
-		g := obs.Groups[step.group]
-		intent := SelectionIntent{Member: step.member, Fixed: g.Type != "Selector"}
+		g := obs.Groups[step.Group]
+		intent := SelectionIntent{Member: step.Member, Fixed: g.Type != "Selector"}
 		if unpin {
 			intent = SelectionIntent{}
 		}
 		if req.Payload.Path && confirmed(g, intent) {
 			continue // already set, as the 1.0.15 globe left it
 		}
-		warning, code, err := c.settleGroup(op.ctx, current.ProfileID, step.group, req.CatalogEpoch)
+		warning, code, err := c.settleGroup(op.ctx, current.ProfileID, step.Group, req.CatalogEpoch)
 		if err != nil {
 			res := live(current)
 			res.failure = makeFault(code, req.Command, err)
 			return carry(res)
 		}
+		var sources []string
 		if unpin {
-			err = c.driver.Unpin(op.ctx, step.group)
+			err = c.driver.Unpin(op.ctx, step.Group)
 		} else {
-			err = c.driver.Select(op.ctx, step.group, step.member)
+			sources = c.providerSources(op.ctx, *current, step)
+			err = c.driver.Select(op.ctx, step.Group, step.Member)
 		}
 		desired := copyDeployment(current)
-		desired.Selections[step.group] = intent
-		desired.SelectionWarnings = withoutGroup(desired.SelectionWarnings, step.group)
-		desired.CompileWarnings = withoutGroup(desired.CompileWarnings, step.group)
+		desired.Selections[step.Group] = intent
+		desired.SelectionWarnings = withoutGroup(desired.SelectionWarnings, step.Group)
+		desired.CompileWarnings = withoutGroup(desired.CompileWarnings, step.Group)
 		if warning != nil {
 			desired.SelectionWarnings = append(desired.SelectionWarnings, *warning)
 		}
+		if len(sources) > 1 {
+			// Saved without a provider; the next deployment reports it stale.
+			desired.SelectionWarnings = append(desired.SelectionWarnings, SelectionWarning{Group: step.Group, Member: step.Member,
+				Code: "AmbiguousRuntimeMember", Reason: "ambiguous"})
+		}
 		// A Fallback select may time out after the engine applied it: what the
 		// engine shows decides, and the request error only explains a mismatch.
-		selected, confirmErr := c.confirmChanged(op.ctx, desired, []string{step.group})
+		selected, confirmErr := c.confirmChanged(op.ctx, desired, []string{step.Group})
 		if confirmErr != nil {
 			return carry(c.settleSelection(op, live, makeFault("SelectionFailed", req.Command, errors.Join(err, confirmErr))))
 		}
 		current = selected
-		changed = append(changed, step.group)
-		if entry, fault := c.persistStep(op.ctx, current, step, intent, req.CatalogEpoch, unpin); entry != nil || fault != nil {
+		changed = append(changed, step.Group)
+		if entry, fault := c.persistStep(op.ctx, current, step, intent, sources, req.CatalogEpoch, unpin); entry != nil || fault != nil {
 			if entry != nil {
 				pending = append(pending, *entry)
 			}
@@ -215,15 +224,15 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 // persistStep saves one confirmed group change. A write the catalog may
 // still take later is returned as a pending entry; one it refused for good
 // is only reported.
-func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, step pathStep, intent SelectionIntent, epoch Counter, unpin bool) (*PendingSelectionEntry, *Fault) {
+func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, step selectpath.Step, intent SelectionIntent, sources []string, epoch Counter, unpin bool) (*PendingSelectionEntry, *Fault) {
 	var member json.RawMessage
 	if !unpin {
 		var err error
-		if member, err = c.persister.Member(*dep, step.group, step.member, c.providerSources(ctx, *dep, step)); err != nil {
+		if member, err = c.persister.Member(*dep, step.Group, step.Member, sources); err != nil {
 			return nil, makeFault("SelectionNotSaved", "persist", err)
 		}
 	}
-	err := c.persister.Write(ctx, dep.ProfileID, step.group, epoch, member, intent.Fixed)
+	err := c.persister.Write(ctx, dep.ProfileID, step.Group, epoch, member, intent.Fixed)
 	if err == nil {
 		return nil, nil
 	}
@@ -231,16 +240,16 @@ func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, step pat
 	if !retry {
 		return nil, makeFault(code, "persist", err)
 	}
-	return &PendingSelectionEntry{ProfileID: dep.ProfileID, Group: step.group, CatalogEpoch: epoch, MemberJSON: member,
+	return &PendingSelectionEntry{ProfileID: dep.ProfileID, Group: step.Group, CatalogEpoch: epoch, MemberJSON: member,
 		Intent: intent, Delete: unpin, UpdatedAtUnixMs: time.Now().UnixMilli()}, makeFault(code, "persist", err)
 }
 
 // providerSources lists the proxy providers of the step's group that hold
 // its member, for a member that is neither a node nor a group of dep. A
 // provider read that fails leaves the source unknown, never unique.
-func (c *Coordinator) providerSources(ctx context.Context, dep Deployment, step pathStep) []string {
-	providers := dep.Identity.GroupProviders[step.group]
-	if len(providers) == 0 || dep.Identity.NodeIDByName[step.member] > 0 || slices.Contains(dep.GroupOrder, step.member) {
+func (c *Coordinator) providerSources(ctx context.Context, dep Deployment, step selectpath.Step) []string {
+	providers := dep.Identity.GroupProviders[step.Group]
+	if len(providers) == 0 || dep.Identity.NodeIDByName[step.Member] > 0 || slices.Contains(dep.GroupOrder, step.Member) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, providerTimeout)
@@ -251,7 +260,7 @@ func (c *Coordinator) providerSources(ctx context.Context, dep Deployment, step 
 	}
 	var sources []string
 	for _, provider := range providers {
-		if slices.Contains(loaded[provider], step.member) {
+		if slices.Contains(loaded[provider], step.Member) {
 			sources = append(sources, provider)
 		}
 	}

@@ -7,44 +7,6 @@ import (
 	"testing"
 )
 
-// T8: the shortest path, innermost first; of two paths of the same length
-// the one through the earlier member wins; a diamond and a cycle end.
-func TestPathToFindsTheShortestPath(t *testing.T) {
-	members := map[string][]string{
-		"Main":   {"DIRECT", "Asia", "Region"},
-		"Asia":   {"Japan", "HK"},
-		"Region": {"Japan", "US"},
-		"Japan":  {"Main", "JP-1", "JP-2"},
-	}
-	for _, tc := range []struct {
-		leaf string
-		want []pathStep
-	}{
-		{"DIRECT", []pathStep{{"Main", "DIRECT"}}},
-		{"US", []pathStep{{"Region", "US"}, {"Main", "Region"}}},
-		// Japan is reached through Asia, the earlier member of Main.
-		{"JP-2", []pathStep{{"Japan", "JP-2"}, {"Asia", "Japan"}, {"Main", "Asia"}}},
-	} {
-		got, ok := pathTo(members, "Main", tc.leaf)
-		if !ok || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("pathTo(%s) = %v %v, want %v", tc.leaf, got, ok, tc.want)
-		}
-	}
-	// A direct member beats a deeper one of the same name.
-	shallow := map[string][]string{"Main": {"Region", "JP"}, "Region": {"JP"}}
-	if got, _ := pathTo(shallow, "Main", "JP"); !reflect.DeepEqual(got, []pathStep{{"Main", "JP"}}) {
-		t.Errorf("shallow = %v", got)
-	}
-	for _, leaf := range []string{"SG", ""} {
-		if got, ok := pathTo(members, "Main", leaf); ok {
-			t.Errorf("pathTo(%q) = %v", leaf, got)
-		}
-	}
-	if _, ok := pathTo(members, "Nowhere", "US"); ok {
-		t.Error("a root that is not a group found a path")
-	}
-}
-
 func pathEngine() *fakeEngine {
 	return &fakeEngine{
 		types: map[string]string{"Auto": "URLTest", "Balance": "LoadBalance"},
@@ -131,5 +93,39 @@ func TestPathIsOnlyForSelect(t *testing.T) {
 	_, err := c.Submit(t.Context(), txCommand("unpin", "unpin", start.Generation, Payload{Group: "Auto", Path: true}))
 	if err == nil {
 		t.Fatal("unpin took a path")
+	}
+}
+
+// T9b: the preferred node and the globe walk the same groups the same way,
+// and both pin the URLTest and Fallback groups on the path.
+func TestPreferExitTakesTheGlobesPath(t *testing.T) {
+	selectors := map[string][]string{"Main": {"DIRECT", "Asia", "Region"}, "Asia": {"Fast", "HK"}, "Region": {"Japan", "US"}}
+	autos := map[string][]string{"Fast": {"JP-1", "HK-1"}, "Japan": {"JP-1"}}
+	obs := Observation{Groups: map[string]ObservedGroup{}}
+	for name, all := range selectors {
+		obs.Groups[name] = ObservedGroup{Type: "Selector", All: all}
+	}
+	for name, all := range autos {
+		obs.Groups[name] = ObservedGroup{Type: "URLTest", All: all}
+	}
+	steps, _, err := selectionSteps(obs, Request{Command: "select", Payload: Payload{Group: "Main", Member: "JP-1", Path: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	globe := map[string]SelectionIntent{}
+	for _, step := range steps {
+		globe[step.Group] = SelectionIntent{Member: step.Member, Fixed: obs.Groups[step.Group].Type != "Selector"}
+	}
+	plan := Candidate{PrimaryGroup: "Main", PreferredNode: "JP-1", SelectorOptions: selectors, AutoOptions: autos}
+	plan.PreferExit()
+	want := map[string]SelectionIntent{"Fast": {Member: "JP-1", Fixed: true}, "Asia": {Member: "Fast"}, "Main": {Member: "Asia"}}
+	if !reflect.DeepEqual(plan.Selections, want) || !reflect.DeepEqual(globe, want) || len(plan.Warnings) != 0 {
+		t.Fatalf("PreferExit = %v %+v, globe = %v, want %v", plan.Selections, plan.Warnings, globe, want)
+	}
+	// Without a primary group an auto group never counts as a direct holder.
+	plan = Candidate{PreferredNode: "JP-1", SelectorOptions: selectors, AutoOptions: autos}
+	plan.PreferExit()
+	if len(plan.Selections) != 0 || len(plan.Warnings) != 1 || plan.Warnings[0].Reason != "primary_unbound" {
+		t.Fatalf("unbound PreferExit = %v %+v", plan.Selections, plan.Warnings)
 	}
 }

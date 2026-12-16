@@ -483,3 +483,18 @@ func Shortest(groups map[string]Group, root, leaf string) ([]Step, bool)
 - Native-First 边界修复放进 PR A：借用规则的未知目标、自引用成员、重复成员、Provider 异常条目、MimoX 生成的空组。
 - Android 三 ABI 的 CI 验收、CreateLocalYAML、Relay 迁移各自处理。
 - 本方案只覆盖选择系统，不证明 1.0.15 的整体重构已经完成。Go 控制面完整接管、无界面运行和 OpenWrt 验收，由整体架构验收负责。
+
+## 10. 实施与方案的差异
+
+实施分支 `feat/native-first-phase3-trim`。以下几处和正文不同，按实际代码为准：
+
+| 方案 | 实施 | 原因 |
+|---|---|---|
+| `selectpath.Shortest(groups map[string]Group, …)` | `Shortest(groups map[string][]string, root, leaf)`，返回 `[]Step{Group, Member}` | 算法只用成员名单。组的类型由调用方决定是否固定 |
+| PreferExit 在 Compiler 中调用 `selectpath` | PreferExit 留在 Session（cb3d09d 中它就在 `session/actions.go`），调用同一个 `selectpath.Shortest` | 不移动现有函数。Compiler 只多提供 `AutoOptions()`，即 url-test 和 fallback 组的静态成员；路径上的这类组固定 |
+| 架构边界 | Session 只允许导入 `selectpath`；`selectpath` 不导入任何内部包 | `arch_boundary_test.go` 和 `isolation_test.go` 已写明这个例外 |
+| `SelectionPersister` 三个方法 | 两个：`Member`、`Write`（`Write` 的 member 为 nil 即删除） | 删除不需要单独的方法 |
+| 原因代码 `provider_pending`、`provider_missing` | 沿用现有的 `provider_initial_failed`、`member_missing` | 界面和测试已按现有代码处理 |
+| T18：旧格式选择条目丢弃，并有日志 | Delete 条目照常删除；旧格式选择条目没有可写的成员，丢弃，但没有写日志 | 未实现日志，作为待办 |
+
+真实 Mihomo 验收：T8e 和 T12d 在 `TestPhase3TrimStockEnginePathSelect`，T10 在 `TestPhase3TrimStockEngineProviderSources`，都已加入 CI 的 stock mihomo 任务。

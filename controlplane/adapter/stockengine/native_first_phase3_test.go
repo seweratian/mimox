@@ -87,7 +87,7 @@ func phase3Compile(t *testing.T, store *catalog.Store, profileID int64) (session
 	}
 	selections := map[string]session.SelectionIntent{}
 	for group, intent := range compiled.Selections {
-		selections[group] = session.SelectionIntent{Member: intent.Member, Fixed: intent.Fixed}
+		selections[group] = session.SelectionIntent{Member: intent.Member, Fixed: intent.Fixed, Runtime: intent.Runtime, Provider: intent.Provider}
 	}
 	return session.Candidate{PlanID: *compiled.PlanID, ProfileID: profileID, Plan: compiled.Plan, Bindings: compiled.Bindings,
 		Unbound: compiled.Unbound, GroupOrder: compiled.Groups, Selections: selections, Identity: identity}, compiled
