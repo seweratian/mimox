@@ -98,12 +98,10 @@ func ProbeReady(ctx context.Context, port int) error {
 	return accepted.Close()
 }
 
-// isolateProviderCache keeps each profile's HTTP provider downloads in its
-// own directory under the engine home: apart from every other profile, and
-// stable across that profile's deployments, so a reconnect is fast and an
-// offline start still has the last download. File providers keep the path
-// the user gave.
-func isolateProviderCache(config catalog.Config, profileID int64) {
+// isolateProviderCache points every HTTP provider download at the
+// deployment's cache generation (see SeedProviderCache). File providers
+// keep the path the user gave.
+func isolateProviderCache(config catalog.Config, cache string) {
 	for kind, key := range map[string]string{"proxy": "proxy-providers", "rule": "rule-providers"} {
 		providers, _ := config[key].(catalog.Config)
 		for name, raw := range providers {
@@ -116,7 +114,7 @@ func isolateProviderCache(config catalog.Config, profileID int64) {
 				ext = path.Ext(u.Path)
 			}
 			sum := sha256.Sum256([]byte(name))
-			spec["path"] = fmt.Sprintf("./providers/%d/%s/%s%s", profileID, kind, hex.EncodeToString(sum[:8]), ext)
+			spec["path"] = "./" + path.Join(cache, kind, hex.EncodeToString(sum[:8])+ext)
 		}
 	}
 }

@@ -109,6 +109,7 @@ jobs:
           grep -q -- '^--- PASS: TestPhase3StockEngineRulesAndDNSQuery' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase3StockEngineProviderReconcile' "$RUNNER_TEMP/native-first-phase012.txt"
           grep -q -- '^--- PASS: TestPhase3StockEngineWaitsForSlowProviders' "$RUNNER_TEMP/native-first-phase012.txt"
+          grep -q -- '^--- PASS: TestPhase3StockEngineSameProfileProviderCache' "$RUNNER_TEMP/native-first-phase012.txt"
           if grep -q -- '--- SKIP' "$RUNNER_TEMP/native-first-phase012.txt"; then
             echo 'a Phase 0-3 stock mihomo test was skipped'
             exit 1

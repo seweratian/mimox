@@ -154,7 +154,10 @@ type Deployment struct {
 	PrivilegedSocksPort int    `json:"privilegedSocksPort,omitempty"`
 	// ReadyProbePort is the private DIRECT SOCKS listener that proves the
 	// engine left its loading state.
-	ReadyProbePort      int            `json:"readyProbePort,omitempty"`
+	ReadyProbePort int `json:"readyProbePort,omitempty"`
+	// ProviderCache is the deployment's provider cache generation,
+	// relative to WorkDir; it is committed once the engine is ready.
+	ProviderCache       string         `json:"providerCache,omitempty"`
 	PrivilegedSocksUser string         `json:"privilegedSocksUser,omitempty"`
 	PrivilegedSocksPass string         `json:"privilegedSocksPass,omitempty"`
 	Bindings            map[string]any `json:"bindings"`

@@ -139,7 +139,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(dir, "mihomo.yaml"), WorkDir: a.home,
 		ControllerAddr: a.socketPath(id), ControllerSecret: hosted.Secret, ConfigSHA256: digest(hosted.Mihomo),
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
-		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings,
+		MixedPort: hosted.MixedPort, Bindings: hosted.Bindings, ProviderCache: hosted.ProviderCache,
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, hosted.Mihomo); err != nil {
 		return session.Deployment{}, err
@@ -149,6 +149,9 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		if err := localhost.WritePrivate(d.XrayPath, hosted.Xray); err != nil {
 			return session.Deployment{}, err
 		}
+	}
+	if err := shared.SeedProviderCache(d.WorkDir, d.ProviderCache); err != nil {
+		return session.Deployment{}, err
 	}
 	if err := a.bridge.Validate(ctx, a.request(d, 0)); err != nil {
 		return session.Deployment{}, fmt.Errorf("validate with the Android core: %w", err)
@@ -233,6 +236,10 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (session.A
 		return session.ActivateResult{}, errors.Join(err, a.release(ctx))
 	}
 	res, err := shared.Replay(ctx, c, d)
+	if err == nil {
+		// Start returned once every provider loaded: the generation is ready.
+		err = shared.CommitProviderCache(d.WorkDir, d.ProviderCache)
+	}
 	if err != nil {
 		return res, errors.Join(err, a.release(ctx))
 	}

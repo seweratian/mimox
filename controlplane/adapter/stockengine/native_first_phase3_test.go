@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -21,6 +22,14 @@ import (
 
 // startPhase3 compiles rawYAML and runs it on real stock mihomo.
 func startPhase3(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Deployment, session.ActivateResult) {
+	t.Helper()
+	adapter, cand := phase3Candidate(t, rawYAML, saved)
+	dep, res := deployPhase3(t, adapter, cand)
+	return adapter, dep, res
+}
+
+// phase3Candidate compiles rawYAML as one profile and makes an adapter.
+func phase3Candidate(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Candidate) {
 	t.Helper()
 	mihomoBin := resolveStockMihomo(t)
 	ctx := t.Context()
@@ -56,20 +65,25 @@ func startPhase3(t *testing.T, rawYAML string, saved map[string]session.Selectio
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
 	cand := session.Candidate{PlanID: *compiled.PlanID, ProfileID: profileID, Plan: compiled.Plan, Bindings: compiled.Bindings,
 		Unbound: compiled.Unbound, GroupOrder: compiled.Groups, Selections: saved, Identity: identity}
-	dep, err := adapter.Prepare(ctx, cand)
+	return adapter, cand
+}
+
+// deployPhase3 prepares and activates cand as the Coordinator does.
+func deployPhase3(t *testing.T, adapter *Adapter, cand session.Candidate) (session.Deployment, session.ActivateResult) {
+	t.Helper()
+	dep, err := adapter.Prepare(t.Context(), cand)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	// As the Coordinator fills them in.
 	dep.GroupOrder, dep.Selections, dep.Identity = cand.GroupOrder, cand.Selections, cand.Identity
-	res, err := adapter.Activate(ctx, dep)
+	res, err := adapter.Activate(t.Context(), dep)
 	if err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
-	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
-	return adapter, dep, res
+	return dep, res
 }
 
 // T14/T15 on real mihomo: the live rule list, an answer from the engine's
@@ -189,7 +203,7 @@ rules:
 		t.Fatalf("reconcile fetched the provider %d times", got)
 	}
 	// The download lands in the profile's own provider cache.
-	if cached, _ := filepath.Glob(filepath.Join(adapter.home, "providers", "[1-9]*", "proxy", "*.yaml")); len(cached) != 1 {
+	if cached, _ := filepath.Glob(filepath.Join(adapter.home, "providers", "[1-9]*", "*", "proxy", "*.yaml")); len(cached) != 1 {
 		t.Fatalf("provider cache = %v", cached)
 	}
 	groups, err := adapter.ProxyGroups(t.Context(), dep.ID)
@@ -247,5 +261,65 @@ rules:
 				t.Fatalf("%s provider %s not loaded at ready: %+v", kind, name, p)
 			}
 		}
+	}
+}
+
+// P1 audit on the desktop engine: deployment after deployment of one
+// profile through Prepare and Activate. A late write into deployment A's
+// cache generation never reaches B's; offline, the next deployment runs
+// the data B downloaded.
+func TestPhase3StockEngineSameProfileProviderCache(t *testing.T) {
+	var body atomic.Value
+	body.Store("proxies:\n  - {name: Remote-A, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(body.Load().(string)))
+	}))
+	defer server.Close()
+	adapter, cand := phase3Candidate(t, `
+proxy-providers:
+  remote: {type: http, url: `+server.URL+`/sub.yaml, interval: 0}
+proxies: []
+proxy-groups:
+  - {name: Sub, type: select, use: [remote], proxies: [DIRECT]}
+rules:
+  - MATCH,Sub
+`, map[string]session.SelectionIntent{})
+	a, _ := deployPhase3(t, adapter, cand)
+	ctx := t.Context()
+	members := func(d session.Deployment) []string {
+		t.Helper()
+		loaded, err := shared.TCPController(d).Providers(ctx, "proxy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loaded["remote"].Members
+	}
+	if err := adapter.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	body.Store("proxies:\n  - {name: Remote-B, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n")
+	b, _ := deployPhase3(t, adapter, cand)
+	if got := members(b); !slices.Equal(got, []string{"Remote-A"}) {
+		t.Fatalf("B did not start from the profile cache: %v", got)
+	}
+	if err := shared.TCPController(b).UpdateProvider(ctx, "proxy", "remote"); err != nil {
+		t.Fatal(err)
+	}
+	// Deployment A's download finishes late, into A's generation.
+	lateA := filepath.Join(adapter.home, a.ProviderCache, "proxy")
+	cached, _ := filepath.Glob(filepath.Join(lateA, "*.yaml"))
+	if len(cached) != 1 {
+		t.Fatalf("A's cache = %v", cached)
+	}
+	if err := os.WriteFile(cached[0], []byte("proxies:\n  - {name: Remote-Evil, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	c, _ := deployPhase3(t, adapter, cand)
+	if got := members(c); !slices.Equal(got, []string{"Remote-B"}) {
+		t.Fatalf("the offline start runs %v, want B's data", got)
 	}
 }

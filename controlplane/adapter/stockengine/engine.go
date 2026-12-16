@@ -145,7 +145,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		WorkDir: a.home, MixedPort: res.Mixed, ControllerAddr: res.Controller, ControllerSecret: res.Secret,
 		PrivilegedSocksPort: res.PrivPort, PrivilegedSocksUser: res.PrivUser, PrivilegedSocksPass: res.PrivPass,
-		ReadyProbePort: res.Probe, Bindings: res.Bindings, ConfigSHA256: artifactDigest(res.Mihomo),
+		ReadyProbePort: res.Probe, ProviderCache: res.ProviderCache, Bindings: res.Bindings, ConfigSHA256: artifactDigest(res.Mihomo),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.Mihomo); err != nil {
 		return session.Deployment{}, err
@@ -166,6 +166,9 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	}
 	if a.seedGeo != nil {
 		_ = a.seedGeo(a.home)
+	}
+	if err := shared.SeedProviderCache(d.WorkDir, d.ProviderCache); err != nil {
+		return session.Deployment{}, err
 	}
 	if err := check(ctx, "mihomo", mihomo, d.WorkDir, "-t", "-d", d.WorkDir, "-f", d.ConfigPath); err != nil {
 		if a.seedGeo != nil {
@@ -339,6 +342,9 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 		return res, err
 	}
 	if _, err := observeRun(ctx, r); err != nil {
+		return res, err
+	}
+	if err := shared.CommitProviderCache(d.WorkDir, d.ProviderCache); err != nil {
 		return res, err
 	}
 	a.publish(r)

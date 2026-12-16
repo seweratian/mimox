@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"path"
 	"runtime"
 	"slices"
 	"strconv"
@@ -35,9 +36,12 @@ type Rendered struct {
 	PrivUser     string
 	PrivPass     string
 	Probe        int // ready probe listener, desktop and router only
-	Bindings     catalog.Config
-	Endpoints    []SOCKSEndpoint
-	reservations []io.Closer
+	// ProviderCache is this deployment's provider cache generation,
+	// relative to the engine home.
+	ProviderCache string
+	Bindings      catalog.Config
+	Endpoints     []SOCKSEndpoint
+	reservations  []io.Closer
 }
 
 func (r *Rendered) Close() error {
@@ -62,8 +66,9 @@ type Hosted struct {
 	Mihomo, Xray []byte
 	MixedPort    int
 	// Secret protects the controller the host opens on its private socket.
-	Secret   string
-	Bindings catalog.Config
+	Secret        string
+	ProviderCache string
+	Bindings      catalog.Config
 }
 
 // RenderHosted renders candidate without a controller listener: the host
@@ -78,7 +83,7 @@ func RenderHosted(ctx context.Context, candidate session.Candidate) (Hosted, err
 	if err := r.Close(); err != nil {
 		return Hosted{}, err
 	}
-	return Hosted{Mihomo: r.Mihomo, Xray: r.Xray, MixedPort: r.Mixed, Secret: r.Secret, Bindings: r.Bindings}, nil
+	return Hosted{Mihomo: r.Mihomo, Xray: r.Xray, MixedPort: r.Mixed, Secret: r.Secret, ProviderCache: r.ProviderCache, Bindings: r.Bindings}, nil
 }
 
 func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted, privilegedUpstream bool) (_ *Rendered, err error) {
@@ -260,7 +265,12 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 		config["listeners"] = append(listeners, catalog.Config{"name": "mimox-probe-" + token, "type": "socks",
 			"listen": Loopback, "port": r.Probe, "udp": false, "proxy": "DIRECT"})
 	}
-	isolateProviderCache(config, candidate.ProfileID)
+	generation, err := RandomToken(8)
+	if err != nil {
+		return nil, err
+	}
+	r.ProviderCache = path.Join("providers", strconv.FormatInt(candidate.ProfileID, 10), generation)
+	isolateProviderCache(config, r.ProviderCache)
 	profile, ok := config["profile"].(catalog.Config)
 	if !ok || profile == nil {
 		profile = catalog.Config{}
