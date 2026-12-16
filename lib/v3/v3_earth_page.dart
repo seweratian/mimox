@@ -572,7 +572,11 @@ class _CurrentNode extends StatelessWidget {
     final count = c.homeMembers.length;
     final canPick = c.canOpenHomePicker;
     final heading = c.runMode == 'global' ? tr('全局出口（GLOBAL）') : tr('当前节点');
-    final primaryTag = c.runMode == 'global' ? null : c.primaryGroup?.name;
+    final primaryTag = c.runMode == 'global' || c.primaryGroup == null
+        ? null
+        : c.primaryGroupStatus == 'auto'
+        ? '${c.primaryGroup!.name} · ${tr('自动')}'
+        : c.primaryGroup!.name;
     final content = Row(
       children: [
         _CodeBadge(r?.code ?? '··'),

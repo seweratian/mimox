@@ -740,7 +740,8 @@ class V3Receipt {
       privileged =
           (j['resources'] as Map?)?['privileged'] is Map<String, dynamic>
           ? V3Resource.fromJson((j['resources'] as Map)['privileged'])
-          : null;
+          : null,
+      changed = _list(j['changed']).whereType<String>().toList();
 
   final String clientId;
   final String requestId;
@@ -755,6 +756,10 @@ class V3Receipt {
   final V3Deployment? active;
   final V3Resource systemProxy;
   final V3Resource? privileged;
+
+  /// The groups a select changed on the engine, innermost first; on a
+  /// failed path select, the ones that stay changed.
+  final List<String> changed;
 
   bool get accepted => status == 'Accepted';
   bool get succeeded => status == 'Succeeded';
@@ -1022,6 +1027,7 @@ class V3Payload {
     this.systemProxy,
     this.action,
     this.privileged,
+    this.path,
   });
 
   final String? profileId;
@@ -1033,6 +1039,10 @@ class V3Payload {
   final String? action;
   final V3PrivilegedIntent? privileged;
 
+  /// select only: [member] may sit in a nested group of [group]; the daemon
+  /// switches every group on the shortest path down to it.
+  final bool? path;
+
   Map<String, dynamic> toJson() => {
     'profileId': ?profileId,
     'group': ?group,
@@ -1040,6 +1050,7 @@ class V3Payload {
     'systemProxy': ?systemProxy,
     'action': ?action,
     if (privileged != null) 'privileged': privileged!.toJson(),
+    'path': ?path,
   };
 }
 

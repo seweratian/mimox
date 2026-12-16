@@ -1034,6 +1034,17 @@ class V3Controller extends ChangeNotifier {
   Future<void> selectProxy(String group, String member) =>
       selectPath([(group, member)]);
 
+  /// Makes [member], which may sit in a nested group of [group], the exit of
+  /// [group] on the running engine: the daemon switches every group on the
+  /// shortest path down to it, as the 1.0.15 globe did.
+  Future<void> selectThrough(String group, String member) => _guard(() async {
+    if (!serving) return;
+    await _submitCommand(
+      'select',
+      V3Payload(group: group, member: member, path: true),
+    );
+  });
+
   Future<void> selectPath(List<(String, String)> steps) => _guard(() async {
     final deployment = sessionSnapshot?.active?.id;
     var plan = policy;
@@ -1882,10 +1893,13 @@ class V3Controller extends ChangeNotifier {
     await _loadSnapshot();
     if (!receipt.succeeded) {
       final failure = receipt.failure ?? receipt.recoveryFailure;
+      final message = failure?.message ?? '$command ended ${receipt.status}';
       throw V3ApiException(
         0,
         failure?.code ?? receipt.status,
-        failure?.message ?? '$command ended ${receipt.status}',
+        receipt.changed.isEmpty
+            ? message
+            : '$message (${tr('部分完成，已切换：{0}', [receipt.changed.join(' → ')])})',
       );
     }
   }

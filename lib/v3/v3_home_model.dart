@@ -1,10 +1,13 @@
-// What the home views read from a V3Controller: the explicitly bound primary
-// selector group (or real Mihomo GLOBAL in global mode), its direct members
-// (Plan A), the current selection chain, and the connect toggle.
+// What the home views read from a V3Controller: the primary selector group
+// (or real Mihomo GLOBAL in global mode), its members and the nodes it can
+// reach, the current selection chain, and the connect toggle.
 //
-// Native-First rules:
-// - Never guess a primary group from GLOBAL, first Selector, or first group.
-// - Never recursively flatten nested groups into leaves or batch-edit them via BFS.
+// Rules:
+// - The primary group is the bound one, or with none bound the target of the
+//   first MATCH rule when the daemon reports it as `auto`; never GLOBAL, the
+//   first Selector or the first group.
+// - A reachable node deeper than a direct member is selected by the daemon
+//   along the shortest path (`select` with `path`), live only.
 // - Distinguish offline static preview from live Mihomo runtime state.
 
 import '../l10n/l10n.dart';
@@ -37,8 +40,9 @@ extension V3Home on V3Controller {
     return currentProfile?.primaryGroup ?? '';
   }
 
-  /// Four-state primary group binding status for non-GLOBAL modes:
-  /// `"bound"` | `"unset"` | `"missing"` | `"invalid_type"`.
+  /// Primary group status for non-GLOBAL modes: `"bound"`, `"auto"` (none
+  /// bound; the target of the first MATCH rule), `"unset"`, `"missing"` or
+  /// `"invalid_type"`.
   String get primaryGroupStatus {
     final byName = _groupsByName;
     if (policy != null) {
@@ -46,11 +50,13 @@ extension V3Home on V3Controller {
       if (st == 'missing' || st == 'invalid_type' || st == 'unset') {
         return st;
       }
-      if (st == 'bound' && policy!.primaryGroup.isNotEmpty) {
+      if ((st == 'bound' || st == 'auto') && policy!.primaryGroup.isNotEmpty) {
         final g = byName[policy!.primaryGroup];
-        if (g == null) return isLiveGroups ? 'missing' : 'unset';
-        if (!g.selectable) return 'invalid_type';
-        return 'bound';
+        if (g == null) {
+          return isLiveGroups && st == 'bound' ? 'missing' : 'unset';
+        }
+        if (!g.selectable) return st == 'bound' ? 'invalid_type' : 'unset';
+        return st;
       }
       return 'unset';
     }
@@ -64,15 +70,16 @@ extension V3Home on V3Controller {
 
   /// The group controlled by the home page:
   /// - In `global` mode: the real Mihomo `GLOBAL` group (never confused with primary_group).
-  /// - In `rule`/`direct` mode: ONLY the explicitly bound Selector group (or
-  ///   built-in library template primary group). Returns null when unset,
-  ///   missing, or invalid_type — NEVER guesses.
+  /// - In `rule`/`direct` mode: the bound Selector group (or built-in library
+  ///   template primary group), or the automatic MATCH target. Returns null
+  ///   when unset, missing, or invalid_type.
   V3ProxyGroup? get primaryGroup {
     final byName = _groupsByName;
     if (runMode == 'global') {
       return byName['GLOBAL'];
     }
-    if (primaryGroupStatus != 'bound') return null;
+    final status = primaryGroupStatus;
+    if (status != 'bound' && status != 'auto') return null;
     final name = savedPrimaryGroupName;
     if (name.isEmpty) return null;
     final g = byName[name];
@@ -148,8 +155,8 @@ extension V3Home on V3Controller {
   bool get _isIdleUncompiledPreview =>
       !live && primaryGroup == null && policy == null && proxyGroups.isEmpty;
 
-  /// Plan A direct members of [primaryGroup] (includes direct nodes, sub-groups,
-  /// and built-ins such as DIRECT/REJECT). Never recursively flattens sub-groups.
+  /// Direct members of [primaryGroup] (direct nodes, sub-groups and built-ins
+  /// such as DIRECT/REJECT), as its picker lists them.
   List<String> get homeMembers {
     final g = primaryGroup;
     if (g != null) return g.options;
@@ -157,19 +164,29 @@ extension V3Home on V3Controller {
     return const [];
   }
 
-  /// Direct node members of [primaryGroup] (excluding sub-groups and built-ins),
-  /// used for globe region markers and node-level delay probes. Never flattens
-  /// nested groups.
+  /// Every node (not a group, not a built-in) [primaryGroup] can reach
+  /// through Selector, URLTest and Fallback groups, as the 1.0.15 globe
+  /// listed them: used for globe region markers and node delay probes.
   List<String> get homeLeaves {
     final g = primaryGroup;
     if (g == null) {
       return _isIdleUncompiledPreview ? _previewNodes.keys.toList() : const [];
     }
     final byName = _groupsByName;
-    return [
-      for (final m in g.options)
-        if (!_builtin.contains(m) && !byName.containsKey(m)) m,
-    ];
+    final out = <String>[];
+    final seen = <String>{};
+    void walk(String name) {
+      if (!seen.add(name)) return;
+      final group = byName[name];
+      if (group == null) {
+        if (!_builtin.contains(name)) out.add(name);
+      } else if (!group.isLoadBalance) {
+        group.options.forEach(walk);
+      }
+    }
+
+    walk(g.name);
+    return out;
   }
 
   /// True when tapping the home exit control should open either the Plan A
@@ -221,7 +238,13 @@ extension V3Home on V3Controller {
     if (working) return false;
     final g = primaryGroup;
     if (g != null) {
-      return canSelectDirectMember(g.name, label);
+      if (g.options.contains(label)) {
+        return canSelectDirectMember(g.name, label);
+      }
+      // A deeper node switches several groups: the daemon does it, live only.
+      return isLiveGroups &&
+          allows('session.submit') &&
+          homeLeaves.contains(label);
     }
     if (!_isIdleUncompiledPreview) return false;
     final n = _previewNodes[label];
@@ -263,9 +286,9 @@ extension V3Home on V3Controller {
         (updated.current == member || updated.fixed == member);
   }
 
-  /// Selects a direct member of [primaryGroup] (Plan A), or picks an own node
-  /// for an uncompiled idle library. Never flattens or batch-modifies nested
-  /// groups via BFS.
+  /// Makes [member] the exit of [primaryGroup]: a direct member with one
+  /// native PUT, a deeper node by the daemon along the shortest path; or
+  /// picks an own node for an uncompiled idle library.
   Future<bool> selectLeaf(String member) async {
     final root = primaryGroup;
     if (root == null) {
@@ -274,7 +297,13 @@ extension V3Home on V3Controller {
       await useProfile(library!.id, soloNode: id);
       return library?.soloNode == id;
     }
-    return selectDirectMember(root.name, member);
+    if (root.options.contains(member)) {
+      return selectDirectMember(root.name, member);
+    }
+    if (!canSelectLeaf(member)) return false;
+    await selectThrough(root.name, member);
+    final chain = chainOf(root.name);
+    return chain.isNotEmpty && chain.last == member;
   }
 
   /// Null while it cannot act: a command runs, nothing to start, or this

@@ -17,7 +17,9 @@ V3Snapshot _active(String deployment) => V3Snapshot.fromJson({
 class _Api implements V3Api {
   String deployment = 'first';
   final selections = <String>[];
+  final paths = <(String, String)>[];
   bool fail = false;
+  bool failPath = false;
   final choices = {'root': 'auto', 'manual': 'A', 'auto': 'A'};
   final samples = <Completer<V3TrafficSnapshot>>[];
   final reads = <Completer<V3ConnectionsSnapshot>>[];
@@ -41,6 +43,29 @@ class _Api implements V3Api {
   ]) async {
     selections.add(payload.group!);
     if (fail) throw V3ApiException(409, 'Conflict', 'selection failed');
+    if (payload.path == true && failPath) {
+      choices['auto'] = payload.member!;
+      return V3Receipt.fromJson({
+        'generation': '2',
+        'catalogEpoch': '1',
+        'status': 'Failed',
+        'failure': {'code': 'SelectionFailed', 'message': 'engine refused'},
+        'changed': ['auto'],
+      });
+    }
+    if (payload.path == true) {
+      // What the daemon does for root → B: the shortest path runs through
+      // 'auto', the earlier member, inner group first.
+      paths.add((payload.group!, payload.member!));
+      choices['auto'] = payload.member!;
+      choices[payload.group!] = 'auto';
+      return V3Receipt.fromJson({
+        'generation': '2',
+        'catalogEpoch': '1',
+        'status': 'Succeeded',
+        'changed': ['auto', payload.group],
+      });
+    }
     choices[payload.group!] = payload.member!;
     return V3Receipt.fromJson({
       'generation': '2',
@@ -151,7 +176,7 @@ void main() {
     expect(c.displayError, isNull);
   });
   test(
-    'Plan A direct selection never BFS-mutates nested selectors implicitly',
+    'a nested node is selected by the daemon along the shortest path',
     () async {
       c.profiles = [
         const V3Profile(
@@ -162,11 +187,15 @@ void main() {
         ),
       ];
       c.selectedProfileId = '1';
-      // 'B' is only inside nested 'manual', not a direct member of 'root'.
+      // 'B' sits only inside the nested groups, not directly in 'root'.
       expect(c.homeMembers, ['auto', 'manual']);
-      expect(c.canSelectLeaf('B'), isFalse);
-      expect(await c.selectLeaf('B'), isFalse);
-      expect(api.selections, isEmpty);
+      expect(c.homeLeaves, ['A', 'B']);
+      expect(c.canSelectLeaf('B'), isTrue);
+      expect(await c.selectLeaf('B'), isTrue);
+      expect(api.paths, [('root', 'B')]);
+      expect(api.selections, ['root']);
+      expect(c.exitNode, 'B');
+      api.selections.clear();
 
       // Selecting direct members one group at a time works cleanly.
       expect(await c.selectDirectMember('root', 'manual'), isTrue);
@@ -175,6 +204,22 @@ void main() {
       expect(c.exitNode, 'B');
     },
   );
+  test('a path select that stops half way says what it changed', () async {
+    c.profiles = [
+      const V3Profile(
+        id: '1',
+        name: 'Sub',
+        kind: 'subscription',
+        primaryGroup: 'root',
+      ),
+    ];
+    c.selectedProfileId = '1';
+    await c.selectDirectMember('root', 'manual');
+    api.failPath = true;
+    expect(await c.selectLeaf('B'), isFalse);
+    expect(c.lastErrorCode, 'SelectionFailed');
+    expect(c.lastError, contains(tr('部分完成，已切换：{0}', ['auto'])));
+  });
   test('direct selector failure keeps the old choice and error', () async {
     c.profiles = [
       const V3Profile(

@@ -346,6 +346,47 @@ void main() {
   setUp(() => L10n.english = false);
 
   testWidgets(
+    'an automatic MATCH target is the primary group, shown as automatic and changeable',
+    (tester) async {
+      final api = _Phase2Api()
+        ..previewPrimaryGroup = '手动切换'
+        ..previewStatus = 'auto';
+      final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+
+      expect(c.primaryGroupStatus, 'auto');
+      expect(c.primaryGroup?.name, '手动切换');
+      expect(c.homeMembers, ['DIRECT', '地区组', '日本自动', '负载均衡', '香港 01']);
+
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                key: const Key('open-picker'),
+                onPressed: () => showV3PrimaryGroupPicker(context, c),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('open-picker')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('当前自动使用兜底规则（MATCH）指向的「手动切换」，可改成其他手动选择组。'),
+        findsOneWidget,
+      );
+      // Nothing is bound, so there is nothing to go back from.
+      expect(find.byKey(const Key('v3-clear-primary-group')), findsNothing);
+      await tester.tap(find.byKey(const Key('v3-bind-primary-地区组')));
+      await tester.pumpAndSettle();
+      expect(api.updatedPatches.last, {'primaryGroup': '地区组'});
+    },
+  );
+
+  testWidgets(
     'unbound subscription never guesses and opens V3PrimaryGroupPicker with Selectors only',
     (tester) async {
       final api = _Phase2Api();
@@ -433,7 +474,7 @@ void main() {
       await tester.tap(find.byKey(const Key('open-missing')));
       await tester.pumpAndSettle();
 
-      expect(find.text('原首页控制组「已删除主组」在当前配置中不存在，请重新选择或清除绑定。'), findsOneWidget);
+      expect(find.text('原首页控制组「已删除主组」在当前配置中不存在，请重新选择或恢复自动。'), findsOneWidget);
       expect(find.byKey(const Key('v3-clear-primary-group')), findsOneWidget);
       expect(
         find.byKey(const Key('v3-open-proxies-from-picker')),
@@ -490,7 +531,7 @@ void main() {
   });
 
   testWidgets(
-    'Plan A node picker shows direct members only, drills into sub-groups, enforces LoadBalance read-only and URLTest unpin',
+    'node picker shows direct members, drills into sub-groups, enforces LoadBalance read-only and URLTest unpin',
     (tester) async {
       final api = _Phase2Api()
         ..savedPrimaryGroup = '手动切换'
@@ -500,9 +541,10 @@ void main() {
       addTearDown(c.dispose);
       await c.start();
 
-      // Plan A: direct members only, nested leaves NOT flattened.
+      // The picker lists direct members; the globe every node reachable
+      // through Selector, URLTest and Fallback groups (not LoadBalance).
       expect(c.homeMembers, ['DIRECT', '地区组', '日本自动', '负载均衡', '香港 01']);
-      expect(c.homeLeaves, ['香港 01']);
+      expect(c.homeLeaves, ['台湾 01', '新加坡 01', '日本 01', '日本 02', '香港 01']);
 
       await tester.pumpWidget(
         _app(

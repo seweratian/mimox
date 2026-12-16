@@ -429,6 +429,8 @@ class _GroupCard extends StatelessWidget {
         c.allows('profile.update');
     final isBoundPrimary =
         c.primaryGroupStatus == 'bound' && c.savedPrimaryGroupName == g.name;
+    final isAutoPrimary =
+        c.primaryGroupStatus == 'auto' && c.savedPrimaryGroupName == g.name;
     return Container(
       key: Key('v3-proxy-group-${g.name}'),
       decoration: BoxDecoration(
@@ -468,6 +470,13 @@ class _GroupCard extends StatelessWidget {
                               if (isBoundPrimary) ...[
                                 const SizedBox(width: 4),
                                 Tag(tr('首页主组'), color: t.colorScheme.primary),
+                              ],
+                              if (isAutoPrimary) ...[
+                                const SizedBox(width: 4),
+                                Tag(
+                                  tr('首页主组 · 自动'),
+                                  color: t.colorScheme.primary,
+                                ),
                               ],
                               if (g.fixed.isNotEmpty) ...[
                                 const SizedBox(width: 4),

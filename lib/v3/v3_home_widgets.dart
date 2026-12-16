@@ -242,9 +242,10 @@ Future<void> showV3PrimaryGroupPicker(
       final candidates = c.selectablePrimaryGroups;
       final canEdit = profile != null && !c.busy && c.allows('profile.update');
       final notice = switch (status) {
-        'missing' => tr('原首页控制组「{0}」在当前配置中不存在，请重新选择或清除绑定。', [saved]),
+        'missing' => tr('原首页控制组「{0}」在当前配置中不存在，请重新选择或恢复自动。', [saved]),
         'invalid_type' => tr('原首页控制组「{0}」已不再是手动选择组（Selector），请重新选择。', [saved]),
         'bound' => tr('当前已绑定首页控制组「{0}」，可随时切换为其他手动选择组。', [saved]),
+        'auto' => tr('当前自动使用兜底规则（MATCH）指向的「{0}」，可改成其他手动选择组。', [saved]),
         _ => tr('尚未指定首页控制组。请选择一个手动选择（Selector）策略组，或在代理页管理全部策略组。'),
       };
       return Dialog(
@@ -289,7 +290,9 @@ Future<void> showV3PrimaryGroupPicker(
                     itemCount: candidates.length,
                     itemBuilder: (context, i) {
                       final g = candidates[i];
-                      final selected = status == 'bound' && saved == g.name;
+                      final selected =
+                          (status == 'bound' || status == 'auto') &&
+                          saved == g.name;
                       return ListTile(
                         key: Key('v3-bind-primary-${g.name}'),
                         dense: true,
@@ -344,7 +347,7 @@ Future<void> showV3PrimaryGroupPicker(
                           final ok = await c.setPrimaryGroup(profile.id, null);
                           if (ok && context.mounted) Navigator.pop(context);
                         },
-                        child: Text(tr('清除绑定')),
+                        child: Text(tr('恢复自动')),
                       ),
                     if (onOpenProxies != null)
                       TextButton(
