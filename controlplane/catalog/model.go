@@ -30,48 +30,70 @@ type Node struct {
 	SortOrder                           int64
 }
 
-// Member is a reference to a stored node, group, or built-in outbound.
+// RuntimeProxyRef names a proxy that only exists once the engine runs, such
+// as a member a proxy provider loads. Mihomo selects by name within a group,
+// so (Group, Name) is the execution key. Provider records the one proxy
+// provider the name came from, and stays empty when zero or several of the
+// group's providers could hold it.
+type RuntimeProxyRef struct {
+	Group        string `json:"group"`
+	Name         string `json:"name"`
+	ProviderKind string `json:"providerKind,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+}
+
+// Member is a reference to a stored node, group, built-in outbound, or a
+// runtime proxy. Exactly one field is set.
 type Member struct {
-	Node    *int64
-	Group   *string
-	Builtin *string
+	Node         *int64
+	Group        *string
+	Builtin      *string
+	RuntimeProxy *RuntimeProxyRef
+}
+
+type memberFields struct {
+	Node         *int64           `json:"node,omitempty"`
+	Group        *string          `json:"group,omitempty"`
+	Builtin      *string          `json:"builtin,omitempty"`
+	RuntimeProxy *RuntimeProxyRef `json:"runtimeProxy,omitempty"`
+}
+
+func (m memberFields) valid() bool {
+	set := 0
+	for _, present := range []bool{m.Node != nil, m.Group != nil, m.Builtin != nil, m.RuntimeProxy != nil} {
+		if present {
+			set++
+		}
+	}
+	if set != 1 {
+		return false
+	}
+	if r := m.RuntimeProxy; r != nil {
+		return r.Group != "" && r.Name != "" && (r.Provider == "" && r.ProviderKind == "" || r.Provider != "" && r.ProviderKind == "proxy")
+	}
+	return true
 }
 
 // UnmarshalJSON reads the discriminators used by schema v6.
 func (m *Member) UnmarshalJSON(data []byte) error {
-	var fields struct {
-		Node    *int64
-		Group   *string
-		Builtin *string
-	}
+	var fields memberFields
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	switch {
-	case fields.Node != nil:
-		*m = Member{Node: fields.Node}
-	case fields.Group != nil:
-		*m = Member{Group: fields.Group}
-	case fields.Builtin != nil:
-		*m = Member{Builtin: fields.Builtin}
-	default:
+	if !fields.valid() {
 		return fmt.Errorf("invalid member reference")
 	}
+	*m = Member(fields)
 	return nil
 }
 
 // MarshalJSON encodes the frozen Dart reference representation.
 func (m Member) MarshalJSON() ([]byte, error) {
-	switch {
-	case m.Node != nil:
-		return json.Marshal(map[string]int64{"node": *m.Node})
-	case m.Group != nil:
-		return json.Marshal(map[string]string{"group": *m.Group})
-	case m.Builtin != nil:
-		return json.Marshal(map[string]string{"builtin": *m.Builtin})
-	default:
+	fields := memberFields(m)
+	if !fields.valid() {
 		return nil, fmt.Errorf("invalid member reference")
 	}
+	return json.Marshal(fields)
 }
 
 // Group preserves the ordered references and native group fields.

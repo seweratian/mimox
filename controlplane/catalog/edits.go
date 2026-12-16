@@ -163,36 +163,6 @@ func (s *Store) SetNodeRemark(ctx context.Context, id int64, remark *string) err
 	})
 }
 
-// SetSelection stores either a fixed or a remembered temporary choice.
-func (s *Store) SetSelection(ctx context.Context, profileID int64, group string, selection Selection) error {
-	encoded, err := json.Marshal(selection.Member)
-	if err != nil {
-		return fmt.Errorf("encode selection: %w", err)
-	}
-	return s.Write(ctx, func(tx *sql.Tx) error {
-		if selection.Member.Node != nil {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=?)`, *selection.Member.Node).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				return fmt.Errorf("selection node: %w", sql.ErrNoRows)
-			}
-		}
-		return changeRow(ctx, tx, `INSERT INTO selections(profile_id,group_name,member,fixed)
-            SELECT id,?,?,? FROM profiles WHERE id=?
-            ON CONFLICT(profile_id,group_name) DO UPDATE SET member=excluded.member,fixed=excluded.fixed`, group, string(encoded), selection.Fixed, profileID)
-	})
-}
-
-// DeleteSelection clears an existing choice.
-func (s *Store) DeleteSelection(ctx context.Context, profileID int64, group string) error {
-	return s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM selections WHERE profile_id=? AND group_name=?`, profileID, group)
-		return err
-	})
-}
-
 // OverrideSettings holds an enabled or disabled global/profile override.
 type OverrideSettings struct {
 	Override

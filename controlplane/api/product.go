@@ -30,13 +30,14 @@ func (s *Server) addCatalogRoutes() {
 }
 
 type memberRef struct {
-	Node    *ID     `json:"node,omitempty"`
-	Group   *string `json:"group,omitempty"`
-	Builtin *string `json:"builtin,omitempty"`
+	Node         *ID                      `json:"node,omitempty"`
+	Group        *string                  `json:"group,omitempty"`
+	Builtin      *string                  `json:"builtin,omitempty"`
+	RuntimeProxy *catalog.RuntimeProxyRef `json:"runtimeProxy,omitempty"`
 }
 
 func wireMember(m catalog.Member) memberRef {
-	return memberRef{Node: wireID(m.Node), Group: m.Group, Builtin: m.Builtin}
+	return memberRef{Node: wireID(m.Node), Group: m.Group, Builtin: m.Builtin, RuntimeProxy: m.RuntimeProxy}
 }
 
 func wireID(n *int64) *ID {
@@ -48,7 +49,7 @@ func wireID(n *int64) *ID {
 }
 
 func (m memberRef) catalogMember() (catalog.Member, bool) {
-	out := catalog.Member{Group: m.Group, Builtin: m.Builtin}
+	out := catalog.Member{Group: m.Group, Builtin: m.Builtin, RuntimeProxy: m.RuntimeProxy}
 	n := 0
 	if m.Node != nil && *m.Node > 0 {
 		id := int64(*m.Node)
@@ -64,6 +65,13 @@ func (m memberRef) catalogMember() (catalog.Member, bool) {
 			}
 			n++
 		}
+	}
+	if r := m.RuntimeProxy; r != nil {
+		if !validLabel(r.Group) || !validLabel(r.Name) || (r.Provider == "") != (r.ProviderKind == "") ||
+			r.Provider != "" && (r.ProviderKind != "proxy" || !validLabel(r.Provider)) {
+			return out, false
+		}
+		n++
 	}
 	return out, n == 1
 }

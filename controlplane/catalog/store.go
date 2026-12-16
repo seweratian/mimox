@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS mimox_refresh_status (
     profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
     last_attempt_at INTEGER NOT NULL,
     pending_deployment TEXT
+);
+CREATE TABLE IF NOT EXISTS mimox_selection_versions (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    group_name TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+    PRIMARY KEY (profile_id, group_name)
 );`
 
 // Store owns Go catalog transactions and the root of immutable source files.
@@ -171,6 +177,7 @@ func (s *Store) Snapshot(ctx context.Context, profileID int64) (Snapshot, error)
 
 // BumpEpoch invalidates all earlier refresh tickets in the transaction that
 // publishes a restore, or in its own transaction for explicit invalidation.
+// Selection versions start over in the new epoch.
 func BumpEpoch(ctx context.Context, tx *sql.Tx) error {
 	res, err := tx.ExecContext(ctx, `UPDATE mimox_control_meta SET catalog_epoch=catalog_epoch+1
         WHERE singleton=1 AND catalog_epoch<9223372036854775807`)
@@ -183,6 +190,9 @@ func BumpEpoch(ctx context.Context, tx *sql.Tx) error {
 	}
 	if n != 1 {
 		return fmt.Errorf("catalog epoch missing or exhausted")
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mimox_selection_versions`); err != nil {
+		return fmt.Errorf("reset selection versions: %w", err)
 	}
 	return nil
 }
