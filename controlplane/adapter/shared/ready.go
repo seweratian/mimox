@@ -24,9 +24,16 @@ const maxReadyBudget = 180 * time.Second
 
 // ReadyBudget is how long a deployment's core data plane may take to come
 // up: 12s, then 20s per wave of HTTP proxy providers and of HTTP rule
-// providers, 5s, and 1s per five other providers. A restricted 32-bit ARM
-// device loads five HTTP providers at a time; others load them at once.
-// This is a network wait, not a bound on any file size.
+// providers, 5s, and 1s per five other providers. This is a network wait,
+// not a bound on any file size.
+//
+// Waves follow mihomo v1.19.34's hub/executor concurrentCount, chosen by
+// the engine's GOARCH: unlimited on 386, amd64, arm64 and arm64be, one at
+// a time on mips and mipsle, five on any other. The engine runs on the
+// control plane's own architecture, and MimoX ships engines for amd64,
+// arm64 and 32-bit arm (Android armeabi-v7a) only (upstream-manifest.json,
+// tools/build_v3_android.ps1), so arm is the one limited target. A MIPS
+// or other target adds its count here with its engine.
 func ReadyBudget(id session.DeploymentIdentity) (time.Duration, error) {
 	limit := 0
 	if runtime.GOARCH == "arm" {
