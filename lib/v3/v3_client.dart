@@ -1145,6 +1145,51 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
 /// Local support for profile choices and standalone probes.
 /// Read-only views into the running engine, offered by daemons that
 /// advertise session.rules and session.dnsQuery.
+/// A relay group of a profile's source turned into a dialer-proxy chain:
+/// [exit], the last of [hops] dialed through the ones before, becomes the
+/// group's only member.
+typedef V3MigratedRelay = ({String group, List<String> hops, String exit});
+
+/// A relay group with no exact dialer-proxy equivalent, and why.
+typedef V3RefusedRelay = ({String group, String reason, String member});
+
+/// What migrating a profile's relay groups would do; nothing is written.
+class V3RelayMigration {
+  const V3RelayMigration({required this.migrated, required this.refused});
+
+  V3RelayMigration.fromJson(Map<String, dynamic> j)
+    : migrated = [
+        for (final m in _list(j['migrated']))
+          (
+            group: _string(_object(m, 'relay')['group']),
+            hops: _list(m['hops']).whereType<String>().toList(),
+            exit: _string(m['exit']),
+          ),
+      ],
+      refused = [
+        for (final r in _list(j['refused']))
+          (
+            group: _string(_object(r, 'relay')['group']),
+            reason: _string(r['reason']),
+            member: _string(r['member']),
+          ),
+      ];
+
+  final List<V3MigratedRelay> migrated;
+  final List<V3RefusedRelay> refused;
+
+  /// Whether a save would succeed as far as the source goes: every relay
+  /// group migrates.
+  bool get savable => migrated.isNotEmpty && refused.isEmpty;
+}
+
+/// Relay migration: preview, then save as a new profile once the engine's
+/// own check passes. The original profile is never changed.
+abstract interface class V3RelayMigrationApi {
+  Future<V3RelayMigration> previewRelayMigration(String profileId);
+  Future<V3Profile> saveRelayMigration(String profileId, {String? name});
+}
+
 abstract interface class V3DiagnosticsApi {
   Future<List<V3RuntimeRule>> runtimeRules();
   Future<V3DnsAnswer> dnsQuery(String name, String type);
@@ -1160,7 +1205,8 @@ abstract interface class V3PolicyApi {
 }
 
 /// HTTP client for one discovered daemon.
-class V3Client implements V3Api, V3PolicyApi, V3DiagnosticsApi {
+class V3Client
+    implements V3Api, V3PolicyApi, V3DiagnosticsApi, V3RelayMigrationApi {
   V3Client(
     this.endpoint, {
     Duration pollInterval = const Duration(milliseconds: 100),
@@ -1511,6 +1557,34 @@ class V3Client implements V3Api, V3PolicyApi, V3DiagnosticsApi {
   Future<void> deleteProfile(String profileId) async {
     await _json('POST', '/v1/profiles/delete', body: _profile(profileId));
   }
+
+  @override
+  Future<V3RelayMigration> previewRelayMigration(String profileId) async =>
+      V3RelayMigration.fromJson(
+        _object(
+          await _json(
+            'POST',
+            '/v1/profiles/migrate-relay/preview',
+            body: _profile(profileId),
+          ),
+          'relay migration',
+        ),
+      );
+
+  @override
+  Future<V3Profile> saveRelayMigration(
+    String profileId, {
+    String? name,
+  }) async => V3Profile.fromJson(
+    _object(
+      await _json(
+        'POST',
+        '/v1/profiles/migrate-relay/save',
+        body: {..._profile(profileId), 'name': ?name},
+      ),
+      'profile',
+    ),
+  );
 
   @override
   Future<V3Preview> preview(String profileId) async => V3Preview.fromJson(

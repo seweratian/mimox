@@ -36,6 +36,13 @@ type ProfileRequest struct {
 	ProfileID ID `json:"profileId"`
 }
 
+// RelayMigrationRequest previews or saves the relay migration of a
+// profile's source; Name names the new profile a save creates.
+type RelayMigrationRequest struct {
+	ProfileID ID     `json:"profileId"`
+	Name      string `json:"name,omitempty"`
+}
+
 // DelayRequest tests one proxy or the selected path of a policy group.
 type DelayRequest struct {
 	Name      string `json:"name"`

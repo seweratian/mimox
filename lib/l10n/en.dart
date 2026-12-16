@@ -21,6 +21,28 @@ const en = <String, String>{
       'Mihomo validation failed. Check {1} number {0}.',
   '配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。': 'This profile uses the removed relay group type. Migrate the relays from the profile menu and save them as a new profile.',
   'DNS 配置无效，请检查订阅或覆写中的 dns 设置。': 'Invalid DNS configuration. Check the dns section of the subscription or overrides.',
+  '这个配置的源文件中没有 relay 策略组。': "This profile's source has no relay group.",
+  '有 relay 策略组无法等价迁移，请查看预览中的原因。':
+      'A relay group has no exact equivalent. See the preview for why.',
+  '迁移 Relay': 'Migrate relays',
+  '无法预览 Relay 迁移': 'Could not preview the relay migration',
+  '{0}（Relay 迁移）': '{0} (relays migrated)',
+  '原配置不会改动。迁移结果另存为新配置，通过内核校验后才保存。': 'The original profile is not changed. The result is saved as a new profile, and only once the core has checked it.',
+  '新配置名称': 'New profile name',
+  '另存为新配置': 'Save as new profile',
+  '已另存为新配置「{0}」': 'Saved as new profile “{0}”',
+  'Relay 迁移失败': 'Relay migration failed',
+  '成员来自 Provider 或筛选（{0}），无法等价迁移': 'Its members come from a provider or filter ({0}), so it has no exact equivalent',
+  '成员列表与其他策略组共用，无法单独迁移': 'Its member list is shared with another group',
+  '没有成员': 'It has no members',
+  '成员「{0}」是策略组，只能迁移固定节点链':
+      'Member “{0}” is a group; only a fixed chain of nodes migrates',
+  '成员「{0}」是内置策略，只能迁移固定节点链':
+      'Member “{0}” is built in; only a fixed chain of nodes migrates',
+  '成员「{0}」不存在': 'Member “{0}” does not exist',
+  '节点「{0}」在链中重复出现': 'Node “{0}” appears twice in the chain',
+  '节点「{0}」已有 dialer-proxy': 'Node “{0}” already has a dialer-proxy',
+  '名称「{0}」已被占用': 'The name “{0}” is taken',
   '地理数据库异常，请在设置中更新地理数据。':
       'Geographic database error. Update geographic data in Settings.',
   '规则集加载失败，请检查规则来源及网络。':

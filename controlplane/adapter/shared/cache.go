@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 // A profile's HTTP provider downloads live in generations under the engine
@@ -96,6 +98,18 @@ func CommitProviderCache(home, cache string) error {
 		if entry.IsDir() && !keep[entry.Name()] {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(profile, entry.Name())))
 		}
+	}
+	return err
+}
+
+// DiscardPrepared removes a deployment that was prepared only to be
+// checked and will never run: its directory and the provider cache
+// generation seeded for it. The profile's committed generation is not
+// touched.
+func DiscardPrepared(d session.Deployment) error {
+	err := os.RemoveAll(filepath.Dir(d.ConfigPath))
+	if d.ProviderCache != "" { // never the engine home itself
+		err = errors.Join(err, os.RemoveAll(filepath.Join(d.WorkDir, filepath.FromSlash(d.ProviderCache))))
 	}
 	return err
 }

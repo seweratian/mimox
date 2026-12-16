@@ -289,6 +289,50 @@ class _Api implements V3Api {
       throw UnimplementedError('${invocation.memberName}');
 }
 
+/// [_Api] whose daemon migrates the subscription's relay groups; [refuse]
+/// makes the engine's check of the saved profile fail.
+class _MigrationApi extends _Api implements V3RelayMigrationApi {
+  _MigrationApi()
+    : super(operations: const ['library.ensure', 'profile.migrateRelay']);
+
+  final saved = <(String, String?)>[];
+  var refuse = false;
+  V3Profile? made;
+
+  @override
+  Future<List<V3Profile>> profiles() async => [
+    ...await super.profiles(),
+    ?made,
+  ];
+
+  @override
+  Future<V3RelayMigration> previewRelayMigration(String profileId) async =>
+      V3RelayMigration.fromJson({
+        'profileId': profileId,
+        'migrated': [
+          {
+            'group': 'Chain',
+            'hops': ['Tokyo', 'Osaka'],
+            'exit': 'Chain » Osaka',
+          },
+        ],
+        'refused': [],
+      });
+
+  @override
+  Future<V3Profile> saveRelayMigration(String profileId, {String? name}) async {
+    saved.add((profileId, name));
+    if (refuse) {
+      throw V3ApiException(
+        422,
+        'EngineCheckFailed',
+        'mihomo configuration check: group[0]: proxy group[0]: refused',
+      );
+    }
+    return made = V3Profile(id: '77', name: name!, kind: 'local_yaml');
+  }
+}
+
 Future<V3Controller> _start(_Api api, {bool remote = false}) async {
   final c = V3Controller(
     api,
@@ -591,6 +635,58 @@ void main() {
       expect((await readImportFile(ok, 10))?.length, 10);
     },
   );
+
+  testWidgets('relays migrate from the profile menu: preview, then a new '
+      'profile saved only when the engine passes it', (tester) async {
+    final api = _MigrationApi()..refuse = true;
+    final c = await _start(api);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    Future<void> migrate() async {
+      await _tap(tester, find.byKey(const Key('v3-profile-menu-$_sub')));
+      await _tap(
+        tester,
+        find.byKey(const Key('v3-profile-migrate-relay-$_sub')),
+      );
+      expect(
+        find.byKey(const Key('v3-relay-migration-dialog')),
+        findsOneWidget,
+      );
+      expect(find.text('Tokyo → Osaka'), findsOneWidget);
+      expect(api.saved, hasLength(api.refuse ? 0 : 1)); // preview saves nothing
+      await _tap(tester, find.byKey(const Key('v3-relay-migration-save')));
+    }
+
+    await migrate();
+    expect(api.saved.single, (_sub, tr('{0}（Relay 迁移）', ['Airport'])));
+    expect(c.selectedProfileId, isNot('77'));
+    expect(c.lastErrorCode, 'EngineCheckFailed');
+
+    api.refuse = false;
+    await migrate();
+    expect(c.selectedProfileId, '77');
+    expect(
+      find.text(
+        tr('已另存为新配置「{0}」', [
+          tr('{0}（Relay 迁移）', ['Airport']),
+        ]),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a daemon without relay migration offers no menu entry', (
+    tester,
+  ) async {
+    final c = await _start(_Api());
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    await _tap(tester, find.byKey(const Key('v3-profile-menu-$_sub')));
+    expect(
+      find.byKey(const Key('v3-profile-migrate-relay-$_sub')),
+      findsNothing,
+    );
+  });
 
   testWidgets('stars, removal and a solo node go to the daemon', (
     tester,

@@ -1,8 +1,12 @@
 package stockengine
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +16,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/api"
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -125,3 +130,120 @@ func faultText(f *session.Fault) string {
 	return f.Message
 }
 
+// Relay migration on real mihomo: the legacy profile fails the engine's
+// own check as relay-unsupported; the migrated one is saved through the
+// product API only after mihomo -t passes on what it renders to, nothing
+// of the check is left behind, and a migration mihomo refuses for another
+// reason is not kept.
+func TestPhase4StockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
+	root := t.TempDir()
+	adapter, err := New(root, resolveStockMihomo(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As the daemon does before serving: the bundled geodata, so the
+	// default DNS template checks offline.
+	adapter.SetGeoSeeder(func(dir string) error {
+		for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
+			data, err := os.ReadFile(filepath.Join("..", "..", "cmd", "mimoxd", "geo", name))
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	store, err := catalog.OpenStore(t.Context(), filepath.Join(root, "catalog.db"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := api.OpenSettings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.New(store, nil, settings, "phase4", adapter)
+	post := func(path string, body any, status int, out any) string {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer phase4")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("POST %s: HTTP %d, want %d: %s", path, rec.Code, status, rec.Body)
+		}
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rec.Body.String()
+	}
+	var legacy, migrated struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	post("/v1/profiles/import", api.ImportRequest{Name: "legacy", Content: readFixture(t, "06_legacy_relay.yaml")}, http.StatusCreated, &legacy)
+	before, _, err := store.SourceText(t.Context(), mustID(t, legacy.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cand, err := settings.Plan(t.Context(), store, mustID(t, legacy.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check *session.EngineCheckError
+	if err := adapter.Check(t.Context(), cand); !errors.As(err, &check) || check.Category != "relay-unsupported" {
+		t.Fatalf("the legacy profile: %v", err)
+	}
+
+	post("/v1/profiles/migrate-relay/save", api.RelayMigrationRequest{ProfileID: api.ID(mustID(t, legacy.ID)), Name: "migrated"}, http.StatusCreated, &migrated)
+	if migrated.ID == legacy.ID || migrated.Name != "migrated" {
+		t.Fatalf("saved %+v", migrated)
+	}
+	cand, err = settings.Plan(t.Context(), store, mustID(t, migrated.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.Check(t.Context(), cand); err != nil {
+		t.Fatalf("the saved migration does not pass mihomo -t: %v", err)
+	}
+	if after, _, err := store.SourceText(t.Context(), mustID(t, legacy.ID)); err != nil || !bytes.Equal(after, before) {
+		t.Fatal("the original source changed")
+	}
+
+	// Migratable, but mihomo refuses it for another reason: not kept.
+	var broken struct{ ID string }
+	post("/v1/profiles/import", api.ImportRequest{Name: "broken", Content: []byte(strings.Replace(string(readFixture(t, "06_legacy_relay.yaml")), "MATCH,Main", "MATCH,Nowhere", 1))}, http.StatusCreated, &broken)
+	body := post("/v1/profiles/migrate-relay/save", api.RelayMigrationRequest{ProfileID: api.ID(mustID(t, broken.ID))}, http.StatusUnprocessableEntity, nil)
+	if !strings.Contains(body, "EngineCheckFailed") || !strings.Contains(body, "rule[") {
+		t.Fatalf("refused migration: %s", body)
+	}
+	profiles, err := store.Profiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range profiles {
+		if p.Name == "broken (dialer-proxy)" {
+			t.Fatal("a migration mihomo refused was kept")
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "session", "deployments")); err != nil || len(entries) != 0 {
+		t.Fatalf("checks left deployments behind: %v %v", entries, err)
+	}
+}
+
+func mustID(t *testing.T, id string) int64 {
+	t.Helper()
+	var n api.ID
+	if err := json.Unmarshal([]byte(`"`+id+`"`), &n); err != nil {
+		t.Fatal(err)
+	}
+	return int64(n)
+}

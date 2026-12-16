@@ -144,3 +144,28 @@ func syncDir(root *os.Root, dir string) error {
 	}
 	return errors.Join(d.Sync(), d.Close())
 }
+
+// SourceText returns the source a subscription or local profile was last
+// imported from, as stored, and the profile's name.
+func (s *Store) SourceText(ctx context.Context, id int64) ([]byte, string, error) {
+	var path *string
+	var name string
+	if err := s.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT raw_rel_path,name FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id).Scan(&path, &name)
+	}); err != nil {
+		return nil, "", err
+	}
+	if path == nil {
+		return nil, name, ErrNoSource
+	}
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return nil, "", fmt.Errorf("open catalog data root: %w", err)
+	}
+	defer root.Close()
+	data, err := fs.ReadFile(root.FS(), *path)
+	return data, name, err
+}
+
+// ErrNoSource is a profile that has no stored source yet.
+var ErrNoSource = errors.New("the profile has no stored source")

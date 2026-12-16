@@ -71,6 +71,8 @@ String v3ErrorText(String error) {
   final code = error.split(':').first;
   return switch (code) {
     'ModeApplyFailed' || 'ModeApplyTimeout' => tr('模式已保存，但当前连接未切换。请重新连接。'),
+    'NothingToMigrate' => tr('这个配置的源文件中没有 relay 策略组。'),
+    'RelayNotMigratable' => tr('有 relay 策略组无法等价迁移，请查看预览中的原因。'),
     'UnsupportedProcessRule' => tr('请先修改或停用指定策略组、单协议的进程规则。'),
     'ProfileInUse' => tr('连接仍在运行或切换中，请先断开再删除。'),
     'Transport' || 'RefreshFailed' => tr('暂时无法连接后台服务，请稍后重试。'),
@@ -626,6 +628,39 @@ class V3Controller extends ChangeNotifier {
         if (!live) await _rememberLastProfile(p.id);
         await _loadProfiles();
       });
+
+  /// Whether this daemon and client can migrate a profile's relay groups.
+  bool get canMigrateRelay =>
+      api is V3RelayMigrationApi &&
+      supports('profile.migrateRelay') &&
+      allows('profile.migrateRelay');
+
+  /// What migrating [id]'s relay groups would do; null when the preview
+  /// failed ([lastError] says why).
+  Future<V3RelayMigration?> previewRelayMigration(String id) async {
+    V3RelayMigration? result;
+    await _guard(() async {
+      result = await (api as V3RelayMigrationApi).previewRelayMigration(id);
+    });
+    return result;
+  }
+
+  /// Saves [id]'s migrated relay groups as a new profile named [name] and
+  /// selects it; [id] itself is not changed. Null when the daemon refused
+  /// it, the engine's check included ([lastError] says why).
+  Future<V3Profile?> saveRelayMigration(String id, String name) async {
+    V3Profile? saved;
+    await _guard(() async {
+      saved = await (api as V3RelayMigrationApi).saveRelayMigration(
+        id,
+        name: name,
+      );
+      selectedProfileId = saved!.id;
+      selectedProfileDetail = null;
+      await _loadProfiles();
+    });
+    return saved;
+  }
 
   /// Null when the refresh failed ([lastError] says why).
   Future<V3RefreshResult?> refreshProfile(String id) async {

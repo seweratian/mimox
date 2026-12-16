@@ -182,6 +182,17 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	return d, nil
 }
 
+// Check has mihomo (and Xray) check what candidate renders to, exactly as
+// Prepare does, and keeps nothing: it is how a profile is proven to run
+// before it is offered, without touching the running session.
+func (a *Adapter) Check(ctx context.Context, candidate session.Candidate) error {
+	d, err := a.Prepare(ctx, candidate)
+	if err != nil {
+		return err
+	}
+	return shared.DiscardPrepared(d)
+}
+
 func artifactDigest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

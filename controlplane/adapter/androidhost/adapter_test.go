@@ -688,6 +688,25 @@ func TestValidateFailureIsASanitizedEngineCheckError(t *testing.T) {
 	}
 }
 
+// Check has the core validate what a candidate renders to and keeps
+// nothing, whether the core accepts it or not.
+func TestCheckKeepsNothing(t *testing.T) {
+	for _, refusal := range []error{nil, &HostError{Code: "ValidateFailed", Message: "proxy group[0]: G: 'X' not found"}} {
+		a, _ := testAdapter(t, newFakeHost())
+		a.bridge = validatingHost{newFakeHost(), refusal}
+		err := a.Check(t.Context(), testCandidate(t))
+		if (refusal == nil) != (err == nil) || refusal != nil && !errors.As(err, new(*session.EngineCheckError)) {
+			t.Fatalf("check = %v", err)
+		}
+		if entries, err := os.ReadDir(a.deployments); err != nil || len(entries) != 0 {
+			t.Fatalf("check left %v, %v", entries, err)
+		}
+		if gens, _ := filepath.Glob(filepath.Join(a.home, "providers", "*", "*")); len(gens) != 0 {
+			t.Fatalf("check left provider generations %v", gens)
+		}
+	}
+}
+
 // T18: a plan whose providers could not load within 180s is refused
 // before anything is written or started.
 func TestPrepareRefusesAProviderBudgetOver180s(t *testing.T) {

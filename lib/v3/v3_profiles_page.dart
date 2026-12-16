@@ -523,6 +523,93 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     }
   }
 
+  /// Previews migrating [p]'s relay groups to dialer-proxy chains and, on
+  /// the user's word, saves the result as a new profile. [p] is not
+  /// changed; the daemon keeps the new profile only once the engine's own
+  /// check passes.
+  Future<void> _migrateRelay(V3Profile p) async {
+    final preview = await c.previewRelayMigration(p.id);
+    if (!mounted) return;
+    if (preview == null) {
+      snack(context, c.displayError ?? tr('无法预览 Relay 迁移'));
+      return;
+    }
+    final name = TextEditingController(text: tr('{0}（Relay 迁移）', [p.name]));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('v3-relay-migration-dialog'),
+        title: Text(tr('迁移 Relay')),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr('原配置不会改动。迁移结果另存为新配置，通过内核校验后才保存。')),
+                if (preview.migrated.isEmpty && preview.refused.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(tr('这个配置的源文件中没有 relay 策略组。')),
+                  ),
+                for (final m in preview.migrated)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.check_circle_outline, size: 18),
+                    title: Text(m.group),
+                    subtitle: Text(m.hops.join(' → ')),
+                  ),
+                for (final r in preview.refused)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      Icons.error_outline,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    title: Text(r.group),
+                    subtitle: Text(_relayRefusal(r)),
+                  ),
+                if (preview.savable)
+                  TextField(
+                    key: const Key('v3-relay-migration-name'),
+                    controller: name,
+                    decoration: InputDecoration(labelText: tr('新配置名称')),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+          if (preview.savable)
+            FilledButton(
+              key: const Key('v3-relay-migration-save'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('另存为新配置')),
+            ),
+        ],
+      ),
+    );
+    final chosen = name.text.trim();
+    name.dispose();
+    if (ok != true || !mounted) return;
+    final saved = await c.saveRelayMigration(p.id, chosen);
+    if (!mounted) return;
+    snack(
+      context,
+      saved != null
+          ? tr('已另存为新配置「{0}」', [saved.name])
+          : (c.displayError ?? tr('Relay 迁移失败')),
+    );
+  }
+
   Future<void> _delete(V3Profile p) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -674,6 +761,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             onInspect: () => c.selectProfile(p.id),
             onDelete: () => _delete(p),
             onRefresh: () => _refresh(p),
+            onMigrateRelay: c.canMigrateRelay ? () => _migrateRelay(p) : null,
             onOpen: _openNode,
             onCopyLink: c.canExportNodes
                 ? (n) => _copyNodeExport(n, yaml: false)
@@ -1316,6 +1404,7 @@ class _SubscriptionCard extends StatelessWidget {
     required this.onDelete,
     required this.onRefresh,
     required this.onOpen,
+    this.onMigrateRelay,
     this.onCopyLink,
     this.onCopyYaml,
     this.onDeleteNode,
@@ -1327,6 +1416,7 @@ class _SubscriptionCard extends StatelessWidget {
   final ValueChanged<_Drag?> onDrag;
   final ValueChanged<V3Node> onAdd, onRemove;
   final VoidCallback onEdit, onInspect, onDelete, onRefresh;
+  final VoidCallback? onMigrateRelay;
   final ValueChanged<V3Node>? onOpen, onCopyLink, onCopyYaml, onDeleteNode;
 
   @override
@@ -1466,6 +1556,17 @@ class _SubscriptionCard extends StatelessWidget {
                           title: Text(tr('规则与覆写')),
                         ),
                       ),
+                      if (onMigrateRelay != null)
+                        PopupMenuItem(
+                          key: Key('v3-profile-migrate-relay-${p.id}'),
+                          value: 'migrate-relay',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.link_rounded, size: 18),
+                            title: Text(tr('迁移 Relay')),
+                          ),
+                        ),
                       if (canDelete) ...[
                         const PopupMenuDivider(),
                         PopupMenuItem(
@@ -1498,6 +1599,8 @@ class _SubscriptionCard extends StatelessWidget {
                             onRefresh();
                           case 'inspect':
                             onInspect();
+                          case 'migrate-relay':
+                            onMigrateRelay!();
                           case 'delete':
                             onDelete();
                         }
@@ -3124,3 +3227,17 @@ class V3OverridesPage extends StatelessWidget {
     },
   );
 }
+
+/// Why a relay group has no exact dialer-proxy equivalent.
+String _relayRefusal(V3RefusedRelay r) => switch (r.reason) {
+  'dynamic-members' => tr('成员来自 Provider 或筛选（{0}），无法等价迁移', [r.member]),
+  'shared-member-list' => tr('成员列表与其他策略组共用，无法单独迁移'),
+  'empty' => tr('没有成员'),
+  'group-member' => tr('成员「{0}」是策略组，只能迁移固定节点链', [r.member]),
+  'builtin-member' => tr('成员「{0}」是内置策略，只能迁移固定节点链', [r.member]),
+  'missing-member' => tr('成员「{0}」不存在', [r.member]),
+  'repeated-hop' => tr('节点「{0}」在链中重复出现', [r.member]),
+  'has-dialer-proxy' => tr('节点「{0}」已有 dialer-proxy', [r.member]),
+  'name-conflict' => tr('名称「{0}」已被占用', [r.member]),
+  _ => r.reason,
+};

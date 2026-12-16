@@ -178,6 +178,16 @@ func validateError(err error) error {
 	return check
 }
 
+// Check has the linked core check what candidate renders to, exactly as
+// Prepare does, and keeps nothing.
+func (a *Adapter) Check(ctx context.Context, candidate session.Candidate) error {
+	d, err := a.Prepare(ctx, candidate)
+	if err != nil {
+		return err
+	}
+	return shared.DiscardPrepared(d)
+}
+
 func digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
