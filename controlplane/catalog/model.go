@@ -34,7 +34,10 @@ type Node struct {
 // as a member a proxy provider loads. Mihomo selects by name within a group,
 // so (Group, Name) is the execution key. Provider records the one proxy
 // provider the name came from, and stays empty when zero or several of the
-// group's providers could hold it.
+// group's providers could hold it. A recorded Provider is part of the
+// identity: the choice resolves only while Group still draws from it, never
+// to a proxy of the same name from another provider. An empty one resolves
+// by name, as the engine does.
 type RuntimeProxyRef struct {
 	Group        string `json:"group"`
 	Name         string `json:"name"`

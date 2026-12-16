@@ -559,13 +559,15 @@ func (r Result) ProxySpec(name string) catalog.Config {
 
 func (g *generation) resolveSelections(selections map[string]catalog.Selection) {
 	type groupMembers struct {
-		static  []string
-		dynamic bool
+		static    []string
+		dynamic   bool
+		providers []string
 	}
 	groups := map[string]groupMembers{}
+	all := slices.Sorted(maps.Keys(asMap(g.config["proxy-providers"])))
 	for _, raw := range listOf(g.config["proxy-groups"]) {
 		if group := asMap(raw); group != nil {
-			groups[dartString(group["name"])] = groupMembers{stringsOf(group["proxies"]), dynamicMembers(group)}
+			groups[dartString(group["name"])] = groupMembers{stringsOf(group["proxies"]), dynamicMembers(group), groupProviders(group, all)}
 		}
 	}
 	if _, custom := groups["GLOBAL"]; !custom {
@@ -583,6 +585,10 @@ func (g *generation) resolveSelections(selections map[string]catalog.Selection) 
 			reason = "node_deleted"
 		case sel.Member.RuntimeProxy != nil && sel.Member.RuntimeProxy.Group != group:
 			reason = "member_missing"
+		case sel.Member.RuntimeProxy != nil && sel.Member.RuntimeProxy.Provider != "" &&
+			!slices.Contains(members.providers, sel.Member.RuntimeProxy.Provider):
+			// A proxy of the same name from another provider is another node.
+			reason = "provider_changed"
 		case !members.dynamic && !slices.Contains(members.static, name):
 			reason = "member_missing"
 		}

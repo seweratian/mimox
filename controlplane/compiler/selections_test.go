@@ -93,3 +93,45 @@ func TestPolicyGroupsOfflineCurrentSource(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// P2 audit: a runtime proxy chosen from provider A never resolves to the
+// proxy of the same name in provider B once its group draws from B; one
+// without a recorded provider resolves by name in its group.
+func TestRuntimeProxyKeepsItsProvider(t *testing.T) {
+	fromA := catalog.Selection{Member: catalog.Member{RuntimeProxy: &catalog.RuntimeProxyRef{Group: "Sub", Name: "JP01", ProviderKind: "proxy", Provider: "a"}}}
+	byName := catalog.Selection{Member: catalog.Member{RuntimeProxy: &catalog.RuntimeProxyRef{Group: "Sub", Name: "JP01"}}}
+	for _, tc := range []struct {
+		name      string
+		use       []any
+		selection catalog.Selection
+		stale     string
+	}{
+		{"same provider", []any{"a"}, fromA, ""},
+		{"source changed to B", []any{"b"}, fromA, "provider_changed"},
+		{"B added beside A", []any{"a", "b"}, fromA, ""},
+		{"no recorded provider", []any{"b"}, byName, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := selectionSnapshot(map[string]catalog.Selection{"Sub": tc.selection})
+			snap.Layers.Groups[2].Spec = catalog.Config{"type": "select", "use": tc.use}
+			snap.Layers.ProxyProviders = map[string]catalog.Config{
+				"a": {"type": "http", "url": "http://p.invalid/a", "path": "./a.yaml"},
+				"b": {"type": "http", "url": "http://p.invalid/b", "path": "./b.yaml"},
+			}
+			r, err := Compile(t.Context(), snap, Options{})
+			if err != nil || r.Error != nil {
+				t.Fatalf("compile: %v %v", err, r.Error)
+			}
+			if tc.stale == "" {
+				if r.Selections["Sub"] != (SelectionIntent{Member: "JP01"}) || len(r.StaleSelections) != 0 {
+					t.Fatalf("selections %+v, stale %+v", r.Selections, r.StaleSelections)
+				}
+				return
+			}
+			want := []StaleSelection{{Group: "Sub", Member: "JP01", Reason: tc.stale}}
+			if _, ok := r.Selections["Sub"]; ok || !reflect.DeepEqual(r.StaleSelections, want) {
+				t.Fatalf("selections %+v, stale %+v", r.Selections, r.StaleSelections)
+			}
+		})
+	}
+}

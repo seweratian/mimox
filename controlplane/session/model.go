@@ -84,8 +84,8 @@ type SelectionWarning struct {
 	Code string `json:"code"`
 	// Reason is group_missing, node_deleted, member_missing, not_selectable,
 	// fixed_unhealthy, provider_initial_failed, provider_update_failed,
-	// provider_update_in_flight, primary_unbound, not_direct_member or
-	// runtime_changed.
+	// provider_update_in_flight, primary_unbound, not_direct_member,
+	// runtime_changed or provider_changed.
 	Reason string `json:"reason"`
 	// PendingProviders are "<kind>:<name>" keys, such as "proxy:sub-a".
 	PendingProviders []string `json:"pendingProviders,omitempty"`

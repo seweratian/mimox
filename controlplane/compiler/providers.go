@@ -30,18 +30,22 @@ func (r Result) Providers() (map[string][]string, []ProviderInfo) {
 	used := map[string][]string{}
 	for _, raw := range listOf(r.Config["proxy-groups"]) {
 		group := asMap(raw)
-		name := text(group["name"])
-		var names []string
-		if group["include-all"] == true || group["include-all-providers"] == true {
-			names = all
-		} else {
-			for _, p := range listOf(group["use"]) {
-				names = append(names, text(p))
-			}
-		}
-		if name != "" && len(names) > 0 {
-			used[name] = names
+		if names := groupProviders(group, all); len(names) > 0 && text(group["name"]) != "" {
+			used[text(group["name"])] = names
 		}
 	}
 	return used, out
+}
+
+// groupProviders names the proxy providers group draws members from, all
+// being every proxy provider of the config.
+func groupProviders(group map[string]any, all []string) []string {
+	if group["include-all"] == true || group["include-all-providers"] == true {
+		return all
+	}
+	var names []string
+	for _, p := range listOf(group["use"]) {
+		names = append(names, text(p))
+	}
+	return names
 }

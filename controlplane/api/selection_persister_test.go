@@ -125,3 +125,16 @@ func TestSelectionPersisterAfterEpochChange(t *testing.T) {
 		t.Fatalf("pending replay = %v, %v", status, err)
 	}
 }
+
+// The persister's half of the RuntimeProxyRef identity: a proxy chosen in
+// a group that draws from one provider records it; in a group that draws
+// from several the provider stays unknown and the name decides.
+func TestRuntimeMemberRecordsAProviderOnlyWhenUnambiguous(t *testing.T) {
+	dep := session.Deployment{Identity: session.DeploymentIdentity{GroupProviders: map[string][]string{"One": {"a"}, "Two": {"a", "b"}}}}
+	if got := runtimeMember(dep, "One", "JP01").RuntimeProxy; *got != (catalog.RuntimeProxyRef{Group: "One", Name: "JP01", ProviderKind: "proxy", Provider: "a"}) {
+		t.Fatalf("one provider = %+v", got)
+	}
+	if got := runtimeMember(dep, "Two", "JP01").RuntimeProxy; *got != (catalog.RuntimeProxyRef{Group: "Two", Name: "JP01"}) {
+		t.Fatalf("two providers = %+v", got)
+	}
+}
