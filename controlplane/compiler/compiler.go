@@ -100,6 +100,7 @@ type StaleSelection struct {
 // A configuration rejected at a compile stage has Layer and Error set.
 type Result struct {
 	PreferredNode      string                     `json:"-"`
+	PreferredExit      PreferredExit              `json:"-"`
 	PrimaryGroup       string                     `json:"-"`
 	PrimaryGroupStatus string                     `json:"-"`
 	PlanID             *string                    `json:"planId"`
@@ -256,9 +257,21 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		r.PreferredNode = r.NameByNodeID[*preferred]
 	}
 	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.libraryTemplate, r.Config)
+	if r.PreferredNode != "" {
+		r.PreferredExit = r.preferredExit(r.ControlGroup(), r.PreferredNode)
+	}
 	g.resolveSelections(snapshot.Selections)
 	r.ServiceRules, r.ProcessProblems = policy.ProcessRules(snapshot.ProcessRules, snapshot.Profile.ID, r.Groups, options.GroupPorts)
 	return r, nil
+}
+
+// ControlGroup is the primary group a choice may be made from: a bound or
+// automatic one, never a missing or retyped one.
+func (r Result) ControlGroup() string {
+	if r.PrimaryGroupStatus == PrimaryGroupBound || r.PrimaryGroupStatus == PrimaryGroupAuto {
+		return r.PrimaryGroup
+	}
+	return ""
 }
 
 // resolvePrimaryGroup derives the primary control group and its status

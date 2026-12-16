@@ -128,18 +128,17 @@ func ProviderKey(kind, name string) string { return kind + ":" + name }
 type Candidate struct {
 	ProfileID     int64
 	PreferredNode string
-	// SelectorOptions maps each select group in the compiled plan to its static members.
-	SelectorOptions map[string][]string
-	// AutoOptions maps each url-test and fallback group to its static
-	// members: a preferred node reached through one pins it.
-	AutoOptions    map[string][]string
-	PrimaryGroup   string
-	GroupOrder     []string
-	Inbounds       Inbounds
-	PlanID         string
-	Plan, Bindings map[string]any
-	Unbound        []string
-	Selections     map[string]SelectionIntent
+	// PreferredSelections are the compiler's choices that point the plan
+	// at PreferredNode; PreferredWarning says why it found none.
+	PreferredSelections map[string]SelectionIntent
+	PreferredWarning    *SelectionWarning
+	PrimaryGroup        string
+	GroupOrder          []string
+	Inbounds            Inbounds
+	PlanID              string
+	Plan, Bindings      map[string]any
+	Unbound             []string
+	Selections          map[string]SelectionIntent
 	// Warnings are choices the compiler could not apply.
 	Warnings []SelectionWarning
 	Identity DeploymentIdentity

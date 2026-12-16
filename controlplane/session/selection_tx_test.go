@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"maps"
 	"reflect"
 	"slices"
@@ -383,9 +384,15 @@ func TestPendingEntriesOfTheDraftJournal(t *testing.T) {
 	}
 	p := &fakePersister{saved: map[string]SelectionIntent{"1:Main": {Member: "US"}, "1:Auto": {Member: "US", Fixed: true}}}
 	j := &memoryJournal{state: s}
+	var logged strings.Builder
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logged)
 	openTx(t, j, &fakeEngine{}, p)
 	if want := []string{"1:Main="}; !slices.Equal(p.writes, want) {
 		t.Fatalf("writes = %v, want %v", p.writes, want)
+	}
+	if !strings.Contains(logged.String(), `dropped the pending choice "JP" of group "Auto" in profile 1: no member to save`) {
+		t.Fatalf("log = %q", logged.String())
 	}
 	if saved, ok := p.savedOf(1, "Auto"); !ok || saved.Member != "US" || len(j.state.PendingSelectionSync) != 0 {
 		t.Fatalf("auto %+v, journal %+v", saved, j.state.PendingSelectionSync)

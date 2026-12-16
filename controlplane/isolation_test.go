@@ -218,7 +218,7 @@ func allowedDirectImport(source, imported string) bool {
 		case "archive", "policy":
 			return dep == layer || dep == "catalog"
 		case "compiler":
-			return dep == "catalog" || dep == "policy" || dep == "compiler"
+			return dep == "catalog" || dep == "policy" || dep == "compiler" || dep == "selectpath"
 		default:
 			return outer || layer == "isolation_test.go"
 		}

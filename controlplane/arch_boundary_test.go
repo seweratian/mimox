@@ -13,13 +13,14 @@ import (
 // TestArchitectureImportBoundaries enforces ARCHITECTURE.md §2: core business
 // packages (catalog, policy, compiler, session, archive) must stay pure and
 // never depend on adapters, API handlers, entrypoints, legacy core/, or
-// upstream engine packages. selectpath is a pure leaf the session uses for
-// path selection; it depends on nothing.
+// upstream engine packages. selectpath is a pure leaf the session (the
+// globe's path select) and the compiler (the preferred node) share; it
+// depends on nothing.
 func TestArchitectureImportBoundaries(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"catalog":    {},
 		"policy":     {"catalog": true},
-		"compiler":   {"catalog": true, "policy": true},
+		"compiler":   {"catalog": true, "policy": true, "selectpath": true},
 		"session":    {"selectpath": true},
 		"selectpath": {},
 		"archive":    {"catalog": true},

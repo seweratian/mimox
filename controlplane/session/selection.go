@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"strconv"
@@ -245,8 +246,10 @@ func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, step sel
 }
 
 // providerSources lists the proxy providers of the step's group that hold
-// its member, for a member that is neither a node nor a group of dep. A
-// provider read that fails leaves the source unknown, never unique.
+// its member, for a member that is neither a node nor a group of dep. It
+// decides only once every provider of the group has delivered its members,
+// as Replay does: a provider still empty, or a read that fails, leaves the
+// source unknown, never unique.
 func (c *Coordinator) providerSources(ctx context.Context, dep Deployment, step selectpath.Step) []string {
 	providers := dep.Identity.GroupProviders[step.Group]
 	if len(providers) == 0 || dep.Identity.NodeIDByName[step.Member] > 0 || slices.Contains(dep.GroupOrder, step.Member) {
@@ -260,6 +263,9 @@ func (c *Coordinator) providerSources(ctx context.Context, dep Deployment, step 
 	}
 	var sources []string
 	for _, provider := range providers {
+		if len(loaded[provider]) == 0 {
+			return nil
+		}
 		if slices.Contains(loaded[provider], step.Member) {
 			sources = append(sources, provider)
 		}
@@ -294,12 +300,17 @@ func (c *Coordinator) settleGroup(ctx context.Context, profileID int64, group st
 }
 
 // settleEntry writes a pending choice to the catalog. A choice the catalog
-// refuses for good, or an entry with no member to store, is settled by
-// dropping it, with a warning.
+// refuses for good, or an entry with no member to store (one an older
+// draft journal left), is settled by dropping it, with a warning and a log
+// line, since a caller settling at open or before a deployment has no one
+// to show the warning to.
 func (c *Coordinator) settleEntry(ctx context.Context, e PendingSelectionEntry) (*SelectionWarning, error) {
-	discard := &SelectionWarning{Group: e.Group, Member: e.Intent.Member, Fixed: e.Intent.Fixed, Code: "PendingSelectionDiscarded", Reason: "selection_rejected"}
+	discard := func(why string) *SelectionWarning {
+		log.Printf("session: dropped the pending choice %q of group %q in profile %d: %s", e.Intent.Member, e.Group, e.ProfileID, why)
+		return &SelectionWarning{Group: e.Group, Member: e.Intent.Member, Fixed: e.Intent.Fixed, Code: "PendingSelectionDiscarded", Reason: "selection_rejected"}
+	}
 	if !e.Delete && len(e.MemberJSON) == 0 {
-		return discard, nil
+		return discard("no member to save"), nil
 	}
 	member := e.MemberJSON
 	if e.Delete {
@@ -312,7 +323,7 @@ func (c *Coordinator) settleEntry(ctx context.Context, e PendingSelectionEntry) 
 	if _, retry := persistFailure(err); retry {
 		return nil, err
 	}
-	return discard, nil
+	return discard(err.Error()), nil
 }
 
 // settleProfile settles the pending choices of profileID, or of every

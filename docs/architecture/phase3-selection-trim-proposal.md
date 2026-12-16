@@ -491,10 +491,11 @@ func Shortest(groups map[string]Group, root, leaf string) ([]Step, bool)
 | 方案 | 实施 | 原因 |
 |---|---|---|
 | `selectpath.Shortest(groups map[string]Group, …)` | `Shortest(groups map[string][]string, root, leaf)`，返回 `[]Step{Group, Member}` | 算法只用成员名单。组的类型由调用方决定是否固定 |
-| PreferExit 在 Compiler 中调用 `selectpath` | PreferExit 留在 Session（cb3d09d 中它就在 `session/actions.go`），调用同一个 `selectpath.Shortest` | 不移动现有函数。Compiler 只多提供 `AutoOptions()`，即 url-test 和 fallback 组的静态成员；路径上的这类组固定 |
-| 架构边界 | Session 只允许导入 `selectpath`；`selectpath` 不导入任何内部包 | `arch_boundary_test.go` 和 `isolation_test.go` 已写明这个例外 |
+| PreferExit 在 Compiler 中调用 `selectpath` | 路径由 Compiler 计算（`compiler/preferred.go`，结果在 `Result.PreferredExit`）；Session 的 `Candidate.PreferExit` 只把结果或警告并入计划 | 「这次部署要不要用首选节点」取决于上一次部署，只有 Session 知道；路径本身只取决于编译结果。路径上的 url-test、fallback 组固定 |
+| 架构边界 | Session 和 Compiler 都可以导入 `selectpath`；`selectpath` 不导入任何内部包 | `arch_boundary_test.go` 和 `isolation_test.go` 已写明这个例外 |
 | `SelectionPersister` 三个方法 | 两个：`Member`、`Write`（`Write` 的 member 为 nil 即删除） | 删除不需要单独的方法 |
 | 原因代码 `provider_pending`、`provider_missing` | 沿用现有的 `provider_initial_failed`、`member_missing` | 界面和测试已按现有代码处理 |
-| T18：旧格式选择条目丢弃，并有日志 | Delete 条目照常删除；旧格式选择条目没有可写的成员，丢弃，但没有写日志 | 未实现日志，作为待办 |
+| T18：旧格式选择条目丢弃，并有日志 | 按方案实现。日志写在 `settleEntry`，所有丢弃（包括数据库永久拒绝的条目）都会记录 | 打开时和部署前结算的调用方没有地方显示警告 |
+| §4.2「查询成功」 | 组里有任何 Provider 还没加载出成员，就不记录来源 | 与恢复时的判断一致：没加载完就不下结论 |
 
 真实 Mihomo 验收：T8e 和 T12d 在 `TestPhase3TrimStockEnginePathSelect`，T10 在 `TestPhase3TrimStockEngineProviderSources`，都已加入 CI 的 stock mihomo 任务。

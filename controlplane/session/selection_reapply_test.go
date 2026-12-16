@@ -3,36 +3,8 @@ package session
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 )
-
-// PreferExit sets every Selector on the shortest path from the primary
-// group to the picked node, and nothing off it.
-func TestPreferExitWalksTheShortestSelectorPath(t *testing.T) {
-	plan := Candidate{PrimaryGroup: "Main", PreferredNode: "JP", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"Main", "US", "JP"}}, Selections: map[string]SelectionIntent{"Video": {Member: "DIRECT"}}}
-	plan.PreferExit()
-	want := map[string]SelectionIntent{"Video": {Member: "DIRECT"}, "Region": {Member: "JP"}, "Main": {Member: "Region"}}
-	if !reflect.DeepEqual(plan.Selections, want) || len(plan.Warnings) != 0 {
-		t.Fatalf("PreferExit = %+v, warnings %+v", plan.Selections, plan.Warnings)
-	}
-	plan = Candidate{PrimaryGroup: "Main", PreferredNode: "SG", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"US"}}}
-	plan.PreferExit()
-	if len(plan.Selections) != 0 || !reflect.DeepEqual(plan.Warnings, []SelectionWarning{{Group: "Main", Member: "SG", Code: "PreferredNodeUnapplied", Reason: "not_reachable"}}) {
-		t.Fatalf("unreachable PreferExit = %+v, warnings %+v", plan.Selections, plan.Warnings)
-	}
-}
-
-func TestPreferExitPreservesLeadingDirectWhenNoPreferredNode(t *testing.T) {
-	plan := Candidate{
-		PrimaryGroup:    "♻️ 手动切换",
-		SelectorOptions: map[string][]string{"♻️ 手动切换": {"DIRECT", "HK-1", "JP-1"}},
-	}
-	plan.PreferExit()
-	if len(plan.Selections) != 0 {
-		t.Fatalf("PreferExit must not skip leading DIRECT when PreferredNode is empty, got %+v", plan.Selections)
-	}
-}
 
 func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 	journal := &memoryJournal{}
@@ -43,10 +15,9 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 		planSeq++
 		id := []string{"A", "B", "C"}[planSeq-1]
 		return Candidate{
-			PlanID:          id,
-			PrimaryGroup:    "Main",
-			SelectorOptions: map[string][]string{"Main": {"DIRECT", "HK", "JP"}},
-			Selections:      nextSelections,
+			PlanID:       id,
+			PrimaryGroup: "Main",
+			Selections:   nextSelections,
 		}, nil
 	}
 	epoch := func(context.Context) (int64, error) { return 1, nil }

@@ -419,10 +419,6 @@ func (g *generation) checkRules(rules []string, layer string) {
 // implicit groups or nodes.
 func (r Result) SelectorOptions() map[string][]string { return r.groupOptions("select") }
 
-// AutoOptions returns the static member list for every url-test and
-// fallback group in the compiled config.
-func (r Result) AutoOptions() map[string][]string { return r.groupOptions("url-test", "fallback") }
-
 func (r Result) groupOptions(types ...string) map[string][]string {
 	options := map[string][]string{}
 	for _, raw := range listOf(r.Config["proxy-groups"]) {

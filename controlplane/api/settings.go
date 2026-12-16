@@ -344,17 +344,22 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 		}
 		p.inbounds.Address = ips[0]
 	}
-	options := compiled.SelectorOptions()
-	primary := ""
-	if compiled.PrimaryGroupStatus == compiler.PrimaryGroupBound || compiled.PrimaryGroupStatus == compiler.PrimaryGroupAuto {
-		primary = compiled.PrimaryGroup
-	}
 	return session.Candidate{
-		PreferredNode: compiled.PreferredNode, SelectorOptions: options, AutoOptions: compiled.AutoOptions(), PrimaryGroup: primary,
+		PreferredNode: compiled.PreferredNode, PrimaryGroup: compiled.ControlGroup(),
+		PreferredSelections: intents(compiled.PreferredExit.Selections), PreferredWarning: preferredWarning(compiled),
 		GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
 		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: intents(compiled.Selections),
 		ProfileID: profileID, Identity: identity(compiled), Warnings: staleWarnings(compiled.StaleSelections),
 	}, nil
+}
+
+// preferredWarning is why the compiler found no choices for the preferred node.
+func preferredWarning(compiled compiler.Result) *session.SelectionWarning {
+	exit := compiled.PreferredExit
+	if exit.Code == "" {
+		return nil
+	}
+	return &session.SelectionWarning{Group: exit.Group, Member: compiled.PreferredNode, Code: exit.Code, Reason: exit.Reason}
 }
 
 func staleWarnings(stale []compiler.StaleSelection) []session.SelectionWarning {

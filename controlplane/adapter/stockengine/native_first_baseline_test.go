@@ -266,16 +266,15 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 			}
 			_, _, _, compiled := importAndCompileFixture(t, name, compiler.Options{Managed: &managed})
 			cand := session.Candidate{
-				PreferredNode:   compiled.PreferredNode,
-				SelectorOptions: compiled.SelectorOptions(),
-				PrimaryGroup:    compiled.PrimaryGroup,
-				GroupOrder:      compiled.Groups,
-				Inbounds:        session.Inbounds{Mixed: 0},
-				PlanID:          *compiled.PlanID,
-				Plan:            compiled.Plan,
-				Bindings:        compiled.Bindings,
-				Unbound:         compiled.Unbound,
-				Selections:      intents(compiled.Selections),
+				PreferredNode: compiled.PreferredNode,
+				PrimaryGroup:  compiled.PrimaryGroup,
+				GroupOrder:    compiled.Groups,
+				Inbounds:      session.Inbounds{Mixed: 0},
+				PlanID:        *compiled.PlanID,
+				Plan:          compiled.Plan,
+				Bindings:      compiled.Bindings,
+				Unbound:       compiled.Unbound,
+				Selections:    intents(compiled.Selections),
 			}
 			rendered, err := shared.Render(t.Context(), cand, nil, false)
 			if err != nil {
@@ -389,14 +388,8 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 
 	t.Run("T10_B4_prefer_exit_preserves_leading_direct", func(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
-		cand := session.Candidate{
-			SelectorOptions: compiled.SelectorOptions(),
-			PrimaryGroup:    "♻️ 手动切换",
-			Selections:      map[string]session.SelectionIntent{},
-		}
-		cand.PreferExit()
-		if len(cand.Selections) != 0 {
-			t.Fatalf("PreferExit must preserve leading DIRECT when PreferredNode is empty, got %+v", cand.Selections)
+		if compiled.PreferredNode != "" || compiled.PreferredExit.Selections != nil || compiled.PreferredExit.Code != "" {
+			t.Fatalf("PreferExit must preserve leading DIRECT when PreferredNode is empty, got %+v", compiled.PreferredExit)
 		}
 	})
 

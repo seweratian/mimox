@@ -96,9 +96,10 @@ func TestPathIsOnlyForSelect(t *testing.T) {
 	}
 }
 
-// T9b: the preferred node and the globe walk the same groups the same way,
-// and both pin the URLTest and Fallback groups on the path.
-func TestPreferExitTakesTheGlobesPath(t *testing.T) {
+// T9b: the globe's path through these groups, the url-test group on it
+// pinned. compiler.TestPreferredExitTakesTheGlobesPath gives the preferred
+// node the same groups and expects the same choices.
+func TestGlobePathPinsTheAutoGroups(t *testing.T) {
 	selectors := map[string][]string{"Main": {"DIRECT", "Asia", "Region"}, "Asia": {"Fast", "HK"}, "Region": {"Japan", "US"}}
 	autos := map[string][]string{"Fast": {"JP-1", "HK-1"}, "Japan": {"JP-1"}}
 	obs := Observation{Groups: map[string]ObservedGroup{}}
@@ -116,16 +117,8 @@ func TestPreferExitTakesTheGlobesPath(t *testing.T) {
 	for _, step := range steps {
 		globe[step.Group] = SelectionIntent{Member: step.Member, Fixed: obs.Groups[step.Group].Type != "Selector"}
 	}
-	plan := Candidate{PrimaryGroup: "Main", PreferredNode: "JP-1", SelectorOptions: selectors, AutoOptions: autos}
-	plan.PreferExit()
 	want := map[string]SelectionIntent{"Fast": {Member: "JP-1", Fixed: true}, "Asia": {Member: "Fast"}, "Main": {Member: "Asia"}}
-	if !reflect.DeepEqual(plan.Selections, want) || !reflect.DeepEqual(globe, want) || len(plan.Warnings) != 0 {
-		t.Fatalf("PreferExit = %v %+v, globe = %v, want %v", plan.Selections, plan.Warnings, globe, want)
-	}
-	// Without a primary group an auto group never counts as a direct holder.
-	plan = Candidate{PreferredNode: "JP-1", SelectorOptions: selectors, AutoOptions: autos}
-	plan.PreferExit()
-	if len(plan.Selections) != 0 || len(plan.Warnings) != 1 || plan.Warnings[0].Reason != "primary_unbound" {
-		t.Fatalf("unbound PreferExit = %v %+v", plan.Selections, plan.Warnings)
+	if !reflect.DeepEqual(globe, want) {
+		t.Fatalf("globe = %v, want %v", globe, want)
 	}
 }

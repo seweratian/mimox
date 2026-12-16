@@ -7,8 +7,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-
-	"github.com/seweratian/mimox/controlplane/selectpath"
 )
 
 const settleTimeout = 20 * time.Second
@@ -49,56 +47,20 @@ func (c *Coordinator) run(op *operation) {
 	c.finish(op, result)
 }
 
-// PreferExit points the plan at an explicitly picked library node. From the
-// primary group it takes the shortest path down to the node through the
-// Selector, URLTest and Fallback groups, as the globe does, and pins the
-// URLTest and Fallback groups on it. Without a primary group it uses the
-// one Selector that holds the node directly, and never guesses between
-// several.
+// PreferExit applies the compiler's choices for the plan's preferred node,
+// or its warning when it found none. Deploy decides when it is applied.
 func (plan *Candidate) PreferExit() {
-	root, leaf := plan.PrimaryGroup, plan.PreferredNode
-	if leaf == "" {
+	if plan.PreferredWarning != nil {
+		plan.Warnings = append(plan.Warnings, *plan.PreferredWarning)
 		return
 	}
-	steps, code, reason := plan.preferredSteps(root, leaf)
-	if code != "" {
-		plan.Warnings = append(plan.Warnings, SelectionWarning{Group: root, Member: leaf, Code: code, Reason: reason})
+	if len(plan.PreferredSelections) == 0 {
 		return
 	}
 	if plan.Selections == nil {
 		plan.Selections = map[string]SelectionIntent{}
 	}
-	for _, step := range steps {
-		_, auto := plan.AutoOptions[step.Group]
-		plan.Selections[step.Group] = SelectionIntent{Member: step.Member, Fixed: auto}
-	}
-}
-
-func (plan *Candidate) preferredSteps(root, leaf string) ([]selectpath.Step, string, string) {
-	if root != "" {
-		groups := maps.Clone(plan.AutoOptions)
-		if groups == nil {
-			groups = map[string][]string{}
-		}
-		maps.Copy(groups, plan.SelectorOptions)
-		if steps, found := selectpath.Shortest(groups, root, leaf); found {
-			return steps, "", ""
-		}
-		return nil, "PreferredNodeUnapplied", "not_reachable"
-	}
-	var holders []selectpath.Step
-	for _, group := range slices.Sorted(maps.Keys(plan.SelectorOptions)) {
-		if slices.Contains(plan.SelectorOptions[group], leaf) {
-			holders = append(holders, selectpath.Step{Group: group, Member: leaf})
-		}
-	}
-	switch len(holders) {
-	case 0:
-		return nil, "PreferredNodeUnapplied", "primary_unbound"
-	case 1:
-		return holders, "", ""
-	}
-	return nil, "PreferredNodeAmbiguous", "ambiguous"
+	maps.Copy(plan.Selections, plan.PreferredSelections)
 }
 
 func (c *Coordinator) deploy(op *operation) outcome {

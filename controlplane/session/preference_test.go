@@ -174,7 +174,7 @@ func TestPathSelectSettlesEachGroupInTurn(t *testing.T) {
 
 // T11/T10b: a proxy of a group that draws from providers is saved with the
 // providers that hold it, read from the engine at the time; when they
-// cannot be read, with none.
+// cannot be read, or one of them has not loaded yet, with none.
 func TestSelectRecordsTheProvidersThatHoldTheProxy(t *testing.T) {
 	f := &fakeEngine{providers: map[string][]string{"a": {"JP"}, "b": {"HK", "JP"}, "c": {"US"}, "d": {"HK"}}, types: map[string]string{"Other": "Selector"}}
 	p := &fakePersister{}
@@ -216,5 +216,14 @@ func TestSelectRecordsTheProvidersThatHoldTheProxy(t *testing.T) {
 	got = execute(t, c, txCommand("select", "direct2", got.Generation, Payload{Group: "Other", Member: "DIRECT"}))
 	if len(got.Active.SelectionWarnings) != 0 {
 		t.Fatalf("warnings after a new choice = %+v", got.Active.SelectionWarnings)
+	}
+	// T10b: while d has delivered nothing, HK is only seen in b, which does
+	// not make b its one source.
+	f.mu.Lock()
+	f.providers["d"] = nil
+	f.mu.Unlock()
+	got = execute(t, c, txCommand("select", "hk2", got.Generation, Payload{Group: "Other", Member: "HK"}))
+	if got.Status != Succeeded || p.sources["Other"] != nil || len(got.Active.SelectionWarnings) != 0 {
+		t.Fatalf("select with d still loading = %+v, sources %v", got.Active, p.sources)
 	}
 }

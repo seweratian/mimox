@@ -37,49 +37,28 @@ func TestPhase2OrderProxyGroups(t *testing.T) {
 	}
 }
 
-func TestPhase2PreferExitPrimaryAndBorrowLibrarySemantics(t *testing.T) {
-	t.Run("bound primary group with preferred node selects it", func(t *testing.T) {
-		c := Candidate{
-			PrimaryGroup:    "节点选择",
-			PreferredNode:   "Own-JP",
-			SelectorOptions: map[string][]string{"节点选择": {"自动选择", "Own-JP", "DIRECT"}},
-		}
-		c.PreferExit()
-		want := map[string]SelectionIntent{"节点选择": {Member: "Own-JP"}}
-		if !reflect.DeepEqual(c.Selections, want) {
-			t.Fatalf("PreferExit = %v, want %v", c.Selections, want)
-		}
-	})
-
-	t.Run("bound primary group without preferred node never skips DIRECT", func(t *testing.T) {
-		c := Candidate{
-			PrimaryGroup:    "手动切换",
-			PreferredNode:   "",
-			SelectorOptions: map[string][]string{"手动切换": {"DIRECT", "HK-01", "JP-01"}},
-		}
-		c.PreferExit()
-		if len(c.Selections) != 0 {
-			t.Fatalf("PreferExit must not skip DIRECT: got %v", c.Selections)
-		}
-	})
-
-	// Without a primary group, the one Selector that holds the node
-	// directly is used; several are never guessed between.
-	t.Run("unbound borrow library uses the one direct holder", func(t *testing.T) {
-		c := Candidate{PreferredNode: "Own-JP", SelectorOptions: map[string][]string{"国内直连": {"DIRECT", "代理出口"}, "代理出口": {"自动测速", "Own-JP", "DIRECT"}}}
-		c.PreferExit()
-		if want := map[string]SelectionIntent{"代理出口": {Member: "Own-JP"}}; !reflect.DeepEqual(c.Selections, want) || len(c.Warnings) != 0 {
-			t.Fatalf("PreferExit = %v, warnings %+v", c.Selections, c.Warnings)
-		}
-	})
-	t.Run("unbound borrow library warns between several holders", func(t *testing.T) {
-		c := Candidate{PreferredNode: "Own-JP", SelectorOptions: map[string][]string{"出口A": {"DIRECT", "Own-JP"}, "出口B": {"DIRECT", "Own-JP"}}}
-		c.PreferExit()
-		want := []SelectionWarning{{Member: "Own-JP", Code: "PreferredNodeAmbiguous", Reason: "ambiguous"}}
-		if len(c.Selections) != 0 || !reflect.DeepEqual(c.Warnings, want) {
-			t.Fatalf("PreferExit = %v, warnings %+v", c.Selections, c.Warnings)
-		}
-	})
+// PreferExit applies what the compiler chose for the preferred node over
+// the saved choices, or only its warning; with nothing chosen it leaves
+// every saved choice, a leading DIRECT included, as it is.
+func TestPhase2PreferExitAppliesTheCompilersChoices(t *testing.T) {
+	c := Candidate{PreferredNode: "JP", Selections: map[string]SelectionIntent{"Video": {Member: "DIRECT"}, "Main": {Member: "DIRECT"}},
+		PreferredSelections: map[string]SelectionIntent{"Region": {Member: "JP"}, "Main": {Member: "Region"}}}
+	c.PreferExit()
+	want := map[string]SelectionIntent{"Video": {Member: "DIRECT"}, "Region": {Member: "JP"}, "Main": {Member: "Region"}}
+	if !reflect.DeepEqual(c.Selections, want) || len(c.Warnings) != 0 {
+		t.Fatalf("PreferExit = %v, warnings %+v", c.Selections, c.Warnings)
+	}
+	warning := SelectionWarning{Group: "Main", Member: "SG", Code: "PreferredNodeUnapplied", Reason: "not_reachable"}
+	c = Candidate{PreferredNode: "SG", PreferredWarning: &warning, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}
+	c.PreferExit()
+	if !reflect.DeepEqual(c.Selections, map[string]SelectionIntent{"Main": {Member: "DIRECT"}}) || !reflect.DeepEqual(c.Warnings, []SelectionWarning{warning}) {
+		t.Fatalf("unapplied PreferExit = %v, warnings %+v", c.Selections, c.Warnings)
+	}
+	c = Candidate{PrimaryGroup: "手动切换"}
+	c.PreferExit()
+	if len(c.Selections) != 0 || len(c.Warnings) != 0 {
+		t.Fatalf("PreferExit with nothing chosen = %v %+v", c.Selections, c.Warnings)
+	}
 }
 
 func TestPhase2CopyDeploymentDeepClonesGroupOrder(t *testing.T) {

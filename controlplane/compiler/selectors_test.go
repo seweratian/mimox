@@ -23,8 +23,8 @@ func TestSelectorOptionsReturnsSelectGroupsWithoutGuessing(t *testing.T) {
 	if _, hasAuto := options["Auto"]; hasAuto {
 		t.Fatalf("non-select group should not be in SelectorOptions: %v", options)
 	}
-	if autos := result.AutoOptions(); !reflect.DeepEqual(autos, map[string][]string{"Auto": {"vir jp", "us"}}) {
-		t.Fatalf("AutoOptions = %v", autos)
+	if autos := result.groupOptions("url-test", "fallback"); !reflect.DeepEqual(autos, map[string][]string{"Auto": {"vir jp", "us"}}) {
+		t.Fatalf("auto groups = %v", autos)
 	}
 	// PolicyGroups must never synthesize GLOBAL when profile omits it.
 	pg := result.PolicyGroups()
