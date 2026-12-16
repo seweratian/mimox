@@ -68,7 +68,6 @@ func MigrateRelays(source []byte) (RelayMigration, error) {
 		taken[scalar(g, "name")] = true
 	}
 	var out RelayMigration
-	var plans []MigratedRelay
 	for _, g := range items(groups) {
 		if !strings.EqualFold(scalar(g, "type"), "relay") {
 			continue
@@ -83,17 +82,16 @@ func MigrateRelays(source []byte) (RelayMigration, error) {
 			taken[name+" » "+hop] = true
 		}
 		out.Migrated = append(out.Migrated, plan)
-		plans = append(plans, plan)
 	}
-	if len(plans) == 0 || len(out.Refused) > 0 {
+	if len(out.Migrated) == 0 || len(out.Refused) > 0 {
 		return out, nil
 	}
 	for _, g := range items(groups) {
-		i := slices.IndexFunc(plans, func(p MigratedRelay) bool { return p.Group == scalar(g, "name") })
+		i := slices.IndexFunc(out.Migrated, func(p MigratedRelay) bool { return p.Group == scalar(g, "name") })
 		if i < 0 || !strings.EqualFold(scalar(g, "type"), "relay") {
 			continue
 		}
-		plan := plans[i]
+		plan := out.Migrated[i]
 		previous := plan.Hops[0]
 		for _, hop := range plan.Hops[1:] {
 			copied := clone(proxyByName[hop])
