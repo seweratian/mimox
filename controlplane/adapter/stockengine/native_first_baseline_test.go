@@ -6,7 +6,6 @@ import (
 	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -349,7 +349,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T01_B3_no_primary_group_guessing", func(t *testing.T) {
+	t.Run("T21_B3_no_primary_group_guessing", func(t *testing.T) {
 		for _, fixture := range []string{"01_yukihasu_sanitized.yaml", "02_nested_groups_all_types.yaml"} {
 			_, _, _, compiled := importAndCompileFixture(t, fixture)
 			if compiled.PrimaryGroup != "" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
@@ -358,7 +358,34 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T01_B4_prefer_exit_preserves_leading_direct", func(t *testing.T) {
+	t.Run("T04_independent_exit_selectors_kept_apart", func(t *testing.T) {
+		var source struct {
+			Groups []struct {
+				Name, Type string
+				Proxies    []string
+			} `yaml:"proxy-groups"`
+		}
+		if err := yaml.Unmarshal(readFixture(t, "02_nested_groups_all_types.yaml"), &source); err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, compiled := importAndCompileFixture(t, "02_nested_groups_all_types.yaml")
+		options := compiled.SelectorOptions()
+		selectors := 0
+		for _, g := range source.Groups {
+			if g.Type != "select" {
+				continue
+			}
+			selectors++
+			if !reflect.DeepEqual(options[g.Name], g.Proxies) {
+				t.Fatalf("selector %q: %v, written as %v", g.Name, options[g.Name], g.Proxies)
+			}
+		}
+		if selectors < 2 || len(options) != selectors || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
+			t.Fatalf("%d selectors written, %d compiled, primary %q", selectors, len(options), compiled.PrimaryGroupStatus)
+		}
+	})
+
+	t.Run("T10_B4_prefer_exit_preserves_leading_direct", func(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
 		cand := session.Candidate{
 			SelectorOptions: compiled.SelectorOptions(),
@@ -371,7 +398,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T01_B5_offline_preview_no_synthetic_global_but_keeps_declared_global", func(t *testing.T) {
+	t.Run("T05_T06_B5_offline_preview_no_synthetic_global_but_keeps_declared_global", func(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
 		for _, g := range compiled.PolicyGroups() {
 			if g.Name == "GLOBAL" {
@@ -390,7 +417,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T26_B6a_subscription_import_preserves_relay_and_stock_mihomo_rejects", func(t *testing.T) {
+	t.Run("T16_B6a_subscription_import_preserves_relay_and_stock_mihomo_rejects", func(t *testing.T) {
 		mihomoBin := resolveStockMihomo(t)
 		_, _, _, compiled := importAndCompileFixture(t, "06_legacy_relay.yaml")
 		groups, _ := compiled.Config["proxy-groups"].([]any)
@@ -428,7 +455,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T26_B6b_override_added_relay_preserved_and_stock_mihomo_rejects", func(t *testing.T) {
+	t.Run("T16_B6b_override_added_relay_preserved_and_stock_mihomo_rejects", func(t *testing.T) {
 		mihomoBin := resolveStockMihomo(t)
 		_, _, snap, _ := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
 		snap.Overrides = []catalog.Override{{

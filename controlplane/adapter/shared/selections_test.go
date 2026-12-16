@@ -76,12 +76,15 @@ func TestReplayRules(t *testing.T) {
 		"Balance": {Type: "LoadBalance", All: all},
 		"Sub":     {Type: "Selector", Now: "HK", All: all},
 		"Loaded":  {Type: "Selector", Now: "HK", All: all},
+		// T08 ⑤: the provider dropped the pinned node; mihomo still
+		// reports the old pin, but the member list decides.
+		"Residual": {Type: "Fallback", Now: "HK", Fixed: "JP", All: []string{"HK"}},
 	}, unhealthy: map[string]bool{"Backup": true}, providers: map[string]ProviderStatus{"sub-b": {VehicleType: "http", Members: []string{"HK"}}}}
 	d := session.Deployment{
 		Selections: map[string]session.SelectionIntent{
 			"Main": {Member: "JP"}, "Auto": {Member: "JP", Fixed: true}, "Soft": {Member: "JP"},
 			"Backup": {Member: "JP", Fixed: true}, "Balance": {Member: "JP"}, "Gone": {Member: "JP"},
-			"Sub": {Member: "Remote"}, "Loaded": {Member: "Gone"},
+			"Sub": {Member: "Remote"}, "Loaded": {Member: "Gone"}, "Residual": {Member: "JP", Fixed: true},
 		},
 		Identity: session.DeploymentIdentity{GroupProviders: map[string][]string{"Sub": {"sub-a"}, "Loaded": {"sub-b"}},
 			Providers: map[string]session.ProviderMeta{
@@ -103,6 +106,7 @@ func TestReplayRules(t *testing.T) {
 		{Group: "Balance", Member: "JP", Code: "SelectionStale", Reason: "not_selectable"},
 		{Group: "Gone", Member: "JP", Code: "SelectionStale", Reason: "group_missing"},
 		{Group: "Loaded", Member: "Gone", Code: "SelectionStale", Reason: "member_missing"},
+		{Group: "Residual", Member: "JP", Fixed: true, Code: "SelectionStale", Reason: "member_missing"},
 		{Group: "Sub", Member: "Remote", Code: "ProviderFailed", Reason: "provider_initial_failed", PendingProviders: []string{"proxy:sub-a"}},
 	}
 	if !reflect.DeepEqual(res.Warnings, wantWarnings) {
@@ -116,7 +120,7 @@ func TestReplayRules(t *testing.T) {
 	// then replays only the choice that waited and keeps the rest.
 	d.SelectionWarnings = res.Warnings
 	res, err = ReconcileProviders(t.Context(), c, &Flights{}, d)
-	if err != nil || !reflect.DeepEqual(res.AppliedSelections, map[string]session.SelectionIntent{"Sub": {Member: "Remote"}}) || len(res.Warnings) != 4 {
+	if err != nil || !reflect.DeepEqual(res.AppliedSelections, map[string]session.SelectionIntent{"Sub": {Member: "Remote"}}) || len(res.Warnings) != 5 {
 		t.Fatalf("reconcile = %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(c.updates, []string{"proxy:sub-a", "rule:rules-a"}) {
@@ -168,6 +172,11 @@ func TestReplayClassifiesAFailedSelectByTheEngineState(t *testing.T) {
 			g.All = []string{"HK"}
 			c.groups[group] = g
 		}, err: StatusError(400), applied: map[string]session.SelectionIntent{}, warning: "member_missing"},
+		{name: "D' member gone, the old pin still shown", engine: func(c *replayController, group, _ string) {
+			g := c.groups[group]
+			g.All, g.Fixed = []string{"HK"}, "JP"
+			c.groups[group] = g
+		}, err: StatusError(400), applied: map[string]session.SelectionIntent{}, warning: "member_missing", fixed: "JP"},
 		{name: "E pinned to another member", engine: pin("HK"), err: ErrSelectionNotApplied, fails: true, fixed: "HK"},
 		{name: "F read fails", engine: pin("JP"), err: timeout, readErr: errors.New("connection refused"), fails: true, fixed: "JP"},
 	} {

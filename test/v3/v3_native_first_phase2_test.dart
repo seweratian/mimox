@@ -67,7 +67,7 @@ class _Phase2Api implements V3Api, V3PolicyApi, V3DiagnosticsApi {
     V3ProxyGroup.fromJson({
       'name': '负载均衡',
       'type': 'LoadBalance',
-      'current': '',
+      'current': choices['负载均衡'] ?? '',
       'options': ['美西 01', '美西 02'],
     }),
     if (includeRuntimeGlobal && !declaredGlobal)
@@ -466,6 +466,28 @@ void main() {
       expect(proxiesOpened, isTrue);
     },
   );
+
+  // T02 / T23: the selection path follows each group's current choice
+  // down to a leaf, through nested Selector and URLTest groups, and ends at
+  // a LoadBalance group, which has no single current exit.
+  test('chainOf follows nested choices and stops at LoadBalance', () async {
+    final api = _Phase2Api();
+    api.choices['手动切换'] = '日本自动';
+    final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    await c.start();
+    expect(c.chainOf('手动切换'), ['日本自动', '日本 01']);
+    expect(c.chainOf('地区组'), ['台湾 01']);
+    expect(c.chainOf('负载均衡'), isEmpty);
+    expect(c.chainOf('不存在'), isEmpty);
+
+    // Even if a core reported one, a LoadBalance group's pick is no exit.
+    api.choices['手动切换'] = '负载均衡';
+    api.choices['负载均衡'] = '美西 01';
+    await c.refreshSession();
+    expect(c.chainOf('手动切换'), ['负载均衡']);
+    expect(c.chainOf('负载均衡'), isEmpty);
+  });
 
   testWidgets(
     'Plan A node picker shows direct members only, drills into sub-groups, enforces LoadBalance read-only and URLTest unpin',

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -280,4 +281,51 @@ func ptr[T any](v T) *T { return &v }
 func itoa(v int64) string {
 	b, _ := CanonicalJSON(v)
 	return b
+}
+
+// T19: a refresh keeps every choice that is still valid: a node by its
+// stored ID, a Fixed pin, and a provider node by its runtime identity, even
+// when the subscription reorders its nodes and adds one.
+func TestRefreshKeepsValidSelections(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	id, err := s.CreateProfile(ctx, ProfileSettings{Kind: "local_yaml", Name: "Fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := func(names ...string) []byte {
+		out := "proxies:\n"
+		for _, n := range names {
+			out += "  - {name: " + n + ", type: ss, server: " + n + ".invalid, port: 443, cipher: aes-128-gcm, password: fixture}\n"
+		}
+		return []byte(out + `proxy-providers:
+  sub-a: {type: http, url: "https://fixture.invalid/a", interval: 3600}
+proxy-groups:
+  - {name: Main, type: select, proxies: [A, B]}
+  - {name: Auto, type: url-test, proxies: [A, B], url: "https://fixture.invalid/t", interval: 300}
+  - {name: Dyn, type: select, use: [sub-a]}
+rules: [MATCH,Main]
+`)
+	}
+	first, err := s.ApplySubscriptionContent(ctx, id, FetchResult{Body: body("A", "B")}, RefreshOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := first.Inserted[0], first.Inserted[1]
+	want := map[string]Selection{
+		"Main": {Member: Member{Node: &b}},
+		"Auto": {Member: Member{Node: &a}, Fixed: true},
+		"Dyn":  {Member: Member{RuntimeProxy: &RuntimeProxyRef{Group: "Dyn", Name: "remote 01", ProviderKind: "proxy", Provider: "sub-a"}}},
+	}
+	for group, sel := range want {
+		if err := s.SetSelection(ctx, id, group, sel); err != nil {
+			t.Fatalf("%s: %v", group, err)
+		}
+	}
+	if _, err := s.ApplySubscriptionContent(ctx, id, FetchResult{Body: body("C", "B", "A")}, RefreshOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(t, s, id); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after refresh: %+v, want %+v", got, want)
+	}
 }
