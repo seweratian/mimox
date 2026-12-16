@@ -198,7 +198,7 @@ func TestRuntimeSelectPersistsToCatalogAcrossRestart(t *testing.T) {
 	}
 	var pv previewView
 	call(t, s, http.MethodPost, "/v1/compile/preview", ProfileRequest{ProfileID: sub}, http.StatusOK, &pv)
-	if got := pv.Selections["Main"]; got != "Beta" {
+	if got := pv.Selections["Main"].Member; got != "Beta" {
 		t.Fatalf("preview selection Main = %q, want Beta", got)
 	}
 	var mainCurrent string

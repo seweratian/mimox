@@ -200,18 +200,19 @@ type previewNode struct {
 }
 
 type previewView struct {
-	PolicyGroups       []compiler.PolicyGroup `json:"policyGroups,omitempty"`
-	Primary            string                 `json:"primary,omitempty"`
-	PrimaryGroup       string                 `json:"primaryGroup,omitempty"`
-	PrimaryGroupStatus string                 `json:"primaryGroupStatus,omitempty"`
-	ProfileID          ID                     `json:"profileId"`
-	CatalogEpoch       ID                     `json:"catalogEpoch"`
-	PlanID             string                 `json:"planId"`
-	Nodes              []previewNode          `json:"nodes"`
-	Groups             []string               `json:"groups"`
-	RuleCount          int                    `json:"ruleCount"`
-	Selections         map[string]string      `json:"selections"`
-	XrayRequired       bool                   `json:"xrayRequired"`
+	PolicyGroups       []compiler.PolicyGroup              `json:"policyGroups,omitempty"`
+	Primary            string                              `json:"primary,omitempty"`
+	PrimaryGroup       string                              `json:"primaryGroup,omitempty"`
+	PrimaryGroupStatus string                              `json:"primaryGroupStatus,omitempty"`
+	ProfileID          ID                                  `json:"profileId"`
+	CatalogEpoch       ID                                  `json:"catalogEpoch"`
+	PlanID             string                              `json:"planId"`
+	Nodes              []previewNode                       `json:"nodes"`
+	Groups             []string                            `json:"groups"`
+	RuleCount          int                                 `json:"ruleCount"`
+	Selections         map[string]compiler.SelectionIntent `json:"selections"`
+	StaleSelections    []compiler.StaleSelection           `json:"staleSelections"`
+	XrayRequired       bool                                `json:"xrayRequired"`
 }
 
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
@@ -238,8 +239,8 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, http.StatusOK, previewView{
 		ProfileID: id, CatalogEpoch: ID(epoch), PlanID: *result.PlanID, Nodes: nodes, Groups: result.Groups,
-		RuleCount: len(result.Rules), Selections: result.Selections, XrayRequired: len(result.XrayRunIDs) > 0,
-		PolicyGroups: result.PolicyGroups(result.Selections), Primary: primary,
+		RuleCount: len(result.Rules), Selections: result.Selections, StaleSelections: result.StaleSelections, XrayRequired: len(result.XrayRunIDs) > 0,
+		PolicyGroups: result.PolicyGroups(), Primary: primary,
 		PrimaryGroup: result.PrimaryGroup, PrimaryGroupStatus: result.PrimaryGroupStatus,
 	})
 }

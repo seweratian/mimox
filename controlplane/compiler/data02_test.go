@@ -146,7 +146,11 @@ func TestData02DartRefresh(t *testing.T) {
 			}
 			t.Errorf("profile %d plan ID differs from expected: got %s, want %s", want.ProfileID, gotID, want.PlanID)
 		}
-		sameGolden(t, "selections", result.Selections, want.Selections)
+		members := map[string]string{}
+		for group, intent := range result.Selections {
+			members[group] = intent.Member
+		}
+		sameGolden(t, "selections", members, want.Selections)
 	}
 }
 

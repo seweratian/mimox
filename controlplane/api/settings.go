@@ -352,6 +352,14 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 	return session.Candidate{
 		PreferredNode: compiled.PreferredNode, SelectorOptions: options, PrimaryGroup: primary,
 		GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
-		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: compiled.Selections,
+		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: members(compiled.Selections),
 	}, nil
+}
+
+func members(intents map[string]compiler.SelectionIntent) map[string]string {
+	out := make(map[string]string, len(intents))
+	for group, intent := range intents {
+		out[group] = intent.Member
+	}
+	return out
 }

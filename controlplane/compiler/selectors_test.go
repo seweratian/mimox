@@ -24,7 +24,7 @@ func TestSelectorOptionsReturnsSelectGroupsWithoutGuessing(t *testing.T) {
 		t.Fatalf("non-select group should not be in SelectorOptions: %v", options)
 	}
 	// PolicyGroups must never synthesize GLOBAL when profile omits it.
-	pg := result.PolicyGroups(nil)
+	pg := result.PolicyGroups()
 	for _, g := range pg {
 		if g.Name == "GLOBAL" {
 			t.Fatalf("offline PolicyGroups synthesized GLOBAL: %+v", pg)

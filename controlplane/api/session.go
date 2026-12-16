@@ -127,7 +127,7 @@ func (s *Server) persistRuntimeSelection(ctx context.Context, profileID int64, g
 	} else {
 		return
 	}
-	fixed := compiled.FixedSelections[group] != ""
+	fixed := compiled.Selections[group].Fixed
 	_ = s.store.SetSelection(hookCtx, profileID, group, catalog.Selection{Member: target, Fixed: fixed})
 }
 

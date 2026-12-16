@@ -3,6 +3,7 @@ package compiler
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -354,17 +355,17 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 					return
 				}
 			}
-			member := g.memberName(ref)
-			if member == nil {
+			member, _ := g.memberName(ref)
+			if member == "" {
 				return
 			}
-			if ref.Group != nil && !names[*member] {
-				g.fail("策略组「%s」引用了不存在的策略组「%s」", name, *member)
+			if ref.Group != nil && !names[member] {
+				g.fail("策略组「%s」引用了不存在的策略组「%s」", name, member)
 				return
 			}
-			if *member != name && !seen[*member] {
-				seen[*member] = true
-				members = append(members, *member)
+			if member != name && !seen[member] {
+				seen[member] = true
+				members = append(members, member)
 			}
 		}
 		adds := byGroup[name]
@@ -396,17 +397,22 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 	return out
 }
 
-func (g *generation) memberName(m catalog.Member) *string {
-	if m.Node != nil {
+// memberName returns the runtime name of m, or "" for a deleted node, and
+// a label that names m either way.
+func (g *generation) memberName(m catalog.Member) (name, label string) {
+	switch {
+	case m.Node != nil:
 		if n, ok := g.out.NameByNodeID[*m.Node]; ok {
-			return &n
+			return n, n
 		}
-		return nil
+		return "", fmt.Sprintf("node #%d", *m.Node)
+	case m.Group != nil:
+		return *m.Group, *m.Group
+	case m.Builtin != nil:
+		return *m.Builtin, *m.Builtin
+	default:
+		return m.RuntimeProxy.Name, m.RuntimeProxy.Name
 	}
-	if m.Group != nil {
-		return m.Group
-	}
-	return m.Builtin
 }
 
 func dynamicMembers(spec catalog.Config) bool {
@@ -474,11 +480,20 @@ func (r Result) SelectorOptions() map[string][]string {
 }
 
 // PolicyGroup contains only names and group topology, never outbound specs.
+// Offline, Current is only what is known before the engine runs, and
+// CurrentSource says where it comes from:
+//   - "saved": a saved Selector choice the engine will restore;
+//   - "fixed": a saved pin on a URLTest or Fallback group;
+//   - "native_default": no saved choice; a Selector starts on its first member;
+//   - "auto_unknown": URLTest and Fallback pick by testing, so nothing is known;
+//   - "provider_pending": a Selector whose members a provider loads at start;
+//   - "none": LoadBalance spreads connections and has no single current member.
 type PolicyGroup struct {
-	Name    string   `json:"name"`
-	Type    string   `json:"type"`
-	Current string   `json:"current"`
-	Options []string `json:"options"`
+	Name          string   `json:"name"`
+	Type          string   `json:"type"`
+	Current       string   `json:"current"`
+	CurrentSource string   `json:"currentSource"`
+	Options       []string `json:"options"`
 }
 
 // Mihomo adds GLOBAL at startup unless the profile defines it.
@@ -489,7 +504,7 @@ func (r Result) globalMembers() []string {
 
 // PolicyGroups projects the compiled groups, including templates and borrowed
 // groups. Dynamic providers may add members once the engine starts.
-func (r Result) PolicyGroups(choices map[string]string) []PolicyGroup {
+func (r Result) PolicyGroups() []PolicyGroup {
 	var groups []PolicyGroup
 	for _, raw := range listOf(r.Config["proxy-groups"]) {
 		group := asMap(raw)
@@ -508,13 +523,21 @@ func (r Result) PolicyGroups(choices map[string]string) []PolicyGroup {
 			kind = "LoadBalance"
 		}
 		members := stringsOf(group["proxies"])
-		current := choices[name]
-		if kind == "LoadBalance" {
-			current = ""
-		} else if len(members) > 0 && !slices.Contains(members, current) {
-			current = members[0]
+		saved, hasSaved := r.Selections[name]
+		g := PolicyGroup{Name: name, Type: kind, Options: members, CurrentSource: "auto_unknown"}
+		switch {
+		case kind == "LoadBalance":
+			g.CurrentSource = "none"
+		case kind == "Selector" && hasSaved:
+			g.Current, g.CurrentSource = saved.Member, "saved"
+		case kind == "Selector" && len(members) > 0:
+			g.Current, g.CurrentSource = members[0], "native_default"
+		case kind == "Selector":
+			g.CurrentSource = "provider_pending"
+		case hasSaved && saved.Fixed:
+			g.Current, g.CurrentSource = saved.Member, "fixed"
 		}
-		groups = append(groups, PolicyGroup{name, kind, current, members})
+		groups = append(groups, g)
 	}
 	return groups
 }
@@ -530,30 +553,39 @@ func (r Result) ProxySpec(name string) catalog.Config {
 }
 
 func (g *generation) resolveSelections(selections map[string]catalog.Selection) {
-	members := map[string][]string{}
+	type groupMembers struct {
+		static  []string
+		dynamic bool
+	}
+	groups := map[string]groupMembers{}
 	for _, raw := range listOf(g.config["proxy-groups"]) {
 		if group := asMap(raw); group != nil {
-			if values := listOf(group["proxies"]); values != nil {
-				members[dartString(group["name"])] = stringsOf(values)
-			} else {
-				members[dartString(group["name"])] = nil
-			}
+			groups[dartString(group["name"])] = groupMembers{stringsOf(group["proxies"]), dynamicMembers(group)}
 		}
 	}
-	if _, custom := members["GLOBAL"]; !custom {
-		members["GLOBAL"] = g.out.globalMembers()
+	if _, custom := groups["GLOBAL"]; !custom {
+		groups["GLOBAL"] = groupMembers{static: g.out.globalMembers()}
 	}
-	for group, sel := range selections {
-		names, ok := members[group]
-		if !ok {
+	for _, group := range slices.Sorted(maps.Keys(selections)) {
+		sel := selections[group]
+		name, label := g.memberName(sel.Member)
+		members, ok := groups[group]
+		reason := ""
+		switch {
+		case !ok:
+			reason = "group_missing"
+		case name == "":
+			reason = "node_deleted"
+		case sel.Member.RuntimeProxy != nil && sel.Member.RuntimeProxy.Group != group:
+			reason = "member_missing"
+		case !members.dynamic && !slices.Contains(members.static, name):
+			reason = "member_missing"
+		}
+		if reason != "" {
+			g.out.StaleSelections = append(g.out.StaleSelections, StaleSelection{Group: group, Member: label, Fixed: sel.Fixed, Reason: reason})
 			continue
 		}
-		if name := g.memberName(sel.Member); name != nil && (names == nil || slices.Contains(names, *name)) {
-			g.out.Selections[group] = *name
-			if sel.Fixed {
-				g.out.FixedSelections[group] = *name
-			}
-		}
+		g.out.Selections[group] = SelectionIntent{Member: name, Fixed: sel.Fixed}
 	}
 }
 

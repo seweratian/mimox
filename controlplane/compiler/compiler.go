@@ -4,6 +4,7 @@ package compiler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -72,28 +73,44 @@ const (
 	PrimaryGroupInvalidType = "invalid_type"
 )
 
+// SelectionIntent is a saved choice resolved to its runtime member name.
+// Fixed pins a URLTest or Fallback group; a Selector ignores it.
+type SelectionIntent struct {
+	Member string `json:"member"`
+	Fixed  bool   `json:"fixed,omitempty"`
+}
+
+// StaleSelection is a saved choice the compiled configuration cannot apply.
+// It stays in the catalog; the user decides whether to clear it.
+type StaleSelection struct {
+	Group  string `json:"group"`
+	Member string `json:"member"`
+	Fixed  bool   `json:"fixed,omitempty"`
+	Reason string `json:"reason"` // "group_missing" | "node_deleted" | "member_missing"
+}
+
 // Result is the plan, diagnostics and final configuration from one compile.
 // A configuration rejected at a compile stage has Layer and Error set.
 type Result struct {
-	PreferredNode      string               `json:"-"`
-	PrimaryGroup       string               `json:"-"`
-	PrimaryGroupStatus string               `json:"-"`
-	PlanID             *string              `json:"planId"`
-	Plan               catalog.Config       `json:"plan"`
-	Bindings           catalog.Config       `json:"bindings"`
-	Unbound            []string             `json:"unbound"`
-	Config             catalog.Config       `json:"config"`
-	Layer              *string              `json:"layer"`
-	Error              *string              `json:"error"`
-	Nodes              []string             `json:"nodes"`
-	Groups             []string             `json:"groups"`
-	Rules              []string             `json:"rules"`
-	Selections         map[string]string    `json:"selections"`
-	FixedSelections    map[string]string    `json:"fixedSelections"`
-	Warnings           []catalog.Issue      `json:"warnings"`
-	EngineIssues       []policy.EngineIssue `json:"engineIssues"`
-	ProcessProblems    map[int64]string     `json:"processProblems"`
-	FrozenInput        catalog.Config       `json:"frozenInput"`
+	PreferredNode      string                     `json:"-"`
+	PrimaryGroup       string                     `json:"-"`
+	PrimaryGroupStatus string                     `json:"-"`
+	PlanID             *string                    `json:"planId"`
+	Plan               catalog.Config             `json:"plan"`
+	Bindings           catalog.Config             `json:"bindings"`
+	Unbound            []string                   `json:"unbound"`
+	Config             catalog.Config             `json:"config"`
+	Layer              *string                    `json:"layer"`
+	Error              *string                    `json:"error"`
+	Nodes              []string                   `json:"nodes"`
+	Groups             []string                   `json:"groups"`
+	Rules              []string                   `json:"rules"`
+	Selections         map[string]SelectionIntent `json:"-"`
+	StaleSelections    []StaleSelection           `json:"-"`
+	Warnings           []catalog.Issue            `json:"warnings"`
+	EngineIssues       []policy.EngineIssue       `json:"engineIssues"`
+	ProcessProblems    map[int64]string           `json:"processProblems"`
+	FrozenInput        catalog.Config             `json:"frozenInput"`
 
 	NameByNodeID        map[int64]string     `json:"-"`
 	NodeIDByName        map[string]int64     `json:"-"`
@@ -104,6 +121,24 @@ type Result struct {
 	OverrideNotes       []string             `json:"-"`
 	ScriptLogs          map[int64][]string   `json:"-"`
 	ServiceRules        []policy.ServiceRule `json:"-"`
+}
+
+// MarshalJSON keeps the frozen Dart result shape: each group's member name,
+// with fixed choices listed again under fixedSelections.
+func (r Result) MarshalJSON() ([]byte, error) {
+	type wire Result
+	selections, fixed := map[string]string{}, map[string]string{}
+	for group, intent := range r.Selections {
+		selections[group] = intent.Member
+		if intent.Fixed {
+			fixed[group] = intent.Member
+		}
+	}
+	return json.Marshal(struct {
+		wire
+		Selections      map[string]string `json:"selections"`
+		FixedSelections map[string]string `json:"fixedSelections"`
+	}{wire(r), selections, fixed})
 }
 
 type genNode struct {
@@ -154,7 +189,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	})
 	r := Result{
 		Unbound: []string{}, Nodes: []string{}, Groups: []string{}, Rules: []string{},
-		Selections: map[string]string{}, FixedSelections: map[string]string{},
+		Selections: map[string]SelectionIntent{}, StaleSelections: []StaleSelection{},
 		Warnings: append([]catalog.Issue{}, in.notes...), EngineIssues: []policy.EngineIssue{},
 		ProcessProblems: map[int64]string{}, FrozenInput: in.frozenJSON(),
 		NameByNodeID: map[int64]string{}, NodeIDByName: map[string]int64{},
