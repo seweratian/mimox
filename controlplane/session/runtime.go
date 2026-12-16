@@ -15,6 +15,37 @@ var ErrProxyNotFound = errors.New("proxy is not present in the live deployment")
 // ErrConnectionNotFound indicates that the connection ID is no longer active.
 var ErrConnectionNotFound = errors.New("connection is not present in the live deployment")
 
+// ErrDNSDisabled is a DNS query on an engine whose profile has no DNS section.
+var ErrDNSDisabled = errors.New("the DNS section is disabled")
+
+// RuleInfo is one rule the engine runs, in its matching order.
+type RuleInfo struct {
+	Index    int    `json:"index"`
+	Type     string `json:"type"`
+	Payload  string `json:"payload"`
+	Proxy    string `json:"proxy"`
+	Size     int    `json:"size"` // GEOIP/GEOSITE entries, else -1
+	Disabled bool   `json:"disabled,omitempty"`
+	HitCount uint64 `json:"hitCount,omitempty"`
+}
+
+// DNSRecord is one resource record of a DNS answer.
+type DNSRecord struct {
+	Name string `json:"name"`
+	Type uint16 `json:"type"`
+	TTL  uint32 `json:"ttl"`
+	Data string `json:"data"`
+}
+
+// DNSResult is the engine's answer to one DNS query, through its own
+// resolver, cache and nameserver policy.
+type DNSResult struct {
+	Rcode      int         `json:"rcode"`
+	Answer     []DNSRecord `json:"answer,omitempty"`
+	Authority  []DNSRecord `json:"authority,omitempty"`
+	Additional []DNSRecord `json:"additional,omitempty"`
+}
+
 // ProxyGroup is the live selection and member list returned by an engine.
 type ProxyGroup struct {
 	Name    string   `json:"name"`

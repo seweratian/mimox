@@ -30,6 +30,8 @@ type Controller interface {
 	Providers(ctx context.Context, kind string) (map[string]shared.ProviderStatus, error)
 	UpdateProvider(ctx context.Context, kind, name string) error
 	ProxyGroups(context.Context) ([]session.ProxyGroup, error)
+	Rules(context.Context) ([]session.RuleInfo, error)
+	DNSQuery(ctx context.Context, name, qtype string) (session.DNSResult, error)
 	Delay(context.Context, string, string, time.Duration) (int, error)
 	Connections(context.Context) (session.ConnectionsSnapshot, error)
 	CloseConnection(context.Context, string) error
@@ -430,6 +432,32 @@ func (a *Adapter) runtime(id string) (*session.Deployment, error) {
 		return nil, session.ErrDeploymentChanged
 	}
 	return d, nil
+}
+
+// Rules implements the API's RuntimeDiagnostics.
+func (a *Adapter) Rules(ctx context.Context, id string) ([]session.RuleInfo, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := a.controller(d.ControllerAddr, d.ControllerSecret).Rules(ctx)
+	if a.active() != d {
+		return nil, session.ErrDeploymentChanged
+	}
+	return rules, err
+}
+
+// DNSQuery implements the API's RuntimeDiagnostics.
+func (a *Adapter) DNSQuery(ctx context.Context, id, name, qtype string) (session.DNSResult, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return session.DNSResult{}, err
+	}
+	res, err := a.controller(d.ControllerAddr, d.ControllerSecret).DNSQuery(ctx, name, qtype)
+	if a.active() != d {
+		return session.DNSResult{}, session.ErrDeploymentChanged
+	}
+	return res, err
 }
 
 // ProxyGroups implements the API's RuntimeReader.

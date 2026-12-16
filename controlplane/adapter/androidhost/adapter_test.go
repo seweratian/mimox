@@ -137,6 +137,12 @@ func (c *fakeController) Providers(context.Context, string) (map[string]shared.P
 
 func (c *fakeController) UpdateProvider(context.Context, string, string) error { return nil }
 
+func (c *fakeController) Rules(context.Context) ([]session.RuleInfo, error) { return nil, nil }
+
+func (c *fakeController) DNSQuery(context.Context, string, string) (session.DNSResult, error) {
+	return session.DNSResult{}, nil
+}
+
 func (c *fakeController) Select(_ context.Context, group, member string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

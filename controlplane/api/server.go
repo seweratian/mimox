@@ -44,6 +44,7 @@ type Server struct {
 	token             [32]byte
 	requireToken      bool
 	gate              chan struct{}
+	dnsQueries        atomic.Int32 // running DNS queries
 	routes            map[string]route
 	runtime           RuntimeReader
 	privConns         PrivilegedConnectionsReader
@@ -96,6 +97,8 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 		"/v1/session/connections": {"", s.connections},
 		"/v1/session/traffic":     {http.MethodGet, s.traffic},
 		"/v1/session/mode":        {http.MethodPost, s.sessionMode},
+		"/v1/session/rules":       {http.MethodGet, s.sessionRules},
+		"/v1/session/dns/query":   {http.MethodPost, s.sessionDNSQuery},
 		"/v1/webdav/test":         {http.MethodPost, s.webdavTest},
 		"/v1/webdav/list":         {http.MethodPost, s.webdavList},
 		"/v1/webdav/upload":       {http.MethodPost, s.webdavUpload},
@@ -211,6 +214,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 	operations := []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
 		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode",
+		"session.rules", "session.dnsQuery",
 		"webdav.test",
 		"webdav.list",
 		"webdav.upload",

@@ -201,6 +201,10 @@ func allowedDirectImport(source, imported string) bool {
 	if layer == "archive" && withinPackage(imported, "golang.org/x/crypto") {
 		return true
 	}
+	// UTS #46 for the native DNS query, and nowhere else.
+	if imported == "golang.org/x/net/idna" {
+		return source == "api/diagnostics.go"
+	}
 	if layer == "adapter" && (withinPackage(imported, "golang.org/x/sys/windows") || withinPackage(imported, "golang.org/x/sys/unix")) {
 		return true
 	}

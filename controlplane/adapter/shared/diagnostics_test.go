@@ -1,0 +1,61 @@
+package shared
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+func TestControllerRulesAndDNSQuery(t *testing.T) {
+	var dns func(w http.ResponseWriter, r *http.Request)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rules":
+			w.Write([]byte(`{"rules":[{"index":0,"type":"GeoSite","payload":"cn","proxy":"DIRECT","size":42,"extra":{"disabled":true,"hitCount":3}},{"index":1,"type":"Match","payload":"","proxy":"Main","size":-1}]}`))
+		case "/dns/query":
+			dns(w, r)
+		}
+	}))
+	defer server.Close()
+	c := Controller{client: server.Client(), base: server.URL}
+
+	rules, err := c.Rules(t.Context())
+	if err != nil || len(rules) != 2 || rules[0] != (session.RuleInfo{Index: 0, Type: "GeoSite", Payload: "cn", Proxy: "DIRECT", Size: 42, Disabled: true, HitCount: 3}) || rules[1].Size != -1 {
+		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+
+	dns = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("name") != "example.com" || r.URL.Query().Get("type") != "AAAA" {
+			t.Errorf("query = %s", r.URL.RawQuery)
+		}
+		w.Write([]byte(`{"Status":0,"Question":[],"Answer":[{"name":"example.com.","type":28,"TTL":30,"data":"2001:db8::1"}]}`))
+	}
+	res, err := c.DNSQuery(t.Context(), "example.com", "AAAA")
+	if err != nil || res.Rcode != 0 || len(res.Answer) != 1 || res.Answer[0] != (session.DNSRecord{Name: "example.com.", Type: 28, TTL: 30, Data: "2001:db8::1"}) {
+		t.Fatalf("answer = %+v, %v", res, err)
+	}
+
+	for _, c2 := range []struct {
+		status int
+		body   string
+		want   func(error) bool
+	}{
+		{500, `{"message":"DNS section is disabled"}`, func(err error) bool { return errors.Is(err, session.ErrDNSDisabled) }},
+		{500, `{"message":"dial 10.9.8.7:53: i/o timeout"}`, func(err error) bool {
+			return errors.As(err, new(StatusError)) && !strings.Contains(err.Error(), "10.9.8.7")
+		}},
+		{200, `{"Status":0,"Answer":[{"data":"` + strings.Repeat("x", dnsQueryLimit) + `"}]}`, func(err error) bool { return err != nil }},
+	} {
+		dns = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(c2.status)
+			w.Write([]byte(c2.body))
+		}
+		if _, err := c.DNSQuery(t.Context(), "example.com", "A"); !c2.want(err) {
+			t.Errorf("status %d %.40s: err = %v", c2.status, c2.body, err)
+		}
+	}
+}

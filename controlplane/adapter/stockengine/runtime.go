@@ -80,6 +80,32 @@ func (a *Adapter) Connections(ctx context.Context, deploymentID string) (session
 	return snap, err
 }
 
+// Rules reads the rules deploymentID runs.
+func (a *Adapter) Rules(ctx context.Context, deploymentID string) ([]session.RuleInfo, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := shared.TCPController(r.deploy).Rules(ctx)
+	if a.active() != r || !r.primary.running() {
+		return nil, session.ErrDeploymentChanged
+	}
+	return rules, err
+}
+
+// DNSQuery asks the resolver of deploymentID.
+func (a *Adapter) DNSQuery(ctx context.Context, deploymentID, name, qtype string) (session.DNSResult, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return session.DNSResult{}, err
+	}
+	res, err := shared.TCPController(r.deploy).DNSQuery(ctx, name, qtype)
+	if a.active() != r || !r.primary.running() {
+		return session.DNSResult{}, session.ErrDeploymentChanged
+	}
+	return res, err
+}
+
 // CloseConnection closes one live connection on deploymentID.
 func (a *Adapter) CloseConnection(ctx context.Context, deploymentID, id string) error {
 	r, err := a.runtimeRun(deploymentID)

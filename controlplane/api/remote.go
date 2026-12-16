@@ -48,6 +48,7 @@ var operationRoles = map[string]remote.Role{
 	"profile.list": remote.Readonly, "profile.detail": remote.Readonly, "settings.get": remote.Readonly,
 	"session.inspect": remote.Readonly, "session.watch": remote.Readonly, "session.result": remote.Readonly,
 	"session.proxies": remote.Readonly, "session.connections": remote.Readonly, "session.traffic": remote.Readonly,
+	"session.rules": remote.Readonly, "session.dnsQuery": remote.Operator,
 
 	"session.submit": remote.Operator, "session.setSystemProxy": remote.Operator,
 	"session.repairSystemProxy": remote.Operator, "session.delay": remote.Operator, "session.mode": remote.Operator,
@@ -114,6 +115,8 @@ var routeOperations = map[string]string{
 	"DELETE /v1/session/connections": "session.closeConnection",
 	"GET /v1/session/traffic":        "session.traffic",
 	"POST /v1/session/mode":          "session.mode",
+	"GET /v1/session/rules":          "session.rules",
+	"POST /v1/session/dns/query":     "session.dnsQuery",
 	"POST /v1/nodes/update":          "node.update",
 	"POST /v1/selections/set":        "selection.set",
 	"POST /v1/overrides/upsert":      "override.upsert",
