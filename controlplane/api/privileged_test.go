@@ -80,6 +80,9 @@ func (e *secretPrivEngine) Observe(context.Context) (session.Observation, error)
 
 func (e *secretPrivEngine) Select(context.Context, string, string) error { return nil }
 func (e *secretPrivEngine) Unpin(context.Context, string) error          { return nil }
+func (*secretPrivEngine) ProviderMembers(context.Context) (map[string][]string, error) {
+	return nil, nil
+}
 func (e *secretPrivEngine) ReconcileProviders(context.Context, session.Deployment) (session.ActivateResult, error) {
 	return session.ActivateResult{}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -78,24 +79,20 @@ func TestCopyDeploymentSharesNothing(t *testing.T) {
 // T29 ③: a pending choice of profile A survives a switch to profile B and
 // is applied when A is deployed again.
 func TestPendingOfAnotherProfileSurvivesASwitch(t *testing.T) {
-	f, p := &fakeEngine{}, &fakePersister{persistErr: errors.New("database is locked")}
+	f, p := &fakeEngine{}, &fakePersister{}
 	c := openTx(t, &memoryJournal{}, f, p)
 	start := startTx(t, c)
-	got := execute(t, c, txCommand("select", "select", start.Generation, Payload{Group: "Main", Member: "JP"}))
-	if _, ok := pending(c)["1:Main"]; !ok {
-		t.Fatalf("no pending entry: %+v", got)
-	}
-	p.persistErr, p.status = nil, PendingApplied
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
 	got = execute(t, c, txCommand("switch", "to-b", got.Generation, Payload{ProfileID: 2}))
-	if got.Status != Succeeded || len(p.applied) != 0 {
-		t.Fatalf("switching to B touched A's pending: %+v %+v", got, p.applied)
+	if got.Status != Succeeded || len(p.writes) != 0 {
+		t.Fatalf("switching to B touched A's pending: %+v %v", got, p.writes)
 	}
 	if _, ok := pending(c)["1:Main"]; !ok {
 		t.Fatal("A's pending entry was dropped by a switch to B")
 	}
 	got = execute(t, c, txCommand("switch", "to-a", got.Generation, Payload{ProfileID: 1}))
-	if got.Status != Succeeded || len(pending(c)) != 0 || len(p.applied) != 1 || p.applied[0].Intent.Member != "JP" || p.applied[0].CatalogRevision != "rev" {
-		t.Fatalf("A's pending was not applied before A compiled: %+v %+v", pending(c), p.applied)
+	if got.Status != Succeeded || len(pending(c)) != 0 || !slices.Equal(p.writes, []string{"1:Main=JP"}) {
+		t.Fatalf("A's pending was not applied before A compiled: %+v %v", pending(c), p.writes)
 	}
 }
 
@@ -115,11 +112,12 @@ func (j *jsonJournal) Save(_ context.Context, s State) (err error) {
 }
 
 // T30 ①: the journal keeps the deployment's identity and group order and
-// the pending entries with their catalog revision; a restart is a cold
+// the pending entries; a restart is a cold
 // start that releases the engine and keeps every pending entry.
 func TestJournalKeepsIdentityOrderAndPendingAcrossARestart(t *testing.T) {
 	j := &jsonJournal{}
-	f, p := &fakeEngine{}, &fakePersister{persistErr: errors.New("busy")}
+	f, p := &fakeEngine{}, &fakePersister{}
+	p.failWrites(errors.New("busy"))
 	identity := DeploymentIdentity{NodeIDByName: map[string]int64{"HK": 3}, GroupProviders: map[string][]string{"Main": {"sub"}},
 		Providers: map[string]ProviderMeta{"proxy:sub": {Kind: "proxy", Name: "sub", VehicleType: "http"}}}
 	planner := func(ctx context.Context, id int64) (Candidate, error) {
@@ -141,7 +139,6 @@ func TestJournalKeepsIdentityOrderAndPendingAcrossARestart(t *testing.T) {
 		t.Fatalf("journaled active = %+v", saved.Active)
 	}
 	// The process dies without stopping the engine.
-	p.status = PendingUnresolved
 	c2, err := Open(t.Context(), j, f, epoch, planner, p)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +148,7 @@ func TestJournalKeepsIdentityOrderAndPendingAcrossARestart(t *testing.T) {
 	if st.Active != nil || f.active != nil {
 		t.Fatalf("a restart left a deployment running: %+v", st.Active)
 	}
-	if e, ok := st.PendingSelectionSync["1:Main"]; !ok || e.CatalogRevision != "rev" || e.Intent.Member != "JP" || e.DeploymentID != "A" {
+	if e, ok := st.PendingSelectionSync["1:Main"]; !ok || e.Intent.Member != "JP" || string(e.MemberJSON) != `"JP"` {
 		t.Fatalf("restored pending = %+v", st.PendingSelectionSync)
 	}
 }

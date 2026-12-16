@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -47,6 +46,16 @@ func stored(t *testing.T, s *Store, profile int64) map[string]Selection {
 	return snap.Selections
 }
 
+// setSelection writes sel in the current epoch.
+func setSelection(t *testing.T, s *Store, profile int64, group string, sel *Selection) error {
+	t.Helper()
+	epoch, err := s.Epoch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.WriteSelection(t.Context(), profile, group, epoch, sel)
+}
+
 func TestRuntimeProxyMemberRoundTripsThroughSQLite(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "c.db")
@@ -56,12 +65,7 @@ func TestRuntimeProxyMemberRoundTripsThroughSQLite(t *testing.T) {
 	}
 	profile, _, _ := seedSelectionProfile(t, s)
 	ref := &RuntimeProxyRef{Group: "Main", Name: "sub-a 01", ProviderKind: "proxy", Provider: "sub-a"}
-	base, err := s.SelectionBase(t.Context(), profile, "Main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.WriteSelection(t.Context(), SelectionWrite{ProfileID: profile, Group: "Main",
-		Selection: &Selection{Member: Member{RuntimeProxy: ref}}, Base: base}); err != nil {
+	if err := setSelection(t, s, profile, "Main", &Selection{Member: Member{RuntimeProxy: ref}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -91,197 +95,61 @@ func TestMemberRequiresExactlyOneReference(t *testing.T) {
 	}
 }
 
-func TestWriteSelectionCAS(t *testing.T) {
+// The catalog keeps the last choice written: a write is refused only for
+// an earlier epoch, a node outside the profile or a missing profile.
+func TestWriteSelection(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
 	profile, own, foreign := seedSelectionProfile(t, s)
-	base, err := s.SelectionBase(ctx, profile, "Main")
-	if err != nil || base.Version != 0 {
-		t.Fatalf("base = %+v, %v", base, err)
-	}
-	sel := &Selection{Member: Member{Node: &own}}
-
-	// An offline edit between the runtime read and its write supersedes it.
-	if err := s.SetSelection(ctx, profile, "Main", Selection{Member: Member{Builtin: ptr("DIRECT")}}); err != nil {
+	direct := &Selection{Member: Member{Builtin: ptr("DIRECT")}}
+	if err := setSelection(t, s, profile, "Main", direct); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.WriteSelection(ctx, SelectionWrite{ProfileID: profile, Group: "Main", Selection: sel, Base: base}); !errors.Is(err, ErrSelectionSuperseded) {
-		t.Fatalf("stale write = %v, want superseded", err)
+	pin := &Selection{Member: Member{Node: &own}, Fixed: true}
+	if err := setSelection(t, s, profile, "Main", pin); err != nil {
+		t.Fatal(err)
 	}
-	if got := stored(t, s, profile)["Main"].Member.Builtin; got == nil || *got != "DIRECT" {
-		t.Fatalf("superseded write changed the newer choice: %+v", stored(t, s, profile))
+	if got := stored(t, s, profile)["Main"]; !reflect.DeepEqual(got, *pin) {
+		t.Fatalf("stored = %+v", got)
 	}
-
-	base, _ = s.SelectionBase(ctx, profile, "Main")
-	version, err := s.WriteSelection(ctx, SelectionWrite{ProfileID: profile, Group: "Main", Selection: sel, Base: base})
-	if err != nil || version != base.Version+1 {
-		t.Fatalf("write = %d, %v", version, err)
-	}
-
-	// A node of another profile is refused.
-	base, _ = s.SelectionBase(ctx, profile, "Main")
-	if _, err := s.WriteSelection(ctx, SelectionWrite{ProfileID: profile, Group: "Main", Selection: &Selection{Member: Member{Node: &foreign}}, Base: base}); !errors.Is(err, ErrInvalidEdit) {
+	if err := setSelection(t, s, profile, "Main", &Selection{Member: Member{Node: &foreign}}); !errors.Is(err, ErrInvalidEdit) {
 		t.Fatalf("foreign node = %v", err)
 	}
-
-	// A structure change refuses a write that read the older structure.
-	if _, err := s.writer.ExecContext(ctx, `UPDATE groups SET members_json='["x"]' WHERE profile_id=?`, profile); err != nil {
-		t.Fatal(err)
+	if err := setSelection(t, s, profile+100, "Main", direct); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing profile = %v", err)
 	}
-	if _, err := s.WriteSelection(ctx, SelectionWrite{ProfileID: profile, Group: "Main", Selection: sel, Base: base}); !errors.Is(err, ErrStructureMismatch) {
-		t.Fatalf("structure change = %v", err)
-	}
-
-	// A new epoch refuses it too and starts a fresh version space.
-	base, _ = s.SelectionBase(ctx, profile, "Main")
+	epoch, _ := s.Epoch(ctx)
 	if err := s.InvalidateInFlight(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.WriteSelection(ctx, SelectionWrite{ProfileID: profile, Group: "Main", Selection: sel, Base: base}); !errors.Is(err, ErrEpochMismatch) {
-		t.Fatalf("epoch change = %v", err)
+	if err := s.WriteSelection(ctx, profile, "Main", epoch, direct); !errors.Is(err, ErrEpochMismatch) {
+		t.Fatalf("earlier epoch = %v", err)
 	}
-	fresh, _ := s.SelectionBase(ctx, profile, "Main")
-	if fresh.Epoch != base.Epoch+1 || fresh.Version != 0 {
-		t.Fatalf("after a new epoch the base is %+v", fresh)
+	if got := stored(t, s, profile)["Main"]; !reflect.DeepEqual(got, *pin) {
+		t.Fatalf("a refused write changed the choice: %+v", got)
 	}
 }
 
-func TestDeleteStaleSelectionLeavesTombstone(t *testing.T) {
+// A choice whose group and node are gone can still be deleted.
+func TestDeleteAStaleSelection(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
 	profile, own, _ := seedSelectionProfile(t, s)
-	if err := s.SetSelection(ctx, profile, "Gone", Selection{Member: Member{Node: &own}}); err != nil {
+	if err := setSelection(t, s, profile, "Gone", &Selection{Member: Member{Node: &own}}); err != nil {
 		t.Fatal(err)
 	}
-	// The node and the group disappear; deleting the choice still works.
 	if _, err := s.writer.ExecContext(ctx, `DELETE FROM nodes WHERE id=?`, own); err != nil {
 		t.Fatal(err)
 	}
-	base, _ := s.SelectionBase(ctx, profile, "Gone")
-	version, err := s.WriteSelection(ctx, SelectionWrite{ProfileID: profile, Group: "Gone", Base: base})
-	if err != nil || version != base.Version+1 {
-		t.Fatalf("delete = %d, %v", version, err)
+	if err := setSelection(t, s, profile, "Gone", nil); err != nil {
+		t.Fatal(err)
 	}
 	if _, ok := stored(t, s, profile)["Gone"]; ok {
 		t.Fatal("the stale selection is still stored")
 	}
-	// A pending select that read the version before the delete cannot revive it.
-	result, err := s.ApplyPendingSelection(ctx, SelectionWrite{ProfileID: profile, Group: "Gone",
-		Selection: &Selection{Member: Member{Builtin: ptr("DIRECT")}}, Base: base})
-	if err != nil || result != PendingSuperseded {
-		t.Fatalf("pending after tombstone = %v, %v", result, err)
-	}
-}
-
-func TestApplyPendingSelection(t *testing.T) {
-	s := openTestStore(t)
-	ctx := t.Context()
-	profile, own, _ := seedSelectionProfile(t, s)
-	write := func(base SelectionBase, sel *Selection) SelectionWrite {
-		return SelectionWrite{ProfileID: profile, Group: "Main", Selection: sel, Base: base}
-	}
-	sel := &Selection{Member: Member{Node: &own}, Fixed: true}
-	apply := func(w SelectionWrite, want PendingResult) {
-		t.Helper()
-		got, err := s.ApplyPendingSelection(ctx, w)
-		if err != nil || got != want {
-			t.Fatalf("apply = %v, %v; want %v", got, err, want)
-		}
-	}
-	base, _ := s.SelectionBase(ctx, profile, "Main")
-	apply(write(base, sel), PendingApplied)
-	// Retrying the same write (its first commit was not observed) is idempotent.
-	apply(write(base, sel), PendingAlreadyApplied)
-	// Fixed is part of the value: the same member unfixed was not applied.
-	apply(write(base, &Selection{Member: sel.Member}), PendingSuperseded)
-	// A delete that already happened is idempotent as well.
-	base, _ = s.SelectionBase(ctx, profile, "Main")
-	apply(write(base, nil), PendingApplied)
-	apply(write(base, nil), PendingAlreadyApplied)
-	// A version this catalog never issued is left alone.
-	ahead := base
-	ahead.Version += 10
-	apply(write(ahead, sel), PendingUnresolved)
-	// A pending write from before a restore is obsolete.
-	if err := s.InvalidateInFlight(ctx); err != nil {
-		t.Fatal(err)
-	}
-	apply(write(base, sel), PendingObsolete)
-	// So is one for a changed structure or a deleted profile.
-	base, _ = s.SelectionBase(ctx, profile, "Main")
-	if _, err := s.writer.ExecContext(ctx, `UPDATE profiles SET primary_group='Main' WHERE id=?`, profile); err != nil {
-		t.Fatal(err)
-	}
-	apply(write(base, sel), PendingObsolete)
-	if _, err := s.writer.ExecContext(ctx, `DELETE FROM profiles WHERE id=?`, profile); err != nil {
-		t.Fatal(err)
-	}
-	apply(write(base, sel), PendingObsolete)
-}
-
-func TestProfileStructureRevisionScope(t *testing.T) {
-	s := openTestStore(t)
-	ctx := t.Context()
-	profile, own, foreign := seedSelectionProfile(t, s)
-	revision := func() string {
-		t.Helper()
-		var out string
-		if err := s.Read(ctx, func(tx *sql.Tx) error {
-			var err error
-			out, err = ProfileStructureRevision(ctx, tx, profile)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, err := s.writer.ExecContext(context.Background(), q, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	before := revision()
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{`UPDATE nodes SET last_delay_ms=12, last_tested_at=1, favorite=1 WHERE id=?`, []any{own}},
-		{`UPDATE profiles SET last_updated_at=5, info_upload=1, sort_order=9, name='renamed', url='http://x' WHERE id=?`, []any{profile}},
-		{`INSERT INTO selections(profile_id,group_name,member) VALUES(?,'Main','{"builtin":"DIRECT"}')`, []any{profile}},
-		{`UPDATE nodes SET remark='other profile' WHERE id=?`, []any{foreign}},
-		{`INSERT INTO overrides(name,scope,profile_id,kind,content,enabled) VALUES('off','profile',?,'yaml_merge','{}',0)`, []any{profile}},
-	} {
-		exec(q.sql, q.args...)
-		if after := revision(); after != before {
-			t.Fatalf("%s changed the structure revision", q.sql)
-		}
-	}
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{`UPDATE nodes SET remark='renamed' WHERE id=?`, []any{own}},
-		{`INSERT INTO group_additions(profile_id,group_name,member) VALUES(?,'Main','{"node":` + itoa(foreign) + `}')`, []any{profile}},
-		{`UPDATE nodes SET mihomo_spec='{"server":"b"}' WHERE id=?`, []any{foreign}},
-		{`INSERT INTO overrides(name,scope,kind,content) VALUES('g','global','yaml_merge','{}')`, nil},
-		{`INSERT INTO providers(profile_id,kind,name,spec_json,source) VALUES(?,'proxy','sub','{}','yaml')`, []any{profile}},
-	} {
-		exec(q.sql, q.args...)
-		after := revision()
-		if after == before {
-			t.Fatalf("%s did not change the structure revision", q.sql)
-		}
-		before = after
-	}
 }
 
 func ptr[T any](v T) *T { return &v }
-
-func itoa(v int64) string {
-	b, _ := CanonicalJSON(v)
-	return b
-}
 
 // T19: a refresh keeps every choice that is still valid: a node by its
 // stored ID, a Fixed pin, and a provider node by its runtime identity, even
@@ -318,7 +186,7 @@ rules: [MATCH,Main]
 		"Dyn":  {Member: Member{RuntimeProxy: &RuntimeProxyRef{Group: "Dyn", Name: "remote 01", ProviderKind: "proxy", Provider: "sub-a"}}},
 	}
 	for group, sel := range want {
-		if err := s.SetSelection(ctx, id, group, sel); err != nil {
+		if err := setSelection(t, s, id, group, &sel); err != nil {
 			t.Fatalf("%s: %v", group, err)
 		}
 	}

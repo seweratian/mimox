@@ -50,8 +50,8 @@ func TestLibraryPickerKeepsBorrowedPolicyAndAllPicks(t *testing.T) {
 		if err != nil || r.Error != nil || len(r.Nodes) != 2 || len(r.Rules) != 2 || len(asMap(r.Config["rule-providers"])) != 1 || r.PreferredNode != "JP" {
 			t.Fatalf("compiled %v %v %v %v %v", err, r.Error, r.Nodes, r.Rules, r.PreferredNode)
 		}
-		if r.PrimaryGroup != "" || r.PrimaryGroupStatus != PrimaryGroupUnset {
-			t.Fatalf("borrow:* library must not guess primary group, got %q (%q)", r.PrimaryGroup, r.PrimaryGroupStatus)
+		if r.PrimaryGroup != "Main" || r.PrimaryGroupStatus != PrimaryGroupAuto {
+			t.Fatalf("borrow:* library primary group = %q (%q), want the MATCH target Main (auto)", r.PrimaryGroup, r.PrimaryGroupStatus)
 		}
 		opts := r.SelectorOptions()
 		if len(opts["Main"]) != 2 {
@@ -74,7 +74,8 @@ func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
 		t.Fatalf("expected template primary %q (bound), got %q (%q)", policy.TemplatePrimaryGroup, r.PrimaryGroup, r.PrimaryGroupStatus)
 	}
 	// If an override replaces the template groups so TemplatePrimaryGroup no
-	// longer exists as a select group, PrimaryGroup must become unset.
+	// longer exists as a select group, the bound template group is not kept;
+	// the overridden MATCH target is shown as automatic.
 	snap.Overrides = []catalog.Override{{
 		ID:      1,
 		Kind:    "yaml_merge",
@@ -88,8 +89,8 @@ func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
 		}
 		t.Fatalf("compile overridden library template: err=%v reject=%q", err, msg)
 	}
-	if r2.PrimaryGroup != "" || r2.PrimaryGroupStatus != PrimaryGroupUnset {
-		t.Fatalf("expected empty/unset PrimaryGroup when override removes %q, got %q (%q)", policy.TemplatePrimaryGroup, r2.PrimaryGroup, r2.PrimaryGroupStatus)
+	if r2.PrimaryGroup != "CustomOnly" || r2.PrimaryGroupStatus != PrimaryGroupAuto {
+		t.Fatalf("expected CustomOnly (auto) when an override removes %q, got %q (%q)", policy.TemplatePrimaryGroup, r2.PrimaryGroup, r2.PrimaryGroupStatus)
 	}
 }
 

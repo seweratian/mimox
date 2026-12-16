@@ -278,3 +278,32 @@ func TestReadyBudget(t *testing.T) {
 		t.Fatal("a budget over 180s was accepted")
 	}
 }
+
+// T10b/T10c/T10d: a runtime proxy is replayed by name only once every
+// provider of its group has loaded and exactly one of them holds the name,
+// the recorded one if any; it is never moved to another provider silently.
+func TestRuntimeSourceDecidesByTheProvidersThatHoldTheName(t *testing.T) {
+	loaded := map[string]ProviderStatus{"a": {Members: []string{"JP01"}}, "b": {Members: []string{"JP01", "HK01"}}, "c": {Members: []string{"US01"}}}
+	for _, tc := range []struct {
+		name      string
+		providers []string
+		intent    session.SelectionIntent
+		code      string
+		reason    string
+	}{
+		{"one source", []string{"a", "c"}, session.SelectionIntent{Member: "JP01", Provider: "a"}, "", ""},
+		{"one source, none recorded", []string{"a", "c"}, session.SelectionIntent{Member: "JP01"}, "", ""},
+		{"two sources", []string{"a", "b"}, session.SelectionIntent{Member: "JP01"}, "SelectionStale", "ambiguous"},
+		{"the recorded one and another", []string{"a", "b"}, session.SelectionIntent{Member: "JP01", Provider: "a"}, "SelectionStale", "ambiguous"},
+		{"recorded provider no longer holds it", []string{"b", "c"}, session.SelectionIntent{Member: "JP01", Provider: "a"}, "SelectionStale", "member_missing"},
+		{"a provider still loading", []string{"a", "d"}, session.SelectionIntent{Member: "JP01"}, "ProviderFailed", "provider_initial_failed"},
+	} {
+		code, reason, _ := runtimeSource(loaded, tc.providers, tc.intent)
+		if code != tc.code || reason != tc.reason {
+			t.Errorf("%s = %q %q, want %q %q", tc.name, code, reason, tc.code, tc.reason)
+		}
+	}
+	if _, _, waiting := runtimeSource(loaded, []string{"a", "d"}, session.SelectionIntent{Member: "JP01"}); !reflect.DeepEqual(waiting, []string{session.ProviderKey("proxy", "d")}) {
+		t.Errorf("waiting = %v", waiting)
+	}
+}

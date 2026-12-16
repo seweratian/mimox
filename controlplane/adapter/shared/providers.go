@@ -14,6 +14,21 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
+// ProviderMembers lists the proxy names each proxy provider holds.
+func ProviderMembers(ctx context.Context, c interface {
+	Providers(ctx context.Context, kind string) (map[string]ProviderStatus, error)
+}) (map[string][]string, error) {
+	loaded, err := c.Providers(ctx, "proxy")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(loaded))
+	for name, status := range loaded {
+		out[name] = status.Members
+	}
+	return out, nil
+}
+
 // ProviderStatus is one provider as the engine reports it.
 type ProviderStatus struct {
 	// VehicleType is lowercase here, and only here: "http", "file",

@@ -266,7 +266,8 @@ func (d *testDriver) Select(_ context.Context, group, member string) error {
 	d.active.Selections[group] = session.SelectionIntent{Member: member}
 	return nil
 }
-func (d *testDriver) Unpin(context.Context, string) error { return nil }
+func (d *testDriver) Unpin(context.Context, string) error                        { return nil }
+func (*testDriver) ProviderMembers(context.Context) (map[string][]string, error) { return nil, nil }
 func (d *testDriver) ReconcileProviders(_ context.Context, p session.Deployment) (session.ActivateResult, error) {
 	return session.ActivateResult{Warnings: p.SelectionWarnings}, nil
 }

@@ -115,7 +115,8 @@ func (e *orderedEngine) Observe(ctx context.Context) (Observation, error) {
 func (e *orderedEngine) Select(ctx context.Context, g, m string) error {
 	return e.inner.Select(ctx, g, m)
 }
-func (e *orderedEngine) Unpin(ctx context.Context, g string) error { return e.inner.Unpin(ctx, g) }
+func (e *orderedEngine) Unpin(ctx context.Context, g string) error                  { return e.inner.Unpin(ctx, g) }
+func (*orderedEngine) ProviderMembers(context.Context) (map[string][]string, error) { return nil, nil }
 func (e *orderedEngine) ReconcileProviders(ctx context.Context, d Deployment) (ActivateResult, error) {
 	return e.inner.ReconcileProviders(ctx, d)
 }

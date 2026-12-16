@@ -546,7 +546,11 @@ func (g *generation) resolveSelections(selections map[string]catalog.Selection) 
 			g.out.StaleSelections = append(g.out.StaleSelections, StaleSelection{Group: group, Member: label, Fixed: sel.Fixed, Reason: reason})
 			continue
 		}
-		g.out.Selections[group] = SelectionIntent{Member: name, Fixed: sel.Fixed}
+		intent := SelectionIntent{Member: name, Fixed: sel.Fixed}
+		if ref := sel.Member.RuntimeProxy; ref != nil {
+			intent.Runtime, intent.Provider = true, ref.Provider
+		}
+		g.out.Selections[group] = intent
 	}
 }
 

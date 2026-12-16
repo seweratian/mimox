@@ -346,7 +346,7 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 	}
 	options := compiled.SelectorOptions()
 	primary := ""
-	if compiled.PrimaryGroupStatus == compiler.PrimaryGroupBound {
+	if compiled.PrimaryGroupStatus == compiler.PrimaryGroupBound || compiled.PrimaryGroupStatus == compiler.PrimaryGroupAuto {
 		primary = compiled.PrimaryGroup
 	}
 	return session.Candidate{
@@ -368,7 +368,7 @@ func staleWarnings(stale []compiler.StaleSelection) []session.SelectionWarning {
 func intents(in map[string]compiler.SelectionIntent) map[string]session.SelectionIntent {
 	out := make(map[string]session.SelectionIntent, len(in))
 	for group, intent := range in {
-		out[group] = session.SelectionIntent{Member: intent.Member, Fixed: intent.Fixed}
+		out[group] = session.SelectionIntent{Member: intent.Member, Fixed: intent.Fixed, Runtime: intent.Runtime, Provider: intent.Provider}
 	}
 	return out
 }

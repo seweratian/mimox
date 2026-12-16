@@ -18,6 +18,8 @@ type memoryJournal struct {
 	state State
 	// saveErr fails every save while set.
 	saveErr error
+	// frozen drops every later save, as a process killed here would.
+	frozen bool
 }
 
 func (m *memoryJournal) Load(context.Context) (State, error) {
@@ -31,7 +33,11 @@ func (m *memoryJournal) Save(_ context.Context, s State) error {
 	if m.saveErr != nil {
 		return m.saveErr
 	}
+	if m.frozen {
+		return nil
+	}
 	s.Records = slices.Clone(s.Records)
+	s.PendingSelectionSync = maps.Clone(s.PendingSelectionSync)
 	m.state = s
 	return nil
 }
@@ -52,6 +58,12 @@ type fakeEngine struct {
 	// selectFault, when set, decides whether a select lands and what
 	// the request returns, like a Fallback select that times out.
 	selectFault func(group string) (applied bool, err error)
+	// members gives groups other members than fakeMembers; its groups run
+	// as Selectors unless types says otherwise.
+	members map[string][]string
+	// providers are what ProviderMembers reports, or providersErr fails it.
+	providers    map[string][]string
+	providersErr error
 }
 
 // fakeMembers are the members of every fake group; Main always runs.
@@ -101,8 +113,12 @@ func (f *fakeEngine) Observe(context.Context) (Observation, error) {
 		return Observation{}, nil
 	}
 	groups := map[string]ObservedGroup{}
-	for _, name := range append(slices.Collect(maps.Keys(f.active.Selections)), append(slices.Collect(maps.Keys(f.types)), "Main")...) {
+	names := append(slices.Collect(maps.Keys(f.active.Selections)), slices.Collect(maps.Keys(f.types))...)
+	for _, name := range append(append(names, slices.Collect(maps.Keys(f.members))...), "Main") {
 		g := ObservedGroup{Type: "Selector", All: fakeMembers}
+		if all, ok := f.members[name]; ok {
+			g.All = all
+		}
 		if t := f.types[name]; t != "" {
 			g.Type = t
 		}
@@ -140,6 +156,11 @@ func (f *fakeEngine) Unpin(_ context.Context, group string) error {
 	delete(f.active.Selections, group)
 	return nil
 }
+func (f *fakeEngine) ProviderMembers(context.Context) (map[string][]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.providers, f.providersErr
+}
 func (f *fakeEngine) ReconcileProviders(_ context.Context, d Deployment) (ActivateResult, error) {
 	return ActivateResult{Warnings: d.SelectionWarnings}, nil
 }
@@ -153,78 +174,75 @@ func (f *fakeEngine) Stop(context.Context) error {
 	return nil
 }
 
-// fakePersister keeps per-group selection versions like the catalog.
+// fakePersister is a catalog of saved choices keyed like pending entries.
+// A member is stored as its JSON name.
 type fakePersister struct {
-	mu       sync.Mutex
-	versions map[string]int64
-	saved    map[string]SelectionIntent
-	applied  []PendingSelectionEntry
-	// persistErr fails the next writes; prepare runs inside each prepare.
-	persistErr error
-	prepare    func()
-	applyErr   error
-	status     PendingApplyStatus
+	mu      sync.Mutex
+	saved   map[string]SelectionIntent
+	writes  []string // "<key>=<member>" in order, "<key>=" for a delete
+	sources map[string][]string
+	// writeErr, when set, decides each write before it is stored.
+	writeErr func(profileID int64, group string) error
+	// frozen drops every later write, as a process killed here would.
+	frozen bool
+	// afterWrite runs once a write is stored.
+	afterWrite func(key, member string)
 }
 
-func (p *fakePersister) snapshot(dep Deployment, group string, member []byte) SelectionSnapshot {
+func (p *fakePersister) Member(_ Deployment, group, member string, sources []string) (json.RawMessage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return SelectionSnapshot{CatalogEpoch: 1, CatalogRevision: "rev", BaseSelectionVersion: p.versions[pendingKey(dep.ProfileID, group)], MemberJSON: member}
-}
-func (p *fakePersister) PrepareSelect(_ context.Context, dep Deployment, group, member string) (SelectionSnapshot, error) {
-	snap := p.snapshot(dep, group, []byte(`{"builtin":"`+member+`"}`))
-	if p.prepare != nil {
-		p.prepare()
+	if p.sources == nil {
+		p.sources = map[string][]string{}
 	}
-	return snap, nil
+	p.sources[group] = sources
+	return json.Marshal(member)
 }
-func (p *fakePersister) PrepareUnpin(_ context.Context, dep Deployment, group string) (SelectionSnapshot, error) {
-	snap := p.snapshot(dep, group, nil)
-	if p.prepare != nil {
-		p.prepare()
-	}
-	return snap, nil
-}
-func (p *fakePersister) write(dep Deployment, group string, snap SelectionSnapshot, intent *SelectionIntent) (int64, error) {
+func (p *fakePersister) Write(_ context.Context, profileID int64, group string, _ Counter, member json.RawMessage, fixed bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.persistErr != nil {
-		return 0, p.persistErr
+	if p.writeErr != nil {
+		if err := p.writeErr(profileID, group); err != nil {
+			return err
+		}
 	}
-	key := pendingKey(dep.ProfileID, group)
-	if p.versions[key] != snap.BaseSelectionVersion {
-		return 0, ErrSelectionSuperseded
+	if p.frozen {
+		return nil
 	}
-	if p.versions == nil {
-		p.versions, p.saved = map[string]int64{}, map[string]SelectionIntent{}
+	if p.saved == nil {
+		p.saved = map[string]SelectionIntent{}
 	}
-	p.versions[key]++
-	if intent == nil {
+	key := pendingKey(profileID, group)
+	if member == nil {
 		delete(p.saved, key)
-	} else {
-		p.saved[key] = *intent
+		p.writes = append(p.writes, key+"=")
+		return nil
 	}
-	return p.versions[key], nil
+	var name string
+	if err := json.Unmarshal(member, &name); err != nil {
+		return ErrSelectionRejected
+	}
+	p.saved[key] = SelectionIntent{Member: name, Fixed: fixed}
+	p.writes = append(p.writes, key+"="+name)
+	if p.afterWrite != nil {
+		p.afterWrite(key, name)
+	}
+	return nil
 }
-func (p *fakePersister) PersistSelection(_ context.Context, dep Deployment, group string, snap SelectionSnapshot, intent SelectionIntent) (int64, error) {
-	return p.write(dep, group, snap, &intent)
-}
-func (p *fakePersister) DeleteSelection(_ context.Context, dep Deployment, group string, snap SelectionSnapshot) (int64, error) {
-	return p.write(dep, group, snap, nil)
-}
-func (p *fakePersister) ApplyPending(_ context.Context, e PendingSelectionEntry) (PendingApplyStatus, error) {
+func (p *fakePersister) savedOf(profileID int64, group string) (SelectionIntent, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.applied = append(p.applied, e)
-	return p.status, p.applyErr
+	intent, ok := p.saved[pendingKey(profileID, group)]
+	return intent, ok
 }
-func (p *fakePersister) bump(profile int64, group string) {
+func (p *fakePersister) failWrites(err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.versions == nil {
-		p.versions, p.saved = map[string]int64{}, map[string]SelectionIntent{}
+	if err == nil {
+		p.writeErr = nil
+		return
 	}
-	p.versions[pendingKey(profile, group)]++
+	p.writeErr = func(int64, string) error { return err }
 }
 
 func newSession(t *testing.T, j *memoryJournal, f *fakeEngine, epoch *atomic.Int64) (*Coordinator, *atomic.Int64) {

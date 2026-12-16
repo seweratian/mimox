@@ -7,15 +7,19 @@ import (
 	"testing"
 )
 
-func TestPreferExitNeverWalksNestedSelectors(t *testing.T) {
+// PreferExit sets every Selector on the shortest path from the primary
+// group to the picked node, and nothing off it.
+func TestPreferExitWalksTheShortestSelectorPath(t *testing.T) {
 	plan := Candidate{PrimaryGroup: "Main", PreferredNode: "JP", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"Main", "US", "JP"}}, Selections: map[string]SelectionIntent{"Video": {Member: "DIRECT"}}}
 	plan.PreferExit()
-	want := map[string]SelectionIntent{"Video": {Member: "DIRECT"}}
-	if !reflect.DeepEqual(plan.Selections, want) {
-		t.Fatalf("PreferExit walked into a nested Selector: %+v", plan.Selections)
+	want := map[string]SelectionIntent{"Video": {Member: "DIRECT"}, "Region": {Member: "JP"}, "Main": {Member: "Region"}}
+	if !reflect.DeepEqual(plan.Selections, want) || len(plan.Warnings) != 0 {
+		t.Fatalf("PreferExit = %+v, warnings %+v", plan.Selections, plan.Warnings)
 	}
-	if want := []SelectionWarning{{Group: "Main", Member: "JP", Code: "PreferredNodeUnapplied", Reason: "not_direct_member"}}; !reflect.DeepEqual(plan.Warnings, want) {
-		t.Fatalf("warnings = %+v", plan.Warnings)
+	plan = Candidate{PrimaryGroup: "Main", PreferredNode: "SG", SelectorOptions: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"US"}}}
+	plan.PreferExit()
+	if len(plan.Selections) != 0 || !reflect.DeepEqual(plan.Warnings, []SelectionWarning{{Group: "Main", Member: "SG", Code: "PreferredNodeUnapplied", Reason: "not_reachable"}}) {
+		t.Fatalf("unreachable PreferExit = %+v, warnings %+v", plan.Selections, plan.Warnings)
 	}
 }
 

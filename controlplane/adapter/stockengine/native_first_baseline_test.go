@@ -349,11 +349,13 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T21_B3_no_primary_group_guessing", func(t *testing.T) {
-		for _, fixture := range []string{"01_yukihasu_sanitized.yaml", "02_nested_groups_all_types.yaml"} {
+	// T12a on real subscriptions: with no primary group saved, the target of
+	// the first MATCH rule is shown as automatic, and nothing else is guessed.
+	t.Run("T21_B3_primary_group_is_the_MATCH_target", func(t *testing.T) {
+		for fixture, want := range map[string]string{"01_yukihasu_sanitized.yaml": "🐟 漏网之鱼", "02_nested_groups_all_types.yaml": "Main"} {
 			_, _, _, compiled := importAndCompileFixture(t, fixture)
-			if compiled.PrimaryGroup != "" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
-				t.Fatalf("%s must never guess a primary group, got %q (%q)", fixture, compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
+			if compiled.PrimaryGroup != want || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
+				t.Fatalf("%s primary group = %q (%q), want %q (auto)", fixture, compiled.PrimaryGroup, compiled.PrimaryGroupStatus, want)
 			}
 		}
 	})
@@ -380,7 +382,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 				t.Fatalf("selector %q: %v, written as %v", g.Name, options[g.Name], g.Proxies)
 			}
 		}
-		if selectors < 2 || len(options) != selectors || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
+		if selectors < 2 || len(options) != selectors || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
 			t.Fatalf("%d selectors written, %d compiled, primary %q", selectors, len(options), compiled.PrimaryGroupStatus)
 		}
 	})

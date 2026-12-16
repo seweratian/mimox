@@ -223,7 +223,7 @@ rules: ["MATCH,Main"]
 	var preview previewView
 	request := ProfileRequest{ProfileID: profile.ID}
 	body := call(t, srv, "POST", "/v1/compile/preview", request, 200, &preview)
-	if strings.Contains(string(body), "private.invalid") || len(preview.Nodes) != 2 || len(preview.PolicyGroups) != 1 || preview.Primary != "" || preview.PolicyGroups[0].Current != "DIRECT" {
+	if strings.Contains(string(body), "private.invalid") || len(preview.Nodes) != 2 || len(preview.PolicyGroups) != 1 || preview.Primary != "Main" || preview.PolicyGroups[0].Current != "DIRECT" {
 		t.Fatalf("invalid initial preview: primary=%q groups=%+v", preview.Primary, preview.PolicyGroups)
 	}
 	call(t, srv, "POST", "/v1/selections/set", map[string]any{"profileId": profile.ID, "group": "Main", "member": map[string]any{"node": preview.Nodes[1].ID}}, 200, nil)

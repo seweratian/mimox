@@ -441,7 +441,11 @@ dns: {enable: false}
 		t.Fatal(err)
 	}
 	group, member := "Main", node
-	if err := s.SetSelection(ctx, id, group, catalog.Selection{Member: catalog.Member{Node: &member}, Fixed: true}); err != nil {
+	epoch, err := s.Epoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteSelection(ctx, id, group, epoch, &catalog.Selection{Member: catalog.Member{Node: &member}, Fixed: true}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := archive.Export(ctx, s, archive.Options{})

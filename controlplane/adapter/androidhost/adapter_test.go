@@ -1141,18 +1141,9 @@ func TestPrepareNeverAutoWritesGlobalSelection(t *testing.T) {
 // nopPersister accepts every selection write without a catalog.
 type nopPersister struct{}
 
-func (nopPersister) PrepareSelect(context.Context, session.Deployment, string, string) (session.SelectionSnapshot, error) {
-	return session.SelectionSnapshot{}, nil
+func (nopPersister) Member(session.Deployment, string, string, []string) (json.RawMessage, error) {
+	return json.RawMessage(`{}`), nil
 }
-func (nopPersister) PrepareUnpin(context.Context, session.Deployment, string) (session.SelectionSnapshot, error) {
-	return session.SelectionSnapshot{}, nil
-}
-func (nopPersister) PersistSelection(context.Context, session.Deployment, string, session.SelectionSnapshot, session.SelectionIntent) (int64, error) {
-	return 1, nil
-}
-func (nopPersister) DeleteSelection(context.Context, session.Deployment, string, session.SelectionSnapshot) (int64, error) {
-	return 1, nil
-}
-func (nopPersister) ApplyPending(context.Context, session.PendingSelectionEntry) (session.PendingApplyStatus, error) {
-	return session.PendingApplied, nil
+func (nopPersister) Write(context.Context, int64, string, session.Counter, json.RawMessage, bool) error {
+	return nil
 }

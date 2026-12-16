@@ -389,13 +389,12 @@ rules:
 	}
 
 	// Saved as the session's persister does: the profile's node by its ID.
-	base, err := store.SelectionBase(ctx, profileID, "GLOBAL")
+	epoch, err := store.Epoch(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	local := compiled.NodeIDByName["Local"]
-	if _, err := store.WriteSelection(ctx, catalog.SelectionWrite{ProfileID: profileID, Group: "GLOBAL",
-		Selection: &catalog.Selection{Member: catalog.Member{Node: &local}}, Base: base}); err != nil {
+	if err := store.WriteSelection(ctx, profileID, "GLOBAL", epoch, &catalog.Selection{Member: catalog.Member{Node: &local}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := adapter.Stop(ctx); err != nil {

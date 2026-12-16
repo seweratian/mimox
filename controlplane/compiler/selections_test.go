@@ -41,7 +41,7 @@ func TestResolveSelectionsKeepsStaleChoices(t *testing.T) {
 	if err != nil || r.Error != nil {
 		t.Fatalf("compile: %v %v", err, r.Error)
 	}
-	wantIntents := map[string]SelectionIntent{"Auto": {Member: "HK", Fixed: true}, "Sub": {Member: "sub-01"}}
+	wantIntents := map[string]SelectionIntent{"Auto": {Member: "HK", Fixed: true}, "Sub": {Member: "sub-01", Runtime: true}}
 	if !reflect.DeepEqual(r.Selections, wantIntents) {
 		t.Fatalf("selections = %+v, want %+v", r.Selections, wantIntents)
 	}
@@ -105,11 +105,12 @@ func TestRuntimeProxyKeepsItsProvider(t *testing.T) {
 		use       []any
 		selection catalog.Selection
 		stale     string
+		provider  string
 	}{
-		{"same provider", []any{"a"}, fromA, ""},
-		{"source changed to B", []any{"b"}, fromA, "provider_changed"},
-		{"B added beside A", []any{"a", "b"}, fromA, ""},
-		{"no recorded provider", []any{"b"}, byName, ""},
+		{"same provider", []any{"a"}, fromA, "", "a"},
+		{"source changed to B", []any{"b"}, fromA, "provider_changed", ""},
+		{"B added beside A", []any{"a", "b"}, fromA, "", "a"},
+		{"no recorded provider", []any{"b"}, byName, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := selectionSnapshot(map[string]catalog.Selection{"Sub": tc.selection})
@@ -123,7 +124,7 @@ func TestRuntimeProxyKeepsItsProvider(t *testing.T) {
 				t.Fatalf("compile: %v %v", err, r.Error)
 			}
 			if tc.stale == "" {
-				if r.Selections["Sub"] != (SelectionIntent{Member: "JP01"}) || len(r.StaleSelections) != 0 {
+				if r.Selections["Sub"] != (SelectionIntent{Member: "JP01", Runtime: true, Provider: tc.provider}) || len(r.StaleSelections) != 0 {
 					t.Fatalf("selections %+v, stale %+v", r.Selections, r.StaleSelections)
 				}
 				return
@@ -133,5 +134,49 @@ func TestRuntimeProxyKeepsItsProvider(t *testing.T) {
 				t.Fatalf("selections %+v, stale %+v", r.Selections, r.StaleSelections)
 			}
 		})
+	}
+}
+
+// T12a/T12b: with no primary group saved, the direct target of the first
+// top-level MATCH rule is shown as automatic when it is a select group;
+// DIRECT, an automatic group, a missing group or no MATCH leave it unset;
+// a saved group that is gone stays missing and is never replaced.
+func TestPrimaryGroupFromTheFirstMatch(t *testing.T) {
+	gone := "Gone"
+	for _, tc := range []struct {
+		name   string
+		saved  *string
+		rules  []string
+		group  string
+		status string
+	}{
+		{"select target", nil, []string{"MATCH,Main"}, "Main", PrimaryGroupAuto},
+		{"lowercase match", nil, []string{" match , Main "}, "Main", PrimaryGroupAuto},
+		{"DIRECT", nil, []string{"MATCH,DIRECT"}, "", PrimaryGroupUnset},
+		{"url-test target", nil, []string{"MATCH,Auto"}, "", PrimaryGroupUnset},
+		{"missing target", nil, []string{"MATCH,Nowhere"}, "", PrimaryGroupUnset},
+		{"no MATCH", nil, []string{"DOMAIN,example.invalid,Main"}, "", PrimaryGroupUnset},
+		{"only the first MATCH", nil, []string{"MATCH,DIRECT", "MATCH,Main"}, "", PrimaryGroupUnset},
+		{"saved and deleted", &gone, []string{"MATCH,Main"}, "Gone", PrimaryGroupMissing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := selectionSnapshot(nil)
+			snap.Profile.PrimaryGroup = tc.saved
+			snap.Layers.Rules = tc.rules
+			r, err := Compile(t.Context(), snap, Options{})
+			if err != nil || r.Error != nil {
+				t.Fatalf("compile: %v %v", err, r.Error)
+			}
+			if r.PrimaryGroup != tc.group || r.PrimaryGroupStatus != tc.status {
+				t.Fatalf("primary = %q (%q), want %q (%q)", r.PrimaryGroup, r.PrimaryGroupStatus, tc.group, tc.status)
+			}
+		})
+	}
+	// An override that changes the first MATCH decides.
+	snap := selectionSnapshot(nil)
+	snap.Overrides = []catalog.Override{{ID: 1, Kind: "yaml_merge", Content: "rules:\n  - MATCH,Sub\n"}}
+	r, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r.Error != nil || r.PrimaryGroup != "Sub" || r.PrimaryGroupStatus != PrimaryGroupAuto {
+		t.Fatalf("overridden MATCH: %v %v %q (%q)", err, r.Error, r.PrimaryGroup, r.PrimaryGroupStatus)
 	}
 }

@@ -63,24 +63,23 @@ func TestPhase2PreferExitPrimaryAndBorrowLibrarySemantics(t *testing.T) {
 		}
 	})
 
-	// Phase 3 leftover A: an unbound primary group is never inferred, even
-	// when only one Selector contains the node.
-	for name, options := range map[string]map[string][]string{
-		"single containing selector":   {"国内直连": {"DIRECT", "代理出口"}, "代理出口": {"自动测速", "Own-JP", "DIRECT"}},
-		"several containing selectors": {"出口A": {"DIRECT", "Own-JP"}, "出口B": {"DIRECT", "Own-JP"}},
-	} {
-		t.Run("unbound borrow library warns: "+name, func(t *testing.T) {
-			c := Candidate{PreferredNode: "Own-JP", SelectorOptions: options}
-			c.PreferExit()
-			if len(c.Selections) != 0 {
-				t.Fatalf("unbound borrow must not guess a group: got %v", c.Selections)
-			}
-			want := []SelectionWarning{{Member: "Own-JP", Code: "PreferredNodeUnapplied", Reason: "primary_unbound"}}
-			if !reflect.DeepEqual(c.Warnings, want) {
-				t.Fatalf("warnings = %+v, want %+v", c.Warnings, want)
-			}
-		})
-	}
+	// Without a primary group, the one Selector that holds the node
+	// directly is used; several are never guessed between.
+	t.Run("unbound borrow library uses the one direct holder", func(t *testing.T) {
+		c := Candidate{PreferredNode: "Own-JP", SelectorOptions: map[string][]string{"国内直连": {"DIRECT", "代理出口"}, "代理出口": {"自动测速", "Own-JP", "DIRECT"}}}
+		c.PreferExit()
+		if want := map[string]SelectionIntent{"代理出口": {Member: "Own-JP"}}; !reflect.DeepEqual(c.Selections, want) || len(c.Warnings) != 0 {
+			t.Fatalf("PreferExit = %v, warnings %+v", c.Selections, c.Warnings)
+		}
+	})
+	t.Run("unbound borrow library warns between several holders", func(t *testing.T) {
+		c := Candidate{PreferredNode: "Own-JP", SelectorOptions: map[string][]string{"出口A": {"DIRECT", "Own-JP"}, "出口B": {"DIRECT", "Own-JP"}}}
+		c.PreferExit()
+		want := []SelectionWarning{{Member: "Own-JP", Code: "PreferredNodeAmbiguous", Reason: "ambiguous"}}
+		if len(c.Selections) != 0 || !reflect.DeepEqual(c.Warnings, want) {
+			t.Fatalf("PreferExit = %v, warnings %+v", c.Selections, c.Warnings)
+		}
+	})
 }
 
 func TestPhase2CopyDeploymentDeepClonesGroupOrder(t *testing.T) {

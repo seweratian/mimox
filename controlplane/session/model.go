@@ -40,9 +40,12 @@ type Request struct {
 
 // Payload describes the desired profile, capture intent or online group change.
 type Payload struct {
-	ProfileID   Counter           `json:"profileId,omitempty"`
-	Group       string            `json:"group,omitempty"`
-	Member      string            `json:"member,omitempty"`
+	ProfileID Counter `json:"profileId,omitempty"`
+	Group     string  `json:"group,omitempty"`
+	Member    string  `json:"member,omitempty"`
+	// Path selects Member, which may sit in a nested group of Group, by
+	// switching every group on the shortest path from Group down to it.
+	Path        bool              `json:"path,omitempty"`
 	SystemProxy *bool             `json:"systemProxy,omitempty"`
 	Action      string            `json:"action,omitempty"`
 	Privileged  *PrivilegedIntent `json:"privileged,omitempty"`
@@ -59,6 +62,11 @@ type Inbounds struct {
 type SelectionIntent struct {
 	Member string `json:"member"`
 	Fixed  bool   `json:"fixed,omitempty"`
+	// Runtime marks a proxy a provider loads at run time, and Provider the
+	// one proxy provider it was chosen from, when that was known. Only a
+	// compiled choice carries them; what the engine shows does not.
+	Runtime  bool   `json:"runtime,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // UnmarshalJSON also reads the bare member string of older journals as a
@@ -80,12 +88,15 @@ type SelectionWarning struct {
 	Group  string `json:"group"`
 	Member string `json:"member"`
 	Fixed  bool   `json:"fixed,omitempty"`
-	// Code is SelectionStale, ProviderFailed or PreferredNodeUnapplied.
+	// Code is SelectionStale, ProviderFailed, PreferredNodeUnapplied,
+	// PreferredNodeAmbiguous, PendingSelectionUnsynced or
+	// PendingSelectionDiscarded.
 	Code string `json:"code"`
 	// Reason is group_missing, node_deleted, member_missing, not_selectable,
 	// fixed_unhealthy, provider_initial_failed, provider_update_failed,
-	// provider_update_in_flight, primary_unbound, not_direct_member,
-	// runtime_changed or provider_changed.
+	// provider_update_in_flight, primary_unbound, not_reachable, ambiguous,
+	// runtime_changed, provider_changed, catalog_unavailable or
+	// selection_rejected.
 	Reason string `json:"reason"`
 	// PendingProviders are "<kind>:<name>" keys, such as "proxy:sub-a".
 	PendingProviders []string `json:"pendingProviders,omitempty"`
@@ -218,62 +229,44 @@ type EngineAdapter interface {
 	// ReconcileProviders updates the providers MimoX may update and replays
 	// the choices that waited for them.
 	ReconcileProviders(ctx context.Context, d Deployment) (ActivateResult, error)
+	// ProviderMembers lists the proxy names each loaded proxy provider holds.
+	ProviderMembers(context.Context) (map[string][]string, error)
 	Stop(context.Context) error
 }
 
-// Selection persistence errors that mean another write won: never retried.
+// Selection writes the catalog refuses for good: a retry never succeeds.
 var (
-	ErrSelectionSuperseded     = errors.New("a newer selection was saved")
-	ErrEpochMismatch           = errors.New("the catalog epoch changed")
-	ErrCatalogRevisionMismatch = errors.New("the profile structure changed")
-	// ErrSelectionRejected is a choice the catalog refuses to store.
+	ErrEpochMismatch = errors.New("the catalog epoch changed")
+	// ErrSelectionRejected is a choice the catalog refuses to store, such as
+	// a node that was deleted or a profile that is gone.
 	ErrSelectionRejected = errors.New("the catalog refused the selection")
 )
 
-// SelectionSnapshot is read from the catalog before the engine is touched.
-type SelectionSnapshot struct {
-	CatalogEpoch         Counter         `json:"catalogEpoch"`
-	CatalogRevision      string          `json:"catalogRevision"`
-	BaseSelectionVersion int64           `json:"baseSelectionVersion"`
-	MemberJSON           json.RawMessage `json:"memberJson,omitempty"` // empty for an unpin
-}
-
-// PendingSelectionEntry is the latest confirmed choice of a group that could
-// not be persisted, kept per "<profileId>:<group>" until it settles.
+// PendingSelectionEntry is a group's latest confirmed choice that the
+// catalog could not save, kept per "<profileId>:<group>". Any later write
+// to the group first settles it, so it never outlives a newer choice.
 type PendingSelectionEntry struct {
-	ProfileID            int64           `json:"profileId,string"`
-	Group                string          `json:"group"`
-	DeploymentID         string          `json:"deploymentId"`
-	Generation           Counter         `json:"generation"`
-	CatalogEpoch         Counter         `json:"catalogEpoch"`
-	CatalogRevision      string          `json:"catalogRevision"`
-	BaseSelectionVersion int64           `json:"baseSelectionVersion"`
-	MemberJSON           json.RawMessage `json:"memberJson,omitempty"`
-	Intent               SelectionIntent `json:"intent"`
-	Delete               bool            `json:"delete,omitempty"`
-	UpdatedAtUnixMs      int64           `json:"updatedAtUnixMs,string"`
+	ProfileID    int64   `json:"profileId,string"`
+	Group        string  `json:"group"`
+	CatalogEpoch Counter `json:"catalogEpoch"`
+	// MemberJSON is the catalog member to store; empty for a Delete.
+	MemberJSON      json.RawMessage `json:"memberJson,omitempty"`
+	Intent          SelectionIntent `json:"intent"`
+	Delete          bool            `json:"delete,omitempty"`
+	UpdatedAtUnixMs int64           `json:"updatedAtUnixMs,string"`
 }
 
-// PendingApplyStatus is how a pending selection settled.
-type PendingApplyStatus int
-
-const (
-	PendingApplied        PendingApplyStatus = iota // written
-	PendingAlreadyApplied                           // the catalog already holds it
-	PendingSuperseded                               // a newer version won
-	PendingObsolete                                 // another epoch, a deleted profile or a changed structure
-	PendingUnresolved                               // its order cannot be decided; kept
-)
-
-// SelectionPersister stores confirmed runtime selections in the catalog. It
-// is given to Open and must never call back into the Coordinator or take
-// the API gate: it only runs catalog transactions.
+// SelectionPersister stores selections in the catalog. It only runs catalog
+// transactions: it never calls back into the Coordinator or takes the API
+// gate. A write refused with ErrEpochMismatch or ErrSelectionRejected can
+// never succeed; any other error may succeed on a retry.
 type SelectionPersister interface {
-	PrepareSelect(ctx context.Context, dep Deployment, group, member string) (SelectionSnapshot, error)
-	PrepareUnpin(ctx context.Context, dep Deployment, group string) (SelectionSnapshot, error)
-	PersistSelection(ctx context.Context, dep Deployment, group string, snap SelectionSnapshot, intent SelectionIntent) (int64, error)
-	DeleteSelection(ctx context.Context, dep Deployment, group string, snap SelectionSnapshot) (int64, error)
-	ApplyPending(ctx context.Context, entry PendingSelectionEntry) (PendingApplyStatus, error)
+	// Member names member of group by its catalog identity in dep. sources
+	// are the proxy providers of group that hold the name, when known.
+	Member(dep Deployment, group, member string, sources []string) (json.RawMessage, error)
+	// Write stores member as group's choice in profileID, or deletes the
+	// choice when member is nil, if the catalog is still in epoch.
+	Write(ctx context.Context, profileID int64, group string, epoch Counter, member json.RawMessage, fixed bool) error
 }
 
 // StartupCleaner can independently identify and release leftovers using
@@ -305,6 +298,8 @@ type Receipt struct {
 	Active       *DeploymentView `json:"active,omitempty"`
 	Capabilities Capabilities    `json:"capabilities"`
 	Resources    Resources       `json:"resources"`
+	// Changed lists the groups a select changed, innermost first.
+	Changed []string `json:"changed,omitempty"`
 }
 
 // Snapshot is an atomic view of session state and its watch cursor.

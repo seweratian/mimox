@@ -95,7 +95,8 @@ rules:
 		return out.Profile.PrimaryGroup
 	}
 
-	// 1. Newly imported profile: primary_group is NULL -> unset (zero guessing!).
+	// 1. Newly imported profile: primary_group stays NULL; the preview shows
+	// the target of the first MATCH rule as automatic.
 	if got := readProfileListPrimary(); got != nil {
 		t.Fatalf("new profile /v1/profiles primaryGroup = %q, want nil", *got)
 	}
@@ -103,8 +104,8 @@ rules:
 		t.Fatalf("new profile /v1/profiles/detail primaryGroup = %q, want nil", *got)
 	}
 	prev := readPreview()
-	if prev.Primary != "" || prev.PrimaryGroup != "" || prev.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
-		t.Fatalf("unset preview = (primary=%q, primaryGroup=%q, status=%q), want unset", prev.Primary, prev.PrimaryGroup, prev.PrimaryGroupStatus)
+	if prev.Primary != "B-漏网之鱼" || prev.PrimaryGroup != "B-漏网之鱼" || prev.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
+		t.Fatalf("NULL preview = (primary=%q, primaryGroup=%q, status=%q), want B-漏网之鱼 auto", prev.Primary, prev.PrimaryGroup, prev.PrimaryGroupStatus)
 	}
 	// Offline preview: exact YAML order, no synthetic GLOBAL, normalized types, LoadBalance has empty Current.
 	wantOrder := []string{"Z-手动切换", "A-自动测速", "M-负载均衡", "B-漏网之鱼"}
@@ -128,13 +129,14 @@ rules:
 		t.Fatalf("offline preview order = %v, want %v", gotOrder, wantOrder)
 	}
 
-	// Settings.Plan when unset: PrimaryGroup is empty, GroupOrder matches YAML order.
+	// Settings.Plan with nothing saved: the automatic MATCH target is the
+	// primary group, GroupOrder matches YAML order.
 	cand, err := s.settings.Plan(t.Context(), store, int64(created.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cand.PrimaryGroup != "" {
-		t.Fatalf("unset candidate PrimaryGroup = %q, want empty", cand.PrimaryGroup)
+	if cand.PrimaryGroup != "B-漏网之鱼" {
+		t.Fatalf("automatic candidate PrimaryGroup = %q, want B-漏网之鱼", cand.PrimaryGroup)
 	}
 	if !reflect.DeepEqual(cand.GroupOrder, wantOrder) {
 		t.Fatalf("candidate GroupOrder = %v, want %v", cand.GroupOrder, wantOrder)
@@ -166,14 +168,15 @@ rules:
 		t.Fatalf("omitted primaryGroup cleared binding: got %v", got)
 	}
 
-	// 4. Tri-state: passing explicit null clears primaryGroup.
+	// 4. Tri-state: passing explicit null clears primaryGroup, which returns
+	// it to the automatic MATCH target.
 	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":`+strconv.Quote(pid)+`,"primaryGroup":null}`), http.StatusOK, nil)
 	if got := readDetailPrimary(); got != nil {
 		t.Fatalf("null primaryGroup did not clear binding: got %q", *got)
 	}
 	prev = readPreview()
-	if prev.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
-		t.Fatalf("after clear, preview status = %q, want unset", prev.PrimaryGroupStatus)
+	if prev.PrimaryGroup != "B-漏网之鱼" || prev.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
+		t.Fatalf("after clear, preview = %q (%q), want B-漏网之鱼 (auto)", prev.PrimaryGroup, prev.PrimaryGroupStatus)
 	}
 
 	// 5. Re-bind and verify portable ZIP backup preserves primary_group.
@@ -255,7 +258,8 @@ rules:
 `
 	s, store := testAPI(t)
 
-	// 1. User-declared GLOBAL is preserved in offline preview, and never guessed as primary_group.
+	// 1. User-declared GLOBAL is preserved in offline preview; the primary
+	// group is the MATCH target, never GLOBAL.
 	var created Profile
 	call(t, s, http.MethodPost, "/v1/profiles/import", ImportRequest{
 		Name:    "CustomGlobal",
@@ -267,8 +271,8 @@ rules:
 	if err := json.Unmarshal(rawPrev, &subPrev); err != nil {
 		t.Fatal(err)
 	}
-	if subPrev.PrimaryGroupStatus != compiler.PrimaryGroupUnset || subPrev.Primary != "" {
-		t.Fatalf("user-declared GLOBAL must not be guessed as primary: %+v", subPrev)
+	if subPrev.PrimaryGroupStatus != compiler.PrimaryGroupAuto || subPrev.Primary != "主出口" {
+		t.Fatalf("the primary group must be the MATCH target 主出口: %+v", subPrev)
 	}
 	if len(subPrev.PolicyGroups) != 2 || subPrev.PolicyGroups[0].Name != "GLOBAL" || subPrev.PolicyGroups[1].Name != "主出口" {
 		t.Fatalf("user-declared GLOBAL must remain in declared order in offline preview: %+v", subPrev.PolicyGroups)
@@ -295,7 +299,7 @@ rules:
 		t.Fatalf("built-in library template must bind 节点选择: %+v", libPrev)
 	}
 
-	// 3. Library switching to borrow:<subID> becomes unset (does not guess lender's groups),
+	// 3. Library switching to borrow:<subID> shows the lender's MATCH target as automatic,
 	//    and supports explicit primaryGroup binding via POST /v1/profiles/update.
 	borrowSrc := "borrow:" + subPID
 	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":`+strconv.Quote(libPID)+`,"ruleSource":`+strconv.Quote(borrowSrc)+`}`), http.StatusOK, nil)
@@ -304,8 +308,8 @@ rules:
 	if err := json.Unmarshal(rawBorrowPrev, &borrowPrev); err != nil {
 		t.Fatal(err)
 	}
-	if borrowPrev.PrimaryGroup != "" || borrowPrev.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
-		t.Fatalf("unbound library borrow:* must be unset, got (%q, %q)", borrowPrev.PrimaryGroup, borrowPrev.PrimaryGroupStatus)
+	if borrowPrev.PrimaryGroup != "主出口" || borrowPrev.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
+		t.Fatalf("unbound library borrow:* = (%q, %q), want the MATCH target 主出口 (auto)", borrowPrev.PrimaryGroup, borrowPrev.PrimaryGroupStatus)
 	}
 	// Explicitly bind primaryGroup on library profile.
 	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":`+strconv.Quote(libPID)+`,"primaryGroup":"主出口"}`), http.StatusOK, nil)

@@ -251,7 +251,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		nodes = append(nodes, n)
 	}
 	primary := ""
-	if result.PrimaryGroupStatus == compiler.PrimaryGroupBound {
+	if result.PrimaryGroupStatus == compiler.PrimaryGroupBound || result.PrimaryGroupStatus == compiler.PrimaryGroupAuto {
 		primary = result.PrimaryGroup
 	}
 	respond(w, http.StatusOK, previewView{

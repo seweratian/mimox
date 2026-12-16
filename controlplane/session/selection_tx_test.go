@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,67 +46,156 @@ func pending(c *Coordinator) map[string]PendingSelectionEntry {
 	return c.readState().PendingSelectionSync
 }
 
-// T29-A: a newer catalog write between the snapshot and the save makes the
-// runtime choice fail as superseded, keeps the runtime truth on screen and
-// never leaves a pending entry that could overwrite the newer choice.
-func TestSelectSupersededNeverBecomesPending(t *testing.T) {
+// onDisk is what a process killed now leaves on disk: the journal and the
+// catalog as they were saved.
+func onDisk(j *memoryJournal, p *fakePersister) (map[string]PendingSelectionEntry, map[string]SelectionIntent) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(j.state.PendingSelectionSync), maps.Clone(p.saved)
+}
+
+// kill stops every later journal save and catalog write, as killing the
+// process at this point would. Inside an afterWrite hook the catalog lock is
+// already held: held says so.
+func kill(j *memoryJournal, p *fakePersister, held bool) {
+	j.mu.Lock()
+	j.frozen = true
+	j.mu.Unlock()
+	if !held {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+	}
+	p.frozen = true
+}
+
+// leavePending makes one select of group whose catalog write fails and
+// leaves member pending.
+func leavePending(t *testing.T, c *Coordinator, p *fakePersister, generation Counter, group, member string) Receipt {
+	t.Helper()
+	p.failWrites(errors.New("database is locked"))
+	got := execute(t, c, txCommand("select", "pending-"+member, generation, Payload{Group: group, Member: member}))
+	p.failWrites(nil)
+	if got.Status != Failed || got.Failure.Code != "CatalogPersistFailed" || pending(c)[pendingKey(1, group)].Intent.Member != member {
+		t.Fatalf("pending %s = %+v %+v", member, got, pending(c))
+	}
+	return got
+}
+
+// A choice the catalog refuses for good is shown as the engine runs it and
+// never becomes pending.
+func TestSelectRefusedForGoodNeverBecomesPending(t *testing.T) {
 	f, p := &fakeEngine{}, &fakePersister{}
 	c := openTx(t, &memoryJournal{}, f, p)
 	start := startTx(t, c)
-	p.prepare = func() { p.bump(1, "Main"); p.prepare = nil }
+	p.failWrites(ErrSelectionRejected)
 	got := execute(t, c, txCommand("select", "select", start.Generation, Payload{Group: "Main", Member: "JP"}))
-	if got.Status != Failed || got.Failure == nil || got.Failure.Code != "SelectionSuperseded" {
-		t.Fatalf("superseded select = %+v %+v", got, got.Failure)
+	if got.Status != Failed || got.Failure == nil || got.Failure.Code != "SelectionNotSaved" {
+		t.Fatalf("refused select = %+v %+v", got, got.Failure)
 	}
-	if got.Active == nil || got.Active.Selections["Main"] != "JP" {
-		t.Fatalf("runtime state was not shown truthfully: %+v", got.Active)
+	if got.Active == nil || got.Active.Selections["Main"] != "JP" || !slices.Equal(got.Changed, []string{"Main"}) {
+		t.Fatalf("runtime state was not shown truthfully: %+v", got)
 	}
 	if len(pending(c)) != 0 {
-		t.Fatalf("a superseded choice became pending: %+v", pending(c))
-	}
-	if _, saved := p.saved["1:Main"]; saved {
-		t.Fatal("the stale choice overwrote the catalog")
+		t.Fatalf("a refused choice became pending: %+v", pending(c))
 	}
 }
 
-func TestSelectTransientPersistFailureKeepsPendingUntilSettled(t *testing.T) {
-	f, p := &fakeEngine{}, &fakePersister{persistErr: errors.New("database is locked")}
+// F1: a later choice of a group first writes the group's pending choice,
+// then its own, so the pending entry never outlives it.
+func TestTheNextChoiceOfAGroupSettlesItsPendingFirst(t *testing.T) {
+	f, p := &fakeEngine{}, &fakePersister{}
 	c := openTx(t, &memoryJournal{}, f, p)
 	start := startTx(t, c)
-	got := execute(t, c, txCommand("select", "select", start.Generation, Payload{Group: "Main", Member: "JP"}))
-	if got.Status != Failed || got.Failure.Code != "CatalogPersistFailed" || got.Active == nil || got.Active.Selections["Main"] != "JP" {
-		t.Fatalf("transient failure = %+v %+v", got, got.Failure)
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	e := pending(c)["1:Main"]
+	if e.Intent != (SelectionIntent{Member: "JP"}) || string(e.MemberJSON) != `"JP"` || e.Delete || e.CatalogEpoch != 0 {
+		t.Fatalf("pending = %+v", e)
 	}
-	e, ok := pending(c)["1:Main"]
-	if !ok || e.Intent != (SelectionIntent{Member: "JP"}) || e.Generation != got.Generation || e.CatalogRevision != "rev" || string(e.MemberJSON) != `{"builtin":"JP"}` || e.Delete {
-		t.Fatalf("pending = %+v", pending(c))
-	}
-	// A later choice of the same group replaces it, never the other way round.
 	got = execute(t, c, txCommand("select", "select-2", got.Generation, Payload{Group: "Main", Member: "HK"}))
-	if e := pending(c)["1:Main"]; e.Intent.Member != "HK" || e.Generation != got.Generation {
-		t.Fatalf("pending was not replaced by the newer choice: %+v", e)
-	}
-	p.persistErr = nil
-	got = execute(t, c, txCommand("select", "select-3", got.Generation, Payload{Group: "Main", Member: "US"}))
 	if got.Status != Succeeded || len(pending(c)) != 0 {
-		t.Fatalf("a saved choice left pending: %+v %+v", got, pending(c))
+		t.Fatalf("second select = %+v pending %+v", got, pending(c))
+	}
+	if want := []string{"1:Main=JP", "1:Main=HK"}; !slices.Equal(p.writes, want) {
+		t.Fatalf("writes = %v, want %v", p.writes, want)
 	}
 }
 
-func TestSyncPendingSelectionsKeepsUnresolved(t *testing.T) {
-	f, p := &fakeEngine{}, &fakePersister{persistErr: errors.New("busy")}
+// T4g: a pending choice the catalog cannot take now refuses a new choice of
+// its group before the engine is touched; other groups are not held up.
+func TestUnresolvedPendingRefusesOnlyItsGroup(t *testing.T) {
+	f, p := &fakeEngine{types: map[string]string{"Auto": "URLTest"}}, &fakePersister{}
 	c := openTx(t, &memoryJournal{}, f, p)
 	start := startTx(t, c)
-	got := execute(t, c, txCommand("select", "select", start.Generation, Payload{Group: "Main", Member: "JP"}))
-	p.status = PendingUnresolved
-	got = execute(t, c, txCommand("sync_pending_selections", "sync", got.Generation, Payload{}))
-	if got.Status != Succeeded || len(pending(c)) != 1 {
-		t.Fatalf("unresolved pending was dropped: %+v %+v", got, pending(c))
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	p.writeErr = func(_ int64, group string) error {
+		if group == "Main" {
+			return errors.New("database is locked")
+		}
+		return nil
 	}
-	p.status = PendingSuperseded
-	got = execute(t, c, txCommand("sync_pending_selections", "sync-2", got.Generation, Payload{}))
-	if got.Status != Succeeded || len(pending(c)) != 0 || got.Active == nil {
-		t.Fatalf("settled pending was kept: %+v %+v", got, pending(c))
+	got = execute(t, c, txCommand("select", "held", got.Generation, Payload{Group: "Main", Member: "HK"}))
+	if got.Status != Failed || got.Failure.Code != "PendingSelectionUnresolved" || got.Active.Selections["Main"] != "JP" || len(got.Changed) != 0 {
+		t.Fatalf("held select = %+v %+v", got, got.Failure)
+	}
+	if pending(c)["1:Main"].Intent.Member != "JP" {
+		t.Fatalf("the unresolved choice was dropped: %+v", pending(c))
+	}
+	got = execute(t, c, txCommand("select", "other", got.Generation, Payload{Group: "Auto", Member: "US"}))
+	if got.Status != Succeeded || got.Active.Selections["Auto"] != "US" {
+		t.Fatalf("another group was held up: %+v %+v", got, got.Failure)
+	}
+}
+
+// T4h: a pending choice the catalog refuses for good, such as a node that
+// was deleted, is dropped with a warning and the new choice goes on.
+func TestARefusedPendingChoiceIsDroppedWithAWarning(t *testing.T) {
+	f, p := &fakeEngine{}, &fakePersister{}
+	c := openTx(t, &memoryJournal{}, f, p)
+	start := startTx(t, c)
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	p.writeErr = func(int64, string) error {
+		p.writeErr = nil
+		return ErrSelectionRejected
+	}
+	got = execute(t, c, txCommand("select", "next", got.Generation, Payload{Group: "Main", Member: "HK"}))
+	if got.Status != Succeeded || len(pending(c)) != 0 || got.Active.Selections["Main"] != "HK" {
+		t.Fatalf("select after a refused pending = %+v %+v", got, pending(c))
+	}
+	warned := slices.ContainsFunc(got.Active.SelectionWarnings, func(w SelectionWarning) bool {
+		return w.Group == "Main" && w.Member == "JP" && w.Code == "PendingSelectionDiscarded"
+	})
+	if !warned {
+		t.Fatalf("no discard warning: %+v", got.Active.SelectionWarnings)
+	}
+}
+
+// T4e: when the journal cannot drop a settled pending entry, the new choice
+// is refused before the engine is touched.
+func TestAJournalThatCannotDropThePendingEntryRefusesTheChoice(t *testing.T) {
+	j, f, p := &memoryJournal{}, &fakeEngine{}, &fakePersister{}
+	c := openTx(t, j, f, p)
+	start := startTx(t, c)
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	p.afterWrite = func(string, string) {
+		p.afterWrite = nil
+		j.mu.Lock()
+		j.saveErr = errors.New("disk full")
+		j.mu.Unlock()
+	}
+	got = execute(t, c, txCommand("select", "journal", got.Generation, Payload{Group: "Main", Member: "HK"}))
+	if got.Status != Failed || got.Failure.Code != "JournalFailed" {
+		t.Fatalf("select = %+v %+v", got, got.Failure)
+	}
+	f.mu.Lock()
+	running := f.active.Selections["Main"].Member
+	f.mu.Unlock()
+	if running != "JP" {
+		t.Fatalf("the engine was changed to %q", running)
+	}
+	if saved, _ := p.savedOf(1, "Main"); saved.Member != "JP" {
+		t.Fatalf("catalog = %+v", saved)
 	}
 }
 
@@ -117,12 +208,12 @@ func TestUnpinOnlyForURLTestAndFallback(t *testing.T) {
 		t.Fatalf("selector unpin = %+v %+v", got, got.Failure)
 	}
 	got = execute(t, c, txCommand("select", "pin", got.Generation, Payload{Group: "Auto", Member: "HK"}))
-	if got.Status != Succeeded || p.saved["1:Auto"] != (SelectionIntent{Member: "HK", Fixed: true}) || got.Active.Selections["Auto"] != "HK" {
-		t.Fatalf("pin = %+v saved %+v", got, p.saved)
+	if saved, _ := p.savedOf(1, "Auto"); got.Status != Succeeded || saved != (SelectionIntent{Member: "HK", Fixed: true}) || got.Active.Selections["Auto"] != "HK" {
+		t.Fatalf("pin = %+v saved %+v", got, saved)
 	}
 	got = execute(t, c, txCommand("unpin", "unpin", got.Generation, Payload{Group: "Auto"}))
-	if _, saved := p.saved["1:Auto"]; got.Status != Succeeded || saved || p.versions["1:Auto"] != 2 {
-		t.Fatalf("unpin = %+v saved %+v versions %+v", got, p.saved, p.versions)
+	if _, saved := p.savedOf(1, "Auto"); got.Status != Succeeded || saved || p.writes[len(p.writes)-1] != "1:Auto=" {
+		t.Fatalf("unpin = %+v writes %v", got, p.writes)
 	}
 	if _, shown := got.Active.Selections["Auto"]; shown {
 		t.Fatalf("an automatic group still shows a pin: %+v", got.Active.Selections)
@@ -138,13 +229,15 @@ func TestSelectRefusesLoadBalanceAndMissingMembersBeforeTheEngine(t *testing.T) 
 		t.Fatalf("load balance select = %+v %+v", got, got.Failure)
 	}
 	got = execute(t, c, txCommand("select", "missing", got.Generation, Payload{Group: "Main", Member: "Nowhere"}))
-	if got.Status != Failed || got.Failure.Code != "MemberMissing" || p.versions["1:Main"] != 0 {
+	if got.Status != Failed || got.Failure.Code != "MemberMissing" || len(p.writes) != 0 {
 		t.Fatalf("missing member select = %+v %+v", got, got.Failure)
 	}
 }
 
-// T30: receipts are journaled durable; a failed journal write is published
-// volatile; an Accepted receipt found at startup becomes unknown.
+// T30 and T4a: receipts are journaled durable; a failed journal write is
+// published volatile with the pending choice kept in memory, holds every
+// command but stop, and is cleared by the stop's own save, which also puts
+// the pending choice on disk for the next start.
 func TestReceiptDurability(t *testing.T) {
 	j, p := &memoryJournal{}, &fakePersister{}
 	c := openTx(t, j, &fakeEngine{}, p)
@@ -163,11 +256,12 @@ func TestReceiptDurability(t *testing.T) {
 	j.mu.Lock()
 	j.saveErr = nil
 	j.mu.Unlock()
-	// Fail the journal only at the outcome commit, after admission.
-	p.prepare = func() {
+	// The catalog write fails, and so does the journal at the outcome.
+	p.writeErr = func(int64, string) error {
 		j.mu.Lock()
 		j.saveErr = errors.New("disk full")
 		j.mu.Unlock()
+		return errors.New("database is locked")
 	}
 	if _, err := c.Submit(t.Context(), req); err != nil {
 		t.Fatal(err)
@@ -178,6 +272,33 @@ func TestReceiptDurability(t *testing.T) {
 	}
 	if snapshot, err := c.Inspect(t.Context()); err != nil || snapshot.Status != Degraded {
 		t.Fatalf("journal fault not shown: %+v %v", snapshot, err)
+	}
+	if _, kept := j.state.PendingSelectionSync["1:Main"]; kept || pending(c)["1:Main"].Intent.Member != "JP" {
+		t.Fatalf("pending in memory %+v, on disk %+v", pending(c), j.state.PendingSelectionSync)
+	}
+	_, err := c.Submit(t.Context(), txCommand("select", "held", got.Generation, Payload{Group: "Main", Member: "HK"}))
+	assertCode(t, err, "CleanupRequired")
+	j.mu.Lock()
+	j.saveErr = nil
+	j.mu.Unlock()
+	p.failWrites(nil)
+	stopReq := txCommand("stop", "stop", got.Generation, Payload{})
+	if _, err := c.Submit(t.Context(), stopReq); err != nil {
+		t.Fatalf("stop under a journal fault: %v", err)
+	}
+	c.mu.RLock()
+	cleared := c.journalFault == nil
+	c.mu.RUnlock()
+	j.mu.Lock()
+	journaled := j.state.PendingSelectionSync["1:Main"].Intent.Member
+	j.mu.Unlock()
+	if !cleared || journaled != "JP" {
+		t.Fatalf("stop admission: fault cleared %v, on disk %q", cleared, journaled)
+	}
+	result(t, c, stopReq)
+	reopened := openTx(t, &memoryJournal{state: j.state}, &fakeEngine{}, p)
+	if saved, _ := p.savedOf(1, "Main"); saved.Member != "JP" || len(pending(reopened)) != 0 {
+		t.Fatalf("restart settled %+v, kept %+v", saved, pending(reopened))
 	}
 
 	restart := &memoryJournal{state: State{Records: []Record{
@@ -191,22 +312,158 @@ func TestReceiptDurability(t *testing.T) {
 	}
 }
 
-// T29-B: pending choices settle at Open before any command, and before the
-// target profile compiles; another profile's pending entry is kept.
+func pendingEntry(profile int64, member string) PendingSelectionEntry {
+	raw, _ := json.Marshal(member)
+	return PendingSelectionEntry{ProfileID: profile, Group: "Main", MemberJSON: raw, Intent: SelectionIntent{Member: member}}
+}
+
+// Pending choices settle at Open and before their profile compiles; another
+// profile's entry is kept.
 func TestPendingSettlesAtOpenAndBeforeTargetCompile(t *testing.T) {
-	entry := func(profile int64) PendingSelectionEntry {
-		return PendingSelectionEntry{ProfileID: profile, Group: "Main", CatalogEpoch: 3, Intent: SelectionIntent{Member: "HK"}}
-	}
-	j := &memoryJournal{state: State{PendingSelectionSync: map[string]PendingSelectionEntry{"1:Main": entry(1), "2:Main": entry(2)}}}
-	p := &fakePersister{status: PendingUnresolved}
+	j := &memoryJournal{state: State{PendingSelectionSync: map[string]PendingSelectionEntry{"1:Main": pendingEntry(1, "HK"), "2:Main": pendingEntry(2, "JP")}}}
+	p := &fakePersister{}
+	p.failWrites(errors.New("busy"))
 	c := openTx(t, j, &fakeEngine{}, p)
-	if len(p.applied) != 2 || len(j.state.PendingSelectionSync) != 2 {
-		t.Fatalf("open applied %+v, kept %+v", p.applied, j.state.PendingSelectionSync)
+	if len(j.state.PendingSelectionSync) != 2 {
+		t.Fatalf("open dropped unsettled entries: %+v", j.state.PendingSelectionSync)
 	}
-	p.status = PendingObsolete
+	p.mu.Lock()
+	p.writeErr = func(profile int64, _ string) error {
+		if profile == 2 {
+			return errors.New("busy")
+		}
+		return nil
+	}
+	p.mu.Unlock()
 	startTx(t, c)
-	if got := j.state.PendingSelectionSync; !reflect.DeepEqual(got, map[string]PendingSelectionEntry{"2:Main": entry(2)}) {
+	if got := j.state.PendingSelectionSync; !reflect.DeepEqual(got, map[string]PendingSelectionEntry{"2:Main": pendingEntry(2, "JP")}) {
 		t.Fatalf("starting profile 1 settled %+v", got)
+	}
+	if saved, _ := p.savedOf(1, "Main"); saved.Member != "HK" {
+		t.Fatalf("catalog = %+v", saved)
+	}
+}
+
+// T3b: a pending choice the catalog still cannot take at a start wins over
+// what the catalog holds, stays pending, and says so; the next restart
+// settles it.
+func TestAnUnsettledPendingChoiceStillDecidesTheStart(t *testing.T) {
+	j := &memoryJournal{state: State{PendingSelectionSync: map[string]PendingSelectionEntry{"1:Main": pendingEntry(1, "JP")}}}
+	p := &fakePersister{}
+	p.failWrites(errors.New("busy"))
+	c := openTx(t, j, &fakeEngine{}, p)
+	got := startTx(t, c)
+	if got.Active.Selections["Main"] != "JP" {
+		t.Fatalf("started on %+v", got.Active.Selections)
+	}
+	warned := slices.ContainsFunc(got.Active.SelectionWarnings, func(w SelectionWarning) bool {
+		return w.Group == "Main" && w.Code == "PendingSelectionUnsynced"
+	})
+	if !warned || pending(c)["1:Main"].Intent.Member != "JP" {
+		t.Fatalf("warnings %+v, pending %+v", got.Active.SelectionWarnings, pending(c))
+	}
+	p.failWrites(nil)
+	execute(t, c, txCommand("stop", "stop", got.Generation, Payload{}))
+	reopened := openTx(t, &memoryJournal{state: j.state}, &fakeEngine{}, p)
+	if saved, _ := p.savedOf(1, "Main"); saved.Member != "JP" || len(pending(reopened)) != 0 {
+		t.Fatalf("restart settled %+v, kept %+v", saved, pending(reopened))
+	}
+}
+
+// T18: entries written by the Phase 3 draft still decode. A delete settles
+// as a delete; a choice without a member to store is dropped, never written
+// as a delete.
+func TestPendingEntriesOfTheDraftJournal(t *testing.T) {
+	var s State
+	draft := `{"generation":"0","status":"Idle","records":[],"pendingSelectionSync":{
+		"1:Main":{"profileId":"1","group":"Main","deploymentId":"d","generation":"4","catalogEpoch":"0","catalogRevision":"r","baseSelectionVersion":2,"intent":{"member":"HK"},"delete":true,"updatedAtUnixMs":"1"},
+		"1:Auto":{"profileId":"1","group":"Auto","deploymentId":"d","generation":"4","catalogEpoch":"0","catalogRevision":"r","baseSelectionVersion":1,"intent":{"member":"JP","fixed":true},"updatedAtUnixMs":"1"}}}`
+	if err := json.Unmarshal([]byte(draft), &s); err != nil {
+		t.Fatal(err)
+	}
+	p := &fakePersister{saved: map[string]SelectionIntent{"1:Main": {Member: "US"}, "1:Auto": {Member: "US", Fixed: true}}}
+	j := &memoryJournal{state: s}
+	openTx(t, j, &fakeEngine{}, p)
+	if want := []string{"1:Main="}; !slices.Equal(p.writes, want) {
+		t.Fatalf("writes = %v, want %v", p.writes, want)
+	}
+	if saved, ok := p.savedOf(1, "Auto"); !ok || saved.Member != "US" || len(j.state.PendingSelectionSync) != 0 {
+		t.Fatalf("auto %+v, journal %+v", saved, j.state.PendingSelectionSync)
+	}
+}
+
+// T4b: killed after the engine switched and before anything was saved, the
+// choice is lost and the earlier one stays.
+func TestKilledBeforeTheSaveLosesOnlyTheNewChoice(t *testing.T) {
+	j, p := &memoryJournal{}, &fakePersister{saved: map[string]SelectionIntent{"1:Main": {Member: "HK"}}}
+	f := &fakeEngine{}
+	c := openTx(t, j, f, p)
+	start := startTx(t, c)
+	f.selectFault = func(string) (bool, error) { kill(j, p, false); return true, nil }
+	execute(t, c, txCommand("select", "killed", start.Generation, Payload{Group: "Main", Member: "JP"}))
+	journal, saved := onDisk(j, p)
+	if len(journal) != 0 || saved["1:Main"].Member != "HK" {
+		t.Fatalf("journal %+v, catalog %+v", journal, saved)
+	}
+}
+
+// T4c: killed after the new choice was written and before finish saved the
+// journal, no older pending entry is left to overwrite it.
+func TestKilledAfterTheNewWriteLeavesNoOlderPending(t *testing.T) {
+	j, f, p := &memoryJournal{}, &fakeEngine{}, &fakePersister{}
+	c := openTx(t, j, f, p)
+	start := startTx(t, c)
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	p.afterWrite = func(_, member string) {
+		if member == "HK" {
+			kill(j, p, true)
+		}
+	}
+	execute(t, c, txCommand("select", "killed", got.Generation, Payload{Group: "Main", Member: "HK"}))
+	journal, saved := onDisk(j, p)
+	if len(journal) != 0 || saved["1:Main"].Member != "HK" {
+		t.Fatalf("journal %+v, catalog %+v", journal, saved)
+	}
+}
+
+// T4f: killed after the pending JP was settled and before the engine took
+// HK, the catalog holds JP: the confirmed choice survives.
+func TestKilledAfterTheSettleKeepsTheConfirmedChoice(t *testing.T) {
+	j, f, p := &memoryJournal{}, &fakeEngine{}, &fakePersister{saved: map[string]SelectionIntent{"1:Main": {Member: "US"}}}
+	c := openTx(t, j, f, p)
+	start := startTx(t, c)
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	f.selectFault = func(string) (bool, error) { kill(j, p, false); return true, nil }
+	execute(t, c, txCommand("select", "killed", got.Generation, Payload{Group: "Main", Member: "HK"}))
+	journal, saved := onDisk(j, p)
+	if len(journal) != 0 || saved["1:Main"].Member != "JP" {
+		t.Fatalf("journal %+v, catalog %+v", journal, saved)
+	}
+}
+
+// T3c: a pending choice written to the catalog whose removal never reached
+// the journal is written again at the next start with the same value, and
+// then dropped, so it cannot outlive a later choice.
+func TestASettledEntryLeftInTheJournalIsHarmless(t *testing.T) {
+	j, f, p := &memoryJournal{}, &fakeEngine{}, &fakePersister{}
+	c := openTx(t, j, f, p)
+	start := startTx(t, c)
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	p.afterWrite = func(string, string) { p.afterWrite = nil; kill(j, p, true) }
+	execute(t, c, txCommand("select", "killed", got.Generation, Payload{Group: "Main", Member: "HK"}))
+	journal, saved := onDisk(j, p)
+	if journal["1:Main"].Intent.Member != "JP" || saved["1:Main"].Member != "JP" {
+		t.Fatalf("journal %+v, catalog %+v", journal, saved)
+	}
+	p.mu.Lock()
+	p.frozen = false
+	p.mu.Unlock()
+	again := openTx(t, &memoryJournal{state: j.state}, &fakeEngine{}, p)
+	if saved, _ := p.savedOf(1, "Main"); saved.Member != "JP" || len(pending(again)) != 0 {
+		t.Fatalf("restart settled %+v, kept %+v", saved, pending(again))
+	}
+	if want := []string{"1:Main=JP", "1:Main=JP"}; !slices.Equal(p.writes, want) {
+		t.Fatalf("writes = %v, want %v", p.writes, want)
 	}
 }
 

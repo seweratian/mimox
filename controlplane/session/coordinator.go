@@ -169,8 +169,12 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 			r.Durability = durable
 		}
 	}
-	for _, key := range c.settlePending(ctx, state.PendingSelectionSync, 0) {
-		delete(state.PendingSelectionSync, key)
+	// Settle every pending choice the catalog can take now; the rest wait
+	// for the next start of their profile or the next restart.
+	for _, key := range slices.Sorted(maps.Keys(state.PendingSelectionSync)) {
+		if _, err := c.settleEntry(ctx, state.PendingSelectionSync[key]); err == nil {
+			delete(state.PendingSelectionSync, key)
+		}
 	}
 	if err := storage.Save(ctx, state); err != nil {
 		return nil, fmt.Errorf("persist reconciled session: %w", err)
@@ -596,6 +600,9 @@ func validateRequest(r Request) error {
 		return reject("InvalidRequest", "invalid command envelope")
 	}
 	p := r.Payload
+	if p.Path && r.Command != "select" {
+		return reject("InvalidRequest", "only select walks a path")
+	}
 	switch r.Command {
 	case "start", "switch":
 		if p.ProfileID <= 0 || p.Group != "" || p.Member != "" || p.Action != "" {
@@ -627,7 +634,7 @@ func validateRequest(r Request) error {
 		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || p.Privileged != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
 			return reject("InvalidRequest", "repairSystemProxy requires restoreOriginal or keepCurrent")
 		}
-	case "stop", "reconcile_providers", "sync_pending_selections":
+	case "stop", "reconcile_providers":
 		if p != (Payload{}) {
 			return reject("InvalidRequest", r.Command+" has no payload")
 		}

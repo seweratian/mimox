@@ -18,10 +18,10 @@ type outcome struct {
 	resources         Resources
 	capabilities      Capabilities
 	privilegedIntent  *PrivilegedIntent
-	// pendingPut keeps a confirmed choice the catalog could not save;
-	// pendingDrop lists the pending keys that settled.
-	pendingPut  *PendingSelectionEntry
-	pendingDrop []string
+	// pendingPut keeps the confirmed choices the catalog could not save yet,
+	// and changed lists the groups a select changed.
+	pendingPut []PendingSelectionEntry
+	changed    []string
 }
 
 func (c *Coordinator) run(op *operation) {
@@ -35,8 +35,6 @@ func (c *Coordinator) run(op *operation) {
 		result = c.runtimeSelection(op)
 	case "reconcile_providers":
 		result = c.reconcileProviders(op)
-	case "sync_pending_selections":
-		result = c.syncPending(op)
 	case "setSystemProxy":
 		result = c.setSystemProxy(op)
 	case "set_privileged":
@@ -49,38 +47,63 @@ func (c *Coordinator) run(op *operation) {
 	c.finish(op, result)
 }
 
-// PreferExit points the bound primary Selector at an explicitly picked
-// library node when the node is one of its direct members. It never walks
-// nested Selectors or guesses a group: otherwise the pick is a warning.
+// PreferExit points the plan at an explicitly picked library node. From the
+// primary group it sets every Selector on the shortest path down to the
+// node, as the globe does. Without a primary group it uses the one Selector
+// that holds the node directly, and never guesses between several.
 func (plan *Candidate) PreferExit() {
-	group, leaf := plan.PrimaryGroup, plan.PreferredNode
+	root, leaf := plan.PrimaryGroup, plan.PreferredNode
 	if leaf == "" {
 		return
 	}
-	reason := "not_direct_member"
-	switch {
-	case group == "":
-		reason = "primary_unbound"
-	case slices.Contains(plan.SelectorOptions[group], leaf):
-		if plan.Selections == nil {
-			plan.Selections = map[string]SelectionIntent{}
-		}
-		plan.Selections[group] = SelectionIntent{Member: leaf}
+	steps, code, reason := preferredSteps(plan.SelectorOptions, root, leaf)
+	if code != "" {
+		plan.Warnings = append(plan.Warnings, SelectionWarning{Group: root, Member: leaf, Code: code, Reason: reason})
 		return
 	}
-	plan.Warnings = append(plan.Warnings, SelectionWarning{Group: group, Member: leaf, Code: "PreferredNodeUnapplied", Reason: reason})
+	if plan.Selections == nil {
+		plan.Selections = map[string]SelectionIntent{}
+	}
+	for _, step := range steps {
+		plan.Selections[step.group] = SelectionIntent{Member: step.member}
+	}
+}
+
+func preferredSteps(selectors map[string][]string, root, leaf string) ([]pathStep, string, string) {
+	if root != "" {
+		if steps, found := pathTo(selectors, root, leaf); found {
+			return steps, "", ""
+		}
+		return nil, "PreferredNodeUnapplied", "not_reachable"
+	}
+	var holders []pathStep
+	for _, group := range slices.Sorted(maps.Keys(selectors)) {
+		if slices.Contains(selectors[group], leaf) {
+			holders = append(holders, pathStep{group, leaf})
+		}
+	}
+	switch len(holders) {
+	case 0:
+		return nil, "PreferredNodeUnapplied", "primary_unbound"
+	case 1:
+		return holders, "", ""
+	}
+	return nil, "PreferredNodeAmbiguous", "ambiguous"
 }
 
 func (c *Coordinator) deploy(op *operation) outcome {
 	req := op.request
-	// Settle the target profile's pending choices so this compile has them.
-	if err := c.syncProfilePending(op, int64(req.Payload.ProfileID)); err != nil {
+	// Settle the target profile's pending choices so this compile has them;
+	// those the catalog cannot take yet still win over what it holds.
+	unsynced, err := c.settleProfile(op.ctx, int64(req.Payload.ProfileID), req.CatalogEpoch)
+	if err != nil {
 		return c.recover(op, "persist", err, false)
 	}
 	candidate, err := c.planner(op.ctx, int64(req.Payload.ProfileID))
 	if err != nil {
 		return c.recover(op, "compile", err, false)
 	}
+	overlayPending(&candidate, unsynced)
 	epoch, err := c.epoch(op.ctx)
 	if err != nil {
 		return c.recover(op, "catalog", err, false)
@@ -171,6 +194,24 @@ func (c *Coordinator) deploy(op *operation) outcome {
 		c.notifyDeploy(op.ctx, res.deployment.ProfileID)
 	}
 	return res
+}
+
+// overlayPending lets confirmed choices the catalog could not save yet
+// replace what it holds for their groups, with a warning that they are
+// still unsaved.
+func overlayPending(plan *Candidate, unsynced []PendingSelectionEntry) {
+	for _, e := range unsynced {
+		if plan.Selections == nil {
+			plan.Selections = map[string]SelectionIntent{}
+		}
+		if e.Delete {
+			delete(plan.Selections, e.Group)
+		} else {
+			plan.Selections[e.Group] = e.Intent
+		}
+		plan.Warnings = append(withoutGroup(plan.Warnings, e.Group), SelectionWarning{Group: e.Group, Member: e.Intent.Member,
+			Fixed: e.Intent.Fixed, Code: "PendingSelectionUnsynced", Reason: "catalog_unavailable"})
+	}
 }
 
 // Capabilities reports which system and privileged resources this host can capture.
@@ -533,15 +574,13 @@ func (c *Coordinator) finish(op *operation, res outcome) {
 		}
 		receipt.Failure, receipt.RecoveryFailure, receipt.Active = res.failure, res.recovery, view(res.deployment)
 		receipt.Capabilities, receipt.Resources = cloneCapabilities(res.capabilities), cloneResources(res.resources)
+		receipt.Changed = slices.Clone(res.changed)
 		s.Active, s.Status, s.Fault = res.deployment, res.status, res.recovery
-		for _, key := range res.pendingDrop {
-			delete(s.PendingSelectionSync, key)
-		}
-		if e := res.pendingPut; e != nil {
+		for _, e := range res.pendingPut {
 			if s.PendingSelectionSync == nil {
 				s.PendingSelectionSync = map[string]PendingSelectionEntry{}
 			}
-			s.PendingSelectionSync[pendingKey(e.ProfileID, e.Group)] = *e
+			s.PendingSelectionSync[pendingKey(e.ProfileID, e.Group)] = e
 		}
 		s.Capabilities, s.Resources = cloneCapabilities(res.capabilities), cloneResources(res.resources)
 		if res.deployment == nil {

@@ -521,6 +521,16 @@ func (a *Adapter) Select(ctx context.Context, group, member string) error {
 	return shared.TCPController(r.deploy).Select(ctx, group, member)
 }
 
+// ProviderMembers lists the proxy names each proxy provider of the running
+// deployment holds.
+func (a *Adapter) ProviderMembers(ctx context.Context) (map[string][]string, error) {
+	r := a.active()
+	if r == nil {
+		return nil, errors.New("no owned mihomo is running")
+	}
+	return shared.ProviderMembers(ctx, shared.TCPController(r.deploy))
+}
+
 // Unpin returns a URLTest or Fallback group to automatic selection.
 func (a *Adapter) Unpin(ctx context.Context, group string) error {
 	a.life.Lock()

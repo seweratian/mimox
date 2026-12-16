@@ -32,6 +32,31 @@ func (c Controller) Groups(ctx context.Context) (map[string]session.ObservedGrou
 	return groups, nil
 }
 
+// runtimeSource decides whether a runtime proxy choice can be replayed by
+// name: only once every provider of its group has loaded, and only when the
+// name comes from exactly one of them, the one recorded if any. mihomo
+// selects by name, so a name two providers hold cannot be told apart.
+func runtimeSource(loaded map[string]ProviderStatus, providers []string, intent session.SelectionIntent) (code, reason string, waiting []string) {
+	var sources []string
+	for _, provider := range providers {
+		members := loaded[provider].Members
+		if len(members) == 0 {
+			waiting = append(waiting, session.ProviderKey("proxy", provider))
+		} else if slices.Contains(members, intent.Member) {
+			sources = append(sources, provider)
+		}
+	}
+	switch {
+	case len(waiting) > 0:
+		return "ProviderFailed", "provider_initial_failed", waiting
+	case intent.Provider != "" && !slices.Contains(sources, intent.Provider):
+		return "SelectionStale", "member_missing", nil
+	case len(sources) > 1:
+		return "SelectionStale", "ambiguous", nil
+	}
+	return "", "", nil
+}
+
 // Replay applies the selections of d on its running engine and reports the
 // choices it could not apply. A Selector is set; a URLTest or Fallback is
 // pinned only for a fixed choice; a LoadBalance is never set. A member is
@@ -83,6 +108,17 @@ func Replay(ctx context.Context, c ProviderController, d session.Deployment) (se
 				warn("SelectionStale", "member_missing", nil)
 			}
 			continue
+		}
+		if names := d.Identity.GroupProviders[name]; intent.Runtime && len(names) > 0 {
+			if loaded == nil {
+				if loaded, err = c.Providers(ctx, "proxy"); err != nil {
+					return res, err
+				}
+			}
+			if code, reason, waiting := runtimeSource(loaded, names, intent); code != "" {
+				warn(code, reason, waiting)
+				continue
+			}
 		}
 		applied := session.SelectionIntent{Member: intent.Member, Fixed: g.Type != "Selector"}
 		if err := c.Select(ctx, name, intent.Member); err != nil {

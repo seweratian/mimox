@@ -407,6 +407,16 @@ func (a *Adapter) Select(ctx context.Context, group, member string) error {
 	return a.controller(d.ControllerAddr, d.ControllerSecret).Select(ctx, group, member)
 }
 
+// ProviderMembers lists the proxy names each proxy provider of the running
+// deployment holds.
+func (a *Adapter) ProviderMembers(ctx context.Context) (map[string][]string, error) {
+	d := a.active()
+	if d == nil {
+		return nil, errors.New("no Android deployment is running")
+	}
+	return shared.ProviderMembers(ctx, a.controller(d.ControllerAddr, d.ControllerSecret))
+}
+
 // Unpin returns a URLTest or Fallback group to automatic selection.
 func (a *Adapter) Unpin(ctx context.Context, group string) error {
 	d := a.active()

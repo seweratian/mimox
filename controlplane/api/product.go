@@ -387,19 +387,21 @@ func (s *Server) setSelection(w http.ResponseWriter, r *http.Request) {
 		invalidEdit(w, "profileId and group are required")
 		return
 	}
-	if req.Member == nil {
-		s.catalogEdit(w, r, func(ctx context.Context) error {
-			return s.store.DeleteSelection(ctx, int64(req.ProfileID), req.Group)
-		})
-		return
-	}
-	member, ok := req.Member.catalogMember()
-	if !ok {
-		invalidEdit(w, "member must reference exactly one node, group, or builtin")
-		return
+	var member json.RawMessage
+	if req.Member != nil {
+		m, ok := req.Member.catalogMember()
+		if !ok {
+			invalidEdit(w, "member must reference exactly one node, group, or builtin")
+			return
+		}
+		var err error
+		if member, err = json.Marshal(m); err != nil {
+			invalidEdit(w, err.Error())
+			return
+		}
 	}
 	s.catalogEdit(w, r, func(ctx context.Context) error {
-		return s.store.SetSelection(ctx, int64(req.ProfileID), req.Group, catalog.Selection{Member: member, Fixed: req.Fixed})
+		return s.coordinator.WritePreference(ctx, int64(req.ProfileID), req.Group, member, req.Fixed)
 	})
 }
 
@@ -565,6 +567,8 @@ func editError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "NotFound", "catalog item was not found")
 	case errors.Is(err, catalog.ErrInvalidEdit):
 		invalidEdit(w, err.Error())
+	case errors.Is(err, session.ErrEpochMismatch):
+		fail(w, http.StatusConflict, "StaleEpoch", err.Error())
 	case errors.Is(err, catalog.ErrNotOwnNode):
 		fail(w, http.StatusConflict, "NotOwnNode", err.Error())
 	case errors.Is(err, catalog.ErrNotUserRule):

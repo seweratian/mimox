@@ -67,7 +67,10 @@ type Options struct {
 
 // PrimaryGroupStatus values reported by Compile.
 const (
-	PrimaryGroupBound       = "bound"
+	PrimaryGroupBound = "bound"
+	// PrimaryGroupAuto is a profile that names no primary group, shown on
+	// the first MATCH rule's own target, a Selector, until the user binds one.
+	PrimaryGroupAuto        = "auto"
 	PrimaryGroupUnset       = "unset"
 	PrimaryGroupMissing     = "missing"
 	PrimaryGroupInvalidType = "invalid_type"
@@ -78,6 +81,10 @@ const (
 type SelectionIntent struct {
 	Member string `json:"member"`
 	Fixed  bool   `json:"fixed,omitempty"`
+	// Runtime marks a proxy a provider loads at run time; Provider is the
+	// one proxy provider it was chosen from, when that was known.
+	Runtime  bool   `json:"runtime,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // StaleSelection is a saved choice the compiled configuration cannot apply.
@@ -254,9 +261,13 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	return r, nil
 }
 
-// resolvePrimaryGroup derives the primary control group and its four-state
-// status ("bound", "unset", "missing", "invalid_type") strictly against the
-// final post-override configuration without guessing.
+// resolvePrimaryGroup derives the primary control group and its status
+// strictly against the final post-override configuration. A saved group is
+// bound only while it is a Selector, and is never swapped for another: a
+// missing or retyped one stays as the user left it. With none saved, the
+// target of the first top-level MATCH rule, the rule mihomo falls through
+// to, is shown as automatic when it is a Selector; nothing deeper is
+// searched and nothing else is guessed.
 func resolvePrimaryGroup(saved *string, libraryTemplate bool, cfg catalog.Config) (string, string) {
 	groupTypes := map[string]string{}
 	for _, raw := range listOf(cfg["proxy-groups"]) {
@@ -280,7 +291,22 @@ func resolvePrimaryGroup(saved *string, libraryTemplate bool, cfg catalog.Config
 	if libraryTemplate && groupTypes[policy.TemplatePrimaryGroup] == "select" {
 		return policy.TemplatePrimaryGroup, PrimaryGroupBound
 	}
+	if target := matchTarget(stringsOf(cfg["rules"])); groupTypes[target] == "select" {
+		return target, PrimaryGroupAuto
+	}
 	return "", PrimaryGroupUnset
+}
+
+// matchTarget is the target of the first top-level MATCH rule; rules after
+// it never match.
+func matchTarget(rules []string) string {
+	for _, rule := range rules {
+		fields := strings.Split(rule, ",")
+		if len(fields) >= 2 && strings.EqualFold(strings.TrimSpace(fields[0]), "MATCH") {
+			return strings.TrimSpace(fields[1])
+		}
+	}
+	return ""
 }
 
 func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions) input {
