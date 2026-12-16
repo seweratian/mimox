@@ -313,7 +313,12 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 		return result
 	}
 	restored := copyDeployment(op.before)
-	restored.Selections, restored.SelectionWarnings = replayed.AppliedSelections, replayed.Warnings
+	// Its stale choices were never replayed, so their warnings still hold.
+	kept := slices.DeleteFunc(restored.SelectionWarnings, func(w SelectionWarning) bool {
+		_, replayedGroup := op.before.Selections[w.Group]
+		return replayedGroup
+	})
+	restored.Selections, restored.SelectionWarnings = replayed.AppliedSelections, append(kept, replayed.Warnings...)
 	actual, confirmErr := c.confirm(ctx, restored)
 	if confirmErr != nil {
 		cleanup := c.driver.Stop(ctx)
