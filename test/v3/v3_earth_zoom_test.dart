@@ -121,9 +121,9 @@ void main() {
     final us = regionByCode['US']!;
 
     test('a city in the name, else the colo, else the country centre', () {
-      expect(placeOf('美国 洛杉矶 01', 'US')?.iata, ['LAX']);
-      expect(placeOf('US-SJC-01 IPLC', 'US')?.iata, ['SJC']);
-      expect(placeOf('New York 02', 'US')?.iata, contains('JFK'));
+      expect(placeOf('美国 洛杉矶 01', 'US')?.codes, contains('LAX'));
+      expect(placeOf('US-SJC-01 IPLC', 'US')?.codes, ['SJC']);
+      expect(placeOf('New York 02', 'US')?.codes, contains('JFK'));
       // Codes and cities count only inside the node's own country.
       expect(placeOf('JP-LAX', 'JP'), isNull);
       expect(placeOf('美国 03', 'US'), isNull);
@@ -131,9 +131,48 @@ void main() {
       expect(placeOfColo('ZZZ'), isNull);
     });
 
-    test('every place and frame belongs to a known region', () {
+    test('Washington alone names no place; the state and DC do', () {
+      Place? at(String n) => placeOf(n, 'US');
+      final seattle = at('Seattle')!, dc = at('Washington DC')!;
+      expect(at('美国 华盛顿 01'), isNull);
+      expect(at('US Washington 01'), isNull);
+      expect(at('美国 华盛顿州'), same(seattle));
+      expect(at('Washington State 02'), same(seattle));
+      expect(at('美国 华盛顿特区'), same(dc));
+      expect(at('US Washington D.C. 03'), same(dc));
+      expect(dc.codes, ['DCA']);
+      // Ashburn keeps its own names.
+      expect(at('Virginia 01')?.codes, ['IAD']);
+      expect(at('阿什本')?.codes, ['IAD']);
+    });
+
+    test('the longest name wins, and short names stay whole words', () {
+      Place? at(String n, [String cc = 'US']) => placeOf(n, cc);
+      expect(at('US SAN JOSE 01')?.codes, ['SJC']);
+      expect(at('US-SAN-01')?.codes, ['SAN']);
+      expect(at('美国 圣地亚哥')?.codes, ['SAN']);
+      expect(at('智利 圣地亚哥', 'CL')?.codes, ['SCL']);
+      expect(at('US-LA-02')?.codes, contains('LAX'));
+      expect(at('US Atlanta 01')?.codes, ['ATL']);
+      expect(at('US Lab 01'), isNull);
+      expect(at('Brazil Rio 1', 'BR')?.codes, ['GIG']);
+      expect(at('Brazil Riot', 'BR'), isNull);
+      expect(at('US NYC 3')?.codes, contains('JFK'));
+      expect(at('US Secaucus')?.codes, contains('JFK'));
+      expect(at('Singapore single'), isNull);
+    });
+
+    test('the place table is consistent', () {
+      final codes = <String>{};
+      final names = <String>{};
       for (final p in places) {
         expect(regionByCode[p.country], isNotNull, reason: p.zh.join());
+        for (final c in p.codes) {
+          expect(codes.add(c), isTrue, reason: 'code $c twice');
+        }
+        for (final w in [...p.zh, ...p.en]) {
+          expect(names.add('${p.country} $w'), isTrue, reason: '$w twice');
+        }
       }
       for (final code in countryFrames.keys) {
         expect(regionByCode[code], isNotNull, reason: code);
