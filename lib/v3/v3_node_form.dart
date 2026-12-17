@@ -78,6 +78,8 @@ class V3NodeFields extends StatelessWidget {
             children: [_switch('udp', tr('允许 UDP'), d.udp, (v) => d.udp = v)],
           ),
         if (d.mihomoOk) _group(tr('链式代理'), _chain(context)),
+        if (d.mihomoOk && d.hasFrontProxy)
+          _group(tr('落地域名解析'), _chainDns(context)),
       ],
     );
   }
@@ -789,6 +791,96 @@ class V3NodeFields extends StatelessWidget {
               ? tr('此协议基于 UDP，请选择支持 UDP 的前置节点（已自动过滤 HTTP 节点）；只能由 mihomo 运行')
               : tr('支持选择任意协议的已有节点或策略组串联访问；只能由 mihomo 运行'),
           style: const TextStyle(fontSize: 12.5),
+        ),
+      ),
+    ];
+  }
+
+  /// The chain DNS setting (chain DNS design §5): the switch, never greyed
+  /// out, the DoH upstreams and what they mean. Whether a domain needs it
+  /// at all is the compiler's call, shown in the compile preview.
+  List<Widget> _chainDns(BuildContext context) {
+    final note = TextStyle(
+      fontSize: 12.5,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    final shown = d.chainDnsShown;
+    Widget text(String s) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: Text(s, style: note),
+    );
+    return [
+      _switch(
+        'chain-dns',
+        tr('经前置代理解析落地域名'),
+        d.chainDns ?? false,
+        (v) => d.chainDns = v,
+        subtitle: d.chainDns == true ? null : tr('未开启'),
+      ),
+      for (var i = 0; i < shown.length; i++) ...[
+        _text(
+          'chain-dns-url-$i',
+          tr('DoH 上游 {0}', [i + 1]),
+          shown[i].url,
+          (v) => d.ownChainDnsUpstreams()[i].url = v,
+          hint: 'https://1.1.1.1/dns-query',
+          suffix: shown.length > 1
+              ? IconButton(
+                  key: Key('v3-node-chain-dns-remove-$i'),
+                  tooltip: tr('删除这个上游'),
+                  icon: const Icon(Icons.remove_circle_outline, size: 18),
+                  onPressed: () =>
+                      onFill(() => d.ownChainDnsUpstreams().removeAt(i)),
+                )
+              : null,
+        ),
+        _text(
+          'chain-dns-tls-$i',
+          tr('证书名称（可不填）'),
+          shown[i].tlsName,
+          (v) => d.ownChainDnsUpstreams()[i].tlsName = v,
+        ),
+      ],
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Wrap(
+          spacing: 8,
+          children: [
+            if (shown.length < chainDnsMaxUpstreams)
+              TextButton.icon(
+                key: const Key('v3-node-chain-dns-add'),
+                onPressed: () => onFill(
+                  () => d.ownChainDnsUpstreams().add(ChainDnsUpstream()),
+                ),
+                icon: const Icon(Icons.add, size: 18),
+                label: Text(tr('添加上游')),
+              ),
+            if (d.chainDnsUpstreams != null)
+              TextButton(
+                key: const Key('v3-node-chain-dns-defaults'),
+                onPressed: () => onFill(() => d.chainDnsUpstreams = null),
+                child: Text(tr('恢复默认上游')),
+              ),
+          ],
+        ),
+      ),
+      text(
+        tr(
+          '开启后，落地服务器的域名经前置代理向上述 DoH 查询。所有上游同时查询，采用第一个被接受的回答，"域名不存在"也算回答；不是主备切换，也不是多数表决。全部失败时连接失败，不会改用本地 DNS。',
+        ),
+      ),
+      text(
+        tr(
+          '主要影响 WireGuard、Hysteria2、TUIC 等 UDP/QUIC 落地，以及节点的 UDP 转发；TCP 落地的域名本来就由前置代理解析。',
+        ),
+      ),
+      text(tr('这条设置按域名生效：其他节点如果用同一个服务器域名，也会经这个前置解析。')),
+      text(
+        tr('关闭只是不生成这条策略，落地域名交给你现有的 proxy-server-nameserver 解析，并不是"强制用本地 DNS"。'),
+      ),
+      text(
+        tr(
+          '证书名称：只在服务商的证书不含这个 IP 时填写，填服务商证书上的域名；证书仍会完整校验。它只用于校验证书，不会作为 SNI 或 Host 发出，所以需要按域名区分服务的 DoH（只认 SNI 或 Host）不能用。',
         ),
       ),
     ];

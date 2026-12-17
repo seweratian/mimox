@@ -116,6 +116,56 @@ List<NodeSec> secsOf(NodeProto p, NodeNet n) {
   };
 }
 
+/// The node setting that resolves a chain's landing server names through
+/// its front proxy (chain DNS design §3): {enabled, nameservers?: [{url,
+/// tls-name?}]}. Only the node's userPatch holds it.
+const chainDnsKey = 'x-mimox-chain-dns';
+
+/// The DoH upstreams the compiler uses when a setting lists none; shown,
+/// never written.
+const chainDnsDefaults = [
+  'https://1.1.1.1/dns-query',
+  'https://8.8.8.8/dns-query',
+];
+
+/// At most this many upstreams in one setting.
+const chainDnsMaxUpstreams = 4;
+
+/// One DoH upstream of the chain DNS setting.
+class ChainDnsUpstream {
+  ChainDnsUpstream([this.url = '', this.tlsName = '']);
+
+  String url;
+
+  /// The certificate's name when it does not carry the IP; '' for none.
+  String tlsName;
+}
+
+/// A chain DNS setting as stored: whether it is on, null when there is
+/// none (off), and its own upstreams, null for [chainDnsDefaults].
+({bool? enabled, List<ChainDnsUpstream>? upstreams}) readChainDns(Object? raw) {
+  if (raw is! Map || raw['enabled'] is! bool) {
+    return (enabled: null, upstreams: null);
+  }
+  final list = raw['nameservers'];
+  return (
+    enabled: raw['enabled'] as bool,
+    upstreams: list is List
+        ? [
+            for (final u in list)
+              ChainDnsUpstream(_str(_map(u)['url']), _str(_map(u)['tls-name'])),
+          ]
+        : null,
+  );
+}
+
+/// [spec] without the chain DNS setting: a node's own spec may carry one
+/// from a subscription or import, and only the userPatch is trusted.
+Map<String, dynamic> withoutChainDns(Map<String, dynamic> spec) =>
+    spec.containsKey(chainDnsKey)
+    ? (Map<String, dynamic>.of(spec)..remove(chainDnsKey))
+    : spec;
+
 /// Protocols whose TLS is built in (SNI and certificate fields, no choice).
 bool hasBuiltinTls(NodeProto p) =>
     p == NodeProto.hysteria2 || p == NodeProto.tuic || p == NodeProto.anytls;
@@ -183,6 +233,16 @@ class V3NodeDraft {
   // Read-only preservation of legacy inline `x-front-proxy` on existing nodes
   // until the user clears it or switches to `dialer-proxy`.
   Map<String, Object?>? legacyFrontProxy;
+
+  /// Chain DNS ([chainDnsKey]): null when the node has no setting, which
+  /// reads as off. A chain the user makes turns it on (see [normalize]).
+  bool? chainDns;
+
+  /// The setting's own upstreams; null uses [chainDnsDefaults].
+  List<ChainDnsUpstream>? chainDnsUpstreams;
+
+  /// The front proxy as read: a different one is a chain the user made.
+  String _readDialer = '';
 
   /// What the form wrote for the node as it was read; an edit changes
   /// only what differs from it (see [applyTo]).
@@ -334,7 +394,13 @@ class V3NodeDraft {
       ..echEnable = ech['enable'] == true
       ..echConfig = _str(ech['config'])
       ..echQueryServerName = _str(ech['query-server-name']);
-    d.dialerProxy = _str(s['dialer-proxy']);
+    d
+      ..dialerProxy = _str(s['dialer-proxy'])
+      .._readDialer = d.dialerProxy.trim();
+    final chainDns = readChainDns(s[chainDnsKey]);
+    d
+      ..chainDns = chainDns.enabled
+      ..chainDnsUpstreams = chainDns.upstreams;
     if (d.dialerProxy.trim().isEmpty) {
       final front = _map(s['x-front-proxy']);
       if (front.isNotEmpty) {
@@ -367,6 +433,13 @@ class V3NodeDraft {
       legacyFrontProxy = null;
     }
     if (hasDialerProxy) legacyFrontProxy = null;
+    // A new chain resolves its landing names through the front by default
+    // and says so in the patch; a chain as read keeps what it had.
+    if (chainDns == null &&
+        hasDialerProxy &&
+        dialerProxy.trim() != _readDialer) {
+      chainDns = true;
+    }
     if (requiresUdpFront &&
         hasLegacyFrontProxy &&
         legacyFrontProxy!['type'] == 'http') {
@@ -385,6 +458,20 @@ class V3NodeDraft {
   bool get hasLegacyFrontProxy =>
       legacyFrontProxy != null && legacyFrontProxy!.isNotEmpty;
   bool get hasFrontProxy => hasDialerProxy || hasLegacyFrontProxy;
+
+  /// The upstreams the chain DNS section shows: the node's own, or the
+  /// defaults.
+  List<ChainDnsUpstream> get chainDnsShown =>
+      chainDnsUpstreams ??
+      [for (final u in chainDnsDefaults) ChainDnsUpstream(u)];
+
+  /// The node's own upstreams for an edit, starting from the defaults; an
+  /// edit of the list makes a setting, off unless it was on.
+  List<ChainDnsUpstream> ownChainDnsUpstreams() {
+    chainDns ??= false;
+    return chainDnsUpstreams ??= chainDnsShown;
+  }
+
   bool get hasAmneziaWg =>
       proto == NodeProto.wireguard &&
       awg.values.any((v) => v.trim().isNotEmpty);
@@ -630,6 +717,14 @@ class V3NodeDraft {
         dialerProxy.trim() == name.trim()) {
       add(tr('链式前置代理不能指向节点自身'));
     }
+    if (chainDnsUpstreams case final list?) {
+      if (list.isEmpty || list.length > chainDnsMaxUpstreams) {
+        add(tr('落地域名解析需要 1 到 4 个 DoH 上游'));
+      }
+      for (var i = 0; i < list.length; i++) {
+        if (_chainDnsProblem(list[i], i + 1) case final p?) add(p);
+      }
+    }
     return found;
   }
 
@@ -763,6 +858,19 @@ class V3NodeDraft {
     } else if (hasLegacyFrontProxy) {
       s['x-front-proxy'] = Map<String, Object?>.from(legacyFrontProxy!);
     }
+    if (chainDns case final on?) {
+      s[chainDnsKey] = {
+        'enabled': on,
+        if (chainDnsUpstreams case final list?)
+          'nameservers': [
+            for (final u in list)
+              {
+                'url': u.url.trim(),
+                if (u.tlsName.trim().isNotEmpty) 'tls-name': u.tlsName.trim(),
+              },
+          ],
+      };
+    }
     return s;
   }
 
@@ -857,6 +965,82 @@ class V3NodeDraft {
   static final _uuid = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
+}
+
+/// What is wrong with a chain DNS upstream, as catalog.CheckChainDNS sees
+/// it, or null; [n] is the upstream's number. mimoxd checks again on save.
+String? _chainDnsProblem(ChainDnsUpstream u, int n) {
+  final raw = u.url.trim();
+  final scheme = raw.indexOf('://');
+  if (scheme < 0 || raw.substring(0, scheme).toLowerCase() != 'https') {
+    return tr('DoH 上游 {0}：地址要以 https:// 开头', [n]);
+  }
+  if (raw.contains(RegExp(r'[#?\s]'))) {
+    return tr('DoH 上游 {0}：地址不能带空格、查询串（?）或片段（#）', [n]);
+  }
+  final rest = raw.substring(scheme + 3);
+  final slash = rest.indexOf('/');
+  final authority = slash < 0 ? rest : rest.substring(0, slash);
+  if (authority.contains('@')) return tr('DoH 上游 {0}：地址不能带用户名', [n]);
+  final badHost = tr('DoH 上游 {0}：主机要写 IPv4 或 [IPv6] 地址，不能写域名', [n]);
+  String? port;
+  if (authority.startsWith('[')) {
+    final close = authority.indexOf(']');
+    if (close < 0 || !_ipv6Literal(authority.substring(1, close))) {
+      return badHost;
+    }
+    final after = authority.substring(close + 1);
+    if (after.isNotEmpty && !after.startsWith(':')) return badHost;
+    if (after.isNotEmpty) port = after.substring(1);
+  } else {
+    final colon = authority.indexOf(':');
+    if (!_ipv4.hasMatch(
+      colon < 0 ? authority : authority.substring(0, colon),
+    )) {
+      return badHost;
+    }
+    if (colon >= 0) port = authority.substring(colon + 1);
+  }
+  if (port != null) {
+    final p = RegExp(r'^\d{1,5}$').hasMatch(port) ? int.parse(port) : 0;
+    if (p < 1 || p > 65535) return tr('DoH 上游 {0}：端口要在 1–65535 之间', [n]);
+  }
+  if (slash < 0 || rest.substring(slash) == '/') {
+    return tr('DoH 上游 {0}：地址要带路径，例如 /dns-query', [n]);
+  }
+  final name = u.tlsName.trim();
+  if (name.isNotEmpty && !_dnsHostName(name)) {
+    return tr('DoH 上游 {0}：证书名称要写域名，不能是 IP 或通配符', [n]);
+  }
+  return null;
+}
+
+/// An IPv4 address as netip.ParseAddr reads it: no leading zeros.
+final _ipv4 = RegExp(
+  r'^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$',
+);
+
+/// An IPv6 address without a zone.
+bool _ipv6Literal(String s) {
+  if (s.contains('%')) return false;
+  try {
+    Uri.parseIPv6Address(s);
+    return true;
+  } on FormatException {
+    return false;
+  }
+}
+
+/// A DNS host name as catalog.dnsHostName takes it: plain labels, no
+/// wildcard, no trailing dot, never an IP, the last label not all digits.
+bool _dnsHostName(String name) {
+  if (name.length > 253 || _ipv4.hasMatch(name) || _ipv6Literal(name)) {
+    return false;
+  }
+  final labels = name.toLowerCase().split('.');
+  final label = RegExp(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
+  return labels.every(label.hasMatch) &&
+      !RegExp(r'^\d+$').hasMatch(labels.last);
 }
 
 /// Xray's Hysteria2 Brutal minimum bandwidth (0.5 Mbps = 62,500 B/s).

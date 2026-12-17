@@ -564,7 +564,11 @@ class V3Preview {
       nodeCount = _list(j['nodes']).length,
       groups = _list(j['groups']).whereType<String>().toList(),
       ruleCount = (j['ruleCount'] as num?)?.toInt() ?? 0,
-      xrayRequired = j['xrayRequired'] == true;
+      xrayRequired = j['xrayRequired'] == true,
+      chainDns = [
+        for (final e in _list(j['chainDns']))
+          V3ChainDnsEntry.fromJson(_object(e, 'chainDns entry')),
+      ];
 
   final String profileId;
   final String catalogEpoch;
@@ -573,6 +577,44 @@ class V3Preview {
   final List<String> groups;
   final int ruleCount;
   final bool xrayRequired;
+
+  /// What the compiler did with each chain DNS setting, by domain.
+  final List<V3ChainDnsEntry> chainDns;
+}
+
+/// One entry of the preview's `chainDns` (compiler.ChainDNSEntry): a
+/// landing domain, or a node whose setting yields none ([domain] empty).
+class V3ChainDnsEntry {
+  V3ChainDnsEntry.fromJson(Map<String, dynamic> j)
+    : domain = _string(j['domain']),
+      front = _string(j['front']),
+      nameservers = _strings(j['nameservers']),
+      nodes = _strings(j['nodes']),
+      affected = _strings(j['affected']),
+      providers = _strings(j['providers']),
+      notes = _strings(j['notes']),
+      status = _string(j['status']),
+      reason = _string(j['reason']);
+
+  final String domain, front, status, reason;
+
+  /// The DoH upstreams as written into the policy.
+  final List<String> nameservers;
+
+  /// The nodes whose setting asked for it.
+  final List<String> nodes;
+
+  /// Other nodes whose server it also resolves.
+  final List<String> affected;
+
+  /// Proxy providers whose nodes it may also reach, not listable.
+  final List<String> providers;
+
+  /// What it leaves uncovered.
+  final List<String> notes;
+
+  static List<String> _strings(Object? raw) =>
+      _list(raw).whereType<String>().toList();
 }
 
 class V3RefreshResult {

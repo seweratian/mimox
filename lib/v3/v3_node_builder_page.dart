@@ -279,15 +279,17 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
 
 /// A node's parameters under edit: the form starts from the node as it
 /// runs (upstream spec with the user's patch), and saving yields the patch
-/// over the upstream spec that gives the edited node.
+/// over the upstream spec that gives the edited node. A chain DNS setting
+/// in the upstream spec is not the user's and counts as absent.
 class V3NodeEdit {
-  V3NodeEdit(this.detail)
-    : _effective = mergePatch(detail.mihomoSpec!, detail.userPatch) {
+  V3NodeEdit(this.detail) : _base = withoutChainDns(detail.mihomoSpec!) {
+    _effective = mergePatch(_base, detail.userPatch);
     draft = V3NodeDraft.fromSpec(_effective);
   }
 
   final V3NodeDetail detail;
-  final Map<String, Object?> _effective;
+  final Map<String, dynamic> _base;
+  late final Map<String, Object?> _effective;
   late final V3NodeDraft draft;
 
   /// What blocks saving. A subscription node may carry a field the form
@@ -303,7 +305,7 @@ class V3NodeEdit {
   /// The new userPatch; null when the edit gives back the upstream spec.
   Map<String, Object?>? patch() {
     final p = editPatch(
-      detail.mihomoSpec!,
+      _base,
       detail.userPatch,
       _effective,
       draft.applyTo(_effective),

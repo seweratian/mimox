@@ -17,6 +17,7 @@ import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
 import '../ui/common.dart' show Tag, fmtBytes, fmtTime, snack;
 import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
+import 'v3_chain_dns_preview.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_home_model.dart';
@@ -1057,6 +1058,8 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   ]),
                 ),
                 if (preview.xrayRequired) Text(tr('需要 Xray 引擎')),
+                if (preview.chainDns.isNotEmpty)
+                  V3ChainDnsPreview(preview.chainDns),
               ],
             ),
           ),

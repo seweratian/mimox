@@ -111,8 +111,10 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       ownerProfileId: d.node.ownerProfileId,
     );
     if (picked == null || !mounted) return;
-    edit.draft.dialerProxy = picked.trim();
-    edit.draft.legacyFrontProxy = null;
+    edit.draft
+      ..dialerProxy = picked.trim()
+      ..legacyFrontProxy = null
+      ..normalize();
     await _apply(
       () => c.updateNode(d.node.id, userPatch: (value: edit.patch())),
     );
@@ -285,6 +287,10 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
             ),
         ],
       ),
+      if (dialerText != null ||
+          front is Map ||
+          d.userPatch?[chainDnsKey] != null)
+        _chainDns(d),
       _engine(d),
       if (c.canExportNodes) _exportGroup(m),
       if (n.stale && c.supports('node.archive'))
@@ -382,6 +388,39 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
             onTap: () =>
                 _apply(() => c.updateNode(d.node.id, needsReview: false)),
           ),
+      ],
+    );
+  }
+
+  /// The chain DNS setting, read from the user's patch only: a copy in
+  /// the upstream spec is not the user's (chain DNS design §3.2).
+  Widget _chainDns(V3NodeDetail d) {
+    final setting = readChainDns(d.userPatch?[chainDnsKey]);
+    final upstreams = setting.upstreams;
+    return SettingsGroup(
+      title: tr('落地域名解析'),
+      children: [
+        ListTile(
+          key: const Key('v3-node-chain-dns'),
+          leading: const Icon(Icons.dns_outlined),
+          title: Text(
+            setting.enabled == true ? tr('经前置代理解析落地域名：开') : tr('经前置代理解析落地域名：关'),
+          ),
+          subtitle: Text(
+            upstreams == null
+                ? tr('默认上游：{0}', [chainDnsDefaults.join(tr('、'))])
+                : [
+                    for (final u in upstreams)
+                      u.tlsName.isEmpty
+                          ? u.url
+                          : tr('{0}（证书名称 {1}）', [u.url, u.tlsName]),
+                  ].join('\n'),
+          ),
+          enabled: c.canEditNodes && d.mihomoSpec != null && !c.busy,
+          onTap: c.canEditNodes && d.mihomoSpec != null
+              ? () => _editParams(d)
+              : null,
+        ),
       ],
     );
   }

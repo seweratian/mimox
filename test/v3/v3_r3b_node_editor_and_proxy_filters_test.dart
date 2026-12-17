@@ -557,7 +557,12 @@ void main() {
         ..dialerProxy = 'Tokyo'
         ..normalize();
       expect(edit2.draft.hasLegacyFrontProxy, isFalse);
-      expect(edit2.patch(), {'dialer-proxy': 'Tokyo'});
+      // A chain the user makes resolves its landing names through the
+      // front, written explicitly (chain DNS design §3.3).
+      expect(edit2.patch(), {
+        'dialer-proxy': 'Tokyo',
+        chainDnsKey: {'enabled': true},
+      });
     });
   });
 
@@ -696,7 +701,11 @@ void main() {
             ..dialerProxy = 'Transit-VLESS'
             ..normalize(),
         ),
-        {'x-front-proxy': null, 'dialer-proxy': 'Transit-VLESS'},
+        {
+          'x-front-proxy': null,
+          'dialer-proxy': 'Transit-VLESS',
+          chainDnsKey: {'enabled': true},
+        },
       );
 
       const reality = {
@@ -1282,7 +1291,11 @@ void main() {
       await _tap(tester, find.byKey(const Key('v3-node-save')));
       expect(api.updates.last, {
         'nodeId': '1',
-        'userPatch': {'port': 8443, 'dialer-proxy': 'Osaka'},
+        'userPatch': {
+          'port': 8443,
+          'dialer-proxy': 'Osaka',
+          chainDnsKey: {'enabled': true},
+        },
       });
       expect(find.byKey(const Key('v3-node-revert')), findsOneWidget);
       expect(find.text('Osaka'), findsOneWidget);
