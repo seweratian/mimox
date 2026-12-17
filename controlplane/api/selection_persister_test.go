@@ -43,9 +43,9 @@ func TestSelectionPersisterResolvesStableMembers(t *testing.T) {
 		"DIRECT": `{"builtin":"DIRECT"}`,
 		"Remote": `{"runtimeProxy":{"group":"Main","name":"Remote","providerKind":"proxy","provider":"sub-a"}}`,
 	} {
-		raw, err := p.Member(dep, "Main", member, []string{"sub-a"})
-		if err != nil || string(raw) != want {
-			t.Fatalf("%s = %s, %v; want %s", member, raw, err, want)
+		raw, runtime, err := p.Member(dep, "Main", member, []string{"sub-a"})
+		if err != nil || string(raw) != want || runtime != (member == "Remote") {
+			t.Fatalf("%s = %s, runtime %v, %v; want %s", member, raw, runtime, err, want)
 		}
 		if err := p.Write(t.Context(), dep.ProfileID, "Main", epochOf(t, store), raw, false); err != nil {
 			t.Fatalf("write %s: %v", member, err)
@@ -118,7 +118,7 @@ func TestSelectionPersisterKeepsTheFrozenNodeAcrossARefresh(t *testing.T) {
 		t.Fatalf("the refresh must insert a new Beta and keep %d stale: %+v", frozen, report.IdentityPlan)
 	}
 	p := NewSelectionPersister(store)
-	raw, err := p.Member(dep, "Main", "Beta", nil)
+	raw, _, err := p.Member(dep, "Main", "Beta", nil)
 	if err != nil || string(raw) != `{"node":`+jsonInt(frozen)+`}` {
 		t.Fatalf("member = %s, %v; want the frozen node %d", raw, err, frozen)
 	}

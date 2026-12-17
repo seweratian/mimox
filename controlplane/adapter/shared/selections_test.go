@@ -307,3 +307,83 @@ func TestRuntimeSourceDecidesByTheProvidersThatHoldTheName(t *testing.T) {
 		t.Errorf("waiting = %v", waiting)
 	}
 }
+
+// P1-01: a runtime choice keeps its provider through a replay and through
+// the wait for a provider, so a late provider that also holds the name
+// makes it ambiguous and a provider that lost it makes it missing; it is
+// never set by name alone.
+func TestRuntimeChoiceKeepsItsProviderThroughTheProviderWait(t *testing.T) {
+	intent := session.SelectionIntent{Member: "Remote", Runtime: true, Provider: "sub-a"}
+	setup := func() (*replayController, session.Deployment) {
+		c := &replayController{groups: map[string]session.ObservedGroup{
+			"Sub": {Type: "Selector", Now: "HK", All: []string{"HK", "Remote"}},
+		}, providers: map[string]ProviderStatus{
+			"sub-a": {VehicleType: "http", Members: []string{"Remote"}},
+			"sub-b": {VehicleType: "http"},
+		}}
+		return c, session.Deployment{
+			Selections: map[string]session.SelectionIntent{"Sub": intent},
+			Identity: session.DeploymentIdentity{GroupProviders: map[string][]string{"Sub": {"sub-a", "sub-b"}},
+				Providers: map[string]session.ProviderMeta{
+					"proxy:sub-a": {Kind: "proxy", Name: "sub-a", VehicleType: "http"},
+					"proxy:sub-b": {Kind: "proxy", Name: "sub-b", VehicleType: "http"},
+				}},
+		}
+	}
+	for name, tc := range map[string]struct {
+		loaded map[string][]string
+		reason string
+	}{
+		"a late provider holds the name too": {map[string][]string{"sub-a": {"Remote"}, "sub-b": {"Remote"}}, "ambiguous"},
+		"only the other provider holds it":   {map[string][]string{"sub-a": {"HK"}, "sub-b": {"Remote"}}, "member_missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, d := setup()
+			res, err := Replay(t.Context(), c, d)
+			want := []session.SelectionWarning{{Group: "Sub", Member: "Remote", Runtime: true, Provider: "sub-a",
+				Code: "ProviderFailed", Reason: "provider_initial_failed", PendingProviders: []string{"proxy:sub-b"}}}
+			if err != nil || len(res.AppliedSelections) != 0 || !reflect.DeepEqual(res.Warnings, want) {
+				t.Fatalf("replay = %+v, %v", res, err)
+			}
+			for provider, members := range tc.loaded {
+				c.providers[provider] = ProviderStatus{VehicleType: "http", Members: members}
+			}
+			d.SelectionWarnings = res.Warnings
+			res, err = ReconcileProviders(t.Context(), c, &Flights{}, d)
+			if err != nil || len(res.AppliedSelections) != 0 || len(c.selects) != 0 {
+				t.Fatalf("reconcile set the choice by name: %+v, %v, selects %v", res, err, c.selects)
+			}
+			if len(res.Warnings) != 1 || res.Warnings[0].Code != "SelectionStale" || res.Warnings[0].Reason != tc.reason {
+				t.Fatalf("warnings = %+v, want SelectionStale %s", res.Warnings, tc.reason)
+			}
+		})
+	}
+	// Once its one provider holds it, it is set and keeps its identity in
+	// what the deployment replays next.
+	c, d := setup()
+	c.providers["sub-b"] = ProviderStatus{VehicleType: "http", Members: []string{"HK"}}
+	res, err := Replay(t.Context(), c, d)
+	if err != nil || !reflect.DeepEqual(res.AppliedSelections, map[string]session.SelectionIntent{"Sub": intent}) {
+		t.Fatalf("replay = %+v, %v", res, err)
+	}
+}
+
+// P2-01: a group is set after the chosen groups it holds, so a Fallback
+// pinned on an inner group pins it once that group runs its choice.
+func TestReplaySetsInnerGroupsFirst(t *testing.T) {
+	c := &replayController{groups: map[string]session.ObservedGroup{
+		"Main":   {Type: "Selector", Now: "DIRECT", All: []string{"Backup", "DIRECT"}},
+		"Backup": {Type: "Fallback", Now: "HK", All: []string{"Fast", "HK"}},
+		"Fast":   {Type: "URLTest", Now: "HK", All: []string{"HK", "JP"}},
+		"Alone":  {Type: "Selector", Now: "HK", All: []string{"HK", "JP"}},
+	}}
+	d := session.Deployment{Selections: map[string]session.SelectionIntent{
+		"Main": {Member: "Backup"}, "Backup": {Member: "Fast", Fixed: true}, "Fast": {Member: "JP", Fixed: true}, "Alone": {Member: "JP"},
+	}}
+	if _, err := Replay(t.Context(), c, d); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Alone", "Fast", "Backup", "Main"}; !reflect.DeepEqual(c.selects, want) {
+		t.Fatalf("selects = %v, want %v", c.selects, want)
+	}
+}

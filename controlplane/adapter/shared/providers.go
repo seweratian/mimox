@@ -155,7 +155,7 @@ func ReconcileProviders(ctx context.Context, c ProviderController, flights *Flig
 			continue
 		}
 		if w.Group != "" {
-			retry.Selections[w.Group] = session.SelectionIntent{Member: w.Member, Fixed: w.Fixed}
+			retry.Selections[w.Group] = session.SelectionIntent{Member: w.Member, Fixed: w.Fixed, Runtime: w.Runtime, Provider: w.Provider}
 		}
 		for _, key := range w.PendingProviders {
 			wanted[key] = true

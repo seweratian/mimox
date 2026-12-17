@@ -185,18 +185,21 @@ type fakePersister struct {
 	writeErr func(profileID int64, group string) error
 	// frozen drops every later write, as a process killed here would.
 	frozen bool
+	// runtime names the members Member reports as runtime proxies.
+	runtime []string
 	// afterWrite runs once a write is stored.
 	afterWrite func(key, member string)
 }
 
-func (p *fakePersister) Member(_ Deployment, group, member string, sources []string) (json.RawMessage, error) {
+func (p *fakePersister) Member(_ Deployment, group, member string, sources []string) (json.RawMessage, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.sources == nil {
 		p.sources = map[string][]string{}
 	}
 	p.sources[group] = sources
-	return json.Marshal(member)
+	data, err := json.Marshal(member)
+	return data, slices.Contains(p.runtime, member), err
 }
 func (p *fakePersister) Write(_ context.Context, profileID int64, group string, _ Counter, member json.RawMessage, fixed bool) error {
 	p.mu.Lock()
