@@ -1,6 +1,10 @@
 # 链式节点 DNS（D+）实施设计书
 
-> 状态：第四版设计稿，待 GPT 最终放行。审计通过前不改生产代码。
+> 状态：第五版，**设计定稿**，待 GPT 最终放行。审计通过前不改生产代码。
+>
+> **定稿规则：** 第五版之后不再改设计书，以后的发现按以下方式处理：
+> - 凡是能被"无法静态分析就不生成"（第 4 节第 4 步的白名单）兜住的遗漏，都不改设计书，留到实施审查里处理；
+> - 只有兜不住、会让编译器生成错误策略或破坏已有行为的问题，才回到设计书。
 >
 > - **代码基线：** `feat/native-first-phase3-trim` @ `c607838`（Native-First #74–#79 已叠入）。不以 `main@dd32e17` 为准。
 > - **与 main 的差异：**
@@ -8,7 +12,7 @@
 >   - 在基线上，注入已在覆写之后执行（`compiler/compiler.go:239`）；那两个函数已在 Phase 1（`26c68d8`）作为"静默改写 DNS"删除，**本设计不恢复它们**。
 > - **证据：** [dns-injection-evidence.md](dns-injection-evidence.md)。
 > - **决定来源：** 产品负责人选定 D+，即保留功能、删除隐式决策。
-> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）、第 13 节（第四版，对应第三轮审计）。
+> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）、第 13 节（第四版，对应第三轮审计）、第 14 节（第五版，对应第四轮审计）。
 
 ## 1. 目标与边界
 
@@ -173,11 +177,27 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 
 **`chainDNS()` 的步骤：**
 
-1. **收集。** 对最终配置里每个 `x-mimox-chain-dns.enabled == true` 的代理，逐项检查，不满足时给出该节点的提示并跳过：
+1. **收集。** 对最终配置里每个带 `x-mimox-chain-dns` 的代理，逐项检查，不满足时给出该节点的提示并跳过：
+   - 设置先经 `catalog.CheckChainDNS` 校验，与写入路径用同一个函数。覆写脚本可以直接写这个键而不经过写入路径，所以编译时必须再校验一次；不合格的设置不进入最终配置，提示"节点 X 的 x-mimox-chain-dns 不合格：原因"；
+   - `enabled == true`；
    - 有 `dialer-proxy`；
    - 前置在配置里存在，不是内置项，不是节点自己；
    - 前置名不含 `&`、`=`、`#`、换行；
-   - 用 `proxyHosts` 取出需要解析的落地域名：`server` 加上 WireGuard 的 `peers[].server`，跳过 IP、单标签名和局域网后缀。一个都没有时，状态为"落地地址都是 IP，无需解析"。
+   - 用 `proxyDependencies`（见下）取出需要解析的落地域名，跳过 IP、单标签名和局域网后缀。一个都没有时，状态为"落地地址都是 IP，无需解析"。落地节点自己"无法静态分析"时（例如带动态 ECH），照常只为它的 `server` 等已知域名生成，其余部分在预览里注明未覆盖。
+
+   **`proxyDependencies(代理)`：** 取代现在的 `proxyHosts`，返回 `{域名列表, 无法分析的原因}`。第 1 步、第 4 步（依赖图）和第 7 步（影响范围）都用这一个函数。它**只认白名单**，不去逐个模拟 Mihomo 各协议的解析行为：
+
+   | 情况 | 结果 |
+   |---|---|
+   | 协议在白名单内：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`、`tuic`、`wireguard`、`socks5`、`http`、`snell`、`anytls`、`mieru`、`ssh` | 域名列表 = `server`，WireGuard 另加 `peers[].server` |
+   | 类型是 `direct`、`reject`、`dns` 的代理（不连代理服务器） | 没有域名依赖 |
+| 带 `ech-opts.enable: true`、但没有静态 `ech-opts.config` | 无法分析：ECH 配置要另外查询域名（`adapter/outbound/ech.go`，查询名可能是 `query-server-name` 或 TLS 的 ServerName） |
+   | `hysteria2` 带 `realm-opts.enable: true` | 无法分析：Realm 会解析 `server-url`、`stun-servers` 等其他域名（`adapter/outbound/hysteria2.go`） |
+   | `easytier` | 无法分析：它的 DNS 查询（含 TXT、SRV）由运行时决定（`component/easytier/platform.go`）。原版 Mihomo 构建没有 `no_easytier` 标签（`controlplane/upstream-manifest.json` 只有 `-mod=readonly -trimpath`），EasyTier 确实可用 |
+   | `tailscale` | 无法分析。原版 Mihomo 构建没有 `with_gvisor`，Tailscale 出站不在当前发行版里；以后启用也自动落在这一行，不会被悄悄放行 |
+   | 其他任何协议，包括 Mihomo 以后新增的 | 无法分析 |
+
+   白名单内协议的已知额外解析只有上面两项（ECH、Realm）。依据：Mihomo v1.19.34 中所有调用 `ProxyServerHostResolver` 的出站是 `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`）。**每次升级 Mihomo 都要重新列一遍这些调用者**，写进[原版内核契约](upstream-engines.md)的升级检查清单（实施第 6 步）。
 2. **按域名聚合**，键是域名，值是 `{前置名, 上游列表, 开启的节点名}`。
 3. **同一域名的冲突：**
 
@@ -191,20 +211,22 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 
    1. F 是节点：把它放进闭包；它有 `dialer-proxy` 时，沿 `dialer-proxy` 继续。
    2. F 是策略组：遍历 `proxies` 里的所有静态成员，成员是组就递归，是节点就按第 1 条处理。内置项（DIRECT 等）跳过。
-   3. 组带有 `use`（proxy-providers）、`include-all`、`include-all-proxies`、`include-all-providers`，或者用了 `filter` / `exclude-filter` / `exclude-type` 之类会改变成员的字段：成员无法静态列全，**不生成**，提示"前置「F」的成员无法完整列出，不能排除解析死锁"。
-   4. 遍历中遇到环：**不生成**，提示前置引用成环。
+   3. 节点的 `proxyDependencies` 报告"无法分析"：**不生成**，提示"前置「F」经由节点 X（协议或功能 Y），它要解析的域名无法静态列出"。
+   4. 组带有 `use`（proxy-providers）、`include-all`、`include-all-proxies`、`include-all-providers`，或者用了 `filter` / `exclude-filter` / `exclude-type` 之类会改变成员的字段：成员无法静态列全，**不生成**，提示"前置「F」的成员无法完整列出，不能排除解析死锁"。
+   5. 遍历中遇到环：**不生成**，提示前置引用成环。
 
    然后检查：
-   - 闭包里任何节点的 `proxyHosts` 含 D：**不生成**，提示"前置「F」可能经由节点 X 连接，而 X 本身要解析 D"。
+   - 闭包里任何节点的 `proxyDependencies` 含 D：**不生成**，提示"前置「F」可能经由节点 X 连接，而 X 本身要解析 D"。
    - **解析依赖：** 只查"闭包里的节点要解析 D"还不够，还要看闭包里节点的服务器域名**由谁解析**，那个解析器可能又经代理依赖 D，或依赖一个本身就解析不出来的环。按下面的规则建一张依赖图：
      - **图的点**有两类：需要解析的**服务器域名**，和需要解析的 **DNS 上游域名**（上游 URL 的主机是域名时）。
      - **服务器域名 X 由谁解析：** 取 `proxy-server-nameserver-policy` 里**所有**能匹配 X 的普通键（包括待生成的项）的上游**合起来**；一个都不匹配就用 `proxy-server-nameserver`。Mihomo 的域名树在多个键同时命中时只用一个（精确优先，其次 `*`，再次 `.`；`+.` 展开为域名本身和 `.` 后缀，`component/trie/domain.go`），这里不去模拟它，而是把所有命中项都算作可能的路径：只会多拦，不会漏检。`controlplane` 不依赖 Mihomo 的 Go 模块，也不为此复制它的匹配代码。走到这一步时，第 6 步已保证已有策略里没有不透明键，所以"哪些键命中"可以静态判断。
      - **DNS 上游域名由谁解析：** 由 `default-nameserver` 解析。Mihomo 要求 `default-nameserver` 的主机是 IP（`config/config.go:1473-1486`），但**允许 `#代理名`**：它经 `parseNameServer` 解析（`:1470`），默认解析器建立连接时按代理名找代理（`dns/util.go:116-138` → `tunnel/dns_dialer.go`）。我们生成的上游都是 IP，不经过这一步；已有策略或 `proxy-server-nameserver` 里用域名写的上游会经过。
      - **解析器的边：** 一个解析器（一组上游）的每个上游：
-       - 带 `#代理名`：求这个代理的前置闭包（同上面 1–4），闭包里每个节点的服务器域名都是依赖；
+       - 带 `#代理名`：求这个代理的前置闭包（同上面 1–5），闭包里每个节点的服务器域名都是依赖；
        - 带 `#RULES`：走哪个代理由分流规则决定，**无法静态判断**；
        - 主机是域名：这个上游域名是依赖（由 `default-nameserver` 解析，见上）；
-       - 不带代理、代理是内置项（DIRECT 等）、`system`、`dhcp://`：没有边。
+       - 不带代理、代理是内置项（DIRECT 等）：没有边；
+       - **上游写法只认白名单：** `udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀的地址，以及 `system`、`dhcp://`、`rcode://`（后两者不经代理，`rcode` 只合成回答，都没有边）。`easytier://` 和其他任何写法都算**无法静态判断**。
      - **前置自己的服务器：** D 的前置闭包里节点的服务器域名，同样是 D 的依赖。
      - **判定：** 从每个待生成域名 D 出发，沿依赖走遍能到达的所有点：
        - 走到 D 自己，或走到**任何**环（包括用户原有配置里本来就有、不经过 D 的环，例如 D → E → F → E）：D **不生成**，提示"解析依赖成环"并列出路径和环；
@@ -214,28 +236,29 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 5. **DNS 段的前提：**
    - dns 段不存在，或 `enable: false`：不生成，对受影响的节点提示"DNS 已关闭，开关未生效"。
    - `proxy-server-nameserver` 为空：不生成，提示原因，**不补 `system`**。
-6. **与已有策略的关系**（沿用 `classifyDNSPolicy`）。"已有策略"指最终配置里的全部内容：订阅原文、应用 DNS 设置、高级设置、覆写写进去的都算。编译器不区分来源，DNSForce 因此不需要特殊处理。
+6. **与已有策略的关系**（沿用 `classifyDNSPolicy`，但改为**完整扫描**所有键：现在遇到第一个匹配的键就返回，结果会随 Go map 的遍历顺序变化。改后一次返回「是否覆盖」「所有不透明键」「所有匹配 D 的普通键」三项，第 4 步的依赖图也用后者）。"已有策略"指最终配置里的全部内容：订阅原文、应用 DNS 设置、高级设置、覆写写进去的都算。编译器不区分来源，DNSForce 因此不需要特殊处理。
    - 已有的 `proxy-server-nameserver-policy` 里有**任何**无法静态判断的键（`geosite:`、`rule-set:`、中间带通配符的键如 `a.*.example.com`、其他不认识的形式）：**不生成**，提示无法判断已有策略是否已覆盖该域名，也无法保证新增的键的匹配位次。这里不对优先级作任何承诺，无论已有键里有没有精确匹配 D 的键。
    - 只有普通键（精确、`+.`、开头的 `*.`、`.`、逗号列表），且其中有键能匹配 D：**不生成**，提示"已有策略覆盖该域名，保留不动"。
    - 只有普通键且都不匹配 D：生成。这时所有键（含新增的）都在 Mihomo 的同一棵域名树里，与键的顺序无关（第 2 节）。
-7. **影响范围（DNS 策略按域名生效）。** 对每个会生成的域名，列出最终配置里所有 `proxyHosts` 含这个域名的代理，**不论它是否开启开关、是否有前置、在哪个组里**。例如一个直连的 Trojan 节点和链式 WireGuard 落地共用 `land.example.com`，这条策略也会让 Trojan 节点的服务器地址经前置解析。
+7. **影响范围（DNS 策略按域名生效）。** 对每个会生成的域名，列出最终配置里所有 `proxyDependencies` 含这个域名的代理，**不论它是否开启开关、是否有前置、在哪个组里**。例如一个直连的 Trojan 节点和链式 WireGuard 落地共用 `land.example.com`，这条策略也会让 Trojan 节点的服务器地址经前置解析。
    - 照常生成。这是用户开启的设置，MimoX 不替用户撤回；预览列出全部受影响的节点。
+   - 有节点报告「无法分析」时，它要解析的其他域名可能也受影响，预览注明「节点 X 的部分解析无法静态列出」。
    - 配置里有 proxy-providers 时，它们的节点要到运行时才知道，提示"影响范围可能还包括代理集合「P」里的节点，无法静态列出"。
 8. **生成：** `<域名>: [<url>#<前置>[&name-cert-verify=<tls-name>], …]`。前置名用现有的 `uriComponent` 编码。只**新增**键，不修改、不删除已有的键。
 9. **输出给界面：** `Result.ChainDNS []ChainDNSEntry`，每项包含：
    - 域名、前置、上游、开启的节点、受影响的其他节点、是否有无法列出的代理集合；
-   - 状态：生成 / 已有策略覆盖 / 冲突 / 死锁或成环 / 前置无法列全 / DNS 关闭 / 缺 `proxy-server-nameserver` / 无法判断已有策略 / 无需解析。
+   - 状态：生成 / 设置不合格 / 已有策略覆盖 / 冲突 / 死锁或成环 / 前置无法列全 / 依赖无法静态分析 / DNS 关闭 / 缺 `proxy-server-nameserver` / 无法判断已有策略 / 无需解析。
 
    告警（`Warnings`）照常保留。
 
-**清理：** 删除 `userChained` 推断（`compiler.go:390-392`、`generator.go:123`）、`dnsOverridden` 比较（`compiler.go:212-225`）、`injectChainedDNS` 及其参数。`proxyHosts`、`classifyDNSPolicy`、`uriComponent`、`collectNodeNames` 保留，必要时调整签名。
+**清理：** 删除 `userChained` 推断（`compiler.go:390-392`、`generator.go:123`）、`dnsOverridden` 比较（`compiler.go:212-225`）、`injectChainedDNS` 及其参数。`proxyHosts` 改为 `proxyDependencies`；`classifyDNSPolicy` 改为完整扫描；`uriComponent`、`collectNodeNames` 保留，必要时调整签名。
 
 ## 5. 界面（Flutter）
 
 **节点编辑页**（`v3_node_form.dart`）：节点的有效配置有 `dialer-proxy` 或 `x-front-proxy` 时（不论来自订阅原文还是用户补丁），显示"落地域名解析"一节。订阅原文自带 `x-front-proxy`、用户没有设置过的节点，这一节显示开关为关，预览显示"未开启"，代理链本身照常显示。
 
 - **开关：** 文案为"经前置代理解析落地域名"。新建链时默认打开，并显式写入。
-- **开关不置灰。** 是否真的需要解析，以编译器的 `proxyHosts` 结果为准（包括 WireGuard 的 `peers[].server`）。都是 IP 时，预览显示"无需解析"。界面不重复实现一套判断。
+- **开关不置灰。** 是否真的需要解析，以编译器的 `proxyDependencies` 结果为准（包括 WireGuard 的 `peers[].server`）。都是 IP 时，预览显示"无需解析"。界面不重复实现一套判断。
 - **上游列表：** 显示当前上游，未自定义时显示默认值，可以增删。每项是 URL 加一个可选的"证书名称"。前端做与 `CheckChainDNS` 相同的格式校验，服务端仍以 `CheckChainDNS` 为准。
 - **说明文字**（原样，四行）：
   - 开启后，落地服务器的域名经前置代理向上述 DoH 查询。所有上游**同时**查询，采用第一个被接受的回答，**"域名不存在"也算回答**；不是主备切换，也不是多数表决。全部失败时连接失败，**不会**改用本地 DNS。
@@ -289,7 +312,12 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 | D24 | 解析依赖环（第 4 节第 4 步）：D 的前置闭包里节点的域名 E 被已有普通键策略覆盖，那条策略经 `#F2` 依赖到要解析 D 的节点；`proxy-server-nameserver` 自己带 `#代理`，代理闭包里有节点要解析 D；已有策略的 `#代理` 是成员无法列全的组；以上不生成并给出对应状态。对照：已有策略的上游不带代理、或代理是 DIRECT 时照常生成 |
 | D25 | `default-nameserver` 参与的依赖：已有策略的上游用域名写，`default-nameserver` 带 `#F3`，F3 闭包里有节点要解析 D：不生成；`default-nameserver` 带 `#RULES`：依赖走到它的 D 不生成；`default-nameserver` 是不带代理的 IP、没有环：照常生成 |
 | D26 | 可达的旧环：D → E → F → E（D 不在环上）时 D 不生成；与任何待生成域名无关的旧环不影响生成；一个解析器有两个上游、只有一个上游的路径成环时，D 仍不生成（保守） |
-| D27 | `POST /v1/library/node`：开关设置不合格（上游非 https、主机不是 IP、带查询串或 `#`、`tls-name` 非法、数量不对、`enabled` 不是布尔、类型错误）时拒绝创建，什么都不写入；合格时写入 `user_patch` |
+| D27 | `POST /v1/library/node`：开关设置不合格（上游非 https、主机不是 IP、带查询串或 `#`、`tls-name` 非法、数量不对、`enabled` 不是布尔、类型错误）时拒绝创建，什么都不写入；合格时写入 `user_patch`。新建时明确传入 `enabled:false`，存下的仍是 `false`，不被「新建链默认打开」改写 |
+| D29 | ECH：前置闭包里有节点带 `ech-opts.enable: true` 而没有静态 `config`（`query-server-name` 与 `server` 不同、或不填）：不生成，状态「依赖无法静态分析」；同样的节点带静态 `config`：照常分析。落地节点自己带动态 ECH：照常为 `server` 生成，预览注明未覆盖 |
+| D30 | Hysteria2 Realm：前置闭包里有 `hysteria2` 节点开了 `realm-opts`：不生成；`realm-opts.enable: false` 或没有：照常分析 |
+| D31 | EasyTier 与未知写法：前置闭包里有 `easytier` 节点、`tailscale` 节点、或不在白名单内的协议：不生成并说明协议；依赖图里的解析器有 `easytier://` 或不认识的上游写法：依赖走到它的 D 不生成，不把它当成普通域名；`system`、`dhcp://`、`rcode://` 上游没有边，照常生成 |
+| D32 | 覆写写入的设置：覆写脚本写入不合格的 `x-mimox-chain-dns`（URL 不合格、`tls-name` 非法、类型错误）：该节点不生成，状态「设置不合格」，最终配置里没有这个键；合格时照常生成 |
+| D33 | `classifyDNSPolicy` 完整扫描：同时有匹配 D 的普通键和不透明键时，结果是「有不透明键、不生成」，并列出全部匹配的普通键；多次运行结果相同（不依赖 map 顺序） |
 | D28 | 多个普通键同时命中：同一个服务器域名同时被精确键、`+.`、`*.`、`.` 命中，各自的上游带不同的 `#代理`，只有其中一个代理的闭包会依赖 D：仍判为依赖 D、不生成（所有命中项合起来查，不漏检） |
 
 Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源和影响范围；订阅原文自带 `x-front-proxy` 的节点，编辑页显示"落地域名解析"一节且开关为关；**原始配置自带 `enabled:true`、`userPatch` 里没有设置的节点，编辑页开关显示为关**，保存、重新打开后仍一致；走 `flutter test`。
@@ -311,6 +339,7 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 - **落地：**
   - **Shadowsocks：** 第三个原版 Mihomo 实例，在 `127.0.0.2` 上提供 ss 入站（含 UDP）。
   - **WireGuard（必做）：** Mihomo 没有 WireGuard 入站，用命名空间内的内核 WireGuard（`ip link add … type wireguard`，配置工具 `wireguard-tools`）。两个接口分别监听 `127.0.0.3`、`127.0.0.4`，对应 `peer-a.mimox.test`、`peer-b.mimox.test`。Mihomo 的 WireGuard 落地用 `peers:` 写两个 peer，各自的 `allowed-ips` 指向各自接口后面的回显服务。
+  - **命名空间划分：** 主 Mihomo 实例在命名空间 A；前置、DoH、被污染的 DNS、落地都在命名空间 B。A 只能经一对 veth 访问 B 里前置的 socks 端口和被污染的 DNS（后者用于 E2 和「没有收到查询」的断言），其余地址在 A 里没有路由。
   - **Hysteria2（必做，如 CI 上稳定）：** 第三个实例同时提供 hysteria2 入站（Mihomo 自带，测试 CA 签证书）。
   - 每个落地后面都有 UDP 回显服务器。
 
@@ -318,10 +347,10 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 
 | 编号 | 内容 |
 |---|---|
-| E1 | 开关打开：ss UDP、WireGuard 两个 peer、Hysteria2 各自往返成功；DoH 收到查询；被污染的 DNS 没有收到这些域名的查询 |
+| E1 | 开关打开：ss UDP、WireGuard 两个 peer、Hysteria2 各自往返成功；DoH 收到查询；被污染的 DNS 没有收到这些域名的查询。**DoH 确实经过前置：**主实例所在的命名空间 A 到 DoH 地址没有路由，`#前置` 不生效时 DoH 必然失败；同时断言前置实例的 `GET /connections` 里有到 `1.1.1.1:443`（或 `8.8.8.8:443`）的连接，DoH 服务器看到的来源地址在命名空间 B |
 | E2 | 开关关闭：落地被解析到 `127.0.0.9`，连接失败；被污染的 DNS 收到了查询 |
 | E3 | DoH 不可达（停掉 DoH 服务器）：开关打开时，WireGuard 和 ss 都失败，被污染的 DNS 没有收到查询（Fail-Closed） |
-| E4 | 证书名称校验（不是 SNI）：上游 `https://198.51.100.7/dns-query` 加 `tls-name: doh.test` 时成功；不填 `tls-name` 时证书校验失败、连接失败，且被污染的 DNS 没有收到查询。测试 DoH 服务器只有一张证书、不按 SNI 选证书 |
+| E4 | 证书名称校验（不是 SNI）：上游 `https://198.51.100.7/dns-query` 加 `tls-name: doh.test` 时成功；不填 `tls-name` 时证书校验失败、连接失败，且被污染的 DNS 没有收到查询。测试 DoH 服务器只有一张证书、不按 SNI 选证书。DoH 服务器记录每次握手的 ClientHello SNI 和每个请求的 HTTP Host，断言 SNI 为空、Host 是 `198.51.100.7`，即 `tls-name` 只改变了证书校验用的名字 |
 | E5 | 默认上游：只用默认的 1.1.1.1、8.8.8.8（测试证书含 IP SAN），证书校验通过。这只证明 IP SAN 的校验路径正确，真实公网证书由 7.3 验证 |
 
 这一组测试设为必跑（`MIMOX_REQUIRE_STOCK`），被跳过即判 CI 失败，与 Phase 0–4 的真实引擎测试一致。
@@ -331,7 +360,7 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 - **组合：** 机场香港节点做前置，加 WireGuard 或 Hysteria2 落地（落地地址用域名）。
 - **分别测开关打开和关闭：** 握手、10 分钟稳定性、DNS 日志（引擎日志里的 `[DNS]` 和 `using <前置>`）。
 - **默认上游的真实证书：** 开关打开时连上，说明 1.1.1.1、8.8.8.8 的真实证书校验通过。
-- **前置代理访问不到 1.1.1.1 的情况：** 例如前置换成一个只放行特定目标的代理。确认开关打开时失败，并且界面能看出原因。
+- **前置代理访问不到 DoH 上游的情况：** 默认的两个上游是并发查询，只挡住 1.1.1.1 时 8.8.8.8 仍可能成功。所以要么**同时挡住** 1.1.1.1 和 8.8.8.8（例如前置换成一个只放行特定目标的代理），要么把上游改成只有一个再挡住它。确认开关打开时失败，并且界面能看出原因。
 
 ## 8. 实施顺序（一个 PR，多个提交）
 
@@ -341,7 +370,7 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 3. api：节点导出删除这个键；`LostFields` 排除它；把 `Result.ChainDNS` 交给界面。
 4. Flutter：编辑页一节、`V3NodeDraft` 读回和写出、详情页、预览。
 5. 测试：7.1 进现有 CI；7.2 新增一个 Linux CI 任务。
-6. 文档：更新 `docs/architecture/data-contract.md`（新的节点扩展字段及其归属）和 `docs/SPEC.md`（用户可见行为）。
+6. 文档：更新 `docs/architecture/data-contract.md`（新的节点扩展字段及其归属）、`docs/SPEC.md`（用户可见行为），以及[原版内核契约](upstream-engines.md)的升级检查清单：每次升级 Mihomo，重新列出所有调用 `ProxyServerHostResolver` 的出站，与 `proxyDependencies` 的白名单核对。
 
 不在这个 PR 里：第 10 节的事项。
 
@@ -409,3 +438,48 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 | 文档：`xrayOf` 的使用范围 | 成立。它只用于节点导入（`ParseNodeImport`） | 3.4 |
 | 文档：导出不经过 `EffectiveSpec` | 成立。导出接口自己删除这个键 | 3.2；第 6 节 |
 | 订阅原文自带 `x-front-proxy` 时编辑器要显示入口 | 第三版已按有效配置判断，第四版写明并补测试 | 第 5 节；Flutter 测试 |
+
+## 14. 第五版修订记录（对应 GPT 第四轮审计）与定稿
+
+| 审计项 | 结论 | 修订位置 |
+|---|---|---|
+| P1 依赖不只来自 `server` | 成立。核对：原版 Mihomo 构建没有 `no_easytier`，EasyTier 可用；Tailscale 需要 `with_gvisor`，不在当前发行版；ECH、Hysteria2 Realm 会解析其他域名。**做法不采用逐个协议提取**，改为白名单：只认清楚的协议和字段，其余一律「无法静态分析、不生成」，以后 Mihomo 新增的协议也自动落入这一类 | 第 4 节第 1、4、7 步的 `proxyDependencies`；D29–D31 |
+| DNS 上游的特殊写法 | 成立。上游写法也改为白名单，`easytier://` 和不认识的写法算无法判断 | 第 4 节第 4 步；D31 |
+| P2-01 覆写写入的设置未校验 | 成立。编译时用同一个 `CheckChainDNS` 再校验 | 第 4 节第 1 步；D32 |
+| P2-02 E1 不能证明经过前置 | 成立。主实例单独放一个命名空间，到 DoH 没有路由；再看前置的 `/connections` 和 DoH 看到的来源地址 | 7.2；E1 |
+| P2-03 E4 要证明 SNI 不变 | 成立。DoH 服务器记录 SNI 和 Host 并断言 | E4 |
+| P2-04 7.3 的失败场景 | 成立。两个上游同时挡住，或只配一个 | 7.3 |
+| P2-05 `classifyDNSPolicy` 完整扫描 | 成立 | 第 4 节第 6 步；D33 |
+| D27 补 `enabled:false` | 成立 | D27 |
+| 防止再次遗漏 | 每次升级 Mihomo 都要重新核对 `ProxyServerHostResolver` 的调用者，写进原版内核契约的升级检查清单 | 第 8 节第 6 步 |
+
+### 依赖图最终说明
+
+- **点：** 需要解析的服务器域名；需要解析的 DNS 上游域名。
+- **服务器域名由谁解析：** `proxy-server-nameserver-policy` 里所有能匹配它的普通键（含待生成项）合起来；都不匹配就用 `proxy-server-nameserver`。
+- **DNS 上游域名由谁解析：** `default-nameserver`。
+- **边：**
+  - 解析器的上游带 `#代理`：这个代理前置闭包里所有节点的 `proxyDependencies`；
+  - 解析器的上游主机是域名：这个上游域名；
+  - 待生成域名 D：它的前置闭包里所有节点的 `proxyDependencies`。
+- **判定：** 从 D 出发走遍所有可达的点，走到 D 自己、走到任何环、或走到「无法静态分析」的地方，D 都不生成。
+
+### 仍然保守、不生成的全部情况
+
+| 情况 | 预览状态 |
+|---|---|
+| 开关设置不合格（含覆写写入的） | 设置不合格 |
+| 同一域名、前置或上游不同 | 冲突 |
+| 已有策略已覆盖该域名 | 已有策略覆盖 |
+| 已有策略里有 `geosite:`、`rule-set:`、中间带通配符等不透明键 | 无法判断已有策略 |
+| DNS 关闭，或缺 `proxy-server-nameserver` | DNS 关闭 / 缺 `proxy-server-nameserver` |
+| 前置闭包里的组成员无法列全（`use`、`include-all*`、`filter`、`exclude-*`），或前置引用成环、不存在 | 前置无法列全 / 死锁或成环 |
+| 前置闭包里有节点要解析 D | 死锁或成环 |
+| 前置闭包里有白名单以外的协议（EasyTier、Tailscale、未知协议），或带动态 ECH、Hysteria2 Realm 的节点 | 依赖无法静态分析 |
+| 依赖图中可达 D 自己或任何环 | 死锁或成环 |
+| 依赖图中走到 `#RULES`、`easytier://`、不认识的上游写法 | 依赖无法静态分析 |
+| 一个解析器多个上游、只有一条路径有问题 | 按有问题处理（不生成） |
+
+### 定稿
+
+设计至此定稿。以后的处理办法见文首的「定稿规则」。实施从第 8 节第 0 步（CI 预检）开始。
