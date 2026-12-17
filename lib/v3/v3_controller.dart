@@ -1396,22 +1396,27 @@ class V3Controller extends ChangeNotifier {
   }
 
   /// Probes real exit locations for a batch of nodes (bounded concurrency).
+  /// Once [stopped] returns true no new probe starts (running ones finish);
+  /// [onProgress] gets the number finished so far.
   Future<int> probeExitLocations(
     Iterable<String> names, {
     bool refresh = true,
+    bool Function()? stopped,
+    void Function(int done)? onProgress,
   }) async {
     final targets = names.toSet().toList();
     if (targets.isEmpty) return 0;
-    var ok = 0;
+    var ok = 0, done = 0;
     final queue = targets.iterator;
     Future<void> worker() async {
-      while (!_disposed && queue.moveNext()) {
+      while (!_disposed && !(stopped?.call() ?? false) && queue.moveNext()) {
         try {
           final loc = await probeExitLocation(queue.current, refresh: refresh);
           if (loc != null && loc.country.isNotEmpty) ok++;
         } catch (_) {
           // Continue probing remaining nodes.
         }
+        onProgress?.call(++done);
       }
     }
 

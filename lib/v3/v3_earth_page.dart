@@ -1593,6 +1593,42 @@ class _MiniHome extends StatelessWidget {
   }
 }
 
+/// Which nodes a batch exit probe covers.
+enum ExitProbeScope {
+  /// No country from any source.
+  unrecognized,
+
+  /// A country, but no city from the name and no colo yet: a probe brings
+  /// the colo, and with it a city.
+  missingCity,
+  all,
+}
+
+/// The nodes of [nodes] a batch probe of [scope] covers. Without [refresh],
+/// nodes that already have an exit result are left out (for
+/// [ExitProbeScope.missingCity] they never have the colo it is after).
+List<String> exitProbeTargets(
+  List<String> nodes,
+  ExitProbeScope scope, {
+  required bool refresh,
+  required Region? Function(String) regionOf,
+  required V3NodeLocation? Function(String) locationOf,
+}) => [
+  for (final n in nodes)
+    if (switch (scope) {
+          ExitProbeScope.unrecognized => regionOf(n) == null,
+          ExitProbeScope.missingCity =>
+            regionOf(n) != null &&
+                placeOf(n, regionOf(n)!.code) == null &&
+                (locationOf(n)?.colo ?? '').isEmpty,
+          ExitProbeScope.all => true,
+        } &&
+        (refresh ||
+            scope == ExitProbeScope.missingCity ||
+            locationOf(n)?.isExit != true))
+      n,
+];
+
 void _showExitProbeSheet(BuildContext context, V3Controller c) {
   showModalBottomSheet<void>(
     context: context,
@@ -1617,7 +1653,11 @@ class _ExitProbeSheet extends StatefulWidget {
 }
 
 class _ExitProbeSheetState extends State<_ExitProbeSheet> {
-  bool _batchRunning = false;
+  /// Nodes in the running batch probe (null: none), finished so far, and
+  /// whether it was cancelled.
+  int? _total;
+  int _done = 0;
+  bool _stop = false;
   final Map<String, String> _rowError = {};
 
   Future<void> _probeOne(String name) async {
@@ -1646,21 +1686,111 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
     }
   }
 
-  Future<void> _probeAllUnrecognized(List<String> names) async {
-    if (_batchRunning || names.isEmpty) return;
+  /// Asks what to probe, then probes it; the header shows the progress.
+  Future<void> _probeBatch() async {
+    if (_total != null) return;
+    final c = widget.c;
+    var scope = ExitProbeScope.unrecognized;
+    var refresh = false;
+    List<String> targets() => exitProbeTargets(
+      c.homeLeaves,
+      scope,
+      refresh: refresh,
+      regionOf: (n) => _nodeRegion(c, n),
+      locationOf: c.locationOf,
+    );
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, set) {
+          final n = targets().length;
+          // Two at a time, up to about 10 s each.
+          final secs = (n + 1) ~/ 2 * 10;
+          return AlertDialog(
+            title: Text(tr('批量检测落地')),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RadioGroup<ExitProbeScope>(
+                    groupValue: scope,
+                    onChanged: (v) => set(() => scope = v ?? scope),
+                    child: Column(
+                      children: [
+                        for (final (v, label) in [
+                          (ExitProbeScope.unrecognized, tr('未识别节点')),
+                          (ExitProbeScope.missingCity, tr('缺城市的节点')),
+                          (ExitProbeScope.all, tr('全部节点')),
+                        ])
+                          RadioListTile<ExitProbeScope>(
+                            key: Key('v3-exit-probe-scope-${v.name}'),
+                            value: v,
+                            dense: true,
+                            title: Text(label),
+                          ),
+                      ],
+                    ),
+                  ),
+                  SwitchListTile(
+                    key: const Key('v3-exit-probe-refresh'),
+                    dense: true,
+                    value: refresh,
+                    onChanged: (v) => set(() => refresh = v),
+                    title: Text(tr('重新检测已有结果')),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    key: const Key('v3-exit-probe-estimate'),
+                    tr('{0} 个节点，最多约 {1}；每个节点经由它向 Cloudflare 发一次请求', [
+                      n,
+                      secs < 60
+                          ? tr('{0} 秒', [secs])
+                          : tr('{0} 分钟', [(secs / 60).ceil()]),
+                    ]),
+                    style: Theme.of(d).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(d, false),
+                child: Text(tr('取消')),
+              ),
+              FilledButton(
+                key: const Key('v3-exit-probe-start'),
+                onPressed: n == 0 ? null : () => Navigator.pop(d, true),
+                child: Text(tr('开始')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (go != true || !mounted) return;
+    final names = targets();
     setState(() {
-      _batchRunning = true;
-      for (final n in names) {
-        _rowError.remove(n);
-      }
+      _total = names.length;
+      _done = 0;
+      _stop = false;
+      names.forEach(_rowError.remove);
     });
     try {
-      final count = await widget.c.probeExitLocations(names, refresh: true);
+      final count = await c.probeExitLocations(
+        names,
+        // A missing colo is never in a cached result.
+        refresh: refresh || scope == ExitProbeScope.missingCity,
+        stopped: () => _stop,
+        onProgress: (done) {
+          if (mounted) setState(() => _done = done);
+        },
+      );
       if (mounted) {
-        snack(context, tr('已识别落地 {0}/{1} 个节点', [count, names.length]));
+        snack(context, tr('已识别落地 {0}/{1} 个节点', [count, _done]));
       }
     } finally {
-      if (mounted) setState(() => _batchRunning = false);
+      if (mounted) setState(() => _total = null);
     }
   }
 
@@ -1734,21 +1864,31 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
                           ],
                         ),
                       ),
-                      if (unrecognized.isNotEmpty)
-                        TextButton.icon(
-                          key: const Key('v3-exit-probe-all-unknown'),
-                          onPressed: _batchRunning
+                      if (_total case final total?) ...[
+                        const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '$_done/$total',
+                          key: const Key('v3-exit-probe-progress'),
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        TextButton(
+                          key: const Key('v3-exit-probe-cancel'),
+                          // Probes already running finish; no new one starts.
+                          onPressed: _stop
                               ? null
-                              : () => _probeAllUnrecognized(unrecognized),
-                          icon: _batchRunning
-                              ? const SizedBox.square(
-                                  dimension: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.radar_rounded, size: 16),
-                          label: Text(tr('检测未识别')),
+                              : () => setState(() => _stop = true),
+                          child: Text(tr('停止')),
+                        ),
+                      ] else if (leaves.isNotEmpty)
+                        TextButton.icon(
+                          key: const Key('v3-exit-probe-batch'),
+                          onPressed: _probeBatch,
+                          icon: const Icon(Icons.radar_rounded, size: 16),
+                          label: Text(tr('批量检测')),
                         ),
                     ],
                   ),

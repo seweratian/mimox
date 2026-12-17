@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/ui/earth/geo_region.dart';
@@ -15,6 +17,10 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
   Map<String, V3NodeLocation> geoResponses = {};
   Map<String, V3NodeLocation> exitResponses = {};
   bool isServing = false;
+
+  /// When set, each exit probe waits on a gate of its own.
+  bool holdExit = false;
+  final exitGates = <Completer<void>>[];
 
   @override
   Future<V3Hello> hello() async => V3Hello.fromJson({
@@ -87,6 +93,11 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
     bool refresh = false,
   }) async {
     calls.add(exitProbe ? 'exit:$id:$refresh' : 'geo:$id:$allowDoh');
+    if (exitProbe && holdExit) {
+      final gate = Completer<void>();
+      exitGates.add(gate);
+      await gate.future;
+    }
     if (exitProbe) {
       return exitResponses[id] ??
           const V3NodeLocation(country: '', source: 'exit');
@@ -277,6 +288,126 @@ void main() {
       expect(find.textContaining('203.0.113.55'), findsWidgets);
     },
   );
+
+  test(
+    'batch probe scopes pick their nodes; refresh off skips exit results',
+    () {
+      const exit = V3NodeLocation(country: 'US', source: 'exit');
+      const exitFra = V3NodeLocation(
+        country: 'DE',
+        source: 'exit',
+        colo: 'FRA',
+      );
+      const geo = V3NodeLocation(country: 'US', source: 'geoip');
+      final region = <String, Region?>{
+        'relay-a': null,
+        'relay-b': null,
+        '美国 洛杉矶 01': regionByCode['US'],
+        '美国 01': regionByCode['US'],
+        '美国 02': regionByCode['US'],
+        '德国 01': regionByCode['DE'],
+      };
+      final location = <String, V3NodeLocation>{
+        'relay-b': exit, // probed, nothing better than the name
+        '美国 02': geo,
+        '美国 01': exit, // exit result without a colo
+        '德国 01': exitFra,
+      };
+      List<String> pick(ExitProbeScope s, {bool refresh = false}) =>
+          exitProbeTargets(
+            region.keys.toList(),
+            s,
+            refresh: refresh,
+            regionOf: (n) => region[n],
+            locationOf: (n) => location[n],
+          );
+
+      expect(pick(ExitProbeScope.unrecognized), ['relay-a']);
+      expect(pick(ExitProbeScope.unrecognized, refresh: true), [
+        'relay-a',
+        'relay-b',
+      ]);
+      // A city from the name or a colo counts; a colo-less exit result doesn't.
+      expect(pick(ExitProbeScope.missingCity), ['美国 01', '美国 02']);
+      expect(pick(ExitProbeScope.all), ['relay-a', '美国 洛杉矶 01', '美国 02']);
+      expect(pick(ExitProbeScope.all, refresh: true), region.keys.toList());
+    },
+  );
+
+  test('stopping a batch probe starts no new probe', () async {
+    final api = _LocationTestApi()
+      ..isServing = true
+      ..holdExit = true;
+    final c = V3Controller(api);
+    addTearDown(c.dispose);
+    c.hello = await api.hello();
+    c.profiles = await api.profiles();
+    c.selectedProfileId = '1';
+    c.sessionSnapshot = await api.inspect();
+
+    var stop = false;
+    final progress = <int>[];
+    final run = c.probeExitLocations(
+      ['🇯🇵 Japan-1', 'opaque-relay', 'unknown-2'],
+      stopped: () => stop,
+      onProgress: progress.add,
+    );
+    await pumpEventQueue();
+    expect(api.exitGates, hasLength(2)); // two at a time
+
+    stop = true;
+    for (final g in api.exitGates) {
+      g.complete();
+    }
+    await run;
+    expect(api.calls.where((e) => e.startsWith('exit:')), hasLength(2));
+    expect(progress, [1, 2]);
+  });
+
+  testWidgets('batch probe dialog counts the scope, then probes it', (t) async {
+    final api = _LocationTestApi()..isServing = true;
+    final c = V3Controller(api);
+    addTearDown(c.dispose);
+    c.hello = await api.hello();
+    c.profiles = await api.profiles();
+    c.selectedProfileId = '1';
+    c.sessionSnapshot = await api.inspect();
+    c.proxyGroups = await api.proxies();
+
+    t.view.physicalSize = const Size(420, 820);
+    t.view.devicePixelRatio = 1.0;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      app(
+        Scaffold(
+          body: V3EarthPage(c: c, onBack: () {}),
+        ),
+      ),
+    );
+    await t.pump();
+    await t.tap(find.byKey(const Key('v3-earth-locate')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('v3-exit-probe-batch')));
+    await t.pumpAndSettle();
+
+    String estimate() =>
+        t.widget<Text>(find.byKey(const Key('v3-exit-probe-estimate'))).data!;
+    expect(estimate(), startsWith('2 个节点，最多约 10 秒'));
+    await t.tap(find.byKey(const Key('v3-exit-probe-scope-all')));
+    await t.pump();
+    expect(estimate(), startsWith('3 个节点，最多约 20 秒'));
+    await t.tap(find.byKey(const Key('v3-exit-probe-scope-unrecognized')));
+    await t.pump();
+
+    await t.tap(find.byKey(const Key('v3-exit-probe-start')));
+    await t.pumpAndSettle();
+    expect(api.calls.where((e) => e.startsWith('exit:')).toSet(), {
+      'exit:11:false',
+      'exit:12:false',
+    });
+    expect(find.byKey(const Key('v3-exit-probe-batch')), findsOneWidget);
+  });
 
   testWidgets(
     'Node builder country selector sits before name input and replaces flags cleanly',
