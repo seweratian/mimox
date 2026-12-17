@@ -17,7 +17,8 @@ import '../widgets.dart'
     show ambientMotion, ambientMotionEnabled, motionAllowed;
 import 'world_land.dart';
 
-/// A landmark on the globe: one region with nodes in it.
+/// A landmark on the globe: one region with nodes in it, or one node while
+/// the globe is zoomed into its country.
 class GlobePin {
   const GlobePin({
     required this.id,
@@ -31,24 +32,42 @@ class GlobePin {
   final double lat, lon;
   final String label;
 
-  /// Delay colour of the region's best node; null = untested.
+  /// Delay colour (the region's best node, or the node); null = untested.
   final Color? color;
   final bool selected;
 }
 
+/// A country to zoom into: its centre and the span (degrees of arc across)
+/// that should fill the globe's frame.
+typedef GlobeZoom = ({double lat, double lon, double span});
+
 /// Orthographic dot-matrix globe: drag to spin, idles with a slow rotation,
-/// tap a landmark to open it. [focus] turns the globe to a point.
+/// tap a landmark to open it. [focus] turns the globe to a point; [zoom]
+/// turns and enlarges it until a country fills the frame, and shows [nodes]
+/// there instead of the landmarks.
 class Globe extends StatefulWidget {
   const Globe({
     super.key,
     required this.pins,
     this.home,
     this.focus,
+    this.zoom,
+    this.nodes = const [],
+    this.zoomInsetBottom = 0,
     this.onPinTap,
     this.showArc = true,
     this.overlayOpacity,
   });
   final List<GlobePin> pins;
+
+  /// The zoomed country's nodes, labelled by name; tap one through
+  /// [GlobeState.nodeAt].
+  final List<GlobePin> nodes;
+  final GlobeZoom? zoom;
+
+  /// How much of the globe's box, from the bottom, a sheet covers: the
+  /// zoomed country is framed in the space above it.
+  final double zoomInsetBottom;
 
   /// Fades the landmarks, labels, home and arc (not the globe itself), e.g.
   /// while the globe moves to a new layout.
@@ -59,7 +78,7 @@ class Globe extends StatefulWidget {
   final bool showArc;
 
   @override
-  State<Globe> createState() => _GlobeState();
+  State<Globe> createState() => GlobeState();
 }
 
 /// The shader and its land texture, loaded once. Null when the GPU path is
@@ -113,23 +132,77 @@ Future<_Gpu?> _loadGpu() => _gpuLoad ??= () async {
 
 class _View extends ChangeNotifier {
   double lon = 110, lat = 18, t = 0;
+
+  /// 0 = the whole globe, 1 = zoomed into a country of [span] degrees.
+  double zoom = 0, span = 180;
   void tick() => notifyListeners();
 }
 
-class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
+/// A turn (and zoom) from where the globe is to a target, eased over 0.9 s.
+class _Move {
+  _Move(this.v, this.lon, this.lat, this.zoom)
+    : lon0 = v.lon,
+      lat0 = v.lat,
+      zoom0 = v.zoom;
+  final _View v;
+  final double lon0, lat0, zoom0, lon, lat, zoom;
+  double p = 0;
+
+  /// Advances by [dt] seconds; false once it has arrived.
+  bool step(double dt) {
+    p = math.min(1.0, p + dt / 0.9);
+    final e = Curves.easeInOutCubic.transform(p);
+    v
+      ..lon = lon0 + (lon - lon0) * e
+      ..lat = lat0 + (lat - lat0) * e
+      ..zoom = zoom0 + (zoom - zoom0) * e;
+    return p < 1;
+  }
+}
+
+class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
   final _v = _View();
   late final Ticker _ticker;
   Duration _last = Duration.zero;
   bool _dragging = false;
   double _idleFor = 10; // seconds since the last interaction
   double _spinLon = 0; // inertia after a fling, degrees per second
-  ({double lon, double lat, double fromLon, double fromLat, double p})? _anim;
+  _Move? _move;
+
+  /// Node labels and dots as last painted, in the globe's coordinates.
+  final _hits = <(String, Rect)>[];
+
+  /// The node whose label or dot is at [global], while zoomed in.
+  String? nodeAt(Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || _v.zoom < 0.5) return null;
+    final local = box.globalToLocal(global);
+    for (final (id, rect) in _hits.reversed) {
+      if (rect.contains(local)) return id;
+    }
+    return null;
+  }
+
+  /// Node labels as last painted, in global coordinates.
+  @visibleForTesting
+  Map<String, Rect> get nodeLabels {
+    final box = context.findRenderObject()! as RenderBox;
+    final o = box.localToGlobal(Offset.zero);
+    return {for (final (id, rect) in _hits) id: rect.shift(o)};
+  }
 
   @override
   void initState() {
     super.initState();
+    final z = widget.zoom;
     final f = widget.focus ?? widget.home;
-    if (f != null) {
+    if (z != null) {
+      _v
+        ..lon = z.lon
+        ..lat = z.lat.clamp(-70.0, 70.0)
+        ..zoom = 1
+        ..span = z.span;
+    } else if (f != null) {
       _v.lon = f.lon;
       _v.lat = f.lat.clamp(-50.0, 50.0) * 0.6;
     }
@@ -146,7 +219,7 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
   /// The globe moves on its own (drift) only with ambient motion; a drag,
   /// a fling or a focus change animates in light mode too, then it stops.
   void _syncTicker() {
-    final moving = _dragging || _anim != null || _spinLon.abs() > 0.5;
+    final moving = _dragging || _move != null || _spinLon.abs() > 0.5;
     final want = motionAllowed && (ambientMotion || moving);
     if (want && !_ticker.isActive) {
       _last = Duration.zero;
@@ -157,51 +230,47 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
   }
 
   @override
-  void didUpdateWidget(covariant Globe old) {
-    super.didUpdateWidget(old);
-    final f = widget.focus;
-    if (f != null && (old.focus?.lat != f.lat || old.focus?.lon != f.lon)) {
-      // Take the short way round.
-      var to = f.lon;
-      while (to - _v.lon > 180) {
-        to -= 360;
-      }
-      while (to - _v.lon < -180) {
-        to += 360;
-      }
-      _anim = (
-        lon: to,
-        lat: (f.lat * 0.75).clamp(-55.0, 55.0),
-        fromLon: _v.lon,
-        fromLat: _v.lat,
-        p: 0,
-      );
-      _idleFor = 0;
-      _spinLon = 0;
-      _syncTicker();
+  void didUpdateWidget(covariant Globe oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final f = widget.focus, z = widget.zoom;
+    final refocus =
+        f != null &&
+        (oldWidget.focus?.lat != f.lat || oldWidget.focus?.lon != f.lon);
+    if (z == oldWidget.zoom && !refocus) return;
+    // Zoomed: the country's centre. Otherwise the new focus, or stay where
+    // the zoom left the globe.
+    var (lon, lat) = z != null
+        ? (z.lon, z.lat.clamp(-70.0, 70.0))
+        : refocus
+        ? (f.lon, (f.lat * 0.75).clamp(-55.0, 55.0))
+        : (_v.lon, _v.lat);
+    // Take the short way round.
+    while (lon - _v.lon > 180) {
+      lon -= 360;
     }
+    while (lon - _v.lon < -180) {
+      lon += 360;
+    }
+    // Zooming out keeps the span the zoom had until the globe is whole.
+    if (z != null) _v.span = z.span;
+    _move = _Move(_v, lon, lat, z == null ? 0 : 1);
+    if (!motionAllowed) {
+      // No animation (tests): arrive at once.
+      _move!.step(1);
+      _move = null;
+    }
+    _idleFor = 0;
+    _spinLon = 0;
+    _syncTicker();
   }
 
   void _onTick(Duration now) {
     final dt = ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.1);
     _last = now;
     _v.t += dt;
-    final a = _anim;
-    if (a != null) {
-      final p = math.min(1.0, a.p + dt / 0.9);
-      final e = Curves.easeInOutCubic.transform(p);
-      _v.lon = a.fromLon + (a.lon - a.fromLon) * e;
-      _v.lat = a.fromLat + (a.lat - a.fromLat) * e;
-      _anim = p >= 1
-          ? null
-          : (
-              lon: a.lon,
-              lat: a.lat,
-              fromLon: a.fromLon,
-              fromLat: a.fromLat,
-              p: p,
-            );
-    } else if (!_dragging) {
+    if (_move != null) {
+      if (!_move!.step(dt)) _move = null;
+    } else if (!_dragging && _v.zoom == 0) {
       _idleFor += dt;
       if (_spinLon.abs() > 0.5) {
         _v.lon -= _spinLon * dt;
@@ -223,6 +292,7 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
   }
 
   void _tap(Offset pos, Size size) {
+    if (_v.zoom > 0) return; // zoomed: the page takes taps (nodeAt)
     final r = _radius(size);
     final c = size.center(Offset.zero);
     GlobePin? best;
@@ -250,7 +320,9 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
           onTapUp: (d) => _tap(d.localPosition, size),
           onPanStart: (_) {
             _dragging = true;
-            _anim = null;
+            // A drag cuts a turn short, never a zoom in or out halfway.
+            _v.zoom = widget.zoom == null ? 0 : 1;
+            _move = null;
             _spinLon = 0;
             _syncTicker();
           },
@@ -271,6 +343,9 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
             painter: _GlobePainter(
               _v,
               widget.pins,
+              widget.nodes,
+              widget.zoomInsetBottom,
+              _hits,
               widget.home,
               widget.showArc,
               m,
@@ -285,6 +360,30 @@ class _GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
 }
 
 double _radius(Size s) => math.min(s.width, s.height) / 2 * 0.80;
+
+/// Centre and radius of the globe in a box of [size]: the whole globe at
+/// [zoom] 0; at 1 a country [span] degrees across fills the frame in the
+/// space above [inset] (capped, small countries stay a little smaller).
+({Offset c, double r}) _geometry(
+  Size size,
+  double zoom,
+  double span,
+  double inset,
+) {
+  final c0 = size.center(Offset.zero);
+  final r0 = _radius(size);
+  if (zoom <= 0) return (c: c0, r: r0);
+  final h = math.max(size.height - inset, size.height * 0.35);
+  final fit = math.min(size.width, h) / 2 * 0.86;
+  final full = (fit / (r0 * math.sin(span / 2 * math.pi / 180))).clamp(
+    1.0,
+    6.0,
+  );
+  return (
+    c: Offset.lerp(c0, Offset(c0.dx, math.min(c0.dy, h / 2)), zoom)!,
+    r: r0 * math.pow(full, zoom),
+  );
+}
 
 ({double x, double y, double z}) _project(
   double lat,
@@ -320,6 +419,9 @@ class _GlobePainter extends CustomPainter {
   _GlobePainter(
     this.v,
     this.pins,
+    this.nodes,
+    this.inset,
+    this.hits,
     this.home,
     this.showArc,
     this.m,
@@ -329,7 +431,11 @@ class _GlobePainter extends CustomPainter {
   final ValueListenable<double>? overlay;
   final _Gpu? gpu;
   final _View v;
-  final List<GlobePin> pins;
+  final List<GlobePin> pins, nodes;
+  final double inset;
+
+  /// Filled while painting: where each node's label and dot went.
+  final List<(String, Rect)> hits;
   final ({double lat, double lon})? home;
   final bool showArc;
   final Mimo m;
@@ -339,9 +445,10 @@ class _GlobePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final r = _radius(size);
-    final c = size.center(Offset.zero);
+    final (:c, :r) = _geometry(size, v.zoom, v.span, inset);
     final lon0 = v.lon, lat0 = v.lat;
+    // Zoomed in, the globe is larger than its box.
+    if (v.zoom > 0) canvas.clipRect(Offset.zero & size);
 
     final g = gpu;
     if (g != null) {
@@ -483,15 +590,20 @@ class _GlobePainter extends CustomPainter {
   }
 
   void _overlays(Canvas canvas, Offset c, double r, double lon0, double lat0) {
-    final a = overlay?.value ?? 1;
+    hits.clear();
+    _faded(canvas, overlay?.value ?? 1, () {
+      _overlaysOpaque(canvas, c, r, lon0, lat0);
+      _faded(canvas, v.zoom, () => _nodes(canvas, c, r, lon0, lat0));
+    });
+  }
+
+  /// Paints [draw] at opacity [a].
+  void _faded(Canvas canvas, double a, VoidCallback draw) {
     if (a <= 0) return;
-    if (a < 1) {
-      canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, a));
-      _overlaysOpaque(canvas, c, r, lon0, lat0);
-      canvas.restore();
-    } else {
-      _overlaysOpaque(canvas, c, r, lon0, lat0);
-    }
+    if (a >= 1) return draw();
+    canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, a));
+    draw();
+    canvas.restore();
   }
 
   void _overlaysOpaque(
@@ -523,7 +635,11 @@ class _GlobePainter extends CustomPainter {
       }
     }
 
-    // Landmarks, back to front.
+    // Landmarks give way to the nodes while zoomed in.
+    _faded(canvas, 1 - v.zoom, () => _landmarks(canvas, c, r, lon0, lat0));
+  }
+
+  void _landmarks(Canvas canvas, Offset c, double r, double lon0, double lat0) {
     final visible = <(GlobePin, Offset, double)>[];
     for (final pin in pins) {
       final q = _project(pin.lat, pin.lon, lon0, lat0);
@@ -549,6 +665,124 @@ class _GlobePainter extends CustomPainter {
     for (final (pin, o, z) in order) {
       _label(canvas, pin, o, z, placed);
     }
+  }
+
+  /// The zoomed country's nodes: a dot where each place is and a label per
+  /// node. Several nodes at one place fan out around it on leader lines,
+  /// moving outwards ring by ring until a label finds free space.
+  void _nodes(Canvas canvas, Offset c, double r, double lon0, double lat0) {
+    final at = <(double, double), List<GlobePin>>{};
+    for (final n in nodes) {
+      at.putIfAbsent((n.lat, n.lon), () => []).add(n);
+    }
+    final spots = <(Offset, List<GlobePin>)>[];
+    for (final MapEntry(key: (lat, lon), value: group) in at.entries) {
+      final q = _project(lat, lon, lon0, lat0);
+      if (q.z < 0.05) continue;
+      spots.add((Offset(c.dx + r * q.x, c.dy - r * q.y), group));
+    }
+    final placed = [
+      for (final (o, _) in spots) Rect.fromCircle(center: o, radius: 6),
+    ];
+    final line = Paint()
+      ..strokeWidth = 1
+      ..color = Colors.white.withValues(alpha: 0.45);
+    // Lone nodes first: they want the space right beside their dot.
+    spots.sort((a, b) => a.$2.length.compareTo(b.$2.length));
+    for (final (o, group) in spots) {
+      final n = group.length;
+      final base = n == 1 ? 8.0 : math.max(30.0, n * 7.5);
+      for (var i = 0; i < n; i++) {
+        final pin = group[i];
+        final tp = TextPainter(
+          text: TextSpan(
+            text: pin.label,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: pin.selected ? FontWeight.w800 : FontWeight.w600,
+            ),
+          ),
+          maxLines: 1,
+          ellipsis: '…',
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: 120);
+        final size = Size(tp.width + 24, tp.height + 8);
+        final a = n == 1 ? 0.0 : -math.pi / 2 + 2 * math.pi * i / n;
+        // Rings outwards; past the first also a little to either side.
+        (Rect, Offset)? spot;
+        (Rect, Offset)? first;
+        search:
+        for (var ring = 0; ring < 4; ring++) {
+          for (final da in ring == 0 ? const [0.0] : [0.0, 0.35, -0.35]) {
+            final cand = _labelAt(o, a + da, base + ring * 30, size);
+            first ??= cand;
+            if (placed.any((p) => p.overlaps(cand.$1.inflate(2)))) continue;
+            spot = cand;
+            break search;
+          }
+        }
+        if (spot == null && !pin.selected) continue;
+        final (box, end) = spot ?? first!;
+        placed.add(box);
+        if (n > 1) canvas.drawLine(o, end, line);
+        _nodeLabel(canvas, pin, box, tp);
+        hits.add((pin.id, box.inflate(3)));
+      }
+      canvas.drawCircle(
+        o,
+        6,
+        Paint()..color = Mimo.cyan.withValues(alpha: 0.3),
+      );
+      canvas.drawCircle(o, 3.5, Paint()..color = Colors.white);
+      if (n == 1) {
+        hits.add((group.single.id, Rect.fromCircle(center: o, radius: 14)));
+      }
+    }
+  }
+
+  /// A label box of [size] beside the point [radius] away from [o] towards
+  /// [angle], touching it with the side facing [o]; and that point.
+  (Rect, Offset) _labelAt(Offset o, double angle, double radius, Size size) {
+    final cos = math.cos(angle), sin = math.sin(angle);
+    final p = o + Offset(cos, sin) * radius;
+    return (
+      Rect.fromLTWH(
+        p.dx - size.width * (1 - cos) / 2,
+        p.dy - size.height * (1 - sin) / 2,
+        size.width,
+        size.height,
+      ),
+      p,
+    );
+  }
+
+  /// Node labels stay bright and solid (they are tappable): the delay
+  /// colour as a dot, the exit node in the accent colour.
+  void _nodeLabel(Canvas canvas, GlobePin pin, Rect box, TextPainter tp) {
+    final rr = RRect.fromRectAndRadius(box, Radius.circular(box.height / 2));
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..color = pin.selected
+            ? Mimo.violet.withValues(alpha: 0.95)
+            : const Color(0xFF141B4A).withValues(alpha: 0.94),
+    );
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = (pin.selected ? Colors.white : Mimo.cyan).withValues(
+          alpha: 0.7,
+        ),
+    );
+    canvas.drawCircle(
+      Offset(box.left + 10, box.center.dy),
+      3.5,
+      Paint()..color = pin.color ?? const Color(0xFFB8C0E0),
+    );
+    tp.paint(canvas, Offset(box.left + 17, box.top + 4));
   }
 
   void _polyline(
@@ -742,7 +976,12 @@ class _GlobePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GlobePainter old) =>
-      old.pins != pins || old.home != home || old.m != m || old.gpu != gpu;
+      old.pins != pins ||
+      old.nodes != nodes ||
+      old.inset != inset ||
+      old.home != home ||
+      old.m != m ||
+      old.gpu != gpu;
 }
 
 /// Faint stars behind the globe.

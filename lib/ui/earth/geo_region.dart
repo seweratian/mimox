@@ -715,7 +715,7 @@ Region? _regionOf(String name) {
   final lower = name.toLowerCase();
   for (final r in regions) {
     for (final w in r.enWords) {
-      if (_wholeWord(lower, w)) return r;
+      if (containsWord(lower, w)) return r;
     }
   }
   // 4. Upper-case codes not glued to other letters ("HK01", "[JP]", "US-LA").
@@ -724,7 +724,7 @@ Region? _regionOf(String name) {
       if (!_wordLikeCodes.contains(r.code)) r.code,
       ...r.codes,
     ]) {
-      if (_codeAt(name, c)) return r;
+      if (containsWord(name, c)) return r;
     }
   }
   // 5. Lower-case codes glued to digits or v4 / v6 ("usv6", "hk01", "sg-3").
@@ -758,7 +758,9 @@ const _wordLikeCodes = {'NO', 'AT', 'BE'};
 
 bool _isLetter(int c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 
-bool _wholeWord(String s, String w) {
+/// Whether [w] occurs in [s] with no ASCII letter right before or after it
+/// (a whole word, or a code such as "HK" in "HK01").
+bool containsWord(String s, String w) {
   var i = s.indexOf(w);
   while (i >= 0) {
     final before = i == 0 || !_isLetter(s.codeUnitAt(i - 1));
@@ -766,18 +768,6 @@ bool _wholeWord(String s, String w) {
     final after = end >= s.length || !_isLetter(s.codeUnitAt(end));
     if (before && after) return true;
     i = s.indexOf(w, i + 1);
-  }
-  return false;
-}
-
-bool _codeAt(String s, String code) {
-  var i = s.indexOf(code);
-  while (i >= 0) {
-    final before = i == 0 || !_isLetter(s.codeUnitAt(i - 1));
-    final end = i + code.length;
-    final after = end >= s.length || !_isLetter(s.codeUnitAt(end));
-    if (before && after) return true;
-    i = s.indexOf(code, i + 1);
   }
   return false;
 }

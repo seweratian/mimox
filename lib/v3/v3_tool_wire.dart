@@ -24,17 +24,23 @@ class V3NodeLocation {
   const V3NodeLocation({
     required this.country,
     this.exitIp = '',
+    this.colo = '',
     this.source = 'geoip',
     this.cached = false,
   });
   factory V3NodeLocation.fromJson(Map<String, dynamic> j) => V3NodeLocation(
     country: _string(j['country']).toUpperCase(),
     exitIp: j['exitIp'] == null ? '' : _string(j['exitIp']),
+    colo: j['colo'] == null ? '' : _string(j['colo']).toUpperCase(),
     source: j['source'] == null ? 'geoip' : _string(j['source']),
     cached: j['cached'] == true,
   );
   final String country;
   final String exitIp;
+
+  /// IATA code of the Cloudflare data centre an exit probe reached (near the
+  /// exit); empty for GeoIP lookups.
+  final String colo;
   final String source;
   final bool cached;
   bool get isExit => source == 'exit';
