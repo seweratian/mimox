@@ -138,6 +138,10 @@ jobs:
             exit 1
           fi
 
+  chain-dns-e2e:
+    name: Chain DNS
+    uses: ./.github/workflows/chain-dns-e2e.yml
+
   go-controlplane-cross:
     name: Go Control Plane Cross-build (${{ matrix.target }})
     runs-on: ubuntu-latest

@@ -1,0 +1,84 @@
+name: Chain DNS end-to-end
+
+# Design docs/architecture/chain-dns-design.md 7.2, cases E1-E5: stock
+# mihomo in two network namespaces, real DoH, SOCKS front, ss, hysteria2
+# and kernel WireGuard landings. ci.yml calls this on pull requests; the
+# push trigger and workflow_dispatch let the branch run it alone.
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [feat/chain-dns]
+    paths:
+      - controlplane/**
+      - .github/workflows/chain-dns-e2e.yml
+
+jobs:
+  e2e:
+    name: Chain DNS stock engine end-to-end (Linux netns)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: controlplane/go.sum
+      - name: Kernel WireGuard and tools
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y wireguard-tools iproute2
+          sudo modprobe wireguard
+      # The same build as ci.yml's stock_build, with the repository, tag,
+      # commit, entry and flags read from the manifest that ci.yml is
+      # checked against (upstream_manifest_test.go).
+      - name: Build clean pinned stock mihomo
+        shell: bash
+        env:
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/chain-dns-mihomo
+        run: |
+          set -euo pipefail
+          m=controlplane/upstream-manifest.json
+          repo=$(jq -er .engines.mihomo.repository "$m")
+          tag=$(jq -er .engines.mihomo.tag "$m")
+          commit=$(jq -er .engines.mihomo.commit "$m")
+          entry=$(jq -er .engines.mihomo.build.entry "$m")
+          test "$(jq -er '.engines.mihomo.build.flags | join(" ")' "$m")" = "-mod=readonly -trimpath"
+          test "$(jq -er .engines.mihomo.build.env.CGO_ENABLED "$m")" = "0"
+          source=$(mktemp -d "$RUNNER_TEMP/upstream.XXXXXX")
+          git clone --quiet --depth 1 --branch "$tag" "$repo" "$source"
+          test "$(git -C "$source" rev-parse HEAD)" = "$commit"
+          test -z "$(git -C "$source" status --porcelain)"
+          (cd "$source" && go build -mod=readonly -trimpath -o "$MIMOX_MIHOMO_BIN" "$entry")
+          test -z "$(git -C "$source" status --porcelain)"
+          go version -m "$MIMOX_MIHOMO_BIN"
+          sha256sum "$MIMOX_MIHOMO_BIN"
+      - name: Build the test binary
+        working-directory: controlplane
+        run: go test -c -tags chaindnse2e -o "$RUNNER_TEMP/chain-dns-e2e.test" ./adapter/stockengine
+      # Root in a fresh network namespace (A); the test builds B itself.
+      # Missing root, namespaces, WireGuard or mihomo fail the test; a skip
+      # fails the job.
+      - name: E1-E5
+        working-directory: controlplane/adapter/stockengine
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/chain-dns-e2e.txt"
+          sudo env MIMOX_MIHOMO_BIN="$RUNNER_TEMP/chain-dns-mihomo" MIMOX_REQUIRE_STOCK=1 \
+            unshare --net -- "$RUNNER_TEMP/chain-dns-e2e.test" -test.v -test.count=1 -test.timeout=15m \
+            -test.run '^TestChainDNSE2E$' 2>&1 | tee "$out"
+          for c in E1_on_all_landings_through_front E2_off_resolves_through_polluted_DNS \
+            E4_tls_name_verifies_the_certificate_only/with_tls_name E4_tls_name_verifies_the_certificate_only/without_tls_name \
+            E5_default_upstreams_verify_by_IP_SAN/only_1.1.1.1 E5_default_upstreams_verify_by_IP_SAN/only_8.8.8.8 \
+            E3_DoH_down_fails_closed; do
+            grep -qE -- "--- PASS: TestChainDNSE2E/$c " "$out" || { echo "missing PASS for $c"; exit 1; }
+          done
+          grep -q -- '^--- PASS: TestChainDNSE2E ' "$out"
+          if grep -q -- '--- SKIP' "$out"; then
+            echo 'a chain DNS end-to-end case was skipped'
+            exit 1
+          fi
