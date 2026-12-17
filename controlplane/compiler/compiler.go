@@ -119,6 +119,9 @@ type Result struct {
 	EngineIssues       []policy.EngineIssue       `json:"engineIssues"`
 	ProcessProblems    map[int64]string           `json:"processProblems"`
 	FrozenInput        catalog.Config             `json:"frozenInput"`
+	// ChainDNS is what each chain DNS setting produced; the preview
+	// serves it, the frozen result shape does not carry it.
+	ChainDNS []ChainDNSEntry `json:"-"`
 
 	NameByNodeID        map[int64]string     `json:"-"`
 	NodeIDByName        map[string]int64     `json:"-"`
@@ -150,12 +153,11 @@ func (r Result) MarshalJSON() ([]byte, error) {
 }
 
 type genNode struct {
-	id          int64
-	name        string
-	stale       bool
-	userChained bool
-	spec, xray  catalog.Config
-	issue       *policy.EngineIssue
+	id         int64
+	name       string
+	stale      bool
+	spec, xray catalog.Config
+	issue      *policy.EngineIssue
 }
 
 type input struct {
@@ -200,7 +202,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		Selections: map[string]SelectionIntent{}, StaleSelections: []StaleSelection{},
 		Warnings: append([]catalog.Issue{}, in.notes...), EngineIssues: []policy.EngineIssue{},
 		ProcessProblems: map[int64]string{}, FrozenInput: in.frozenJSON(),
-		NameByNodeID: map[int64]string{}, NodeIDByName: map[string]int64{},
+		NameByNodeID: map[int64]string{}, NodeIDByName: map[string]int64{}, ChainDNS: []ChainDNSEntry{},
 	}
 	g := generation{out: &r}
 	g.generate(in, options.XrayEndpoints)
@@ -209,9 +211,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		r.Layer, r.Error = &layer, &message
 		return r, nil
 	}
-	dnsOverridden := false
 	if len(snapshot.Overrides) > 0 {
-		dnsBeforeOverrides := copyOverrideValue(g.config["dns"])
 		overridden, err := applyOverrides(ctx, g.config, snapshot.Overrides, snapshot.Profile.Name, options.Script)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -222,7 +222,6 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 			return r, nil
 		}
 		r.OverrideNotes, r.ScriptLogs = overridden.Notes, overridden.Logs
-		dnsOverridden = !sameConfig(dnsBeforeOverrides, overridden.Config["dns"])
 		g.finalize(overridden.Config)
 		if len(g.errors) > 0 {
 			layer, message := finalLayer, strings.Join(g.errors, "\n")
@@ -236,7 +235,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		r.Layer, r.Error = &layer, &message
 		return r, nil
 	}
-	g.injectChainedDNS(dnsOverridden)
+	g.chainDNS()
 	r.XrayRunIDs = []int64{}
 	for _, node := range g.xray {
 		if !g.rewritten[node.ID] {
@@ -386,12 +385,11 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 		id := n.ID
 		name := displayName(n)
 		names[name] = true
-		spec := policy.EffectiveSpec(n)
-		userChained := spec[catalog.FrontProxyKey] != nil ||
-			strings.TrimSpace(text(n.UserPatch["dialer-proxy"])) != "" ||
-			(n.Source == "user" && strings.TrimSpace(text(spec["dialer-proxy"])) != "")
+		if _, untrusted := n.MihomoSpec[catalog.ChainDNSKey]; untrusted {
+			in.notes = append(in.notes, catalog.Issue{Layer: sourceLayer, Message: fmt.Sprintf("节点 %s 的原始配置自带 %s，已忽略", name, catalog.ChainDNSKey)})
+		}
 		xray, issue := policy.DecideEngine(n, options)
-		return genNode{id: id, name: name, stale: n.Stale, userChained: userChained, spec: spec, xray: xray, issue: issue}
+		return genNode{id: id, name: name, stale: n.Stale, spec: policy.EffectiveSpec(n), xray: xray, issue: issue}
 	}
 	for _, n := range included {
 		in.nodes = append(in.nodes, build(n))

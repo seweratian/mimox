@@ -35,7 +35,7 @@ func proxyNamed(t *testing.T, r Result, name string) catalog.Config {
 func TestEmbeddedFrontProxyExpandsAndChainsDNS(t *testing.T) {
 	spec := catalog.Config{"name": "Edge", "type": "trojan", "server": "edge.example.com", "port": int64(443), "password": "synthetic",
 		catalog.FrontProxyKey: catalog.Config{"type": "http", "server": "front.example.org", "port": int64(3128), "username": "u", "password": "synthetic", "tls": true}}
-	node := catalog.Node{ID: 5, UpstreamName: "Edge", Type: "trojan", MihomoSpec: spec}
+	node := catalog.Node{ID: 5, UpstreamName: "Edge", Type: "trojan", MihomoSpec: spec, UserPatch: catalog.Config{catalog.ChainDNSKey: enabled}}
 	remark := "Renamed"
 	node.Remark = &remark
 	r, err := Compile(t.Context(), frontSnapshot(node), Options{})
@@ -352,12 +352,12 @@ func TestChainedDNSRespectsWildcardPolicyAndReportsConflictWithoutProxyServerNam
 			{
 				ID: coveredID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Covered", Type: "socks5",
 				MihomoSpec: catalog.Config{"name": "Covered", "type": "socks5", "server": "a.covered.invalid", "port": int64(1080)},
-				UserPatch:  catalog.Config{"dialer-proxy": "Front"},
+				UserPatch:  catalog.Config{"dialer-proxy": "Front", catalog.ChainDNSKey: enabled},
 			},
 			{
 				ID: uncID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Uncovered", Type: "socks5",
 				MihomoSpec: catalog.Config{"name": "Uncovered", "type": "socks5", "server": "edge.uncovered.invalid", "port": int64(1080)},
-				UserPatch:  catalog.Config{"dialer-proxy": "Front"},
+				UserPatch:  catalog.Config{"dialer-proxy": "Front", catalog.ChainDNSKey: enabled},
 			},
 		},
 		Layers: catalog.Layers{
@@ -378,7 +378,7 @@ func TestChainedDNSRespectsWildcardPolicyAndReportsConflictWithoutProxyServerNam
 	}
 
 	// Case 2: Subscription dns lacks proxy-server-nameserver.
-	// Must preserve original dns untouched (NEVER write "system") and emit ChainedDNSConflict warning.
+	// Must preserve original dns untouched (NEVER write "system") and warn.
 	noPSN := catalog.Config{
 		"enable":     true,
 		"nameserver": []any{"223.5.5.5"},
@@ -393,12 +393,12 @@ func TestChainedDNSRespectsWildcardPolicyAndReportsConflictWithoutProxyServerNam
 	}
 	foundConflict := false
 	for _, w := range r2.Warnings {
-		if strings.Contains(w.Message, "ChainedDNSConflict") && strings.Contains(w.Message, "edge.uncovered.invalid") {
+		if strings.Contains(w.Message, "proxy-server-nameserver") && strings.Contains(w.Message, "edge.uncovered.invalid") {
 			foundConflict = true
 		}
 	}
-	if !foundConflict {
-		t.Fatalf("expected ChainedDNSConflict warning mentioning edge.uncovered.invalid, got %+v", r2.Warnings)
+	if !foundConflict || entryOf(t, r2, "edge.uncovered.invalid").Status != ChainDNSNoProxyServer {
+		t.Fatalf("expected a warning mentioning edge.uncovered.invalid, got %+v", r2.Warnings)
 	}
 }
 
@@ -451,7 +451,7 @@ func TestAddOwnNodeDirectDialerProxyGetsChainedDNS(t *testing.T) {
 
 // P1-02 regression: opaque Mihomo DNS policy matchers (geosite:, rule-set:,
 // arbitrary wildcards) cannot be statically proven to cover or not cover a
-// host; preserve original policy untouched and emit ChainedDNSConflict warning.
+// host; preserve original policy untouched and warn.
 func TestChainedDNSConservativeConflictOnOpaquePolicyKeys(t *testing.T) {
 	frontID, edgeID := int64(1), int64(2)
 	opaqueDNS := catalog.Config{
@@ -473,7 +473,7 @@ func TestChainedDNSConservativeConflictOnOpaquePolicyKeys(t *testing.T) {
 			{
 				ID: edgeID, OwnerProfile: 1, Source: "upstream", Engine: "auto", UpstreamName: "Edge", Type: "socks5",
 				MihomoSpec: catalog.Config{"name": "Edge", "type": "socks5", "server": "edge.opaque.invalid", "port": int64(1080)},
-				UserPatch:  catalog.Config{"dialer-proxy": "Front"},
+				UserPatch:  catalog.Config{"dialer-proxy": "Front", catalog.ChainDNSKey: enabled},
 			},
 		},
 		Layers: catalog.Layers{
@@ -490,21 +490,21 @@ func TestChainedDNSConservativeConflictOnOpaquePolicyKeys(t *testing.T) {
 	}
 	foundWarn := false
 	for _, w := range r.Warnings {
-		if strings.Contains(w.Message, "ChainedDNSConflict") &&
-			strings.Contains(w.Message, "geosite:geolocation-!cn") &&
+		if strings.Contains(w.Message, "geosite:geolocation-!cn") &&
 			strings.Contains(w.Message, "edge.opaque.invalid") {
 			foundWarn = true
 		}
 	}
-	if !foundWarn {
-		t.Fatalf("expected ChainedDNSConflict warning listing opaque policy key and host, got %+v", r.Warnings)
+	if !foundWarn || entryOf(t, r, "edge.opaque.invalid").Status != ChainDNSOpaquePolicy {
+		t.Fatalf("expected a warning listing opaque policy key and host, got %+v", r.Warnings)
 	}
 }
 
-// P1-03 regression: injectChainedDNS runs once on the final post-override
-// config so node domain changes, dialer chain changes, front proxy removal,
-// and user explicit DNS overrides all stay consistent.
-func TestChainedDNSRunsOncePostOverrideAndHonorsUserDNSOverride(t *testing.T) {
+// P1-03 regression: chainDNS runs once on the final post-override config so
+// node domain changes, dialer chain changes and front proxy removal stay
+// consistent. Since D+ a DNS override is no special case: its keys are kept
+// and the chain's key is added beside them.
+func TestChainedDNSRunsOncePostOverrideAndKeepsUserDNSOverride(t *testing.T) {
 	frontA, frontB, edge := int64(1), int64(2), int64(3)
 	baseSnap := func() catalog.Snapshot {
 		return catalog.Snapshot{
@@ -521,6 +521,7 @@ func TestChainedDNSRunsOncePostOverrideAndHonorsUserDNSOverride(t *testing.T) {
 				{
 					ID: edge, OwnerProfile: 1, Source: "user", Engine: "auto", UpstreamName: "Edge", Type: "socks5",
 					MihomoSpec: catalog.Config{"name": "Edge", "type": "socks5", "server": "old.edge.invalid", "port": int64(1080), "dialer-proxy": "FrontA"},
+					UserPatch:  catalog.Config{catalog.ChainDNSKey: enabled},
 				},
 			},
 			Layers: catalog.Layers{
@@ -592,7 +593,7 @@ func TestChainedDNSRunsOncePostOverrideAndHonorsUserDNSOverride(t *testing.T) {
 		}
 	})
 
-	t.Run("user_explicit_dns_override_has_highest_priority_and_preserves_policy", func(t *testing.T) {
+	t.Run("user_explicit_dns_override_is_kept_and_extended", func(t *testing.T) {
 		snap := baseSnap()
 		snap.Overrides = []catalog.Override{{
 			ID:   1,
@@ -617,17 +618,8 @@ func TestChainedDNSRunsOncePostOverrideAndHonorsUserDNSOverride(t *testing.T) {
 		if pol["custom.user.invalid"] == nil {
 			t.Fatalf("user explicit DNS policy entry must be preserved: %#v", pol)
 		}
-		if pol["old.edge.invalid"] != nil {
-			t.Fatalf("user explicit DNS override must not be mutated by automatic chained DNS injection: %#v", pol)
-		}
-		foundWarn := false
-		for _, w := range r.Warnings {
-			if strings.Contains(w.Message, "ChainedDNSConflict") && strings.Contains(w.Message, "old.edge.invalid") {
-				foundWarn = true
-			}
-		}
-		if !foundWarn {
-			t.Fatalf("expected warning explaining user DNS override took precedence, got %+v", r.Warnings)
+		if !reflect.DeepEqual(pol["old.edge.invalid"], defaultServers("FrontA")) || len(pol) != 2 {
+			t.Fatalf("the chain's key is added beside the override's: %#v", pol)
 		}
 	})
 }

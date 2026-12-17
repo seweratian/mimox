@@ -24,9 +24,8 @@ type generation struct {
 	errors         []string
 	// fronts are the outbounds expanded from embedded front proxies, in
 	// order. They belong to no group and no rule may target them.
-	fronts      map[string]bool
-	frontList   []string
-	userChained map[string]bool
+	fronts    map[string]bool
+	frontList []string
 }
 
 func (g *generation) warn(layer, format string, values ...any) {
@@ -49,7 +48,6 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 	}
 	proxies, inbounds, outbounds, routing := []any{}, []any{}, []any{}, []any{}
 	var chained []chainedNode
-	userChained := map[string]bool{}
 	stale := map[int64]bool{}
 	for _, node := range in.nodes {
 		if node.stale {
@@ -119,9 +117,6 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 			if integer(spec["mtu"]) <= 0 {
 				spec["mtu"] = 1280
 			}
-		}
-		if node.userChained {
-			userChained[name] = true
 		}
 		if front, ok := spec[catalog.FrontProxyKey].(catalog.Config); ok {
 			chained = append(chained, chainedNode{spec, front})
@@ -194,7 +189,6 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 		cfg["rule-providers"] = providers(in.layers.RuleProviders)
 	}
 	g.config = mergeMaps(cfg, withoutManaged(m.Advanced))
-	g.userChained = userChained
 	if m.AllowLan && m.LanUser == nil {
 		g.fail("允许局域网连接时必须设置认证（SPEC F-SET-1）")
 	}
