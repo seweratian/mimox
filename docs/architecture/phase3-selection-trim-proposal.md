@@ -473,7 +473,7 @@ func Shortest(groups map[string]Group, root, leaf string) ([]Step, bool)
 | T12c | 首页点击主组的直接成员 | 只调用一次 `PUT /proxies/{主组}` |
 | T12d | 真实 Mihomo：地球点击两层深的 JP-01，再经混合端口发起一次真实请求 | `GET /proxies` 中路径上各组的 `now` 正确；`GET /connections` 中这条连接的 `chains` 包含 JP-01。要求：JP-01 用 `type: direct`；目标是本地 HTTP 测试服务；请求关闭 keep-alive，URL 带唯一路径，以便确认是这次新建的连接 |
 | T14 | 订阅更新后某个组或成员被删除，然后启动 | 报准确的 stale，启动不被阻断 |
-| T15 | 普通 Profile 为 `unset`；节点库单节点模板 | 前者未绑定；后者绑定模板主组 |
+| T15 | 普通 Profile 没有保存主组；节点库单节点模板 | 前者按 §3.1 取第一条 MATCH 指向的 select 组，状态为 `auto`；后者绑定模板主组 |
 | T16 | 有 Pending 时执行 stop 和 repairSystemProxy | 不结算 Pending，耗时不受影响 |
 | T17 | 代理页 API | 列出全部原生策略组，每个组都能单独控制 |
 | T18 | 用 cb3d09d 生成的旧 `state.json` 启动，其中含 Delete 条目和旧格式的选择条目 | 正常打开；Delete 条目经 `WriteOffline(nil)` 删除了数据库中的选择；旧格式选择条目被丢弃，并有日志 |
@@ -498,4 +498,52 @@ func Shortest(groups map[string]Group, root, leaf string) ([]Step, bool)
 | T18：旧格式选择条目丢弃，并有日志 | 按方案实现。日志写在 `settleEntry`，所有丢弃（包括数据库永久拒绝的条目）都会记录 | 打开时和部署前结算的调用方没有地方显示警告 |
 | §4.2「查询成功」 | 组里有任何 Provider 还没加载出成员，就不记录来源 | 与恢复时的判断一致：没加载完就不下结论 |
 
-真实 Mihomo 验收：T8e 和 T12d 在 `TestPhase3TrimStockEnginePathSelect`，T10 在 `TestPhase3TrimStockEngineProviderSources`，都已加入 CI 的 stock mihomo 任务。
+真实 Mihomo 验收：T8e 和 T12d 在 `TestPhase3TrimStockEnginePathSelect`，T10 在 `TestPhase3TrimStockEngineProviderSources`，T10e 在 `TestPhase3TrimStockEngineEmptyProvider`，都已加入 CI 的 stock mihomo 任务。
+
+## 11. 测试矩阵对账
+
+下表把 §8 的每一条对到实际的测试函数。「级别」：单元＝假引擎和假 Persister；Catalog＝真实 SQLite Catalog；真实引擎＝CI 中原版 Mihomo v1.19.34。
+
+| 编号 | 测试 | 级别 | 覆盖说明 |
+|---|---|---|---|
+| T1 | `api.TestSelectionPersisterKeepsTheFrozenNodeAcrossARefresh` | Catalog | 真实刷新让 Beta 换成新 NodeID、旧节点保留为过期节点；写库仍写冻结的旧 NodeID |
+| T1b | 同上；`session.TestSelectRefusedForGoodNeverBecomesPending` | Catalog＋单元 | 旧节点删除后写库被永久拒绝；Session 回执为 `SelectionNotSaved`，不留 Pending |
+| T2 | `api.TestSelectionPersisterAfterEpochChange`；`session.TestSelectRefusedForGoodNeverBecomesPending` | Catalog＋单元 | epoch 变化后写库被拒绝且数据库不变；Session 回执为 `StaleEpoch`，不留 Pending |
+| T3 | `session.TestPendingSettlesAtOpenAndBeforeTargetCompile` | 单元 | Open 时结算；另一个 Profile 的条目保留 |
+| T3b | `session.TestAnUnsettledPendingChoiceStillDecidesTheStart` | 单元 | |
+| T3c | `session.TestASettledEntryLeftInTheJournalIsHarmless` | 单元 | 见下方「崩溃测试的做法」 |
+| T4a | `session.TestReceiptDurability` | 单元 | |
+| T4b | `session.TestKilledBeforeTheSaveLosesOnlyTheNewChoice` | 单元 | 见下方「崩溃测试的做法」 |
+| T4c | `session.TestKilledAfterTheNewWriteLeavesNoOlderPending` | 单元 | 同上 |
+| T4f | `session.TestKilledAfterTheSettleKeepsTheConfirmedChoice` | 单元 | 同上 |
+| T4g | `session.TestUnresolvedPendingRefusesOnlyItsGroup` | 单元 | |
+| T4h | `session.TestARefusedPendingChoiceIsDroppedWithAWarning` | 单元 | |
+| T5 | `session.TestWritePreferenceRefusesTheRunningProfile` | 单元 | |
+| T6、T6b、T7、T7b | `session.TestWritePreferenceSettlesThePendingChoiceFirst` | 单元 | |
+| T8 | `selectpath.TestShortestFindsTheShortestPath`；`session.TestPathSelectSwitchesEveryGroupOnThePath`；`session.TestPathSelectSkipsGroupsAlreadySet` | 单元 | 算法与执行两半 |
+| T8b | `selectpath.TestShortestFindsTheShortestPath`（shallow）；`session.TestPathSelectOfADirectMemberIsOnePut` | 单元 | 只调用一次 `PUT` |
+| T8c | `selectpath.TestShortestFindsTheShortestPath`（JP-2） | 单元 | |
+| T8d | `session.TestPathSelectKeepsWhatChangedBeforeAFailure` | 单元 | |
+| T8e | `stockengine.TestPhase3TrimStockEnginePathSelect` | 真实引擎 | |
+| T8f | `session.TestPathSelectSettlesEachGroupInTurn` | 单元 | |
+| T8g | 同上 | 单元 | |
+| T9 | `compiler.TestPreferredExit`；`session.TestPhase2PreferExitAppliesTheCompilersChoices` | 单元 | Compiler 计算，Session 应用 |
+| T9b | `compiler.TestPreferredExitTakesTheGlobesPath`；`session.TestGlobePathPinsTheAutoGroups` | 单元 | 两边用同一组输入 |
+| T9c（新增） | `compiler.TestPreferredExitThroughFallbackGroups` | 单元 | select→fallback→url-test、select→fallback、fallback 套 fallback：自动组都固定，select 组不固定；load-balance 不在路径上 |
+| T10 | `stockengine.TestPhase3TrimStockEngineProviderSources` | 真实引擎 | |
+| T10b | `session.TestSelectRecordsTheProvidersThatHoldTheProxy`；`api.TestRuntimeMemberRecordsAProviderOnlyWhenUnambiguous`；`shared.TestRuntimeSourceDecidesByTheProvidersThatHoldTheName` | 单元 | |
+| T10c、T10d | `shared.TestRuntimeSourceDecidesByTheProvidersThatHoldTheName` | 单元 | 判断函数 `runtimeSource` 由启动回放和 `reconcile_providers` 共用；没有单独的「缓存世代变化后 reconcile」端到端测试 |
+| T10e（新增） | `stockengine.TestPhase3TrimStockEngineEmptyProvider` | 真实引擎 | Provider 文件没有节点时 Mihomo 拒绝加载，所以「成员为空」就是「没加载」；只在另一个 Provider 里的节点不记来源，重启时报 `ProviderFailed` |
+| T11 | `session.TestSelectRecordsTheProvidersThatHoldTheProxy`；`stockengine.TestPhase3TrimStockEngineProviderSources`（HK-01） | 单元＋真实引擎 | |
+| T12a、T12b | `compiler.TestPrimaryGroupFromTheFirstMatch` | 单元 | |
+| T12c | `session.TestPathSelectOfADirectMemberIsOnePut` | 单元 | |
+| T12d | `stockengine.TestPhase3TrimStockEnginePathSelect` | 真实引擎 | |
+| T14 | `session.TestRollbackReplaysTheOldDeploymentWithItsWarnings`；`compiler.TestResolveSelectionsKeepsStaleChoices` | 单元 | 组已不存在：启动成功，警告 `group_missing` |
+| T15 | `api.TestPhase2CustomGlobalAndBuiltInTemplateAndBorrowLibrary` | Catalog | |
+| T16 | `session.TestStopLeavesPendingChoicesAlone` | 单元 | |
+| T17 | `stockengine.TestPhase2StockEngineNativeGroupOrderAndTypes`；`session.TestUnpinOnlyForURLTestAndFallback`；`api` 的 `/v1/session/proxies` 测试 | 真实引擎＋单元 | |
+| T18 | `session.TestPendingEntriesOfTheDraftJournal` | 单元 | 检查日志内容 |
+
+**崩溃测试的做法**：§8 写的是「子进程被 kill」。实际实现在同一进程里模拟：`kill()` 之后，日志的保存和 Catalog 的写入都不再生效，再用 `onDisk()` 读出磁盘上剩下的状态，用它重新 Open。这样能精确卡在每个时序点上，但不覆盖操作系统层面的写入中断。`state.json` 由 `statefile` 先写临时文件再改名替换，这一层目前没有专门的测试。
+
+**不在本表的编号**：测试注释里的 T20–T31、`native_first_phase3_test.go` 的 T14/T15、`local_yaml_test.go` 的 T16、`androidhost` 的 T18，来自旧 Phase 3（#76）或 Phase 4 方案的编号，和本表无关。T4e（日志删不掉已结算的条目时拒绝新选择）是本表之外补充的用例。

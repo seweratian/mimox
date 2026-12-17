@@ -84,22 +84,25 @@ func leavePending(t *testing.T, c *Coordinator, p *fakePersister, generation Cou
 	return got
 }
 
-// A choice the catalog refuses for good is shown as the engine runs it and
-// never becomes pending.
+// A choice the catalog refuses for good, or one made before a restore moved
+// the catalog epoch (T2), is shown as the engine runs it and never becomes
+// pending.
 func TestSelectRefusedForGoodNeverBecomesPending(t *testing.T) {
-	f, p := &fakeEngine{}, &fakePersister{}
-	c := openTx(t, &memoryJournal{}, f, p)
-	start := startTx(t, c)
-	p.failWrites(ErrSelectionRejected)
-	got := execute(t, c, txCommand("select", "select", start.Generation, Payload{Group: "Main", Member: "JP"}))
-	if got.Status != Failed || got.Failure == nil || got.Failure.Code != "SelectionNotSaved" {
-		t.Fatalf("refused select = %+v %+v", got, got.Failure)
-	}
-	if got.Active == nil || got.Active.Selections["Main"] != "JP" || !slices.Equal(got.Changed, []string{"Main"}) {
-		t.Fatalf("runtime state was not shown truthfully: %+v", got)
-	}
-	if len(pending(c)) != 0 {
-		t.Fatalf("a refused choice became pending: %+v", pending(c))
+	for err, code := range map[error]string{ErrSelectionRejected: "SelectionNotSaved", ErrEpochMismatch: "StaleEpoch"} {
+		f, p := &fakeEngine{}, &fakePersister{}
+		c := openTx(t, &memoryJournal{}, f, p)
+		start := startTx(t, c)
+		p.failWrites(err)
+		got := execute(t, c, txCommand("select", "select", start.Generation, Payload{Group: "Main", Member: "JP"}))
+		if got.Status != Failed || got.Failure == nil || got.Failure.Code != code {
+			t.Fatalf("%s: refused select = %+v %+v", code, got, got.Failure)
+		}
+		if got.Active == nil || got.Active.Selections["Main"] != "JP" || !slices.Equal(got.Changed, []string{"Main"}) {
+			t.Fatalf("%s: runtime state was not shown truthfully: %+v", code, got)
+		}
+		if len(pending(c)) != 0 {
+			t.Fatalf("%s: a refused choice became pending: %+v", code, pending(c))
+		}
 	}
 }
 

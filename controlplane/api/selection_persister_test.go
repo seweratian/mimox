@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -72,6 +74,69 @@ func TestSelectionPersisterRejectsForeignNodeButDeletesStale(t *testing.T) {
 	}
 	if err := p.Write(t.Context(), dep.ProfileID, "Gone", epoch, nil, false); err != nil {
 		t.Fatalf("delete stale = %v", err)
+	}
+}
+
+// T1/T1b: after a refresh gives Beta a new NodeID and keeps the old one
+// stale, a choice made on the deployment is stored as the node it froze,
+// never moved to the new one; once that node is deleted, the write is
+// refused for good.
+func TestSelectionPersisterKeepsTheFrozenNodeAcrossARefresh(t *testing.T) {
+	s, store := openPersistenceServer(t)
+	url := "https://fixture.invalid/sub"
+	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "subscription", Name: "Sub", URL: &url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(body string) catalog.RefreshReport {
+		t.Helper()
+		r, err := store.ApplySubscriptionContent(t.Context(), id, catalog.FetchResult{Body: []byte(body)}, catalog.RefreshOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	plan := func() session.Deployment {
+		t.Helper()
+		p, err := s.settings.Plan(t.Context(), store, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session.Deployment{ProfileID: id, GroupOrder: p.GroupOrder, Identity: p.Identity}
+	}
+	apply(twoNodeProfileYAML)
+	dep := plan()
+	// A user patch keeps the old Beta as a stale node; a new type makes the
+	// incoming Beta a different node with its own NodeID.
+	if err := store.SetNodePatch(t.Context(), dep.Identity.NodeIDByName["Beta"], catalog.Config{"udp": true}); err != nil {
+		t.Fatal(err)
+	}
+	report := apply(strings.Replace(twoNodeProfileYAML, "{name: Beta, type: ss, server: 1.0.0.1, port: 443, cipher: aes-128-gcm, password: p}",
+		"{name: Beta, type: trojan, server: 1.0.0.2, port: 8443, password: q}", 1))
+	frozen, fresh := dep.Identity.NodeIDByName["Beta"], report.Inserted[1]
+	if fresh == 0 || frozen == fresh || !slices.Contains(report.IdentityPlan.Stale, frozen) {
+		t.Fatalf("the refresh must insert a new Beta and keep %d stale: %+v", frozen, report.IdentityPlan)
+	}
+	p := NewSelectionPersister(store)
+	raw, err := p.Member(dep, "Main", "Beta", nil)
+	if err != nil || string(raw) != `{"node":`+jsonInt(frozen)+`}` {
+		t.Fatalf("member = %s, %v; want the frozen node %d", raw, err, frozen)
+	}
+	if err := p.Write(t.Context(), id, "Main", epochOf(t, store), raw, false); err != nil {
+		t.Fatalf("T1 write = %v", err)
+	}
+	var detail struct {
+		Selections map[string]selectionDetailView `json:"selections"`
+	}
+	call(t, s, http.MethodGet, "/v1/profiles/detail?profileId="+strconv.FormatInt(id, 10), nil, http.StatusOK, &detail)
+	if got := detail.Selections["Main"].Member.Node; got == nil || int64(*got) != frozen {
+		t.Fatalf("stored %+v, want node %d", detail.Selections["Main"], frozen)
+	}
+	if err := store.DeleteNode(t.Context(), frozen); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Write(t.Context(), id, "Main", epochOf(t, store), raw, false); !errors.Is(err, session.ErrSelectionRejected) {
+		t.Fatalf("T1b write = %v, want rejected", err)
 	}
 }
 

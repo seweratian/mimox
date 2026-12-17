@@ -275,3 +275,48 @@ rules:
 		t.Fatalf("restored = %+v, Sub %+v", got.Active.SelectionWarnings, s.groups()["Sub"])
 	}
 }
+
+// T10e on real mihomo: a provider whose file holds no proxy never loads
+// (mihomo refuses it: "file doesn't have any proxy"), so an empty provider
+// always means one that has not loaded. A name only the other provider
+// holds is saved without a provider, since the empty one may yet bring the
+// same name, and the next start reports it waiting instead of guessing.
+func TestPhase3TrimStockEngineEmptyProvider(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/b.yaml" {
+			w.Write([]byte("proxies:\n  - {name: HK-01, type: direct}\n"))
+			return
+		}
+		w.Write([]byte("proxies: []\n"))
+	}))
+	defer server.Close()
+	s := newTrimSession(t, `
+proxy-providers:
+  b: {type: http, url: `+server.URL+`/b.yaml, interval: 0}
+  c: {type: http, url: `+server.URL+`/c.yaml, interval: 0}
+proxies: []
+proxy-groups:
+  - {name: Sub, type: select, use: [b, c], proxies: [DIRECT]}
+rules:
+  - MATCH,Sub
+`)
+	s.start()
+	loaded, err := s.adapter.ProviderMembers(t.Context())
+	if err != nil || !slices.Equal(loaded["b"], []string{"HK-01"}) || len(loaded["c"]) != 0 {
+		t.Fatalf("provider members = %v, %v", loaded, err)
+	}
+	got := s.run("select", session.Payload{Group: "Sub", Member: "HK-01"})
+	if got.Status != session.Succeeded || len(got.Active.SelectionWarnings) != 0 {
+		t.Fatalf("select HK-01 = %+v %s", got.Active, faultText(got.Failure))
+	}
+	if ref := s.saved()["Sub"].Member.RuntimeProxy; ref == nil || ref.Name != "HK-01" || ref.Provider != "" {
+		t.Fatalf("saved = %+v", s.saved()["Sub"])
+	}
+	s.run("stop", session.Payload{})
+	got = s.start()
+	if !slices.ContainsFunc(got.Active.SelectionWarnings, func(w session.SelectionWarning) bool {
+		return w.Group == "Sub" && w.Code == "ProviderFailed"
+	}) {
+		t.Fatalf("restart warnings = %+v", got.Active.SelectionWarnings)
+	}
+}

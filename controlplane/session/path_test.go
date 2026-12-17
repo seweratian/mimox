@@ -19,7 +19,7 @@ func pathEngine() *fakeEngine {
 	}
 }
 
-// T8b: a path select switches every group on the path, inner first, saves
+// T8: a path select switches every group on the path, inner first, saves
 // each and reports them; an automatic group on the path is pinned.
 func TestPathSelectSwitchesEveryGroupOnThePath(t *testing.T) {
 	f, p := pathEngine(), &fakePersister{}
@@ -38,7 +38,21 @@ func TestPathSelectSwitchesEveryGroupOnThePath(t *testing.T) {
 	}
 }
 
-// T8c: a group already on the right member is left alone.
+// T8b/T12c: a node that is a direct member of the primary group, even when
+// a region group holds it too, takes a single PUT on the primary group.
+func TestPathSelectOfADirectMemberIsOnePut(t *testing.T) {
+	var puts []string
+	f := &fakeEngine{members: map[string][]string{"Main": {"DIRECT", "Region", "JP"}, "Region": {"JP"}},
+		selectFault: func(group string) (bool, error) { puts = append(puts, group); return true, nil }}
+	c := openTx(t, &memoryJournal{}, f, &fakePersister{})
+	start := startTx(t, c)
+	got := execute(t, c, txCommand("select", "jp", start.Generation, Payload{Group: "Main", Member: "JP", Path: true}))
+	if got.Status != Succeeded || !slices.Equal(puts, []string{"Main"}) || !slices.Equal(got.Changed, []string{"Main"}) {
+		t.Fatalf("puts %v, receipt %+v %+v", puts, got, got.Failure)
+	}
+}
+
+// T8: a group already on the right member is left alone.
 func TestPathSelectSkipsGroupsAlreadySet(t *testing.T) {
 	f, p := pathEngine(), &fakePersister{}
 	c := openTx(t, &memoryJournal{}, f, p)
@@ -50,7 +64,7 @@ func TestPathSelectSkipsGroupsAlreadySet(t *testing.T) {
 	}
 }
 
-// T8d: a node only a load balance group holds, or none at all, is not
+// A node only a load balance group holds, or none at all, is not
 // reachable, and nothing changes.
 func TestPathSelectRefusesWhatItCannotReach(t *testing.T) {
 	f, p := pathEngine(), &fakePersister{}
@@ -65,7 +79,7 @@ func TestPathSelectRefusesWhatItCannotReach(t *testing.T) {
 	}
 }
 
-// T8f: when a later group fails, the groups already changed stay changed,
+// T8d: when a later group fails, the groups already changed stay changed,
 // are saved and reported, and nothing is rolled back.
 func TestPathSelectKeepsWhatChangedBeforeAFailure(t *testing.T) {
 	f, p := pathEngine(), &fakePersister{}
@@ -86,7 +100,7 @@ func TestPathSelectKeepsWhatChangedBeforeAFailure(t *testing.T) {
 	}
 }
 
-// T8g: path is only taken by select.
+// A path is only taken by select.
 func TestPathIsOnlyForSelect(t *testing.T) {
 	c := openTx(t, &memoryJournal{}, pathEngine(), &fakePersister{})
 	start := startTx(t, c)

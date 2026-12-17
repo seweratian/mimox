@@ -249,7 +249,10 @@ func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, step sel
 // its member, for a member that is neither a node nor a group of dep. It
 // decides only once every provider of the group has delivered its members,
 // as Replay does: a provider still empty, or a read that fails, leaves the
-// source unknown, never unique.
+// source unknown, never unique. Empty always means not loaded: mihomo
+// refuses a provider that yields no proxy (adapter/provider/provider.go,
+// "file doesn't have any proxy"), as TestPhase3TrimStockEngineEmptyProvider
+// shows.
 func (c *Coordinator) providerSources(ctx context.Context, dep Deployment, step selectpath.Step) []string {
 	providers := dep.Identity.GroupProviders[step.Group]
 	if len(providers) == 0 || dep.Identity.NodeIDByName[step.Member] > 0 || slices.Contains(dep.GroupOrder, step.Member) {
