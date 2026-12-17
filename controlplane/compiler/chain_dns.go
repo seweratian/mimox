@@ -213,10 +213,12 @@ func off(v any) bool {
 }
 
 // lookupHost names the server Mihomo resolves for raw, or "" when it needs
-// no lookup here: an IP as netip.ParseAddr reads it (Mihomo's own test, so
-// 001.002.003.004 is a name), a single label or a local suffix. valid says
-// a policy key can match it: labels of a-z, 0-9 and "-", none empty, as
-// Mihomo's domain trie skips a key with an empty label.
+// no lookup here: an IP as netip.ParseAddr reads the server as written
+// (Mihomo's own test, so 001.002.003.004 and 1.2.3.4. are names), a single
+// label or a local suffix. The name drops a final dot, as Mihomo's query
+// does. valid says a policy key is written for it: labels of a-z, 0-9 and
+// "-", none empty. Mihomo's domain trie also takes other characters such as
+// "_"; MimoX does not generate for those and reports them instead.
 func lookupHost(raw any) (host string, valid bool) {
 	s, ok := raw.(string)
 	if !ok {
@@ -226,8 +228,10 @@ func lookupHost(raw any) (host string, valid bool) {
 	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
 		h = h[1 : len(h)-1]
 	}
-	h = strings.TrimSuffix(h, ".")
-	if _, err := netip.ParseAddr(h); err == nil || !strings.Contains(h, ".") {
+	if _, err := netip.ParseAddr(h); err == nil {
+		return "", false
+	}
+	if h = strings.TrimSuffix(h, "."); !strings.Contains(h, ".") {
 		return "", false
 	}
 	for _, suffix := range []string{".local", ".lan", ".localdomain", ".home.arpa"} {

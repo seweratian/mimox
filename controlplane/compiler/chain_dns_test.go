@@ -734,6 +734,10 @@ func TestChainDNSReadsServersAsMihomoDoes(t *testing.T) {
 		return compileFinal(t, baseDNS(), []catalog.Config{front, landing("F", "server", server)})
 	}
 	wantStatus(t, at("001.002.003.004"), "001.002.003.004", ChainDNSGenerated)
+	// Mihomo tests the server as written, then queries the name without
+	// its final dot.
+	wantStatus(t, at("1.2.3.4."), "1.2.3.4", ChainDNSGenerated)
+	wantStatus(t, at("Land.Example.com."), "land.example.com", ChainDNSGenerated)
 	wantStatus(t, at("1.2.3.4"), "", ChainDNSNoDomains)
 	wantStatus(t, at("[2001:db8::1]"), "", ChainDNSNoDomains)
 	for _, server := range []string{"a..example.com", ".example.com", "bad_name.example.com"} {
