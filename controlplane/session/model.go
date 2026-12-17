@@ -63,8 +63,10 @@ type SelectionIntent struct {
 	Member string `json:"member"`
 	Fixed  bool   `json:"fixed,omitempty"`
 	// Runtime marks a proxy a provider loads at run time, and Provider the
-	// one proxy provider it was chosen from, when that was known. Only a
-	// compiled choice carries them; what the engine shows does not.
+	// one proxy provider it was chosen from, when that was known. A choice
+	// keeps them from the compiler or the selection that made it, through
+	// the journal, a replay and a provider retry; what the engine shows
+	// does not carry them.
 	Runtime  bool   `json:"runtime,omitempty"`
 	Provider string `json:"provider,omitempty"`
 }
@@ -88,6 +90,10 @@ type SelectionWarning struct {
 	Group  string `json:"group"`
 	Member string `json:"member"`
 	Fixed  bool   `json:"fixed,omitempty"`
+	// Runtime and Provider are the choice's, so a choice that waits for a
+	// provider is retried as the runtime proxy it was.
+	Runtime  bool   `json:"runtime,omitempty"`
+	Provider string `json:"provider,omitempty"`
 	// Code is SelectionStale, ProviderFailed, PreferredNodeUnapplied,
 	// PreferredNodeAmbiguous, AmbiguousRuntimeMember,
 	// PendingSelectionUnsynced or PendingSelectionDiscarded.
@@ -263,9 +269,10 @@ type PendingSelectionEntry struct {
 // gate. A write refused with ErrEpochMismatch or ErrSelectionRejected can
 // never succeed; any other error may succeed on a retry.
 type SelectionPersister interface {
-	// Member names member of group by its catalog identity in dep. sources
+	// Member names member of group by its catalog identity in dep, and
+	// reports whether that is a proxy a provider loads at run time. sources
 	// are the proxy providers of group that hold the name, when known.
-	Member(dep Deployment, group, member string, sources []string) (json.RawMessage, error)
+	Member(dep Deployment, group, member string, sources []string) (json.RawMessage, bool, error)
 	// Write stores member as group's choice in profileID, or deletes the
 	// choice when member is nil, if the catalog is still in epoch.
 	Write(ctx context.Context, profileID int64, group string, epoch Counter, member json.RawMessage, fixed bool) error

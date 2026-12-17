@@ -57,6 +57,34 @@ func runtimeSource(loaded map[string]ProviderStatus, providers []string, intent 
 	return "", "", nil
 }
 
+// innerFirst orders the chosen groups so a group comes after every chosen
+// group it holds, as selectpath.Shortest sets them: a Fallback pinned on an
+// inner group keeps the pin only if that group already runs its choice.
+// Groups that do not hold each other stay in name order.
+func innerFirst(groups map[string]session.ObservedGroup, chosen map[string]session.SelectionIntent) []string {
+	out := make([]string, 0, len(chosen))
+	seen := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		for _, member := range groups[name].All {
+			if _, isGroup := groups[member]; isGroup {
+				visit(member)
+			}
+		}
+		if _, ok := chosen[name]; ok {
+			out = append(out, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(chosen)) {
+		visit(name)
+	}
+	return out
+}
+
 // Replay applies the selections of d on its running engine and reports the
 // choices it could not apply. A Selector is set; a URLTest or Fallback is
 // pinned only for a fixed choice; a LoadBalance is never set. A member is
@@ -73,11 +101,11 @@ func Replay(ctx context.Context, c ProviderController, d session.Deployment) (se
 		return res, err
 	}
 	var loaded map[string]ProviderStatus
-	for _, name := range slices.Sorted(maps.Keys(d.Selections)) {
+	for _, name := range innerFirst(groups, d.Selections) {
 		intent, g := d.Selections[name], groups[name]
 		warn := func(code, reason string, providers []string) {
 			res.Warnings = append(res.Warnings, session.SelectionWarning{Group: name, Member: intent.Member, Fixed: intent.Fixed,
-				Code: code, Reason: reason, PendingProviders: providers})
+				Runtime: intent.Runtime, Provider: intent.Provider, Code: code, Reason: reason, PendingProviders: providers})
 		}
 		switch {
 		case g.Type == "":
@@ -120,7 +148,7 @@ func Replay(ctx context.Context, c ProviderController, d session.Deployment) (se
 				continue
 			}
 		}
-		applied := session.SelectionIntent{Member: intent.Member, Fixed: g.Type != "Selector"}
+		applied := session.SelectionIntent{Member: intent.Member, Fixed: g.Type != "Selector", Runtime: intent.Runtime, Provider: intent.Provider}
 		if err := c.Select(ctx, name, intent.Member); err != nil {
 			// What the engine runs decides, not the request: a request that
 			// timed out may have been applied.

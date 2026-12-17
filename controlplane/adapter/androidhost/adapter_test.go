@@ -1141,8 +1141,8 @@ func TestPrepareNeverAutoWritesGlobalSelection(t *testing.T) {
 // nopPersister accepts every selection write without a catalog.
 type nopPersister struct{}
 
-func (nopPersister) Member(session.Deployment, string, string, []string) (json.RawMessage, error) {
-	return json.RawMessage(`{}`), nil
+func (nopPersister) Member(session.Deployment, string, string, []string) (json.RawMessage, bool, error) {
+	return json.RawMessage(`{}`), false, nil
 }
 func (nopPersister) Write(context.Context, int64, string, session.Counter, json.RawMessage, bool) error {
 	return nil

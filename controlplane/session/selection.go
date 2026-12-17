@@ -172,7 +172,10 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 		if unpin {
 			intent = SelectionIntent{}
 		}
-		if req.Payload.Path && confirmed(g, intent) {
+		// A group with a pending choice is set and saved even when the engine
+		// already shows this one, so the pending choice cannot outlive it.
+		_, pendingChoice := c.readState().PendingSelectionSync[pendingKey(current.ProfileID, step.Group)]
+		if req.Payload.Path && !pendingChoice && confirmed(g, intent) {
 			continue // already set, as the 1.0.15 globe left it
 		}
 		warning, code, err := c.settleGroup(op.ctx, current.ProfileID, step.Group, req.CatalogEpoch)
@@ -182,10 +185,22 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 			return carry(res)
 		}
 		var sources []string
+		var member json.RawMessage
 		if unpin {
 			err = c.driver.Unpin(op.ctx, step.Group)
 		} else {
 			sources = c.providerSources(op.ctx, *current, step)
+			// The choice keeps the identity it is saved with, so a replay
+			// from the journal checks a runtime proxy's provider as a
+			// replay from the catalog does.
+			if member, intent.Runtime, err = c.persister.Member(*current, step.Group, step.Member, sources); err != nil {
+				res := live(current)
+				res.failure = makeFault("SelectionNotSaved", req.Command, err)
+				return carry(res)
+			}
+			if intent.Runtime && len(sources) == 1 {
+				intent.Provider = sources[0]
+			}
 			err = c.driver.Select(op.ctx, step.Group, step.Member)
 		}
 		desired := copyDeployment(current)
@@ -208,7 +223,7 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 		}
 		current = selected
 		changed = append(changed, step.Group)
-		if entry, fault := c.persistStep(op.ctx, current, step, intent, sources, req.CatalogEpoch, unpin); entry != nil || fault != nil {
+		if entry, fault := c.persistStep(op.ctx, current, step.Group, intent, member, req.CatalogEpoch, unpin); entry != nil || fault != nil {
 			if entry != nil {
 				pending = append(pending, *entry)
 			}
@@ -225,15 +240,8 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 // persistStep saves one confirmed group change. A write the catalog may
 // still take later is returned as a pending entry; one it refused for good
 // is only reported.
-func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, step selectpath.Step, intent SelectionIntent, sources []string, epoch Counter, unpin bool) (*PendingSelectionEntry, *Fault) {
-	var member json.RawMessage
-	if !unpin {
-		var err error
-		if member, err = c.persister.Member(*dep, step.Group, step.Member, sources); err != nil {
-			return nil, makeFault("SelectionNotSaved", "persist", err)
-		}
-	}
-	err := c.persister.Write(ctx, dep.ProfileID, step.Group, epoch, member, intent.Fixed)
+func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, group string, intent SelectionIntent, member json.RawMessage, epoch Counter, unpin bool) (*PendingSelectionEntry, *Fault) {
+	err := c.persister.Write(ctx, dep.ProfileID, group, epoch, member, intent.Fixed)
 	if err == nil {
 		return nil, nil
 	}
@@ -241,7 +249,7 @@ func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, step sel
 	if !retry {
 		return nil, makeFault(code, "persist", err)
 	}
-	return &PendingSelectionEntry{ProfileID: dep.ProfileID, Group: step.Group, CatalogEpoch: epoch, MemberJSON: member,
+	return &PendingSelectionEntry{ProfileID: dep.ProfileID, Group: group, CatalogEpoch: epoch, MemberJSON: member,
 		Intent: intent, Delete: unpin, UpdatedAtUnixMs: time.Now().UnixMilli()}, makeFault(code, "persist", err)
 }
 

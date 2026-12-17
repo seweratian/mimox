@@ -503,3 +503,74 @@ func TestConfirmRejectsPinOutsideMembers(t *testing.T) {
 		t.Fatal("a legacy fixed Selector choice was refused")
 	}
 }
+
+// P1-02: a path choice of a group with a pending choice is saved even when
+// the engine already shows it, so the older pending choice never replaces
+// it in the catalog or at a restart.
+func TestAPathChoiceTheEngineShowsStillSettlesThePendingOne(t *testing.T) {
+	f, p := &fakeEngine{}, &fakePersister{}
+	c := openTx(t, &memoryJournal{}, f, p)
+	start := startTx(t, c)
+	got := leavePending(t, c, p, start.Generation, "Main", "JP")
+	f.mu.Lock()
+	f.active.Selections["Main"] = SelectionIntent{Member: "HK"} // changed outside MimoX
+	f.mu.Unlock()
+	got = execute(t, c, txCommand("select", "path-hk", got.Generation, Payload{Group: "Main", Member: "HK", Path: true}))
+	if got.Status != Succeeded || len(pending(c)) != 0 || got.Active.Selections["Main"] != "HK" {
+		t.Fatalf("path select = %+v %+v, pending %+v", got, got.Failure, pending(c))
+	}
+	if want := []string{"1:Main=JP", "1:Main=HK"}; !slices.Equal(p.writes, want) {
+		t.Fatalf("writes = %v, want %v", p.writes, want)
+	}
+}
+
+// P1-01: a runtime proxy chosen while the catalog cannot save it is
+// journaled as a runtime proxy with its one provider, or with none when two
+// hold the name, and a restart from that journal replays it that way, so
+// the replay checks its provider as it would for a saved choice.
+func TestAPendingRuntimeChoiceKeepsItsIdentityAcrossARestart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		providers map[string][]string
+		want      SelectionIntent
+	}{
+		"one provider holds it": {map[string][]string{"a": {"JP"}, "c": {"US"}}, SelectionIntent{Member: "JP", Runtime: true, Provider: "a"}},
+		"two providers hold it": {map[string][]string{"a": {"JP"}, "c": {"JP"}}, SelectionIntent{Member: "JP", Runtime: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &fakePersister{runtime: []string{"JP"}}
+			var replayed SelectionIntent
+			open := func(j *memoryJournal) *Coordinator {
+				f := &fakeEngine{providers: tc.providers, activate: func(_ context.Context, d Deployment) error {
+					replayed = d.Selections["Main"]
+					return nil
+				}}
+				c, err := Open(t.Context(), j, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
+					func(ctx context.Context, id int64) (Candidate, error) {
+						return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: map[string][]string{"Main": {"a", "c"}}}}, ctx.Err()
+					}, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
+				return c
+			}
+			c := open(&memoryJournal{})
+			leavePending(t, c, p, startTx(t, c).Generation, "Main", "JP")
+			// What the journal holds on disk, read back by a new process.
+			data, err := json.Marshal(pending(c)["1:Main"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var entry PendingSelectionEntry
+			if err := json.Unmarshal(data, &entry); err != nil || entry.Intent != tc.want {
+				t.Fatalf("journaled %+v, %v; want %+v", entry.Intent, err, tc.want)
+			}
+			p.failWrites(errors.New("database is locked"))
+			c = open(&memoryJournal{state: State{PendingSelectionSync: map[string]PendingSelectionEntry{"1:Main": entry}}})
+			startTx(t, c)
+			if replayed != tc.want {
+				t.Fatalf("restart replayed %+v, want %+v", replayed, tc.want)
+			}
+		})
+	}
+}

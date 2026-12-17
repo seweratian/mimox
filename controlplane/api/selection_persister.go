@@ -23,8 +23,10 @@ func NewSelectionPersister(store *catalog.Store) session.SelectionPersister {
 	return selectionPersister{store}
 }
 
-func (selectionPersister) Member(dep session.Deployment, group, member string, sources []string) (json.RawMessage, error) {
-	return json.Marshal(runtimeMember(dep, group, member, sources))
+func (selectionPersister) Member(dep session.Deployment, group, member string, sources []string) (json.RawMessage, bool, error) {
+	m := runtimeMember(dep, group, member, sources)
+	data, err := json.Marshal(m)
+	return data, m.RuntimeProxy != nil, err
 }
 
 func (p selectionPersister) Write(ctx context.Context, profileID int64, group string, epoch session.Counter, member json.RawMessage, fixed bool) error {
