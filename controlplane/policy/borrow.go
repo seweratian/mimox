@@ -198,7 +198,10 @@ func reachable(groups map[string]catalog.Group, main *string) map[string]bool {
 }
 
 // Borrow replaces lender nodes while retaining built-ins, valid subgroups, and rules.
-func Borrow(lender []catalog.Group, rules []string, own []catalog.Node, stored map[string]catalog.BorrowEntry) ([]catalog.Group, []string, []catalog.Issue) {
+// A rule aimed straight at one of lenderNodes, which borrowing takes away,
+// is aimed at the lender's main group instead and says so; any other
+// target is kept as written, for the engine's check to judge.
+func Borrow(lender []catalog.Group, rules []string, own []catalog.Node, stored map[string]catalog.BorrowEntry, lenderNodes map[string]bool) ([]catalog.Group, []string, []catalog.Issue) {
 	byName := map[string]catalog.Group{}
 	for _, g := range lender {
 		byName[g.Name] = g
@@ -304,7 +307,7 @@ func Borrow(lender []catalog.Group, rules []string, own []catalog.Node, stored m
 	redirected := 0
 	for i, r := range rules {
 		target := RuleTarget(r)
-		if _, groupExists := byName[deref(target)]; target != nil && main != nil && !groupExists && !Builtin(*target) {
+		if _, groupExists := byName[deref(target)]; target != nil && main != nil && !groupExists && lenderNodes[*target] {
 			outRules[i] = replaceRuleTarget(r, *main)
 			redirected++
 		}

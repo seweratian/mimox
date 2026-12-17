@@ -331,38 +331,52 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 		members := []string{}
 		kind := text(row.Spec["type"])
 		automatic := kind == "url-test" || kind == "fallback" || kind == "load-balance"
-		seen := map[string]bool{}
-		add := func(ref catalog.Member) {
+		// The group's own members go to mihomo as the source lists them,
+		// repeats and a reference to itself included: mihomo accepts the
+		// first and refuses the second in its check. Only what MimoX adds
+		// is merged: an added member the group already holds is moved to
+		// the head or left where it is, and the group itself is never
+		// added to it.
+		added, own := map[string]bool{}, map[string]bool{}
+		resolve := func(ref catalog.Member) string {
 			if ref.Node != nil {
 				if automatic && stale[*ref.Node] {
-					return
+					return ""
 				}
 				if _, ok := g.out.NameByNodeID[*ref.Node]; !ok {
 					g.warn(sourceLayer, "策略组「%s」引用的节点 #%d 已不存在，已跳过", name, *ref.Node)
-					return
+					return ""
 				}
 			}
 			member, _ := g.memberName(ref)
-			if member == "" {
-				return
-			}
-			if member != name && !seen[member] {
-				seen[member] = true
+			return member
+		}
+		addition := func(member string) {
+			switch {
+			case member == "":
+			case member == name:
+				g.warn(userLayer, "加入「%s」的成员就是这个组本身，已跳过", name)
+			case added[member] || own[member]:
+			default:
+				added[member] = true
 				members = append(members, member)
 			}
 		}
 		adds := byGroup[name]
 		for _, a := range adds {
 			if a.Head {
-				add(a.Member)
+				addition(resolve(a.Member))
 			}
 		}
 		for _, ref := range row.Members {
-			add(ref)
+			if member := resolve(ref); member != "" && !added[member] {
+				own[member] = true
+				members = append(members, member)
+			}
 		}
 		for _, a := range adds {
 			if !a.Head {
-				add(a.Member)
+				addition(resolve(a.Member))
 			}
 		}
 		spec := copyMap(row.Spec)

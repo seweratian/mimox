@@ -240,11 +240,15 @@ func subscriptionProviders(doc subscriptionMap, key string) (map[string]Config, 
 		return nil, nil, fmt.Errorf("%s is not a mapping", key)
 	}
 	order := make([]string, 0, len(raw.keys))
+	// mihomo decodes every entry as a mapping and refuses the whole file
+	// when one is not, so an entry is not dropped here either.
 	for _, name := range raw.keys {
-		if obj, ok := raw.values[name].(subscriptionMap); ok {
-			providers[name] = obj.plain()
-			order = append(order, name)
+		obj, ok := raw.values[name].(subscriptionMap)
+		if !ok {
+			return nil, nil, fmt.Errorf("%s.%s is not a mapping", key, name)
 		}
+		providers[name] = obj.plain()
+		order = append(order, name)
 	}
 	return providers, order, nil
 }
