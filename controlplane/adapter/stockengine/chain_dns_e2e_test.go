@@ -161,13 +161,6 @@ func TestChainDNSE2E(t *testing.T) {
 	}
 
 	_, hyCert, hyKey := pki.leaf(t, []string{"hy2.mimox.test"}, nil)
-	hyCertFile, hyKeyFile := filepath.Join(dir, "hy2.crt"), filepath.Join(dir, "hy2.key")
-	if err := os.WriteFile(hyCertFile, hyCert, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(hyKeyFile, hyKey, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	e.frontSock = e.mihomoInB(t, "front", fmt.Sprintf(`socks-port: %d
 allow-lan: true
 bind-address: "*"
@@ -178,8 +171,8 @@ dns:
   enable: false
 rules:
   - MATCH,DIRECT
-`, cdnsFrontPort))
-	e.mihomoInB(t, "landing", fmt.Sprintf(`mode: rule
+`, cdnsFrontPort), nil)
+	e.mihomoInB(t, "landing", `mode: rule
 log-level: debug
 ipv6: false
 dns:
@@ -191,12 +184,12 @@ listeners:
     listen: 127.0.0.5
     port: 8443
     users: {e2e: chaindns}
-    certificate: %s
-    private-key: %s
+    certificate: hy2.crt
+    private-key: hy2.key
     alpn: [h3]
 rules:
   - MATCH,DIRECT
-`, hyCertFile, hyKeyFile))
+`, map[string][]byte{"hy2.crt": hyCert, "hy2.key": hyKey})
 
 	// A reaches the front's SOCKS port and nothing behind it.
 	if c, err := net.DialTimeout("tcp", net.JoinHostPort(cdnsVethB, strconv.Itoa(cdnsFrontPort)), 3*time.Second); err != nil {
@@ -300,7 +293,15 @@ rules:
 			if len(seen.sni) == 0 || slices.ContainsFunc(seen.sni, func(s string) bool { return s != "" }) {
 				t.Errorf("ClientHello SNI = %q, want every one empty", seen.sni)
 			}
-			if len(seen.hosts) == 0 || slices.ContainsFunc(seen.hosts, func(h string) bool { return h != "198.51.100.7" }) {
+			// Mihomo writes the port into Host; what matters is the IP
+			// from the URL, not the tls-name.
+			if len(seen.hosts) == 0 || slices.ContainsFunc(seen.hosts, func(h string) bool {
+				host, _, err := net.SplitHostPort(h)
+				if err != nil {
+					host = h
+				}
+				return host != "198.51.100.7"
+			}) {
 				t.Errorf("HTTP Host = %q, want every one 198.51.100.7", seen.hosts)
 			}
 			e.wantNotPolluted(t, probes)
@@ -790,9 +791,15 @@ func cdnsWGKey(t *testing.T) *ecdh.PrivateKey {
 }
 
 // mihomoInB runs a stock mihomo with config in namespace B and returns
-// its controller's Unix socket once it answers.
-func (e *cdnsEnv) mihomoInB(t *testing.T, name, config string) string {
+// its controller's Unix socket once it answers. files are written to its
+// home directory, the only place mihomo reads certificates from.
+func (e *cdnsEnv) mihomoInB(t *testing.T, name, config string, files map[string][]byte) string {
 	dir := t.TempDir()
+	for file, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, file), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sock := filepath.Join(dir, "controller.sock")
 	file := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(file, []byte(config+"external-controller-unix: "+sock+"\n"), 0o600); err != nil {
