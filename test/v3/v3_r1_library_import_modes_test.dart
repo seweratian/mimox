@@ -199,6 +199,7 @@ class _Api implements V3Api {
     String? url,
     List<int>? content,
     String? name,
+    String? userAgent,
   }) async {
     importedUrls.add(url ?? '<file>');
     return const V3Profile(id: _sub, name: 'Airport', kind: 'subscription');
@@ -1059,15 +1060,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('v3-import-as-subscription')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v3-sub-import-ok')));
+    await tester.pumpAndSettle();
     expect(api.importedUrls, [clip]);
 
-    // A subscription-shaped address goes straight in; share links ask
-    // whether to add them to the library.
+    // A subscription-shaped address goes to the import dialog; share links
+    // ask whether to add them to the library.
     clip = 'https://sub.example.invalid/api/v1/client?token=x';
     await openDial();
     await tester.tap(find.byKey(const Key('v3-import-clipboard')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('v3-import-http-choice')), findsNothing);
+    await tester.tap(find.byKey(const Key('v3-sub-import-ok')));
+    await tester.pumpAndSettle();
     expect(api.importedUrls.last, clip);
 
     clip = 'ss://YWVzLTEyOC1nY206eA@a.invalid:1#A\nvless://u@b.invalid:2#B';

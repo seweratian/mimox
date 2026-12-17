@@ -38,6 +38,7 @@ class _QrImportApi implements V3Api, V3PolicyApi {
     String? url,
     List<int>? content,
     String? name,
+    String? userAgent,
   }) async {
     if (url != null) importedUrls.add((url, name));
     return V3Profile(id: '1', name: name ?? 'Sub', kind: 'subscription');
@@ -113,6 +114,8 @@ void main() {
       await t.tap(find.byKey(const Key('v3-import-dial')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('v3-import-scan')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('v3-sub-import-ok')));
       await t.pumpAndSettle();
       expect(api.importedUrls.single, (
         'https://sub.example.invalid/sub',

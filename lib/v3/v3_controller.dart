@@ -612,13 +612,28 @@ class V3Controller extends ChangeNotifier {
     await _loadPolicy();
   });
 
-  Future<void> importUrl(String url, {String? name}) => _guard(() async {
-    final p = await api.importProfile(url: url, name: name);
-    selectedProfileId = p.id;
-    selectedProfileDetail = null;
-    if (!live) await _rememberLastProfile(p.id);
-    await _loadProfiles();
-  });
+  /// Imports the subscription at [url]; null when it failed ([lastError]
+  /// says why).
+  Future<V3Profile?> importUrl(
+    String url, {
+    String? name,
+    String? userAgent,
+  }) async {
+    V3Profile? out;
+    await _guard(() async {
+      final p = await api.importProfile(
+        url: url,
+        name: name,
+        userAgent: userAgent,
+      );
+      selectedProfileId = p.id;
+      selectedProfileDetail = null;
+      if (!live) await _rememberLastProfile(p.id);
+      await _loadProfiles();
+      out = p;
+    });
+    return out;
+  }
 
   Future<void> importFile(List<int> content, {String? name}) =>
       _guard(() async {
@@ -1395,33 +1410,89 @@ class V3Controller extends ChangeNotifier {
     }
   }
 
-  /// Probes real exit locations for a batch of nodes (bounded concurrency).
-  /// Once [stopped] returns true no new probe starts (running ones finish);
-  /// [onProgress] gets the number finished so far.
-  Future<int> probeExitLocations(
+  /// The running batch exit probe; one at a time.
+  V3ExitBatch? exitBatch;
+
+  /// Probes the real exit of nodes [names] of the shown profile, two at a
+  /// time; see [probeExitOf].
+  Future<V3ExitBatch?> probeExitLocations(
     Iterable<String> names, {
     bool refresh = true,
-    bool Function()? stopped,
-    void Function(int done)? onProgress,
   }) async {
-    final targets = names.toSet().toList();
-    if (targets.isEmpty) return 0;
-    var ok = 0, done = 0;
-    final queue = targets.iterator;
+    if (exitBatch != null) return null;
+    final plan = await _ensurePlanForLocations();
+    if (plan == null) return null;
+    return probeExitOf(plan.profileId, [
+      for (final n in names.toSet()) ?plan.nodeIds[n],
+    ], refresh: refresh);
+  }
+
+  /// Probes the real exit of nodes [nodeIds] through profile [profileId],
+  /// two at a time; [stopExitBatch] starts no new probe (running ones
+  /// finish). Results of the shown profile's nodes update their location as
+  /// they arrive. Null when another batch runs or probing is unavailable.
+  Future<V3ExitBatch?> probeExitOf(
+    String profileId,
+    List<String> nodeIds, {
+    bool refresh = false,
+  }) async {
+    if (_disposed ||
+        exitBatch != null ||
+        !supports('node.location') ||
+        !supports('compile.preview')) {
+      return null;
+    }
+    final batch = exitBatch = V3ExitBatch(nodeIds.length);
+    _notify();
+    final shown = _policy?.profileId == profileId ? _policy : null;
+    final names = {
+      for (final e
+          in shown?.nodeIds.entries ?? const <MapEntry<String, String>>[])
+        e.value: e.key,
+    };
+    final queue = nodeIds.iterator;
     Future<void> worker() async {
-      while (!_disposed && !(stopped?.call() ?? false) && queue.moveNext()) {
+      while (!_disposed && !batch.stopped && queue.moveNext()) {
+        final id = queue.current;
+        final name = names[id];
+        if (name != null && locating.add(name)) _notify();
         try {
-          final loc = await probeExitLocation(queue.current, refresh: refresh);
-          if (loc != null && loc.country.isNotEmpty) ok++;
+          final loc = await api.locateNode(
+            id,
+            exitProbe: true,
+            profileId: profileId,
+            proxyName: name,
+            refresh: refresh,
+          );
+          if (loc.country.isNotEmpty) {
+            batch.found++;
+            if (name != null && !_disposed) _locations[name] = loc;
+          }
         } catch (_) {
-          // Continue probing remaining nodes.
+          // A node that cannot be probed keeps what it had.
+        } finally {
+          if (name != null) locating.remove(name);
         }
-        onProgress?.call(++done);
+        batch.done++;
+        _notify();
       }
     }
 
-    await Future.wait([worker(), worker()]);
-    return ok;
+    try {
+      await Future.wait([worker(), worker()]);
+      return batch;
+    } finally {
+      exitBatch = null;
+      _notify();
+    }
+  }
+
+  /// Stops the running batch probe after the probes already started.
+  void stopExitBatch() {
+    final batch = exitBatch;
+    if (batch == null || batch.stopped) return;
+    batch.stopped = true;
+    _notify();
   }
 
   // Only an explicit request may send a domain to a resolver. Associate
@@ -1693,6 +1764,21 @@ class V3Controller extends ChangeNotifier {
   Future<int> removeMember(String id) =>
       _ruleWrites('addition.delete', [() => api.removeMember(id)]);
 
+  /// Saves [fields] of a profile just imported; false when that failed,
+  /// which leaves the profile as imported and shows no error.
+  Future<bool> saveImportedSettings(
+    String profileId,
+    Map<String, Object?> fields,
+  ) async {
+    try {
+      await api.updateProfile(profileId, fields);
+    } catch (_) {
+      return false;
+    }
+    await _guard(_reloadShown);
+    return true;
+  }
+
   Future<bool> updateProfileSettings(
     String profileId,
     Map<String, Object?> fields,
@@ -1958,4 +2044,15 @@ class V3Controller extends ChangeNotifier {
     _telemetryTimer?.cancel();
     super.dispose();
   }
+}
+
+/// A batch exit probe: how many nodes, how many finished and found a
+/// country, and whether it was stopped.
+class V3ExitBatch {
+  V3ExitBatch(this.total);
+
+  final int total;
+  int done = 0;
+  int found = 0;
+  bool stopped = false;
 }

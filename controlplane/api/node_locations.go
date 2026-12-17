@@ -262,6 +262,19 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 			}
 		}
 	}
+	if name == "" && n.Node.OwnerProfile == int64(targetProfile) {
+		// An own node outside the library's picks: probe it alone.
+		solo := int64(nodeID)
+		if result, _, ok = s.compileProfileSolo(w, r, targetProfile, &solo); !ok {
+			return
+		}
+		for compiledName, id := range result.NodeIDByName {
+			if id == int64(nodeID) {
+				name = compiledName
+				break
+			}
+		}
+	}
 	if name == "" {
 		fail(w, http.StatusNotFound, "ProxyNotFound", "node is not present in the compiled profile")
 		return

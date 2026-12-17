@@ -30,6 +30,7 @@ import 'v3_ovpn_bundle.dart';
 import 'v3_patch_review.dart';
 import 'v3_qr_image_decoder.dart';
 import 'v3_qr_scan_page.dart';
+import 'v3_subscription_import.dart';
 
 class V3ProfilesPage extends StatefulWidget {
   const V3ProfilesPage(
@@ -231,14 +232,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   Future<void> _importText(String text, {required bool fromQr}) =>
       runV3ImportText(context, c, text, fromQr: fromQr, onAskLinks: _askLinks);
 
-  Future<void> _askUrl() async {
-    final url = await showDialog<String>(
-      context: context,
-      builder: (_) => const _UrlDialog(),
-    );
-    if (url == null || url.isEmpty || !mounted) return;
-    await c.importUrl(url);
-  }
+  Future<void> _askUrl() => importSubscription(context, c);
 
   Future<void> _askLinks(String initial) async {
     if (!_canImportLinks) return;
@@ -2390,8 +2384,6 @@ class _ProfileEditDialog extends StatefulWidget {
 }
 
 class _ProfileEditDialogState extends State<_ProfileEditDialog> {
-  static const _intervalPresets = [60, 360, 720, 1440];
-
   late final TextEditingController _name;
   final _url = TextEditingController();
   final _interval = TextEditingController();
@@ -2427,14 +2419,6 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
     super.dispose();
   }
 
-  String _presetLabel(int mins) => switch (mins) {
-    60 => tr('1 小时'),
-    360 => tr('6 小时'),
-    720 => tr('12 小时'),
-    1440 => tr('24 小时'),
-    _ => tr('{0} 分钟', [mins]),
-  };
-
   void _submit() {
     final name = _name.text.trim();
     if (name.isEmpty) {
@@ -2465,15 +2449,12 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
       if (_useProxyUpdate != prevProxy) {
         patch['useProxyUpdate'] = _useProxyUpdate;
       }
-      final intervalText = _interval.text.trim();
-      int? parsedInterval;
-      if (intervalText.isNotEmpty) {
-        parsedInterval = int.tryParse(intervalText);
-        if (parsedInterval == null || parsedInterval < 5) {
-          setState(() => _error = tr('更新间隔需为不小于 5 的整数分钟'));
-          return;
-        }
+      final interval = parseUpdateInterval(_interval.text);
+      if (interval.error != null) {
+        setState(() => _error = interval.error);
+        return;
       }
+      final parsedInterval = interval.minutes;
       if (parsedInterval != widget.detail?.updateIntervalMin) {
         patch['updateIntervalMin'] = parsedInterval == null
             ? null
@@ -2498,7 +2479,6 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
   Widget build(BuildContext context) {
     final d = widget.detail;
     final cs = Theme.of(context).colorScheme;
-    final currentMins = int.tryParse(_interval.text.trim());
     return AlertDialog(
       key: const Key('v3-profile-edit-dialog'),
       title: Text(_isSubscription ? tr('编辑订阅') : tr('编辑配置')),
@@ -2527,48 +2507,14 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('v3-profile-edit-auto'),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tr('自动更新')),
-                  value: _autoUpdate,
-                  onChanged: (v) => setState(() => _autoUpdate = v),
-                ),
-                if (_autoUpdate) ...[
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final mins in _intervalPresets)
-                        ChoiceChip(
-                          label: Text(_presetLabel(mins)),
-                          selected: currentMins == mins,
-                          onSelected: (_) => setState(() {
-                            _interval.text = '$mins';
-                            _error = null;
-                          }),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    key: const Key('v3-profile-edit-interval'),
-                    controller: _interval,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: tr('更新间隔（分钟，留空使用默认）'),
-                      hintText: '720',
-                    ),
-                    onChanged: (_) => setState(() => _error = null),
-                  ),
-                ],
-                SwitchListTile(
-                  key: const Key('v3-profile-edit-proxy'),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tr('通过代理更新')),
-                  subtitle: Text(tr('直连无法拉取订阅时开启')),
-                  value: _useProxyUpdate,
-                  onChanged: (v) => setState(() => _useProxyUpdate = v),
+                SubscriptionUpdateFields(
+                  keyPrefix: 'v3-profile-edit',
+                  autoUpdate: _autoUpdate,
+                  onAutoUpdate: (v) => setState(() => _autoUpdate = v),
+                  interval: _interval,
+                  onInterval: () => setState(() => _error = null),
+                  useProxy: _useProxyUpdate,
+                  onUseProxy: (v) => setState(() => _useProxyUpdate = v),
                 ),
                 const SizedBox(height: 4),
                 TextField(
@@ -2657,44 +2603,6 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
       ],
     );
   }
-}
-
-class _UrlDialog extends StatefulWidget {
-  const _UrlDialog();
-  @override
-  State<_UrlDialog> createState() => _UrlDialogState();
-}
-
-class _UrlDialogState extends State<_UrlDialog> {
-  final _url = TextEditingController();
-  @override
-  void dispose() {
-    _url.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('订阅链接')),
-    content: TextField(
-      key: const Key('v3-import-url-field'),
-      controller: _url,
-      autofocus: true,
-      decoration: const InputDecoration(hintText: 'https://'),
-      onSubmitted: (v) => Navigator.pop(context, v.trim()),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(tr('取消')),
-      ),
-      FilledButton(
-        key: const Key('v3-import-url-ok'),
-        onPressed: () => Navigator.pop(context, _url.text.trim()),
-        child: Text(tr('导入订阅')),
-      ),
-    ],
-  );
 }
 
 /// Share links, one per line: 仅导入 keeps them as own nodes only;

@@ -16,6 +16,7 @@ type fakeExitRuntime struct {
 	country string
 	exitIP  string
 	colo    string
+	probed  string
 }
 
 func (f *fakeExitRuntime) ProxyGroups(context.Context, string) ([]session.ProxyGroup, error) {
@@ -26,8 +27,9 @@ func (f *fakeExitRuntime) Delay(context.Context, string, string, string, time.Du
 	return 10, nil
 }
 
-func (f *fakeExitRuntime) ProbeExit(_ context.Context, _ compiler.Result, _ string, _ int) (string, string, string, error) {
+func (f *fakeExitRuntime) ProbeExit(_ context.Context, _ compiler.Result, name string, _ int) (string, string, string, error) {
 	f.calls++
+	f.probed = name
 	return f.country, f.exitIP, f.colo, nil
 }
 
@@ -124,4 +126,29 @@ func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
 	// Invalid mode rejected.
 	call(t, srv, "POST", "/v1/nodes/location", json.RawMessage(`{"nodeId":"1","mode":"bogus"}`), 400, nil)
 	_ = session.Active
+}
+
+func TestExitProbeOfOwnNodeOutsideLibraryRunsItAlone(t *testing.T) {
+	srv, _ := testAPI(t)
+	rt := &fakeExitRuntime{country: "SG", exitIP: "203.0.113.5"}
+	srv.runtime = rt
+	var imported struct {
+		LibraryID ID   `json:"libraryId"`
+		NodeIDs   []ID `json:"nodeIds"`
+	}
+	// 仅导入: the node is in no compiled profile.
+	call(t, srv, http.MethodPost, "/v1/library/import", map[string]any{"content": "ss://aes-128-gcm:synthetic@own.invalid:8388#Own"}, http.StatusOK, &imported)
+	var got struct {
+		Country string `json:"country"`
+	}
+	call(t, srv, http.MethodPost, "/v1/nodes/location", map[string]any{
+		"nodeId": imported.NodeIDs[0], "mode": "exit", "profileId": imported.LibraryID,
+	}, http.StatusOK, &got)
+	if got.Country != "SG" || rt.probed != "Own" {
+		t.Fatalf("own node probed alone: %+v probed=%q", got, rt.probed)
+	}
+	// It stays outside the library.
+	if d := detailOf(t, srv, imported.LibraryID); len(d.Nodes) != 0 || d.OwnNodes[0].InLibrary {
+		t.Fatalf("probing must not change the library: %+v", d)
+	}
 }

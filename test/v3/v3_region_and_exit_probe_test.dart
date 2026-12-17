@@ -6,6 +6,7 @@ import 'package:mimox/ui/earth/geo_region.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_earth_page.dart';
+import 'package:mimox/v3/v3_exit_batch.dart';
 import 'package:mimox/v3/v3_node_draft.dart';
 import 'package:mimox/v3/v3_node_form.dart';
 
@@ -345,23 +346,23 @@ void main() {
     c.selectedProfileId = '1';
     c.sessionSnapshot = await api.inspect();
 
-    var stop = false;
-    final progress = <int>[];
-    final run = c.probeExitLocations(
-      ['🇯🇵 Japan-1', 'opaque-relay', 'unknown-2'],
-      stopped: () => stop,
-      onProgress: progress.add,
-    );
+    final run = c.probeExitLocations([
+      '🇯🇵 Japan-1',
+      'opaque-relay',
+      'unknown-2',
+    ]);
     await pumpEventQueue();
     expect(api.exitGates, hasLength(2)); // two at a time
+    expect(c.exitBatch?.total, 3);
 
-    stop = true;
+    c.stopExitBatch();
     for (final g in api.exitGates) {
       g.complete();
     }
-    await run;
+    final done = await run;
     expect(api.calls.where((e) => e.startsWith('exit:')), hasLength(2));
-    expect(progress, [1, 2]);
+    expect((done?.done, done?.stopped), (2, true));
+    expect(c.exitBatch, isNull);
   });
 
   testWidgets('batch probe dialog counts the scope, then probes it', (t) async {
