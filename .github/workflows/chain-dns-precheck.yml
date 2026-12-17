@@ -29,8 +29,7 @@ jobs:
             ping -c1 -W1 198.51.100.7
             ip route get 9.9.9.9 && exit 1 || true
             ip link add wgt0 type wireguard
-            wg genkey > /tmp/wgt0.key
-            wg set wgt0 listen-port 51820 private-key /tmp/wgt0.key
+            wg genkey | wg set wgt0 listen-port 51820 private-key /dev/stdin
             ip addr add 127.0.0.3/32 dev lo
             wg show wgt0
             ip link del wgt0
