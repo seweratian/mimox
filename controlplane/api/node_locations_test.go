@@ -15,6 +15,7 @@ type fakeExitRuntime struct {
 	calls   int
 	country string
 	exitIP  string
+	colo    string
 }
 
 func (f *fakeExitRuntime) ProxyGroups(context.Context, string) ([]session.ProxyGroup, error) {
@@ -25,9 +26,9 @@ func (f *fakeExitRuntime) Delay(context.Context, string, string, string, time.Du
 	return 10, nil
 }
 
-func (f *fakeExitRuntime) ProbeExit(_ context.Context, _ compiler.Result, _ string, _ int) (string, string, error) {
+func (f *fakeExitRuntime) ProbeExit(_ context.Context, _ compiler.Result, _ string, _ int) (string, string, string, error) {
 	f.calls++
-	return f.country, f.exitIP, nil
+	return f.country, f.exitIP, f.colo, nil
 }
 
 func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
@@ -76,6 +77,7 @@ func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
 	// Refresh=true forces a fresh exit probe and updates persisted cache.
 	rt.country = "DE"
 	rt.exitIP = "203.0.113.99"
+	rt.colo = "FRA"
 	call(t, srv, "POST", "/v1/nodes/location", map[string]any{
 		"nodeId":    "1",
 		"mode":      "exit",
@@ -93,12 +95,13 @@ func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
 		Locations map[string]struct {
 			Country string `json:"country"`
 			ExitIP  string `json:"exitIp"`
+			Colo    string `json:"colo"`
 			Source  string `json:"source"`
 		} `json:"locations"`
 	}
 	call(t, restarted, http.MethodGet, "/v1/nodes/location", nil, 200, &listed)
 	got, ok := listed.Locations["1"]
-	if !ok || got.Country != "DE" || got.ExitIP != "203.0.113.99" || got.Source != "exit" {
+	if !ok || got.Country != "DE" || got.ExitIP != "203.0.113.99" || got.Colo != "FRA" || got.Source != "exit" {
 		t.Fatalf("restarted cache mismatch: %+v", listed.Locations)
 	}
 

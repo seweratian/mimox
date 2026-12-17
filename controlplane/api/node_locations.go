@@ -23,13 +23,14 @@ const (
 )
 
 type exitProber interface {
-	ProbeExit(context.Context, compiler.Result, string, int) (string, string, error)
+	ProbeExit(context.Context, compiler.Result, string, int) (country, exitIP, colo string, err error)
 }
 
 type cachedNodeLocation struct {
 	Country  string `json:"country"`
 	ExitIP   string `json:"exitIp,omitempty"`
-	Source   string `json:"source"` // "exit" or "geoip"
+	Colo     string `json:"colo,omitempty"` // Cloudflare data centre (IATA) of an exit probe
+	Source   string `json:"source"`         // "exit" or "geoip"
 	Endpoint string `json:"endpoint,omitempty"`
 }
 
@@ -201,6 +202,9 @@ func (s *Server) nodeLocationsList(w http.ResponseWriter, r *http.Request) {
 		if entry.ExitIP != "" {
 			item["exitIp"] = entry.ExitIP
 		}
+		if entry.Colo != "" {
+			item["colo"] = entry.Colo
+		}
 		out[idStr] = item
 	}
 	respond(w, http.StatusOK, map[string]any{"locations": out})
@@ -219,6 +223,7 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 				"nodeId":   nodeID,
 				"country":  cached.Country,
 				"exitIp":   cached.ExitIP,
+				"colo":     cached.Colo,
 				"source":   "exit",
 				"cached":   true,
 				"ipFamily": ipFamily(cached.ExitIP),
@@ -266,7 +271,7 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 	}
 	defer s.dnsBusy.Add(-1)
 
-	country, exitIP, err := prober.ProbeExit(r.Context(), result, name, 10000)
+	country, exitIP, colo, err := prober.ProbeExit(r.Context(), result, name, 10000)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "ExitProbeFailed", "could not probe node exit location")
 		return
@@ -290,6 +295,7 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 		s.putCachedNodeLocation(int64(nodeID), cachedNodeLocation{
 			Country:  country,
 			ExitIP:   exitIP,
+			Colo:     colo,
 			Source:   "exit",
 			Endpoint: ep,
 		})
@@ -298,6 +304,7 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 		"nodeId":   nodeID,
 		"country":  country,
 		"exitIp":   exitIP,
+		"colo":     colo,
 		"source":   "exit",
 		"cached":   false,
 		"ipFamily": ipFamily(exitIP),
