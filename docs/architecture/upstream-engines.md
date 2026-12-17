@@ -48,3 +48,21 @@ OpenWrt 按受支持的固件系列、目标、架构和 libc 用匹配 SDK 产�
 | 旧部署等价性 | 同一资料、相同脚本输出和上游版本产生可比较的有效规则。针对前表每种已有自定义能力，提供等价证据或用户可见的版本差异 |
 | 平台入口 | 实测授权和撤权、接管范围、句柄释放、睡眠／网络切换或路由器重启。捕获测试需要真实系统侧证据，与核心进程存活分别记录 |
 | 升级／回滚 | 同时保留可核验旧制品及其匹配配置；能力发生变化时先验证候选再切换。旧版本无法重载候选格式时，用旧制品和旧部署一起恢复，不从全库任取历史配置 |
+
+## 5. mihomo 升级检查清单：链式节点 DNS
+
+[链式节点 DNS](chain-dns-design.md) 的编译器（`controlplane/compiler/chain_dns.go`）只认白名单：知道一个代理要解析哪些域名，才为它的前置生成 `proxy-server-nameserver-policy`，不认识的一律「无法静态分析、不生成」。白名单是按锁定版本的源码写的，升级 mihomo（改 `controlplane/upstream-manifest.json`）时逐项重新核对，有差异就先改编译器和设计书第 4 节，再升级。现行结论以 v1.19.34 为准。
+
+| 核对项 | 在新版本源码里怎么查 | v1.19.34 的结论 | 对应的编译器代码 |
+| --- | --- | --- | --- |
+| 本地解析服务器地址的出站 | 列出所有调用 `resolver.ProxyServerHostResolver` 的位置，以及 `adapter/outbound/util.go` 的 `resolveUDPAddr` 系列的调用者 | `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`） | `chainDNSProtocols`；新增或改变解析方式的出站先不放进白名单 |
+| `ech-opts` 的读取位置 | 搜索 `ECHOptions`／`ech-opts` 在各出站选项结构里的位置，以及 `adapter/outbound/ech.go` 的调用者，记下每处何时生效 | 顶层 `ech-opts`（各 TLS 出站）；`ss` 的 `v2ray-plugin`、`gost-plugin` 的 `plugin-opts.ech-opts`（`plugin-opts.tls` 打开时）；`vless` 的 `xhttp-opts.download-settings.ech-opts`（`network: xhttp` 且下载有效 TLS 为真） | `proxyDependencies` 的 `echAt` 调用与 `used` 路径 |
+| 带独立 `server` 的嵌套配置 | 搜索出站选项结构里除顶层外名为 `Server`、映射到 `server` 的字段，确认何时被拨号 | `wireguard` 的 `peers[].server`；`vless` 的 `xhttp-opts.download-settings.server`（只在 `network: xhttp` 时使用，不填用顶层） | `proxyDependencies` 的 `used` 路径；其余位置的 `server` 或 `ech-opts` 由兜底判为无法分析 |
+| 「已知、未使用」的位置 | 核对上面每个嵌套位置的生效条件是否变化 | `network` 不是 `xhttp` 时 `download-settings` 整块不读；插件 `tls` 关闭时不初始化 ECH | `unused` 与各分支的条件 |
+| 会改变策略组成员的字段 | 读 `adapter/outboundgroup/parser.go` 的组选项 | `use`、`include-all`、`include-all-proxies`、`include-all-providers`、`filter`、`exclude-filter`、`exclude-type` | `dynamicGroupFields`；新增的加入「成员无法列全」 |
+| DNS 上游写法 | 读 `config/config.go` 的 `parseNameServer`，列出所有 scheme 和别名 | 无边：`udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀、`system`、`dhcp://`、`rcode://`；无法静态判断：`easytier://`、`et://`、`tailscale://`、`ts://`（别名在 `config.go:1251-1262`）及其他写法；`#RULES` 无法判断 | `upstreamEdges` 的 scheme 白名单 |
+| `#` 片段与 `default-nameserver` | 核对片段按 `&`、`=` 拆分的规则，`default-nameserver` 是否仍要求 IP 主机、是否仍允许 `#代理` | 第一个不含 `=` 的段是代理名；`default-nameserver` 主机必须是 IP，可带 `#代理` | `upstreamEdges`、`resolver` |
+| 策略表的匹配 | 核对 `makePolicy`／`matchPolicy` 与 `component/trie/domain.go` 的键形式 | 普通键（精确、`+.`、开头的 `*.`、`.`、逗号列表）进同一棵域名树；`geosite:`、`rule-set:`、中间带通配符的键算不透明 | `classifyDNSPolicy` |
+| DoH 行为 | 核对 `dns/doh.go` 的证书校验参数和查询串处理，`dns/util.go` 的 `batchExchange` | `name-cert-verify` 仍完整校验；查询串被整体替换；多上游并发、NXDOMAIN 被接受、全部失败不回退 | `catalog.CheckChainDNS`、`chainUpstreams` |
+
+核对后运行链式节点 DNS 的编译器测试（设计书 D01–D33）和 CI 的 `Chain DNS stock engine end-to-end (Linux netns)`（E1–E5，原版 mihomo 在网络命名空间里实际运行）。两者都通过才能更新锁定版本。

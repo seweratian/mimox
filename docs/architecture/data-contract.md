@@ -47,6 +47,26 @@
 
 **引擎扩展。** 新格式实现草稿解析接口，并提供导入、重复、部分无法识别三种样本。新协议参数由相应后端声明语义、默认值和往返范围。新后端分别声明「可路由」「可作出站」「可校验」「支持热载」等已验证能力及最小版本。缺失强制能力应在部署前返回字段位置与原因。保留明确的手动引擎选择。自动试用其他引擎的成功回执与偏好更新关联至相同资料世代。实验性能力默认保持现行路径，启用需至少一条真实回环链路、一个不支持能力的回退样例和一次停止／失败资源回收测试。
 
+**节点扩展字段 `x-mimox-chain-dns`（链式节点 DNS）。** 用户对一个链式节点的决定：是否经前置代理解析落地服务器的域名，以及用哪些 DoH 上游。依据、编译规则和验收见[链式节点 DNS 设计书](chain-dns-design.md)。
+
+- **形状：** `{enabled: 布尔, nameservers?: [{url, tls-name?}]}`。`nameservers` 省略时用编译器里的默认上游 `https://1.1.1.1/dns-query`、`https://8.8.8.8/dns-query`，默认值不写进资料，调整默认值不需要迁移。`catalog.CheckChainDNS` 是唯一校验：1 到 4 个上游；`url` 为 `https://`、主机是 IP 字面量、有路径、无用户信息／查询串／片段；`tls-name` 是合法主机名，只用于校验证书。
+- **归属：只存在 `nodes.user_patch`。** 订阅节点和自建节点相同。`MihomoSpec` 来自订阅、分享链接或粘贴的 YAML，其中出现这个键一律不采信：`policy.EffectiveSpec` 合并前复制并去掉它，编译时告警「原始配置自带 x-mimox-chain-dns，已忽略」；节点详情、编辑器只从 `userPatch` 读。写入路径（编辑补丁、`POST /v1/library/node` 新建）都先经 `CheckChainDNS`，新建时在任何引擎判断之前把它从 spec 移入 `user_patch`。
+- **默认值写入：** 一个节点成为用户建立的链（`UserPatch` 有 `x-front-proxy` 或非空 `dialer-proxy`，或 `source=user` 且有效配置有其中之一）而 `user_patch` 还没有这个键时，在同一个写事务里写入 `{enabled: true}`。写入路径：`SetNodePatch`、`PatchNode`、`insertOwnNode`（新建、导入）、`ArchiveNode`。已有的值（包括 `false`）不改写，关闭存为 `{enabled: false}` 而不是删除。订阅刷新不写入。
+- **升级写入：** `OpenStore` 对满足上面条件、又没有这个键的节点写入 `{enabled: true}`，与升级前编译器隐式注入的行为等价。之后每条会产生用户链的写入都显式写这个键，所以扫描幂等，不加迁移标记，SQLite schema 不变。机场订阅原生的 `dialer-proxy`、订阅原文自带的 `x-front-proxy`、只靠覆写加上的链都不写入。
+- **不出资料库：** 编译器生成策略后从每个代理删除这个键，交给 mihomo 的配置里没有它；节点 YAML 导出在合并补丁后自行删除；分享链接的 `LostFields` 不列它。它不是协议字段，Xray 资格判断（`XrayFor`、`changedXrayFields`、`xrayForEdits`）先去掉它再判断。备份照常携带 `user_patch`，恢复后语义不变。
+
+兼容样例（DATA-09）：
+
+| 资料 | 打开或写入之后 |
+| --- | --- |
+| 升级前 `user_patch = {dialer-proxy: 前置}` 的订阅节点 | `user_patch` 增加 `x-mimox-chain-dns: {enabled: true}`，编译结果与升级前相同（无冲突时） |
+| `source=user`、`MihomoSpec` 有 `x-front-proxy` 的自建节点 | 同上 |
+| 订阅原文 `dialer-proxy: 前置`，无补丁 | 不写入，相当于关，与升级前相同 |
+| 订阅原文自带 `x-front-proxy`，无补丁 | 不写入，相当于关；升级前会注入，这是有意的变化 |
+| `user_patch` 已有 `{enabled: false}` | 不改写 |
+| `MihomoSpec` 自带 `x-mimox-chain-dns: {enabled: true}` 的导入或订阅节点 | 留在 `MihomoSpec`，不采信，编译告警；引擎判断与不带时相同 |
+| 归档带 `dialer-proxy` 或 `x-front-proxy` 的旧订阅节点 | 归档时写入 `{enabled: true}` |
+
 ## 4. 持久化、导出与恢复
 
 **基线格式。** 当前 SQLite schema 为 6，ZIP 格式为 1；加密封装魔数为 `MIMOXBK1`。头部的 Argon2id 参数在认证标签之前就要读取，`archive.Open` 只接受 t 1—4、m 8—64 MiB、p 1—4，超出即在派生密钥前拒绝（导入报 422 `ArchiveRejected`）；所有版本写出的都是 t=2、m=19 MiB、p=1。旧归档保留行 ID，包含原文、设置和可携带的 provider 文件；`applied_configs` 等本次安装的运行记录不导入。现有设置导出明确排除 `webdav.pass`。口令封装、ZIP 格式、SQLite 版本、编译计划版本和宿主协议分别演进。新实现保留既有明文与口令备份入口，在 UI 中明确展示选用方式和明文归档内容的敏感性。[数据库迁移](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/data/db.dart#L193) · [归档](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/backup.dart) · [设置过滤](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/settings.dart) · [加密格式](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/core/tools/seal.go)
@@ -81,5 +101,6 @@
 | DATA-06 | 对数据库版本 1 至 6 分别执行升级；对相应历史格式的归档执行导入 | v2 加入库选取，v3 单节点，v4 旧有节点选入迁移，v5 标准旧引擎值转换，v6 进程规则；主键、引用、顺序及用户有效配置与基线一致 |
 | DATA-07 | 归档导出期间刷新并回收原文；恢复在数据库提交前、提交后、设置导入后各强杀一次 | 导出结果可在新安装恢复；每个重启结果均为完整前态或后态，后台旧计划无法生效 |
 | DATA-08 | 加密归档错误口令、未来格式、缺文件、过大成员、两个成员映射为同一目标路径 | 预检失败对现有资料没有写入；诊断、工件及归档中均不包含 WebDAV 口令或运行令牌 |
+| DATA-09 | 第 3 节 `x-mimox-chain-dns` 的兼容样例：升级、归档、编辑、新建、导入，`MihomoSpec` 自带该键 | 只有 `user_patch` 里的值生效；写入与升级结果如样例表；最终配置、节点导出和分享链接中都没有该键；Xray 资格不受影响（设计书 D01–D03、D17、D18、D21、D23、D27） |
 
 替换编译器的入口条件为 DATA-02 至 DATA-05 在目标平台通过且所有影子差异有结论。替换刷新事务需 DATA-01、DATA-02，替换恢复路径需 DATA-06 至 DATA-08。没有覆盖的历史夹具明确登记缺口；已有单元测试通过不能替代这些迁移与硬中断验证。
