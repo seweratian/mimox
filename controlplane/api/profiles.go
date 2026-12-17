@@ -230,6 +230,7 @@ type previewView struct {
 	Selections         map[string]compiler.SelectionIntent `json:"selections"`
 	StaleSelections    []compiler.StaleSelection           `json:"staleSelections"`
 	XrayRequired       bool                                `json:"xrayRequired"`
+	ChainDNS           []compiler.ChainDNSEntry            `json:"chainDns"`
 }
 
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +259,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		ProfileID: id, CatalogEpoch: ID(epoch), PlanID: *result.PlanID, Nodes: nodes, Groups: result.Groups,
 		RuleCount: len(result.Rules), Selections: result.Selections, StaleSelections: result.StaleSelections, XrayRequired: len(result.XrayRunIDs) > 0,
 		PolicyGroups: result.PolicyGroups(), Primary: primary,
-		PrimaryGroup: result.PrimaryGroup, PrimaryGroupStatus: result.PrimaryGroupStatus,
+		PrimaryGroup: result.PrimaryGroup, PrimaryGroupStatus: result.PrimaryGroupStatus, ChainDNS: result.ChainDNS,
 	})
 }
 

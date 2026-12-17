@@ -261,7 +261,8 @@ func (s *Server) sessionUsesNode(ctx context.Context, n catalog.NodeRecord) (boo
 
 // exportNode serves POST /v1/nodes/export: the effective node (patch
 // applied) as a share link and as mihomo YAML, with the fields the link
-// loses.
+// loses. The chain DNS setting is MimoX's own and never leaves: it is
+// dropped before either form is made, so it is no lost field either.
 func (s *Server) exportNode(w http.ResponseWriter, r *http.Request) {
 	id, ok := readNodeID(w, r)
 	if !ok {
@@ -277,6 +278,7 @@ func (s *Server) exportNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec := maps.Clone(policy.MergePatch(n.MihomoSpec, n.UserPatch))
+	delete(spec, catalog.ChainDNSKey)
 	if n.Remark != nil {
 		spec["name"] = *n.Remark
 	}
