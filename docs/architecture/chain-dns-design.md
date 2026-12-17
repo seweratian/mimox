@@ -12,7 +12,7 @@
 >   - 在基线上，注入已在覆写之后执行（`compiler/compiler.go:239`）；那两个函数已在 Phase 1（`26c68d8`）作为"静默改写 DNS"删除，**本设计不恢复它们**。
 > - **证据：** [dns-injection-evidence.md](dns-injection-evidence.md)。
 > - **决定来源：** 产品负责人选定 D+，即保留功能、删除隐式决策。
-> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）、第 13 节（第四版，对应第三轮审计）、第 14 节（第五版，对应第四轮审计）。
+> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）、第 13 节（第四版，对应第三轮审计）、第 14 节（第五版，对应第四轮审计）、第 15 节（第五版增补，对应第五轮审计）。
 
 ## 1. 目标与边界
 
@@ -191,13 +191,26 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
    |---|---|
    | 协议在白名单内：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`、`tuic`、`wireguard`、`socks5`、`http`、`snell`、`anytls`、`mieru`、`ssh` | 域名列表 = `server`，WireGuard 另加 `peers[].server` |
    | 类型是 `direct`、`reject`、`dns` 的代理（不连代理服务器） | 没有域名依赖 |
-| 带 `ech-opts.enable: true`、但没有静态 `ech-opts.config` | 无法分析：ECH 配置要另外查询域名（`adapter/outbound/ech.go`，查询名可能是 `query-server-name` 或 TLS 的 ServerName） |
+   | 动态 ECH，见下方「ECH 的位置」 | 无法分析：ECH 配置要另外查询域名（`adapter/outbound/ech.go`，查询名可能是 `query-server-name` 或 TLS 的 ServerName，不一定等于 `server`） |
+   | `vless` 带 `xhttp-opts.download-settings.server` | 这个域名也是依赖：下载连接拨到这里（`adapter/outbound/vless.go:725`，不填时用顶层 `server`） |
    | `hysteria2` 带 `realm-opts.enable: true` | 无法分析：Realm 会解析 `server-url`、`stun-servers` 等其他域名（`adapter/outbound/hysteria2.go`） |
    | `easytier` | 无法分析：它的 DNS 查询（含 TXT、SRV）由运行时决定（`component/easytier/platform.go`）。原版 Mihomo 构建没有 `no_easytier` 标签（`controlplane/upstream-manifest.json` 只有 `-mod=readonly -trimpath`），EasyTier 确实可用 |
    | `tailscale` | 无法分析。原版 Mihomo 构建没有 `with_gvisor`，Tailscale 出站不在当前发行版里；以后启用也自动落在这一行，不会被悄悄放行 |
    | 其他任何协议，包括 Mihomo 以后新增的 | 无法分析 |
 
-   白名单内协议的已知额外解析只有上面两项（ECH、Realm）。依据：Mihomo v1.19.34 中所有调用 `ProxyServerHostResolver` 的出站是 `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`）。**每次升级 Mihomo 都要重新列一遍这些调用者**，写进[原版内核契约](upstream-engines.md)的升级检查清单（实施第 6 步）。
+   **ECH 的位置。** 「动态 ECH」指一个 `ech-opts` 的 `enable: true` 且 `config` 为空。Mihomo 只在这些位置读取 `ech-opts`：
+
+   | 位置 | 何时会去查询 |
+   |---|---|
+   | 顶层 `ech-opts`（`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`、`tuic`、`anytls` 等） | 动态 ECH 时 |
+   | `ss` 的 `plugin: v2ray-plugin` 或 `plugin: gost-plugin` 下的 `plugin-opts.ech-opts`（`adapter/outbound/shadowsocks.go:351-394`） | 仅当 `plugin-opts.tls: true` 且为动态 ECH；`tls` 关闭时不初始化 ECH，没有这项依赖 |
+   | `vless` 的 `xhttp-opts.download-settings.ech-opts`（`vless.go:737`） | 动态 ECH 时 |
+
+   静态 `config` 存在、或 `enable` 不为 `true` 时，没有这项依赖，照常按 `server` 分析。
+
+   **兜底：** 白名单协议的配置里，在上面列出的位置之外，任何一层出现 `ech-opts` 或 `server` 键，都算「无法分析」。这样 Mihomo 现有或以后新增的嵌套位置不会被当成"没有依赖"漏过。
+
+   白名单内协议的已知额外解析只有上面几项（各位置的动态 ECH、VLESS 的下载服务器、Realm）。依据：Mihomo v1.19.34 中所有调用 `ProxyServerHostResolver` 的出站是 `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`）。**每次升级 Mihomo 都要重新列一遍这些调用者**，写进[原版内核契约](upstream-engines.md)的升级检查清单（实施第 6 步）。
 2. **按域名聚合**，键是域名，值是 `{前置名, 上游列表, 开启的节点名}`。
 3. **同一域名的冲突：**
 
@@ -226,7 +239,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
        - 带 `#RULES`：走哪个代理由分流规则决定，**无法静态判断**；
        - 主机是域名：这个上游域名是依赖（由 `default-nameserver` 解析，见上）；
        - 不带代理、代理是内置项（DIRECT 等）：没有边；
-       - **上游写法只认白名单：** `udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀的地址，以及 `system`、`dhcp://`、`rcode://`（后两者不经代理，`rcode` 只合成回答，都没有边）。`easytier://` 和其他任何写法都算**无法静态判断**。
+       - **上游写法只认白名单：** `udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀的地址，以及 `system`、`dhcp://`、`rcode://`（后两者不经代理，`rcode` 只合成回答，都没有边）。`easytier://`、`et://`、`tailscale://`、`ts://`（Mihomo 对这几种写法的别名，`config/config.go:1251-1262`）和其他任何写法都算**无法静态判断**。
      - **前置自己的服务器：** D 的前置闭包里节点的服务器域名，同样是 D 的依赖。
      - **判定：** 从每个待生成域名 D 出发，沿依赖走遍能到达的所有点：
        - 走到 D 自己，或走到**任何**环（包括用户原有配置里本来就有、不经过 D 的环，例如 D → E → F → E）：D **不生成**，提示"解析依赖成环"并列出路径和环；
@@ -313,11 +326,11 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 | D25 | `default-nameserver` 参与的依赖：已有策略的上游用域名写，`default-nameserver` 带 `#F3`，F3 闭包里有节点要解析 D：不生成；`default-nameserver` 带 `#RULES`：依赖走到它的 D 不生成；`default-nameserver` 是不带代理的 IP、没有环：照常生成 |
 | D26 | 可达的旧环：D → E → F → E（D 不在环上）时 D 不生成；与任何待生成域名无关的旧环不影响生成；一个解析器有两个上游、只有一个上游的路径成环时，D 仍不生成（保守） |
 | D27 | `POST /v1/library/node`：开关设置不合格（上游非 https、主机不是 IP、带查询串或 `#`、`tls-name` 非法、数量不对、`enabled` 不是布尔、类型错误）时拒绝创建，什么都不写入；合格时写入 `user_patch`。新建时明确传入 `enabled:false`，存下的仍是 `false`，不被「新建链默认打开」改写 |
-| D29 | ECH：前置闭包里有节点带 `ech-opts.enable: true` 而没有静态 `config`（`query-server-name` 与 `server` 不同、或不填）：不生成，状态「依赖无法静态分析」；同样的节点带静态 `config`：照常分析。落地节点自己带动态 ECH：照常为 `server` 生成，预览注明未覆盖 |
+| D29 | ECH：前置闭包里有节点带 `ech-opts.enable: true` 而没有静态 `config`（`query-server-name` 与 `server` 不同、或不填）：不生成，状态「依赖无法静态分析」；同样的节点带静态 `config`：照常分析。`ss` 节点用 `v2ray-plugin`、`gost-plugin` 各测一遍：`plugin-opts.tls: true` 且 `plugin-opts.ech-opts` 为动态 ECH 时不生成；带静态 `config`、`enable` 不为 `true`、或 `plugin-opts.tls` 关闭时照常分析。`vless` 的 `xhttp-opts.download-settings`：其 `server` 计入依赖，其动态 ECH 不生成。上述位置之外出现 `ech-opts` 或 `server` 时不生成（兜底）。落地节点自己带动态 ECH（含插件里的）：照常为已知域名生成，预览注明「ECH 查询未覆盖」 |
 | D30 | Hysteria2 Realm：前置闭包里有 `hysteria2` 节点开了 `realm-opts`：不生成；`realm-opts.enable: false` 或没有：照常分析 |
-| D31 | EasyTier 与未知写法：前置闭包里有 `easytier` 节点、`tailscale` 节点、或不在白名单内的协议：不生成并说明协议；依赖图里的解析器有 `easytier://` 或不认识的上游写法：依赖走到它的 D 不生成，不把它当成普通域名；`system`、`dhcp://`、`rcode://` 上游没有边，照常生成 |
+| D31 | EasyTier 与未知写法：前置闭包里有 `easytier` 节点、`tailscale` 节点、或不在白名单内的协议：不生成并说明协议；依赖图里的解析器有 `easytier://`、`et://`、`tailscale://`、`ts://` 或不认识的上游写法：依赖走到它的 D 不生成，不把它当成普通域名；`system`、`dhcp://`、`rcode://` 上游没有边，照常生成 |
 | D32 | 覆写写入的设置：覆写脚本写入不合格的 `x-mimox-chain-dns`（URL 不合格、`tls-name` 非法、类型错误）：该节点不生成，状态「设置不合格」，最终配置里没有这个键；合格时照常生成 |
-| D33 | `classifyDNSPolicy` 完整扫描：同时有匹配 D 的普通键和不透明键时，结果是「有不透明键、不生成」，并列出全部匹配的普通键；多次运行结果相同（不依赖 map 顺序） |
+| D33 | `classifyDNSPolicy` 完整扫描：同时有匹配 D 的普通键和不透明键时，结果是「有不透明键、不生成」，并列出全部匹配的普通键；多次运行结果相同（不依赖 map 顺序）；返回的不透明键和匹配键列表按字典序排序，预览和告警里的顺序稳定 |
 | D28 | 多个普通键同时命中：同一个服务器域名同时被精确键、`+.`、`*.`、`.` 命中，各自的上游带不同的 `#代理`，只有其中一个代理的闭包会依赖 D：仍判为依赖 D、不生成（所有命中项合起来查，不漏检） |
 
 Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源和影响范围；订阅原文自带 `x-front-proxy` 的节点，编辑页显示"落地域名解析"一节且开关为关；**原始配置自带 `enabled:true`、`userPatch` 里没有设置的节点，编辑页开关显示为关**，保存、重新打开后仍一致；走 `flutter test`。
@@ -370,7 +383,7 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 3. api：节点导出删除这个键；`LostFields` 排除它；把 `Result.ChainDNS` 交给界面。
 4. Flutter：编辑页一节、`V3NodeDraft` 读回和写出、详情页、预览。
 5. 测试：7.1 进现有 CI；7.2 新增一个 Linux CI 任务。
-6. 文档：更新 `docs/architecture/data-contract.md`（新的节点扩展字段及其归属）、`docs/SPEC.md`（用户可见行为），以及[原版内核契约](upstream-engines.md)的升级检查清单：每次升级 Mihomo，重新列出所有调用 `ProxyServerHostResolver` 的出站，与 `proxyDependencies` 的白名单核对。
+6. 文档：更新 `docs/architecture/data-contract.md`（新的节点扩展字段及其归属）、`docs/SPEC.md`（用户可见行为），以及[原版内核契约](upstream-engines.md)的升级检查清单：每次升级 Mihomo，重新列出所有调用 `ProxyServerHostResolver` 的出站、所有读取 `ech-opts` 的位置、所有带独立 `server` 的嵌套配置，与 `proxyDependencies` 的白名单核对；同时核对策略组会改变成员的字段（现为 `use`、`include-all`、`include-all-proxies`、`include-all-providers`、`filter`、`exclude-filter`、`exclude-type`），有新增的就加入第 4 节第 4 步「成员无法列全」的名单。
 
 不在这个 PR 里：第 10 节的事项。
 
@@ -483,3 +496,18 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 ### 定稿
 
 设计至此定稿。以后的处理办法见文首的「定稿规则」。实施从第 8 节第 0 步（CI 预检）开始。
+
+## 15. 第五版增补（对应 GPT 第五轮审计）
+
+按文首的定稿规则，这一项属于「兜不住」的情况：`ss`、`vless` 在白名单内，嵌套的 ECH 不会被判为无法分析，编译器可能漏掉一条依赖、生成无法工作的策略。所以回到设计书修订。其他架构决策不变。
+
+| 审计项 | 结论 | 修订位置 |
+|---|---|---|
+| P1 `ss` 插件里的动态 ECH | 成立（`shadowsocks.go:351-394`：`v2ray-plugin`、`gost-plugin` 在 `plugin-opts.tls` 打开时解析 `plugin-opts.ech-opts`） | 第 4 节第 1 步「ECH 的位置」；D29 |
+| 补充：`vless` 的 XHTTP 下载设置 | 核对 `ech-opts` 的全部读取位置时发现：`xhttp-opts.download-settings` 有自己的 `server` 和 `ech-opts`（`vless.go:720-741`）。前者是一个额外的拨号域名，后者是又一处动态 ECH | 同上；D29 |
+| 补充：嵌套位置的兜底 | 为不再逐个追加位置，白名单协议里出现未列出的嵌套 `ech-opts` 或 `server` 时算「无法分析」 | 同上；D29 |
+| D31 别名 | 成立：`et://`、`ts://` 是 `easytier://`、`tailscale://` 的别名 | 第 4 节第 4 步；D31 |
+| D33 排序稳定 | 成立 | D33 |
+| 升级检查加策略组字段 | 成立；同时加入 `ech-opts` 位置和嵌套 `server` | 第 8 节第 6 步 |
+
+D01–D33 的验收意图全部保留，第 11–14 节的历史记录不变，定稿规则不变。
