@@ -84,6 +84,11 @@ func (s *SelectionIntent) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(s))
 }
 
+// Warning reports s for group with its whole identity.
+func (s SelectionIntent) Warning(group, code, reason string) SelectionWarning {
+	return SelectionWarning{Group: group, Member: s.Member, Fixed: s.Fixed, Runtime: s.Runtime, Provider: s.Provider, Code: code, Reason: reason}
+}
+
 // SelectionWarning reports a saved choice a deployment does not apply, or a
 // provider that has not delivered the members a choice needs.
 type SelectionWarning struct {

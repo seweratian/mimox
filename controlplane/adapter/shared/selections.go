@@ -106,8 +106,9 @@ func Replay(ctx context.Context, c ProviderController, d session.Deployment) (se
 	for _, name := range innerFirst(groups, d.Selections) {
 		intent, g := d.Selections[name], groups[name]
 		warn := func(code, reason string, providers []string) {
-			res.Warnings = append(res.Warnings, session.SelectionWarning{Group: name, Member: intent.Member, Fixed: intent.Fixed,
-				Runtime: intent.Runtime, Provider: intent.Provider, Code: code, Reason: reason, PendingProviders: providers})
+			w := intent.Warning(name, code, reason)
+			w.PendingProviders = providers
+			res.Warnings = append(res.Warnings, w)
 		}
 		switch {
 		case g.Type == "":

@@ -212,8 +212,7 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 		}
 		if len(sources) > 1 {
 			// Saved without a provider; the next deployment reports it stale.
-			desired.SelectionWarnings = append(desired.SelectionWarnings, SelectionWarning{Group: step.Group, Member: step.Member,
-				Code: "AmbiguousRuntimeMember", Reason: "ambiguous"})
+			desired.SelectionWarnings = append(desired.SelectionWarnings, intent.Warning(step.Group, "AmbiguousRuntimeMember", "ambiguous"))
 		}
 		// A Fallback select may time out after the engine applied it: what the
 		// engine shows decides, and the request error only explains a mismatch.
@@ -318,7 +317,8 @@ func (c *Coordinator) settleGroup(ctx context.Context, profileID int64, group st
 func (c *Coordinator) settleEntry(ctx context.Context, e PendingSelectionEntry) (*SelectionWarning, error) {
 	discard := func(why string) *SelectionWarning {
 		log.Printf("session: dropped the pending choice %q of group %q in profile %d: %s", e.Intent.Member, e.Group, e.ProfileID, why)
-		return &SelectionWarning{Group: e.Group, Member: e.Intent.Member, Fixed: e.Intent.Fixed, Code: "PendingSelectionDiscarded", Reason: "selection_rejected"}
+		w := e.Intent.Warning(e.Group, "PendingSelectionDiscarded", "selection_rejected")
+		return &w
 	}
 	if !e.Delete && len(e.MemberJSON) == 0 {
 		return discard("no member to save"), nil

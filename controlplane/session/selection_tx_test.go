@@ -571,6 +571,35 @@ func TestAPendingRuntimeChoiceKeepsItsIdentityAcrossARestart(t *testing.T) {
 			if replayed != tc.want {
 				t.Fatalf("restart replayed %+v, want %+v", replayed, tc.want)
 			}
+			wantWarning := tc.want.Warning("Main", "PendingSelectionUnsynced", "catalog_unavailable")
+			if !slices.ContainsFunc(c.readState().Active.CompileWarnings, func(w SelectionWarning) bool { return reflect.DeepEqual(w, wantWarning) }) {
+				t.Fatalf("warnings = %+v, want %+v", c.readState().Active.CompileWarnings, wantWarning)
+			}
 		})
+	}
+}
+
+// A confirmed runtime choice stays one in the running deployment, through
+// later commands on other groups too, so a rollback to that deployment
+// replays it with its provider check rather than by name.
+func TestTheRunningDeploymentKeepsARuntimeChoice(t *testing.T) {
+	f := &fakeEngine{providers: map[string][]string{"a": {"JP"}, "c": {"US"}}, types: map[string]string{"Other": "Selector"}}
+	p := &fakePersister{runtime: []string{"JP"}}
+	c, err := Open(t.Context(), &memoryJournal{}, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
+		func(ctx context.Context, id int64) (Candidate, error) {
+			return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: map[string][]string{"Main": {"a", "c"}}}}, ctx.Err()
+		}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
+	got := execute(t, c, txCommand("select", "jp", startTx(t, c).Generation, Payload{Group: "Main", Member: "JP"}))
+	want := SelectionIntent{Member: "JP", Runtime: true, Provider: "a"}
+	if active := c.readState().Active; got.Status != Succeeded || active.Selections["Main"] != want {
+		t.Fatalf("after the select: %+v %+v", got, active.Selections)
+	}
+	got = execute(t, c, txCommand("select", "other", got.Generation, Payload{Group: "Other", Member: "HK"}))
+	if active := c.readState().Active; got.Status != Succeeded || active.Selections["Main"] != want {
+		t.Fatalf("after another group's select: %+v %+v", got, active.Selections)
 	}
 }
