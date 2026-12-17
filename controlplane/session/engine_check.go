@@ -78,6 +78,32 @@ func SanitizeEngineMessage(raw string) string {
 	return uuidText.ReplaceAllString(s, redacted)
 }
 
+// resanitize runs the current redaction over every message a journal
+// keeps, so a credential that an earlier version's rules let through is
+// gone once the journal is opened and saved again.
+func resanitize(s *State) {
+	fault := func(f *Fault) {
+		if f != nil {
+			f.Message = SanitizeEngineMessage(f.Message)
+		}
+	}
+	resources := func(r *Resources) {
+		for _, fact := range []*ResourceFact{&r.Core, &r.SystemProxy, r.Privileged} {
+			if fact != nil && fact.Reason != nil {
+				fact.Reason.Message = SanitizeEngineMessage(fact.Reason.Message)
+			}
+		}
+	}
+	fault(s.Fault)
+	resources(&s.Resources)
+	for i := range s.Records {
+		r := &s.Records[i].Receipt
+		fault(r.Failure)
+		fault(r.RecoveryFailure)
+		resources(&r.Resources)
+	}
+}
+
 // Clip cuts text to at most n bytes without splitting a UTF-8 sequence.
 func Clip(text string, n int) string {
 	if len(text) <= n {

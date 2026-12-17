@@ -10,8 +10,8 @@ import (
 	"runtime"
 )
 
-// failpoint lets tests fail a named step of a source write: create, write,
-// sync, rename, syncdir. It is never set outside tests.
+// failpoint lets tests fail a named step of a source write: syncparent,
+// create, write, sync, rename, syncdir. It is never set outside tests.
 var failpoint = func(string) error { return nil }
 
 // CreateLocalYAML makes a local YAML profile from content in one step: the
@@ -134,8 +134,10 @@ func (s *Store) recoverSources(ctx context.Context) error {
 	return nil
 }
 
-// syncDir makes a rename in dir durable. Windows has no directory handle
-// to flush: NTFS journals the rename itself.
+// syncDir makes an entry made in dir (a rename, a new directory) durable.
+// Windows has no directory handle to flush: NTFS journals the change
+// itself, and SQLite, whose commit this follows, does not sync directories
+// there either.
 func syncDir(root *os.Root, dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil

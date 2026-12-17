@@ -152,6 +152,46 @@ func TestCreateLocalYAMLFailuresLeaveNothing(t *testing.T) {
 	}
 }
 
+// The first import makes raw/ and syncs it into the data directory; a
+// failed sync leaves neither a profile nor raw/, so the next import syncs
+// it again. Once raw/ exists the step is not taken.
+func TestCreateLocalYAMLSyncsTheRawDirectoryItMakes(t *testing.T) {
+	root := t.TempDir()
+	s := openAt(t, root)
+	defer s.Close()
+	injected := errors.New("injected")
+	var synced int
+	failpoint = func(at string) error {
+		if at == "syncparent" {
+			synced++
+			return injected
+		}
+		return nil
+	}
+	defer func() { failpoint = func(string) error { return nil } }()
+	if _, _, err := s.CreateLocalYAML(t.Context(), "First", []byte(localSource), RefreshOptions{}); !errors.Is(err, injected) || synced != 1 {
+		t.Fatalf("first import = %v, %d parent syncs", err, synced)
+	}
+	_, err := os.Stat(filepath.Join(root, "raw"))
+	if got := profileIDs(t, s); len(got) != 0 || !os.IsNotExist(err) {
+		t.Fatalf("profiles = %v, raw/ %v", got, err)
+	}
+	failpoint = func(at string) error {
+		if at == "syncparent" {
+			synced++
+		}
+		return nil
+	}
+	for range 2 {
+		if _, _, err := s.CreateLocalYAML(t.Context(), "Next", []byte(localSource), RefreshOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if synced != 2 {
+		t.Fatalf("%d parent syncs, want the failed one and one more", synced)
+	}
+}
+
 // T16 crash points, as a stopped process leaves them, recovered by the
 // next OpenStore: ① a staged temporary file, ② a published file no
 // committed profile refers to, ③ a committed profile whose answer never

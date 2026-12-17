@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -98,5 +99,55 @@ func TestEngineCheckErrorText(t *testing.T) {
 	err := &EngineCheckError{Engine: "mihomo", Stage: "preflight", Category: "group[0]", SanitizedMessage: "proxy group[0]: G: 'Missing' not found"}
 	if got := err.Error(); got != "mihomo configuration check: group[0]: proxy group[0]: G: 'Missing' not found" {
 		t.Fatal(got)
+	}
+}
+
+// A journal an earlier version wrote, its messages redacted by rules that
+// let a link's path and an SSH passphrase through: once opened, neither
+// Inspect, Result nor the journal saved again holds them, and a second
+// start keeps it so.
+func TestOpenRedactsTheMessagesOfAnOlderJournal(t *testing.T) {
+	const token, passphrase = "a65f975fb7d2c3af", "hunter2"
+	old := `{"generation":"3","status":"idle",
+"fault":{"code":"StartFailed","stage":"activate","message":"initial proxy provider sub error: Get \"https://209bc.example.vip/` + token + `\": EOF"},
+"resources":{"core":{"requested":false,"observed":"off","owner":"none"},
+ "systemProxy":{"requested":false,"observed":"unavailable","owner":"none","reason":{"code":"X","stage":"apply","message":"ssh: private-key-passphrase: ` + passphrase + `"}}},
+"records":[{"digest":"d","receipt":{"clientId":"c","requestId":"r","command":"start","status":"failed","generation":"3","catalogEpoch":"0",
+ "failure":{"code":"PrepareFailed","stage":"prepare","message":"fetch https://air.example.com/link/` + token + `"},
+ "recoveryFailure":{"code":"RecoverFailed","stage":"recover","message":"private-key-passphrase: ` + passphrase + `"},
+ "capabilities":{},"resources":{"core":{"requested":false,"observed":"off","owner":"none","reason":{"code":"Y","stage":"stop","message":"Get https://h.example/` + token + `"}},"systemProxy":{"requested":false,"observed":"off","owner":"none"}}}}]}`
+	j := &memoryJournal{}
+	if err := json.Unmarshal([]byte(old), &j.state); err != nil {
+		t.Fatal(err)
+	}
+	leaks := func(where string, v any) {
+		t.Helper()
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), token) || strings.Contains(string(data), passphrase) {
+			t.Fatalf("%s keeps a credential: %s", where, data)
+		}
+	}
+	for start := range 2 {
+		c, err := Open(t.Context(), j, &fakeEngine{}, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
+			func(context.Context, int64) (Candidate, error) { return Candidate{}, nil }, &fakePersister{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := c.Inspect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, err := c.Result(t.Context(), "c", "r", 0)
+		if err != nil || receipt.Failure == nil || receipt.Failure.Code != "PrepareFailed" ||
+			receipt.Failure.Message != "fetch https://air.example.com/<redacted>" {
+			t.Fatalf("start %d: result = %+v, %v", start, receipt.Failure, err)
+		}
+		leaks("inspect", snap)
+		leaks("result", receipt)
+		leaks("journal", j.state)
+		_ = c.Shutdown(t.Context())
 	}
 }
