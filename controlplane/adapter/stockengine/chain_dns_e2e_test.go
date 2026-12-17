@@ -211,8 +211,8 @@ rules:
 		e.reset()
 		compiled := e.compile(t, nil)
 		e.wantPolicy(t, compiled, cdnsAll, cdnsDefaultUpstreams)
-		dep := e.start(t, compiled)
 		watch := e.watchFront()
+		dep := e.start(t, compiled)
 		for _, p := range cdnsAll {
 			if err := cdnsRoundTrip(dep.MixedPort, p, 25*time.Second); err != nil {
 				t.Errorf("%s through %s: %v", p.label, p.domain, err)
@@ -869,47 +869,49 @@ func cdnsUnixClient(sock string) *http.Client {
 	}}
 }
 
-// watchFront polls the front's /connections until the returned function
-// is called, which returns every "source -> destination:port" it saw.
+// watchFront polls the front's /connections from now until the returned
+// function is called; that polls once more and returns every
+// "source -> destination:port" seen.
 func (e *cdnsEnv) watchFront() func() []string {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := cdnsUnixClient(e.frontSock)
-	var mu sync.Mutex
 	seen := map[string]bool{}
+	poll := func() {
+		resp, err := client.Get("http://mihomo/connections")
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Connections []struct {
+				Metadata struct {
+					SourceIP        string `json:"sourceIP"`
+					DestinationIP   string `json:"destinationIP"`
+					DestinationPort string `json:"destinationPort"`
+				} `json:"metadata"`
+			} `json:"connections"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		for _, c := range body.Connections {
+			m := c.Metadata
+			seen[m.SourceIP+" -> "+net.JoinHostPort(m.DestinationIP, m.DestinationPort)] = true
+		}
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			if resp, err := client.Get("http://mihomo/connections"); err == nil {
-				var body struct {
-					Connections []struct {
-						Metadata struct {
-							SourceIP        string `json:"sourceIP"`
-							DestinationIP   string `json:"destinationIP"`
-							DestinationPort string `json:"destinationPort"`
-						} `json:"metadata"`
-					} `json:"connections"`
-				}
-				_ = json.NewDecoder(resp.Body).Decode(&body)
-				_ = resp.Body.Close()
-				mu.Lock()
-				for _, c := range body.Connections {
-					m := c.Metadata
-					seen[m.SourceIP+" -> "+net.JoinHostPort(m.DestinationIP, m.DestinationPort)] = true
-				}
-				mu.Unlock()
-			}
+			poll()
 			select {
 			case <-ctx.Done():
-			case <-time.After(100 * time.Millisecond):
+			case <-time.After(50 * time.Millisecond):
 			}
 		}
 	}()
 	return func() []string {
 		cancel()
 		<-done
-		mu.Lock()
-		defer mu.Unlock()
+		poll()
 		return slices.Sorted(maps.Keys(seen))
 	}
 }
