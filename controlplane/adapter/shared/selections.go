@@ -60,7 +60,9 @@ func runtimeSource(loaded map[string]ProviderStatus, providers []string, intent 
 // innerFirst orders the chosen groups so a group comes after every chosen
 // group it holds, as selectpath.Shortest sets them: a Fallback pinned on an
 // inner group keeps the pin only if that group already runs its choice.
-// Groups that do not hold each other stay in name order.
+// The walk starts from the chosen groups in name order, so the order is
+// the same on every replay; groups that do not hold each other may still
+// come out of name order.
 func innerFirst(groups map[string]session.ObservedGroup, chosen map[string]session.SelectionIntent) []string {
 	out := make([]string, 0, len(chosen))
 	seen := map[string]bool{}
