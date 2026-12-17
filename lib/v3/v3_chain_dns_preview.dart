@@ -24,6 +24,7 @@ String chainDnsStatusLabel(String status) => switch (status) {
   'dns_disabled' => tr('DNS 关闭'),
   'no_proxy_server_nameserver' => tr('缺 proxy-server-nameserver'),
   'opaque_policy' => tr('无法判断已有策略'),
+  'front_not_proxy' => tr('前置不是代理'),
   _ => status,
 };
 
@@ -52,7 +53,8 @@ class V3ChainDnsPreview extends StatelessWidget {
     final m = Mimo.of(context);
     final color = switch (e.status) {
       'generated' => m.good,
-      'no_domains' => m.muted,
+      // An existing policy already sends the name somewhere: not a failure.
+      'no_domains' || 'covered' => m.muted,
       _ => m.bad,
     };
     final small = TextStyle(fontSize: 12.5, color: m.muted);

@@ -1403,6 +1403,7 @@ const en = <String, String>{
   'DNS 关闭': 'DNS off',
   '缺 proxy-server-nameserver': 'No proxy-server-nameserver',
   '无法判断已有策略': 'Existing policy cannot be judged',
+  '前置不是代理': 'Front is not a proxy',
   '节点 {0}': 'Node {0}',
   '前置：{0}': 'Front: {0}',
   '上游：{0}': 'Upstreams: {0}',

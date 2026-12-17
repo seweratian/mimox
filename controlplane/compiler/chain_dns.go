@@ -25,12 +25,14 @@ const (
 	ChainDNSNoProxyServer = "no_proxy_server_nameserver"
 	ChainDNSOpaquePolicy  = "opaque_policy"
 	ChainDNSNoDomains     = "no_domains"
+	ChainDNSFrontNotProxy = "front_not_proxy"
 )
 
 var chainDNSLabels = map[string]string{
 	ChainDNSInvalid: "设置不合格", ChainDNSCovered: "已有策略覆盖", ChainDNSConflict: "冲突", ChainDNSCycle: "死锁或成环",
 	ChainDNSFrontUnlisted: "前置无法列全", ChainDNSUnanalyzable: "依赖无法静态分析", ChainDNSDisabled: "DNS 关闭",
 	ChainDNSNoProxyServer: "缺 proxy-server-nameserver", ChainDNSOpaquePolicy: "无法判断已有策略",
+	ChainDNSFrontNotProxy: "前置不是代理",
 }
 
 // ChainDNSEntry is what the compiler did with one landing domain, or with
@@ -86,7 +88,11 @@ func proxyDependencies(p catalog.Config) dependencies {
 		return d
 	}
 	add := func(raw any) {
-		if h, ok := resolvableHost(raw); ok && !slices.Contains(d.domains, h) {
+		switch h, valid := lookupHost(raw); {
+		case h == "" || slices.Contains(d.domains, h):
+		case !valid:
+			d.unknown = append(d.unknown, "地址「"+h+"」不是可写进策略的域名")
+		default:
 			d.domains = append(d.domains, h)
 		}
 	}
@@ -206,9 +212,12 @@ func off(v any) bool {
 	return false
 }
 
-// resolvableHost is a server name that needs a lookup: not an IP, not a
-// single label and not on a local suffix.
-func resolvableHost(raw any) (string, bool) {
+// lookupHost names the server Mihomo resolves for raw, or "" when it needs
+// no lookup here: an IP as netip.ParseAddr reads it (Mihomo's own test, so
+// 001.002.003.004 is a name), a single label or a local suffix. valid says
+// a policy key can match it: labels of a-z, 0-9 and "-", none empty, as
+// Mihomo's domain trie skips a key with an empty label.
+func lookupHost(raw any) (host string, valid bool) {
 	s, ok := raw.(string)
 	if !ok {
 		return "", false
@@ -218,25 +227,15 @@ func resolvableHost(raw any) (string, bool) {
 		h = h[1 : len(h)-1]
 	}
 	h = strings.TrimSuffix(h, ".")
-	if !strings.Contains(h, ".") || !domainChars.MatchString(h) {
+	if _, err := netip.ParseAddr(h); err == nil || !strings.Contains(h, ".") {
 		return "", false
-	}
-	if _, err := netip.ParseAddr(h); err == nil {
-		return "", false
-	}
-	// Dart's IPv4 parser accepts leading zeroes, unlike netip.
-	if dottedIP.MatchString(h) {
-		parts := strings.Split(h, ".")
-		if integer(parts[0]) <= 255 && integer(parts[1]) <= 255 && integer(parts[2]) <= 255 && integer(parts[3]) <= 255 {
-			return "", false
-		}
 	}
 	for _, suffix := range []string{".local", ".lan", ".localdomain", ".home.arpa"} {
 		if strings.HasSuffix(h, suffix) {
 			return "", false
 		}
 	}
-	return h, true
+	return h, domainChars.MatchString(h) && !slices.Contains(strings.Split(h, "."), "")
 }
 
 // blocked is why a domain's policy is not generated.
@@ -547,10 +546,19 @@ func (g *generation) chainDNS() {
 		}
 		setting := asMap(raw)
 		front := strings.TrimSpace(text(p["dialer-proxy"]))
-		if setting["enabled"] != true || front == "" || policy.Builtin(front) {
+		if setting["enabled"] != true {
 			continue
 		}
 		e := ChainDNSEntry{Front: front, Nodes: []string{name}}
+		if front == "" || policy.Builtin(front) {
+			// On, but nothing to resolve through: say so rather than drop it.
+			e.Status, e.Reason = ChainDNSFrontNotProxy, "没有前置代理"
+			if front != "" {
+				e.Reason = fmt.Sprintf("前置「%s」是内置出口，不是代理", front)
+			}
+			report(e)
+			continue
+		}
 		_, isProxy := scan.proxies[front]
 		_, isGroup := scan.groups[front]
 		switch {
@@ -572,6 +580,9 @@ func (g *generation) chainDNS() {
 		}
 		if len(d.domains) == 0 {
 			e.Status, e.Reason, e.Notes = ChainDNSNoDomains, "落地地址都是 IP，无需解析", own
+			if len(own) > 0 {
+				e.Status, e.Reason, e.Notes = ChainDNSUnanalyzable, strings.Join(own, "；"), nil
+			}
 			report(e)
 			continue
 		}

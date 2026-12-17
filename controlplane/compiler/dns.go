@@ -45,7 +45,6 @@ func defaultDNS(ipv6 bool) catalog.Config {
 }
 
 var domainChars = regexp.MustCompile(`^[a-z0-9.-]+$`)
-var dottedIP = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}$`)
 
 func uriComponent(s string) string {
 	var out strings.Builder

@@ -545,6 +545,25 @@ void main() {
       ],
     });
 
+    test('names every compiler status', () {
+      for (final status in [
+        'generated',
+        'no_domains',
+        'invalid',
+        'covered',
+        'conflict',
+        'cycle',
+        'front_unlisted',
+        'unanalyzable',
+        'dns_disabled',
+        'no_proxy_server_nameserver',
+        'opaque_policy',
+        'front_not_proxy',
+      ]) {
+        expect(chainDnsStatusLabel(status), isNot(status), reason: status);
+      }
+    });
+
     test('reads every entry', () {
       expect(preview.chainDns, hasLength(5));
       final first = preview.chainDns.first;

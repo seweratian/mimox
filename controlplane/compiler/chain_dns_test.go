@@ -431,7 +431,7 @@ func TestChainDNSFollowsOverrides(t *testing.T) {
 			delete(p, "dialer-proxy")
 		}
 	})
-	if policyOf(r) != nil || len(r.ChainDNS) != 0 {
+	if wantStatus(t, r, "", ChainDNSFrontNotProxy); policyOf(r) != nil || len(r.ChainDNS) != 1 {
 		t.Fatalf("removed chain: %v %+v", policyOf(r), r.ChainDNS)
 	}
 	r = run(func(p catalog.Config) {
@@ -722,5 +722,39 @@ func TestUpgradedChainCompilesAsBefore(t *testing.T) {
 	}
 	if !reflect.DeepEqual(policyOf(r), catalog.Config{land: defaultServers("F")}) {
 		t.Fatalf("upgraded chain: %v", policyOf(r))
+	}
+}
+
+// Audit P2-01: a server is a name exactly when Mihomo's netip test says it
+// is no IP, and a name with an empty label, which Mihomo's domain trie
+// skips, is reported rather than generated.
+func TestChainDNSReadsServersAsMihomoDoes(t *testing.T) {
+	front := proxy("F", "socks5", "front.example.com")
+	at := func(server string) Result {
+		return compileFinal(t, baseDNS(), []catalog.Config{front, landing("F", "server", server)})
+	}
+	wantStatus(t, at("001.002.003.004"), "001.002.003.004", ChainDNSGenerated)
+	wantStatus(t, at("1.2.3.4"), "", ChainDNSNoDomains)
+	wantStatus(t, at("[2001:db8::1]"), "", ChainDNSNoDomains)
+	for _, server := range []string{"a..example.com", ".example.com", "bad_name.example.com"} {
+		e := wantStatus(t, at(server), "", ChainDNSUnanalyzable)
+		if !strings.Contains(e.Reason, server) {
+			t.Fatalf("%s: reason %q", server, e.Reason)
+		}
+	}
+}
+
+// Audit P2-02: a setting that is on with no front, or with a builtin as
+// the front, is shown, not dropped.
+func TestChainDNSSaysWhenTheFrontIsNoProxy(t *testing.T) {
+	for front, reason := range map[string]string{"": "没有前置代理", "DIRECT": "前置「DIRECT」是内置出口，不是代理"} {
+		r := compileFinal(t, baseDNS(), []catalog.Config{landing(front)})
+		if e := wantStatus(t, r, "", ChainDNSFrontNotProxy); e.Reason != reason || policyOf(r) != nil {
+			t.Fatalf("front %q: %+v, policy %v", front, e, policyOf(r))
+		}
+	}
+	off := proxy("L", "socks5", land, "dialer-proxy", "DIRECT", catalog.ChainDNSKey, catalog.Config{"enabled": false})
+	if r := compileFinal(t, baseDNS(), []catalog.Config{off}); len(r.ChainDNS) != 0 {
+		t.Fatalf("a setting that is off is listed: %+v", r.ChainDNS)
 	}
 }
