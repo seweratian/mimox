@@ -252,13 +252,7 @@ func (c *Coordinator) confirmChanged(ctx context.Context, dep *Deployment, chang
 	// What the engine runs, with the identity dep chose it by: a runtime
 	// proxy the engine still shows stays one, so a later rollback replays
 	// it with its provider check.
-	actual.Selections = observedIntents(observation)
-	for group, shown := range actual.Selections {
-		if want, ok := dep.Selections[group]; ok && want.Member == shown.Member {
-			shown.Runtime, shown.Provider = want.Runtime, want.Provider
-			actual.Selections[group] = shown
-		}
-	}
+	actual.Selections = observedIntents(observation, dep.Selections)
 	return actual, nil
 }
 
@@ -530,7 +524,7 @@ func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
 	if engineErr != nil && before != nil {
 		if obs, err := c.driver.Observe(ctx); err == nil && obs.Running && obs.DeploymentID == before.ID {
 			res.deployment = copyDeployment(before)
-			res.deployment.Selections = observedIntents(obs)
+			res.deployment.Selections = observedIntents(obs, before.Selections)
 			res.privilegedIntent = current.PrivilegedIntent
 		}
 	}
