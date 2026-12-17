@@ -1,6 +1,6 @@
 # 链式节点 DNS（D+）实施设计书
 
-> 状态：第三版设计稿，待 GPT 最终复审。审计通过前不改生产代码。
+> 状态：第四版设计稿，待 GPT 最终放行。审计通过前不改生产代码。
 >
 > - **代码基线：** `feat/native-first-phase3-trim` @ `c607838`（Native-First #74–#79 已叠入）。不以 `main@dd32e17` 为准。
 > - **与 main 的差异：**
@@ -8,7 +8,7 @@
 >   - 在基线上，注入已在覆写之后执行（`compiler/compiler.go:239`）；那两个函数已在 Phase 1（`26c68d8`）作为"静默改写 DNS"删除，**本设计不恢复它们**。
 > - **证据：** [dns-injection-evidence.md](dns-injection-evidence.md)。
 > - **决定来源：** 产品负责人选定 D+，即保留功能、删除隐式决策。
-> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）。
+> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）、第 13 节（第四版，对应第三轮审计）。
 
 ## 1. 目标与边界
 
@@ -81,9 +81,10 @@ x-mimox-chain-dns:
 
 实现：
 
-- **`policy.EffectiveSpec`** 合并前先去掉 `MihomoSpec` 里的 `x-mimox-chain-dns`：**先复制**再删，不能改动调用方的 `n.MihomoSpec`；只去掉这一个键，其余原样保留。编译器和节点导出都经过它，看到的是可信值。`compose()` 发现 `MihomoSpec` 带了这个键时追加一条告警："节点 X 的原始配置自带 x-mimox-chain-dns，已忽略"。
-- **`policy.CheckPatch`**：目前只允许补丁写 `x-front-proxy` 这一个保留字段，改为同时允许 `x-mimox-chain-dns`，并调用 `CheckChainDNS`。
-- **新建自建节点**（`POST /v1/library/node`，`api/nodes.go:24` 的 `createOwnNode`，即节点编辑器）：请求的 spec 里如果带了这个键，API **在做任何引擎判断（`XrayFor`、`ResyncNode`）之前**把它从 spec 里拆出来，存进这个节点的 `user_patch`（`insertOwnNode` 增加一个补丁参数）。这个入口的内容是用户在 MimoX 编辑器里填的。
+- **`policy.EffectiveSpec`** 合并前先去掉 `MihomoSpec` 里的 `x-mimox-chain-dns`：**先复制**再删，不能改动调用方的 `n.MihomoSpec`；只去掉这一个键，其余原样保留。编译器经过它，看到的是可信值。节点导出（`exportNode`）用的是 `policy.MergePatch`（`api/nodes.go:272`），**不经过** `EffectiveSpec`，由导出接口自己删除这个键（第 6 节）。`compose()` 发现 `MihomoSpec` 带了这个键时追加一条告警："节点 X 的原始配置自带 x-mimox-chain-dns，已忽略"。
+- **唯一的校验入口 `catalog.CheckChainDNS`**：所有写入这个设置的路径都必须先经过它，校验不过就拒绝保存。`CheckNodeSpec` 不认识这个键，`XrayFor` 又会忽略它，两者都**不能**代替这项校验。
+- **`policy.CheckPatch`**（编辑路径）：目前只允许补丁写 `x-front-proxy` 这一个保留字段，改为同时允许 `x-mimox-chain-dns`，并调用 `CheckChainDNS`。
+- **新建自建节点**（`POST /v1/library/node`，`api/nodes.go:24` 的 `createOwnNode`，即节点编辑器）：请求的 spec 里如果带了这个键，API **在做任何引擎判断（`XrayFor`、`ResyncNode`）之前**把它从 spec 里拆出来，用 `CheckChainDNS` 校验，不合格就拒绝创建（D27）；合格的存进这个节点的 `user_patch`（`insertOwnNode` 增加一个补丁参数）。拆分和校验写成一个函数，与编辑路径共用，不各写一份。新建路径不经过 `CheckPatch`（基线里只做 `CheckNodeSpec`，`api/nodes.go:116`），所以这里必须显式调用。这个入口的内容是用户在 MimoX 编辑器里填的。
 - **节点详情**（`POST /v1/nodes/detail`）返回的是原始的 `mihomoSpec` 和 `userPatch` 两份（`api/nodes.go:93-94`），不是合并结果。所以编辑器（`V3NodeDraft`）和详情页读开关时**只从 `userPatch` 读**，`mihomoSpec` 里的这个键一律当作不存在。这样编辑器、详情页、编译预览三处一致。
 - **导入**（`ImportOwnNodes`，分享链接或 YAML 粘贴）：内容来自第三方，带了这个键也照样留在 `MihomoSpec` 里，因而不被采信；默认值按 3.3 写入。
 
@@ -143,7 +144,7 @@ x-mimox-chain-dns:
 修法（三处，不新增别的抽象；全部先复制再删，不改调用方的 map）：
 
 1. `changedXrayFields` 像 `name`、`udp` 一样跳过 `x-mimox-chain-dns`。
-2. `XrayFor` 入口先得到一份去掉这个键的配置再判断。`createOwnNode`、`ResyncNode`、`CheckXrayOutbound`，以及导入和订阅解析用的转换函数 `xrayOf`（`api/nodes.go:28`），都经过它。
+2. `XrayFor` 入口先得到一份去掉这个键的配置再判断。`createOwnNode`、`ResyncNode`、`CheckXrayOutbound`，以及节点导入（`ParseNodeImport`，`api/library.go:51`）用的转换函数 `xrayOf`（`api/nodes.go:28`），都经过它。订阅 YAML 解析不派生 Xray 出站（`nativeSubscriptionNode(spec, nil)`，`catalog/subscription.go:168`），分享链接有各自的转换，原始内容也带不进这个键，所以不在这三处之列。
 3. `xrayForEdits` 调用 `rebuildOutbound` 之前同样去掉这个键。`UsableEngines`、`DecideEngine` 都经过 `xrayForEdits`，随之正确。
 
 `x-front-proxy` 和其他保留字段的语义与校验不变。
@@ -195,19 +196,27 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 
    然后检查：
    - 闭包里任何节点的 `proxyHosts` 含 D：**不生成**，提示"前置「F」可能经由节点 X 连接，而 X 本身要解析 D"。
-   - **解析依赖环：** 只查"闭包里的节点要解析 D"还不够，还要看闭包里节点的服务器域名**由谁解析**，那个解析器可能又经代理依赖 D。按下面的规则建一张依赖图，经过任何待生成域名的环，环上的待生成域名都**不生成**，提示"解析依赖成环"并列出环。
-     - **图的点**是需要解析的服务器域名。
-     - **域名 X 由谁解析：** 先看 `proxy-server-nameserver-policy` 里匹配 X 的项，包括待生成的项和已有的普通键（第 6 步保证走到生成这一步时已有策略里没有不透明键，所以匹配可以静态判断）；都不匹配就用 `proxy-server-nameserver`。
-     - **解析器的边：** 解析器的每个上游如果带 `#代理名`，求这个代理的前置闭包（同上面 1–4），闭包里每个节点的服务器域名都是 X 的依赖。上游不带代理、或代理是内置项（DIRECT 等），没有边。上游主机是域名时，它由 `default-nameserver` 解析，那里不能指定代理，也没有边。
+   - **解析依赖：** 只查"闭包里的节点要解析 D"还不够，还要看闭包里节点的服务器域名**由谁解析**，那个解析器可能又经代理依赖 D，或依赖一个本身就解析不出来的环。按下面的规则建一张依赖图：
+     - **图的点**有两类：需要解析的**服务器域名**，和需要解析的 **DNS 上游域名**（上游 URL 的主机是域名时）。
+     - **服务器域名 X 由谁解析：** 取 `proxy-server-nameserver-policy` 里**所有**能匹配 X 的普通键（包括待生成的项）的上游**合起来**；一个都不匹配就用 `proxy-server-nameserver`。Mihomo 的域名树在多个键同时命中时只用一个（精确优先，其次 `*`，再次 `.`；`+.` 展开为域名本身和 `.` 后缀，`component/trie/domain.go`），这里不去模拟它，而是把所有命中项都算作可能的路径：只会多拦，不会漏检。`controlplane` 不依赖 Mihomo 的 Go 模块，也不为此复制它的匹配代码。走到这一步时，第 6 步已保证已有策略里没有不透明键，所以"哪些键命中"可以静态判断。
+     - **DNS 上游域名由谁解析：** 由 `default-nameserver` 解析。Mihomo 要求 `default-nameserver` 的主机是 IP（`config/config.go:1473-1486`），但**允许 `#代理名`**：它经 `parseNameServer` 解析（`:1470`），默认解析器建立连接时按代理名找代理（`dns/util.go:116-138` → `tunnel/dns_dialer.go`）。我们生成的上游都是 IP，不经过这一步；已有策略或 `proxy-server-nameserver` 里用域名写的上游会经过。
+     - **解析器的边：** 一个解析器（一组上游）的每个上游：
+       - 带 `#代理名`：求这个代理的前置闭包（同上面 1–4），闭包里每个节点的服务器域名都是依赖；
+       - 带 `#RULES`：走哪个代理由分流规则决定，**无法静态判断**；
+       - 主机是域名：这个上游域名是依赖（由 `default-nameserver` 解析，见上）；
+       - 不带代理、代理是内置项（DIRECT 等）、`system`、`dhcp://`：没有边。
      - **前置自己的服务器：** D 的前置闭包里节点的服务器域名，同样是 D 的依赖。
-     - **无法静态判断时保守处理：** 遍历中碰到成员无法列全的组（第 3 条）或不存在的代理名，凡是依赖走到这里的待生成域名都不生成，提示原因。
-     - 只报告经过待生成域名的环。用户已有配置本身的环与这个开关无关，不在这里报告。
+     - **判定：** 从每个待生成域名 D 出发，沿依赖走遍能到达的所有点：
+       - 走到 D 自己，或走到**任何**环（包括用户原有配置里本来就有、不经过 D 的环，例如 D → E → F → E）：D **不生成**，提示"解析依赖成环"并列出路径和环；
+       - 走到无法静态判断的地方（`#RULES`、成员无法列全的组、不存在的代理名）：D **不生成**，提示原因；
+       - 一个解析器有多个上游时，Mihomo 并发查询，只要一条路径通就可能解析成功；这里不作这种判断，**任何一条**可达路径有问题就不生成。
+     - 从任何待生成域名都走不到的旧环，与这个开关无关，不报告。
 5. **DNS 段的前提：**
    - dns 段不存在，或 `enable: false`：不生成，对受影响的节点提示"DNS 已关闭，开关未生效"。
    - `proxy-server-nameserver` 为空：不生成，提示原因，**不补 `system`**。
 6. **与已有策略的关系**（沿用 `classifyDNSPolicy`）。"已有策略"指最终配置里的全部内容：订阅原文、应用 DNS 设置、高级设置、覆写写进去的都算。编译器不区分来源，DNSForce 因此不需要特殊处理。
-   - 已有的 `proxy-server-nameserver-policy` 里有**任何**无法静态判断的键（`geosite:`、`rule-set:`、其他不认识的形式）：**不生成**，提示无法判断已有策略是否已覆盖该域名，也无法保证新增的键的匹配位次。这里不对优先级作任何承诺，无论已有键里有没有精确匹配 D 的键。
-   - 只有普通键（精确、`+.`、`*.`、`.`、逗号列表），且其中有键能匹配 D：**不生成**，提示"已有策略覆盖该域名，保留不动"。
+   - 已有的 `proxy-server-nameserver-policy` 里有**任何**无法静态判断的键（`geosite:`、`rule-set:`、中间带通配符的键如 `a.*.example.com`、其他不认识的形式）：**不生成**，提示无法判断已有策略是否已覆盖该域名，也无法保证新增的键的匹配位次。这里不对优先级作任何承诺，无论已有键里有没有精确匹配 D 的键。
+   - 只有普通键（精确、`+.`、开头的 `*.`、`.`、逗号列表），且其中有键能匹配 D：**不生成**，提示"已有策略覆盖该域名，保留不动"。
    - 只有普通键且都不匹配 D：生成。这时所有键（含新增的）都在 Mihomo 的同一棵域名树里，与键的顺序无关（第 2 节）。
 7. **影响范围（DNS 策略按域名生效）。** 对每个会生成的域名，列出最终配置里所有 `proxyHosts` 含这个域名的代理，**不论它是否开启开关、是否有前置、在哪个组里**。例如一个直连的 Trojan 节点和链式 WireGuard 落地共用 `land.example.com`，这条策略也会让 Trojan 节点的服务器地址经前置解析。
    - 照常生成。这是用户开启的设置，MimoX 不替用户撤回；预览列出全部受影响的节点。
@@ -223,7 +232,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 
 ## 5. 界面（Flutter）
 
-**节点编辑页**（`v3_node_form.dart`）：节点有 `dialer-proxy` 或遗留的 `x-front-proxy` 时，显示"落地域名解析"一节。
+**节点编辑页**（`v3_node_form.dart`）：节点的有效配置有 `dialer-proxy` 或 `x-front-proxy` 时（不论来自订阅原文还是用户补丁），显示"落地域名解析"一节。订阅原文自带 `x-front-proxy`、用户没有设置过的节点，这一节显示开关为关，预览显示"未开启"，代理链本身照常显示。
 
 - **开关：** 文案为"经前置代理解析落地域名"。新建链时默认打开，并显式写入。
 - **开关不置灰。** 是否真的需要解析，以编译器的 `proxyHosts` 结果为准（包括 WireGuard 的 `peers[].server`）。都是 IP 时，预览显示"无需解析"。界面不重复实现一套判断。
@@ -246,7 +255,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 
 - **最终 Mihomo 配置：** `chainDNS()` 之后从每个代理删除这个键。新增测试，断言最终配置里没有任何 `x-mimox-chain-dns`。
 - **节点分享：**
-  - `POST /v1/nodes/export` 的 YAML 目前输出完整的有效 spec（`api/nodes.go:277`），导出时删除 `x-mimox-chain-dns`。
+  - `POST /v1/nodes/export` 的 YAML 目前输出 `policy.MergePatch(MihomoSpec, UserPatch)` 的结果（`api/nodes.go:272-277`），不经过 `EffectiveSpec`。导出接口在合并后**自己**删除 `x-mimox-chain-dns`，不依赖 `EffectiveSpec`。
   - 分享链接本来只写已知字段；这个键会出现在 `LostFields` 里，需要从中排除。
 - **其他导出口**（如果有）：做同样的检查，实施时逐个列出这些出口。
 
@@ -273,13 +282,17 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 | D17 | 来源可信：订阅节点、导入的自建节点在 `MihomoSpec` 里自带 `enabled:true`，`EffectiveSpec` 看不到、不生成并告警；只有 `user_patch` 里的值生效；编辑器新建时 spec 里的键被移入 `user_patch`；`EffectiveSpec` 不改动传入的 `MihomoSpec`（调用后原 map 仍带这个键） |
 | D18 | 最终配置、节点导出的 YAML、分享链接的 `LostFields` 中都没有这个键 |
 | D19 | 影响范围：同一域名被以下节点共用时照常生成，并列出它们：关闭开关的链式节点、直连节点、只出现在策略组里的节点；有 proxy-providers 时提示无法列全 |
-| D20 | 已有策略里有 `geosite:` 或 `rule-set:` 键时不生成，即使同时有精确匹配该域名的键 |
+| D20 | 已有策略里有 `geosite:`、`rule-set:` 或中间带通配符的键（`a.*.example.com`）时不生成，即使同时有精确匹配该域名的键 |
 | D21 | `ArchiveNode`：以下四种旧订阅节点归档后，`user_patch` 都写入 `{enabled:true}`，编译结果与升级前的归档节点相同：`MihomoSpec` 有 `x-front-proxy`；`UserPatch` 有 `x-front-proxy`；`MihomoSpec` 有 `dialer-proxy`；`UserPatch` 有 `dialer-proxy`。已有 `{enabled:false}` 不被改写；归档不会采信 `MihomoSpec` 里来自订阅的该键 |
 | D22 | 死锁与成环：前置是节点且服务器就是 D；前置是组，某个静态成员的服务器是 D；嵌套组；前置节点自己有 `dialer-proxy`，链上节点的服务器是 D；组用 `use` 或 `include-all` 或 `filter`（无法列全）；前置引用成环；两条待生成的策略互相依赖。以上都不生成并给出对应状态 |
 | D23 | 与 Xray 隔离（vless、vmess、trojan、ss、hysteria2、wireguard 各一）：补丁只加 `enabled:true` 或只加 `enabled:false`，`UsableEngines` 和 `DecideEngine` 的结果不变；去掉前置但保留开关设置后，Xray 恢复可用，手动指定 Xray 能保存；原始配置自带这个键的导入节点，引擎判断与不带时相同；编辑器新建带开关的节点能成功创建，引擎判断与不带时相同；有开关设置的节点改其他字段时，Xray 照常重建 |
 | D24 | 解析依赖环（第 4 节第 4 步）：D 的前置闭包里节点的域名 E 被已有普通键策略覆盖，那条策略经 `#F2` 依赖到要解析 D 的节点；`proxy-server-nameserver` 自己带 `#代理`，代理闭包里有节点要解析 D；已有策略的 `#代理` 是成员无法列全的组；以上不生成并给出对应状态。对照：已有策略的上游不带代理、或代理是 DIRECT 时照常生成 |
+| D25 | `default-nameserver` 参与的依赖：已有策略的上游用域名写，`default-nameserver` 带 `#F3`，F3 闭包里有节点要解析 D：不生成；`default-nameserver` 带 `#RULES`：依赖走到它的 D 不生成；`default-nameserver` 是不带代理的 IP、没有环：照常生成 |
+| D26 | 可达的旧环：D → E → F → E（D 不在环上）时 D 不生成；与任何待生成域名无关的旧环不影响生成；一个解析器有两个上游、只有一个上游的路径成环时，D 仍不生成（保守） |
+| D27 | `POST /v1/library/node`：开关设置不合格（上游非 https、主机不是 IP、带查询串或 `#`、`tls-name` 非法、数量不对、`enabled` 不是布尔、类型错误）时拒绝创建，什么都不写入；合格时写入 `user_patch` |
+| D28 | 多个普通键同时命中：同一个服务器域名同时被精确键、`+.`、`*.`、`.` 命中，各自的上游带不同的 `#代理`，只有其中一个代理的闭包会依赖 D：仍判为依赖 D、不生成（所有命中项合起来查，不漏检） |
 
-Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源和影响范围；**原始配置自带 `enabled:true`、`userPatch` 里没有设置的节点，编辑页开关显示为关**，保存、重新打开后仍一致；走 `flutter test`。
+Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源和影响范围；订阅原文自带 `x-front-proxy` 的节点，编辑页显示"落地域名解析"一节且开关为关；**原始配置自带 `enabled:true`、`userPatch` 里没有设置的节点，编辑页开关显示为关**，保存、重新打开后仍一致；走 `flutter test`。
 
 ### 7.2 原版 Mihomo 端到端（Linux CI，全程隔离外联）
 
@@ -323,7 +336,7 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 ## 8. 实施顺序（一个 PR，多个提交）
 
 0. CI 预检：网络命名空间与内核 WireGuard（7.2）。
-1. catalog / policy：常量、`CheckChainDNS`；`EffectiveSpec` 复制后去掉 `MihomoSpec` 里的键；Xray 判断的三处隔离（3.4）；`CheckPatch` 接受新键；所有写入路径（含 `ArchiveNode`）的默认值；`OpenStore` 时的升级写入；编辑器新建时在引擎判断之前把键移入 `user_patch`。
+1. catalog / policy：常量、`CheckChainDNS`（新建与编辑共用的拆分加校验函数）；`EffectiveSpec` 复制后去掉 `MihomoSpec` 里的键；Xray 判断的三处隔离（3.4）；`CheckPatch` 接受新键；所有写入路径（含 `ArchiveNode`）的默认值；`OpenStore` 时的升级写入；编辑器新建时在引擎判断之前把键移入 `user_patch`。
 2. compiler：用 `chainDNS()` 替换 `injectChainedDNS`，删除 `userChained` 和 `dnsOverridden`；前置闭包与解析依赖图；影响范围；删除输出中的键；新增 `Result.ChainDNS`。
 3. api：节点导出删除这个键；`LostFields` 排除它；把 `Result.ChainDNS` 交给界面。
 4. Flutter：编辑页一节、`V3NodeDraft` 读回和写出、详情页、预览。
@@ -383,3 +396,16 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 | P2-04 节点详情返回原始数据；入口路由 | 成立。编辑器只从 `userPatch` 读；入口改为 `POST /v1/library/node` | 3.2；第 5 节；Flutter 测试 |
 | P2-05 合并前要先复制 | 成立 | 3.2、3.4；D17 |
 | CI 预检 | 同意；作为实施第 0 步 | 7.2；第 8 节 |
+
+## 13. 第四版修订记录（对应 GPT 第三轮审计）
+
+| 审计项 | 结论 | 修订位置 |
+|---|---|---|
+| P1 `default-nameserver` 能带 `#代理` | 成立，第三版写错了。依赖图加入"DNS 上游域名"这类点，由 `default-nameserver` 解析；它的 `#代理` 求闭包，`#RULES` 视为无法判断 | 第 4 节第 4 步；D25 |
+| P1 能走到的旧环 | 成立。改为从 D 出发能走到的任何环都让 D 不生成；多上游不作"有一条通就行"的判断 | 第 4 节第 4 步；D26 |
+| P2 新建节点的校验 | 成立。`CheckChainDNS` 为唯一校验入口，新建与编辑共用一个拆分加校验函数 | 3.2；D27 |
+| P2 多个普通键同时命中 | 成立。采用"所有命中项合起来"的保守做法，而不是模拟 Mihomo 的域名树：`controlplane` 不依赖 Mihomo 的 Go 模块，合起来只会多拦、不会漏检 | 第 4 节第 4 步；D28 |
+| 补充：中间带通配符的键 | 核对时发现：`classifyDNSPolicy` 不认识 `a.*.example.com` 这类键，Mihomo 的域名树却支持。第四版把它算作无法静态判断的键 | 第 4 节第 6 步；D20 |
+| 文档：`xrayOf` 的使用范围 | 成立。它只用于节点导入（`ParseNodeImport`） | 3.4 |
+| 文档：导出不经过 `EffectiveSpec` | 成立。导出接口自己删除这个键 | 3.2；第 6 节 |
+| 订阅原文自带 `x-front-proxy` 时编辑器要显示入口 | 第三版已按有效配置判断，第四版写明并补测试 | 第 5 节；Flutter 测试 |
