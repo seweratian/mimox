@@ -37,13 +37,17 @@ const redacted = "<redacted>"
 
 // The credential keys a proxy, provider or controller definition can carry,
 // in mihomo, Xray and sing-box spelling.
-const secretKeys = `password|passwd|pass|psk|pre-shared-key|private-key|privatekey|secret|token|auth|auth-str|auth_str|obfs-password|uuid`
+const secretKeys = `password|passwd|passphrase|private-key-passphrase|pass|psk|pre-shared-key|private-key|privatekey|secret|token|auth|auth-str|auth_str|obfs-password|uuid`
 
 var (
 	privateKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)`)
 	uuidText   = regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`)
 	bearer     = regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+`)
 	authHeader = regexp.MustCompile(`(?i)\b(authorization["']?\s*[:=]\s*["']?)(?:(?:basic|bearer|token)\s+)?[^\s,;"'}]+`)
+	// An http(s) link's path and query: a subscription's token is as often
+	// a path segment (/link/AbC123, /a65f97…) as a query parameter. The
+	// scheme and host stay to say which source failed.
+	linkPath = regexp.MustCompile(`(?i)\b(https?://[^/?#\s"'<>]+)[/?#][^\s"'<>]+`)
 	// scheme://userinfo@ — user:pass, or a share link's UUID or password.
 	userinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/?#@\s"'<>]+@`)
 	// A subscription or provider URL's auth query parameter.
@@ -54,13 +58,14 @@ var (
 
 // SanitizeEngineMessage takes out the six kinds of credential an engine
 // message can echo: UUIDs, password fields, Token/Bearer values, URL
-// credentials (user:pass@), private keys and a subscription URL's auth query
-// parameters. Everything else — the stage, the index, the type, the host — is
+// credentials (user:pass@), private keys and a subscription link's path and
+// query, where its token sits. Everything else — the stage, the index, the type, the host — is
 // left as the engine wrote it. Running it twice changes nothing.
 func SanitizeEngineMessage(raw string) string {
 	s := privateKey.ReplaceAllString(raw, "<private-key>")
 	s = authHeader.ReplaceAllString(s, "${1}"+redacted)
 	s = bearer.ReplaceAllString(s, "${1} "+redacted)
+	s = linkPath.ReplaceAllString(s, "${1}/"+redacted)
 	s = userinfo.ReplaceAllString(s, "${1}"+redacted+"@")
 	s = queryAuth.ReplaceAllString(s, "${1}"+redacted)
 	s = secretField.ReplaceAllStringFunc(s, func(m string) string {
@@ -73,8 +78,8 @@ func SanitizeEngineMessage(raw string) string {
 	return uuidText.ReplaceAllString(s, redacted)
 }
 
-// clip cuts text to at most n bytes without splitting a UTF-8 sequence.
-func clip(text string, n int) string {
+// Clip cuts text to at most n bytes without splitting a UTF-8 sequence.
+func Clip(text string, n int) string {
 	if len(text) <= n {
 		return text
 	}
