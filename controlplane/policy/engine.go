@@ -76,10 +76,13 @@ func mergePatch(target, patch catalog.Config) catalog.Config {
 	return catalog.MergePatch(target, patch)
 }
 
-// EffectiveSpec returns the user's patched mihomo map or an Xray-only summary.
+// EffectiveSpec returns the user's patched mihomo map or an Xray-only
+// summary. A chain DNS setting is trusted only from the user patch: the one
+// mihomoSpec brings from a subscription or an import is dropped first, on
+// a copy.
 func EffectiveSpec(n catalog.Node) catalog.Config {
 	if n.MihomoSpec != nil {
-		return mergePatch(n.MihomoSpec, n.UserPatch)
+		return mergePatch(catalog.WithoutChainDNS(n.MihomoSpec), n.UserPatch)
 	}
 	if n.XrayOutbound == nil {
 		return catalog.Config{"name": n.UpstreamName, "type": n.Type}
@@ -88,15 +91,18 @@ func EffectiveSpec(n catalog.Node) catalog.Config {
 	return catalog.XraySummary(n.XrayOutbound, n.UpstreamName)
 }
 
+// changedXrayFields lists the fields an edit changed that an Xray outbound
+// is built from; the name, udp and the chain DNS setting are not.
 func changedXrayFields(before, after catalog.Config) []string {
+	ignored := func(k string) bool { return k == "name" || k == "udp" || k == catalog.ChainDNSKey }
 	var changed []string
 	for k := range before {
-		if k != "name" && k != "udp" && !reflect.DeepEqual(before[k], after[k]) {
+		if !ignored(k) && !reflect.DeepEqual(before[k], after[k]) {
 			changed = append(changed, k)
 		}
 	}
 	for k := range after {
-		if _, ok := before[k]; !ok && k != "name" && k != "udp" && after[k] != nil {
+		if _, ok := before[k]; !ok && !ignored(k) && after[k] != nil {
 			changed = append(changed, k)
 		}
 	}
@@ -129,7 +135,7 @@ func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 	if len(changed) == 0 {
 		return xray, nil
 	}
-	rebuilt := rebuildOutbound(edited)
+	rebuilt := rebuildOutbound(catalog.WithoutChainDNS(edited))
 	if rebuilt == nil {
 		field := strings.Join(changed, ", ")
 		return nil, &field

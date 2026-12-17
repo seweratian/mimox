@@ -19,16 +19,20 @@ func MergePatch(target, patch catalog.Config) catalog.Config { return mergePatch
 
 // CheckPatch decides whether a user patch may be saved over base. No
 // patch changes the protocol type or sets a field in the reserved "x-"
-// namespace other than the front proxy. An own node, or an upstream node
+// namespace other than the front proxy and the chain DNS setting, which
+// catalog.SplitChainDNS checks. An own node, or an upstream node
 // that met the full matrix as it came, must still meet it; any other
 // upstream node keeps the extensions only its subscription vouches for,
 // and the fields the patch writes are checked by kind.
 func CheckPatch(base, patch catalog.Config, own bool) error {
+	if _, _, err := catalog.SplitChainDNS(patch); err != nil {
+		return err
+	}
 	for key := range patch {
 		if key == "type" {
 			return errors.New("userPatch cannot change the protocol type")
 		}
-		if strings.HasPrefix(key, "x-") && key != catalog.FrontProxyKey {
+		if strings.HasPrefix(key, "x-") && key != catalog.FrontProxyKey && key != catalog.ChainDNSKey {
 			return fmt.Errorf("userPatch cannot set the reserved field %s", key)
 		}
 	}
@@ -40,8 +44,10 @@ func CheckPatch(base, patch catalog.Config, own bool) error {
 }
 
 // XrayFor converts an effective native spec into the Xray outbound that
-// runs the same node, or returns nil and why Xray cannot express it.
+// runs the same node, or returns nil and why Xray cannot express it. The
+// chain DNS setting is mihomo's alone and plays no part.
 func XrayFor(spec catalog.Config) (catalog.Config, string) {
+	spec = catalog.WithoutChainDNS(spec)
 	if field := frontProxyField(spec); field != "" {
 		return nil, "链式代理只能由 mihomo 串联：" + field
 	}

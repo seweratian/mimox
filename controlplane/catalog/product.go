@@ -353,14 +353,7 @@ func (s *Store) PatchNode(ctx context.Context, id int64, edit NodePatch) error {
 			return fmt.Errorf("%w: unknown engine choice", ErrInvalidEdit)
 		}
 	}
-	var patch, remark *string
-	if edit.UserPatch != nil {
-		var err error
-		patch, err = optionalConfig(*edit.UserPatch)
-		if err != nil {
-			return fmt.Errorf("%w: %s", ErrInvalidEdit, err)
-		}
-	}
+	var remark *string
 	if edit.Remark != nil {
 		remark = *edit.Remark
 	}
@@ -384,6 +377,16 @@ func (s *Store) PatchNode(ctx context.Context, id int64, edit NodePatch) error {
 				return fmt.Errorf("encode Xray outbound: %w", err)
 			}
 			engine, resynced = &chosen, true
+		}
+		var patch *string
+		if edit.UserPatch != nil {
+			settled, err := settleChainDNS(ctx, tx, id, *edit.UserPatch)
+			if err != nil {
+				return err
+			}
+			if patch, err = optionalConfig(settled); err != nil {
+				return fmt.Errorf("%w: %s", ErrInvalidEdit, err)
+			}
 		}
 		return changeRow(ctx, tx, `UPDATE nodes SET
             user_patch=CASE WHEN ? THEN ? ELSE user_patch END, remark=CASE WHEN ? THEN ? ELSE remark END,

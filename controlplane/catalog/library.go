@@ -132,7 +132,7 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pi
 				if n.spec == nil {
 					engine = "auto:xray"
 				}
-				id, err = insertOwnNode(ctx, tx, lib, n, engine)
+				id, err = insertOwnNode(ctx, tx, lib, n, nil, engine)
 			} else if err == nil && n.needsReview {
 				err = flagUnrunnable(ctx, tx, id)
 			}
@@ -181,20 +181,29 @@ func flagUnrunnable(ctx context.Context, tx *sql.Tx, id int64) error {
 	return err
 }
 
-func insertOwnNode(ctx context.Context, tx *sql.Tx, lib int64, n preparedNode, engine string) (int64, error) {
+// insertOwnNode stores n as an own node with the user patch given, which
+// gets the default chain DNS setting when n is a chain.
+func insertOwnNode(ctx context.Context, tx *sql.Tx, lib int64, n preparedNode, patch Config, engine string) (int64, error) {
 	k := n.identity
+	if n.native != nil {
+		patch = withChainDNSDefault("user", n.native, patch)
+	}
+	stored, err := optionalConfig(patch)
+	if err != nil {
+		return 0, fmt.Errorf("encode node patch: %w", err)
+	}
 	var id int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO nodes(owner_profile,source,type,upstream_name,upstream_id,fp_full,fp_core,
-        mihomo_spec,xray_outbound,source_raw,caps,engine,needs_review,sort_order)
-        SELECT ?,'user',?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=? RETURNING id`,
-		lib, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.raw, n.caps, engine, n.needsReview, lib).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO nodes(owner_profile,source,type,upstream_name,upstream_id,fp_full,fp_core,
+        mihomo_spec,xray_outbound,source_raw,user_patch,caps,engine,needs_review,sort_order)
+        SELECT ?,'user',?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=? RETURNING id`,
+		lib, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.raw, stored, n.caps, engine, n.needsReview, lib).Scan(&id)
 	return id, err
 }
 
 // AddOwnNode stores one node the user filled in as an own node of the
-// library, with the given engine choice. Unlike an import it is always a
-// new node. With pick it also joins the library's members.
-func (s *Store) AddOwnNode(ctx context.Context, node SubscriptionNode, engine string, pick bool) (int64, int64, error) {
+// library, with the given user patch and engine choice. Unlike an import
+// it is always a new node. With pick it also joins the library's members.
+func (s *Store) AddOwnNode(ctx context.Context, node SubscriptionNode, patch Config, engine string, pick bool) (int64, int64, error) {
 	prepared, err := prepareNodes([]SubscriptionNode{node})
 	if err != nil {
 		return 0, 0, err
@@ -205,7 +214,7 @@ func (s *Store) AddOwnNode(ctx context.Context, node SubscriptionNode, engine st
 		if lib, err = ensureLibrary(ctx, tx); err != nil {
 			return err
 		}
-		if id, err = insertOwnNode(ctx, tx, lib, prepared[0], engine); err != nil {
+		if id, err = insertOwnNode(ctx, tx, lib, prepared[0], patch, engine); err != nil {
 			return fmt.Errorf("store own node: %w", err)
 		}
 		if pick {
@@ -218,6 +227,8 @@ func (s *Store) AddOwnNode(ctx context.Context, node SubscriptionNode, engine st
 
 // ArchiveNode keeps the identity and user data of a removed subscription
 // node. The stale check and ownership transfer share the refresh transaction lock.
+// The node is now the user's, so a chain it carries gets the default chain
+// DNS setting, as an own chain would.
 func (s *Store) ArchiveNode(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		lib, err := ensureLibrary(ctx, tx)
@@ -227,6 +238,9 @@ func (s *Store) ArchiveNode(ctx context.Context, id int64) error {
 		if err := changeRow(ctx, tx, `UPDATE nodes SET source='user', owner_profile=?, stale=0, upstream_id=NULL,
       sort_order=(SELECT COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=?)
       WHERE id=? AND source='subscription' AND stale=1`, lib, lib, id); err != nil {
+			return err
+		}
+		if err := storeChainDNSDefault(ctx, tx, id); err != nil {
 			return err
 		}
 		return addPick(ctx, tx, id)

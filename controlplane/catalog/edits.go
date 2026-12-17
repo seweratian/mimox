@@ -143,13 +143,18 @@ func deleteProfile(ctx context.Context, tx *sql.Tx, id int64) (*string, error) {
 	return previous, changeRow(ctx, tx, `DELETE FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id)
 }
 
-// SetNodePatch replaces the stored merge patch. A nil patch clears it.
+// SetNodePatch replaces the stored merge patch. A nil patch clears it. A
+// chain the user built gets the default chain DNS setting.
 func (s *Store) SetNodePatch(ctx context.Context, id int64, patch Config) error {
-	value, err := optionalConfig(patch)
-	if err != nil {
-		return fmt.Errorf("encode node patch: %w", err)
-	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
+		settled, err := settleChainDNS(ctx, tx, id, patch)
+		if err != nil {
+			return err
+		}
+		value, err := optionalConfig(settled)
+		if err != nil {
+			return fmt.Errorf("encode node patch: %w", err)
+		}
 		return changeRow(ctx, tx, `UPDATE nodes SET user_patch=? WHERE id=?`, value, id)
 	})
 }

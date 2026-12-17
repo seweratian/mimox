@@ -346,7 +346,7 @@ func runEvidence(t *testing.T, mihomo string, sc evidenceScenario) evidence {
 			if err != nil {
 				t.Fatal(err)
 			}
-			lib, _, err := store.AddOwnNode(ctx, parsed.Nodes[0], "auto", true)
+			lib, _, err := store.AddOwnNode(ctx, parsed.Nodes[0], nil, "auto", true)
 			if err != nil {
 				t.Fatal(err)
 			}

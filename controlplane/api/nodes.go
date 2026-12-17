@@ -97,7 +97,8 @@ func (s *Server) nodeDetail(w http.ResponseWriter, r *http.Request) {
 
 // createOwnNode serves POST /v1/library/node: a node the user filled in,
 // checked against the protocol matrix and stored only when an engine can
-// run it.
+// run it. A chain DNS setting in the spec is checked and stored as the
+// node's user patch, taken out before anything decides the engine.
 func (s *Server) createOwnNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		MihomoSpec   json.RawMessage `json:"mihomoSpec"`
@@ -111,6 +112,11 @@ func (s *Server) createOwnNode(w http.ResponseWriter, r *http.Request) {
 	spec, err := decodeSpec(req.MihomoSpec)
 	if err != nil || spec == nil {
 		invalidEdit(w, "mihomoSpec must be a JSON object")
+		return
+	}
+	spec, patch, err := catalog.SplitChainDNS(spec)
+	if err != nil {
+		invalidEdit(w, err.Error())
 		return
 	}
 	if err := catalog.CheckNodeSpec(spec); err != nil {
@@ -151,7 +157,7 @@ func (s *Server) createOwnNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
-	lib, id, err := s.store.AddOwnNode(r.Context(), catalog.NativeNode(spec, xray), engine, req.Pick)
+	lib, id, err := s.store.AddOwnNode(r.Context(), catalog.NativeNode(spec, xray), patch, engine, req.Pick)
 	if err != nil {
 		transportError(w, err)
 		return

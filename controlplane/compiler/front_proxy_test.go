@@ -418,7 +418,7 @@ func TestAddOwnNodeDirectDialerProxyGetsChainedDNS(t *testing.T) {
 		Name: "MyFront",
 		Type: "socks5",
 		Spec: catalog.Config{"name": "MyFront", "type": "socks5", "server": "front.own.invalid", "port": int64(1080)},
-	}, "auto", true)
+	}, nil, "auto", true)
 	if err != nil {
 		t.Fatalf("AddOwnNode front: %v", err)
 	}
@@ -426,7 +426,7 @@ func TestAddOwnNodeDirectDialerProxyGetsChainedDNS(t *testing.T) {
 		Name: "MyExit",
 		Type: "socks5",
 		Spec: catalog.Config{"name": "MyExit", "type": "socks5", "server": "exit.own.invalid", "port": int64(1080), "dialer-proxy": "MyFront"},
-	}, "auto", true)
+	}, nil, "auto", true)
 	if err != nil {
 		t.Fatalf("AddOwnNode exit: %v", err)
 	}
