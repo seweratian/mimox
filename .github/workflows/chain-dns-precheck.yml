@@ -1,0 +1,77 @@
+name: Chain DNS precheck
+
+# Design 7.2 / step 0: the E1-E5 stock-engine job needs root network
+# namespaces, loopback-only addresses and kernel WireGuard on the runner.
+on:
+  push:
+    branches: [feat/chain-dns]
+    paths: [.github/workflows/chain-dns-precheck.yml]
+  workflow_dispatch:
+
+jobs:
+  netns:
+    name: Network namespace and WireGuard (host)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install tools
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y wireguard-tools iproute2
+          sudo modprobe wireguard
+      - name: Isolated namespace via unshare
+        run: |
+          set -eux
+          sudo unshare --net --fork sh -euxc '
+            ip link set lo up
+            for a in 1.1.1.1 8.8.8.8 198.51.100.7; do ip addr add "$a/32" dev lo; done
+            ip addr show dev lo
+            ping -c1 -W1 198.51.100.7
+            ip route get 9.9.9.9 && exit 1 || true
+            ip link add wgt0 type wireguard
+            wg genkey > /tmp/wgt0.key
+            wg set wgt0 listen-port 51820 private-key /tmp/wgt0.key
+            ip addr add 127.0.0.3/32 dev lo
+            wg show wgt0
+            ip link del wgt0
+          '
+      - name: Two named namespaces joined by veth
+        run: |
+          set -eux
+          sudo ip netns add A
+          sudo ip netns add B
+          sudo ip link add vA netns A type veth peer name vB netns B
+          sudo ip -n A link set lo up
+          sudo ip -n B link set lo up
+          sudo ip -n A addr add 10.99.0.1/30 dev vA
+          sudo ip -n B addr add 10.99.0.2/30 dev vB
+          sudo ip -n A link set vA up
+          sudo ip -n B link set vB up
+          sudo ip -n B addr add 1.1.1.1/32 dev lo
+          sudo ip netns exec A ping -c1 -W2 10.99.0.2
+          sudo ip netns exec B ping -c1 -W2 1.1.1.1
+          if sudo ip netns exec A ip route get 1.1.1.1; then exit 1; fi
+          if sudo ip netns exec A ping -c1 -W1 1.1.1.1; then exit 1; fi
+          sudo ip netns del A
+          sudo ip netns del B
+
+  netns-container:
+    name: Network namespace and WireGuard (NET_ADMIN container)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Load module on host
+        run: |
+          set -eux
+          sudo modprobe wireguard
+      - name: Namespace inside container
+        run: |
+          set -eux
+          docker run --rm --cap-add NET_ADMIN ubuntu:24.04 sh -euxc '
+            apt-get update >/dev/null
+            apt-get install -y wireguard-tools iproute2 iputils-ping >/dev/null
+            ip link set lo up
+            for a in 1.1.1.1 8.8.8.8 198.51.100.7; do ip addr add "$a/32" dev lo; done
+            ping -c1 -W1 1.1.1.1
+            ip link add wgt0 type wireguard
+            ip link del wgt0
+          '
