@@ -20,10 +20,13 @@ var credentialCases = []struct {
 	{"bearer token", `fetch provider: 401: Bearer eyJhbGciOiJIUzI1NiJ9.e30.c2ln rejected`, "eyJhbGciOiJIUzI1NiJ9.e30.c2ln", "fetch provider: 401"},
 	{"authorization basic", `header Authorization: Basic dXNlcjpwYXNz failed`, "dXNlcjpwYXNz", "failed"},
 	{"token field", `controller token=s3cr3t-token-value rejected`, "s3cr3t-token-value", "rejected"},
-	{"url credentials", `parse proxy provider P error: Get "https://alice:wonder1and@sub.example.com/list": EOF`, "alice:wonder1and", "sub.example.com/list"},
+	{"url credentials", `parse proxy provider P error: Get "https://alice:wonder1and@sub.example.com/list": EOF`, "alice:wonder1and", "sub.example.com/"},
 	{"share link userinfo", `cannot parse trojan://tr0jan-pass@node.example.com:443?sni=a#n`, "tr0jan-pass", "node.example.com:443"},
 	{"private key pem", "tls: -----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBnXc2VjcmV0\n-----END EC PRIVATE KEY----- bad", "MHcCAQEEIBnXc2VjcmV0", "tls:"},
-	{"subscription query auth", `Get "https://sub.example.com/api/v1/client/subscribe?token=9f8e7d6c5b4a&flag=meta": timeout`, "9f8e7d6c5b4a", "flag=meta"},
+	{"subscription query auth", `Get "https://sub.example.com/api/v1/client/subscribe?token=9f8e7d6c5b4a&flag=meta": timeout`, "9f8e7d6c5b4a", `sub.example.com/<redacted>": timeout`},
+	{"subscription path token", `initial proxy provider sub error: Get "https://209bc255670dd31a.example.vip/a65f975fb7d2c3af": EOF`, "a65f975fb7d2c3af", `example.vip/<redacted>": EOF`},
+	{"subscription link path", `fetch https://air.example.com/link/AbCdEf123456?clash=1 failed`, "AbCdEf123456", "air.example.com/<redacted> failed"},
+	{"ssh passphrase", `proxy 2: ssh: private-key-passphrase: hunter2 invalid`, "hunter2", "invalid"},
 }
 
 func TestSanitizeEngineMessageCoversTheSixCredentialKinds(t *testing.T) {

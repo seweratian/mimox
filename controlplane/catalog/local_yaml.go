@@ -40,7 +40,9 @@ func (s *Store) CreateLocalYAML(ctx context.Context, name string, content []byte
 	if err != nil {
 		return 0, RefreshReport{}, fmt.Errorf("open catalog data root: %w", err)
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	// Closing the directory handle cannot lose data (stageRaw synced it), and an
+	// error there must not turn a committed import into a failure.
+	defer root.Close()
 	path, err := stageRaw(root, "local", content)
 	if err != nil {
 		return 0, RefreshReport{}, err

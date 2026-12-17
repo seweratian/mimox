@@ -15,7 +15,7 @@ import (
 func EngineCheck(engine, version, stage string, exitCode int, output string, cause error) *session.EngineCheckError {
 	reason := errorLine(output)
 	return &session.EngineCheckError{Engine: engine, EngineVersion: version, ExitCode: exitCode, Stage: stage,
-		Category: checkCategory(reason), SanitizedMessage: clipRunes(session.SanitizeEngineMessage(reason), 512), Err: cause}
+		Category: checkCategory(reason), SanitizedMessage: session.Clip(session.SanitizeEngineMessage(reason), 2048), Err: cause}
 }
 
 var logMessage = regexp.MustCompile(`level=(?:error|fatal) msg="((?:[^"\\]|\\.)*)"`)
@@ -74,11 +74,4 @@ func checkCategory(reason string) string {
 		return "group"
 	}
 	return "unknown"
-}
-
-func clipRunes(text string, n int) string {
-	if r := []rune(text); len(r) > n {
-		return string(r[:n])
-	}
-	return text
 }

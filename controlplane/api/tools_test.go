@@ -190,7 +190,7 @@ func TestLogsAndConfiguredProbe(t *testing.T) {
 	if len(page.Entries) != 1 || page.Reset || page.Entries[0].Seq != 300 {
 		t.Fatal("bad cursor")
 	}
-	if msg := page.Entries[0].Message; strings.Contains(msg, "p4ss-word") || strings.Contains(msg, "abc123def") || !strings.Contains(msg, "sub.example.com/x") {
+	if msg := page.Entries[0].Message; strings.Contains(msg, "p4ss-word") || strings.Contains(msg, "abc123def") || !strings.Contains(msg, "sub.example.com/<redacted>") {
 		t.Fatalf("log entry not sanitized: %q", msg)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestEngineCheckCategoryAndMessage(t *testing.T) {
@@ -39,7 +40,7 @@ func TestEngineCheckCategoryAndMessage(t *testing.T) {
 		got.SanitizedMessage != "Failed to start: main: failed to load config files: [xray.json] > id: <redacted> invalid" {
 		t.Fatalf("%+v", got)
 	}
-	if long := EngineCheck("mihomo", "", "preflight", 1, strings.Repeat("界", 2000), nil); len([]rune(long.SanitizedMessage)) != 512 {
+	if long := EngineCheck("mihomo", "", "preflight", 1, strings.Repeat("界", 2000), nil); len(long.SanitizedMessage) != 2048-2048%3 || !utf8.ValidString(long.SanitizedMessage) {
 		t.Fatal("message not clipped")
 	}
 }

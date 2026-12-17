@@ -124,7 +124,7 @@ func coreOff() ResourceFact {
 
 func coreUnknown(stage string, err error) ResourceFact {
 	return ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown,
-		Reason: &ResourceReason{Code: "EngineUnconfirmed", Stage: stage, Message: clip(SanitizeEngineMessage(err.Error()), 2048)}}
+		Reason: &ResourceReason{Code: "EngineUnconfirmed", Stage: stage, Message: Clip(SanitizeEngineMessage(err.Error()), 2048)}}
 }
 
 func systemProxyRequested(payload Payload, before *Deployment, current Resources) bool {

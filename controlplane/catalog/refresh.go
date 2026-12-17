@@ -331,7 +331,9 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 	if err != nil {
 		return RefreshReport{}, fmt.Errorf("open catalog data root: %w", err)
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	// Closing the directory handle cannot lose data (stageRaw synced it), and an
+	// error there must not turn a committed import into a failure.
+	defer root.Close()
 	path, err := stageRaw(root, strconv.FormatInt(t.sourceID, 10), res.Body)
 	if err != nil {
 		return RefreshReport{}, err
