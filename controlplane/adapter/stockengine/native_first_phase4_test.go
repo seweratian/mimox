@@ -29,6 +29,8 @@ func TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt(t *testing.T) {
 		{"empty group", "proxy-groups:\n  - {name: G, type: select, proxies: []}\nrules: [\"MATCH,G\"]\n", "group[0]"},
 		{"cycle", "proxy-groups:\n  - {name: A, type: select, proxies: [B]}\n  - {name: B, type: select, proxies: [A]}\nrules: [\"MATCH,A\"]\n", "group"},
 		{"missing rule target", "proxy-groups:\n  - {name: G, type: select, proxies: [DIRECT]}\nrules: [\"DOMAIN,example.com,Nowhere\", \"MATCH,G\"]\n", "rule["},
+		{"group lists itself", "proxy-groups:\n  - {name: G, type: select, proxies: [DIRECT, G]}\nrules: [\"MATCH,G\"]\n", "group"},
+		{"empty member", "proxy-groups:\n  - {name: G, type: select, proxies: [\"\", DIRECT]}\nrules: [\"MATCH,G\"]\n", "group"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			adapter, cand := phase3Candidate(t, "proxies: []\n"+c.yaml, nil)
@@ -43,6 +45,15 @@ func TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt(t *testing.T) {
 				t.Fatalf("%+v", check)
 			}
 		})
+	}
+}
+
+// A member the source repeats reaches mihomo repeated, and mihomo accepts
+// it: the check refuses only what mihomo refuses.
+func TestPhase4StockEngineAcceptsARepeatedMember(t *testing.T) {
+	adapter, cand := phase3Candidate(t, "proxies: []\nproxy-groups:\n  - {name: G, type: select, proxies: [DIRECT, REJECT, DIRECT]}\nrules: [\"MATCH,G\"]\n", nil)
+	if _, err := adapter.Prepare(t.Context(), cand); err != nil {
+		t.Fatalf("prepare = %v", err)
 	}
 }
 

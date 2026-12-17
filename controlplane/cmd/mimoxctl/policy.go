@@ -47,7 +47,7 @@ func (v policyView) reference(group, member string) map[string]any {
 		}
 	}
 	switch member {
-	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+	case "DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE":
 		return map[string]any{"builtin": member}
 	}
 	return nil

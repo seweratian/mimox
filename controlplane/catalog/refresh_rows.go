@@ -64,7 +64,7 @@ func readIdentities(ctx context.Context, tx *sql.Tx, profileID int64) ([]StoredI
 			}
 			if dialer != nil {
 				target := strings.TrimSpace(identityText(dialer))
-				if target != "" && !builtinRef(target) {
+				if target != "" && !BuiltinProxy(target) {
 					targets[target] = true
 				}
 			}
@@ -97,9 +97,11 @@ func readIdentities(ctx context.Context, tx *sql.Tx, profileID int64) ([]StoredI
 	return out, nil
 }
 
-func builtinRef(name string) bool {
+// BuiltinProxy reports whether name is one of the outbounds mihomo
+// v1.19.34 registers before any proxy or group (config.parseProxies).
+func BuiltinProxy(name string) bool {
 	switch name {
-	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+	case "DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE":
 		return true
 	}
 	return false
@@ -208,7 +210,7 @@ func replaceSourceLayers(ctx context.Context, tx *sql.Tx, profileID int64, sub S
 		for _, name := range g.Members {
 			if id, ok := ids[name]; ok {
 				refs = append(refs, Member{Node: &id})
-			} else if builtinRef(name) {
+			} else if BuiltinProxy(name) {
 				refs = append(refs, Member{Builtin: &name})
 			} else {
 				refs = append(refs, Member{Group: &name})

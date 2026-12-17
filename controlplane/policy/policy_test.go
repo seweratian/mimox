@@ -13,8 +13,8 @@ func TestBorrowFollowsMainWithoutChangingBuiltinDefault(t *testing.T) {
 		{Name: "main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{builtInRef("DIRECT"), nodeRef(12)}},
 		{Name: "other", Spec: catalog.Config{"type": "url-test", "interval": 30, "use": []any{"provider"}}, Members: []catalog.Member{builtInRef("REJECT"), nodeRef(12)}},
 	}
-	groups, rules, issues := Borrow(lender, []string{"DOMAIN,test.invalid,airport", "DOMAIN,typo.invalid,Mian", "MATCH,main"}, []catalog.Node{{ID: 1}}, nil,
-		map[string]bool{"airport": true})
+	groups, rules, issues := Borrow(lender, []string{"DOMAIN,test.invalid,airport", "DOMAIN,typo.invalid,Mian", "DOMAIN,direct.invalid,DIRECT", "MATCH,main"}, []catalog.Node{{ID: 1}}, nil,
+		map[string]bool{"airport": true, "DIRECT": true})
 	if got := groups[1].Members; !reflect.DeepEqual(got, []catalog.Member{builtInRef("REJECT"), groupRef("main")}) {
 		t.Fatalf("follow-main members = %v", got)
 	}
@@ -23,8 +23,9 @@ func TestBorrowFollowsMainWithoutChangingBuiltinDefault(t *testing.T) {
 	}
 	// Only a target that was one of the lender's nodes moves to main; a
 	// name that never existed stays for the engine's check to report.
-	if rules[1] != "DOMAIN,typo.invalid,Mian" {
-		t.Fatalf("unknown target rewritten: %q", rules[1])
+	// nor does a built-in, even when a lender node carried its name.
+	if rules[1] != "DOMAIN,typo.invalid,Mian" || rules[2] != "DOMAIN,direct.invalid,DIRECT" {
+		t.Fatalf("rewritten: %q", rules[1:3])
 	}
 }
 

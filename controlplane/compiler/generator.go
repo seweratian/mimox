@@ -338,22 +338,24 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 		// the head or left where it is, and the group itself is never
 		// added to it.
 		added, own := map[string]bool{}, map[string]bool{}
-		resolve := func(ref catalog.Member) string {
+		// resolve reports false for a node the group leaves out; any other
+		// member keeps its name, an empty one included.
+		resolve := func(ref catalog.Member) (string, bool) {
 			if ref.Node != nil {
 				if automatic && stale[*ref.Node] {
-					return ""
+					return "", false
 				}
 				if _, ok := g.out.NameByNodeID[*ref.Node]; !ok {
 					g.warn(sourceLayer, "策略组「%s」引用的节点 #%d 已不存在，已跳过", name, *ref.Node)
-					return ""
+					return "", false
 				}
 			}
 			member, _ := g.memberName(ref)
-			return member
+			return member, true
 		}
-		addition := func(member string) {
+		addition := func(member string, ok bool) {
 			switch {
-			case member == "":
+			case !ok:
 			case member == name:
 				g.warn(userLayer, "加入「%s」的成员就是这个组本身，已跳过", name)
 			case added[member] || own[member]:
@@ -369,7 +371,7 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 			}
 		}
 		for _, ref := range row.Members {
-			if member := resolve(ref); member != "" && !added[member] {
+			if member, ok := resolve(ref); ok && !added[member] {
 				own[member] = true
 				members = append(members, member)
 			}

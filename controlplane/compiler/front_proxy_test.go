@@ -258,17 +258,17 @@ func TestAutomaticGroupsExcludeStaleMembers(t *testing.T) {
 	}
 }
 
-// The source's own members reach mihomo as written, a repeat and a
-// reference to the group itself included (mihomo keeps the first and its
+// The source's own members reach mihomo as written, a repeat, an empty
+// name and a reference to the group itself included (mihomo keeps the first and its
 // check refuses the second). What MimoX adds is merged into them: an added
 // member already there is not repeated, and adding the group to itself is
 // skipped with a warning.
 func TestGroupsPassTheSourceMembersThroughAndMergeOnlyAdditions(t *testing.T) {
-	a, b := int64(1), int64(2)
-	self, other := "Main", "Other"
+	a, b, gone := int64(1), int64(2), int64(9)
+	self, other, empty := "Main", "Other", ""
 	groups := []catalog.Group{
 		{Name: self, Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &a}, {Node: &a}, {Group: &self}, {Group: &other}}},
-		{Name: other, Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &b}}},
+		{Name: other, Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &b}, {Group: &empty}, {Node: &gone}}},
 	}
 	additions := []catalog.Addition{
 		{GroupName: self, Member: catalog.Member{Node: &b}, Head: true},
@@ -281,7 +281,9 @@ func TestGroupsPassTheSourceMembersThroughAndMergeOnlyAdditions(t *testing.T) {
 	if got := asMap(out[0])["proxies"].([]string); !slices.Equal(got, []string{"B", "A", "A", "Main", "Other"}) {
 		t.Fatalf("Main = %v", got)
 	}
-	if got := asMap(out[1])["proxies"].([]string); !slices.Equal(got, []string{"B"}) {
+	// An empty name is the source's to keep (mihomo refuses it); a node
+	// that no longer exists is left out with a warning.
+	if got := asMap(out[1])["proxies"].([]string); !slices.Equal(got, []string{"B", ""}) {
 		t.Fatalf("Other = %v", got)
 	}
 	if !slices.ContainsFunc(g.out.Warnings, func(w catalog.Issue) bool { return strings.Contains(w.Message, "就是这个组本身") }) {
