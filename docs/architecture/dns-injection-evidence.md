@@ -12,7 +12,9 @@
 1. **注入只在 Mihomo「本地解析代理服务器域名」时起作用。**
    - TCP 落地节点经 `dialer-proxy` 拨号时，Mihomo 把**域名原样**交给前置代理，由前置代理去解析。所有场景的 TCP 探测里，前置收到的都是 `CONNECT land.mimox.test:8388`，本地 DNS 一次都没被问到。这些连接不使用 `proxy-server-nameserver(-policy)`。
    - 只有本地解析服务器地址的路径会用到它：ss/ssr/socks5/hysteria/wireguard 的 UDP 拨号（`resolveUDPAddr`），以及 hysteria2、tailscale、mieru、ECH 等直接调用 `ProxyServerHostResolver` 的地方。本次运行验证的是 ss 的 UDP 路径。
-2. **注入生效时，DNS 查询确实经前置代理发往 1.1.1.1、8.8.8.8 的 DoH，本地 DNS 一次都没收到落地域名的查询**（S03、S05、S08b、S10b、S11）。引擎日志原文：`[TCP] mihomo --> 1.1.1.1:443 using Front`。
+2. **注入生效时，Mihomo 选择经前置代理去连 1.1.1.1、8.8.8.8 的 DoH 上游，本地 DNS 一次都没收到落地域名的查询**（S03、S05、S08b、S10b、S11）。引擎日志原文：`[TCP] mihomo --> 1.1.1.1:443 using Front`。
+   - 证实的范围只到"前置收到 `CONNECT 1.1.1.1:443`"为止：假前置随即拒绝，没有建立隧道，没有 TLS 握手，也没有发出 DoH 请求。
+   - DoH 查询成功、之后 UDP 落地连接建立，**都没有验证**。
 3. **不注入时**（机场原生链 S02、无 proxy-server-nameserver 的 S07、有 geosite 策略键的 S09、覆写改过 DNS 的 S10a、覆写新加链的 S11b），落地域名由 `proxy-server-nameserver` **在本机直接解析**，不经过前置代理。
 4. **注入的策略命中后不回退。** 1.1.1.1、8.8.8.8 都失败时，Mihomo 没有再去问 `proxy-server-nameserver`（S03 本地 DNS 一次也没收到），UDP 连接以 `couldn't find ip` 失败。
 5. **「用户显式改了 DNS」的判定口径不一致。**
@@ -33,7 +35,7 @@
 - 按 `api.Settings.compile` 的同样参数编译：`DefaultManagedSettings`、`scriptjs.Run`、`LibraryPicker: true`；唯一差别是 `MixedPort=0`。
 - `stockengine.Adapter.Prepare`（`mihomo -t`）后 `Activate`。
 
-网络全部在本机回环上：
+测试用的服务器都在本机：
 
 - **前置 `Front`：** 本地 SOCKS5，记录每个 CONNECT / UDP ASSOCIATE 后拒绝，不向外转发。
 - **订阅 DNS：** `default-nameserver`、`nameserver`、`proxy-server-nameserver` 都指向本地 DNS 记录器，它对每个查询回 REFUSED。
@@ -45,7 +47,15 @@
 
 未触及：系统代理、TUN、开机启动、7890 端口。
 
-**例外：** S05、S04a、S04b 使用默认模板 DNS，它的 `nameserver` 是公网 DoH（223.5.5.5、doh.pub），`proxy-server-nameserver` 是 `system`。这些场景运行时可能向公网 DNS 发出对 `*.mimox.test` 的查询。S06 的 DNS 关闭，Mihomo 退回系统解析器，记录器看不到这部分查询。
+**这次取证没有阻断外联，不能保证流量全部留在本机。** 假前置只拦截经过它的请求，Mihomo 直接对外的连接没有被拦：
+
+- S04a、S04b 的引擎日志里有 `223.5.5.5:443 match GeoIP(cn) using DIRECT`，即直接连接了公网 DoH。
+- S05、S04a、S04b 使用默认模板 DNS，它的 `nameserver` 是公网 DoH（223.5.5.5、doh.pub），`proxy-server-nameserver` 是 `system`。
+- S06 的 DNS 关闭，Mihomo 退回系统解析器，这是一个记录器看不到的出口。
+
+要证明零外联，需要在隔离的网络里重跑并阻断全部出站，方案见 [chain-dns-design.md](chain-dns-design.md) 第 7.2 节。
+
+**取证程序不是自动验收测试。** 它要设置 `MIMOX_DNS_EVIDENCE_OUT` 才运行；遇到准备或启动失败时，只把错误写进记录，测试照样通过。本次 17 份记录都没有这类失败（GPT 也独立核对过），但这 17 个场景不能计入 CI 的自动验收。
 
 ## 2. 第一层：原始订阅与 Catalog
 
@@ -122,7 +132,7 @@
   - 有注入时，前置收到发往 1.1.1.1、8.8.8.8 的 CONNECT，即 DoH 经前置发出；本地 DNS 收不到查询。
   - 无注入时，本地 DNS 收到落地域名的查询，即本机直接解析。
 - **S10b 的 `land.mimox.test×2`：** 来自 UDP 探测之后对控制器 `/dns/query` 的调用。它走主解析器，与 proxy-server 解析无关。
-- **S04a / S04b：** 节点库用模板规则，UDP 探测包没有落到 `Landing`，前置没有收到 DoH 连接。这两个场景的注入只在编译层得到证实，运行时的 DoH 路径由同一机制的 S03、S05 证实。
+- **S04a / S04b：** 节点库用模板规则，UDP 探测包没有落到 `Landing`，前置没有收到 DoH 连接。这两个场景的注入只在编译层得到证实，运行时"经前置去连 DoH 上游"这一步由同一机制的 S03、S05 证实。
 
 ## 5. 字段对照（订阅自带 dns、未开 DNSForce 时）
 
@@ -158,13 +168,16 @@
 
 ## 7. 未验证事项
 
-- **DoH 成功的路径：** 前置是假的，所有 DoH 都失败。「解析成功后 UDP 落地连接建立」没有验证，「代理链完整建立到落地」也没有验证，只证实到前置收到请求为止。
+- **DoH 成功的路径：** 前置是假的，收到 `CONNECT` 后就拒绝，没有隧道、没有 TLS、没有 DoH 请求。「DoH 查询成功」「解析成功后 UDP 落地连接建立」「代理链完整建立到落地」都没有验证，只证实到前置收到请求为止。
 - **真实污染环境：** 没有在被污染的网络里对比过有无注入的成功率。
 - **落地协议：** 只跑了 ss（TCP + UDP）。hysteria2、tuic、wireguard、tailscale 等按源码会走 `ProxyServerHostResolver`，没有运行验证。
 - **S04a / S04b 的运行时 UDP 路径**（见第 4 节）。
 - **S06**（DNS 关闭）时，Mihomo 用系统解析器解析代理服务器域名，记录器看不到。
 - **其他宿主：** Android（`androidhost`）、OpenWrt 宿主没有验证；本次只覆盖桌面 stockengine。
-- **高级设置**里的 `dns` 深合并只读了源码。
+- **高级设置**里的 `dns` 深合并只读了源码，它与 DNSForce 组合时的结果也没有运行验证。
+- **设置的持久化链路：** S10b 是直接构造 `ManagedSettings` 传给编译器的，只证实了编译器收到设置之后的行为。设置接口写入 `settings.json`、重启后读回、经 API 更新这几步都没有验证。
+- **网关模式**与注入的组合没有验证。
+- **外联：** 本次没有阻断外联（见第 1 节）。
 - **缓存与时序：** IPv6、DNS 缓存、并发下的行为未测。
 
 ## 8. 现状评价
@@ -188,7 +201,7 @@
 
 | 选项 | 利 | 弊 |
 |---|---|---|
-| **保留现状** | 对国内常见污染场景下的 UDP / QUIC 链式落地有效（S03 证实 DoH 经前置发出）；改动为零 | 第 8 节的问题 3、4 继续存在；固定 DoH 不回退；DNSForce 下静默修改用户填写的 DNS |
+| **保留现状** | 证实了预期的 DNS 拨号路径被选中（S03：Mihomo 经前置去连 DoH 上游）；在污染环境里能否真正解决问题尚未验证；改动为零 | 第 8 节的问题 3、4 继续存在；固定 DoH 不回退；DNSForce 下静默修改用户填写的 DNS |
 | **调整**（不在本阶段实施，只列方向） | 可以逐条消除不一致：DNSForce 与覆写同口径；按落地协议决定是否需要；可配置或关闭；覆写后的链也能识别；告警进入界面 | 每多一个条件就多一个 MimoX 自己的规则，离「原版 Mihomo 怎么写就怎么跑」更远；需要新测试，并在其他宿主上验收 |
 | **删除** | 最符合 Native-First：DNS 完全由订阅或用户的配置决定，没有隐式写入；少一个模块，少 3 条告警分支 | 用户自建的 UDP / QUIC 链（例如 WireGuard、hysteria2 落地），其域名将由本机 proxy-server-nameserver 解析；本地 DNS 被污染时会连不上。用户需要自己通过覆写或 DNS 设置写 policy。需要给出迁移说明，并处理已经依赖注入的用户 |
 

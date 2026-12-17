@@ -5,9 +5,13 @@
 // through the catalog, edits it the way the product does, compiles it as
 // api.Settings does, prepares it with stock mihomo (-t) and runs it, then
 // records three layers: what the source wrote, what the compiler emitted,
-// and what the running engine did. Network stays on loopback: the front
-// proxy is a local SOCKS5 server that records each request and refuses it,
-// and the subscription's nameservers point at a local DNS recorder.
+// and what the running engine did. The front proxy is a local SOCKS5
+// server that records each request and refuses it, and the scenario
+// subscriptions point their nameservers at a local DNS recorder. Nothing
+// blocks other outbound traffic: scenarios on the default DNS template
+// reach public DoH directly, and with dns disabled mihomo uses the system
+// resolver. It is a one-off evidence collector, not a regression test:
+// a failed prepare or start is written to the record, not failed.
 //
 //	MIMOX_MIHOMO_BIN=<stock mihomo> MIMOX_DNS_EVIDENCE_OUT=<dir> \
 //	  go test -tags dnsevidence -run TestDNSEvidence -count=1 -v ./adapter/stockengine
@@ -52,7 +56,7 @@ func (r *recorder) list() []string {
 }
 
 // fakeFront is a SOCKS5 server that records CONNECT and UDP ASSOCIATE
-// requests and refuses them, so nothing leaves the machine.
+// requests and refuses them: nothing reaches the target through it.
 func fakeFront(t *testing.T) (int, *recorder) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
