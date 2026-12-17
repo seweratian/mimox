@@ -88,8 +88,9 @@ var cdnsAnswers = map[string]netip.Addr{
 	"hy2.mimox.test":    netip.MustParseAddr("127.0.0.5"),
 }
 
-// cdnsProbe is one UDP round trip through a landing: the client rule for
-// target sends it to node, whose server is domain.
+// cdnsProbe is one UDP round trip through a landing: the client's rule
+// for target sends it to the landing whose server is domain, and only that
+// landing reaches the echo at target.
 type cdnsProbe struct {
 	label, domain string
 	target        netip.AddrPort
