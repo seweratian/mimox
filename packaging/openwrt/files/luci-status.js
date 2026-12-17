@@ -24,6 +24,57 @@ var callPrepare = method('backup_prepare');
 var callExport = method('backup_export', [ 'passphrase' ]);
 var callRestore = method('backup_import', [ 'passphrase' ]);
 
+// The look of the other clients, scoped under .mimox (luci-mimox.css).
+function stylesheet() {
+	if (document.getElementById('mimox-css'))
+		return Promise.resolve();
+	return new Promise(function(done) {
+		var link = E('link', { id: 'mimox-css', rel: 'stylesheet', href: L.resource('view/mimox/mimox.css') });
+		link.onload = link.onerror = done;
+		document.head.appendChild(link);
+	});
+}
+
+// Dark when the first opaque background behind the page is dark, whichever
+// LuCI theme or mode drew it.
+function shade(page) {
+	var dark = false;
+	for (var node = page.parentNode; node && node.nodeType === 1; node = node.parentNode) {
+		var c = getComputedStyle(node).backgroundColor.match(/[\d.]+/g);
+		if (c && (c.length < 4 || +c[3] > 0.5)) {
+			dark = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 128;
+			break;
+		}
+	}
+	page.classList.toggle('mx-dark', dark);
+}
+
+// 24px line icons, one SVG path each.
+var icons = {
+	proxies: 'M4 7h13l-3-3M20 17H7l3 3',
+	listeners: 'M12 3v6M8 9h8v4a4 4 0 0 1-8 0zM12 17v4',
+	backups: 'M4 5h16v4H4zM5 9v10h14V9M10 13h4',
+	remote: 'M8 3h8v18H8zM11 18h2'
+};
+
+function card(icon, title, children) {
+	var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+	svg.setAttribute('viewBox', '0 0 24 24');
+	path.setAttribute('d', icons[icon]);
+	svg.appendChild(path);
+	return E('div', { 'class': 'mx-card' }, [ E('h3', [ E('span', { 'class': 'mx-icon' }, svg), title ]) ].concat(children || []));
+}
+
+function tile(label, value) {
+	return E('div', { 'class': 'mx-tile' }, [ E('div', { 'class': 'mx-tile-label' }, label), E('div', { 'class': 'mx-tile-value' }, value) ]);
+}
+
+// Delay colours of the app (Mimo.delay in lib/ui/theme.dart).
+function delayClass(ms) {
+	return ms < 0 ? 'bad' : ms < 150 ? 'good' : ms <= 400 ? 'fair' : 'bad';
+}
+
 function report(e) {
 	ui.addNotification(null, E('p', e.message), 'error');
 }
@@ -76,7 +127,7 @@ return view.extend({
 		return Promise.all([ callInspect(), callProfiles(),
 			callRemoteStatus().then(result).catch(function() { return null; }),
 			callSettings().then(result).catch(function() { return null; }),
-			can('backup_export'), can('select'), can('settings_set'), can('remote_pair') ]);
+			can('backup_export'), can('select'), can('settings_set'), can('remote_pair'), stylesheet() ]);
 	},
 
 	run: function(call) {
@@ -90,7 +141,9 @@ return view.extend({
 			if (!s)
 				return;
 			var proxy = s.resources ? s.resources.systemProxy : null;
-			this.status.textContent = s.status + (s.fault ? ' — ' + s.fault.code + ': ' + s.fault.message : '');
+			this.status.textContent = s.status;
+			this.fault.textContent = s.fault ? s.fault.code + ': ' + s.fault.message : '';
+			this.hero.setAttribute('data-state', String(s.status).toLowerCase());
 			this.core.textContent = resourceText(s.resources ? s.resources.core : null);
 			this.gateway.textContent = s.capabilities && s.capabilities.systemProxySupported
 				? resourceText(proxy) : _('Not enabled (set gateway_enabled in /etc/config/mimox)');
@@ -113,42 +166,49 @@ return view.extend({
 		if (this.active) select.value = this.active.profileId;
 		var gateway = initial.capabilities && initial.capabilities.systemProxySupported;
 		this.status = E('span');
+		this.fault = E('div', { 'class': 'mx-fault' });
 		this.core = E('span');
 		this.gateway = E('span');
-		this.repair = E('div', { 'style': 'display:none' }, [
+		this.repair = E('div', { 'class': 'mx-alert', 'style': 'display:none' }, [
 			E('p', _('Another program changed the MimoX gateway rules.')),
-			E('button', { 'class': 'btn cbi-button-negative', 'click': function() {
-				return self.run(function() { return callRepair('restore'); });
-			} }, _('Remove MimoX rules')), ' ',
-			E('button', { 'class': 'btn', 'click': function() {
-				return self.run(function() { return callRepair('keep'); });
-			} }, _('Keep current rules'))
+			E('div', { 'class': 'mx-row' }, [
+				E('button', { 'class': 'btn cbi-button-negative', 'click': function() {
+					return self.run(function() { return callRepair('restore'); });
+				} }, _('Remove MimoX rules')),
+				E('button', { 'class': 'btn', 'click': function() {
+					return self.run(function() { return callRepair('keep'); });
+				} }, _('Keep current rules'))
+			])
 		]);
 
-		var page = E('div', { 'class': 'cbi-map' }, [
-			E('h2', 'MimoX'),
-			E('div', { 'class': 'cbi-section' }, [
-				E('p', [ E('strong', _('Session') + ': '), this.status ]),
-				E('p', [ E('strong', _('Core') + ': '), this.core ]),
-				E('p', [ E('strong', _('Gateway') + ': '), this.gateway ]),
-				this.repair
+		this.hero = E('div', { 'class': 'mx-card mx-hero', 'data-state': String(initial.status || 'idle').toLowerCase() }, [
+			E('div', { 'class': 'mx-hero-top' }, [
+				E('div', { 'class': 'mx-logo' }, 'M'),
+				E('div', [ E('div', { 'class': 'mx-name' }, 'MimoX'),
+					E('div', { 'class': 'mx-state' }, [ E('span', { 'class': 'mx-dot' }), this.status ]) ])
 			]),
-			E('div', { 'class': 'cbi-section' }, profiles.length ? this.operate ? [
-				select, ' ',
+			this.fault,
+			E('div', { 'class': 'mx-tiles' }, [ tile(_('Core'), this.core), tile(_('Gateway'), this.gateway) ]),
+			this.repair,
+			profiles.length ? this.operate ? E('div', { 'class': 'mx-row' }, [
+				select,
 				E('button', { 'class': 'btn cbi-button-action', 'click': function() {
 					return self.run(function() {
 						return self.active ? callSwitch(select.value) : callStart(select.value, false);
 					});
-				} }, _('Connect / switch')), ' ',
-				E('button', { 'class': 'btn', 'click': function() { return self.run(callStop); } }, _('Disconnect')), ' ',
+				} }, _('Connect / switch')),
+				E('button', { 'class': 'btn', 'click': function() { return self.run(callStop); } }, _('Disconnect')),
 				gateway ? E('button', { 'class': 'btn', 'click': function() {
 					return self.run(function() { return callGateway(true); });
-				} }, _('Gateway on')) : '', ' ',
+				} }, _('Gateway on')) : '',
 				gateway ? E('button', { 'class': 'btn', 'click': function() {
 					return self.run(function() { return callGateway(false); });
 				} }, _('Gateway off')) : ''
-			] : [ select ] : [ E('p', _('No profiles yet: import one with mimoxctl profile import.')) ])
+			]) : E('div', { 'class': 'mx-row' }, [ select ])
+				: E('p', { 'class': 'mx-hint' }, _('No profiles yet: import one with mimoxctl profile import.'))
 		]);
+
+		var page = E('div', { 'class': 'cbi-map mimox' }, [ this.hero ]);
 		page.appendChild(this.renderProfiles(select, data[3], data[6]));
 		if (data[3] && data[6])
 			page.appendChild(this.renderInbounds(data[3]));
@@ -158,12 +218,18 @@ return view.extend({
 			page.appendChild(this.renderRemote(data[2], data[7]));
 		this.refresh();
 		poll.add(L.bind(this.refresh, this), 5);
+		// The theme's colours are known once the page is in the document, and
+		// after a theme in automatic mode has followed a system change.
+		var follow = function() { requestAnimationFrame(function() { shade(page); }); };
+		follow();
+		if (window.matchMedia)
+			window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', follow);
 		return page;
 	},
 
 	renderProfiles: function(select, preview, admin) {
-		var url = E('input', { type: 'password', placeholder: _('Subscription URL') });
-		var groups = E('div'), stale = E('div');
+		var url = E('input', { type: 'password', 'class': 'mx-grow', placeholder: _('Subscription URL') });
+		var groups = E('div'), stale = E('div', { 'class': 'mx-stale' });
 		function reload() { window.location.reload(); }
 		var self = this, revision = 0;
 		function showGroups() {
@@ -179,7 +245,7 @@ return view.extend({
 						return E('option', { value: name }, name);
 					}));
 					options.value = g.fixed || g.current;
-					var row = E('p', [ E('strong', g.name), ' ', options, ' ' ]);
+					var row = E('div', { 'class': 'mx-group' }, [ E('strong', g.name), options ]);
 					if (self.operate && g.type === 'Selector' && (!self.active || live))
 						row.appendChild(button(_('Select'), function() {
 							return callSelect(profile, g.name, options.value).then(result).then(showGroups);
@@ -188,11 +254,14 @@ return view.extend({
 						var delay = button(_('Test delay'), function(btn) {
 							var member = options.value;
 							return callDelay(live ? 'live' : profile, member).then(result).then(function(res) {
-								if (options.value === member) btn.textContent = res.delayMs + ' ms';
+								if (options.value !== member) return;
+								btn.textContent = res.delayMs + ' ms';
+								btn.setAttribute('data-delay', delayClass(res.delayMs));
 							});
 						});
 						options.onchange = function() {
 							delay.textContent = _('Test delay');
+							delay.removeAttribute('data-delay');
 							delay.hidden = !live && !nodes.has(options.value);
 						};
 						options.onchange();
@@ -205,20 +274,21 @@ return view.extend({
 		this.showGroups = showGroups;
 		select.onchange = function() { showGroups().catch(report); };
 		if (select.value) showGroups().catch(report);
-		var section = E('div', { 'class': 'cbi-section' }, [ E('h3', _('Subscriptions and proxies')),
-			this.operate ? E('span', [ url, ' ', button(_('Import'), function() {
+		var tools = E('div', { 'class': 'mx-row' }, [ button(_('Refresh groups'), showGroups) ]);
+		var section = card('proxies', _('Subscriptions and proxies'), [
+			this.operate ? E('div', { 'class': 'mx-row' }, [ url, button(_('Import'), function() {
 				return callImport(url.value.trim()).then(result).then(reload);
-			}), ' ', button(_('Refresh selected profile'), function() {
+			}), button(_('Refresh selected profile'), function() {
 				return callRefresh(select.value).then(result).then(reload);
-			}) ]) : '', ' ', button(_('Refresh groups'), showGroups), groups ]);
+			}) ]) : '', tools, groups ]);
 		if (admin) {
-			section.appendChild(button(_('Removed nodes'), function() {
+			tools.appendChild(button(_('Removed nodes'), function() {
 				return callDetail(select.value).then(result).then(function(d) {
 					var nodes = (d.nodes || []).filter(function(n) { return n.stale; });
 					stale.replaceChildren();
 					if (!nodes.length) stale.textContent = _('No removed nodes');
 					nodes.forEach(function(n) {
-						stale.appendChild(E('p', [ n.remark || n.name, ' ', button(_('Keep as local node'), function() {
+						stale.appendChild(E('p', [ n.remark || n.name, button(_('Keep as local node'), function() {
 							return callArchive(n.id).then(result).then(reload);
 						}) ]));
 					});
@@ -231,12 +301,14 @@ return view.extend({
 
 	renderInbounds: function(s) {
 		var adv = s.advanced || {};
-		var section = E('div', { 'class': 'cbi-section' }, [ E('h3', _('Proxy listeners')),
-			E('p', _('Reconnect after saving. Empty mixed port uses automatic allocation. Empty optional ports are disabled.')) ]);
+		var fields = E('div', { 'class': 'mx-fields' });
+		var section = card('listeners', _('Proxy listeners'), [
+			E('p', { 'class': 'mx-hint' }, _('Reconnect after saving. Empty mixed port uses automatic allocation. Empty optional ports are disabled.')),
+			fields ]);
 		function field(label, value, type) {
 			var input = E('input', { type: type || 'text', autocomplete: 'off' });
 			input.value = value || '';
-			section.appendChild(E('p', [ E('label', label + ' '), input ]));
+			fields.appendChild(E('label', { 'class': type === 'checkbox' ? 'mx-field mx-check' : 'mx-field' }, [ E('span', label), input ]));
 			return input;
 		}
 		var mixed = field(_('Mixed port'), s.mixedPort, 'number');
@@ -263,7 +335,7 @@ return view.extend({
 
 	renderBackup: function() {
 		var path = '/var/run/mimox/backup/backup.mimoxbak';
-		var password = E('input', { type: 'password', autocomplete: 'off', placeholder: _('Backup passphrase') });
+		var password = E('input', { type: 'password', 'class': 'mx-grow', autocomplete: 'off', placeholder: _('Backup passphrase') });
 		function download() {
 			if (!password.value) throw new Error(_('Enter a backup passphrase'));
 			return callExport(password.value).then(result).then(function() {
@@ -285,15 +357,15 @@ return view.extend({
 					return callRestore(password.value).then(result).then(function() { window.location.reload(); });
 				});
 		}
-		return E('div', { 'class': 'cbi-section' }, [ E('h3', _('Backups')), password, ' ',
-			button(_('Export encrypted backup'), download), ' ', button(_('Upload and restore'), restore) ]);
+		return card('backups', _('Backups'), [ E('div', { 'class': 'mx-row' }, [ password,
+			button(_('Export encrypted backup'), download), button(_('Upload and restore'), restore) ]) ]);
 	},
 
 	renderRemote: function(status, writable) {
 		var self = this;
-		var section = E('div', { 'class': 'cbi-section' }, [ E('h3', _('Remote control (MimoX mobile / desktop)')) ]);
+		var section = card('remote', _('Remote control (MimoX mobile / desktop)'));
 		if (!status.enabled) {
-			section.appendChild(E('p', _("Off. Set remote_enabled to 1 and remote_listen to this router's LAN address (for example 192.168.1.1:8443) in /etc/config/mimox, then restart mimox.")));
+			section.appendChild(E('p', { 'class': 'mx-hint' }, _("Off. Set remote_enabled to 1 and remote_listen to this router's LAN address (for example 192.168.1.1:8443) in /etc/config/mimox, then restart mimox.")));
 			return section;
 		}
 		var role = E('select', { 'class': 'cbi-input-select' }, [
@@ -301,8 +373,8 @@ return view.extend({
 			E('option', { 'value': 'operator' }, _('Operator: connect, switch nodes, gateway, refresh')),
 			E('option', { 'value': 'readonly' }, _('Read only: status, connections and traffic'))
 		]);
-		var label = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'maxlength': 64, 'placeholder': _('Device label, e.g. My phone') });
-		var output = E('div');
+		var label = E('input', { 'class': 'cbi-input-text mx-grow', 'type': 'text', 'maxlength': 64, 'placeholder': _('Device label, e.g. My phone') });
+		var output = E('div', { 'class': 'mx-pair' });
 		var list = E('div');
 		var showTokens = function() {
 			return callRemoteTokens().then(result).then(function(r) {
@@ -314,7 +386,7 @@ return view.extend({
 					])
 				].concat(tokens.map(function(t) {
 					return E('tr', { 'class': 'tr' }, [
-						E('td', { 'class': 'td' }, t.name), E('td', { 'class': 'td' }, t.role),
+						E('td', { 'class': 'td' }, t.name), E('td', { 'class': 'td' }, E('span', { 'class': 'mx-chip' }, t.role)),
 						E('td', { 'class': 'td' }, t.createdAt),
 						E('td', { 'class': 'td' }, writable ? E('button', { 'class': 'btn cbi-button-negative', 'click': function() {
 							return callRemoteRevoke(t.id).then(result).then(showTokens).catch(function(e) {
@@ -322,7 +394,7 @@ return view.extend({
 							});
 						} }, _('Revoke')) : '')
 					]);
-				}))) : E('p', _('No paired devices.')));
+				}))) : E('p', { 'class': 'mx-hint' }, _('No paired devices.')));
 			}).catch(function(e) {
 				ui.addNotification(null, E('p', e.message), 'error');
 			});
@@ -333,16 +405,17 @@ return view.extend({
 				// Open in MimoX hands the link to the app, which asks before adding the router.
 				output.replaceChildren(
 					E('p', E('a', { 'class': 'btn cbi-button-action', 'href': r.link }, _('Open in MimoX'))),
-					E('p', _("Or copy this link into MimoX → Settings → Remote devices. It contains the device's token: share it only with that device.")),
+					E('p', { 'class': 'mx-hint' }, _("Or copy this link into MimoX → Settings → Remote devices. It contains the device's token: share it only with that device.")),
 					E('textarea', { 'class': 'cbi-input-textarea', 'readonly': true, 'rows': 3, 'style': 'width:100%', 'click': function(ev) { ev.target.select(); } }, r.link));
 				return showTokens();
 			}).catch(function(e) {
 				ui.addNotification(null, E('p', e.message), 'error');
 			});
 		};
-		section.appendChild(E('p', [ E('strong', _('Listening on') + ': '), status.listen ]));
-		section.appendChild(E('p', [ E('strong', _('Certificate SHA-256') + ': '), E('code', { 'style': 'word-break:break-all' }, status.certSha256) ]));
-		if (writable) section.appendChild(E('p', [ role, ' ', label, ' ',
+		section.appendChild(E('dl', { 'class': 'mx-kv' }, [
+			E('dt', _('Listening on')), E('dd', status.listen),
+			E('dt', _('Certificate SHA-256')), E('dd', E('code', status.certSha256)) ]));
+		if (writable) section.appendChild(E('div', { 'class': 'mx-row' }, [ role, label,
 			E('button', { 'class': 'btn cbi-button-action', 'click': pair }, _('Generate pairing link')) ]));
 		section.appendChild(output);
 		section.appendChild(E('h4', _('Paired devices')));

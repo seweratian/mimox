@@ -33,6 +33,7 @@ define Package/luci-app-mimox/install
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-app-mimox.json $(1)/usr/share/rpcd/acl.d/luci-app-mimox.json
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-menu.json $(1)/usr/share/luci/menu.d/luci-app-mimox.json
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-status.js $(1)/www/luci-static/resources/view/mimox/status.js
+	$(INSTALL_DATA) $(CURDIR)/../files/luci-mimox.css $(1)/www/luci-static/resources/view/mimox/mimox.css
 endef
 
 define Package/luci-app-mimox/postinst
