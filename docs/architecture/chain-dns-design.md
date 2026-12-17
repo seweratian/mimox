@@ -1,6 +1,6 @@
 # 链式节点 DNS（D+）实施设计书
 
-> 状态：设计稿，待 GPT 审计。审计通过前不改生产代码。
+> 状态：第二版设计稿，待 GPT 复审。审计通过前不改生产代码。
 >
 > - **代码基线：** `feat/native-first-phase3-trim` @ `c607838`（Native-First #74–#79 已叠入）。不以 `main@dd32e17` 为准。
 > - **与 main 的差异：**
@@ -8,6 +8,7 @@
 >   - 在基线上，注入已在覆写之后执行（`compiler/compiler.go:239`）；那两个函数已在 Phase 1（`26c68d8`）作为"静默改写 DNS"删除，**本设计不恢复它们**。
 > - **证据：** [dns-injection-evidence.md](dns-injection-evidence.md)。
 > - **决定来源：** 产品负责人选定 D+，即保留功能、删除隐式决策。
+> - **第二版改动：** 见第 11 节，逐条对应 GPT 第一轮审计。
 
 ## 1. 目标与边界
 
@@ -21,8 +22,8 @@
   - 比较覆写前后 DNS 是否改过（`dnsOverridden`）；
   - 强制覆盖 DNS（DNSForce）不再有任何特殊处理。
 - 冲突按 Mihomo 实际的匹配规则处理：DNS 策略按域名生效，不按节点生效。
-- 界面能看到每条生成的策略从哪里来。
-- 升级后，已有的用户链行为不变。
+- 界面能看到每条生成的策略从哪里来、会影响哪些节点。
+- 升级后，没有冲突的已有用户链行为不变。
 
 不做的：
 
@@ -38,9 +39,11 @@
 | TCP 落地经 `dialer-proxy` 拨号时，把域名原样交给前置代理，由前置代理去解析 | `component/proxydialer/proxydialer.go` `DialContext` → `SetRemoteAddress` | 开关只影响"本地解析代理服务器地址"的路径，界面要说明这一点 |
 | UDP 拨号和部分协议在本地解析服务器地址：ss/ssr/socks5/hysteria/wireguard 的 `resolveUDPAddr`；hysteria2、tailscale、mieru、ECH 用 `ProxyServerHostResolver` | `adapter/outbound/util.go`、`hysteria2.go:302` 等 | 这些就是开关真正起作用的地方 |
 | `proxy-server-nameserver-policy` 非空而 `proxy-server-nameserver` 为空时，拒绝整份配置 | `config/config.go:1458` | 缺 `proxy-server-nameserver` 时只报告原因，不自动补 `system` |
-| 策略里的多个上游**并发**查询，谁先给出有效答案用谁；全部失败就解析失败 | `dns/util.go:415` `batchExchange` | 不能把本地 DNS 放进去当"回退"，否则被污染的假答案最先返回、被采用。这是 Fail-Closed |
-| 策略键：连续的普通域名键进同一棵域名树，**越具体越优先**；`geosite:`、`rule-set:` 按书写顺序成段匹配，先命中先用；键里的逗号会拆成多个键 | `dns/resolver.go:568` `makePolicy`、`config/config.go:1340` | 普通键：精确键会压过用户的 `+.` 通配，所以用户已覆盖时不能再写。geosite / rule-set：不加载数据无法判断是否覆盖，保守跳过 |
-| 上游地址的 `#` 片段按 `&`、`=` 拆分，第一个不含 `=` 的段是代理名 | `config/config.go:1213-1222` | 代理名含 `&` 或 `=` 时无法表达；用户填的上游不能自带 `#` |
+| 策略里的多个上游**并发**查询，第一个被接受的响应胜出；SERVFAIL、REFUSED 不被接受，**NXDOMAIN 会被接受**；全部失败就解析失败 | `dns/util.go:415-444` `batchExchange` | 不能把本地 DNS 放进去当"回退"，否则被污染的假答案最先返回、被采用。这是 Fail-Closed。界面文案要准确（第 5 节） |
+| 策略表是有序的（`RawDNS.ProxyServerNameserverPolicy` 为 `orderedmap`）。连续的普通域名键进同一棵域名树，树内**越具体越优先**；`geosite:`、`rule-set:` 各自成段，段与段之间按书写顺序先命中先用 | `config/config.go:246`、`:1340`；`dns/resolver.go:568` `makePolicy`、`:261` `matchPolicy` | 第 4 节第 6 步：只要有不透明键就不生成。没有不透明键时，所有键都在同一棵树里，与键的顺序无关 |
+| 上游地址的 `#` 片段按 `&`、`=` 拆分：第一个不含 `=` 的段是代理名，其余是参数 | `config/config.go:1213-1222` | 代理名含 `&`、`=` 时无法表达；用户填的上游不能自带 `#` |
+| DoH 的证书默认完整校验。参数 `name-cert-verify=<名字>` 改为用这个名字校验证书链和主机名，**仍是完整校验**，不是跳过；`skip-cert-verify=true` 才跳过 | `dns/doh.go:94-97`、`:400-409`；`component/ca/config.go:106-120` | 自定义上游可以表达"按 IP 连接、按域名校验证书"；编译器永远不写 `skip-cert-verify` |
+| DoH 请求时整体替换 URL 的查询串（`RawQuery = "dns=..."`） | `dns/doh.go:218` | 用户填的查询串不会生效，直接拒绝 |
 
 ## 3. 节点上的设置
 
@@ -50,35 +53,43 @@
 x-mimox-chain-dns:
   enabled: true                      # 必填，布尔
   nameservers:                       # 可省略；省略时用默认值
-    - https://1.1.1.1/dns-query
-    - https://8.8.8.8/dns-query
+    - url: https://1.1.1.1/dns-query
+    - url: https://8.8.8.8/dns-query
+    - url: https://203.0.113.7/dns-query
+      tls-name: doh.example.net      # 可选：证书上的名字与 IP 不符时填写
 ```
 
-- **默认上游**是 `https://1.1.1.1/dns-query` 和 `https://8.8.8.8/dns-query`。默认值写在编译器里，不写进节点，以后调整默认值不需要迁移数据。
-- **上游校验（第一版）：**
-  - 只接受 `https://`；
-  - 主机必须是 IP 字面量。如果写域名，解析这个 DoH 服务器本身就要先用本地 DNS，又回到被污染的老路；
-  - 不允许带 `#` 片段（编译器会自动追加 `#前置名`）；
-  - 1 到 4 个。
-- **常量与校验函数：** 常量 `catalog.ChainDNSKey = "x-mimox-chain-dns"`，与 `catalog.FrontProxyKey` 同类。校验函数 `catalog.CheckChainDNS`。
+- **默认上游**是 `https://1.1.1.1/dns-query` 和 `https://8.8.8.8/dns-query`。默认值写在编译器里，不写进节点，以后调整默认值不需要迁移数据。这两个服务的证书都含对应的 IP SAN，按 IP 直接完整校验即可；7.2 用测试 CA 验证"IP SAN 校验通过"这条路径，7.3 在真机上验证真实证书。
+- **上游校验（第一版），写入时执行（`catalog.CheckChainDNS`）：**
+  - `url` 必须是 `https://`；主机必须是 IPv4 或 `[IPv6]` 字面量，可带端口；必须有路径。如果主机写域名，解析这个 DoH 服务器本身就要先用本地 DNS，又回到被污染的老路。
+  - `url` 不能有用户信息（`user@`）、查询串（`?`）、片段（`#`）。
+  - `tls-name` 可选，必须是合法的 DNS 主机名（不能是 IP，不能有通配符），编译成 `name-cert-verify=<tls-name>`。
+  - 1 到 4 个上游。
+  - 没有"跳过证书校验"的选项。证书校验失败等同于这个上游不可用，同样不会改用本地 DNS。
+- **常量：** `catalog.ChainDNSKey = "x-mimox-chain-dns"`，与 `catalog.FrontProxyKey` 同类。
 
-### 3.2 存在哪里、谁说了算
+### 3.2 存放位置与可信来源
 
-| 节点 | 设置存放处 | 编译器是否采信 |
-|---|---|---|
-| 订阅节点（`source=subscription`） | `nodes.user_patch` | 只采信 `UserPatch` 里的值。订阅原文 `MihomoSpec` 里如果带了这个键，**不采信**，编译时删除并告警："订阅自带的 x-mimox-chain-dns 已忽略"。订阅不能替用户开这个开关 |
-| 自建节点（`source=user`） | 有效 spec（`MergePatch(MihomoSpec, UserPatch)`） | 采信，因为自建节点的 spec 本来就是用户写的 |
+**规则：这个设置只存在 `nodes.user_patch` 里，订阅节点和自建节点都一样。`MihomoSpec` 里出现这个键一律不采信。**
 
-写入口改动：
+理由：
 
-- `policy.CheckPatch` 目前只允许补丁写 `x-front-proxy` 这一个保留字段，改为同时允许 `x-mimox-chain-dns`，并调用 `CheckChainDNS`。
-- 自建节点的 spec 校验（`CheckNodeSpec`）同样接受并校验这个键。
+- `compose()` 用 `policy.EffectiveSpec(n)` 把 `MihomoSpec` 和 `UserPatch` 合并成一份（`compiler.go:389`、`policy/engine.go:80`）。合并之后就分不清值从哪里来，所以必须在**合并之前**筛掉来源不可信的部分，不能在 `generate` 阶段再猜。
+- `MihomoSpec` 的内容可能来自机场订阅、粘贴的分享链接或 YAML，也就是第三方。`UserPatch` 只由 MimoX 的编辑入口写入，代表用户本人的操作。
+- 只认一个位置，就不会有两份设置不一致的问题。
 
-### 3.3 默认值与升级
+实现：
 
-规则：**一个节点得到"用户建立的链"时，如果没有显式设置，就写入 `{enabled: true}`。之后这个值只由用户改。**
+- **`policy.EffectiveSpec`** 合并前先去掉 `MihomoSpec` 里的 `x-mimox-chain-dns`，只去掉这一个键，其余原样保留。所有调用方（编译器、节点详情、导出）因此看到的都是可信值，不用各自处理。`compose()` 发现 `MihomoSpec` 带了这个键时追加一条告警："节点 X 的原始配置自带 x-mimox-chain-dns，已忽略"。
+- **`policy.CheckPatch`**：目前只允许补丁写 `x-front-proxy` 这一个保留字段，改为同时允许 `x-mimox-chain-dns`，并调用 `CheckChainDNS`。
+- **新建自建节点**（`POST /v1/nodes`，`api/nodes.go:154`，即节点编辑器）：请求的 spec 里如果带了这个键，API 把它从 spec 移到这个节点的 `user_patch`（`insertOwnNode` 增加一个补丁参数）。这个入口的内容是用户在 MimoX 编辑器里填的。
+- **导入**（`ImportOwnNodes`，分享链接或 YAML 粘贴）：内容来自第三方，带了这个键也照样留在 `MihomoSpec` 里，因而不被采信；默认值按 3.3 写入。
 
-"用户建立的链"的认定沿用现在 `compiler.go:390` 的三条，只在**写入时**判断一次，不再每次编译时推断：
+### 3.3 默认值、升级与归档
+
+规则：**一个节点成为"用户建立的链"时，如果 `user_patch` 里还没有这个设置，就在同一个事务里写入 `{enabled: true}`。之后这个值只由用户改。**
+
+"用户建立的链"沿用现在 `compiler.go:390` 的三条，但只在**写入时**判断，不再每次编译时推断：
 
 1. 有效 spec 有 `x-front-proxy`；
 2. `UserPatch` 里有非空的 `dialer-proxy`；
@@ -86,15 +97,22 @@ x-mimox-chain-dns:
 
 在哪里写入：
 
-- **写入路径：** catalog 层的 `SetNodePatch`、`PatchNode`、`insertOwnNode`（覆盖 `AddOwnNode` 和 `ImportOwnNodes`）。补丁或新节点满足上述条件、又没带 `x-mimox-chain-dns` 时，在同一个事务里补上 `{enabled: true}`。界面、API、mimoxctl 都走这几条路径。
-- **升级：** `OpenStore` 时，在一个事务里对满足条件、又没有这个键的节点写入 `{enabled: true}`。订阅节点写进 `user_patch`；自建节点写进 `user_patch`，与 3.2 一致，读取时 MergePatch 会合进去。
+| 写入路径 | 说明 |
+|---|---|
+| `SetNodePatch`、`PatchNode` | 编辑节点，包括给订阅节点加前置 |
+| `insertOwnNode`（`AddOwnNode`、`ImportOwnNodes`） | 新建或导入自建节点 |
+| **`ArchiveNode`**（`catalog/library.go:221`） | 把订阅里已删除的旧节点转为自建节点（`source` 变为 `user`）。节点自带 `dialer-proxy` 时，转换后满足第 3 条。现在的编译器从这一刻起就会注入，所以归档时写入 `{enabled: true}`，与现在的行为一致。归档不会把 `MihomoSpec` 里来自订阅的该键变为可信（3.2） |
+| `OpenStore` 升级 | 对满足条件、又没有这个设置的节点写入。覆盖升级前已归档的节点 |
 
-这样做是幂等的，不需要迁移标记：升级之后，所有建立链的写入路径都会显式写这个值，所以"有用户链、却没有设置"只可能是升级前的数据。用户关掉开关时存的是 `{enabled: false}`，而不是删除这个键，所以下次启动不会被重新打开。
+- **幂等，不需要迁移标记：** 升级之后，所有能让节点满足条件的写入路径都会显式写入这个值，所以"满足条件、却没有设置"只可能是升级前的数据。
+- **关闭不会被重新打开：** 用户关掉开关时存的是 `{enabled: false}`，不是删除这个键。
+- **订阅刷新**不会使节点满足条件（第 2、3 条都依赖用户补丁或 `source=user`），所以不写入。
 
 | 节点情况 | 结果 |
 |---|---|
-| 新建的链（界面、API、导入） | 开（写入时显式记下） |
-| 升级前用户建立的链 | 开（升级时显式记下），与现在的行为相同 |
+| 新建的链（编辑器、API、导入） | 开（写入时显式记下） |
+| 升级前用户建立的链 | 开（升级时显式记下）；没有冲突时与现在行为相同（7.1 的 D03） |
+| 归档带 `dialer-proxy` 的旧订阅节点 | 开（归档时显式记下），与现在行为相同 |
 | 机场订阅原生的 `dialer-proxy` | 不写入，相当于关；与现在相同 |
 | 只靠覆写脚本加上的链 | 不写入，相当于关；脚本可以自己把开关写进节点（见第 4 节） |
 | 没有链的节点 | 不写入 |
@@ -102,51 +120,65 @@ x-mimox-chain-dns:
 ## 4. 编译流程（以 `c607838` 为准）
 
 ```
-compose → generate（展开 x-front-proxy；节点 spec 带着 x-mimox-chain-dns）
-        → 执行覆写（脚本能读、能改这个键；节点改名时它跟着节点走）
-        → finalize → hideFronts
-        → chainDNS()        ← 替换现在的 injectChainedDNS(dnsOverridden)
-        → 从所有代理中删除 x-mimox-chain-dns
-        → applyManaged → ExtractPlan → Render
+compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
+  → generate（展开 x-front-proxy；节点 spec 带着可信的 x-mimox-chain-dns）
+  → [有覆写时] 执行覆写（脚本能读、能改这个键；节点改名时它跟着节点走）
+             → finalize
+  → hideFronts
+  → chainDNS()        ← 替换现在的 injectChainedDNS(dnsOverridden)
+  → 从所有代理中删除 x-mimox-chain-dns
+  → applyManaged → ExtractPlan → Render
 ```
+
+`finalize` 只在有覆写时执行（`compiler.go:213-232`），与现在相同。
 
 **为什么让这个键跟着节点穿过覆写：**
 
 - 编译器不需要在覆写前后对照节点 ID。节点改名了，键仍在；节点被删了，键也就没了；覆写改了 `server` 或 `dialer-proxy`，`chainDNS` 读到的就是改后的值。
 - 这正好对应证据里的 S11（覆写修改链）、S11b（覆写新加链）、覆写删除链、节点改名。
-- 覆写脚本如果要给自己建的链开启解析，可以直接写 `p["x-mimox-chain-dns"] = {enabled: true}`。这同样是用户写下的意图。
-
-**订阅原文带的键**（3.2）在 `generate` 阶段就删除并告警，不会进入覆写。
+- 覆写脚本如果要给自己建的链开启解析，可以直接写 `p["x-mimox-chain-dns"] = {enabled: true}`。覆写是用户自己写的，这同样是用户的意图。
+- 进入覆写之前，不可信的来源已经在 `compose` 筛掉了，覆写看到的只有用户补丁里的值。
 
 **`chainDNS()` 的步骤：**
 
 1. **收集。** 对最终配置里每个 `x-mimox-chain-dns.enabled == true` 的代理，逐项检查，不满足时给出该节点的提示并跳过：
    - 有 `dialer-proxy`；
-   - 前置在配置里存在，且不是内置项、不是节点自己；
-   - 前置名不含 `&`、`=`、换行；
-   - 用 `proxyHosts` 取出落地域名：`server` 加上 WireGuard 的 `peers[].server`；跳过 IP、单标签名和局域网后缀。
-2. **按域名聚合**，键是域名，值是 `{前置名, 上游列表, 节点名列表}`。
-3. **冲突判断（按域名）：**
+   - 前置在配置里存在，不是内置项，不是节点自己；
+   - 前置名不含 `&`、`=`、`#`、换行；
+   - 用 `proxyHosts` 取出需要解析的落地域名：`server` 加上 WireGuard 的 `peers[].server`，跳过 IP、单标签名和局域网后缀。一个都没有时，状态为"落地地址都是 IP，无需解析"。
+2. **按域名聚合**，键是域名，值是 `{前置名, 上游列表, 开启的节点名}`。
+3. **同一域名的冲突：**
 
    | 情况 | 处理 |
    |---|---|
-   | 同一域名，前置相同、上游相同 | 合并成一条，来源列出所有节点 |
-   | 同一域名，前置不同，或上游不同 | **冲突**：这个域名不生成策略，提示列出各节点及其前置和上游 |
-   | 同一域名还被没开开关的节点用着 | 照常生成，并提示"这条策略按域名生效，也会作用于节点 X" |
-   | 落地域名正好是它的前置（或前置链上某个节点）自己的服务器 | 不生成，提示"会形成解析死锁" |
+   | 前置相同、上游相同 | 合并成一条，来源列出所有开启的节点 |
+   | 前置不同，或上游（含 `tls-name`）不同 | **冲突**：这个域名不生成，提示列出各节点及其前置和上游 |
 
    现在的实现会把同一域名的多个前置悄悄合并进一条策略（最多 3 个），这一做法取消。
-4. **DNS 段的前提：**
+4. **前置依赖与死锁。** 这条策略生效后，解析这个域名要先经前置连上 DoH 上游。如果前置可能用到的节点本身也要解析这个域名，就会形成递归依赖。对每个待生成的域名 D 和它的前置 F，先求 F 的**前置闭包**：
+
+   1. F 是节点：把它放进闭包；它有 `dialer-proxy` 时，沿 `dialer-proxy` 继续。
+   2. F 是策略组：遍历 `proxies` 里的所有静态成员，成员是组就递归，是节点就按第 1 条处理。内置项（DIRECT 等）跳过。
+   3. 组带有 `use`（proxy-providers）、`include-all`、`include-all-proxies`、`include-all-providers`，或者用了 `filter` / `exclude-filter` / `exclude-type` 之类会改变成员的字段：成员无法静态列全，**不生成**，提示"前置「F」的成员无法完整列出，不能排除解析死锁"。
+   4. 遍历中遇到环：**不生成**，提示前置引用成环。
+
+   然后检查：
+   - 闭包里任何节点的 `proxyHosts` 含 D：**不生成**，提示"前置「F」可能经由节点 X 连接，而 X 本身要解析 D"。
+   - **策略之间的环：** 闭包里节点的服务器域名 E 如果也有待生成的策略，就沿 E 的前置闭包继续查。按"域名 → 前置闭包里的节点域名"建图，成环的所有域名都**不生成**。
+5. **DNS 段的前提：**
    - dns 段不存在，或 `enable: false`：不生成，对受影响的节点提示"DNS 已关闭，开关未生效"。
    - `proxy-server-nameserver` 为空：不生成，提示原因，**不补 `system`**。
-5. **与用户已有策略的关系：** 沿用 `classifyDNSPolicy`。
-   - 普通键（精确、`+.`、`*.`、`.`、逗号列表）已覆盖这个域名：以用户写的为准，不生成，提示"用户策略优先"。
-   - 有 `geosite:`、`rule-set:` 或其他无法静态判断的键：不生成，提示无法判断，请用户自己写策略或调整。
-   - "用户已有策略"包括订阅原文、应用 DNS 设置、高级设置、覆写写进去的所有内容。编译器不区分它们来自哪里，只看最终配置里写了什么。DNSForce 因此不再需要特殊处理。
-6. **生成：** `<域名>: [<上游1>#<前置>, <上游2>#<前置>, …]`。前置名用现有的 `uriComponent` 编码。只**新增**键，不修改、不删除已有的键。
-7. **输出给界面：** `Result.ChainDNS []ChainDNSEntry`，每项包含：
-   - 域名、前置、上游、节点名；
-   - 状态：生成 / 用户策略优先 / 冲突 / DNS 关闭 / 缺 `proxy-server-nameserver` / 无法判断 / 死锁。
+6. **与已有策略的关系**（沿用 `classifyDNSPolicy`）。"已有策略"指最终配置里的全部内容：订阅原文、应用 DNS 设置、高级设置、覆写写进去的都算。编译器不区分来源，DNSForce 因此不需要特殊处理。
+   - 已有的 `proxy-server-nameserver-policy` 里有**任何**无法静态判断的键（`geosite:`、`rule-set:`、其他不认识的形式）：**不生成**，提示无法判断已有策略是否已覆盖该域名，也无法保证新增的键的匹配位次。这里不对优先级作任何承诺，无论已有键里有没有精确匹配 D 的键。
+   - 只有普通键（精确、`+.`、`*.`、`.`、逗号列表），且其中有键能匹配 D：**不生成**，提示"已有策略覆盖该域名，保留不动"。
+   - 只有普通键且都不匹配 D：生成。这时所有键（含新增的）都在 Mihomo 的同一棵域名树里，与键的顺序无关（第 2 节）。
+7. **影响范围（DNS 策略按域名生效）。** 对每个会生成的域名，列出最终配置里所有 `proxyHosts` 含这个域名的代理，**不论它是否开启开关、是否有前置、在哪个组里**。例如一个直连的 Trojan 节点和链式 WireGuard 落地共用 `land.example.com`，这条策略也会让 Trojan 节点的服务器地址经前置解析。
+   - 照常生成。这是用户开启的设置，MimoX 不替用户撤回；预览列出全部受影响的节点。
+   - 配置里有 proxy-providers 时，它们的节点要到运行时才知道，提示"影响范围可能还包括代理集合「P」里的节点，无法静态列出"。
+8. **生成：** `<域名>: [<url>#<前置>[&name-cert-verify=<tls-name>], …]`。前置名用现有的 `uriComponent` 编码。只**新增**键，不修改、不删除已有的键。
+9. **输出给界面：** `Result.ChainDNS []ChainDNSEntry`，每项包含：
+   - 域名、前置、上游、开启的节点、受影响的其他节点、是否有无法列出的代理集合；
+   - 状态：生成 / 已有策略覆盖 / 冲突 / 死锁或成环 / 前置无法列全 / DNS 关闭 / 缺 `proxy-server-nameserver` / 无法判断已有策略 / 无需解析。
 
    告警（`Warnings`）照常保留。
 
@@ -157,26 +189,28 @@ compose → generate（展开 x-front-proxy；节点 spec 带着 x-mimox-chain-d
 **节点编辑页**（`v3_node_form.dart`）：节点有 `dialer-proxy` 或遗留的 `x-front-proxy` 时，显示"落地域名解析"一节。
 
 - **开关：** 文案为"经前置代理解析落地域名"。新建链时默认打开，并显式写入。
-- **上游列表：** 显示当前上游，未自定义时显示默认值，可以增删；前端也做与 `CheckChainDNS` 相同的校验。
-- **说明文字**（原样，三行）：
-  - 开启后，落地服务器的域名经前置代理向上述 DoH 查询；列出的上游会**同时**查询，哪个先给出有效答案就用哪个，全部失败时连接失败，**不会**改用本地 DNS。
+- **开关不置灰。** 是否真的需要解析，以编译器的 `proxyHosts` 结果为准（包括 WireGuard 的 `peers[].server`）。都是 IP 时，预览显示"无需解析"。界面不重复实现一套判断。
+- **上游列表：** 显示当前上游，未自定义时显示默认值，可以增删。每项是 URL 加一个可选的"证书名称"。前端做与 `CheckChainDNS` 相同的格式校验，服务端仍以 `CheckChainDNS` 为准。
+- **说明文字**（原样，四行）：
+  - 开启后，落地服务器的域名经前置代理向上述 DoH 查询。所有上游**同时**查询，采用第一个被接受的回答，**"域名不存在"也算回答**；不是主备切换，也不是多数表决。全部失败时连接失败，**不会**改用本地 DNS。
   - 主要影响 WireGuard、Hysteria2、TUIC 等 UDP/QUIC 落地，以及节点的 UDP 转发；TCP 落地的域名本来就由前置代理解析。
+  - 这条设置按**域名**生效：其他节点如果用同一个服务器域名，也会经这个前置解析。
   - 关闭只是不生成这条策略，落地域名交给你现有的 `proxy-server-nameserver` 解析，并不是"强制用本地 DNS"。
-- 落地服务器是 IP 时，开关置灰，提示"落地地址是 IP，无需解析"。
+- **"证书名称"的说明：** 只在服务商的证书不含这个 IP 时填写，填服务商证书上的域名；证书仍会完整校验。
 
 其他页面：
 
 - **节点详情页：** 显示开关状态和上游。
-- **当前配置预览或 DNS 预览：** 按 `Result.ChainDNS` 列出每个域名的状态和来源节点。冲突和"用户策略优先"要能直接看到，不只出现在告警列表里。
+- **当前配置预览或 DNS 预览：** 按 `Result.ChainDNS` 列出每个域名的状态、开启的节点、受影响的其他节点，以及无法列出的代理集合。冲突、死锁、"已有策略覆盖"要能直接看到，不只出现在告警列表里。
 - **`V3NodeDraft`：** `_carry()` 会原样保留表单没有编辑的字段，新增的字段要纳入读回（`fromSpec`）和写出（`applyTo`），走现有的 RFC 7386 补丁。
 
 ## 6. 不得泄漏
 
 - **最终 Mihomo 配置：** `chainDNS()` 之后从每个代理删除这个键。新增测试，断言最终配置里没有任何 `x-mimox-chain-dns`。
 - **节点分享：**
-  - `POST /v1/nodes/export` 的 YAML 目前输出完整的有效 spec（`api/nodes.go:277`），`x-front-proxy` 现在就会带出去。导出时删除 `x-mimox-chain-dns`。
+  - `POST /v1/nodes/export` 的 YAML 目前输出完整的有效 spec（`api/nodes.go:277`），导出时删除 `x-mimox-chain-dns`。
   - 分享链接本来只写已知字段；这个键会出现在 `LostFields` 里，需要从中排除。
-- **订阅分享或配置导出**（如果有）：做同样的检查，实施时逐个列出这些出口。
+- **其他导出口**（如果有）：做同样的检查，实施时逐个列出这些出口。
 
 ## 7. 验收
 
@@ -184,53 +218,71 @@ compose → generate（展开 x-front-proxy；节点 spec 带着 x-mimox-chain-d
 
 | 编号 | 内容 |
 |---|---|
-| D01 | 界面、API、导入新建链时写入 `{enabled:true}` |
+| D01 | 编辑器、API、导入新建链时，`user_patch` 写入 `{enabled:true}` |
 | D02 | `enabled:false` 不生成策略；关闭后重启不会被重新打开 |
-| D03 | 升级：升级前的用户链在 `OpenStore` 后得到 `{enabled:true}`，编译结果与升级前相同（对照现有的 5 个注入测试）；机场原生链不被写入 |
-| D04 | 自定义上游生效；非 https、主机不是 IP、带 `#`、0 个或超过 4 个时，在写入时被拒绝 |
-| D05 | 开启 DNSForce、用户自己的策略已覆盖该域名时，不生成并标注"用户策略优先"；没有覆盖时照常生成。DNSForce 不再有任何特殊处理 |
+| D03 | 升级：升级前的用户链在 `OpenStore` 后得到 `{enabled:true}`；机场原生链不被写入。**没有冲突的旧链**，编译结果与升级前相同（对照现有的 5 个注入测试）。**同域名、不同前置或不同上游**的旧链，按新规则报告冲突、不生成，测试明确断言这一行为变化 |
+| D04 | 自定义上游生效，`tls-name` 编译为 `name-cert-verify`；非 https、主机不是 IP、缺路径、带用户信息、带查询串、带 `#`、`tls-name` 非法、0 个或超过 4 个时，在写入时被拒绝；编译结果中从不出现 `skip-cert-verify` |
+| D05 | 开启 DNSForce、已有策略覆盖该域名时，不生成并标注"已有策略覆盖"；没有覆盖时照常生成。DNSForce 不再有任何特殊处理 |
 | D06 | 高级设置里的 DNS 深合并之后，`chainDNS` 看到的是合并后的结果 |
-| D07 / D08 | 用户的精确键、`+.`、`*.`、`.`、逗号列表覆盖该域名时，不生成 |
+| D07 / D08 | 已有的精确键、`+.`、`*.`、`.`、逗号列表覆盖该域名时，不生成 |
 | D09 | DNS 关闭时提示原因 |
 | D10 | 缺 `proxy-server-nameserver` 时提示原因，不补 `system` |
 | D11 | 同一域名、不同前置或不同上游时报告冲突、不生成；前置和上游都相同时合并 |
 | D12 | `x-front-proxy` 展开后，使用生成的前置名（例如 `落地 · 前置`），编码正确 |
 | D13 | 覆写修改链、新加链（脚本同时写入开关）、删除链、改名，都按覆写后的结果生成 |
-| D14 | WireGuard 多个 peer 的域名分别处理 |
+| D14 | WireGuard：顶层 `server` 是 IP、`peers[].server` 是域名时照样生成；多个 peer 的域名分别处理 |
 | D16 | 生成的策略按上游顺序列出，且不包含本地 DNS |
-| D17 | 订阅原文自带的 `x-mimox-chain-dns` 被忽略并告警 |
+| D17 | 来源可信：订阅节点、导入的自建节点在 `MihomoSpec` 里自带 `enabled:true`，`EffectiveSpec` 看不到、不生成并告警；只有 `user_patch` 里的值生效；编辑器新建时 spec 里的键被移入 `user_patch` |
 | D18 | 最终配置、节点导出的 YAML、分享链接的 `LostFields` 中都没有这个键 |
-| D19 | 落地域名是前置自己的服务器时不生成（死锁）；被没开开关的节点共用时，照常生成并提示 |
-| D20 | 有 `geosite:` 或 `rule-set:` 键时不生成，并提示无法判断 |
+| D19 | 影响范围：同一域名被以下节点共用时照常生成，并列出它们：关闭开关的链式节点、直连节点、只出现在策略组里的节点；有 proxy-providers 时提示无法列全 |
+| D20 | 已有策略里有 `geosite:` 或 `rule-set:` 键时不生成，即使同时有精确匹配该域名的键 |
+| D21 | `ArchiveNode`：归档带 `dialer-proxy` 的旧订阅节点后，`user_patch` 写入 `{enabled:true}`，编译结果与升级前的归档节点相同；归档不会采信 `MihomoSpec` 里来自订阅的该键；已有设置（含 `false`）不被改写 |
+| D22 | 死锁与成环：前置是节点且服务器就是 D；前置是组，某个静态成员的服务器是 D；嵌套组；前置节点自己有 `dialer-proxy`，链上节点的服务器是 D；组用 `use` 或 `include-all` 或 `filter`（无法列全）；前置引用成环；两条待生成的策略互相依赖。以上都不生成并给出对应状态 |
 
-Flutter（D15 及界面）：编辑页的开关、默认值、校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源；走 `flutter test`。
+Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源和影响范围；走 `flutter test`。
 
 ### 7.2 原版 Mihomo 端到端（Linux CI，全程隔离外联）
 
-用来替代证据阶段"假前置代理只记录不转发"的做法，验证 GPT 指出的未验证路径。
+用来替代证据阶段"假前置代理只记录不转发"的做法，验证 GPT 指出的未验证路径。**编译器测试不能替代协议的实际运行。**
 
-- **隔离：** 在独立网络命名空间里运行，例如 `sudo unshare --net`，只启用 `lo`，没有外网路由。证据阶段 S04a/S04b 那种意外的公网连接在这里不可能发生。GitHub Ubuntu 运行器能否这样运行，需要在实施时先验证。
-- **在命名空间内的 `lo` 上加地址 `1.1.1.1/32`、`8.8.8.8/32`**，在其上运行本地 DoH 服务器：证书由测试 CA 签发，通过 `SSL_CERT_FILE` 让 Mihomo 信任。它把 `land.mimox.test` 解析到 `127.0.0.2`。
-- **"被污染的本地 DNS"：** `proxy-server-nameserver` 指向一个把同一域名解析成错误地址 `127.0.0.9` 的 UDP 服务器。
+**环境：**
+
+- **隔离：** 在独立网络命名空间里运行，例如 `sudo unshare --net`，只启用 `lo`，没有外网路由。证据阶段 S04a/S04b 那种意外的公网连接在这里不可能发生。GitHub Ubuntu 运行器能否这样运行，在实施时先验证。
+- **DoH：** 在命名空间内的 `lo` 上加地址 `1.1.1.1/32`、`8.8.8.8/32`、`198.51.100.7/32`，在其上运行本地 DoH 服务器，证书由测试 CA 签发，通过 `SSL_CERT_FILE` 让 Mihomo 信任：
+  - 1.1.1.1、8.8.8.8 的证书含对应的 IP SAN（对应默认上游）；
+  - 198.51.100.7 的证书**只含** `doh.test`，不含 IP（对应 `tls-name`）。
+  - DoH 把 `land.mimox.test`、`peer-a.mimox.test`、`peer-b.mimox.test` 解析到正确的地址。
+- **"被污染的本地 DNS"：** `proxy-server-nameserver` 指向一个 UDP 服务器，它把同样的域名解析到错误地址 `127.0.0.9`，并记录收到的查询。
 - **前置代理：** 第二个原版 Mihomo 实例，只有 socks 入站，出站走 DIRECT，真正转发。
-- **落地：** 第三个原版 Mihomo 实例，在 `127.0.0.2` 上提供 shadowsocks 入站（含 UDP），后面接一个 UDP 回显服务器。
-- **用例：**
-  - **开关打开：** 经主实例 mixed 端口的 UDP 包往返成功；DoH 服务器收到查询；被污染的 DNS 没有收到查询。
-  - **开关关闭：** 落地被解析到 `127.0.0.9`，UDP 失败；被污染的 DNS 收到了查询。
-  - **DoH 不可达**（停掉 DoH 服务器）：开关打开时 UDP 失败，且被污染的 DNS 没有收到查询，即 Fail-Closed。
-- 落地协议至少覆盖 ss 的 UDP；如果实施时能稳定地在本地搭起 hysteria2 服务器，再加一个 QUIC 落地。
-- 这一组测试设为必跑（`MIMOX_REQUIRE_STOCK`），被跳过即判 CI 失败，与 Phase 0–4 的真实引擎测试一致。
+- **落地：**
+  - **Shadowsocks：** 第三个原版 Mihomo 实例，在 `127.0.0.2` 上提供 ss 入站（含 UDP）。
+  - **WireGuard（必做）：** Mihomo 没有 WireGuard 入站，用命名空间内的内核 WireGuard（`ip link add … type wireguard`，配置工具 `wireguard-tools`）。两个接口分别监听 `127.0.0.3`、`127.0.0.4`，对应 `peer-a.mimox.test`、`peer-b.mimox.test`。Mihomo 的 WireGuard 落地用 `peers:` 写两个 peer，各自的 `allowed-ips` 指向各自接口后面的回显服务。
+  - **Hysteria2（必做，如 CI 上稳定）：** 第三个实例同时提供 hysteria2 入站（Mihomo 自带，测试 CA 签证书）。
+  - 每个落地后面都有 UDP 回显服务器。
+
+**用例：**
+
+| 编号 | 内容 |
+|---|---|
+| E1 | 开关打开：ss UDP、WireGuard 两个 peer、Hysteria2 各自往返成功；DoH 收到查询；被污染的 DNS 没有收到这些域名的查询 |
+| E2 | 开关关闭：落地被解析到 `127.0.0.9`，连接失败；被污染的 DNS 收到了查询 |
+| E3 | DoH 不可达（停掉 DoH 服务器）：开关打开时，WireGuard 和 ss 都失败，被污染的 DNS 没有收到查询（Fail-Closed） |
+| E4 | `tls-name`：上游 `https://198.51.100.7/dns-query` 加 `tls-name: doh.test` 时成功；不填 `tls-name` 时证书校验失败、连接失败，且被污染的 DNS 没有收到查询 |
+| E5 | 默认上游：只用默认的 1.1.1.1、8.8.8.8（测试证书含 IP SAN），证书校验通过 |
+
+这一组测试设为必跑（`MIMOX_REQUIRE_STOCK`），被跳过即判 CI 失败，与 Phase 0–4 的真实引擎测试一致。
 
 ### 7.3 真机验收（由你执行）
 
 - **组合：** 机场香港节点做前置，加 WireGuard 或 Hysteria2 落地（落地地址用域名）。
 - **分别测开关打开和关闭：** 握手、10 分钟稳定性、DNS 日志（引擎日志里的 `[DNS]` 和 `using <前置>`）。
-- **再测一次"前置代理访问不到 1.1.1.1"的情况：** 例如前置换成一个只放行特定目标的代理。确认开关打开时失败，并且界面能看出原因。
+- **默认上游的真实证书：** 开关打开时连上，说明 1.1.1.1、8.8.8.8 的真实证书校验通过。
+- **前置代理访问不到 1.1.1.1 的情况：** 例如前置换成一个只放行特定目标的代理。确认开关打开时失败，并且界面能看出原因。
 
 ## 8. 实施顺序（一个 PR，多个提交）
 
-1. catalog：常量、`CheckChainDNS`、写入路径的默认值、`OpenStore` 时的升级写入；`CheckPatch` / `CheckNodeSpec` 接受新键。
-2. compiler：用 `chainDNS()` 替换 `injectChainedDNS`，删除 `userChained` 和 `dnsOverridden`；处理订阅原文带的键；删除输出中的键；新增 `Result.ChainDNS`。
+1. catalog / policy：常量、`CheckChainDNS`；`EffectiveSpec` 去掉 `MihomoSpec` 里的键；`CheckPatch` 接受新键；所有写入路径（含 `ArchiveNode`）的默认值；`OpenStore` 时的升级写入；编辑器新建时把键移入 `user_patch`。
+2. compiler：用 `chainDNS()` 替换 `injectChainedDNS`，删除 `userChained` 和 `dnsOverridden`；前置闭包与成环检查；影响范围；删除输出中的键；新增 `Result.ChainDNS`。
 3. api：节点导出删除这个键；`LostFields` 排除它；把 `Result.ChainDNS` 交给界面。
 4. Flutter：编辑页一节、`V3NodeDraft` 读回和写出、详情页、预览。
 5. 测试：7.1 进现有 CI；7.2 新增一个 Linux CI 任务。
@@ -242,16 +294,37 @@ Flutter（D15 及界面）：编辑页的开关、默认值、校验、读回和
 
 | 风险 | 处理 |
 |---|---|
-| 升级写入改了用户数据 | 只在有用户链、又没有设置时写入，而且写入的值与现在的行为等价（D03 对照） |
+| 升级写入改了用户数据 | 只在有用户链、又没有设置时写入，写入的值与现在的行为等价（D03、D21） |
+| 有冲突的旧链升级后不再生成策略 | 这是有意的行为变化（D03），预览中显示冲突和涉及的节点 |
 | 新建链默认打开，而前置代理访问不到 1.1.1.1 | 失败时，界面的预览和说明能看出原因；用户可以关掉或换上游（7.3 验证） |
-| 用户把共享域名当成"按节点生效" | 第 4 节第 3 步的提示，以及预览里列出受影响的节点 |
-| 网络命名空间在 CI 上不可用 | 实施第 5 步先单独验证可行性；不可行时回来调整方案，不悄悄降级成"假前置代理" |
+| 用户把共享域名当成"按节点生效" | 说明文字第三行、第 4 节第 7 步的影响范围、预览 |
+| 前置是动态组时不生成，用户觉得开关"没用" | 预览给出原因；用户可改为指定静态成员的组或单个节点 |
+| 网络命名空间或内核 WireGuard 在 CI 上不可用 | 实施第 5 步先单独验证可行性；不可行时回来调整方案，不悄悄降级成"假前置代理" |
 | Android / OpenWrt 宿主行为不同 | 编译产物相同；两端的真机验收另列（证据文档第 7 节） |
 
-## 10. 相关发现（本设计不处理，建议另行立项）
+## 10. 相关发现（本设计不处理，另行立项）
 
 1. **DNS 策略键的顺序会丢失。**
-   - catalog 把订阅的 dns 段存成 `Config`（Go map），输出 YAML 时键按字母顺序排列。`nameserver-policy`、`proxy-server-nameserver-policy` 里原有的书写顺序因此丢失。
-   - Mihomo 对 `geosite:`、`rule-set:` 段是按顺序先命中先用（`makePolicy`），所以同一个域名同时被几个 geosite 或 rule-set 段命中时，结果可能与原版 Mihomo 直接读订阅不同。
-   - 这只是从源码推断出来的，还没有用测试验证。如果属实，它属于 Native-First 的问题（MimoX 改变了订阅的语义）。
-2. **节点导出的 YAML 现在会带出 `x-front-proxy`。** 别的客户端不认识这个字段，导入后会丢失前置。第 6 节只处理新增的键；`x-front-proxy` 要不要展开成 `dialer-proxy` 再导出，另行决定。
+   - Mihomo 的策略表是有序的（第 2 节），而 catalog 把订阅的 dns 段存成 `Config`（Go map），输出 YAML 时键按字母顺序排列，原有的书写顺序因此丢失。
+   - 同一个域名同时被几个 `geosite:` 或 `rule-set:` 段命中时，结果可能与原版 Mihomo 直接读订阅不同。属于 Native-First 问题（MimoX 改变了订阅的语义）。
+   - 需要用重叠的 geosite / rule-set 配置实际验证。D+ 第 4 节第 6 步遇到不透明键就不生成，不依赖这个问题的结论。
+2. **节点导出的 YAML 会带出 `x-front-proxy`。** 别的客户端不认识这个字段，导入后会丢失前置。应考虑展开成原生 `dialer-proxy` 再导出，而不是简单丢弃。属于节点分享兼容性问题。
+
+## 11. 第二版修订记录（对应 GPT 第一轮审计）
+
+| 审计项 | 结论 | 修订位置 |
+|---|---|---|
+| P1-01 来源在 `EffectiveSpec` 合并后无法区分 | 成立 | 3.2：设置只存 `user_patch`；`EffectiveSpec` 合并前去掉 `MihomoSpec` 里的键；D17 |
+| `ArchiveNode` 迁移（裁决第 2 条） | 成立：归档会把 `source` 改为 `user`，现在的编译器随即开始注入 | 3.3 写入路径表；D21 |
+| P1-02 DoH 证书校验 | 成立；Mihomo 原生支持 `name-cert-verify`（完整校验，不是跳过） | 第 2 节；3.1 改为 `{url, tls-name}`；D04；E4、E5 |
+| P1-03 前置是策略组时的死锁 | 成立；另外补了"两条待生成的策略互相依赖"的情况 | 第 4 节第 4 步；D22 |
+| P1-04 WireGuard 真实运行 | 成立；Mihomo 没有 WireGuard 入站，改用命名空间内的内核 WireGuard | 7.2 |
+| P1-05 影响范围 | 成立；采用"照常生成并列出全部受影响节点" | 第 4 节第 7 步；说明文字第三行；D19 |
+| P2-01 WireGuard 的界面判断 | 成立；改为开关不置灰，以编译器结果为准，避免界面另写一套判断 | 第 5 节；D14 |
+| P2-02 NXDOMAIN | 成立 | 第 2 节；说明文字第一行 |
+| P2-03 URL 约束 | 成立 | 3.1；D04 |
+| P2-04 字段归属 | 成立；统一为只存 `user_patch` | 3.2 |
+| P2-05 D03 范围 | 成立 | D03 |
+| 不透明键与精确键共存时不承诺优先级 | 成立 | 第 4 节第 6 步；D20 |
+| `finalize` 有条件执行 | 成立 | 第 4 节流程图 |
+| 键顺序、`x-front-proxy` 导出另行立项 | 同意 | 第 10 节 |
