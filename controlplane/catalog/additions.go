@@ -47,7 +47,7 @@ func (s *Store) AddGroupAddition(ctx context.Context, id int64, name string, m M
 	switch {
 	case m.Node != nil && *m.Node > 0 && m.Group == nil && m.Builtin == nil:
 	case m.Group != nil && cleanLabel(*m.Group) && m.Node == nil && m.Builtin == nil:
-	case m.Builtin != nil && builtinRef(*m.Builtin) && m.Node == nil && m.Group == nil:
+	case m.Builtin != nil && BuiltinProxy(*m.Builtin) && m.Node == nil && m.Group == nil:
 	default:
 		return Addition{}, fmt.Errorf("%w: invalid group member", ErrInvalidEdit)
 	}

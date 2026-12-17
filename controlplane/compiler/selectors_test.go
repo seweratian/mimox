@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -60,6 +62,41 @@ func TestLibraryPickerKeepsBorrowedPolicyAndAllPicks(t *testing.T) {
 		if len(opts["Main"]) != 2 {
 			t.Fatal(opts)
 		}
+	}
+}
+
+// A borrowed rule aimed at one of the lender's own nodes, which borrowing
+// leaves behind, goes to the lender's main group with a warning; a target
+// that never existed, a built-in and GLOBAL are passed on as written.
+func TestBorrowedRuleRedirectsOnlyTheLendersNodes(t *testing.T) {
+	snap := frontSnapshot(socksNode(1, "JP", false))
+	source := "borrow:3"
+	snap.Profile.RuleSource = &source
+	snap.Lender = &catalog.Profile{ID: 3, Kind: "subscription"}
+	airport := socksNode(99, "HK-Air", false)
+	airport.OwnerProfile, airport.Source, airport.UpstreamName = 3, "subscription", "HK-Air"
+	// A node the subscription dropped but MimoX keeps for its user data is
+	// still a proxy of the lender's own configuration, so a rule aimed at
+	// it loses its target the same way when borrowed.
+	retired := socksNode(98, "OldExit", false)
+	retired.OwnerProfile, retired.Source, retired.UpstreamName, retired.Stale = 3, "subscription", "OldExit", true
+	snap.Nodes = append(snap.Nodes, airport, retired)
+	lenderID := int64(99)
+	snap.LenderLayers = catalog.Layers{
+		Groups: []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &lenderID}}}},
+		Rules: []string{"DOMAIN,a.invalid,HK-Air", "DOMAIN,b.invalid,Nowhere", "DOMAIN,c.invalid,OldExit",
+			"DOMAIN,d.invalid,PASS-RULE", "DOMAIN,e.invalid,GLOBAL", "MATCH,Main"},
+	}
+	r, err := Compile(t.Context(), snap, Options{LibraryPicker: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"DOMAIN,a.invalid,Main", "DOMAIN,b.invalid,Nowhere", "DOMAIN,c.invalid,Main",
+		"DOMAIN,d.invalid,PASS-RULE", "DOMAIN,e.invalid,GLOBAL", "MATCH,Main"}; !slices.Equal(r.Rules, want) {
+		t.Fatalf("rules = %v, want %v", r.Rules, want)
+	}
+	if !slices.ContainsFunc(r.Warnings, func(w catalog.Issue) bool { return strings.Contains(w.Message, "已改为「Main」") }) {
+		t.Fatalf("no warning for the redirect: %+v", r.Warnings)
 	}
 }
 

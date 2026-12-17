@@ -434,7 +434,13 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 		if s.Lender != nil {
 			l := s.LenderLayers
 			rules := policy.AppendRules(append(append([]string{}, l.PrependRules...), l.Rules...), l.AppendRules)
-			groups, rules, warnings := policy.Borrow(l.Groups, rules, own, s.BorrowMap)
+			lenderNodes := map[string]bool{}
+			for _, n := range s.Nodes {
+				if n.OwnerProfile == s.Lender.ID {
+					lenderNodes[displayName(n)], lenderNodes[n.UpstreamName] = true, true
+				}
+			}
+			groups, rules, warnings := policy.Borrow(l.Groups, rules, own, s.BorrowMap, lenderNodes)
 			in.layers.Groups, in.layers.Rules = groups, rules
 			in.layers.ProxyProviders, in.layers.RuleProviders = nil, l.RuleProviders
 			in.baseExtra = catalog.Config{}

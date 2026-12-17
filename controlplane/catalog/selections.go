@@ -70,7 +70,7 @@ func encodeSelection(group string, sel *Selection) (string, error) {
 	}
 	m := sel.Member
 	switch {
-	case m.Group != nil && !cleanLabel(*m.Group), m.Builtin != nil && !builtinRef(*m.Builtin):
+	case m.Group != nil && !cleanLabel(*m.Group), m.Builtin != nil && !BuiltinProxy(*m.Builtin):
 		return "", fmt.Errorf("%w: invalid selection member", ErrInvalidEdit)
 	case m.RuntimeProxy != nil && (m.RuntimeProxy.Group != group || !m.RuntimeProxy.Valid()):
 		return "", fmt.Errorf("%w: a runtime proxy must name this group and a proxy", ErrInvalidEdit)

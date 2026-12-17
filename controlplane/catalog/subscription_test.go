@@ -19,7 +19,6 @@ rules: [MATCH]
 rule-providers:
   zebra: {type: http, path: ./zebra.yml}
   alpha: {type: file, path: ./alpha.yml}
-  ignored: false
 proxy-providers:
   External: {type: file, path: ./external.yml}
 x-source-extension:
@@ -142,6 +141,17 @@ func TestSubscriptionYAMLIntegerRange(t *testing.T) {
 	} {
 		if _, err := decodeSubscriptionYAML("v: " + raw + "\n"); err == nil || !strings.Contains(err.Error(), "exceeds catalog range") {
 			t.Errorf("%s accepted: %v", raw, err)
+		}
+	}
+}
+
+// A provider entry that is not a mapping makes mihomo refuse the whole
+// file, so the import refuses it too instead of dropping that provider.
+func TestParseSubscriptionRefusesAProviderThatIsNotAMapping(t *testing.T) {
+	for _, key := range []string{"proxy-providers", "rule-providers"} {
+		doc := "proxies:\n  - {name: A, type: socks5, server: s.invalid, port: 1080}\n" + key + ":\n  good: {type: inline, payload: []}\n  broken: https://p.invalid/list\n"
+		if _, err := ParseSubscription([]byte(doc)); err == nil || !strings.Contains(err.Error(), key+".broken is not a mapping") {
+			t.Errorf("%s: %v", key, err)
 		}
 	}
 }
