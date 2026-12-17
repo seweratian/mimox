@@ -120,6 +120,7 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 		return nil, err
 	}
 	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, epoch: epoch, planner: planner, persister: persister, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	resanitize(&state)
 	// Journals written before V3-D1a carry no resource facts.
 	if state.Resources.Core.Observed == "" {
 		state.Resources.Core = coreOff()

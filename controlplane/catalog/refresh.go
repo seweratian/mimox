@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"strconv"
@@ -441,12 +442,27 @@ func (s *Store) discardRaw(ctx context.Context, previous *string) {
 
 // stageRaw writes data as a new source file of owner (a profile ID, or
 // "local" for a profile not created yet): a fresh temporary file, synced,
-// renamed to a fresh name and the directory entry synced. On error nothing
+// renamed to a fresh name and the directory entry synced; a raw directory
+// it has to make is synced into the data directory first. On error nothing
 // of it is left; once it returns, the file outlives a crash, and until a
 // committed profile refers to it OpenStore removes it.
 func stageRaw(root *os.Root, owner string, data []byte) (_ string, err error) {
-	if err := root.MkdirAll("raw", 0700); err != nil {
-		return "", fmt.Errorf("create raw directory: %w", err)
+	// A raw directory made now must itself outlive a crash before a
+	// profile refers to a file in it: its entry in the data directory is
+	// synced too.
+	if _, err := root.Stat("raw"); errors.Is(err, fs.ErrNotExist) {
+		if err := root.Mkdir("raw", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", fmt.Errorf("create raw directory: %w", err)
+		}
+		if err = failpoint("syncparent"); err == nil {
+			err = syncDir(root, ".")
+		}
+		if err != nil {
+			// Taken away again, so the next import makes and syncs it anew.
+			return "", errors.Join(fmt.Errorf("sync data directory: %w", err), root.Remove("raw"))
+		}
+	} else if err != nil {
+		return "", fmt.Errorf("stat raw directory: %w", err)
 	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
