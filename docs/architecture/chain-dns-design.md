@@ -12,7 +12,7 @@
 >   - 在基线上，注入已在覆写之后执行（`compiler/compiler.go:239`）；那两个函数已在 Phase 1（`26c68d8`）作为"静默改写 DNS"删除，**本设计不恢复它们**。
 > - **证据：** [dns-injection-evidence.md](dns-injection-evidence.md)。
 > - **决定来源：** 产品负责人选定 D+，即保留功能、删除隐式决策。
-> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）、第 13 节（第四版，对应第三轮审计）、第 14 节（第五版，对应第四轮审计）、第 15 节（第五版增补，对应第五轮审计）。
+> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）、第 13 节（第四版，对应第三轮审计）、第 14 节（第五版，对应第四轮审计）、第 15 节（第五版增补，对应第五轮审计）、第 16 节（第五版增补二，对应第六轮审计）。
 
 ## 1. 目标与边界
 
@@ -192,7 +192,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
    | 协议在白名单内：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`、`tuic`、`wireguard`、`socks5`、`http`、`snell`、`anytls`、`mieru`、`ssh` | 域名列表 = `server`，WireGuard 另加 `peers[].server` |
    | 类型是 `direct`、`reject`、`dns` 的代理（不连代理服务器） | 没有域名依赖 |
    | 动态 ECH，见下方「ECH 的位置」 | 无法分析：ECH 配置要另外查询域名（`adapter/outbound/ech.go`，查询名可能是 `query-server-name` 或 TLS 的 ServerName，不一定等于 `server`） |
-   | `vless` 带 `xhttp-opts.download-settings.server` | 这个域名也是依赖：下载连接拨到这里（`adapter/outbound/vless.go:725`，不填时用顶层 `server`） |
+   | `vless` 且 `network: xhttp`，带 `xhttp-opts.download-settings.server` | 这个域名也是依赖：下载连接拨到这里（`adapter/outbound/vless.go:725`，不填时用顶层 `server`）。`network` 不是 `xhttp` 时，`download-settings` 整块不被使用（它只在 `case "xhttp"` 分支里读取，`vless.go:614-741`），**不计入依赖**，也不会为这个域名生成策略 |
    | `hysteria2` 带 `realm-opts.enable: true` | 无法分析：Realm 会解析 `server-url`、`stun-servers` 等其他域名（`adapter/outbound/hysteria2.go`） |
    | `easytier` | 无法分析：它的 DNS 查询（含 TXT、SRV）由运行时决定（`component/easytier/platform.go`）。原版 Mihomo 构建没有 `no_easytier` 标签（`controlplane/upstream-manifest.json` 只有 `-mod=readonly -trimpath`），EasyTier 确实可用 |
    | `tailscale` | 无法分析。原版 Mihomo 构建没有 `with_gvisor`，Tailscale 出站不在当前发行版里；以后启用也自动落在这一行，不会被悄悄放行 |
@@ -204,11 +204,15 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
    |---|---|
    | 顶层 `ech-opts`（`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`、`tuic`、`anytls` 等） | 动态 ECH 时 |
    | `ss` 的 `plugin: v2ray-plugin` 或 `plugin: gost-plugin` 下的 `plugin-opts.ech-opts`（`adapter/outbound/shadowsocks.go:351-394`） | 仅当 `plugin-opts.tls: true` 且为动态 ECH；`tls` 关闭时不初始化 ECH，没有这项依赖 |
-   | `vless` 的 `xhttp-opts.download-settings.ech-opts`（`vless.go:737`） | 动态 ECH 时 |
+   | `vless` 的 `xhttp-opts.download-settings.ech-opts`（`vless.go:737`） | 仅当 `network: xhttp`、下载连接的有效 TLS 为真（`download-settings.tls`，没写时继承顶层 `tls`，`vless.go:727`），且为动态 ECH。有效 TLS 为假时不做 TLS，也就不查询 ECH |
 
    静态 `config` 存在、或 `enable` 不为 `true` 时，没有这项依赖，照常按 `server` 分析。
 
-   **兜底：** 白名单协议的配置里，在上面列出的位置之外，任何一层出现 `ech-opts` 或 `server` 键，都算「无法分析」。这样 Mihomo 现有或以后新增的嵌套位置不会被当成"没有依赖"漏过。
+   **顶层 `ech-opts` 不看 TLS 是否打开，动态 ECH 一律算。** Mihomo 在建立出站时就解析顶层 `ech-opts`（例如 `vless.go:516`），真正查询发生在 TLS 握手时；各协议何时做 TLS 各不相同（`hysteria2`、`tuic` 总是 TLS，`vless`、`vmess` 看 `tls`，REALITY 另有规则）。逐个协议模拟正是白名单要避免的事。这里多算的后果只是前置闭包「不生成」（安全方向），落地节点只是预览多一条「ECH 查询未覆盖」，不会多生成策略。顶层与下载设置各自独立判断：下载设置写了自己的 `ech-opts`，不影响对顶层的判断。
+
+   **已知但未生效的位置：** 上表的条件不成立时（如 `network` 不是 `xhttp`，或插件 `tls` 关闭），对应位置是「已知、未使用」，直接忽略：既不计入依赖，也不触发下面的兜底。
+
+   **兜底：** 白名单协议的配置里，在上面列出的位置之外，任何一层出现 `ech-opts` 或 `server` 键，都算「无法分析」。检查按路径进行（例如 `xhttp-opts.download-settings.server`、`plugin-opts.ech-opts`），先匹配上表的已知路径，再看剩下的路径，不做全文字符串搜索。这样 Mihomo 现有或以后新增的嵌套位置不会被当成"没有依赖"漏过。
 
    白名单内协议的已知额外解析只有上面几项（各位置的动态 ECH、VLESS 的下载服务器、Realm）。依据：Mihomo v1.19.34 中所有调用 `ProxyServerHostResolver` 的出站是 `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`）。**每次升级 Mihomo 都要重新列一遍这些调用者**，写进[原版内核契约](upstream-engines.md)的升级检查清单（实施第 6 步）。
 2. **按域名聚合**，键是域名，值是 `{前置名, 上游列表, 开启的节点名}`。
@@ -326,7 +330,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 | D25 | `default-nameserver` 参与的依赖：已有策略的上游用域名写，`default-nameserver` 带 `#F3`，F3 闭包里有节点要解析 D：不生成；`default-nameserver` 带 `#RULES`：依赖走到它的 D 不生成；`default-nameserver` 是不带代理的 IP、没有环：照常生成 |
 | D26 | 可达的旧环：D → E → F → E（D 不在环上）时 D 不生成；与任何待生成域名无关的旧环不影响生成；一个解析器有两个上游、只有一个上游的路径成环时，D 仍不生成（保守） |
 | D27 | `POST /v1/library/node`：开关设置不合格（上游非 https、主机不是 IP、带查询串或 `#`、`tls-name` 非法、数量不对、`enabled` 不是布尔、类型错误）时拒绝创建，什么都不写入；合格时写入 `user_patch`。新建时明确传入 `enabled:false`，存下的仍是 `false`，不被「新建链默认打开」改写 |
-| D29 | ECH：前置闭包里有节点带 `ech-opts.enable: true` 而没有静态 `config`（`query-server-name` 与 `server` 不同、或不填）：不生成，状态「依赖无法静态分析」；同样的节点带静态 `config`：照常分析。`ss` 节点用 `v2ray-plugin`、`gost-plugin` 各测一遍：`plugin-opts.tls: true` 且 `plugin-opts.ech-opts` 为动态 ECH 时不生成；带静态 `config`、`enable` 不为 `true`、或 `plugin-opts.tls` 关闭时照常分析。`vless` 的 `xhttp-opts.download-settings`：其 `server` 计入依赖，其动态 ECH 不生成。上述位置之外出现 `ech-opts` 或 `server` 时不生成（兜底）。落地节点自己带动态 ECH（含插件里的）：照常为已知域名生成，预览注明「ECH 查询未覆盖」 |
+| D29 | ECH：前置闭包里有节点带 `ech-opts.enable: true` 而没有静态 `config`（`query-server-name` 与 `server` 不同、或不填）：不生成，状态「依赖无法静态分析」；同样的节点带静态 `config`：照常分析。`ss` 节点用 `v2ray-plugin`、`gost-plugin` 各测一遍：`plugin-opts.tls: true` 且 `plugin-opts.ech-opts` 为动态 ECH 时不生成；带静态 `config`、`enable` 不为 `true`、或 `plugin-opts.tls` 关闭时照常分析。`vless` 的 `xhttp-opts.download-settings`：只在 `network: xhttp` 时生效，其 `server` 计入依赖，其动态 ECH 在下载有效 TLS 为真时不生成（详细用例见第 16 节）。上述位置之外出现 `ech-opts` 或 `server` 时不生成（兜底）。落地节点自己带动态 ECH（含插件里的）：照常为已知域名生成，预览注明「ECH 查询未覆盖」 |
 | D30 | Hysteria2 Realm：前置闭包里有 `hysteria2` 节点开了 `realm-opts`：不生成；`realm-opts.enable: false` 或没有：照常分析 |
 | D31 | EasyTier 与未知写法：前置闭包里有 `easytier` 节点、`tailscale` 节点、或不在白名单内的协议：不生成并说明协议；依赖图里的解析器有 `easytier://`、`et://`、`tailscale://`、`ts://` 或不认识的上游写法：依赖走到它的 D 不生成，不把它当成普通域名；`system`、`dhcp://`、`rcode://` 上游没有边，照常生成 |
 | D32 | 覆写写入的设置：覆写脚本写入不合格的 `x-mimox-chain-dns`（URL 不合格、`tls-name` 非法、类型错误）：该节点不生成，状态「设置不合格」，最终配置里没有这个键；合格时照常生成 |
@@ -511,3 +515,26 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 | 升级检查加策略组字段 | 成立；同时加入 `ech-opts` 位置和嵌套 `server` | 第 8 节第 6 步 |
 
 D01–D33 的验收意图全部保留，第 11–14 节的历史记录不变，定稿规则不变。
+
+## 16. 第五版增补二（对应 GPT 第六轮审计）
+
+属于定稿规则中「兜不住」的情况：把未使用的 `download-settings.server` 当成落地节点的依赖，会为一个实际不连接的域名生成全局生效的策略。只修激活条件，其他不变。
+
+| 审计项 | 结论 | 修订位置 |
+|---|---|---|
+| P1 XHTTP 下载设置只在 `network: xhttp` 时生效 | 成立（`vless.go:614-741`） | 第 4 节第 1 步白名单表与「ECH 的位置」；「已知但未生效的位置」；D29 |
+| P2 下载 ECH 看有效 TLS | 成立（`vless.go:727`，下载 TLS 继承顶层） | 「ECH 的位置」；D29 |
+| 顶层 ECH 是否看 TLS | 核对后**不看**：动态即算。多算只会让前置闭包不生成或落地预览多一条提示，不会多生成策略；逐个协议模拟 TLS 违背白名单原则 | 「ECH 的位置」下的说明；D29 |
+| 路径感知检查 | 成立 | 兜底规则 |
+
+D29 补充的用例：
+
+1. `vless`、`network: xhttp`，下载服务器是域名：计入依赖；作为落地节点时为它生成策略。
+2. `vless`、`network: ws`，带同样的 `download-settings`：不计入依赖，不为它生成策略，也不触发兜底。
+3. `vless`、`network: grpc`，带同样的 `download-settings`：同上。
+4. `network: xhttp`，下载有效 TLS 为真、下载 `ech-opts` 为动态：前置闭包里不生成。
+5. `network: xhttp`，下载有效 TLS 为假（`download-settings.tls: false`，或没写且顶层 `tls: false`），只有下载 `ech-opts` 是动态：不因它不生成。
+6. 顶层 ECH 独立判断：顶层动态 ECH 时，无论下载设置是否覆盖了 ECH、`tls` 是否打开，前置闭包里都不生成；顶层静态 ECH 或未开启时照常分析。
+7. 共享域名：未生效的下载服务器域名（`network: ws`）同时是另一个节点的 `server`，并且那个节点没有开开关：不为这个域名新增策略。
+
+D01–D33 的验收意图、第 11–15 节的历史记录和定稿规则都不变。
