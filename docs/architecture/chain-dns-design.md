@@ -1,6 +1,6 @@
 # 链式节点 DNS（D+）实施设计书
 
-> 状态：第二版设计稿，待 GPT 复审。审计通过前不改生产代码。
+> 状态：第三版设计稿，待 GPT 最终复审。审计通过前不改生产代码。
 >
 > - **代码基线：** `feat/native-first-phase3-trim` @ `c607838`（Native-First #74–#79 已叠入）。不以 `main@dd32e17` 为准。
 > - **与 main 的差异：**
@@ -8,7 +8,7 @@
 >   - 在基线上，注入已在覆写之后执行（`compiler/compiler.go:239`）；那两个函数已在 Phase 1（`26c68d8`）作为"静默改写 DNS"删除，**本设计不恢复它们**。
 > - **证据：** [dns-injection-evidence.md](dns-injection-evidence.md)。
 > - **决定来源：** 产品负责人选定 D+，即保留功能、删除隐式决策。
-> - **第二版改动：** 见第 11 节，逐条对应 GPT 第一轮审计。
+> - **修订记录：** 第 11 节（第二版，对应 GPT 第一轮审计）、第 12 节（第三版，对应第二轮审计）。
 
 ## 1. 目标与边界
 
@@ -56,7 +56,7 @@ x-mimox-chain-dns:
     - url: https://1.1.1.1/dns-query
     - url: https://8.8.8.8/dns-query
     - url: https://203.0.113.7/dns-query
-      tls-name: doh.example.net      # 可选：证书上的名字与 IP 不符时填写
+      tls-name: doh.example.net      # 可选：证书上的名字与 IP 不符时填写；只用于校验证书
 ```
 
 - **默认上游**是 `https://1.1.1.1/dns-query` 和 `https://8.8.8.8/dns-query`。默认值写在编译器里，不写进节点，以后调整默认值不需要迁移数据。这两个服务的证书都含对应的 IP SAN，按 IP 直接完整校验即可；7.2 用测试 CA 验证"IP SAN 校验通过"这条路径，7.3 在真机上验证真实证书。
@@ -64,6 +64,7 @@ x-mimox-chain-dns:
   - `url` 必须是 `https://`；主机必须是 IPv4 或 `[IPv6]` 字面量，可带端口；必须有路径。如果主机写域名，解析这个 DoH 服务器本身就要先用本地 DNS，又回到被污染的老路。
   - `url` 不能有用户信息（`user@`）、查询串（`?`）、片段（`#`）。
   - `tls-name` 可选，必须是合法的 DNS 主机名（不能是 IP，不能有通配符），编译成 `name-cert-verify=<tls-name>`。
+  - **`tls-name` 只决定"用哪个名字校验证书"，不改变连接时发出的 SNI，也不改变 HTTP 的 Host**：两者都来自 URL 里的 IP（Go 对 IP 不发 SNI）。所以要求服务器"按域名的 SNI 选证书"或"按 Host 路由"的 DoH 服务，第一版不支持；它们在 E4 那样的测试里会表现为证书校验失败。
   - 1 到 4 个上游。
   - 没有"跳过证书校验"的选项。证书校验失败等同于这个上游不可用，同样不会改用本地 DNS。
 - **常量：** `catalog.ChainDNSKey = "x-mimox-chain-dns"`，与 `catalog.FrontProxyKey` 同类。
@@ -80,20 +81,26 @@ x-mimox-chain-dns:
 
 实现：
 
-- **`policy.EffectiveSpec`** 合并前先去掉 `MihomoSpec` 里的 `x-mimox-chain-dns`，只去掉这一个键，其余原样保留。所有调用方（编译器、节点详情、导出）因此看到的都是可信值，不用各自处理。`compose()` 发现 `MihomoSpec` 带了这个键时追加一条告警："节点 X 的原始配置自带 x-mimox-chain-dns，已忽略"。
+- **`policy.EffectiveSpec`** 合并前先去掉 `MihomoSpec` 里的 `x-mimox-chain-dns`：**先复制**再删，不能改动调用方的 `n.MihomoSpec`；只去掉这一个键，其余原样保留。编译器和节点导出都经过它，看到的是可信值。`compose()` 发现 `MihomoSpec` 带了这个键时追加一条告警："节点 X 的原始配置自带 x-mimox-chain-dns，已忽略"。
 - **`policy.CheckPatch`**：目前只允许补丁写 `x-front-proxy` 这一个保留字段，改为同时允许 `x-mimox-chain-dns`，并调用 `CheckChainDNS`。
-- **新建自建节点**（`POST /v1/nodes`，`api/nodes.go:154`，即节点编辑器）：请求的 spec 里如果带了这个键，API 把它从 spec 移到这个节点的 `user_patch`（`insertOwnNode` 增加一个补丁参数）。这个入口的内容是用户在 MimoX 编辑器里填的。
+- **新建自建节点**（`POST /v1/library/node`，`api/nodes.go:24` 的 `createOwnNode`，即节点编辑器）：请求的 spec 里如果带了这个键，API **在做任何引擎判断（`XrayFor`、`ResyncNode`）之前**把它从 spec 里拆出来，存进这个节点的 `user_patch`（`insertOwnNode` 增加一个补丁参数）。这个入口的内容是用户在 MimoX 编辑器里填的。
+- **节点详情**（`POST /v1/nodes/detail`）返回的是原始的 `mihomoSpec` 和 `userPatch` 两份（`api/nodes.go:93-94`），不是合并结果。所以编辑器（`V3NodeDraft`）和详情页读开关时**只从 `userPatch` 读**，`mihomoSpec` 里的这个键一律当作不存在。这样编辑器、详情页、编译预览三处一致。
 - **导入**（`ImportOwnNodes`，分享链接或 YAML 粘贴）：内容来自第三方，带了这个键也照样留在 `MihomoSpec` 里，因而不被采信；默认值按 3.3 写入。
 
 ### 3.3 默认值、升级与归档
 
 规则：**一个节点成为"用户建立的链"时，如果 `user_patch` 里还没有这个设置，就在同一个事务里写入 `{enabled: true}`。之后这个值只由用户改。**
 
-"用户建立的链"沿用现在 `compiler.go:390` 的三条，但只在**写入时**判断，不再每次编译时推断：
+"用户建立的链"沿用现在 `compiler.go:390` 的三条，只在**写入时**判断，不再每次编译时推断。第 1 条按可信来源收窄：
 
-1. 有效 spec 有 `x-front-proxy`；
+1. `UserPatch` 里有 `x-front-proxy`，或 `source=user` 且有效 spec 有 `x-front-proxy`；
 2. `UserPatch` 里有非空的 `dialer-proxy`；
 3. `source=user`，且有效 spec 有 `dialer-proxy`。
+
+**为什么收窄第 1 条：** 现在的第 1 条是"有效 spec 有 `x-front-proxy`"，不看来源。订阅解析不过滤 `x-` 字段（`catalog/refresh_rows.go:117` 的 `prepareNodes` 原样存 spec），生成器又对任何节点展开 `x-front-proxy`（`generator.go:126`）。所以订阅原文里带 `x-front-proxy` 的节点，用户什么也没做，现在也会被注入。这与"订阅不能替用户打开开关"（3.2）冲突，而且订阅刷新不在写入路径里，新刷出来的这类节点在 D+ 下本来就是关，不收窄的话升级前后、刷新前后会不一致。收窄后：
+
+- 这类订阅节点升级后**不再生成**策略。这是有意的行为变化，与 D03 的冲突变化一样写进测试和更新说明；用户在编辑页打开开关即可恢复。
+- 用户给订阅节点加的前置（不论 `x-front-proxy` 还是 `dialer-proxy`）、自建节点的前置、归档后的节点，都与现在相同。
 
 在哪里写入：
 
@@ -101,12 +108,12 @@ x-mimox-chain-dns:
 |---|---|
 | `SetNodePatch`、`PatchNode` | 编辑节点，包括给订阅节点加前置 |
 | `insertOwnNode`（`AddOwnNode`、`ImportOwnNodes`） | 新建或导入自建节点 |
-| **`ArchiveNode`**（`catalog/library.go:221`） | 把订阅里已删除的旧节点转为自建节点（`source` 变为 `user`）。节点自带 `dialer-proxy` 时，转换后满足第 3 条。现在的编译器从这一刻起就会注入，所以归档时写入 `{enabled: true}`，与现在的行为一致。归档不会把 `MihomoSpec` 里来自订阅的该键变为可信（3.2） |
+| **`ArchiveNode`**（`catalog/library.go:221`） | 把订阅里已删除的旧节点转为自建节点（`source` 变为 `user`）。转换后按**同样的三条**判断：原始配置或补丁里有 `x-front-proxy` 或 `dialer-proxy` 都算。现在的编译器从这一刻起就会注入，所以归档时写入 `{enabled: true}`，与现在的行为一致。已有设置（含 `false`）不改写。归档不会把 `MihomoSpec` 里来自订阅的该键变为可信（3.2） |
 | `OpenStore` 升级 | 对满足条件、又没有这个设置的节点写入。覆盖升级前已归档的节点 |
 
 - **幂等，不需要迁移标记：** 升级之后，所有能让节点满足条件的写入路径都会显式写入这个值，所以"满足条件、却没有设置"只可能是升级前的数据。
 - **关闭不会被重新打开：** 用户关掉开关时存的是 `{enabled: false}`，不是删除这个键。
-- **订阅刷新**不会使节点满足条件（第 2、3 条都依赖用户补丁或 `source=user`），所以不写入。
+- **订阅刷新**不会使节点满足条件（三条都依赖用户补丁或 `source=user`），所以不写入。
 
 | 节点情况 | 结果 |
 |---|---|
@@ -114,8 +121,32 @@ x-mimox-chain-dns:
 | 升级前用户建立的链 | 开（升级时显式记下）；没有冲突时与现在行为相同（7.1 的 D03） |
 | 归档带 `dialer-proxy` 的旧订阅节点 | 开（归档时显式记下），与现在行为相同 |
 | 机场订阅原生的 `dialer-proxy` | 不写入，相当于关；与现在相同 |
+| 订阅原文自带 `x-front-proxy` 的节点 | 不写入，相当于关；**与现在不同**（现在会注入），见上文 |
 | 只靠覆写脚本加上的链 | 不写入，相当于关；脚本可以自己把开关写进节点（见第 4 节） |
 | 没有链的节点 | 不写入 |
+
+### 3.4 与 Xray 引擎判断隔离
+
+这个键只给 Mihomo 编译用，不是协议字段，不能影响一个节点能不能用 Xray 跑。
+
+现在的问题（基线 `c607838`）：
+
+- `rebuildOutbound` 对每种协议只接受已知字段（`policy/xray.go` 的 `onlyFields`），多一个 `x-mimox-chain-dns` 就重建失败；
+- `changedXrayFields` 只忽略 `name` 和 `udp`（`policy/engine.go:94`），这个键会被当成"Xray 配置改了"；
+- `ResyncNode`（`policy/node.go:259`）和 `createOwnNode`（`api/nodes.go:120`）都把合并后的配置直接交给 `XrayFor`。
+
+节点有前置时，`frontProxyField` 先把 Xray 排除，这个键不起作用。会出错的是：
+
+- 用户**去掉前置、开关设置留在补丁里**：本该恢复 Xray，却恢复不了；`UsableEngines` 在编辑器里少列 Xray；用户手动指定 Xray 时保存失败。
+- 导入或订阅的原始配置里带了这个键：节点本来能用 Xray，却被判为不能。
+
+修法（三处，不新增别的抽象；全部先复制再删，不改调用方的 map）：
+
+1. `changedXrayFields` 像 `name`、`udp` 一样跳过 `x-mimox-chain-dns`。
+2. `XrayFor` 入口先得到一份去掉这个键的配置再判断。`createOwnNode`、`ResyncNode`、`CheckXrayOutbound`，以及导入和订阅解析用的转换函数 `xrayOf`（`api/nodes.go:28`），都经过它。
+3. `xrayForEdits` 调用 `rebuildOutbound` 之前同样去掉这个键。`UsableEngines`、`DecideEngine` 都经过 `xrayForEdits`，随之正确。
+
+`x-front-proxy` 和其他保留字段的语义与校验不变。
 
 ## 4. 编译流程（以 `c607838` 为准）
 
@@ -164,7 +195,13 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 
    然后检查：
    - 闭包里任何节点的 `proxyHosts` 含 D：**不生成**，提示"前置「F」可能经由节点 X 连接，而 X 本身要解析 D"。
-   - **策略之间的环：** 闭包里节点的服务器域名 E 如果也有待生成的策略，就沿 E 的前置闭包继续查。按"域名 → 前置闭包里的节点域名"建图，成环的所有域名都**不生成**。
+   - **解析依赖环：** 只查"闭包里的节点要解析 D"还不够，还要看闭包里节点的服务器域名**由谁解析**，那个解析器可能又经代理依赖 D。按下面的规则建一张依赖图，经过任何待生成域名的环，环上的待生成域名都**不生成**，提示"解析依赖成环"并列出环。
+     - **图的点**是需要解析的服务器域名。
+     - **域名 X 由谁解析：** 先看 `proxy-server-nameserver-policy` 里匹配 X 的项，包括待生成的项和已有的普通键（第 6 步保证走到生成这一步时已有策略里没有不透明键，所以匹配可以静态判断）；都不匹配就用 `proxy-server-nameserver`。
+     - **解析器的边：** 解析器的每个上游如果带 `#代理名`，求这个代理的前置闭包（同上面 1–4），闭包里每个节点的服务器域名都是 X 的依赖。上游不带代理、或代理是内置项（DIRECT 等），没有边。上游主机是域名时，它由 `default-nameserver` 解析，那里不能指定代理，也没有边。
+     - **前置自己的服务器：** D 的前置闭包里节点的服务器域名，同样是 D 的依赖。
+     - **无法静态判断时保守处理：** 遍历中碰到成员无法列全的组（第 3 条）或不存在的代理名，凡是依赖走到这里的待生成域名都不生成，提示原因。
+     - 只报告经过待生成域名的环。用户已有配置本身的环与这个开关无关，不在这里报告。
 5. **DNS 段的前提：**
    - dns 段不存在，或 `enable: false`：不生成，对受影响的节点提示"DNS 已关闭，开关未生效"。
    - `proxy-server-nameserver` 为空：不生成，提示原因，**不补 `system`**。
@@ -196,7 +233,8 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
   - 主要影响 WireGuard、Hysteria2、TUIC 等 UDP/QUIC 落地，以及节点的 UDP 转发；TCP 落地的域名本来就由前置代理解析。
   - 这条设置按**域名**生效：其他节点如果用同一个服务器域名，也会经这个前置解析。
   - 关闭只是不生成这条策略，落地域名交给你现有的 `proxy-server-nameserver` 解析，并不是"强制用本地 DNS"。
-- **"证书名称"的说明：** 只在服务商的证书不含这个 IP 时填写，填服务商证书上的域名；证书仍会完整校验。
+- **"证书名称"的说明：** 只在服务商的证书不含这个 IP 时填写，填服务商证书上的域名；证书仍会完整校验。它只用于校验证书，不会作为 SNI 或 Host 发出，所以需要按域名区分服务的 DoH（只认 SNI 或 Host）不能用。
+- **开关的读取：** 只从节点详情的 `userPatch` 读；`mihomoSpec` 里自带的这个键不显示、不采信（3.2）。
 
 其他页面：
 
@@ -220,7 +258,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 |---|---|
 | D01 | 编辑器、API、导入新建链时，`user_patch` 写入 `{enabled:true}` |
 | D02 | `enabled:false` 不生成策略；关闭后重启不会被重新打开 |
-| D03 | 升级：升级前的用户链在 `OpenStore` 后得到 `{enabled:true}`；机场原生链不被写入。**没有冲突的旧链**，编译结果与升级前相同（对照现有的 5 个注入测试）。**同域名、不同前置或不同上游**的旧链，按新规则报告冲突、不生成，测试明确断言这一行为变化 |
+| D03 | 升级：升级前的用户链在 `OpenStore` 后得到 `{enabled:true}`；机场原生链不被写入。**没有冲突的旧链**，编译结果与升级前相同（对照现有的 5 个注入测试）。**同域名、不同前置或不同上游**的旧链，按新规则报告冲突、不生成；**订阅原文自带 `x-front-proxy`、用户没动过的节点**不再生成（3.3）。测试明确断言这两项行为变化 |
 | D04 | 自定义上游生效，`tls-name` 编译为 `name-cert-verify`；非 https、主机不是 IP、缺路径、带用户信息、带查询串、带 `#`、`tls-name` 非法、0 个或超过 4 个时，在写入时被拒绝；编译结果中从不出现 `skip-cert-verify` |
 | D05 | 开启 DNSForce、已有策略覆盖该域名时，不生成并标注"已有策略覆盖"；没有覆盖时照常生成。DNSForce 不再有任何特殊处理 |
 | D06 | 高级设置里的 DNS 深合并之后，`chainDNS` 看到的是合并后的结果 |
@@ -232,14 +270,16 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 | D13 | 覆写修改链、新加链（脚本同时写入开关）、删除链、改名，都按覆写后的结果生成 |
 | D14 | WireGuard：顶层 `server` 是 IP、`peers[].server` 是域名时照样生成；多个 peer 的域名分别处理 |
 | D16 | 生成的策略按上游顺序列出，且不包含本地 DNS |
-| D17 | 来源可信：订阅节点、导入的自建节点在 `MihomoSpec` 里自带 `enabled:true`，`EffectiveSpec` 看不到、不生成并告警；只有 `user_patch` 里的值生效；编辑器新建时 spec 里的键被移入 `user_patch` |
+| D17 | 来源可信：订阅节点、导入的自建节点在 `MihomoSpec` 里自带 `enabled:true`，`EffectiveSpec` 看不到、不生成并告警；只有 `user_patch` 里的值生效；编辑器新建时 spec 里的键被移入 `user_patch`；`EffectiveSpec` 不改动传入的 `MihomoSpec`（调用后原 map 仍带这个键） |
 | D18 | 最终配置、节点导出的 YAML、分享链接的 `LostFields` 中都没有这个键 |
 | D19 | 影响范围：同一域名被以下节点共用时照常生成，并列出它们：关闭开关的链式节点、直连节点、只出现在策略组里的节点；有 proxy-providers 时提示无法列全 |
 | D20 | 已有策略里有 `geosite:` 或 `rule-set:` 键时不生成，即使同时有精确匹配该域名的键 |
-| D21 | `ArchiveNode`：归档带 `dialer-proxy` 的旧订阅节点后，`user_patch` 写入 `{enabled:true}`，编译结果与升级前的归档节点相同；归档不会采信 `MihomoSpec` 里来自订阅的该键；已有设置（含 `false`）不被改写 |
+| D21 | `ArchiveNode`：以下四种旧订阅节点归档后，`user_patch` 都写入 `{enabled:true}`，编译结果与升级前的归档节点相同：`MihomoSpec` 有 `x-front-proxy`；`UserPatch` 有 `x-front-proxy`；`MihomoSpec` 有 `dialer-proxy`；`UserPatch` 有 `dialer-proxy`。已有 `{enabled:false}` 不被改写；归档不会采信 `MihomoSpec` 里来自订阅的该键 |
 | D22 | 死锁与成环：前置是节点且服务器就是 D；前置是组，某个静态成员的服务器是 D；嵌套组；前置节点自己有 `dialer-proxy`，链上节点的服务器是 D；组用 `use` 或 `include-all` 或 `filter`（无法列全）；前置引用成环；两条待生成的策略互相依赖。以上都不生成并给出对应状态 |
+| D23 | 与 Xray 隔离（vless、vmess、trojan、ss、hysteria2、wireguard 各一）：补丁只加 `enabled:true` 或只加 `enabled:false`，`UsableEngines` 和 `DecideEngine` 的结果不变；去掉前置但保留开关设置后，Xray 恢复可用，手动指定 Xray 能保存；原始配置自带这个键的导入节点，引擎判断与不带时相同；编辑器新建带开关的节点能成功创建，引擎判断与不带时相同；有开关设置的节点改其他字段时，Xray 照常重建 |
+| D24 | 解析依赖环（第 4 节第 4 步）：D 的前置闭包里节点的域名 E 被已有普通键策略覆盖，那条策略经 `#F2` 依赖到要解析 D 的节点；`proxy-server-nameserver` 自己带 `#代理`，代理闭包里有节点要解析 D；已有策略的 `#代理` 是成员无法列全的组；以上不生成并给出对应状态。对照：已有策略的上游不带代理、或代理是 DIRECT 时照常生成 |
 
-Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源和影响范围；走 `flutter test`。
+Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验、读回和写出（`V3NodeDraft` 往返），预览中显示来源和影响范围；**原始配置自带 `enabled:true`、`userPatch` 里没有设置的节点，编辑页开关显示为关**，保存、重新打开后仍一致；走 `flutter test`。
 
 ### 7.2 原版 Mihomo 端到端（Linux CI，全程隔离外联）
 
@@ -247,7 +287,8 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 
 **环境：**
 
-- **隔离：** 在独立网络命名空间里运行，例如 `sudo unshare --net`，只启用 `lo`，没有外网路由。证据阶段 S04a/S04b 那种意外的公网连接在这里不可能发生。GitHub Ubuntu 运行器能否这样运行，在实施时先验证。
+- **隔离：** 在独立网络命名空间里运行（`sudo unshare --net`，由 root 直接创建，不涉及 Ubuntu 24.04 对非特权用户命名空间的限制），只启用 `lo`，没有外网路由。证据阶段 S04a/S04b 那种意外的公网连接在这里不可能发生。
+- **预检先行：** 写 E1–E5 之前，先用一个单独的工作流在 GitHub Ubuntu 运行器上确认：`sudo unshare --net` 能用；命名空间里能启用 `lo` 并加上 `1.1.1.1/32` 等地址；能 `modprobe wireguard` 并创建、删除 WireGuard 接口。预检通过后再验证两个 WireGuard 服务端同时运行、Mihomo 能完成握手和 UDP 往返。预检失败时，改用带 `NET_ADMIN` 的容器网络命名空间或自托管 Linux 运行器；**不得**跳过 E1–E5，也不得退回假前置代理或只检查生成的配置。
 - **DoH：** 在命名空间内的 `lo` 上加地址 `1.1.1.1/32`、`8.8.8.8/32`、`198.51.100.7/32`，在其上运行本地 DoH 服务器，证书由测试 CA 签发，通过 `SSL_CERT_FILE` 让 Mihomo 信任：
   - 1.1.1.1、8.8.8.8 的证书含对应的 IP SAN（对应默认上游）；
   - 198.51.100.7 的证书**只含** `doh.test`，不含 IP（对应 `tls-name`）。
@@ -267,8 +308,8 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 | E1 | 开关打开：ss UDP、WireGuard 两个 peer、Hysteria2 各自往返成功；DoH 收到查询；被污染的 DNS 没有收到这些域名的查询 |
 | E2 | 开关关闭：落地被解析到 `127.0.0.9`，连接失败；被污染的 DNS 收到了查询 |
 | E3 | DoH 不可达（停掉 DoH 服务器）：开关打开时，WireGuard 和 ss 都失败，被污染的 DNS 没有收到查询（Fail-Closed） |
-| E4 | `tls-name`：上游 `https://198.51.100.7/dns-query` 加 `tls-name: doh.test` 时成功；不填 `tls-name` 时证书校验失败、连接失败，且被污染的 DNS 没有收到查询 |
-| E5 | 默认上游：只用默认的 1.1.1.1、8.8.8.8（测试证书含 IP SAN），证书校验通过 |
+| E4 | 证书名称校验（不是 SNI）：上游 `https://198.51.100.7/dns-query` 加 `tls-name: doh.test` 时成功；不填 `tls-name` 时证书校验失败、连接失败，且被污染的 DNS 没有收到查询。测试 DoH 服务器只有一张证书、不按 SNI 选证书 |
+| E5 | 默认上游：只用默认的 1.1.1.1、8.8.8.8（测试证书含 IP SAN），证书校验通过。这只证明 IP SAN 的校验路径正确，真实公网证书由 7.3 验证 |
 
 这一组测试设为必跑（`MIMOX_REQUIRE_STOCK`），被跳过即判 CI 失败，与 Phase 0–4 的真实引擎测试一致。
 
@@ -281,8 +322,9 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 
 ## 8. 实施顺序（一个 PR，多个提交）
 
-1. catalog / policy：常量、`CheckChainDNS`；`EffectiveSpec` 去掉 `MihomoSpec` 里的键；`CheckPatch` 接受新键；所有写入路径（含 `ArchiveNode`）的默认值；`OpenStore` 时的升级写入；编辑器新建时把键移入 `user_patch`。
-2. compiler：用 `chainDNS()` 替换 `injectChainedDNS`，删除 `userChained` 和 `dnsOverridden`；前置闭包与成环检查；影响范围；删除输出中的键；新增 `Result.ChainDNS`。
+0. CI 预检：网络命名空间与内核 WireGuard（7.2）。
+1. catalog / policy：常量、`CheckChainDNS`；`EffectiveSpec` 复制后去掉 `MihomoSpec` 里的键；Xray 判断的三处隔离（3.4）；`CheckPatch` 接受新键；所有写入路径（含 `ArchiveNode`）的默认值；`OpenStore` 时的升级写入；编辑器新建时在引擎判断之前把键移入 `user_patch`。
+2. compiler：用 `chainDNS()` 替换 `injectChainedDNS`，删除 `userChained` 和 `dnsOverridden`；前置闭包与解析依赖图；影响范围；删除输出中的键；新增 `Result.ChainDNS`。
 3. api：节点导出删除这个键；`LostFields` 排除它；把 `Result.ChainDNS` 交给界面。
 4. Flutter：编辑页一节、`V3NodeDraft` 读回和写出、详情页、预览。
 5. 测试：7.1 进现有 CI；7.2 新增一个 Linux CI 任务。
@@ -295,7 +337,8 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 | 风险 | 处理 |
 |---|---|
 | 升级写入改了用户数据 | 只在有用户链、又没有设置时写入，写入的值与现在的行为等价（D03、D21） |
-| 有冲突的旧链升级后不再生成策略 | 这是有意的行为变化（D03），预览中显示冲突和涉及的节点 |
+| 有冲突的旧链、订阅原文自带 `x-front-proxy` 的节点升级后不再生成策略 | 有意的行为变化（D03、3.3），预览中显示原因，更新说明写明 |
+| 开关设置影响 Xray 引擎判断 | 3.4 的三处隔离；D23 |
 | 新建链默认打开，而前置代理访问不到 1.1.1.1 | 失败时，界面的预览和说明能看出原因；用户可以关掉或换上游（7.3 验证） |
 | 用户把共享域名当成"按节点生效" | 说明文字第三行、第 4 节第 7 步的影响范围、预览 |
 | 前置是动态组时不生成，用户觉得开关"没用" | 预览给出原因；用户可改为指定静态成员的组或单个节点 |
@@ -328,3 +371,15 @@ Flutter（D15 及界面）：编辑页的开关、上游与证书名称的校验
 | 不透明键与精确键共存时不承诺优先级 | 成立 | 第 4 节第 6 步；D20 |
 | `finalize` 有条件执行 | 成立 | 第 4 节流程图 |
 | 键顺序、`x-front-proxy` 导出另行立项 | 同意 | 第 10 节 |
+
+## 12. 第三版修订记录（对应 GPT 第二轮审计）
+
+| 审计项 | 结论 | 修订位置 |
+|---|---|---|
+| P1-01 开关字段影响 Xray 引擎判断 | 成立。补充：节点有前置时 Xray 本来就被排除，出错的是"去掉前置、开关设置留下"和"原始配置自带这个键"两种情况。修法只改三处（`changedXrayFields` 跳过、`XrayFor` 入口去掉、`xrayForEdits` 重建前去掉），不另建一套引擎配置 | 3.4；`createOwnNode` 的拆分顺序见 3.2；D23 |
+| P2-01 `tls-name` 不是 SNI | 成立 | 3.1；第 5 节；E4 |
+| P2-02 已有策略与 `proxy-server-nameserver` 参与的依赖环 | 成立。依赖图改为按"每个域名由哪个解析器解析、解析器经哪个代理"建，只报告经过待生成域名的环 | 第 4 节第 4 步；D24 |
+| P2-03 归档用完整的旧链判定 | 成立。补充：旧规则第 1 条不看来源，会把订阅原文自带的 `x-front-proxy` 当成用户的链，与 3.2 冲突；第三版按可信来源收窄第 1 条，并把由此产生的行为变化写进 D03 | 3.3；D03；D21 |
+| P2-04 节点详情返回原始数据；入口路由 | 成立。编辑器只从 `userPatch` 读；入口改为 `POST /v1/library/node` | 3.2；第 5 节；Flutter 测试 |
+| P2-05 合并前要先复制 | 成立 | 3.2、3.4；D17 |
+| CI 预检 | 同意；作为实施第 0 步 | 7.2；第 8 节 |
