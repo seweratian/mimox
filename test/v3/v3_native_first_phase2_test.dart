@@ -512,7 +512,10 @@ void main() {
   // down to a leaf, through nested Selector and URLTest groups, and ends at
   // a LoadBalance group, which has no single current exit.
   test('chainOf follows nested choices and stops at LoadBalance', () async {
-    final api = _Phase2Api();
+    final api = _Phase2Api()
+      ..savedPrimaryGroup = '手动切换'
+      ..previewPrimaryGroup = '手动切换'
+      ..previewStatus = 'bound';
     api.choices['手动切换'] = '日本自动';
     final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
     addTearDown(c.dispose);
@@ -527,6 +530,9 @@ void main() {
     api.choices['负载均衡'] = '美西 01';
     await c.refreshSession();
     expect(c.chainOf('手动切换'), ['负载均衡']);
+    expect(c.primaryGroup?.name, '手动切换');
+    expect(c.exitNode, isNull);
+    expect(c.homePlaceholder, '负载均衡 · 多个出口');
     expect(c.chainOf('负载均衡'), isEmpty);
   });
 

@@ -5,7 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-let pins = [];
+let pins = [], shown = [];
 const node = () => ({ appendChild() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [], getContext: () => null });
 // Anything of luci-common.js the code under test does not depend on.
 const mx = new Proxy({
@@ -18,8 +18,10 @@ const globe = {
 	regionOf: name => ({ code: name.slice(0, 2), zh: name.slice(0, 2), lat: 0, lon: 0 })
 };
 const source = fs.readFileSync(path.join(__dirname, 'files', 'luci-panel.js'), 'utf8');
+// E keeps each strong element: the first one of home() is the current node.
+const E = tag => { const n = node(); if (tag === 'strong') shown.push(n); return n; };
 const { model, home } = new Function('mx', 'globe', 'E', 'ResizeObserver', 'view', 'window', 'document',
-	source.replace('return view.extend(', 'return { model, home }; view.extend('))(mx, globe, node, class { observe() {} }, {}, {}, {});
+	source.replace('return view.extend(', 'return { model, home }; view.extend('))(mx, globe, E, class { observe() {} }, {}, {}, {});
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -89,6 +91,40 @@ async function balanced() {
 	assert.deepStrictEqual(m.chain(), []);
 }
 
+// A Selector on a load balancing group has no one exit either, whatever the
+// group is called.
+async function nestedBalance() {
+	const s = session([ 'HK-LB' ]);
+	s.groups = () => Promise.resolve({ profile: '1', running: true, groups: [
+		{ name: 'Main', type: 'Selector', options: [ 'HK-LB', 'US' ], current: 'HK-LB' },
+		{ name: 'HK-LB', type: 'LoadBalance', options: [ 'HK 1', 'JP 1' ], current: 'HK 1' }
+	] });
+	const m = model(s);
+	shown = [];
+	home(s, m, () => {}, () => {});
+	await m.load();
+	assert.strictEqual(m.exit(), undefined);
+	assert.strictEqual(shown[0].textContent, '负载均衡 · 多个出口');
+	assert.deepStrictEqual(pins.map(p => [ p.code, p.selected ]), [ [ 'HK', false ], [ 'JP', false ], [ 'US', false ] ]);
+}
+
+// A bound group that an update removed or retyped is not followed.
+async function boundGroup() {
+	for (const running of [ true, false ]) {
+		for (const [ type, primary ] of [ [ 'Selector', 'Auto' ], [ 'URLTest', '' ], [ null, '' ] ]) {
+			const s = session([]);
+			s.profiles = [ { id: '1', primaryGroup: 'Auto' } ];
+			s.running = () => running;
+			s.groups = () => Promise.resolve({ profile: '1', running, primary, groups: [ { name: 'Other', type: 'Selector', options: [ 'US' ], current: 'US' } ]
+				.concat(type ? [ { name: 'Auto', type, options: [ 'HK' ], current: 'HK' } ] : []) });
+			const m = model(s);
+			await settle();
+			assert.strictEqual(m.primary, primary, type + ' ' + running);
+			assert.strictEqual(m.exit(), primary ? 'HK' : undefined);
+		}
+	}
+}
+
 async function bestDelay() {
 	const s = session([ 'JP 1', 'JP 2', 'JP 3' ]), m = model(s);
 	const color = async delays => {
@@ -106,4 +142,4 @@ async function bestDelay() {
 	assert.strictEqual(await color([ null, -1, null ]), bad);
 }
 
-lateDelay().then(updatedProfile).then(balanced).then(bestDelay).then(() => console.log('panel ok'));
+lateDelay().then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(bestDelay).then(() => console.log('panel ok'));

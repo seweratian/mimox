@@ -200,7 +200,7 @@ class V3ExitTile extends StatelessWidget {
                   Text(
                     [
                       g.name,
-                      ...chain.take(chain.length - 1),
+                      ...leaf == null ? chain : chain.take(chain.length - 1),
                       if (!c.isLiveGroups) tr('离线预览'),
                     ].join(' → '),
                     maxLines: 1,

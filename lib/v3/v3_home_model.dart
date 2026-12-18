@@ -199,6 +199,12 @@ extension V3Home on V3Controller {
       (runMode != 'global' && selectablePrimaryGroups.isNotEmpty);
 
   String get homePlaceholder {
+    final root = primaryGroup;
+    final end = root == null
+        ? null
+        : _groupsByName[chainOf(root.name).lastOrNull];
+    if (end != null && end.isLoadBalance) return tr('负载均衡 · 多个出口');
+    if (end != null && !running) return tr('连接后由内核自动选择');
     if (runMode == 'global') {
       return running ? 'GLOBAL' : tr('连接后操作 GLOBAL');
     }
@@ -259,8 +265,9 @@ extension V3Home on V3Controller {
 
   /// The live or preview exit resolved along [primaryGroup]'s current choice
   /// chain, or an explicitly selected own node for an uncompiled library.
-  /// Returns null when primaryGroup is unbound/missing/invalid_type or
-  /// LoadBalance.
+  /// Returns null when primaryGroup is unbound/missing/invalid_type, or when
+  /// the chain ends at a group: LoadBalance uses several exits, and an
+  /// automatic group has none before the core chose.
   String? get exitNode {
     final g = primaryGroup;
     if (g == null) {
@@ -275,8 +282,8 @@ extension V3Home on V3Controller {
           .firstOrNull
           ?.key;
     }
-    final chain = chainOf(g.name);
-    return chain.isEmpty ? null : chain.last;
+    final last = chainOf(g.name).lastOrNull;
+    return _groupsByName.containsKey(last) ? null : last;
   }
 
   /// Selects a single direct member of [groupName] via native Mihomo API

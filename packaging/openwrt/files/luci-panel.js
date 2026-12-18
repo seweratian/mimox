@@ -42,6 +42,8 @@ mx.strings({
 	'内置': 'Built-in',
 	'节点': 'Node',
 	'连接后由内核自动选择': 'Chosen by the core once connected',
+	'负载均衡 · 多个出口': 'Load balance · several exits',
+	'主组「{0}」已失效': 'The primary group “{0}” is no longer valid',
 	'当前：{0}': 'Current: {0}',
 	'停止测速': 'Stop testing',
 	'每次最多测 {0} 个，先测没测过的': 'Tests up to {0} at a time, untested ones first',
@@ -160,10 +162,16 @@ function model(s) {
 	// else the target of the first MATCH rule, which only the compiled
 	// preview knows. That is read once per deployment.
 	function findPrimary(view) {
-		var bound = s.profiles.filter(function(p) { return p.id === view.profile; })[0];
+		var bound = (s.profiles.filter(function(p) { return p.id === view.profile; })[0] || {}).primaryGroup;
+		m.lost = '';
 		if (!view.groups) return Promise.resolve('');
 		if (s.settings && s.settings.mode === 'global') return Promise.resolve('GLOBAL');
-		if (bound && bound.primaryGroup) return Promise.resolve(bound.primaryGroup);
+		if (bound) {
+			// An update can remove or retype the bound group; only a Selector counts.
+			if (view.groups.some(function(g) { return g.name === bound && g.type === 'Selector'; })) return Promise.resolve(bound);
+			m.lost = bound;
+			return Promise.resolve('');
+		}
 		if (!view.running) return Promise.resolve(view.primary || '');
 		if (!s.settings) return Promise.resolve('');
 		if (!(deployment in auto))
@@ -181,6 +189,12 @@ function model(s) {
 			g = m.group(next);
 		}
 		return out;
+	};
+	// exit is the node in use. There is none while the chain ends at a group:
+	// load balancing uses several, an automatic group chooses once connected.
+	m.exit = function() {
+		var last = m.chain().pop();
+		return last && !m.group(last) ? last : undefined;
 	};
 	// leaves are the nodes the primary group can reach.
 	m.leaves = function() {
@@ -218,7 +232,7 @@ function home(s, m, pick, openProfiles) {
 	var planet = globe.create(canvas, pick);
 
 	function update() {
-		var chain = m.chain(), exit = chain[chain.length - 1], on = s.running(), places = new Map(), unknown = 0;
+		var chain = m.chain(), exit = m.exit(), on = s.running(), places = new Map(), unknown = 0;
 		m.leaves().forEach(function(name) {
 			var r = globe.regionOf(name), ms = m.delays.get(name);
 			if (!r) { unknown++; return; }
@@ -241,9 +255,10 @@ function home(s, m, pick, openProfiles) {
 		}).concat(unknown ? [ E('button', { 'type': 'button', 'click': function() { pick('?'); } }, [ tr('未识别地区') + ' ' + unknown ]) ] : []));
 
 		var unbound = m.view && m.view.groups && m.view.groups.length && !m.group(m.primary);
-		node.textContent = exit || (m.view && m.view.groups && m.group(m.primary) ? tr('连接后由内核自动选择')
-			: tr(unbound ? '未绑定首页主组' : '连接后显示'));
-		path.textContent = exit ? [ m.primary ].concat(chain.slice(0, -1)).join(' → ') : unbound ? tr('在「代理」页查看各个策略组') : '';
+		var end = m.group(chain[chain.length - 1] || m.primary);
+		node.textContent = exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
+			: unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '未绑定首页主组' : '连接后显示'));
+		path.textContent = end || exit ? [ m.primary ].concat(exit ? chain.slice(0, -1) : chain).join(' → ') : unbound ? tr('在「代理」页查看各个策略组') : '';
 	}
 	m.listen(update);
 
