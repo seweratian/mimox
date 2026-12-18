@@ -79,4 +79,16 @@ func TestTryXrayMovesOnlyAnAutomaticNodeThatXrayReaches(t *testing.T) {
 	if got := nodeOf(t, s, edited.NodeID).Engine; got != "mihomo" {
 		t.Fatalf("engine = %s", got)
 	}
+
+	// Only mihomo dials through a front, so no test says anything about a
+	// front: a node behind one is not tried, nor moved when it gets one.
+	fronted := create("Fronted")
+	set(fronted, map[string]any{"userPatch": map[string]any{"dialer-proxy": "Pinned"}})
+	try(fronted, 0, false)
+	late := create("Late")
+	probe.during = func() { set(late, map[string]any{"userPatch": map[string]any{"dialer-proxy": "Pinned"}}) }
+	try(late, 1, false)
+	if got := nodeOf(t, s, late.NodeID).Engine; got != "auto" {
+		t.Fatalf("engine = %s", got)
+	}
 }

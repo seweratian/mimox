@@ -11,8 +11,12 @@ import java.util.concurrent.TimeUnit
 internal object OfflineProbe {
     private val children = Semaphore(2)
 
-    fun run(input: String, output: String, binary: String, config: String, port: Int) {
-        if (config.isEmpty()) return measure(input, output)
+    fun run(input: String, output: String, binary: String, config: String, port: Int) =
+        run(binary, config, port) { check(NativeCore.nativeCall(input, output) == null) }
+
+    /** Runs [measure] while a sidecar of its own listens on [port]; no [config] needs none. */
+    fun run(binary: String, config: String, port: Int, measure: () -> Unit) {
+        if (config.isEmpty()) return measure()
         require(port in 1..65535)
         children.acquire()
         try {
@@ -32,7 +36,7 @@ internal object OfflineProbe {
                         Thread.sleep(20)
                     }
                 }
-                measure(input, output)
+                measure()
             } finally {
                 child.destroyForcibly()
                 child.waitFor(2, TimeUnit.SECONDS)
@@ -40,9 +44,5 @@ internal object OfflineProbe {
         } finally {
             children.release()
         }
-    }
-
-    private fun measure(input: String, output: String) {
-        check(NativeCore.nativeCall(input, output) == null)
     }
 }
