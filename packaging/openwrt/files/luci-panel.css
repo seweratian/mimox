@@ -1,0 +1,185 @@
+/* The full-screen MimoX panel. It builds on luci-mimox.css and the layout of
+ * the desktop client (docs/UI.md): a sidebar, on phones a bottom bar. No
+ * shadows over moving parts and no blur, to stay light on old devices. */
+
+/* The LuCI theme's page stays loaded but hidden; its dialogs still show. */
+body.mxp-open {
+	display: block !important;
+	width: auto !important;
+	max-width: none !important;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+body.mxp-open > :not(.mxp):not(#modal_overlay) { display: none !important; }
+
+.mimox.mxp {
+	--mx-bg: #F2F4FA;
+	display: grid;
+	grid-template-columns: 220px minmax(0, 1fr);
+	max-width: none;
+	min-height: 100vh;
+	background: var(--mx-bg);
+	text-align: left;
+}
+.mimox.mxp.mx-dark { --mx-bg: #080B16; }
+.mimox.mxp [hidden] { display: none; }
+.mimox.mxp main { min-width: 0; margin: 0; padding: 22px 26px; }
+.mimox.mxp section { max-width: 1240px; margin: 0 auto; padding: 0; }
+.mimox.mxp h2 { margin: 0 0 16px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--mx-text); font-size: 24px; font-weight: 800; letter-spacing: -.5px; line-height: 1.3; }
+.mimox.mxp :focus-visible { outline: 2px solid var(--mx-primary); outline-offset: 2px; }
+
+/* Argon gives buttons a fixed height. */
+.mimox.mxp .btn,
+.mimox.mxp button:not(.mx-switch) { height: auto; }
+
+/* Navigation */
+.mimox.mxp nav {
+	position: sticky;
+	top: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	height: 100vh;
+	margin: 0;
+	padding: 18px 12px;
+	border: 0;
+	border-right: 1px solid var(--mx-border);
+	background: var(--mx-panel);
+}
+.mimox .mxp-brand { display: flex; align-items: center; gap: 12px; margin: 0 6px 16px; font-size: 20px; }
+.mimox .mxp-brand .mx-logo { width: 38px; height: 38px; border-radius: 12px; font-size: 18px; }
+.mimox.mxp nav a {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 11px 14px;
+	border-radius: 14px;
+	color: var(--mx-muted);
+	font-weight: 600;
+	text-decoration: none;
+}
+.mimox.mxp nav a:hover { background: var(--mx-high); color: var(--mx-text); }
+.mimox.mxp nav a[aria-current="page"] { background: var(--mx-accent); color: #fff; }
+.mimox.mxp nav .mxp-back { margin-top: auto; }
+.mimox .mxp-icon { display: flex; flex: none; }
+
+/* Home: always dark space behind the globe, as in the app. */
+.mimox .mxp-home { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
+.mimox .mxp-earth {
+	position: relative;
+	overflow: hidden;
+	border: 1px solid #222737;
+	border-radius: 20px;
+	background: radial-gradient(circle at 50% 45%, #10173A 0%, #05070D 70%);
+	color: #E8EBF5;
+}
+.mimox .mxp-earth canvas { display: block; width: 100%; height: clamp(300px, calc(100vh - 210px), 680px); cursor: grab; touch-action: pan-y; }
+.mimox .mxp-earth canvas:active { cursor: grabbing; }
+.mimox .mxp-exit { position: absolute; top: 18px; left: 20px; right: 20px; display: flex; flex-direction: column; pointer-events: none; }
+.mimox .mxp-exit span, .mimox .mxp-exit small { color: #A3A9C2; font-size: 12.5px; }
+.mimox .mxp-exit strong { font-size: 18px; overflow-wrap: anywhere; }
+.mimox .mxp-chips { display: flex; gap: 8px; padding: 0 16px 16px; overflow-x: auto; scrollbar-width: thin; }
+.mimox .mxp-chips button { flex: none; min-height: 32px; padding: 4px 12px; border: 1px solid #2B3250; border-radius: 999px; background: #12182E; color: #E8EBF5; font-size: 12.5px; }
+.mimox .mxp-chips button[aria-pressed="true"] { border-color: transparent; background: var(--mx-accent); color: #fff; }
+.mimox .mxp-rates { display: flex; gap: 28px; margin: 0 0 10px; }
+.mimox .mxp-rates > span { min-width: 110px; }
+.mimox .mxp-rates small, .mimox .mxp-rate .mx-head small { color: var(--mx-muted); }
+.mimox .mxp-rate small { flex: none; width: auto; white-space: nowrap; }
+.mimox .mxp-rates small { display: block; }
+.mimox .mxp-rates small::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #7C5CFF; }
+.mimox .mxp-rates .mxp-down small::before { background: #22D3EE; }
+.mimox .mxp-rates strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.mimox .mxp-rate canvas { display: block; width: 100%; height: 90px; }
+
+/* Proxies */
+.mimox .mxp-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.mimox .mxp-bar input { flex: 1 1 200px; }
+.mimox .mxp-group { padding: 0; margin: 0 0 12px; }
+.mimox .mxp-group .mxp-fold {
+	display: flex;
+	justify-content: space-between;
+	width: 100%;
+	padding: 14px 18px;
+	border: 0;
+	border-radius: 20px;
+	background: none;
+	color: var(--mx-text) !important;
+	text-align: left;
+	white-space: normal;
+}
+.mimox .mxp-fold > span { min-width: 0; overflow-wrap: anywhere; }
+.mimox .mxp-fold strong { display: block; font-size: 15.5px; }
+.mimox .mxp-fold small { color: var(--mx-muted); font-weight: 400; }
+.mimox .mxp-fold > small::after { content: "▾"; display: inline-block; margin-left: 8px; }
+.mimox .mxp-fold[aria-expanded="true"] > small::after { transform: rotate(180deg); }
+.mimox .mxp-body { padding: 0 14px 14px; }
+.mimox .mxp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 10px 0; }
+.mimox .mxp-tile {
+	position: relative;
+	min-width: 0;
+	border: 1px solid transparent;
+	border-radius: 14px;
+	background: var(--mx-high);
+	content-visibility: auto;
+	contain-intrinsic-size: auto 62px;
+}
+.mimox .mxp-tile.on { border-color: var(--mx-primary); background: var(--mx-soft); }
+.mimox .mxp-tile > :first-child {
+	display: block;
+	width: 100%;
+	min-height: 60px;
+	padding: 9px 12px;
+	border: 0;
+	border-radius: 13px;
+	background: none;
+	color: var(--mx-text) !important;
+	text-align: left;
+}
+.mimox .mxp-tile > button:first-child:hover { background: var(--mx-soft); }
+.mimox .mxp-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.mimox .mxp-tile.on .mxp-name { font-weight: 700; }
+.mimox .mxp-tile small { color: var(--mx-muted); font-size: 12px; font-weight: 400; }
+.mimox .mxp-tile .mxp-pill { position: absolute; right: 8px; bottom: 7px; min-height: 24px; padding: 1px 9px; border-radius: 999px; font-size: 12px; }
+
+/* Subscriptions and settings */
+.mimox .mxp-facts { flex: 1 1 100%; overflow-wrap: anywhere; }
+.mimox .mxp-quota { flex: 1 1 100%; height: 5px; border-radius: 3px; overflow: hidden; background: var(--mx-border); }
+.mimox .mxp-quota i { display: block; height: 100%; background: var(--mx-accent); }
+.mimox .mxp-settings { columns: 2 420px; column-gap: 16px; }
+.mimox .mxp-settings .mx-card { break-inside: avoid; }
+
+.mimox .mxp-toasts { position: fixed; right: 18px; bottom: 18px; z-index: 10; width: min(420px, calc(100vw - 36px)); }
+.mimox .mxp-toasts > div { margin-top: 8px; padding: 14px 16px; border: 1px solid var(--mx-bad); border-radius: 14px; background: var(--mx-panel); overflow-wrap: anywhere; }
+.mimox .mxp-toasts p { margin: 0 0 8px; }
+.mimox .mxp-toasts .btn { margin-top: 8px; }
+
+@media (max-width: 1000px) {
+	.mimox .mxp-home { grid-template-columns: minmax(0, 1fr); }
+	.mimox .mxp-earth canvas { height: 340px; }
+}
+/* Phones: a bottom bar; the way back is at its end. */
+@media (max-width: 720px) {
+	.mimox.mxp { display: block; }
+	.mimox.mxp main { padding: 14px 12px calc(84px + env(safe-area-inset-bottom)); }
+	.mimox.mxp h2 { margin: 0 4px 10px; font-size: 22px; }
+	.mimox.mxp nav {
+		position: fixed;
+		top: auto;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		z-index: 5;
+		flex-direction: row;
+		gap: 2px;
+		height: auto;
+		padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+		border: 0;
+		border-top: 1px solid var(--mx-border);
+	}
+	.mimox .mxp-brand { display: none; }
+	.mimox.mxp nav a { flex: 1 1 0; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 2px; font-size: 11px; white-space: nowrap; }
+	.mimox.mxp nav .mxp-back { margin: 0; }
+	.mimox .mxp-earth canvas { height: 300px; }
+	.mimox .mxp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.mimox .mxp-toasts { right: 12px; bottom: calc(80px + env(safe-area-inset-bottom)); }
+}

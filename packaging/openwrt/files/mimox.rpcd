@@ -95,6 +95,7 @@ list)
 		"inspect": {},
 		"profiles": {},
 		"proxies": {},
+		"traffic": {},
 		"import": { "url": "str" },
 		"refresh": { "profile": "str" },
 		"start": { "profile": "str", "gateway": false },
@@ -127,6 +128,7 @@ call)
 	inspect) ctl session inspect --json ;;
 	profiles) ctl profile list ;;
 	proxies) ctl session proxies ;;
+	traffic) ctl session traffic --json ;;
 	import)
 		json_get_var url url
 		is_url "$url" || fail "url must be an http or https link"

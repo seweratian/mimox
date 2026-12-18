@@ -1,14 +1,15 @@
 <!DOCTYPE html>
 <!--
-Off-router preview of the MimoX LuCI page (not part of any package).
+Off-router preview of the MimoX LuCI pages (not part of any package).
 Serve the repository root over HTTP and open
   /packaging/openwrt/preview/index.html?theme=bootstrap&mode=light&state=idle
-theme: bootstrap | argon; mode: light | dark;
+page: status (the simple page) | panel; theme: bootstrap | argon;
+mode: light | dark;
 state: idle | active | gateway | remote | error | noremote | readonly | empty |
-offline. Run router.down = false in the console to bring the service back;
+offline | many (600 nodes) | hostile (HTML in names). Run router.down = false in the console to bring the service back;
 bar=0 hides the preview bar.
-The real view (files/luci-status.js) runs against a mocked rpc / ui / poll
-layer with sample data; the theme stylesheets come from the upstream repos.
+The real files (files/luci-*.js) run against a mocked rpc / ui / poll layer
+with sample data, and window.previewCalls lists every rpc call; the theme stylesheets come from the upstream repos.
 -->
 <html lang="en">
 <head>
@@ -43,7 +44,7 @@ layer with sample data; the theme stylesheets come from the upstream repos.
 		document.documentElement.setAttribute('data-darkmode', mode === 'dark' ? 'true' : 'false');
 	if (theme === 'argon')
 		document.documentElement.setAttribute('data-argon-mode', mode);
-	window.PREVIEW = { theme: theme, mode: mode, state: state };
+	window.PREVIEW = { theme: theme, mode: mode, state: state, page: q.get('page') || 'status' };
 })();
 </script>
 <div id="shell"></div>
@@ -66,9 +67,9 @@ layer with sample data; the theme stylesheets come from the upstream repos.
 		q.set(k, v);
 		return '<a href="?' + q + '">' + v + '</a>';
 	}
-	bar.innerHTML = [ 'bootstrap', 'argon' ].map(function(v) { return link('theme', v); }).join('') + ' | ' +
+	bar.innerHTML = [ 'status', 'panel' ].map(function(v) { return link('page', v); }).join('') + ' | ' + [ 'bootstrap', 'argon' ].map(function(v) { return link('theme', v); }).join('') + ' | ' +
 		[ 'light', 'dark' ].map(function(v) { return link('mode', v); }).join('') + ' | ' +
-		[ 'idle', 'active', 'gateway', 'remote', 'error', 'noremote', 'readonly', 'empty', 'offline' ].map(function(v) { return link('state', v); }).join('');
+		[ 'idle', 'active', 'gateway', 'remote', 'error', 'noremote', 'readonly', 'empty', 'offline', 'many', 'hostile' ].map(function(v) { return link('state', v); }).join('');
 })();
 
 // --- Minimal LuCI runtime: E(), _(), L, rpc, ui, poll, view ---------------
@@ -97,7 +98,12 @@ function _(s) { return s; }
 var L = {
 	env: { cgi_base: '/cgi-bin' },
 	bind: function(fn, self) { return fn.bind(self); },
-	resource: function(path) { return path === 'view/mimox/mimox.css' ? '../files/luci-mimox.css' : path; }
+	resource: function(path) { return path.replace('view/mimox/', '../files/luci-'); },
+	url: function(path) {
+		var q = new URLSearchParams(location.search);
+		q.set('page', /panel$/.test(path) ? 'panel' : 'status');
+		return '?' + q;
+	}
 };
 var ui = {
 	addNotification: function(title, children, type) {
@@ -148,6 +154,18 @@ var groups = {
 	],
 	nodes: [ { name: '🇭🇰 Hong Kong 01' }, { name: '🇯🇵 Tokyo 02' }, { name: '🇸🇬 Singapore 01' }, { name: '🇺🇸 Los Angeles' } ]
 };
+if (S === 'many' || S === 'hostile') {
+	var names = S === 'many' ? Array.from({ length: 600 }, function(_, i) {
+		return [ '香港', '日本 Tokyo', 'SG', 'US-LA', '德国', '🇬🇧 London', '台湾', 'relay' ][i % 8] + ' ' + (i + 1);
+	}) : [ '<img src=x onerror="window.hacked=1"> HK', '<b>bold</b> JP', '"quoted" & <script>window.hacked=1</' + 'script>' ];
+	groups.nodes = names.map(function(n) { return { name: n }; });
+	groups.policyGroups = [
+		{ name: S === 'many' ? 'Proxy' : '<i>Proxy</i>', type: 'Selector', current: names[0], options: [ 'Auto' ].concat(names) },
+		{ name: 'Auto', type: 'URLTest', current: names[1], options: names }
+	];
+}
+groups.primaryGroup = groups.policyGroups[0].name;
+groups.primaryGroupStatus = 'auto';
 var tokens = S === 'remote' ? [
 	{ id: 't1', name: 'Pixel 9', role: 'admin', createdAt: '2026-12-02T09:14:00Z' },
 	{ id: 't2', name: 'Living-room laptop', role: 'operator', createdAt: '2026-12-10T20:41:00Z' },
@@ -158,21 +176,36 @@ var write = acl.readonly ? [] : [ 'import', 'refresh', 'start', 'switch', 'stop'
 	'settings', 'settings_set', 'detail', 'groups', 'archive', 'delay', 'backup_prepare', 'backup_export', 'backup_import' ];
 if (acl.remote) write = write.concat([ 'remote_status', 'remote_tokens', 'remote_pair', 'remote_revoke' ]);
 var imported = [];
-var allowed = new Set([ 'inspect', 'profiles', 'proxies' ].concat(write));
+var allowed = new Set([ 'inspect', 'profiles', 'proxies', 'traffic' ].concat(write));
 
 var calls = window.previewCalls = [];
 function handle(method, args) {
 	if (!allowed.has(method)) return Promise.reject(new Error('Access denied'));
-	calls.push([ method ].concat(args));
+	calls.push(Object.assign([ method ].concat(args), { at: performance.now() }));
 	if (router.down) return Promise.resolve({ error: 'mimoxctl: Get "http://mimoxd/v1": dial unix /etc/mimox/mimoxd.sock: connect: no such file or directory' });
 	var ok = function(v) { return Promise.resolve({ result: v }); };
 	var fail = function(e) { return Promise.resolve({ error: e }); };
 	switch (method) {
 	case 'inspect': return ok(inspect());
-	case 'profiles': return ok(S === 'empty' ? imported : [ { id: '1', name: 'Home subscription' }, { id: '2', name: 'Travel (Clash YAML)' } ]);
+	case 'profiles': return ok(S === 'empty' ? imported : [
+		{ id: '1', name: 'Home subscription', nodeCount: 48, lastUpdatedAt: '1765972800000', lastError: '',
+			infoUpload: '8589934592', infoDownload: '64424509440', infoTotal: '214748364800', infoExpire: '1798675200' },
+		{ id: '2', name: S === 'hostile' ? '<u>Travel</u>' : 'Travel (Clash YAML)', nodeCount: groups.nodes.length, lastUpdatedAt: '0',
+			lastError: S === 'hostile' ? '<b>HTTP 500</b>' : '', infoTotal: '0', infoExpire: '0' } ]);
 	case 'proxies':
 		if (S === 'error') return fail('mimoxctl: RuntimeQueryFailed: the controller gave no answer <b>untrusted</b>');
-		return ok(groups);
+		// Live answers name no primary group and end with GLOBAL.
+		return ok({ deploymentId: 'dep-' + router.profile, groups: groups.policyGroups.concat({ name: 'GLOBAL', type: 'Selector',
+			current: 'DIRECT', options: [ 'DIRECT', 'REJECT' ].concat(groups.nodes.map(function(n) { return n.name; })) }) });
+	case 'traffic':
+		if (router.status === 'Idle') return fail('mimoxctl: SessionInactive: no active session');
+		if (router.noRate) return fail('mimoxctl: RuntimeQueryFailed: the controller gave no answer');
+		var t = performance.now() / 4000;
+		return new Promise(function(done) {
+			setTimeout(function() {
+				done({ result: { deploymentId: 'dep-' + router.profile, up: Math.round(90000 * (1.2 + Math.sin(t * 2))), down: Math.round(3e6 * (1.3 + Math.sin(t))) } });
+			}, 1000);
+		});
 	case 'groups': return ok(groups);
 	case 'import':
 		if (!/^https?:/.test(args[0])) return fail('url must be an http or https link');
@@ -212,8 +245,23 @@ var rpc = {
 };
 var view = { extend: function(proto) { return proto; } };
 
-themeReady.then(function() { return fetch('../files/luci-status.js'); }).then(function(r) { return r.text(); }).then(function(src) {
-	var v = new Function('view', 'rpc', 'ui', 'poll', 'E', '_', 'L', src)(view, rpc, ui, poll, E, _, L);
+// load runs a module as LuCI does: its 'require' lines become arguments.
+var baseclass = { extend: function(proto) { return proto; } };
+var modules = { view: view, rpc: rpc, ui: ui, poll: poll, baseclass: baseclass };
+function load(name) {
+	if (modules[name]) return Promise.resolve(modules[name]);
+	return modules[name] = fetch(name.replace('view.mimox.', '../files/luci-') + '.js').then(function(r) { return r.text(); }).then(function(src) {
+		var names = [], uses = [];
+		src.replace(/^'require (\S+?)(?: as (\w+))?';$/gm, function(_, module, as) {
+			uses.push(load(module));
+			names.push(as || module);
+		});
+		return Promise.all(uses).then(function(deps) {
+			return Function.apply(null, names.concat('E', '_', 'L', src)).apply(null, deps.concat([ E, _, L ]));
+		});
+	});
+}
+themeReady.then(function() { return load('view.mimox.' + PREVIEW.page); }).then(function(v) {
 	return v.load().then(function(data) {
 		document.getElementById('view').appendChild(v.render(data));
 	});

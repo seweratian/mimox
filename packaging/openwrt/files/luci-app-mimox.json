@@ -3,7 +3,7 @@
 		"description": "View MimoX status, profiles and proxy groups",
 		"read": {
 			"ubus": {
-				"mimox": [ "inspect", "profiles", "proxies" ]
+				"mimox": [ "inspect", "profiles", "proxies", "traffic" ]
 			},
 			"uci": [ "mimox" ]
 		}

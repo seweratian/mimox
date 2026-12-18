@@ -47,6 +47,7 @@
 .mimox .mx-tabs button { border-color: transparent; background: transparent; color: var(--mx-muted); }
 .mimox .mx-tabs button:hover { background: var(--mx-high); color: var(--mx-text); }
 .mimox .mx-tabs button[aria-current="page"] { background: var(--mx-accent); color: #fff; }
+.mimox .mx-tabs .mx-full { margin-left: auto; }
 
 /* Cards: thin border and large radius, no shadow. */
 .mimox .mx-card {

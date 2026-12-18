@@ -27,7 +27,7 @@ for json in "$here/files/luci-app-mimox.json" "$here/files/luci-menu.json"; do
 done
 
 # Every ubus method granted by the ACL must exist in the bridge, and back.
-python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" "$here/files/luci-status.js" <<'PY' || status=1
+python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" "$here/files/luci-common.js" <<'PY' || status=1
 import json, re, sys
 acl = json.load(open(sys.argv[1], encoding="utf-8"))
 granted = {m for group in acl.values() for mode in ("read", "write")
@@ -43,18 +43,43 @@ if missing:
 print("acl ok: %d methods" % len(granted))
 PY
 
-# The LuCI page is Chinese with an English table: each Chinese text needs an
-# entry, and each entry a use.
-python3 - "$here/files/luci-status.js" <<'PY' || status=1
+# The LuCI pages are Chinese with an English table in common.js and one for
+# the panel's own texts: each Chinese text needs an entry its page can see,
+# and each entry a use.
+python3 - "$here/files" <<'PY' || status=1
 import re, sys
-view = open(sys.argv[1], encoding="utf-8").read()
-table, code = view.split("var en = {", 1)[1].split("// End of the language table.", 1)
-keys = re.findall(r"^\t'([^']+)': ['\"]", table, re.M)
-used = {t for t in re.findall(r"'([^'\n]*)'", re.sub(r"^\s*//.*", "", code, flags=re.M)) if re.search("[\u4e00-\u9fff]", t)}
-if len(keys) != len(set(keys)) or set(keys) != used:
-    sys.exit("LuCI language table differs from the page: %s" % sorted(set(keys) ^ used))
-print("language table ok: %d texts" % len(keys))
+def read(name, start=None):
+    page = open("%s/luci-%s.js" % (sys.argv[1], name), encoding="utf-8").read()
+    table, code = page.split(start, 1)[1].split("// End of the language table.", 1) if start else ("", page)
+    keys = re.findall(r"^\t'([^']+)': ['\"]", table, re.M)
+    texts = re.findall(r"'([^'\n]*)'", re.sub(r"^\s*//.*", "", code, flags=re.M))
+    return keys, {t for t in texts if re.search("[\u4e00-\u9fff]", t)}
+shared, common = read("common", "var en = {")
+own, panel = read("panel", "mx.strings({")
+_, simple = read("status")
+keys = shared + own
+wrong = (common | simple) - set(shared) | panel - set(keys) | set(keys) - common - simple - panel
+if wrong or len(keys) != len(set(keys)):
+    sys.exit("LuCI language tables differ from the pages: %s" % sorted(wrong))
+print("language tables ok: %d shared texts, %d of the panel" % (len(shared), len(own)))
 PY
+
+# The globe's land and region rules come from the app's Dart source. A
+# Windows checkout may have CRLF line ends.
+if [ "$(python3 "$here/earth_data.py")" = "$(tr -d '\r' < "$here/files/luci-earth.js")" ]; then
+	echo "globe data ok"
+else
+	echo "luci-earth.js differs from lib/ui/earth: run earth_data.py" >&2
+	status=1
+fi
+
+# Every LuCI file is installed under the name its users ask for.
+for file in common.js status.js panel.js globe.js earth.js mimox.css panel.css; do
+	grep -q "files/luci-$file \$(1)/www/luci-static/resources/view/mimox/$file\$" "$here/luci-app-mimox/Makefile" || {
+		echo "luci-app-mimox does not install luci-$file" >&2
+		status=1
+	}
+done
 
 # Backups stage in the root-only /var/run/mimox/backup, never world-writable
 # /tmp, and the LuCI file ACL names that one file only.
@@ -78,7 +103,9 @@ print("backup path ok: %s" % want)
 PY
 
 if command -v node >/dev/null 2>&1; then
-	node --check "$here/files/luci-status.js" && echo "node --check ok: luci-status.js" || status=1
+	for file in common status panel globe earth; do
+		node --check "$here/files/luci-$file.js" && echo "node --check ok: luci-$file.js" || status=1
+	done
 fi
 
 out=$(mktemp -d)

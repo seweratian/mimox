@@ -9,5 +9,14 @@
 		"depends": {
 			"acl": [ "luci-app-mimox" ]
 		}
+	},
+	"admin/services/mimox/panel": {
+		"action": {
+			"type": "view",
+			"path": "mimox/panel"
+		},
+		"depends": {
+			"acl": [ "luci-app-mimox" ]
+		}
 	}
 }
