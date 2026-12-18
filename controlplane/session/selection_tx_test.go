@@ -664,3 +664,21 @@ func TestAPathThatFailsHalfwayKeepsTheIdentityOfWhatItSet(t *testing.T) {
 		t.Fatalf("after the half path: %+v %+v", got, active.Selections)
 	}
 }
+
+// A reconcile that applies one waiting choice and fails on the next runs the
+// first one: it keeps the provider it waited for.
+func TestAReconcileThatFailsHalfwayKeepsTheIdentityOfWhatItApplied(t *testing.T) {
+	f := &fakeEngine{types: map[string]string{"Region": "Selector"}}
+	c := openRuntime(t, f)
+	gen := startTx(t, c).Generation
+	f.reconcile = func() (ActivateResult, error) {
+		if err := f.Select(t.Context(), "Main", "JP"); err != nil {
+			return ActivateResult{}, err
+		}
+		return ActivateResult{AppliedSelections: map[string]SelectionIntent{"Main": jpFromA}}, errors.New("Region refused")
+	}
+	got := execute(t, c, txCommand("reconcile_providers", "reconcile", gen, Payload{}))
+	if active := c.readState().Active; got.Status != Failed || got.Failure.Code != "ProviderReconcileFailed" || active.Selections["Main"] != jpFromA {
+		t.Fatalf("after the failed reconcile: %+v %+v", got, active.Selections)
+	}
+}

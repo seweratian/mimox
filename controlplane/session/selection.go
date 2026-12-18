@@ -466,10 +466,10 @@ func (c *Coordinator) settleSelection(op *operation, live func(*Deployment) outc
 func (c *Coordinator) reconcileProviders(op *operation) outcome {
 	live := c.liveOutcome(op.ctx)
 	replayed, err := c.driver.ReconcileProviders(op.ctx, *op.before)
-	var desired *Deployment
+	// A replay that failed still reports the choices it applied before that.
+	desired := copyDeployment(op.before)
+	maps.Copy(desired.Selections, replayed.AppliedSelections)
 	if err == nil {
-		desired = copyDeployment(op.before)
-		maps.Copy(desired.Selections, replayed.AppliedSelections)
 		desired.SelectionWarnings = replayed.Warnings
 		var actual *Deployment
 		changed := make([]string, 0, len(replayed.AppliedSelections))
