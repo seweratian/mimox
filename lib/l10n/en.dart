@@ -190,6 +190,7 @@ const en = <String, String>{
   '特权流量接管': 'Privileged capture',
   '全局 TUN': 'Full TUN',
   '仅规则进程 TUN': 'Rule-only TUN',
+  '进程 TUN': 'App TUN',
   '进程代理 (NDIS)': 'Process proxy (NDIS)',
   '服务状态：已连接（协议 v{0}）': 'Service: connected (protocol v{0})',
   '服务状态：不可用（{0}）': 'Service: unavailable ({0})',

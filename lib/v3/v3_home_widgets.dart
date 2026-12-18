@@ -838,15 +838,15 @@ class V3TakeoverModes extends StatelessWidget {
                 ? Border.all(color: want ? Colors.transparent : m.border)
                 : null,
           ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.fade,
-            softWrap: false,
-            style: TextStyle(
-              fontSize: dense ? 11 : 13,
-              fontWeight: FontWeight.w700,
-              color: want ? (active ? Colors.white : cs.primary) : m.muted,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: dense ? 11 : 13,
+                fontWeight: FontWeight.w700,
+                color: want ? (active ? Colors.white : cs.primary) : m.muted,
+              ),
             ),
           ),
         ),
@@ -893,7 +893,7 @@ class V3TakeoverModes extends StatelessWidget {
             Expanded(
               child: pill(
                 'proc',
-                !c.canProxify && c.canTun ? tr('仅规则进程 TUN') : tr('进程'),
+                !c.canProxify && c.canTun ? tr('进程 TUN') : tr('进程'),
                 procWant,
                 procOn,
                 tap(procWant, procMode, isProcess: true),

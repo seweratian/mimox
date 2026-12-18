@@ -26,7 +26,7 @@ for _ in $(seq 60); do
 done
 echo "$status"
 grep -q 'tun true' <<<"$status"
-sleep 5 # let the first pages draw
+sleep 15 # let the home page draw, in software on CI
 if [ "$(uname)" = Darwin ]; then
   screencapture -x "$shot"
 else

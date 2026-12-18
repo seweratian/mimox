@@ -774,7 +774,7 @@ class _NavItemState extends State<_NavItem> {
                 const SizedBox(width: 12),
                 AnimatedDefaultTextStyle(
                   duration: const Duration(milliseconds: 200),
-                  style: TextStyle(
+                  style: DefaultTextStyle.of(context).style.copyWith(
                     fontSize: 14,
                     fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
                     color: sel ? cs.onSurface : m.muted,
