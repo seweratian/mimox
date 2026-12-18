@@ -43,6 +43,8 @@ mx.strings({
 	'节点': 'Node',
 	'连接后由内核自动选择': 'Chosen by the core once connected',
 	'负载均衡 · 多个出口': 'Load balance · several exits',
+	'直连 · 不经过节点': 'Direct · no node in use',
+	'暂时读不到主组，稍后重试': 'The primary group cannot be read right now; trying again later',
 	'主组「{0}」已失效': 'The primary group “{0}” is no longer valid',
 	'当前：{0}': 'Current: {0}',
 	'停止测速': 'Stop testing',
@@ -133,7 +135,8 @@ function model(s) {
 			m.view = m.error = null;
 			tell('view');
 		}
-		return s.groups().then(function(view) {
+		return Promise.all([ s.groups(), s.readSettings() ]).then(function(read) {
+			var view = read[0];
 			if (mine !== revision) return;
 			// An updated profile that does not run: a name can be another server.
 			if (plan && view.plan !== plan) forget();
@@ -142,7 +145,8 @@ function model(s) {
 			m.error = null;
 			return findPrimary(view).then(function(name) {
 				if (mine !== revision) return;
-				m.primary = name;
+				m.primary = name || '';
+				m.unread = name === null;
 				tell('view');
 			});
 		}).catch(function(e) {
@@ -160,7 +164,8 @@ function model(s) {
 
 	// The primary group as in the app: GLOBAL in global mode, the bound one,
 	// else the target of the first MATCH rule, which only the compiled
-	// preview knows. That is read once per deployment.
+	// preview knows. That is read once per deployment; null is a failed read,
+	// which the next load tries again.
 	function findPrimary(view) {
 		var bound = (s.profiles.filter(function(p) { return p.id === view.profile; })[0] || {}).primaryGroup;
 		m.lost = '';
@@ -174,9 +179,13 @@ function model(s) {
 		}
 		if (!view.running) return Promise.resolve(view.primary || '');
 		if (!s.settings) return Promise.resolve('');
-		if (!(deployment in auto))
-			auto[deployment] = s.primaryOf(view.profile).catch(function() { return ''; });
-		return auto[deployment];
+		var of = deployment;
+		if (!(of in auto))
+			auto[of] = s.primaryOf(view.profile).catch(function() {
+				delete auto[of];
+				return null;
+			});
+		return auto[of];
 	}
 
 	// chain follows the current choices from the primary group to the exit.
@@ -190,11 +199,14 @@ function model(s) {
 		}
 		return out;
 	};
-	// exit is the node in use. There is none while the chain ends at a group:
-	// load balancing uses several, an automatic group chooses once connected.
+	// In direct mode the groups keep their choices but carry no traffic.
+	m.direct = function() { return !!s.settings && s.settings.mode === 'direct'; };
+	// exit is the node in use. There is none in direct mode, nor while the
+	// chain ends at a group: load balancing uses several, an automatic group
+	// chooses once connected.
 	m.exit = function() {
 		var last = m.chain().pop();
-		return last && !m.group(last) ? last : undefined;
+		return last && !m.direct() && !m.group(last) ? last : undefined;
 	};
 	// leaves are the nodes the primary group can reach.
 	m.leaves = function() {
@@ -256,9 +268,9 @@ function home(s, m, pick, openProfiles) {
 
 		var unbound = m.view && m.view.groups && m.view.groups.length && !m.group(m.primary);
 		var end = m.group(chain[chain.length - 1] || m.primary);
-		node.textContent = exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
-			: unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '未绑定首页主组' : '连接后显示'));
-		path.textContent = end || exit ? [ m.primary ].concat(exit ? chain.slice(0, -1) : chain).join(' → ') : unbound ? tr('在「代理」页查看各个策略组') : '';
+		node.textContent = m.direct() ? tr('直连 · 不经过节点') : exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
+			: unbound && m.unread ? tr('暂时读不到主组，稍后重试') : unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '未绑定首页主组' : '连接后显示'));
+		path.textContent = m.direct() ? '' : end || exit ? [ m.primary ].concat(exit ? chain.slice(0, -1) : chain).join(' → ') : unbound ? tr('在「代理」页查看各个策略组') : '';
 	}
 	m.listen(update);
 

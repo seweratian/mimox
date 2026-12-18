@@ -595,6 +595,11 @@ function session(d, offline) {
 			});
 	};
 	s.traffic = function() { return callTraffic().then(result); };
+	// readSettings: another client can change the run mode. An account that may
+	// not read the settings has none; a failed read keeps the last ones.
+	s.readSettings = function() {
+		return s.settings ? callSettings().then(result).then(function(now) { s.settings = now; }).catch(function() {}) : Promise.resolve();
+	};
 	// primaryOf: the primary group of a profile as its compiled preview names it.
 	s.primaryOf = function(profile) {
 		return callGroups(profile).then(result).then(function(r) { return r.primary || ''; });

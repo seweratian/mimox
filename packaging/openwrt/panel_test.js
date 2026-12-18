@@ -13,9 +13,11 @@ const mx = new Proxy({
 	delayClass: ms => ms < 0 ? 'bad' : 'good',
 	controls: () => ({ card: node() }), text: node
 }, { get: (o, k) => k in o ? o[k] : () => node() });
+const regions = {};
 const globe = {
 	create: () => ({ set(v) { pins = v.pins; }, active() {} }),
-	regionOf: name => ({ code: name.slice(0, 2), zh: name.slice(0, 2), lat: 0, lon: 0 })
+	// One object per region, as in luci-globe.js.
+	regionOf: name => regions[name.slice(0, 2)] ||= { code: name.slice(0, 2), zh: name.slice(0, 2), lat: 0, lon: 0 }
 };
 const source = fs.readFileSync(path.join(__dirname, 'files', 'luci-panel.js'), 'utf8');
 // E keeps each strong element: the first one of home() is the current node.
@@ -32,7 +34,7 @@ function session(members) {
 		chosen: '1', snap: { deploymentId: 'd1' }, settings: { mode: 'rule' }, profiles: [], probes: {},
 		active: () => s.snap, running: () => true, listen() {},
 		groups: () => Promise.resolve({ profile: s.chosen, running: true, groups: [ { name: 'Main', type: 'Selector', options: members, current: members[0] } ] }),
-		primaryOf: () => Promise.resolve('Main'),
+		readSettings: () => Promise.resolve(), primaryOf: () => Promise.resolve('Main'),
 		measure: (view, name) => new Promise(resolve => { s.probes[name] = resolve; })
 	};
 	return s;
@@ -125,6 +127,53 @@ async function boundGroup() {
 	}
 }
 
+// The exit follows the run mode, also when another client changes it.
+async function runModes() {
+	const s = session([]);
+	let mode = 'rule';
+	s.settings = { mode };
+	s.readSettings = async () => { s.settings = { mode }; };
+	s.groups = () => Promise.resolve({ profile: '1', running: true, groups: [
+		{ name: 'GLOBAL', type: 'Selector', options: [ 'US' ], current: 'US' },
+		{ name: 'Main', type: 'Selector', options: [ 'JP' ], current: 'JP' }
+	] });
+	const m = model(s);
+	shown = [];
+	home(s, m, () => {}, () => {});
+	for (const [ next, exit, text, selected ] of [ [ 'rule', 'JP', 'JP', true ], [ 'direct', undefined, '直连 · 不经过节点', false ],
+		[ 'global', 'US', 'US', true ], [ 'rule', 'JP', 'JP', true ] ]) {
+		mode = next;
+		await m.load();
+		assert.strictEqual(m.exit(), exit, next);
+		assert.strictEqual(shown[0].textContent, text);
+		assert.deepStrictEqual(pins.map(p => p.selected), [ selected ]);
+	}
+}
+
+// A failed read of the primary group is tried again; one that found none is
+// not.
+async function primaryRetry() {
+	const s = session([ 'JP' ]);
+	let reads = 0, answer = () => Promise.reject(new Error('busy'));
+	s.primaryOf = () => { reads++; return answer(); };
+	const m = model(s);
+	shown = [];
+	home(s, m, () => {}, () => {});
+	await settle();
+	assert.deepStrictEqual([ m.primary, shown[0].textContent ], [ '', '暂时读不到主组，稍后重试' ]);
+	answer = () => Promise.resolve('Main');
+	await m.load();
+	assert.deepStrictEqual([ m.primary, shown[0].textContent, reads ], [ 'Main', 'JP', 2 ]);
+	await m.load();
+	assert.strictEqual(reads, 2);
+
+	s.snap = { deploymentId: 'd2' };
+	answer = () => Promise.resolve('');
+	await m.load();
+	await m.load();
+	assert.deepStrictEqual([ m.primary, shown[0].textContent, reads ], [ '', '未绑定首页主组', 3 ]);
+}
+
 async function bestDelay() {
 	const s = session([ 'JP 1', 'JP 2', 'JP 3' ]), m = model(s);
 	const color = async delays => {
@@ -142,4 +191,4 @@ async function bestDelay() {
 	assert.strictEqual(await color([ null, -1, null ]), bad);
 }
 
-lateDelay().then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(bestDelay).then(() => console.log('panel ok'));
+lateDelay().then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(() => console.log('panel ok'));
