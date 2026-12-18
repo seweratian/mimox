@@ -171,6 +171,11 @@ func validCountryCode(code string) string {
 // nodeSpecKey identifies what decides where a node exits: its server, account
 // and transport, as a hash. A name or remark does not count. The summary of an
 // Xray-only node leaves its transport out, so that one is hashed whole.
+//
+// A front proxy does not count either: with dialer-proxy the front only
+// connects to this node, and this node connects to the site, so the exit is
+// its own. The exception is a server address that means another machine from
+// another front, such as a private one; a forced probe corrects that.
 func nodeSpecKey(n catalog.Node) string {
 	if n.MihomoSpec == nil && n.XrayOutbound != nil {
 		hash, err := catalog.XrayHash(n.XrayOutbound)
