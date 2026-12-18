@@ -15,13 +15,24 @@ import (
 // realEngine runs the TUN config in this process (core/engine, TUN allowed).
 type realEngine struct{}
 
+// started runs in the background once the TUN is up, also after a reload,
+// which may have made a new one.
+var started = func() {}
+
 func (realEngine) Start(cfg []byte) error {
-	return engine.Start(engine.Options{HomeDir: dataDir(), AllowConfigTun: true}, cfg)
+	err := engine.Start(engine.Options{HomeDir: dataDir(), AllowConfigTun: true}, cfg)
+	if err == nil {
+		go started()
+	}
+	return err
 }
 func (realEngine) Reload(cfg []byte) error {
 	err := engine.Reload(cfg)
 	if errors.Is(err, engine.ErrEngineStopped) {
 		return fmt.Errorf("%w: %w", msvc.ErrEngineStopped, err)
+	}
+	if err == nil {
+		go started()
 	}
 	return err
 }
