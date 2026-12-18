@@ -91,17 +91,17 @@ func TestNodePlaceByHand(t *testing.T) {
 	if got := places(srv); got != "JP/大阪" {
 		t.Fatal(got)
 	}
-	country := func(want string) {
+	known := func(country, city string) {
 		t.Helper()
 		var preview previewView
 		call(t, srv, "POST", "/v1/compile/preview", ProfileRequest{ProfileID: node.LibraryID}, 200, &preview)
-		if len(preview.Nodes) != 1 || preview.Nodes[0].Country != want {
-			t.Fatalf("%+v, want %q", preview.Nodes, want)
+		if len(preview.Nodes) != 1 || preview.Nodes[0].Country != country || preview.Nodes[0].City != city || (preview.Nodes[0].Lat != 0) != (city != "") {
+			t.Fatalf("%+v, want %q %q", preview.Nodes, country, city)
 		}
 	}
-	srv.runtime = &fakeExitRuntime{country: "KR", exitIP: "203.0.113.7"}
+	srv.runtime = &fakeExitRuntime{country: "KR", exitIP: "203.0.113.7", city: "Seoul", lat: 37.57, lon: 126.98}
 	call(t, srv, "POST", "/v1/nodes/location", map[string]any{"nodeId": node.NodeID, "mode": "exit", "profileId": node.LibraryID}, 200, nil)
-	country("JP") // the user's word counts more than the probe
+	known("JP", "大阪") // the user's word counts more than the probe
 	exported, err := srv.settings.snapshot().export()
 	if err != nil {
 		t.Fatal(err)
@@ -117,9 +117,9 @@ func TestNodePlaceByHand(t *testing.T) {
 	if got := places(srv); got != "/" {
 		t.Fatal(got)
 	}
-	country("KR")
+	known("KR", "Seoul")
 	call(t, srv, "POST", "/v1/nodes/update", map[string]any{"nodeId": node.NodeID, "userPatch": map[string]any{"port": 9443}}, 200, nil)
-	country("") // another server: the probe says nothing about it
+	known("", "") // another server: the probe says nothing about it
 }
 
 func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {

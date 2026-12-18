@@ -23,23 +23,23 @@ func (p nodePlace) valid() bool {
 		(p == nodePlace{Country: p.Country} || validPlace(p.City, p.Lat, p.Lon))
 }
 
-// knownCountry is the country of a node as far as it is known and not just
-// guessed: set by the user, else seen by an exit probe of the node as it is.
-func (s *Server) knownCountry(ctx context.Context, id int64) string {
+// knownPlace is where a node is as far as it is known and not just guessed:
+// set by the user, else seen by an exit probe of the node as it is.
+func (s *Server) knownPlace(ctx context.Context, id int64) nodePlace {
 	if p, ok := s.settings.snapshot().managed.NodePlaces[ID(id)]; ok {
-		return p.Country
+		return p
 	}
 	s.nodeLocs.mu.Lock()
 	s.loadNodeLocationsLocked()
 	e := s.nodeLocs.entries[strconv.FormatInt(id, 10)]
 	s.nodeLocs.mu.Unlock()
 	if e.Source != "exit" {
-		return ""
+		return nodePlace{}
 	}
 	if n, err := s.store.Node(ctx, id); err != nil || nodeSpecKey(n.Node) != e.Spec {
-		return ""
+		return nodePlace{}
 	}
-	return e.Country
+	return nodePlace{Country: e.Country, City: e.City, Lat: e.Lat, Lon: e.Lon}
 }
 
 // setNodePlace serves POST /v1/nodes/place: puts a node on the map by hand,

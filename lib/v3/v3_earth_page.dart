@@ -37,9 +37,9 @@ Region? _nodeRegion(V3Controller? c, String n) =>
     c?.resolvedRegionOf(n) ?? regionOf(n);
 
 /// The city node [n] of [region] is in, and what that rests on: set by the
-/// user, else named by the node, else where a database puts its exit IP,
-/// else the Cloudflare colo its exit probe reached (Cloudflare picks it, so
-/// the exit is only likely near). Null is the country's centre.
+/// user, else where a database puts its exit IP, else named by the node, else
+/// the Cloudflare colo its exit probe reached (Cloudflare picks it, so the
+/// exit is only likely near). Null is the country's centre.
 ({double lat, double lon, String city, String basis})? nodeCity(
   V3Controller c,
   String n,
@@ -51,18 +51,11 @@ Region? _nodeRegion(V3Controller? c, String n) =>
         ? null
         : (lat: set.lat, lon: set.lon, city: set.city, basis: tr('手动设置'));
   }
-  final named = placeOf(n, region.code);
-  if (named != null) {
-    return (
-      lat: named.lat,
-      lon: named.lon,
-      city: named.label(english: L10n.english),
-      basis: tr('城市按名称推断'),
-    );
-  }
-  final loc = c.locationOf(n);
-  if (loc == null || !loc.isExit || loc.country != region.code) return null;
-  if (loc.city.isNotEmpty) {
+  final loc = switch (c.locationOf(n)) {
+    final l? when l.isExit && l.country == region.code => l,
+    _ => null,
+  };
+  if (loc != null && loc.city.isNotEmpty) {
     return (
       lat: loc.lat,
       lon: loc.lon,
@@ -72,7 +65,16 @@ Region? _nodeRegion(V3Controller? c, String n) =>
       basis: tr('城市按出口 IP 定位'),
     );
   }
-  final colo = placeOfColo(loc.colo);
+  final named = placeOf(n, region.code);
+  if (named != null) {
+    return (
+      lat: named.lat,
+      lon: named.lon,
+      city: named.label(english: L10n.english),
+      basis: tr('城市按名称推断'),
+    );
+  }
+  final colo = placeOfColo(loc?.colo ?? '');
   if (colo == null || colo.country != region.code) return null;
   return (
     lat: colo.lat,
@@ -1703,6 +1705,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
       refresh: refresh,
       regionOf: (n) => _nodeRegion(c, n),
       locationOf: c.locationOf,
+      isPlaced: (n) => c.placeSetOf(n) != null,
     );
     final go = await showDialog<bool>(
       context: context,

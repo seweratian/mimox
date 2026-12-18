@@ -344,6 +344,14 @@ void main() {
         source: 'exit',
         colo: 'FRA',
       );
+      const exitBerlin = V3NodeLocation(
+        country: 'DE',
+        source: 'exit',
+        colo: 'FRA',
+        city: 'Berlin',
+        lat: 52.5,
+        lon: 13.4,
+      );
       const geo = V3NodeLocation(country: 'US', source: 'geoip');
       final region = <String, Region?>{
         'relay-a': null,
@@ -352,12 +360,15 @@ void main() {
         '美国 01': regionByCode['US'],
         '美国 02': regionByCode['US'],
         '德国 01': regionByCode['DE'],
+        '德国 02': regionByCode['DE'],
+        '德国 03': regionByCode['DE'],
       };
       final location = <String, V3NodeLocation>{
         'relay-b': exit, // probed, nothing better than the name
         '美国 02': geo,
         '美国 01': exit, // exit result without a colo
         '德国 01': exitFra,
+        '德国 02': exitBerlin,
       };
       List<String> pick(ExitProbeScope s, {bool refresh = false}) =>
           exitProbeTargets(
@@ -366,6 +377,7 @@ void main() {
             refresh: refresh,
             regionOf: (n) => region[n],
             locationOf: (n) => location[n],
+            isPlaced: (n) => n == '德国 03',
           );
 
       expect(pick(ExitProbeScope.unrecognized), ['relay-a']);
@@ -373,9 +385,20 @@ void main() {
         'relay-a',
         'relay-b',
       ]);
-      // A city from the name or a colo counts; a colo-less exit result doesn't.
-      expect(pick(ExitProbeScope.missingCity), ['美国 01', '美国 02']);
-      expect(pick(ExitProbeScope.all), ['relay-a', '美国 洛杉矶 01', '美国 02']);
+      // Only a city of the exit IP or a place set by hand counts: a name or
+      // a colo is a guess.
+      expect(pick(ExitProbeScope.missingCity), [
+        '美国 洛杉矶 01',
+        '美国 01',
+        '美国 02',
+        '德国 01',
+      ]);
+      expect(pick(ExitProbeScope.all), [
+        'relay-a',
+        '美国 洛杉矶 01',
+        '美国 02',
+        '德国 03',
+      ]);
       expect(pick(ExitProbeScope.all, refresh: true), region.keys.toList());
 
       // A stale exit result is probed again without asking for a refresh.
@@ -505,7 +528,7 @@ void main() {
   });
 
   test(
-    'the city: by hand, else named, else of the exit IP, else the colo',
+    'the city: by hand, else of the exit IP, else named, else the colo',
     () async {
       final api = _LocationTestApi();
       final c = V3Controller(api);

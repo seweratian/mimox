@@ -35,7 +35,7 @@ function session(members) {
 		chosen: '1', snap: { deploymentId: 'd1' }, settings: { mode: 'rule' }, profiles: [], probes: {}, places: [],
 		active: () => s.snap, running: () => true, listen() {},
 		groups: () => Promise.resolve({ profile: s.chosen, running: true, groups: [ { name: 'Main', type: 'Selector', options: members, current: members[0] } ] }),
-		readSettings: () => Promise.resolve(), planOf: () => Promise.resolve({ primary: 'Main', countries: new Map(s.places) }),
+		readSettings: () => Promise.resolve(), planOf: () => Promise.resolve({ primary: 'Main', places: new Map(s.places) }),
 		measure: (view, name) => new Promise(resolve => { s.probes[name] = resolve; })
 	};
 	return s;
@@ -156,7 +156,7 @@ async function runModes() {
 async function primaryRetry() {
 	const s = session([ 'JP' ]);
 	let reads = 0, answer = () => Promise.reject(new Error('busy'));
-	s.planOf = () => { reads++; return answer().then(primary => ({ primary, countries: new Map() })); };
+	s.planOf = () => { reads++; return answer().then(primary => ({ primary, places: new Map() })); };
 	const m = model(s);
 	shown = [];
 	home(s, m, () => {}, () => {});
@@ -197,9 +197,9 @@ async function knownCountry() {
 	for (const running of [ true, false ]) {
 		const s = session([ 'JP 1', 'US 1' ]), read = s.groups;
 		s.running = () => running;
-		s.places = [ [ 'JP 1', 'US' ] ];
+		s.places = [ [ 'JP 1', { country: 'US' } ] ];
 		globe.regionOf('US 1');
-		s.groups = () => read().then(v => Object.assign(v, { running, primary: 'Main', countries: new Map(running ? [] : s.places) }));
+		s.groups = () => read().then(v => Object.assign(v, { running, primary: 'Main', places: new Map(running ? [] : s.places) }));
 		const m = model(s);
 		home(s, m, () => {}, () => {});
 		await m.load();
@@ -207,4 +207,16 @@ async function knownCountry() {
 	}
 }
 
-lateDelay().then(knownCountry).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(() => console.log('panel ok'));
+// Nodes whose city is known get their own mark, the others their country's.
+async function knownCity() {
+	const s = session([ 'JP 1', 'JP 2', 'JP 3', 'JP 4' ]), tokyo = { country: 'JP', city: 'Tokyo', lat: 35.7, lon: 139.7 };
+	s.places = [ [ 'JP 1', tokyo ], [ 'JP 2', tokyo ], [ 'JP 3', { country: 'JP', city: 'Osaka', lat: 34.7, lon: 135.5 } ] ];
+	globe.regionOf('JP 1');
+	const m = model(s);
+	home(s, m, () => {}, () => {});
+	await m.load();
+	assert.deepStrictEqual(pins.map(p => [ p.code, p.label, p.lat, p.selected ]),
+		[ [ 'JP', 'JP Tokyo 2', 35.7, true ], [ 'JP', 'JP Osaka 1', 34.7, false ], [ 'JP', 'JP 1', 0, false ] ]);
+}
+
+lateDelay().then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(() => console.log('panel ok'));

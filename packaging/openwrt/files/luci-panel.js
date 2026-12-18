@@ -114,7 +114,7 @@ function ticker(period, job) {
 // model is what home and proxies show of the chosen profile: its groups,
 // the delays measured here, and the exit its primary group leads to.
 function model(s) {
-	var m = { view: null, error: null, delays: new Map(), primary: '' }, revision = 0, loaded = 0, deployment, plan, measured = 0, auto = {}, countries = new Map(), listeners = [];
+	var m = { view: null, error: null, delays: new Map(), primary: '' }, revision = 0, loaded = 0, deployment, plan, measured = 0, auto = {}, places = new Map(), listeners = [];
 	function tell(what) { listeners.forEach(function(fn) { fn(what); }); }
 	m.listen = function(fn) { listeners.push(fn); };
 	m.group = function(name) {
@@ -146,7 +146,7 @@ function model(s) {
 			return Promise.all([ findPrimary(view), view.running ? compiled(view) : view ]).then(function(read) {
 				if (mine !== revision) return;
 				var name = read[0];
-				countries = (read[1] || {}).countries || new Map();
+				places = (read[1] || {}).places || new Map();
 				m.primary = name || '';
 				m.unread = name === null;
 				tell('view');
@@ -194,7 +194,12 @@ function model(s) {
 	}
 	// regionOf: where the user put the node or its exit was seen, else what
 	// its name says.
-	m.regionOf = function(name) { return globe.regions[countries.get(name)] || globe.regionOf(name); };
+	m.regionOf = function(name) { return globe.regions[(places.get(name) || {}).country] || globe.regionOf(name); };
+	// cityOf: { city, lat, lon } set by the user or seen for the exit IP.
+	m.cityOf = function(name) {
+		var p = places.get(name);
+		return p && p.city && globe.regions[p.country] ? p : undefined;
+	};
 
 	// chain follows the current choices from the primary group to the exit.
 	m.chain = function() {
@@ -252,26 +257,32 @@ function home(s, m, pick, openProfiles) {
 	var planet = globe.create(canvas, pick);
 
 	function update() {
-		var chain = m.chain(), exit = m.exit(), on = s.running(), places = new Map(), unknown = 0;
+		var chain = m.chain(), exit = m.exit(), on = s.running(), regions = new Map(), spots = new Map(), unknown = 0;
+		// Nodes of one city share a mark; those without one stand for the
+		// country, at its centre.
+		function spotOf(name, r) { return r.code + '/' + (m.cityOf(name) || { city: '' }).city; }
 		m.leaves().forEach(function(name) {
 			var r = m.regionOf(name), ms = m.delays.get(name);
 			if (!r) { unknown++; return; }
-			var p = places.get(r.code) || { region: r, count: 0, best: undefined };
+			regions.set(r.code, { region: r, count: (regions.get(r.code) || { count: 0 }).count + 1 });
+			var key = spotOf(name, r), p = spots.get(key) || { region: r, at: m.cityOf(name) || r, count: 0, best: undefined };
 			p.count++;
-			// -1, a timeout, counts only while no node of the region answered.
+			// -1, a timeout, counts only while no node there answered.
 			if (p.best === undefined || ms >= 0 && (p.best < 0 || ms < p.best)) p.best = ms;
-			places.set(r.code, p);
+			spots.set(key, p);
 		});
 		var here = exit && m.regionOf(exit);
-		var list = Array.from(places.values()).sort(function(a, b) { return b.count - a.count; });
-		planet.set({ on: on, pins: list.map(function(p) {
-			return { code: p.region.code, lat: p.region.lat, lon: p.region.lon, selected: p.region === here,
-				label: (mx.english() ? p.region.en : p.region.zh) + ' ' + p.count,
+		function most(map) { return Array.from(map.values()).sort(function(a, b) { return b.count - a.count; }); }
+		function title(r) { return mx.english() ? r.en : r.zh; }
+		var list = most(regions), used = here && spots.get(spotOf(exit, here));
+		planet.set({ on: on, pins: most(spots).map(function(p) {
+			return { code: p.region.code, lat: p.at.lat, lon: p.at.lon, selected: p === used,
+				label: title(p.region) + (p.at.city ? ' ' + p.at.city : '') + ' ' + p.count,
 				color: p.best === undefined ? '#B8C0E0' : delayColors[mx.delayClass(p.best)] };
 		}) });
 		chips.replaceChildren.apply(chips, list.map(function(p) {
 			return E('button', { 'type': 'button', 'aria-pressed': p.region === here, 'click': function() { pick(p.region.code); } },
-				[ (mx.english() ? p.region.en : p.region.zh) + ' ' + p.count ]);
+				[ title(p.region) + ' ' + p.count ]);
 		}).concat(unknown ? [ E('button', { 'type': 'button', 'click': function() { pick('?'); } }, [ tr('未识别地区') + ' ' + unknown ]) ] : []));
 
 		var unbound = m.view && m.view.groups && m.view.groups.length && !m.group(m.primary);
