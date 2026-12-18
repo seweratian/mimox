@@ -33,6 +33,7 @@ class _Api implements V3Api {
     String? url,
     List<int>? content,
     String? name,
+    String? userAgent,
   }) async {
     imports.add((url, name));
     return V3Profile(id: '9', name: name ?? 'Imported', kind: 'subscription');
@@ -139,20 +140,28 @@ void main() {
     await tester.pumpAndSettle();
 
     // The first preview: cancelling imports nothing.
-    expect(find.byKey(const Key('v3-link-dialog')), findsOneWidget);
+    // One dialog: the preview is the import dialog with its settings.
+    expect(find.byKey(const Key('v3-sub-import-dialog')), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('https://sub.example/a'), findsOneWidget);
-    expect(find.text('名称：A'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('v3-sub-import-name')))
+          .controller!
+          .text,
+      'A',
+    );
     expect(api.imports, isEmpty);
-    await tester.tap(find.byKey(const Key('v3-link-cancel')));
+    await tester.tap(find.byKey(const Key('v3-sub-import-cancel')));
     await tester.pumpAndSettle();
     expect(api.imports, isEmpty);
 
     // The queued second link gets its own preview; confirming imports it.
     expect(find.text('https://sub.example/b'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('v3-link-import')));
+    await tester.tap(find.byKey(const Key('v3-sub-import-ok')));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
     expect(api.imports, [('https://sub.example/b', null)]);
-    expect(find.byKey(const Key('v3-link-dialog')), findsNothing);
+    expect(find.byKey(const Key('v3-sub-import-dialog')), findsNothing);
   });
 }

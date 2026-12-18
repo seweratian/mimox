@@ -245,6 +245,28 @@ func TestImportFormatsThroughTheLibrary(t *testing.T) {
 	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": "client\nremote vpn.invalid 1194\n<ca>\nnot pem\n</ca>\n"}, http.StatusUnprocessableEntity, nil)
 }
 
+func TestImportSendsAndKeepsTheUserAgent(t *testing.T) {
+	s, _ := testAPI(t)
+	var agents []string
+	subscription := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agents = append(agents, r.UserAgent())
+		_, _ = w.Write([]byte("proxies:\n  - {name: A, type: ss, server: a.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n"))
+	}))
+	defer subscription.Close()
+	call(t, s, http.MethodPost, "/v1/profiles/import", ImportRequest{Content: []byte("proxies: []\n"), UserAgent: "x"}, http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/profiles/import", ImportRequest{URL: subscription.URL, UserAgent: "bad\nagent"}, http.StatusBadRequest, nil)
+	var profile Profile
+	call(t, s, http.MethodPost, "/v1/profiles/import", ImportRequest{URL: subscription.URL, UserAgent: " v2rayN/7 "}, http.StatusCreated, &profile)
+	call(t, s, http.MethodPost, "/v1/profiles/refresh", ProfileRequest{ProfileID: profile.ID}, http.StatusOK, nil)
+	if len(agents) != 2 || agents[0] != "v2rayN/7" || agents[1] != "v2rayN/7" {
+		t.Fatalf("user agent on import and refresh: %q", agents)
+	}
+	call(t, s, http.MethodPost, "/v1/profiles/import", ImportRequest{URL: subscription.URL}, http.StatusCreated, nil)
+	if agents[2] != "clash.meta" {
+		t.Fatalf("default user agent: %q", agents)
+	}
+}
+
 func TestRefreshReportsPatchedNodesForReview(t *testing.T) {
 	s, _ := testAPI(t)
 	var server atomic.Value

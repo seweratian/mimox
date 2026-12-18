@@ -151,6 +151,7 @@ class _ImportApi implements V3Api {
     String? url,
     List<int>? content,
     String? name,
+    String? userAgent,
   }) async {
     if (url != null) {
       importedUrls.add((url, name));
@@ -362,6 +363,8 @@ void main() {
       expect(find.byKey(const Key('v3-import-qrImage')), findsOneWidget);
       await tester.tap(find.byKey(const Key('v3-import-qrImage')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('v3-sub-import-ok')));
+      await tester.pumpAndSettle();
 
       expect(api.importedUrls.single, (
         'https://sub.example.invalid/sub',
@@ -438,8 +441,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('v3-link-dialog')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('v3-link-import')));
+      expect(find.byKey(const Key('v3-sub-import-dialog')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('v3-sub-import-ok')));
       await tester.pumpAndSettle();
       expect(api.importedUrls.single, (
         'https://share.example.invalid/sub',

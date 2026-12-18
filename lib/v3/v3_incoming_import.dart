@@ -12,10 +12,12 @@ import '../l10n/l10n.dart';
 import '../ui/common.dart' show snack;
 import 'v3_controller.dart';
 import 'v3_deep_link.dart' show parseV3ImportLink;
+import 'v3_exit_batch.dart';
 import 'v3_node_detail_page.dart';
 import 'v3_ovpn_bundle.dart';
 import 'v3_qr_image_decoder.dart';
 import 'v3_remote_devices.dart';
+import 'v3_subscription_import.dart';
 
 /// Launches Android's native SAF folder picker (`ACTION_OPEN_DOCUMENT_TREE`)
 /// over `mimox/v3` and returns `relativePath -> UTF-8 text` for supported
@@ -163,7 +165,13 @@ Future<void> importV3OwnNodesWithFeedback(
       ? tr('已导入 {0} 个节点并加入节点库', [r.nodeIds.length])
       : tr('已导入 {0} 个节点', [r.nodeIds.length]);
   if (r.warnings.isEmpty) {
-    snack(context, msg);
+    probeImportedNodes(
+      context,
+      controller,
+      r.libraryId,
+      r.nodeIds,
+      message: msg,
+    );
     return;
   }
   final edit = await showDialog<bool>(
@@ -199,7 +207,9 @@ Future<void> importV3OwnNodesWithFeedback(
       ],
     ),
   );
-  if (edit == true && context.mounted) {
+  if (!context.mounted) return;
+  probeImportedNodes(context, controller, r.libraryId, r.nodeIds);
+  if (edit == true) {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => V3NodeDetailPage(controller, r.nodeIds.single),
@@ -229,7 +239,12 @@ Future<void> runV3ImportText(
   }
   final deep = parseV3ImportLink(trimmed);
   if (deep != null) {
-    await controller.importUrl(deep.url, name: deep.name);
+    await importSubscription(
+      context,
+      controller,
+      url: deep.url,
+      name: deep.name,
+    );
     return;
   }
   final canImportLinks = controller.supports('library.import');
@@ -244,7 +259,7 @@ Future<void> runV3ImportText(
             : tr('剪贴板'),
       );
     case V3TextGuess.subscription:
-      await controller.importUrl(trimmed);
+      await importSubscription(context, controller, url: trimmed);
     case V3TextGuess.links:
       if (!canImportLinks) {
         if (context.mounted) snack(context, tr('当前目标不支持导入节点链接'));
@@ -299,7 +314,7 @@ Future<void> runV3ImportText(
           pick: false,
         );
       } else {
-        await controller.importUrl(trimmed);
+        await importSubscription(context, controller, url: trimmed);
       }
     case V3TextGuess.unknown:
       snack(
@@ -441,6 +456,8 @@ Future<void> runV3ImportBundleReport(
 
   var importedNodes = 0;
   var importedProfiles = 0;
+  String? libraryId;
+  final nodeIds = <String>[];
   for (final item in ready) {
     if (!context.mounted) return;
     if (item.kind == ImportBundleKind.yaml) {
@@ -448,7 +465,11 @@ Future<void> runV3ImportBundleReport(
       if (controller.displayError == null) importedProfiles++;
     } else if (canImportLinks) {
       final r = await controller.importLinks(item.text, pick: false);
-      if (r != null) importedNodes += r.nodeIds.length;
+      if (r != null) {
+        importedNodes += r.nodeIds.length;
+        libraryId = r.libraryId;
+        nodeIds.addAll(r.nodeIds);
+      }
     }
   }
 
@@ -475,10 +496,19 @@ Future<void> runV3ImportBundleReport(
     if (importedNodes > 0) tr('{0} 个节点', [importedNodes]),
   ];
   final summary = tr('已导入 {0}', [parts.join('、')]);
-  if (missingFiles.isEmpty) {
-    snack(context, summary);
+  final message = missingFiles.isEmpty
+      ? summary
+      : tr('{0}；另有配置缺少关联文件：{1}', [summary, missingFiles.join('、')]);
+  if (libraryId == null) {
+    snack(context, message);
   } else {
-    snack(context, tr('{0}；另有配置缺少关联文件：{1}', [summary, missingFiles.join('、')]));
+    probeImportedNodes(
+      context,
+      controller,
+      libraryId,
+      nodeIds,
+      message: message,
+    );
   }
 }
 

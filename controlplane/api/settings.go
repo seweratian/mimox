@@ -312,13 +312,18 @@ func (p preferences) export() (catalog.Config, error) {
 }
 
 func (s *Settings) compile(ctx context.Context, store *catalog.Store, profileID int64) (compiler.Result, error) {
-	return s.snapshot().compile(ctx, store, profileID)
+	return s.snapshot().compile(ctx, store, profileID, nil)
 }
 
-func (p preferences) compile(ctx context.Context, store *catalog.Store, profileID int64) (compiler.Result, error) {
+// compile compiles profileID; a non-nil solo runs a library with that one
+// own node instead of its picks.
+func (p preferences) compile(ctx context.Context, store *catalog.Store, profileID int64, solo *int64) (compiler.Result, error) {
 	snapshot, err := store.Snapshot(ctx, profileID)
 	if err != nil {
 		return compiler.Result{}, err
+	}
+	if solo != nil {
+		snapshot.Profile.SoloNode = solo
 	}
 	m := p.managed.ManagedSettings
 	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run, LibraryPicker: true})
@@ -327,7 +332,7 @@ func (p preferences) compile(ctx context.Context, store *catalog.Store, profileI
 // Plan freezes the current catalog and settings for a session deployment.
 func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int64) (session.Candidate, error) {
 	p := s.snapshot()
-	compiled, err := p.compile(ctx, store, profileID)
+	compiled, err := p.compile(ctx, store, profileID, nil)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return session.Candidate{}, err

@@ -9,11 +9,11 @@ import 'dart:io' show Platform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../l10n/l10n.dart';
 import 'v3_controller.dart';
 import 'v3_compact.dart';
 import 'v3_incoming_import.dart';
 import 'v3_remote_devices.dart';
+import 'v3_subscription_import.dart';
 
 /// A subscription URL offered by a deep link, with its suggested name.
 class V3LinkImport {
@@ -165,8 +165,9 @@ class V3LinkQueue extends ChangeNotifier {
   Object take() => _pending.removeAt(0);
 }
 
-/// Shows one confirmation dialog per queued link over [child]; only a
-/// confirmed import reaches [V3Controller.importUrl], and only a confirmed
+/// Shows one confirmation dialog per queued link over [child] (for a
+/// subscription, the import dialog with its settings); only a confirmed
+/// import reaches [V3Controller.importUrl], and only a confirmed
 /// pairing reaches [onPair]. Pairing links are dropped without [onPair].
 /// Also handles OS-delivered imports ([V3IncomingImport]) in arrival order.
 class V3LinkImporter extends StatefulWidget {
@@ -260,40 +261,12 @@ class _V3LinkImporterState extends State<V3LinkImporter> {
     if (mounted) _schedule();
   }
 
-  Future<void> _confirmImport(V3LinkImport link) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        key: const Key('v3-link-dialog'),
-        title: Text(tr('导入订阅')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (link.name != null) Text(tr('名称：{0}', [link.name!])),
-            SelectableText(link.url),
-            const SizedBox(height: 8),
-            Text(tr('确认后才会下载并保存这个订阅')),
-          ],
-        ),
-        actions: [
-          TextButton(
-            key: const Key('v3-link-cancel'),
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            key: const Key('v3-link-import'),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('导入')),
-          ),
-        ],
-      ),
-    );
-    if (ok == true && mounted) {
-      await widget.controller.importUrl(link.url, name: link.name);
-    }
-  }
+  Future<void> _confirmImport(V3LinkImport link) => importSubscription(
+    context,
+    widget.controller,
+    url: link.url,
+    name: link.name,
+  );
 
   @override
   Widget build(BuildContext context) => widget.child;

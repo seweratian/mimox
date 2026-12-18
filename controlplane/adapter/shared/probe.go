@@ -16,8 +16,11 @@ import (
 // loopback binding for Xray. Never measure a preview placeholder or bypass a chain.
 func ProbeOutbound(ctx context.Context, r compiler.Result, name string) (catalog.Config, []byte, error) {
 	spec := r.ProxySpec(name)
-	if spec == nil || !slices.Contains(r.Nodes, name) || spec["dialer-proxy"] != nil {
-		return nil, nil, errors.New("not a standalone proxy")
+	if spec == nil || !slices.Contains(r.Nodes, name) {
+		return nil, nil, errors.New("proxy not found")
+	}
+	if spec["dialer-proxy"] != nil {
+		return nil, nil, session.ErrProbeChain
 	}
 	if !slices.Contains(r.XrayRunIDs, r.NodeIDByName[name]) {
 		return spec, nil, nil

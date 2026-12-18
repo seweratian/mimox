@@ -34,6 +34,7 @@ class V3ApiException implements Exception {
   bool get sessionInactive => code == 'SessionInactive';
   bool get runtimeChanged => code == 'RuntimeChanged';
   bool get profileInUse => code == 'ProfileInUse';
+  bool get probeChainUnsupported => code == 'ExitProbeChainUnsupported';
   bool get notExportable => code == 'NotExportable';
 
   @override
@@ -1106,6 +1107,7 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
     String? url,
     List<int>? content,
     String? name,
+    String? userAgent,
   });
   Future<V3RefreshResult> refreshProfile(String profileId);
   Future<void> updateProfile(String profileId, Map<String, Object?> fields);
@@ -1562,6 +1564,7 @@ class V3Client
     String? url,
     List<int>? content,
     String? name,
+    String? userAgent,
   }) async => V3Profile.fromJson(
     _object(
       await _json(
@@ -1570,6 +1573,7 @@ class V3Client
         body: {
           'name': ?name,
           'url': ?url,
+          'userAgent': ?userAgent,
           if (content != null) 'content': base64Encode(content),
         },
       ),

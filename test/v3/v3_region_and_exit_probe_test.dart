@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/ui/earth/geo_region.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_earth_page.dart';
+import 'package:mimox/v3/v3_exit_batch.dart';
 import 'package:mimox/v3/v3_node_draft.dart';
 import 'package:mimox/v3/v3_node_form.dart';
 
@@ -14,7 +17,20 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
   Map<String, V3NodeLocation> cached = {};
   Map<String, V3NodeLocation> geoResponses = {};
   Map<String, V3NodeLocation> exitResponses = {};
+
+  /// Nodes behind a front proxy, which this host cannot probe.
+  Set<String> chained = {};
+
+  /// Other profiles' nodes by name; each is one node in one group.
+  Map<String, (String, String)> others = {};
+
+  /// When set, the next GeoIP lookup waits on it.
+  Completer<void>? geoGate;
   bool isServing = false;
+
+  /// When set, each exit probe waits on a gate of its own.
+  bool holdExit = false;
+  final exitGates = <Completer<void>>[];
 
   @override
   Future<V3Hello> hello() async => V3Hello.fromJson({
@@ -48,7 +64,22 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
   ];
 
   @override
-  Future<V3Preview> preview(String profileId) async => V3Preview.fromJson({
+  Future<V3Preview> preview(String profileId) async {
+    final other = others[profileId];
+    if (other == null) return _main(profileId);
+    return V3Preview.fromJson({
+      'profileId': profileId,
+      'planId': 'plan-$profileId',
+      'catalogEpoch': '1',
+      'nodes': [
+        {'id': other.$1, 'name': other.$2},
+      ],
+      'policyGroups': [],
+      'groups': [],
+    });
+  }
+
+  V3Preview _main(String profileId) => V3Preview.fromJson({
     'profileId': profileId,
     'planId': 'plan-1',
     'catalogEpoch': '1',
@@ -87,7 +118,20 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
     bool refresh = false,
   }) async {
     calls.add(exitProbe ? 'exit:$id:$refresh' : 'geo:$id:$allowDoh');
+    if (exitProbe && holdExit) {
+      final gate = Completer<void>();
+      exitGates.add(gate);
+      await gate.future;
+    }
+    if (!exitProbe && geoGate != null) {
+      final gate = geoGate!;
+      geoGate = null;
+      await gate.future;
+    }
     if (exitProbe) {
+      if (chained.contains(id)) {
+        throw V3ApiException(422, 'ExitProbeChainUnsupported', 'front proxy');
+      }
       return exitResponses[id] ??
           const V3NodeLocation(country: '', source: 'exit');
     }
@@ -277,6 +321,223 @@ void main() {
       expect(find.textContaining('203.0.113.55'), findsWidgets);
     },
   );
+
+  test(
+    'batch probe scopes pick their nodes; refresh off skips exit results',
+    () {
+      const exit = V3NodeLocation(country: 'US', source: 'exit');
+      const exitFra = V3NodeLocation(
+        country: 'DE',
+        source: 'exit',
+        colo: 'FRA',
+      );
+      const geo = V3NodeLocation(country: 'US', source: 'geoip');
+      final region = <String, Region?>{
+        'relay-a': null,
+        'relay-b': null,
+        '美国 洛杉矶 01': regionByCode['US'],
+        '美国 01': regionByCode['US'],
+        '美国 02': regionByCode['US'],
+        '德国 01': regionByCode['DE'],
+      };
+      final location = <String, V3NodeLocation>{
+        'relay-b': exit, // probed, nothing better than the name
+        '美国 02': geo,
+        '美国 01': exit, // exit result without a colo
+        '德国 01': exitFra,
+      };
+      List<String> pick(ExitProbeScope s, {bool refresh = false}) =>
+          exitProbeTargets(
+            region.keys.toList(),
+            s,
+            refresh: refresh,
+            regionOf: (n) => region[n],
+            locationOf: (n) => location[n],
+          );
+
+      expect(pick(ExitProbeScope.unrecognized), ['relay-a']);
+      expect(pick(ExitProbeScope.unrecognized, refresh: true), [
+        'relay-a',
+        'relay-b',
+      ]);
+      // A city from the name or a colo counts; a colo-less exit result doesn't.
+      expect(pick(ExitProbeScope.missingCity), ['美国 01', '美国 02']);
+      expect(pick(ExitProbeScope.all), ['relay-a', '美国 洛杉矶 01', '美国 02']);
+      expect(pick(ExitProbeScope.all, refresh: true), region.keys.toList());
+
+      // A stale exit result is probed again without asking for a refresh.
+      location['德国 01'] = const V3NodeLocation(
+        country: 'DE',
+        source: 'exit',
+        colo: 'FRA',
+        stale: true,
+      );
+      expect(pick(ExitProbeScope.all), contains('德国 01'));
+    },
+  );
+
+  test('stopping a batch probe starts no new probe', () async {
+    final api = _LocationTestApi()
+      ..isServing = true
+      ..holdExit = true;
+    final c = V3Controller(api);
+    addTearDown(c.dispose);
+    c.hello = await api.hello();
+    c.profiles = await api.profiles();
+    c.selectedProfileId = '1';
+    c.sessionSnapshot = await api.inspect();
+
+    final run = c.probeExitLocations([
+      '🇯🇵 Japan-1',
+      'opaque-relay',
+      'unknown-2',
+    ]);
+    await pumpEventQueue();
+    expect(api.exitGates, hasLength(2)); // two at a time
+    expect(c.exitBatch?.total, 3);
+
+    c.stopExitBatch();
+    for (final g in api.exitGates) {
+      g.complete();
+    }
+    final done = await run;
+    expect(api.calls.where((e) => e.startsWith('exit:')), hasLength(2));
+    expect((done?.done, done?.stopped), (2, true));
+    expect(c.exitBatch, isNull);
+  });
+
+  group('locations belong to a node, not to its name', () {
+    late _LocationTestApi api;
+    late V3Controller c;
+    setUp(() async {
+      api = _LocationTestApi()..others = {'2': ('21', 'opaque-relay')};
+      c = V3Controller(api);
+      c.hello = await api.hello();
+      c.profiles = await api.profiles();
+      c.sessionSnapshot = await api.inspect();
+    });
+    tearDown(() => c.dispose());
+
+    test('another profile with the same name starts without one', () async {
+      api.geoResponses = {
+        '11': const V3NodeLocation(country: 'US', source: 'geoip'),
+      };
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), 'US');
+
+      await c.selectProfile('2');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), isNull);
+      expect(api.calls, contains('geo:21:false'));
+    });
+
+    test('a probe that ends after a switch stays with its node', () async {
+      api
+        ..holdExit = true
+        ..exitResponses = {
+          '11': const V3NodeLocation(country: 'JP', source: 'exit'),
+        };
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      final run = c.probeExitLocations(['opaque-relay']);
+      await pumpEventQueue();
+      expect(c.isLocating('opaque-relay'), isTrue);
+
+      await c.selectProfile('2');
+      expect(c.isLocating('opaque-relay'), isFalse);
+      api.exitGates.single.complete();
+      expect((await run)?.found, 1);
+      expect(c.countryOf('opaque-relay'), isNull);
+    });
+
+    test('a switch during the automatic lookup still looks up', () async {
+      final gate = api.geoGate = Completer<void>();
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      await c.selectProfile('2');
+      await pumpEventQueue();
+      expect(api.calls, isNot(contains('geo:21:false')));
+      gate.complete();
+      await pumpEventQueue();
+      expect(api.calls, contains('geo:21:false'));
+    });
+
+    test('a result the daemon dropped goes away', () async {
+      api.cached = {'11': const V3NodeLocation(country: 'JP', source: 'exit')};
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), 'JP');
+      api.cached = {};
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), isNull);
+    });
+
+    test('a batch tells failed nodes from those it cannot probe', () async {
+      api
+        ..chained = {'11'}
+        ..exitResponses = {
+          '10': const V3NodeLocation(country: 'JP', source: 'exit'),
+        };
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      final done = await c.probeExitLocations([
+        '🇯🇵 Japan-1',
+        'opaque-relay',
+        'unknown-2',
+      ]);
+      expect(
+        exitBatchSummary(done!),
+        '已识别落地 1/3 个节点，1 个检测失败，1 个带前置代理，本设备暂不支持检测',
+      );
+    });
+  });
+
+  testWidgets('batch probe dialog counts the scope, then probes it', (t) async {
+    final api = _LocationTestApi()..isServing = true;
+    final c = V3Controller(api);
+    addTearDown(c.dispose);
+    c.hello = await api.hello();
+    c.profiles = await api.profiles();
+    c.selectedProfileId = '1';
+    c.sessionSnapshot = await api.inspect();
+    c.proxyGroups = await api.proxies();
+
+    t.view.physicalSize = const Size(420, 820);
+    t.view.devicePixelRatio = 1.0;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      app(
+        Scaffold(
+          body: V3EarthPage(c: c, onBack: () {}),
+        ),
+      ),
+    );
+    await t.pump();
+    await t.tap(find.byKey(const Key('v3-earth-locate')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('v3-exit-probe-batch')));
+    await t.pumpAndSettle();
+
+    String estimate() =>
+        t.widget<Text>(find.byKey(const Key('v3-exit-probe-estimate'))).data!;
+    expect(estimate(), startsWith('2 个节点，最多约 10 秒'));
+    await t.tap(find.byKey(const Key('v3-exit-probe-scope-all')));
+    await t.pump();
+    expect(estimate(), startsWith('3 个节点，最多约 20 秒'));
+    await t.tap(find.byKey(const Key('v3-exit-probe-scope-unrecognized')));
+    await t.pump();
+
+    await t.tap(find.byKey(const Key('v3-exit-probe-start')));
+    await t.pumpAndSettle();
+    expect(api.calls.where((e) => e.startsWith('exit:')).toSet(), {
+      'exit:11:false',
+      'exit:12:false',
+    });
+    expect(find.byKey(const Key('v3-exit-probe-batch')), findsOneWidget);
+  });
 
   testWidgets(
     'Node builder country selector sits before name input and replaces flags cleanly',

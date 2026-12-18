@@ -25,10 +25,13 @@ type Error struct {
 func (e Error) Error() string { return e.Code + ": " + e.Message }
 
 // ImportRequest supplies exactly one URL or a local file's contents.
+// UserAgent, for a URL only, is sent on the first download and kept for
+// later updates; empty means the default.
 type ImportRequest struct {
-	Name    string `json:"name,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Content []byte `json:"content,omitempty"`
+	Name      string `json:"name,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Content   []byte `json:"content,omitempty"`
+	UserAgent string `json:"userAgent,omitempty"`
 }
 
 // ProfileRequest references an existing source.

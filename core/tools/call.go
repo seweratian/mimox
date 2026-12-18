@@ -25,9 +25,11 @@ type Response struct {
 	Error string `json:"error,omitempty"`
 	// delay: milliseconds by proxy name, -1 failed
 	Delays map[string]int `json:"delays,omitempty"`
-	// exit: observed egress country (ISO-3166 alpha-2) and IP
+	// exit: observed egress country (ISO-3166 alpha-2), IP and Cloudflare
+	// colo (IATA code)
 	Country string `json:"country,omitempty"`
 	ExitIP  string `json:"exitIp,omitempty"`
+	Colo    string `json:"colo,omitempty"`
 }
 
 // CallFiles reads a Request from inPath and writes the Response to outPath.
@@ -65,11 +67,11 @@ func Call(req Request) Response {
 		if req.TimeoutMs <= 0 {
 			req.TimeoutMs = 8000
 		}
-		country, exitIP, err := ExitLocation(req.Proxies, req.Target, time.Duration(req.TimeoutMs)*time.Millisecond)
+		country, exitIP, colo, err := ExitLocation(req.Proxies, req.Target, time.Duration(req.TimeoutMs)*time.Millisecond)
 		if err != nil {
 			return Response{Error: err.Error()}
 		}
-		return Response{Country: country, ExitIP: exitIP}
+		return Response{Country: country, ExitIP: exitIP, Colo: colo}
 	default:
 		return Response{Error: fmt.Sprintf("unknown method %q", req.Method)}
 	}

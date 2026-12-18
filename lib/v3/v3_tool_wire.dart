@@ -24,19 +24,36 @@ class V3NodeLocation {
   const V3NodeLocation({
     required this.country,
     this.exitIp = '',
+    this.colo = '',
     this.source = 'geoip',
     this.cached = false,
+    this.checkedAt,
+    this.stale = false,
   });
   factory V3NodeLocation.fromJson(Map<String, dynamic> j) => V3NodeLocation(
     country: _string(j['country']).toUpperCase(),
     exitIp: j['exitIp'] == null ? '' : _string(j['exitIp']),
+    colo: j['colo'] == null ? '' : _string(j['colo']).toUpperCase(),
     source: j['source'] == null ? 'geoip' : _string(j['source']),
     cached: j['cached'] == true,
+    checkedAt: _optInt(j['checkedAt'], 'checkedAt'),
+    stale: j['stale'] == true,
   );
   final String country;
   final String exitIp;
+
+  /// IATA code of the Cloudflare data centre an exit probe reached (near the
+  /// exit); empty for GeoIP lookups.
+  final String colo;
   final String source;
   final bool cached;
+
+  /// When it was looked up, unix ms; null from an older daemon.
+  final int? checkedAt;
+
+  /// An exit result the daemon no longer serves for a new probe: the
+  /// provider may have moved the exit since.
+  final bool stale;
   bool get isExit => source == 'exit';
 }
 

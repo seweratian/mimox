@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -75,7 +76,9 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	input.URL = strings.TrimSpace(input.URL)
 	input.Name = strings.TrimSpace(input.Name)
-	if (input.URL == "") == (len(input.Content) == 0) || len(input.URL) > 16384 || len(input.Name) > 512 {
+	input.UserAgent = strings.TrimSpace(input.UserAgent)
+	if (input.URL == "") == (len(input.Content) == 0) || len(input.URL) > 16384 || len(input.Name) > 512 ||
+		input.UserAgent != "" && (input.URL == "" || len(input.UserAgent) > 512 || strings.ContainsFunc(input.UserAgent, unicode.IsControl)) {
 		fail(w, http.StatusBadRequest, "InvalidRequest", "provide exactly one source URL or a local file")
 		return
 	}
@@ -88,8 +91,12 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 	var downloaded catalog.FetchResult
 	if input.URL != "" {
 		source.Kind, source.URL, source.AutoUpdate = "subscription", &input.URL, true
+		ua := "clash.meta"
+		if input.UserAgent != "" {
+			ua, source.UserAgent = input.UserAgent, &input.UserAgent
+		}
 		var err error
-		downloaded, err = (catalog.HTTPFetcher{}).Fetch(ctx, catalog.FetchRequest{URL: input.URL, UserAgent: "clash.meta"})
+		downloaded, err = (catalog.HTTPFetcher{}).Fetch(ctx, catalog.FetchRequest{URL: input.URL, UserAgent: ua})
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				transportError(w, err)
@@ -268,6 +275,12 @@ func base64JSONLimit(payload int) int {
 }
 
 func (s *Server) compileProfile(w http.ResponseWriter, r *http.Request, id ID) (compiler.Result, int64, bool) {
+	return s.compileProfileSolo(w, r, id, nil)
+}
+
+// compileProfileSolo is compileProfile; for the library, a solo own node
+// compiles it with that node alone, as running the node alone does.
+func (s *Server) compileProfileSolo(w http.ResponseWriter, r *http.Request, id ID, solo *int64) (compiler.Result, int64, bool) {
 	ctx := r.Context()
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)
@@ -279,7 +292,7 @@ func (s *Server) compileProfile(w http.ResponseWriter, r *http.Request, id ID) (
 		transportError(w, err)
 		return compiler.Result{}, 0, false
 	}
-	result, err := s.settings.compile(ctx, s.store, int64(id))
+	result, err := s.settings.snapshot().compile(ctx, s.store, int64(id), solo)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")

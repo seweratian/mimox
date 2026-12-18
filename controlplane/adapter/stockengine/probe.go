@@ -107,7 +107,7 @@ var exitTraceEndpoints = []string{
 	"https://1.1.1.1/cdn-cgi/trace",
 }
 
-func parseCloudflareTrace(body string) (country, exitIP string) {
+func parseCloudflareTrace(body string) (country, exitIP, colo string) {
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		k, v, ok := strings.Cut(line, "=")
@@ -125,16 +125,22 @@ func parseCloudflareTrace(body string) (country, exitIP string) {
 			if len(u) == 2 && u[0] >= 'A' && u[0] <= 'Z' && u[1] >= 'A' && u[1] <= 'Z' && u != "XX" && u != "T1" {
 				country = u
 			}
+		case "colo":
+			// IATA code of the Cloudflare data centre that answered.
+			if u := strings.ToUpper(v); len(u) == 3 && strings.Trim(u, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
+				colo = u
+			}
 		}
 	}
-	return country, exitIP
+	return country, exitIP, colo
 }
 
 // ProbeExit launches an isolated short-lived engine containing only the
 // requested node (and any dialer-proxy chain) and fetches Cloudflare trace
-// through it to determine the true egress country and IP without affecting
+// through it to determine the true egress country, IP and Cloudflare colo
+// without affecting
 // the active session.
-func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string, timeoutMS int) (country, exitIP string, err error) {
+func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string, timeoutMS int) (country, exitIP, colo string, err error) {
 	if timeoutMS <= 0 {
 		timeoutMS = 10000
 	}
@@ -142,55 +148,55 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 	case a.probeSlots <- struct{}{}:
 		defer func() { <-a.probeSlots }()
 	case <-ctx.Done():
-		return "", "", ctx.Err()
+		return "", "", "", ctx.Err()
 	}
 	specs, sidecar, err := shared.ProbeChainOutbounds(ctx, r, name)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(a.home), "exit-probe-")
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	task := &run{}
 	defer func() { err = errors.Join(err, stopRun(context.WithoutCancel(ctx), task), os.RemoveAll(dir)) }()
 	if len(sidecar) > 0 {
 		task.endpoints, err = shared.ReadSOCKSEndpoints(sidecar)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		path := filepath.Join(dir, "xray.json")
 		if err = localhost.WritePrivate(path, sidecar); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		binary, err := executable(a.xray)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		task.side, err = launch(binary, dir, "run", "-c", path)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		if err = waitReady(ctx, "Xray", task.side, func(ctx context.Context) error { return probeOwnedXray(ctx, task) }); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 	}
 	binary, err := executable(a.mihomo)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	secret, err := shared.RandomToken(32)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	ctlPort, ctlHeld, err := shared.ReservePort(ctx, &net.ListenConfig{}, false)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	mixedPort, mixedHeld, err := shared.ReservePort(ctx, &net.ListenConfig{}, false)
 	if err != nil {
 		_ = ctlHeld[0].Close()
-		return "", "", err
+		return "", "", "", err
 	}
 	task.deploy = session.Deployment{ControllerAddr: shared.Address(ctlPort), ControllerSecret: secret}
 	path := filepath.Join(dir, "probe.json")
@@ -211,11 +217,11 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 		err = localhost.WritePrivate(path, data)
 	}
 	if err = errors.Join(err, ctlHeld[0].Close(), mixedHeld[0].Close()); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	task.primary, err = launch(binary, dir, "-d", dir, "-f", path)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	ctl := shared.TCPController(task.deploy)
 	err = waitReady(ctx, "mihomo", task.primary, func(ctx context.Context) error {
@@ -226,12 +232,12 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 		return err
 	})
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 
 	proxyURL, err := url.Parse(fmt.Sprintf("http://%s", shared.Address(mixedPort)))
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	timeout := time.Duration(timeoutMS) * time.Millisecond
 	tr := &http.Transport{
@@ -273,14 +279,14 @@ func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string,
 			lastErr = fmt.Errorf("trace status %d", resp.StatusCode)
 			continue
 		}
-		c, ip := parseCloudflareTrace(string(buf))
+		c, ip, colo := parseCloudflareTrace(string(buf))
 		if c != "" || ip != "" {
-			return c, ip, nil
+			return c, ip, colo, nil
 		}
 		lastErr = errors.New("trace response lacked ip and loc")
 	}
 	if lastErr == nil {
 		lastErr = errors.New("exit probe failed")
 	}
-	return "", "", lastErr
+	return "", "", "", lastErr
 }

@@ -1,6 +1,6 @@
 // Earth home (restored from 1.0.x): the globe, the exit group's nodes as
-// landmarks by region, the connect orb and the rule mode over space. Regions
-// come from node names only.
+// landmarks by region, the connect orb and the rule mode over space. Opening
+// a region zooms the globe into it, with its nodes labelled where they are.
 
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
@@ -9,14 +9,16 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
-import '../ui/common.dart' show fmtBytes, fmtRate, snack;
+import '../ui/common.dart' show fmtBytes, fmtRate, fmtTime, snack;
 import '../ui/earth/flip.dart';
+import '../ui/earth/geo_place.dart';
 import '../ui/earth/geo_region.dart';
 import '../ui/earth/globe.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'v3_client.dart' show V3NodeLocation;
+import 'v3_client.dart' show V3ApiException, V3NodeLocation;
 import 'v3_controller.dart';
+import 'v3_exit_batch.dart';
 import 'v3_home_model.dart';
 import 'v3_home_widgets.dart';
 
@@ -32,6 +34,68 @@ class RegionNodes {
 
 Region? _nodeRegion(V3Controller? c, String n) =>
     c?.resolvedRegionOf(n) ?? regionOf(n);
+
+/// The city of the Cloudflare colo the exit probe of [n] reached, when it is
+/// in [region]. Cloudflare picks the colo, so the exit is only likely near it.
+Place? _coloPlace(V3Controller c, String n, Region region) {
+  final loc = c.locationOf(n);
+  final colo = loc != null && loc.isExit ? placeOfColo(loc.colo) : null;
+  return colo?.country == region.code ? colo : null;
+}
+
+/// What the city of [n] on the globe rests on; null without a city.
+String? _cityBasis(V3Controller c, String n, Region region) =>
+    placeOf(n, region.code) != null
+    ? tr('城市按名称推断')
+    : _coloPlace(c, n, region) != null
+    ? tr('城市按 Cloudflare 机房估算')
+    : null;
+
+/// Where node [n] of [region] sits: a city its name names, else the city of
+/// the Cloudflare colo its exit probe reached, else the country's centre.
+({double lat, double lon}) nodeSpot(V3Controller c, String n, Region region) {
+  final p = placeOf(n, region.code) ?? _coloPlace(c, n, region);
+  if (p != null) return (lat: p.lat, lon: p.lon);
+  final f = countryFrames[region.code];
+  return f == null
+      ? (lat: region.lat, lon: region.lon)
+      : (lat: f.lat, lon: f.lon);
+}
+
+/// The country frame widened until every spot fits, with some margin.
+GlobeZoom zoomFor(Region region, Iterable<({double lat, double lon})> spots) {
+  final f =
+      countryFrames[region.code] ??
+      (lat: region.lat, lon: region.lon, span: defaultSpan);
+  double rad(double d) => d * math.pi / 180;
+  var span = f.span;
+  for (final p in spots) {
+    // Great-circle distance from the frame's centre, in degrees.
+    final cos =
+        math.sin(rad(f.lat)) * math.sin(rad(p.lat)) +
+        math.cos(rad(f.lat)) *
+            math.cos(rad(p.lat)) *
+            math.cos(rad(p.lon - f.lon));
+    final d = math.acos(cos.clamp(-1.0, 1.0)) * 180 / math.pi;
+    span = math.max(span, math.min(d * 2.5, 120.0));
+  }
+  return (lat: f.lat, lon: f.lon, span: span);
+}
+
+/// A node name for a label on its own country: without the flag and a
+/// leading country name or code ("美国 洛杉矶 01" → "洛杉矶 01").
+String shortNodeName(String n, Region region) {
+  final s = stripLeadingFlag(n);
+  for (final w in [region.zh, region.en, region.code]) {
+    if (!s.startsWith(w)) continue;
+    final rest = s
+        .substring(w.length)
+        .replaceFirst(RegExp(r'^[\s\-_|·:]+'), '');
+    if (rest.isNotEmpty) return rest;
+  }
+  return s;
+}
+
 List<RegionNodes> groupByRegion(List<String> nodes, [V3Controller? c]) {
   final by = <String, RegionNodes>{};
   for (final n in nodes) {
@@ -58,10 +122,23 @@ class V3EarthPage extends StatefulWidget {
 
 enum _Density { full, compact, mini }
 
-class _V3EarthPageState extends State<V3EarthPage> {
+class _V3EarthPageState extends State<V3EarthPage>
+    with SingleTickerProviderStateMixin {
   ({double lat, double lon})? _focus;
   String? _lastLeaf;
   final _globeKey = GlobalKey();
+  final _globeState = GlobalKey<GlobeState>();
+
+  /// The region whose node list is up (it stays set while the list slides
+  /// away); [_zoomed] is false from the moment it starts closing.
+  String? _sheetRegion;
+  bool _zoomed = false;
+  late final _sheet = BottomSheet.createAnimationController(this);
+  final _sheetKey = GlobalKey();
+  final _portal = OverlayPortalController();
+
+  /// How much of the globe's box the node list covers.
+  double _inset = 0;
   final _pageKey = GlobalKey();
   final _panelKey = GlobalKey();
   double _panelH = 0;
@@ -129,23 +206,64 @@ class _V3EarthPageState extends State<V3EarthPage> {
     return best;
   }
 
+  @override
+  void dispose() {
+    _sheet.dispose();
+    super.dispose();
+  }
+
   void _openRegion(RegionNodes r) {
-    if (r.region != null) {
-      setState(() => _focus = (lat: r.region!.lat, lon: r.region!.lon));
-    }
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      // A light scrim: the globe turning to the region stays visible.
-      barrierColor: Colors.black.withValues(alpha: 0.15),
-      constraints: const BoxConstraints(maxWidth: 560),
-      builder: (_) => _RegionSheet(c: c, regionId: r.id),
-    );
+    setState(() {
+      if (r.region != null) _focus = (lat: r.region!.lat, lon: r.region!.lon);
+      _sheetRegion = r.id;
+      _zoomed = true;
+    });
+    _portal.show();
+    _sheet.forward();
+  }
+
+  void _closeRegion() {
+    if (!_zoomed) return;
+    setState(() => _zoomed = false);
+    final id = _sheetRegion;
+    _sheet.reverse().then((_) {
+      if (mounted && !_zoomed && _sheetRegion == id) {
+        setState(() => _sheetRegion = null);
+        _portal.hide();
+      }
+    });
+  }
+
+  /// Same as tapping the node in the list: use it, and close the list.
+  Future<void> _pickNode(String n) async {
+    if (!c.canSelectLeaf(n)) return;
+    if (await c.selectLeaf(n) && mounted) _closeRegion();
+  }
+
+  /// A tap outside the list: a node label picks that node, anything else
+  /// closes the list.
+  void _outsideTap(TapUpDetails d) {
+    final n = _globeState.currentState?.nodeAt(d.globalPosition);
+    n == null ? _closeRegion() : _pickNode(n);
+  }
+
+  /// Frames the zoomed country above the list: measured once both are laid
+  /// out (the list's slide is a paint transform, so its height is final; it
+  /// sits at the bottom of the window).
+  void _measureInset() {
+    final globe = _globeState.currentContext?.findRenderObject() as RenderBox?;
+    final sheet = _sheetKey.currentContext?.findRenderObject() as RenderBox?;
+    if (globe == null || sheet == null) return;
+    final globeBottom = globe.localToGlobal(Offset(0, globe.size.height)).dy;
+    final sheetTop = MediaQuery.sizeOf(context).height - sheet.size.height;
+    final inset = math.max(0.0, globeBottom - sheetTop);
+    if ((inset - _inset).abs() > 4) setState(() => _inset = inset);
   }
 
   @override
-  Widget build(BuildContext context) =>
-      LayoutBuilder(builder: (context, k) => _build(context, k.biggest));
+  Widget build(BuildContext context) => _withSheet(
+    LayoutBuilder(builder: (context, k) => _build(context, k.biggest)),
+  );
   Widget _build(BuildContext context, Size page) {
     final leaves = c.homeLeaves;
     final regions = groupByRegion(leaves, c);
@@ -157,6 +275,14 @@ class _V3EarthPageState extends State<V3EarthPage> {
       if (selRegion != null) _focus = (lat: selRegion.lat, lon: selRegion.lon);
     }
     final m = Mimo.of(context);
+    final open = _zoomed
+        ? regions.where((r) => r.id == _sheetRegion).firstOrNull
+        : null;
+    final openRegion = open?.region;
+    final spots = {
+      if (openRegion != null)
+        for (final n in open!.nodes) n: nodeSpot(c, n, openRegion),
+    };
     final pins = [
       for (final r in regions)
         if (r.region != null)
@@ -191,14 +317,33 @@ class _V3EarthPageState extends State<V3EarthPage> {
       layout: wide,
       anchor: _pageKey,
       builder: (context, overlay) => Globe(
+        key: _globeState,
         pins: pins,
         home: _home,
         focus: _focus,
         showArc: c.running,
         overlayOpacity: overlay,
+        zoom: openRegion == null ? null : zoomFor(openRegion, spots.values),
+        zoomInsetBottom: _inset,
+        nodes: [
+          for (final MapEntry(key: n, value: p) in spots.entries)
+            GlobePin(
+              id: n,
+              lat: p.lat,
+              lon: p.lon,
+              label: shortNodeName(n, openRegion!),
+              color: _best([n]) == null ? null : m.delay(_best([n])),
+              selected: n == leaf,
+            ),
+        ],
         onPinTap: (id) => _openRegion(regions.firstWhere((r) => r.id == id)),
       ),
     );
+    if (_zoomed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _measureInset();
+      });
+    }
     final top = _TopBar(c: c, region: selRegion, onBack: widget.onBack);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -326,6 +471,60 @@ class _V3EarthPageState extends State<V3EarthPage> {
             );
           },
         ),
+      ),
+    );
+  }
+
+  /// The page, with the node list of [_sheetRegion] over the whole window
+  /// (the root overlay, as a modal sheet would be). While the list is up, a
+  /// tap outside it goes to [_outsideTap], nothing under it gets the tap, and
+  /// Back closes it.
+  Widget _withSheet(Widget body) {
+    final id = _sheetRegion;
+    return PopScope(
+      canPop: !_zoomed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeRegion();
+      },
+      child: OverlayPortal(
+        controller: _portal,
+        overlayLocation: OverlayChildLocation.rootOverlay,
+        overlayChildBuilder: (_) => Theme(
+          // The space theme, like the page under it.
+          data: buildMimoTheme(Brightness.dark, space: true),
+          child: Stack(
+            children: [
+              if (_zoomed)
+                Positioned.fill(
+                  child: GestureDetector(
+                    key: const Key('v3-earth-sheet-barrier'),
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: _outsideTap,
+                  ),
+                ),
+              if (id != null)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: AnimatedBuilder(
+                    animation: _sheet,
+                    builder: (context, child) => FractionalTranslation(
+                      translation: Offset(0, 1 - _sheet.value),
+                      child: child,
+                    ),
+                    child: BottomSheet(
+                      key: _sheetKey,
+                      animationController: _sheet,
+                      onClosing: _closeRegion,
+                      constraints: const BoxConstraints(maxWidth: 560),
+                      builder: (_) =>
+                          _RegionSheet(c: c, regionId: id, onPick: _pickNode),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        child: body,
       ),
     );
   }
@@ -957,9 +1156,14 @@ class _SidePanel extends StatelessWidget {
 
 /// Nodes of one region; tap to use it as the exit.
 class _RegionSheet extends StatelessWidget {
-  const _RegionSheet({required this.c, required this.regionId});
+  const _RegionSheet({
+    required this.c,
+    required this.regionId,
+    required this.onPick,
+  });
   final V3Controller c;
   final String regionId;
+  final ValueChanged<String> onPick;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1026,13 +1230,7 @@ class _RegionSheet extends StatelessWidget {
                         vertical: 12,
                       ),
                       gradient: sel ? m.accentSoft : null,
-                      onTap: c.canSelectLeaf(n)
-                          ? () async {
-                              if (await c.selectLeaf(n) && context.mounted) {
-                                Navigator.pop(context);
-                              }
-                            }
-                          : null,
+                      onTap: c.canSelectLeaf(n) ? () => onPick(n) : null,
                       child: Row(
                         children: [
                           Icon(
@@ -1433,18 +1631,21 @@ class _ExitProbeSheet extends StatefulWidget {
 }
 
 class _ExitProbeSheetState extends State<_ExitProbeSheet> {
-  bool _batchRunning = false;
   final Map<String, String> _rowError = {};
 
   Future<void> _probeOne(String name) async {
-    if (widget.c.locating.contains(name)) return;
+    if (widget.c.isLocating(name)) return;
     setState(() => _rowError.remove(name));
     V3NodeLocation? loc;
     try {
       loc = await widget.c.probeExitLocation(name, refresh: true);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _rowError[name] = tr('落地探测失败，请检查节点连通性'));
+      setState(
+        () => _rowError[name] = e is V3ApiException && e.probeChainUnsupported
+            ? tr('带前置代理的节点，本设备暂不支持检测落地')
+            : tr('落地探测失败，请检查节点连通性'),
+      );
       return;
     }
     if (!mounted) return;
@@ -1462,21 +1663,76 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
     }
   }
 
-  Future<void> _probeAllUnrecognized(List<String> names) async {
-    if (_batchRunning || names.isEmpty) return;
-    setState(() {
-      _batchRunning = true;
-      for (final n in names) {
-        _rowError.remove(n);
-      }
-    });
-    try {
-      final count = await widget.c.probeExitLocations(names, refresh: true);
-      if (mounted) {
-        snack(context, tr('已识别落地 {0}/{1} 个节点', [count, names.length]));
-      }
-    } finally {
-      if (mounted) setState(() => _batchRunning = false);
+  /// Asks what to probe, then probes it; the header shows the progress.
+  Future<void> _probeBatch() async {
+    final c = widget.c;
+    if (c.exitBatch != null) return;
+    var scope = ExitProbeScope.unrecognized;
+    var refresh = false;
+    List<String> targets() => exitProbeTargets(
+      c.homeLeaves,
+      scope,
+      refresh: refresh,
+      regionOf: (n) => _nodeRegion(c, n),
+      locationOf: c.locationOf,
+    );
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, set) {
+          final n = targets().length;
+          return AlertDialog(
+            title: Text(tr('批量检测落地')),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ExitProbeScopePicker(
+                    value: scope,
+                    onChanged: (v) => set(() => scope = v),
+                  ),
+                  SwitchListTile(
+                    key: const Key('v3-exit-probe-refresh'),
+                    dense: true,
+                    value: refresh,
+                    onChanged: (v) => set(() => refresh = v),
+                    title: Text(tr('重新检测已有结果')),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    key: const Key('v3-exit-probe-estimate'),
+                    exitProbeEstimate(n),
+                    style: Theme.of(d).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(d, false),
+                child: Text(tr('取消')),
+              ),
+              FilledButton(
+                key: const Key('v3-exit-probe-start'),
+                onPressed: n == 0 ? null : () => Navigator.pop(d, true),
+                child: Text(tr('开始')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (go != true || !mounted) return;
+    final names = targets();
+    setState(() => names.forEach(_rowError.remove));
+    final done = await c.probeExitLocations(
+      names,
+      // A missing colo is never in a cached result.
+      refresh: refresh || scope == ExitProbeScope.missingCity,
+    );
+    if (done != null && mounted) {
+      snack(context, exitBatchSummary(done));
     }
   }
 
@@ -1550,21 +1806,29 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
                           ],
                         ),
                       ),
-                      if (unrecognized.isNotEmpty)
+                      if (c.exitBatch case final batch?) ...[
+                        const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${batch.done}/${batch.total}',
+                          key: const Key('v3-exit-probe-progress'),
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        TextButton(
+                          key: const Key('v3-exit-probe-cancel'),
+                          // Probes already running finish; no new one starts.
+                          onPressed: batch.stopped ? null : c.stopExitBatch,
+                          child: Text(tr('停止')),
+                        ),
+                      ] else if (leaves.isNotEmpty)
                         TextButton.icon(
-                          key: const Key('v3-exit-probe-all-unknown'),
-                          onPressed: _batchRunning
-                              ? null
-                              : () => _probeAllUnrecognized(unrecognized),
-                          icon: _batchRunning
-                              ? const SizedBox.square(
-                                  dimension: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.radar_rounded, size: 16),
-                          label: Text(tr('检测未识别')),
+                          key: const Key('v3-exit-probe-batch'),
+                          onPressed: _probeBatch,
+                          icon: const Icon(Icons.radar_rounded, size: 16),
+                          label: Text(tr('批量检测')),
                         ),
                     ],
                   ),
@@ -1618,7 +1882,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
     final c = widget.c;
     final region = _nodeRegion(c, name);
     final loc = c.locationOf(name);
-    final busy = c.locating.contains(name);
+    final busy = c.isLocating(name);
     final err = _rowError[name];
     final flag = region == null ? '' : flagOf(region.code);
     final regionText = region == null
@@ -1626,10 +1890,13 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
         : (L10n.english ? region.en : region.zh);
     final subtitleParts = <String>[
       if (flag.isNotEmpty) '$flag $regionText' else regionText,
-      if (loc != null && loc.isExit)
-        loc.exitIp.isNotEmpty ? tr('已验证落地 · {0}', [loc.exitIp]) : tr('已验证落地')
-      else if (loc != null)
+      if (loc != null && loc.isExit) ...[
+        loc.exitIp.isNotEmpty ? tr('已验证落地 · {0}', [loc.exitIp]) : tr('已验证落地'),
+        if (loc.checkedAt != null) fmtTime(loc.checkedAt),
+        if (loc.stale) tr('建议重新检测'),
+      ] else if (loc != null)
         tr('本地 GeoIP'),
+      if (region != null) ?_cityBasis(c, name, region),
     ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -1672,7 +1939,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
                       const SizedBox(height: 2),
                       Text(
                         err ?? subtitleParts.join(' · '),
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: err != null

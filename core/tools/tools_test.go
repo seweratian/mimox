@@ -54,12 +54,12 @@ func TestDelaysJSONNumbers(t *testing.T) {
 }
 
 func TestParseCloudflareTrace(t *testing.T) {
-	c, ip := ParseCloudflareTrace("fl=12f34\nh=www.cloudflare.com\nip=203.0.113.9\nloc=jp\n")
-	if c != "JP" || ip != "203.0.113.9" {
-		t.Fatalf("got country=%q ip=%q", c, ip)
+	c, ip, colo := ParseCloudflareTrace("fl=12f34\nh=www.cloudflare.com\nip=203.0.113.9\ncolo=nrt\nloc=jp\n")
+	if c != "JP" || ip != "203.0.113.9" || colo != "NRT" {
+		t.Fatalf("got country=%q ip=%q colo=%q", c, ip, colo)
 	}
-	c, ip = ParseCloudflareTrace("ip=not-an-ip\nloc=XX\n")
-	if c != "" || ip != "" {
-		t.Fatalf("expected invalid values ignored, got country=%q ip=%q", c, ip)
+	c, ip, colo = ParseCloudflareTrace("ip=not-an-ip\nloc=XX\ncolo=N1T\n")
+	if c != "" || ip != "" || colo != "" {
+		t.Fatalf("expected invalid values ignored, got country=%q ip=%q colo=%q", c, ip, colo)
 	}
 }
