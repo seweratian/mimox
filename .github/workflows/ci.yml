@@ -397,6 +397,23 @@ jobs:
           name: screenshots-${{ runner.os }}
           path: ${{ runner.temp }}/app*.png
           if-no-files-found: ignore
+      # Another user cannot take the service over, and it also goes when its
+      # unit file is gone already.
+      - name: Remove and install the service again
+        if: ${{ !cancelled() && env.APP != '' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then unit=/etc/systemd/system/mimox-svc.service
+          else unit=/Library/LaunchDaemons/io.github.seweratian.mimox.svc.plist; fi
+          runs() { for _ in $(seq 20); do pgrep -x mimox-svc && return; sleep 0.5; done; return 1; }
+          runs
+          if sudo "$APP/mimox-svc" install -user 4242; then exit 1; fi
+          pgrep -x mimox-svc
+          sudo rm "$unit"
+          sudo "$APP/mimox-svc" uninstall
+          if pgrep -x mimox-svc; then exit 1; fi
+          sudo "$APP/mimox-svc" uninstall
+          sudo "$APP/mimox-svc" install -user "$(id -u)"
+          runs
       - name: Uninstall
         if: ${{ !cancelled() && env.APP != '' }}
         run: |
@@ -408,6 +425,7 @@ jobs:
             sudo "$APP/mimox-svc" uninstall
             test ! -e /Library/LaunchDaemons/io.github.seweratian.mimox.svc.plist
           fi
+          if pgrep -x mimox-svc; then exit 1; fi
 
   android-kotlin:
     name: Android Kotlin Compile

@@ -85,10 +85,11 @@ Future<void> showServiceSetup(
           ],
           if (Platform.isWindows && !c.remote)
             V3WpfDriverTile(
-              proxyPort: c.serving
-                  ? c.sessionSnapshot?.active?.mixedPort
-                  : null,
-              canUninstall: !c.live && !c.busy,
+              state: c,
+              proxyPort: () =>
+                  c.serving ? c.sessionSnapshot?.active?.mixedPort : null,
+              driver: V3WpfDriver(connected: () => c.live || c.busy),
+              disconnect: c.disconnect,
               onChanged: c.refreshSession,
             ),
           const SizedBox(height: 8),
@@ -142,37 +143,37 @@ Future<void> showServiceSetup(
       return;
     case _SetupAction.install:
       if (c.live || c.busy) return;
-      final started = await _runService('setup');
+      final error = await _runService('setup');
       if (!context.mounted) return;
-      if (started) {
+      if (error == null) {
         snack(context, tr('已请求安装，服务就绪后将自动启用入口。'));
         unawaited(_pollServiceState(context, c, expectReady: true));
       } else {
-        snack(context, tr('服务安装未启动，请检查授权和安装文件。'));
+        snack(context, [tr('服务安装未启动，请检查授权和安装文件。'), error].join('\n'));
       }
     case _SetupAction.uninstall:
       if (c.live || c.busy) return;
-      final started = await _runService('unsetup');
+      final error = await _runService('unsetup');
       if (!context.mounted) return;
-      if (started) {
+      if (error == null) {
         snack(context, tr('已请求卸载服务，请在授权窗口确认。'));
         unawaited(_pollServiceState(context, c, expectReady: false));
       } else {
-        snack(context, tr('服务卸载未启动，请检查授权和安装文件。'));
+        snack(context, [tr('服务卸载未启动，请检查授权和安装文件。'), error].join('\n'));
       }
   }
 }
 
 /// Runs mimox-svc next to the app; it asks for the administrator itself.
-Future<bool> _runService(String command) async {
+/// Returns what went wrong, as the service says it.
+Future<String?> _runService(String command) async {
   final exe = File(Platform.resolvedExecutable).parent.uri
       .resolve(Platform.isWindows ? 'mimox-svc.exe' : 'mimox-svc');
   try {
     final result = await Process.run(exe.toFilePath(), [command]);
-    if (result.exitCode != 0) stderr.writeln('mimox-svc: ${result.stderr}');
-    return result.exitCode == 0;
-  } on ProcessException {
-    return false; // no companion executable, e.g. an incomplete copy
+    return result.exitCode == 0 ? null : '${result.stderr}'.trim();
+  } on ProcessException catch (e) {
+    return e.message; // no companion executable, e.g. an incomplete copy
   }
 }
 

@@ -43,11 +43,28 @@ WantedBy=multi-user.target
 `, installedExe, uid)
 }
 
-func stopService() { _ = run([]string{"systemctl", "disable", "--now", unitName}) }
+var stopCommand = []string{"systemctl", "stop", unitName}
+
+// serviceRunning also finds a service whose unit file was deleted: systemd
+// keeps it loaded while it runs. Without systemd running, e.g. in a chroot,
+// nothing can run.
+func serviceRunning() (bool, error) {
+	if checkManager() != nil {
+		return false, nil
+	}
+	state, err := run([]string{"systemctl", "show", "--property=ActiveState", "--value", unitName})
+	return state != "inactive" && state != "failed", err
+}
+
+func unregister() error {
+	_, err := run([]string{"systemctl", "disable", unitName})
+	return err
+}
 
 func startService() error {
-	if err := run([]string{"systemctl", "daemon-reload"}); err != nil {
+	if _, err := run([]string{"systemctl", "daemon-reload"}); err != nil {
 		return err
 	}
-	return run([]string{"systemctl", "enable", "--now", unitName})
+	_, err := run([]string{"systemctl", "enable", "--now", unitName})
+	return err
 }

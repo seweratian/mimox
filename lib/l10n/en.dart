@@ -209,8 +209,11 @@ const en = <String, String>{
   '断开连接后才能卸载驱动': 'Disconnect before removing the driver',
   '驱动已安装，重启电脑后才能使用': 'Driver installed. Restart the computer to use it',
   '重启电脑后驱动才会完全移除': 'Restart the computer to finish removing the driver',
-  '官方发布页里没有适合这台电脑的安装程序':
-      'The official releases have no installer for this computer',
+  '安装程序已下载。安装时网络会短暂中断，要先断开连接': 'Installer downloaded. Installing interrupts the network briefly, so disconnect first',
+  '卸载': 'Remove',
+  '断开并安装': 'Disconnect and install',
+  '没有断开，驱动没有安装': 'Still connected. The driver was not installed',
+  'Windows Packet Filter 是整台电脑共用的驱动。其他软件（例如 ProxiFyre、WireSock）如果也在用它，卸载后会失效。': 'Windows Packet Filter is shared by the whole computer. Other software that uses it, such as ProxiFyre or WireSock, stops working once it is removed.',
   '下载的安装程序和官方发布的不一致，没有运行':
       'The download does not match the official release and was not run',
   '安装程序的数字签名无效（{0}），没有运行':

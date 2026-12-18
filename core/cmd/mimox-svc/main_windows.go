@@ -144,9 +144,17 @@ func install(args []string) error {
 	defer m.Disconnect()
 	// Reinstall: stop and remove the old one first.
 	if s, err := m.OpenService(serviceName); err == nil {
-		stopAndWait(s)
-		s.Delete()
+		err := replaceable(s, sid)
+		if err == nil {
+			err = stopAndWait(s)
+		}
+		if err == nil {
+			err = s.Delete()
+		}
 		s.Close()
+		if err != nil {
+			return err
+		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	if err := os.MkdirAll(installDir(), 0o755); err != nil {
@@ -183,15 +191,42 @@ func install(args []string) error {
 	return nil
 }
 
-func stopAndWait(s *mgr.Service) {
-	st, err := s.Control(svc.Stop)
+// replaceable refuses to take the service over from another user.
+func replaceable(s *mgr.Service, sid string) error {
+	cfg, err := s.Config()
 	if err != nil {
-		return
+		return err
 	}
-	for i := 0; i < 50 && st.State != svc.Stopped; i++ {
-		time.Sleep(100 * time.Millisecond)
-		if st, err = s.Query(); err != nil {
-			return
+	return checkOwner(cfg.BinaryPathName, sid)
+}
+
+func checkOwner(command, sid string) error {
+	if _, after, ok := strings.Cut(command, "-user "); ok {
+		if owner := strings.Trim(strings.TrimSpace(after), `"`); owner != sid {
+			return fmt.Errorf("mimox-svc is installed for another user (%s); uninstall it first", owner)
+		}
+	}
+	return nil
+}
+
+// stopWait covers a TUN that takes its time to close.
+var stopWait = 20 * time.Second
+
+// stopAndWait returns once the service has stopped; an error means it may
+// still hold the TUN.
+func stopAndWait(s interface {
+	Control(svc.Cmd) (svc.Status, error)
+	Query() (svc.Status, error)
+}) error {
+	// The query decides: a stop is refused while one is under way.
+	_, asked := s.Control(svc.Stop)
+	for end := time.Now().Add(stopWait); ; time.Sleep(100 * time.Millisecond) {
+		st, err := s.Query()
+		if err == nil && st.State == svc.Stopped {
+			return nil
+		}
+		if time.Now().After(end) {
+			return errors.Join(errors.New("mimox-svc did not stop; nothing was removed"), asked, err)
 		}
 	}
 }
@@ -203,17 +238,31 @@ func uninstall() error {
 	}
 	defer m.Disconnect()
 	s, err := m.OpenService(serviceName)
-	if err != nil {
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return errors.New("not installed")
 	}
-	stopAndWait(s)
-	err = s.Delete()
+	if err != nil {
+		return err
+	}
+	if err = stopAndWait(s); err == nil {
+		err = s.Delete()
+	}
 	s.Close()
 	if err != nil {
 		return err
 	}
-	time.Sleep(500 * time.Millisecond)
-	for _, f := range []string{"mimox-svc.exe", "WinDivert.dll", "WinDivert64.sys"} {
+	// Windows may hold the exe for a moment after the service stopped.
+	exe := filepath.Join(installDir(), "mimox-svc.exe")
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		err := os.Remove(exe)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("the service is gone, its file is not: %w", err)
+		}
+	}
+	for _, f := range []string{"WinDivert.dll", "WinDivert64.sys"} {
 		os.Remove(filepath.Join(installDir(), f))
 	}
 	os.Remove(installDir())

@@ -21,9 +21,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	msvc "github.com/seweratian/mimox/core/svc"
 )
@@ -64,15 +66,18 @@ func elevate(args ...string) error {
 	if err != nil {
 		return err
 	}
-	return run(elevated(append([]string{self}, args...)))
+	_, err = run(elevated(append([]string{self}, args...)))
+	return err
 }
 
-func run(argv []string) error {
-	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+// run runs a system tool; tests answer for it.
+var run = func(argv []string) (string, error) {
+	b, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+	out := strings.TrimSpace(string(b))
 	if err != nil {
-		return fmt.Errorf("%s: %w: %s", argv[0], err, strings.TrimSpace(string(out)))
+		return out, fmt.Errorf("%s: %w: %s", argv[0], err, out)
 	}
-	return nil
+	return out, nil
 }
 
 func userFlag(args []string) (int, error) {
@@ -85,6 +90,45 @@ func userFlag(args []string) (int, error) {
 		return 0, fmt.Errorf("-user must be the UID of a normal user, got %d", *uid)
 	}
 	return *uid, nil
+}
+
+// stopWait covers the time systemd or launchd gives a service before it
+// kills it.
+var stopWait = 100 * time.Second
+
+// stopService returns once the service no longer runs, also one whose files
+// are gone; an error means it may still hold the TUN.
+func stopService() error {
+	running, err := serviceRunning()
+	if err != nil || !running {
+		return err
+	}
+	_, asked := run(stopCommand)
+	for end := time.Now().Add(stopWait); ; time.Sleep(200 * time.Millisecond) {
+		if running, err = serviceRunning(); err == nil && !running {
+			return nil
+		}
+		if time.Now().After(end) {
+			return errors.Join(errors.New("mimox-svc did not stop; nothing was removed"), asked, err)
+		}
+	}
+}
+
+var unitUser = regexp.MustCompile(`-user\D+(\d+)`)
+
+// checkOwner refuses to take the service over from another user.
+func checkOwner(unitPath string, uid int) error {
+	b, err := os.ReadFile(unitPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if m := unitUser.FindSubmatch(b); m != nil && string(m[1]) != strconv.Itoa(uid) {
+		return fmt.Errorf("mimox-svc is installed for the user with UID %s; uninstall it first", m[1])
+	}
+	return nil
 }
 
 func install(args []string) error {
@@ -102,7 +146,12 @@ func install(args []string) error {
 	if err := checkManager(); err != nil {
 		return err
 	}
-	stopService()
+	if err := checkOwner(unitPath, uid); err != nil {
+		return err
+	}
+	if err := stopService(); err != nil {
+		return err
+	}
 	// Only root may write here: a root service must not run a file a normal
 	// user could replace.
 	if err := os.MkdirAll(filepath.Dir(installedExe), 0o755); err != nil {
@@ -128,19 +177,30 @@ func uninstall() error {
 	if os.Geteuid() != 0 {
 		return errors.New("uninstall needs root")
 	}
-	if _, err := os.Stat(unitPath); errors.Is(err, os.ErrNotExist) {
-		return errors.New("not installed")
-	}
-	stopService()
-	if err := os.Remove(unitPath); err != nil {
+	if err := remove(unitPath, installedExe, dataDir()); err != nil {
 		return err
 	}
-	if err := os.Remove(installedExe); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	_ = os.RemoveAll(dataDir())
 	fmt.Println("OK uninstalled")
 	return nil
+}
+
+// remove deletes the files only after the service stopped. A file that is
+// gone already is no error, so a removal that failed halfway can be repeated.
+func remove(unitPath, exe, data string) error {
+	if err := stopService(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(unitPath); err == nil {
+		if err := unregister(); err != nil {
+			return err
+		}
+	}
+	for _, f := range []string{unitPath, exe} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return os.RemoveAll(data)
 }
 
 // listen opens the socket for uid alone (root always may). Its folder is

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -37,8 +38,23 @@ func unit(uid int) string {
 `, label, installedExe, uid)
 }
 
-func stopService() { _ = run([]string{"/bin/launchctl", "bootout", "system/" + label}) }
+// bootout can return before the service ended.
+var stopCommand = []string{"/bin/launchctl", "bootout", "system/" + label}
+
+// serviceRunning: launchd knows the service until its process is gone.
+func serviceRunning() (bool, error) {
+	_, err := run([]string{"/bin/launchctl", "print", "system/" + label})
+	var exit interface{ ExitCode() int }
+	if errors.As(err, &exit) && exit.ExitCode() == 113 { // no such service
+		return false, nil
+	}
+	return true, err
+}
+
+// unregister: bootout did it.
+func unregister() error { return nil }
 
 func startService() error {
-	return run([]string{"/bin/launchctl", "bootstrap", "system", unitPath})
+	_, err := run([]string{"/bin/launchctl", "bootstrap", "system", unitPath})
+	return err
 }
