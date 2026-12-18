@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MimoX
+Categories=Network;
+Terminal=false
+StartupWMClass=io.github.seweratian.mimox
+Icon=io.github.seweratian.mimox
+TryExec=/opt/mimox/mimox
+Exec="/opt/mimox/mimox" %u
+MimeType=x-scheme-handler/mimox;
