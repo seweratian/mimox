@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ type fakeExitRuntime struct {
 	exitIP  string
 	colo    string
 	probed  string
+	err     error
 }
 
 func (f *fakeExitRuntime) ProxyGroups(context.Context, string) ([]session.ProxyGroup, error) {
@@ -31,7 +33,7 @@ func (f *fakeExitRuntime) Delay(context.Context, string, string, string, time.Du
 func (f *fakeExitRuntime) ProbeExit(_ context.Context, _ compiler.Result, name string, _ int) (string, string, string, error) {
 	f.calls++
 	f.probed = name
-	return f.country, f.exitIP, f.colo, nil
+	return f.country, f.exitIP, f.colo, f.err
 }
 
 func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
@@ -122,7 +124,7 @@ func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
 
 	// An old result keeps being listed, as stale; a probe runs again.
 	entry := restarted.nodeLocs.entries["1"]
-	entry.CheckedAt = time.Now().Add(-exitStaleAfter - time.Minute).UnixMilli()
+	entry.CheckedAt = time.Now().Add(-locationStaleAfter - time.Minute).UnixMilli()
 	restarted.nodeLocs.entries["1"] = entry
 	var aged struct {
 		Locations map[string]struct {
@@ -152,9 +154,55 @@ func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
 		t.Fatal("the result of another account was served")
 	}
 
+	// The host says why it cannot probe a node behind a front proxy.
+	rt.err = session.ErrProbeChain
+	exit["refresh"] = true
+	var refused struct {
+		Code string `json:"code"`
+	}
+	call(t, srv, "POST", "/v1/nodes/location", exit, 422, &refused)
+	if refused.Code != "ExitProbeChainUnsupported" {
+		t.Fatalf("refusal = %+v", refused)
+	}
+
 	// Invalid mode rejected.
 	call(t, srv, "POST", "/v1/nodes/location", json.RawMessage(`{"nodeId":"1","mode":"bogus"}`), 400, nil)
 	_ = session.Active
+}
+
+// Two Xray-only nodes at the same server and account can still exit in two
+// places: the path decides behind a CDN.
+func TestNodeSpecKeyCoversTheXrayTransport(t *testing.T) {
+	node := func(path string) catalog.Node {
+		return catalog.Node{XrayOutbound: catalog.Config{
+			"protocol":       "vless",
+			"settings":       catalog.Config{"address": "cdn.example.org", "port": 443, "id": "u"},
+			"streamSettings": catalog.Config{"network": "xhttp", "xhttpSettings": catalog.Config{"path": path}},
+		}}
+	}
+	if a, b := nodeSpecKey(node("/jp")), nodeSpecKey(node("/us")); a == "" || a == b {
+		t.Fatalf("keys %q and %q", a, b)
+	}
+}
+
+func TestLocationsAgeAndMakeRoom(t *testing.T) {
+	srv, _ := testAPI(t)
+	old := time.Now().Add(-locationStaleAfter - time.Minute).UnixMilli()
+	if !(cachedNodeLocation{Source: "geoip", CheckedAt: old}).stale() {
+		t.Fatal("an old geoip result is not stale")
+	}
+	srv.nodeLocs.loaded = true
+	srv.nodeLocs.entries = map[string]cachedNodeLocation{}
+	for i := range maxNodeLocationEntries {
+		srv.nodeLocs.entries[strconv.Itoa(i+1)] = cachedNodeLocation{Country: "JP", Source: "exit", CheckedAt: old + int64(i)}
+	}
+	srv.putCachedNodeLocation(maxNodeLocationEntries+1, cachedNodeLocation{Country: "DE", Source: "exit", Spec: "s"})
+	if _, ok := srv.getCachedNodeLocation(maxNodeLocationEntries+1, "s"); !ok {
+		t.Fatal("a full cache refused a new result")
+	}
+	if _, kept := srv.nodeLocs.entries["1"]; kept || len(srv.nodeLocs.entries) != maxNodeLocationEntries {
+		t.Fatalf("the oldest result stayed, %d entries", len(srv.nodeLocs.entries))
+	}
 }
 
 // A client with an old node list can pair a node's ID with a name that is

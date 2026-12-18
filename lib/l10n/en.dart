@@ -990,6 +990,13 @@ const en = <String, String>{
   '通过代理更新': 'Update via proxy',
   '直连无法更新订阅时开启；首次导入始终直连': 'Turn on if updates cannot download directly; the first import is always direct',
   '建议重新检测': 'Check again',
+  '城市按名称推断': 'city from the name',
+  '城市按 Cloudflare 机房估算': 'city estimated from the Cloudflare data centre',
+  '带前置代理的节点，本设备暂不支持检测落地':
+      'This device cannot check the exit of a node behind a front proxy yet',
+  '{0} 个检测失败': '{0} failed',
+  '{0} 个带前置代理，本设备暂不支持检测':
+      '{0} behind a front proxy, which this device cannot check yet',
   '自定义 User-Agent（可选）': 'Custom User-Agent (optional)',
   '已自定义；留空保持不变': 'Custom value set; leave blank to keep',
   '恢复默认 User-Agent': 'Reset to default User-Agent',

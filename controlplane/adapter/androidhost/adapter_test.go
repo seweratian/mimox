@@ -1123,6 +1123,9 @@ func TestStandaloneProbeUsesOnlyRequestedNode(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
+	if _, _, _, err = a.ProbeExit(t.Context(), result, "B", 5000); !errors.Is(err, session.ErrProbeChain) {
+		t.Fatalf("a node behind a front proxy: %v", err)
+	}
 }
 
 func TestPrepareNeverAutoWritesGlobalSelection(t *testing.T) {

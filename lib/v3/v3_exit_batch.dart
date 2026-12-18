@@ -58,6 +58,17 @@ String exitProbeEstimate(int n) {
   ]);
 }
 
+/// How many nodes of [batch] got a location, how many failed, and how many
+/// this host cannot probe.
+String exitBatchSummary(V3ExitBatch batch) {
+  final failed = batch.done - batch.found - batch.unsupported;
+  return [
+    tr('已识别落地 {0}/{1} 个节点', [batch.found, batch.done]),
+    if (failed > 0) tr('{0} 个检测失败', [failed]),
+    if (batch.unsupported > 0) tr('{0} 个带前置代理，本设备暂不支持检测', [batch.unsupported]),
+  ].join(L10n.english ? ', ' : '，');
+}
+
 /// The three scopes as radio tiles.
 class ExitProbeScopePicker extends StatelessWidget {
   const ExitProbeScopePicker({
@@ -121,15 +132,13 @@ Future<void> showExitBatch(
         action: SnackBarAction(label: tr('停止'), onPressed: c.stopExitBatch),
       ),
     );
-  final done = await started;
+  await started;
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        content: Text(
-          tr('已识别落地 {0}/{1} 个节点', [done?.found ?? 0, done?.done ?? 0]),
-        ),
+        content: Text(exitBatchSummary(batch)),
       ),
     );
 }
@@ -155,7 +164,7 @@ Future<void> probeProfileExits(
     plan.nodeIds.keys.toList(),
     scope,
     refresh: false,
-    regionOf: (n) => c.resolvedRegionOf(n) ?? regionOf(n),
+    regionOf: regionOf,
     locationOf: (n) => null,
   );
   if (names.isEmpty) {
@@ -190,7 +199,7 @@ void probeImportedNodes(
     if (!canProbe) return;
     c.probeExitOf(libraryId, nodeIds).then((done) {
       if (done != null && done.found > 0 && context.mounted) {
-        snack(context, tr('已识别落地 {0}/{1} 个节点', [done.found, done.done]));
+        snack(context, exitBatchSummary(done));
       }
     });
     return;

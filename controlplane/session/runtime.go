@@ -145,3 +145,7 @@ func (c *Coordinator) HasActiveDeployment(id string, generation Counter) bool {
 	return (c.state.Status == Active || c.state.Status == Degraded && c.state.Resources.Core.Observed == ResourceOn) && c.journalFault == nil && c.state.Generation == generation &&
 		c.state.Active != nil && c.state.Active.ID == id
 }
+
+// ErrProbeChain reports a node behind a front proxy on a host that can only
+// probe a node by itself.
+var ErrProbeChain = errors.New("the node needs its front proxy")

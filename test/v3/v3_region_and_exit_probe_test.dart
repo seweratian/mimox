@@ -17,6 +17,15 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
   Map<String, V3NodeLocation> cached = {};
   Map<String, V3NodeLocation> geoResponses = {};
   Map<String, V3NodeLocation> exitResponses = {};
+
+  /// Nodes behind a front proxy, which this host cannot probe.
+  Set<String> chained = {};
+
+  /// Other profiles' nodes by name; each is one node in one group.
+  Map<String, (String, String)> others = {};
+
+  /// When set, the next GeoIP lookup waits on it.
+  Completer<void>? geoGate;
   bool isServing = false;
 
   /// When set, each exit probe waits on a gate of its own.
@@ -55,7 +64,22 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
   ];
 
   @override
-  Future<V3Preview> preview(String profileId) async => V3Preview.fromJson({
+  Future<V3Preview> preview(String profileId) async {
+    final other = others[profileId];
+    if (other == null) return _main(profileId);
+    return V3Preview.fromJson({
+      'profileId': profileId,
+      'planId': 'plan-$profileId',
+      'catalogEpoch': '1',
+      'nodes': [
+        {'id': other.$1, 'name': other.$2},
+      ],
+      'policyGroups': [],
+      'groups': [],
+    });
+  }
+
+  V3Preview _main(String profileId) => V3Preview.fromJson({
     'profileId': profileId,
     'planId': 'plan-1',
     'catalogEpoch': '1',
@@ -99,7 +123,15 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
       exitGates.add(gate);
       await gate.future;
     }
+    if (!exitProbe && geoGate != null) {
+      final gate = geoGate!;
+      geoGate = null;
+      await gate.future;
+    }
     if (exitProbe) {
+      if (chained.contains(id)) {
+        throw V3ApiException(422, 'ExitProbeChainUnsupported', 'front proxy');
+      }
       return exitResponses[id] ??
           const V3NodeLocation(country: '', source: 'exit');
     }
@@ -372,6 +404,94 @@ void main() {
     expect(api.calls.where((e) => e.startsWith('exit:')), hasLength(2));
     expect((done?.done, done?.stopped), (2, true));
     expect(c.exitBatch, isNull);
+  });
+
+  group('locations belong to a node, not to its name', () {
+    late _LocationTestApi api;
+    late V3Controller c;
+    setUp(() async {
+      api = _LocationTestApi()..others = {'2': ('21', 'opaque-relay')};
+      c = V3Controller(api);
+      c.hello = await api.hello();
+      c.profiles = await api.profiles();
+      c.sessionSnapshot = await api.inspect();
+    });
+    tearDown(() => c.dispose());
+
+    test('another profile with the same name starts without one', () async {
+      api.geoResponses = {
+        '11': const V3NodeLocation(country: 'US', source: 'geoip'),
+      };
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), 'US');
+
+      await c.selectProfile('2');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), isNull);
+      expect(api.calls, contains('geo:21:false'));
+    });
+
+    test('a probe that ends after a switch stays with its node', () async {
+      api
+        ..holdExit = true
+        ..exitResponses = {
+          '11': const V3NodeLocation(country: 'JP', source: 'exit'),
+        };
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      final run = c.probeExitLocations(['opaque-relay']);
+      await pumpEventQueue();
+      expect(c.isLocating('opaque-relay'), isTrue);
+
+      await c.selectProfile('2');
+      expect(c.isLocating('opaque-relay'), isFalse);
+      api.exitGates.single.complete();
+      expect((await run)?.found, 1);
+      expect(c.countryOf('opaque-relay'), isNull);
+    });
+
+    test('a switch during the automatic lookup still looks up', () async {
+      final gate = api.geoGate = Completer<void>();
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      await c.selectProfile('2');
+      await pumpEventQueue();
+      expect(api.calls, isNot(contains('geo:21:false')));
+      gate.complete();
+      await pumpEventQueue();
+      expect(api.calls, contains('geo:21:false'));
+    });
+
+    test('a result the daemon dropped goes away', () async {
+      api.cached = {'11': const V3NodeLocation(country: 'JP', source: 'exit')};
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), 'JP');
+      api.cached = {};
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      expect(c.countryOf('opaque-relay'), isNull);
+    });
+
+    test('a batch tells failed nodes from those it cannot probe', () async {
+      api
+        ..chained = {'11'}
+        ..exitResponses = {
+          '10': const V3NodeLocation(country: 'JP', source: 'exit'),
+        };
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      final done = await c.probeExitLocations([
+        '🇯🇵 Japan-1',
+        'opaque-relay',
+        'unknown-2',
+      ]);
+      expect(
+        exitBatchSummary(done!),
+        '已识别落地 1/3 个节点，1 个检测失败，1 个带前置代理，本设备暂不支持检测',
+      );
+    });
   });
 
   testWidgets('batch probe dialog counts the scope, then probes it', (t) async {

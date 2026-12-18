@@ -34,6 +34,7 @@ class V3ApiException implements Exception {
   bool get sessionInactive => code == 'SessionInactive';
   bool get runtimeChanged => code == 'RuntimeChanged';
   bool get profileInUse => code == 'ProfileInUse';
+  bool get probeChainUnsupported => code == 'ExitProbeChainUnsupported';
   bool get notExportable => code == 'NotExportable';
 
   @override

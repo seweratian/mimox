@@ -1202,19 +1202,23 @@ class V3Controller extends ChangeNotifier {
     return testBatch(names);
   }
 
+  /// By node ID: two profiles can use one name for different nodes.
   final _locations = <String, V3NodeLocation>{};
-  final Set<String> locating = {};
+  final _locating = <String>{};
   final _autoGeoTried = <String>{};
   final _autoExitTried = <String>{};
-  bool _autoLocating = false;
+  bool _autoLocating = false, _autoLocateAgain = false;
 
-  String? countryOf(String name) => _locations[name]?.country;
-  V3NodeLocation? locationOf(String name) => _locations[name];
+  String? countryOf(String name) => locationOf(name)?.country;
+  V3NodeLocation? locationOf(String name) => _locations[policy?.nodeIds[name]];
+
+  /// Whether an exit probe of [name] is running.
+  bool isLocating(String name) => _locating.contains(policy?.nodeIds[name]);
 
   /// Resolved region code for [name]: verified real-exit probe wins over
   /// node name, which in turn wins over an offline entry-IP GeoIP fallback.
   Region? resolvedRegionOf(String name) {
-    final loc = _locations[name];
+    final loc = locationOf(name);
     if (loc != null && loc.isExit) {
       final exitRegion = regionByCode[loc.country];
       if (exitRegion != null) return exitRegion;
@@ -1261,35 +1265,49 @@ class V3Controller extends ChangeNotifier {
   ///    unrecognized nodes via real exit-location probes (bounded batch) so
   ///    self-hosted relays and airport transits resolve to their true exit.
   Future<void> _hydrateAndAutoLocate() async {
-    if (_disposed || _autoLocating || !supports('node.location')) return;
-    final plan = await _ensurePlanForLocations();
-    if (_disposed || plan == null || plan.nodeIds.isEmpty) return;
+    if (_disposed || !supports('node.location')) return;
+    if (_autoLocating) {
+      // The running pass may be for another profile: look again after it.
+      _autoLocateAgain = true;
+      return;
+    }
     _autoLocating = true;
-    final seq = _lookups;
-    final profileId = plan.profileId;
-    bool valid() =>
-        !_disposed &&
-        seq == _lookups &&
-        (sessionSnapshot?.active?.profileId ?? selectedProfileId) == profileId;
     try {
+      final plan = await _ensurePlanForLocations();
+      if (_disposed || plan == null || plan.nodeIds.isEmpty) return;
+      final seq = _lookups;
+      final profileId = plan.profileId;
+      bool valid() =>
+          !_disposed &&
+          seq == _lookups &&
+          (sessionSnapshot?.active?.profileId ?? selectedProfileId) ==
+              profileId;
       // 0. Hydrate persisted backend cache for this profile's nodes.
       try {
+        final before = Map.of(_locations);
         final cached = await api.nodeLocations();
-        if (valid() && cached.isNotEmpty) {
+        if (valid()) {
           var changed = false;
-          for (final entry in plan.nodeIds.entries) {
-            final loc = cached[entry.value];
+          for (final id in plan.nodeIds.values) {
+            final loc = cached[id];
             if (loc != null && loc.country.isNotEmpty) {
-              final prev = _locations[entry.key];
+              final prev = _locations[id];
               if (prev == null ||
                   (!prev.isExit && loc.isExit) ||
                   prev.country != loc.country ||
                   prev.exitIp != loc.exitIp ||
                   prev.checkedAt != loc.checkedAt ||
                   prev.stale != loc.stale) {
-                _locations[entry.key] = loc;
+                _locations[id] = loc;
                 changed = true;
               }
+            } else if (before[id] != null &&
+                identical(before[id], _locations[id])) {
+              // The daemon dropped it: the node is another server by now.
+              _locations.remove(id);
+              _autoGeoTried.remove(id);
+              _autoExitTried.remove(id);
+              changed = true;
             }
           }
           if (changed) _notify();
@@ -1307,26 +1325,29 @@ class V3Controller extends ChangeNotifier {
       if (unrecognized.isEmpty) return;
 
       // Stage 1: Offline local MMDB lookup for unrecognized nodes with no
-      // location yet (pure local IP lookup, zero DNS/network).
+      // location yet, or an old GeoIP one (pure local IP lookup, zero
+      // DNS/network).
+      bool needsGeo(String id) {
+        final loc = _locations[id];
+        return loc == null || (!loc.isExit && loc.stale);
+      }
+
       final stage1 = [
         for (final name in unrecognized)
-          if (!_locations.containsKey(name) &&
-              _autoGeoTried.add(plan.nodeIds[name]!))
-            name,
+          if (needsGeo(plan.nodeIds[name]!) &&
+              !_autoGeoTried.contains(plan.nodeIds[name]!))
+            plan.nodeIds[name]!,
       ];
       if (stage1.isNotEmpty) {
         final q1 = stage1.iterator;
         Future<void> geoWorker() async {
           while (valid() && q1.moveNext()) {
-            final n = q1.current;
-            final id = plan.nodeIds[n];
-            if (id == null) continue;
+            final id = q1.current;
+            _autoGeoTried.add(id);
             try {
               final loc = await api.locateNode(id, allowDoh: false);
-              if (valid() &&
-                  loc.country.isNotEmpty &&
-                  !_locations.containsKey(n)) {
-                _locations[n] = loc;
+              if (valid() && loc.country.isNotEmpty && needsGeo(id)) {
+                _locations[id] = loc;
                 _notify();
               }
             } catch (_) {
@@ -1344,7 +1365,8 @@ class V3Controller extends ChangeNotifier {
       // the secondary sheet).
       final stage2 = [
         for (final name in unrecognized)
-          if ((_locations[name]?.isExit != true || _locations[name]!.stale) &&
+          if ((_locations[plan.nodeIds[name]]?.isExit != true ||
+                  _locations[plan.nodeIds[name]]!.stale) &&
               _autoExitTried.add(plan.nodeIds[name]!))
             name,
       ].take(12).toList();
@@ -1364,7 +1386,7 @@ class V3Controller extends ChangeNotifier {
               proxyName: n,
             );
             if (valid() && loc.country.isNotEmpty) {
-              _locations[n] = loc;
+              _locations[id] = loc;
               _notify();
             }
           } catch (_) {
@@ -1376,6 +1398,10 @@ class V3Controller extends ChangeNotifier {
       await Future.wait([exitWorker(), exitWorker()]);
     } finally {
       _autoLocating = false;
+      if (_autoLocateAgain) {
+        _autoLocateAgain = false;
+        unawaited(_hydrateAndAutoLocate());
+      }
     }
   }
 
@@ -1389,12 +1415,12 @@ class V3Controller extends ChangeNotifier {
         !supports('compile.preview')) {
       return null;
     }
-    if (!locating.add(name)) return null;
+    final plan = await _ensurePlanForLocations();
+    final nodeId = plan?.nodeIds[name];
+    if (_disposed || plan == null || nodeId == null) return null;
+    if (!_locating.add(nodeId)) return null;
     _notify();
     try {
-      final plan = await _ensurePlanForLocations();
-      final nodeId = plan?.nodeIds[name];
-      if (_disposed || plan == null || nodeId == null) return null;
       final loc = await api.locateNode(
         nodeId,
         exitProbe: true,
@@ -1403,11 +1429,11 @@ class V3Controller extends ChangeNotifier {
         refresh: refresh,
       );
       if (!_disposed && loc.country.isNotEmpty) {
-        _locations[name] = loc;
+        _locations[nodeId] = loc;
       }
       return loc;
     } finally {
-      locating.remove(name);
+      _locating.remove(nodeId);
       _notify();
     }
   }
@@ -1431,8 +1457,7 @@ class V3Controller extends ChangeNotifier {
 
   /// Probes the real exit of nodes [nodeIds] through profile [profileId],
   /// two at a time; [stopExitBatch] starts no new probe (running ones
-  /// finish). Results of the shown profile's nodes update their location as
-  /// they arrive. Null when another batch runs or probing is unavailable.
+  /// finish). Results update the nodes' locations as they arrive. Null when another batch runs or probing is unavailable.
   Future<V3ExitBatch?> probeExitOf(
     String profileId,
     List<String> nodeIds, {
@@ -1446,34 +1471,29 @@ class V3Controller extends ChangeNotifier {
     }
     final batch = exitBatch = V3ExitBatch(nodeIds.length);
     _notify();
-    final shown = _policy?.profileId == profileId ? _policy : null;
-    final names = {
-      for (final e
-          in shown?.nodeIds.entries ?? const <MapEntry<String, String>>[])
-        e.value: e.key,
-    };
     final queue = nodeIds.iterator;
     Future<void> worker() async {
       while (!_disposed && !batch.stopped && queue.moveNext()) {
         final id = queue.current;
-        final name = names[id];
-        if (name != null && locating.add(name)) _notify();
+        if (_locating.add(id)) _notify();
         try {
           final loc = await api.locateNode(
             id,
             exitProbe: true,
             profileId: profileId,
-            proxyName: name,
             refresh: refresh,
           );
           if (loc.country.isNotEmpty) {
             batch.found++;
-            if (name != null && !_disposed) _locations[name] = loc;
+            if (!_disposed) _locations[id] = loc;
           }
-        } catch (_) {
+        } catch (e) {
           // A node that cannot be probed keeps what it had.
+          if (e is V3ApiException && e.probeChainUnsupported) {
+            batch.unsupported++;
+          }
         } finally {
-          if (name != null) locating.remove(name);
+          _locating.remove(id);
         }
         batch.done++;
         _notify();
@@ -1516,14 +1536,15 @@ class V3Controller extends ChangeNotifier {
         seq == _lookups &&
         sessionSnapshot?.active?.id == active.id;
     if (!current() || active.planId != plan.planId) return 0;
+    _policy = plan;
     final queue = names.toSet().where(plan.nodeIds.containsKey).iterator;
     final result = <String, V3NodeLocation>{};
     Future<void> worker() async {
       while (current() && queue.moveNext()) {
-        final n = queue.current;
-        final country = await api.country(plan.nodeIds[n]!, allowDoh: allowDoh);
+        final id = plan.nodeIds[queue.current]!;
+        final country = await api.country(id, allowDoh: allowDoh);
         if (country.isNotEmpty) {
-          result[n] = V3NodeLocation(country: country, source: 'geoip');
+          result[id] = V3NodeLocation(country: country, source: 'geoip');
         }
       }
     }
@@ -2056,5 +2077,8 @@ class V3ExitBatch {
   final int total;
   int done = 0;
   int found = 0;
+
+  /// Nodes behind a front proxy on a host that cannot probe those.
+  int unsupported = 0;
   bool stopped = false;
 }

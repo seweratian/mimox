@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math"
 	"net/http"
 	"net/netip"
 	"os"
@@ -16,14 +18,15 @@ import (
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/policy"
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 const (
 	maxNodeLocationEntries = 4096
 	maxNodeLocationBytes   = 1 << 20
-	// exitStaleAfter is how long an exit probe is trusted: the provider can
-	// move the exit while the node stays the same.
-	exitStaleAfter = 7 * 24 * time.Hour
+	// locationStaleAfter is how long a result is trusted: the provider can move
+	// the exit or the server while the node stays the same.
+	locationStaleAfter = 7 * 24 * time.Hour
 )
 
 type exitProber interface {
@@ -39,10 +42,10 @@ type cachedNodeLocation struct {
 	CheckedAt int64  `json:"checkedAt"`      // unix ms
 }
 
-// stale reports an exit probe too old to answer for a new one; it still
-// beats a guess, so it keeps being shown.
+// stale reports a result too old to answer for a new one; it still beats no
+// answer, so it keeps being shown.
 func (e cachedNodeLocation) stale() bool {
-	return e.Source == "exit" && time.Since(time.UnixMilli(e.CheckedAt)) > exitStaleAfter
+	return time.Since(time.UnixMilli(e.CheckedAt)) > locationStaleAfter
 }
 
 type nodeLocationCache struct {
@@ -137,12 +140,24 @@ func (s *Server) putCachedNodeLocation(nodeID int64, entry cachedNodeLocation) {
 	}
 	if len(s.nodeLocs.entries) >= maxNodeLocationEntries {
 		if _, exists := s.nodeLocs.entries[key]; !exists {
-			return
+			s.dropOldestNodeLocationLocked()
 		}
 	}
 	entry.CheckedAt = time.Now().UnixMilli()
 	s.nodeLocs.entries[key] = entry
 	s.saveNodeLocationsLocked()
+}
+
+// dropOldestNodeLocationLocked makes room for one entry. Those of deleted
+// nodes are never renewed, so they end up the oldest.
+func (s *Server) dropOldestNodeLocationLocked() {
+	oldest, at := "", int64(math.MaxInt64)
+	for k, v := range s.nodeLocs.entries {
+		if v.CheckedAt < at {
+			oldest, at = k, v.CheckedAt
+		}
+	}
+	delete(s.nodeLocs.entries, oldest)
 }
 
 func validCountryCode(code string) string {
@@ -154,8 +169,16 @@ func validCountryCode(code string) string {
 }
 
 // nodeSpecKey identifies what decides where a node exits: its server, account
-// and transport, as a hash. A name or remark does not count.
+// and transport, as a hash. A name or remark does not count. The summary of an
+// Xray-only node leaves its transport out, so that one is hashed whole.
 func nodeSpecKey(n catalog.Node) string {
+	if n.MihomoSpec == nil && n.XrayOutbound != nil {
+		hash, err := catalog.XrayHash(n.XrayOutbound)
+		if err != nil {
+			return ""
+		}
+		return hash
+	}
 	fp, err := catalog.FingerprintOf(policy.EffectiveSpec(n))
 	if err != nil {
 		return ""
@@ -281,6 +304,10 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 	defer s.dnsBusy.Add(-1)
 
 	country, exitIP, colo, err := prober.ProbeExit(r.Context(), result, name, 10000)
+	if errors.Is(err, session.ErrProbeChain) {
+		fail(w, http.StatusUnprocessableEntity, "ExitProbeChainUnsupported", "this host cannot probe a node behind a front proxy")
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusBadGateway, "ExitProbeFailed", "could not probe node exit location")
 		return

@@ -16,7 +16,7 @@ import '../ui/earth/geo_region.dart';
 import '../ui/earth/globe.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'v3_client.dart' show V3NodeLocation;
+import 'v3_client.dart' show V3ApiException, V3NodeLocation;
 import 'v3_controller.dart';
 import 'v3_exit_batch.dart';
 import 'v3_home_model.dart';
@@ -35,13 +35,26 @@ class RegionNodes {
 Region? _nodeRegion(V3Controller? c, String n) =>
     c?.resolvedRegionOf(n) ?? regionOf(n);
 
+/// The city of the Cloudflare colo the exit probe of [n] reached, when it is
+/// in [region]. Cloudflare picks the colo, so the exit is only likely near it.
+Place? _coloPlace(V3Controller c, String n, Region region) {
+  final loc = c.locationOf(n);
+  final colo = loc != null && loc.isExit ? placeOfColo(loc.colo) : null;
+  return colo?.country == region.code ? colo : null;
+}
+
+/// What the city of [n] on the globe rests on; null without a city.
+String? _cityBasis(V3Controller c, String n, Region region) =>
+    placeOf(n, region.code) != null
+    ? tr('城市按名称推断')
+    : _coloPlace(c, n, region) != null
+    ? tr('城市按 Cloudflare 机房估算')
+    : null;
+
 /// Where node [n] of [region] sits: a city its name names, else the city of
 /// the Cloudflare colo its exit probe reached, else the country's centre.
 ({double lat, double lon}) nodeSpot(V3Controller c, String n, Region region) {
-  final loc = c.locationOf(n);
-  final colo = loc != null && loc.isExit ? placeOfColo(loc.colo) : null;
-  final p =
-      placeOf(n, region.code) ?? (colo?.country == region.code ? colo : null);
+  final p = placeOf(n, region.code) ?? _coloPlace(c, n, region);
   if (p != null) return (lat: p.lat, lon: p.lon);
   final f = countryFrames[region.code];
   return f == null
@@ -1621,14 +1634,18 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
   final Map<String, String> _rowError = {};
 
   Future<void> _probeOne(String name) async {
-    if (widget.c.locating.contains(name)) return;
+    if (widget.c.isLocating(name)) return;
     setState(() => _rowError.remove(name));
     V3NodeLocation? loc;
     try {
       loc = await widget.c.probeExitLocation(name, refresh: true);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _rowError[name] = tr('落地探测失败，请检查节点连通性'));
+      setState(
+        () => _rowError[name] = e is V3ApiException && e.probeChainUnsupported
+            ? tr('带前置代理的节点，本设备暂不支持检测落地')
+            : tr('落地探测失败，请检查节点连通性'),
+      );
       return;
     }
     if (!mounted) return;
@@ -1715,7 +1732,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
       refresh: refresh || scope == ExitProbeScope.missingCity,
     );
     if (done != null && mounted) {
-      snack(context, tr('已识别落地 {0}/{1} 个节点', [done.found, done.done]));
+      snack(context, exitBatchSummary(done));
     }
   }
 
@@ -1865,7 +1882,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
     final c = widget.c;
     final region = _nodeRegion(c, name);
     final loc = c.locationOf(name);
-    final busy = c.locating.contains(name);
+    final busy = c.isLocating(name);
     final err = _rowError[name];
     final flag = region == null ? '' : flagOf(region.code);
     final regionText = region == null
@@ -1879,6 +1896,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
         if (loc.stale) tr('建议重新检测'),
       ] else if (loc != null)
         tr('本地 GeoIP'),
+      if (region != null) ?_cityBasis(c, name, region),
     ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -1921,7 +1939,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
                       const SizedBox(height: 2),
                       Text(
                         err ?? subtitleParts.join(' · '),
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: err != null
