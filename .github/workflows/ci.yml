@@ -335,6 +335,9 @@ jobs:
   desktop:
     name: Desktop package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # macOS is provisional (docs/MACOS-KNOWN-ISSUES.md): its failure is shown
+    # but does not fail the run.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     timeout-minutes: 45
     strategy:
       fail-fast: false

@@ -4,7 +4,8 @@
 
 - 只在 macOS 上出现的问题：记一行，写明日期、版本或提交、现象、如何重现。
 - 同时影响其他平台的问题：照常修复，不算在内。
-- 恢复 macOS 时，先逐条处理本页，再做[发布清单](V3-RELEASE-CHECKLIST.md)第 5b 节的真机签收。
+- CI 的 `Desktop package (macos-15)` 仍会运行，失败时不算整次 CI 失败，也不挡合并；确认是 macOS 独有的原因后记到这里。
+- 恢复 macOS 时，去掉 `ci.yml` 里这个作业的 `continue-on-error`，先逐条处理本页，再做[发布清单](V3-RELEASE-CHECKLIST.md)第 5b 节的真机签收。
 
 ## 记录
 
