@@ -10,7 +10,7 @@ import 'package:mimox/v3/v3_home_page.dart';
 import 'package:mimox/v3/v3_earth_page.dart';
 import 'package:mimox/v3/v3_program_picker.dart';
 import 'package:mimox/v3/v3_rules_page.dart';
-import 'package:mimox/v3/v3_startup.dart';
+import 'package:mimox/v3/v3_login_start.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 
 class _Api implements V3Api {
@@ -163,7 +163,7 @@ void main() {
   });
   test('startup is quoted, per-user and verified', () async {
     var data = '';
-    final startup = V3Startup(
+    final startup = V3RegistryStartup(
       r'C:\Program Files\MimoX.exe',
       reg: (args) async {
         expect(args[1], startsWith('HKCU\\'));

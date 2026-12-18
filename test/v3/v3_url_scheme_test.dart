@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mimox/v3/v3_desktop_shell.dart';
 import 'package:mimox/v3/v3_url_scheme.dart';
 
 /// An in-memory registry: the merged HKCR view is the HKCU entry if any,
@@ -109,6 +110,6 @@ void main() {
   );
 
   test('never registers under tests', () {
-    expect(V3UrlSchemes.supported, isFalse);
+    expect(V3DesktopShell.integrated, isFalse);
   });
 }

@@ -1,7 +1,8 @@
 // The 0.5-compatible window_manager API, as in app/desktop_shell.dart.
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
-import 'dart:ffi' show DynamicLibrary, DynamicLibraryExtension, Int16, Int32;
+import 'dart:ffi'
+    show Bool, DynamicLibrary, DynamicLibraryExtension, Int16, Int32, Uint32;
 import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
@@ -55,10 +56,21 @@ final expandCompactRequest = ValueNotifier<int>(0);
 
 bool get _desktop => Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
-/// Left mouse button held: the user is still dragging the window edge.
+/// Left mouse button held: the user is still dragging the window edge. Linux
+/// has no such query under Wayland; there the pause after a resize decides.
 final bool Function() _mouseDown = () {
-  if (!Platform.isWindows) return () => false;
   try {
+    if (Platform.isMacOS) {
+      final f =
+          DynamicLibrary.open(
+            '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics',
+          ).lookupFunction<
+            Bool Function(Int32, Uint32),
+            bool Function(int, int)
+          >('CGEventSourceButtonState');
+      return () => f(0, 0); // combined session state, left button
+    }
+    if (!Platform.isWindows) return () => false;
     final f = DynamicLibrary.open('user32.dll')
         .lookupFunction<Int16 Function(Int32), int Function(int)>(
           'GetAsyncKeyState',

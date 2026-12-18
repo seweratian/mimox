@@ -883,8 +883,7 @@ const en = <String, String>{
   "进程规则": "Process rules",
   "无法访问启动项": "Cannot access startup entry",
   "开机启动": "Start at login",
-  "登录 Windows 后在托盘里启动":
-      "Start minimized to the tray when you sign in to Windows",
+  "登录系统后在托盘里启动": "Start minimized to the tray when you sign in",
   "先停止接管。用当前账户运行 whoami /user 复制 SID。在可信的 MimoX 安装目录以管理员身份打开 PowerShell，将 SID 替换为该值。\n安装  .\\mimox-svc.exe install -user SID\n卸载  .\\mimox-svc.exe uninstall\n进程代理还需 Windows Packet Filter (WPF/NDIS)。从 https://github.com/wiresock/ndisapi/releases 安装，卸载请在 Windows 已安装的应用中移除 Windows Packet Filter。完成后重启 MimoX。": "Stop interception first. Run whoami /user as the current user and copy the SID. Open an elevated PowerShell in the trusted MimoX installation directory and replace SID with that value.\nInstall  .\\mimox-svc.exe install -user SID\nRemove  .\\mimox-svc.exe uninstall\nProcess proxy also requires Windows Packet Filter (WPF/NDIS). Install it from https://github.com/wiresock/ndisapi/releases or remove it from Installed apps in Windows. Restart MimoX afterwards.",
   "统一延迟": "Unified delay",
   "测速时扣除握手往返，各协议的延迟可以直接比较":

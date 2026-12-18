@@ -181,8 +181,19 @@ ThemeData buildMimoTheme(
     // the system's CJK fallback) draws a number of Chinese characters with
     // the wrong glyph forms.
     fontFamily: Platform.isWindows ? 'Microsoft YaHei UI' : null,
+    // macOS and Linux keep their own UI font, but Chinese must not fall back
+    // to a Japanese one.
     fontFamilyFallback: Platform.isWindows
         ? const ['Microsoft YaHei', 'Segoe UI', 'Segoe UI Emoji']
+        : Platform.isMacOS
+        ? const ['PingFang SC']
+        : Platform.isLinux
+        ? const [
+            'Noto Sans CJK SC',
+            'Noto Sans SC',
+            'Source Han Sans SC',
+            'WenQuanYi Micro Hei',
+          ]
         : null,
   );
   return t.copyWith(

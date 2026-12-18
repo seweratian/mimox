@@ -32,10 +32,6 @@ class V3UrlSchemes {
   /// Runs `reg.exe`; tests pass an in-memory registry.
   final V3RegRunner reg;
 
-  /// Only the Windows desktop app registers, and never under tests.
-  static bool get supported =>
-      Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
-
   /// Whether a scheme whose current command is [effectiveCommand] should
   /// be (re)written to open [exe].
   static bool shouldRegister({

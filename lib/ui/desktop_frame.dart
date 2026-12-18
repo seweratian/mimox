@@ -7,8 +7,8 @@ import 'package:window_manager/legacy.dart';
 /// window buttons are drawn light whatever the app theme.
 final captionOverDark = ValueNotifier<bool>(false);
 
-/// Windows: the system title bar is hidden (V3DesktopShell) and MimoX draws
-/// its own: a drag strip with the window buttons over the top of every page,
+/// Desktop: the system title bar is hidden (V3DesktopShell) and MimoX draws
+/// its own, the same on Windows, macOS and Linux: a drag strip with the window buttons over the top of every page,
 /// in the page's own colours. Pages see it as a status-bar-like top inset,
 /// so their SafeArea / AppBar make room for it and the globe runs under it.
 /// Its close button goes to the shell's close handler, so close-to-tray
