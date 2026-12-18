@@ -7,8 +7,7 @@ import '../l10n/l10n.dart';
 import '../ui/common.dart';
 import 'v3_url_scheme.dart';
 import 'v3_controller.dart';
-
-const _wpfReleasesUrl = 'https://github.com/wiresock/ndisapi/releases';
+import 'v3_wpf_driver.dart';
 
 class V3Startup {
   V3Startup(this.exe, {this.reg = runRegistry});
@@ -80,16 +79,7 @@ class _StartupState extends State<StartupTile> {
   );
 }
 
-enum _SetupAction { install, uninstall, openWpf, useTunOnly }
-
-Future<void> _openExternalUrl(String url) async {
-  if (!Platform.isWindows) return;
-  try {
-    await Process.start('cmd', ['/c', 'start', '', url], runInShell: false);
-  } on ProcessException {
-    // Ignore if shell handler is unavailable.
-  }
-}
+enum _SetupAction { install, uninstall, useTunOnly }
 
 Future<void> _pollServiceState(
   BuildContext context,
@@ -159,6 +149,14 @@ Future<void> showServiceSetup(
             const SizedBox(height: 4),
             Text(tr('NDIS 驱动：已就绪')),
           ],
+          if (Platform.isWindows && !c.remote)
+            V3WpfDriverTile(
+              proxyPort: c.serving
+                  ? c.sessionSnapshot?.active?.mixedPort
+                  : null,
+              canUninstall: !c.live && !c.busy,
+              onChanged: c.refreshSession,
+            ),
           const SizedBox(height: 8),
           if (c.live || c.busy)
             Text(tr('请断开连接后再安装服务。'))
@@ -177,11 +175,6 @@ Future<void> showServiceSetup(
           OutlinedButton(
             onPressed: () => Navigator.pop(ctx, _SetupAction.useTunOnly),
             child: Text(tr('仅规则进程 TUN')),
-          ),
-        if (c.canTun && !c.canProxify && Platform.isWindows && !c.remote)
-          FilledButton.tonal(
-            onPressed: () => Navigator.pop(ctx, _SetupAction.openWpf),
-            child: Text(tr('下载 NDIS 驱动')),
           ),
         if (serviceReady &&
             !c.live &&
@@ -211,15 +204,6 @@ Future<void> showServiceSetup(
         await c.setPrivilegedMode('tun_only');
       } else {
         c.preselectPrivileged('tun_only');
-      }
-      return;
-    case _SetupAction.openWpf:
-      await _openExternalUrl(_wpfReleasesUrl);
-      if (context.mounted) {
-        snack(
-          context,
-          tr('已打开 Windows Packet Filter 官方发布页，安装后重启 MimoX 即可启用进程代理'),
-        );
       }
       return;
     case _SetupAction.install:

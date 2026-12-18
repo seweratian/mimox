@@ -199,6 +199,31 @@ const en = <String, String>{
   '无权访问 mimox-svc 管道（请以安装服务的账户运行）': 'Access denied to mimox-svc pipe (run under the account that installed the service)',
   'mimox-svc 协议版本不兼容，请更新服务':
       'mimox-svc protocol version mismatch; please update the service',
+  '进程代理驱动': 'Process proxy driver',
+  '正在检查 Windows Packet Filter': 'Checking for Windows Packet Filter',
+  'Windows Packet Filter 已安装': 'Windows Packet Filter is installed',
+  '进程代理需要它。下载官方安装程序并打开':
+      'The process proxy needs it. Downloads the official installer and opens it',
+  '卸载驱动': 'Remove driver',
+  '安装驱动': 'Install driver',
+  '断开连接后才能卸载驱动': 'Disconnect before removing the driver',
+  '驱动已安装，重启电脑后才能使用': 'Driver installed. Restart the computer to use it',
+  '重启电脑后驱动才会完全移除': 'Restart the computer to finish removing the driver',
+  '官方发布页里没有适合这台电脑的安装程序':
+      'The official releases have no installer for this computer',
+  '下载的安装程序和官方发布的不一致，没有运行':
+      'The download does not match the official release and was not run',
+  '安装程序的数字签名无效（{0}），没有运行':
+      'The installer signature is not valid ({0}) and it was not run',
+  '安装被取消': 'Installation cancelled',
+  '安装程序没有完成（代码 {0}）': 'The installer did not finish (code {0})',
+  '安装程序结束了，但没有找到驱动': 'The installer ended but the driver was not found',
+  '没有找到驱动的卸载信息，请在 Windows「已安装的应用」里卸载 Windows Packet Filter':
+      'No uninstall entry found. Remove Windows Packet Filter in Windows installed apps',
+  '卸载被取消': 'Removal cancelled',
+  '卸载没有完成（代码 {0}）': 'Removal did not finish (code {0})',
+  '下载失败：HTTP {0}': 'Download failed: HTTP {0}',
+  '下载失败：{0}': 'Download failed: {0}',
   '未检测到 Windows Packet Filter (NDIS) 驱动':
       'Windows Packet Filter (NDIS) driver not detected',
   '连接后再切换特权模式': 'Connect first to switch privileged mode',
@@ -1278,9 +1303,7 @@ const en = <String, String>{
   'MimoX 服务已卸载': 'MimoX service uninstalled',
   'TUN 和进程代理由受限的 Windows 特权服务（mimox-svc）驱动。点击下方按钮可直接请求管理员授权安装服务；进程代理与 TUN 二选一，系统代理可与进程代理共存。': 'TUN and process proxy are driven by the restricted Windows service (mimox-svc). Click below to request administrator approval to install it. Process proxy and TUN are mutually exclusive; system proxy can run alongside process proxy.',
   '进程代理（不建虚拟网卡）需要安装 Windows Packet Filter 驱动，或可先使用「仅规则进程 TUN」。': 'Process proxy (no virtual NIC) requires the Windows Packet Filter driver, or you can use Process-Only TUN instead.',
-  '下载 NDIS 驱动': 'Download NDIS driver',
   '卸载服务': 'Uninstall service',
-  '已打开 Windows Packet Filter 官方发布页，安装后重启 MimoX 即可启用进程代理': 'Opened the Windows Packet Filter releases page. Restart MimoX after installing to enable process proxy.',
   '已请求卸载服务，请在授权窗口确认。':
       'Service uninstall requested. Confirm in the administrator prompt.',
   '服务卸载未启动，请检查授权和安装文件。': 'Could not start service uninstall. Check permissions and installed files.',
