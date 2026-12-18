@@ -266,15 +266,13 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 			}
 			_, _, _, compiled := importAndCompileFixture(t, name, compiler.Options{Managed: &managed})
 			cand := session.Candidate{
-				PreferredNode: compiled.PreferredNode,
-				PrimaryGroup:  compiled.PrimaryGroup,
-				GroupOrder:    compiled.Groups,
-				Inbounds:      session.Inbounds{Mixed: 0},
-				PlanID:        *compiled.PlanID,
-				Plan:          compiled.Plan,
-				Bindings:      compiled.Bindings,
-				Unbound:       compiled.Unbound,
-				Selections:    intents(compiled.Selections),
+				GroupOrder: compiled.Groups,
+				Inbounds:   session.Inbounds{Mixed: 0},
+				PlanID:     *compiled.PlanID,
+				Plan:       compiled.Plan,
+				Bindings:   compiled.Bindings,
+				Unbound:    compiled.Unbound,
+				Selections: intents(compiled.Selections),
 			}
 			rendered, err := shared.Render(t.Context(), cand, nil, false)
 			if err != nil {
@@ -383,13 +381,6 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 		if selectors < 2 || len(options) != selectors || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
 			t.Fatalf("%d selectors written, %d compiled, primary %q", selectors, len(options), compiled.PrimaryGroupStatus)
-		}
-	})
-
-	t.Run("T10_B4_prefer_exit_preserves_leading_direct", func(t *testing.T) {
-		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
-		if compiled.PreferredNode != "" || compiled.PreferredExit.Selections != nil || compiled.PreferredExit.Code != "" {
-			t.Fatalf("PreferExit must preserve leading DIRECT when PreferredNode is empty, got %+v", compiled.PreferredExit)
 		}
 	})
 

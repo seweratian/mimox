@@ -299,6 +299,14 @@ class V3Controller extends ChangeNotifier {
 
   V3Profile? get library => profiles.where((p) => p.isLibrary).firstOrNull;
 
+  /// The own node the library runs alone, when [p] is that library.
+  V3Node? soloNodeOf(V3Profile p) => !p.isLibrary || p.soloNode == null
+      ? null
+      : libraryDetail?.ownNodes.where((n) => n.id == p.soloNode).firstOrNull;
+
+  /// How [p] reads where the profile in use is named.
+  String nameInUse(V3Profile p) => soloNodeOf(p)?.label ?? p.name;
+
   /// Whether [p] has something to run: a library needs a member or a
   /// single own node; an empty library only holds rule choices.
   bool isRunnable(V3Profile p) =>
@@ -356,7 +364,7 @@ class V3Controller extends ChangeNotifier {
     final activeId = sessionSnapshot?.active?.profileId;
     if (activeId == null) return '';
     for (final p in profiles) {
-      if (p.id == activeId) return p.name;
+      if (p.id == activeId) return nameInUse(p);
     }
     return activeId;
   }
@@ -838,7 +846,7 @@ class V3Controller extends ChangeNotifier {
 
   /// Tapping a profile card: switches to it while a deployment is live
   /// (also while it is being repaired); otherwise it becomes what the power
-  /// button starts. An own node changes the preferred exit while keeping library rules.
+  /// button starts. With [soloNode] the library runs that own node alone.
   Future<void> useProfile(String profileId, {String? soloNode}) =>
       _guard(() async {
         final p = profiles.where((x) => x.id == profileId).firstOrNull;
@@ -863,6 +871,42 @@ class V3Controller extends ChangeNotifier {
         selectedProfileDetail = await api.profileDetail(profileId);
         await _loadPolicy();
       });
+
+  /// Makes library node [nodeId] the exit of the whole library, on the
+  /// library's rules. Where the library is what runs, its groups change on
+  /// the engine only: the caller selects the node once this returns.
+  Future<void> useLibraryNode(String nodeId) => _guard(() async {
+    final lib = library;
+    if (lib == null) return;
+    final running = sessionSnapshot?.active?.profileId == lib.id;
+    final alone = lib.soloNode != null;
+    if (!running) await (api as V3PolicyApi).rememberExit(lib.id, nodeId);
+    if (alone) {
+      await api.updateProfile(lib.id, {'soloNode': null});
+      await _loadProfiles();
+    }
+    if (!live) {
+      await _rememberLastProfile(lib.id);
+    } else if (!running || alone) {
+      await _connect(lib.id);
+    }
+    selectedProfileId = lib.id;
+    preview = null;
+    selectedProfileDetail = await api.profileDetail(lib.id);
+    await _loadPolicy();
+  });
+
+  /// The rules an own node run alone uses: a built-in template, or `library`
+  /// for the library's. Null when the daemon has no such setting.
+  String? get ownNodeRules => managedSettings['ownNodeRules'] as String?;
+
+  Future<void> setOwnNodeRules(String rules) => _guard(() async {
+    managedSettings = await api.updateSettings({'ownNodeRules': rules});
+    final lib = library;
+    if (lib?.soloNode == null) return;
+    if (sessionSnapshot?.active?.profileId == lib!.id) await _connect(lib.id);
+    await _loadPolicy();
+  });
 
   /// Makes the node library if there is none yet and shows it, so its
   /// rule source can be set before it has nodes. It is not selected: an

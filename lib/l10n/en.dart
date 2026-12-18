@@ -441,6 +441,10 @@ const en = <String, String>{
   '远程路由器': 'Remote router',
   '未选择配置': 'No profile selected',
   '选择配置': 'Choose a profile',
+  '点一个节点就单独使用它；节点库里的节点用节点库的规则':
+      'Tap a node to run it alone; nodes in the library use the library rules',
+  '单独使用时的规则': 'Rules when run alone',
+  '跟随节点库的规则': 'Same as the node library',
   '当前出口': 'Current exit',
   '进程': 'Process',
   '外观': 'Appearance',

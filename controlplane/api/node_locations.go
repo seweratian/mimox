@@ -288,7 +288,8 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 	}
 	if name == "" && n.Node.OwnerProfile == int64(targetProfile) {
 		// An own node outside the library's picks: probe it alone.
-		solo := int64(nodeID)
+		id := int64(nodeID)
+		solo := &id
 		if result, _, ok = s.compileProfileSolo(w, r, targetProfile, &solo); !ok {
 			return
 		}

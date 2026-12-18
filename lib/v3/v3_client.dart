@@ -1256,6 +1256,10 @@ abstract interface class V3PolicyApi {
     String group,
     Map<String, String> member,
   );
+
+  /// Saves the choices that make [nodeId] the exit of a profile that is not
+  /// running, through as many groups as it takes.
+  Future<void> rememberExit(String profileId, String nodeId);
   Future<int> offlineDelay(String profileId, String name);
 }
 
@@ -1738,6 +1742,13 @@ class V3Client
       body: {..._profile(profileId), 'group': group, 'member': member},
     );
   }
+
+  @override
+  Future<void> rememberExit(String profileId, String nodeId) => _json(
+    'POST',
+    '/v1/selections/exit',
+    body: {..._profile(profileId), 'nodeId': nodeId},
+  );
 
   @override
   Future<int> offlineDelay(String profileId, String name) async {

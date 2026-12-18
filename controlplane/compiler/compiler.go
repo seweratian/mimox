@@ -3,9 +3,11 @@
 package compiler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -53,8 +55,9 @@ type XrayEndpoint struct {
 // Options freezes managed settings, capabilities and optional local bindings.
 // A nil endpoint map uses the deterministic check-only bindings.
 type Options struct {
-	// LibraryPicker treats the selected node as an exit, keeping the library and its rules.
-	LibraryPicker      bool
+	// SoloRules is the rule source of a library that runs one own node
+	// alone: a template, or SoloRulesLibrary. Empty means bypass_cn.
+	SoloRules          string
 	Managed            *ManagedSettings
 	XrayPlugin         *bool
 	IgnoreEngineChoice bool
@@ -64,6 +67,11 @@ type Options struct {
 	GroupPorts         map[string]int
 	Script             ScriptRunner
 }
+
+// SoloRulesLibrary keeps the library's own rule source for a solo node.
+const SoloRulesLibrary = "library"
+
+const defaultTemplate = "template:bypass_cn"
 
 // PrimaryGroupStatus values reported by Compile.
 const (
@@ -99,8 +107,6 @@ type StaleSelection struct {
 // Result is the plan, diagnostics and final configuration from one compile.
 // A configuration rejected at a compile stage has Layer and Error set.
 type Result struct {
-	PreferredNode      string                     `json:"-"`
-	PreferredExit      PreferredExit              `json:"-"`
 	PrimaryGroup       string                     `json:"-"`
 	PrimaryGroupStatus string                     `json:"-"`
 	PlanID             *string                    `json:"planId"`
@@ -184,14 +190,10 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	if m.Advanced == nil {
 		m.Advanced = catalog.Config{}
 	}
-	var preferred *int64
-	if options.LibraryPicker && snapshot.Profile.Kind == "library" && snapshot.Profile.SoloNode != nil {
-		preferred = snapshot.Profile.SoloNode
-		id := *preferred
-		if !slices.Contains(snapshot.LibraryPicks, id) {
-			snapshot.LibraryPicks = append(slices.Clone(snapshot.LibraryPicks), id)
-		}
-		snapshot.Profile.SoloNode = nil
+	solo := soloNode(snapshot)
+	if solo != nil && options.SoloRules != SoloRulesLibrary {
+		rules := cmp.Or(options.SoloRules, defaultTemplate)
+		snapshot.Profile.RuleSource, snapshot.Profile.PrimaryGroup = &rules, nil
 	}
 	in := compose(snapshot, m, policy.EngineOptions{
 		DisableXray:  options.XrayPlugin != nil && !*options.XrayPlugin,
@@ -252,14 +254,20 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	r.Nodes = slices.DeleteFunc(objectNames(bound["proxies"]), func(name string) bool { return g.fronts[name] })
 	r.Groups = objectNames(bound["proxy-groups"])
 	r.Rules = stringsOf(bound["rules"])
-	if preferred != nil {
-		r.PreferredNode = r.NameByNodeID[*preferred]
-	}
 	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.libraryTemplate, r.Config)
-	if r.PreferredNode != "" {
-		r.PreferredExit = r.preferredExit(r.ControlGroup(), r.PreferredNode)
-	}
 	g.resolveSelections(snapshot.Selections)
+	if solo != nil {
+		// The saved choices are the library's: those a lone node cannot
+		// serve are no fault, and the node itself is always the exit.
+		r.StaleSelections = []StaleSelection{}
+		name := r.NameByNodeID[solo.ID]
+		path := r.ExitPath(r.ControlGroup(), name)
+		if path == nil {
+			r.Warnings = append(r.Warnings, catalog.Issue{Layer: finalLayer, Message: fmt.Sprintf("这些规则的策略组选不到节点「%s」", name)})
+		}
+		maps.Copy(r.Selections, r.ExitPath("GLOBAL", name))
+		maps.Copy(r.Selections, path)
+	}
 	r.ServiceRules, r.ProcessProblems = policy.ProcessRules(snapshot.ProcessRules, snapshot.Profile.ID, r.Groups, options.GroupPorts)
 	return r, nil
 }
@@ -321,6 +329,19 @@ func matchTarget(rules []string) string {
 	return ""
 }
 
+// soloNode is the own node the library runs alone, or nil.
+func soloNode(s catalog.Snapshot) *catalog.Node {
+	if s.Profile.Kind != "library" || s.Profile.SoloNode == nil {
+		return nil
+	}
+	for i, n := range s.Nodes {
+		if n.ID == *s.Profile.SoloNode && n.OwnerProfile == s.Profile.ID {
+			return &s.Nodes[i]
+		}
+	}
+	return nil
+}
+
 func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions) input {
 	p := s.Profile
 	own := []catalog.Node{}
@@ -340,18 +361,9 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 	additions := s.Additions
 	source := p.RuleSource
 	if p.Kind == "library" {
-		var solo catalog.Node
-		var hasSolo bool
-		if p.SoloNode != nil {
-			solo, hasSolo = byID[*p.SoloNode]
-		}
-		if hasSolo && solo.OwnerProfile == p.ID {
-			own = []catalog.Node{solo}
+		if solo := soloNode(s); solo != nil {
+			own = []catalog.Node{*solo}
 			additions = nil
-			if source == nil || !strings.HasPrefix(*source, "template:") {
-				fallback := "template:bypass_cn"
-				source = &fallback
-			}
 		} else {
 			own = nil
 			for _, id := range s.LibraryPicks {
@@ -449,7 +461,7 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 			return in
 		}
 		in.notes = append(in.notes, catalog.Issue{Layer: "借用", Message: "被借用的订阅已不存在，改用内置模板「绕过大陆」"})
-		fallback := "template:bypass_cn"
+		fallback := defaultTemplate
 		source = &fallback
 	}
 	if src := deref(source); strings.HasPrefix(src, "template:") {

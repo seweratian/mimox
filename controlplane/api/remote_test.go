@@ -116,6 +116,7 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"DELETE", "/v1/session/connections/abc", "", remote.Operator},
 		{"POST", "/v1/profiles/refresh", `{}`, remote.Operator},
 		{"POST", "/v1/selections/set", `{}`, remote.Operator},
+		{"POST", "/v1/selections/exit", `{}`, remote.Operator},
 
 		{"POST", "/v1/session/submit", `{"command":"set_privileged"}`, remote.Admin},
 		// An operator cannot reach a privileged takeover through start or switch.

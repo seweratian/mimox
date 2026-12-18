@@ -52,7 +52,7 @@ var operationRoles = map[string]remote.Role{
 
 	"session.submit": remote.Operator, "session.setSystemProxy": remote.Operator,
 	"session.repairSystemProxy": remote.Operator, "session.delay": remote.Operator, "session.mode": remote.Operator,
-	"session.unpin": remote.Operator, "session.closeConnection": remote.Operator, "profile.refresh": remote.Operator, "selection.set": remote.Operator,
+	"session.unpin": remote.Operator, "session.closeConnection": remote.Operator, "profile.refresh": remote.Operator, "selection.set": remote.Operator, "selection.exit": remote.Operator,
 
 	"profile.import": remote.Admin, "profile.update": remote.Admin, "profile.delete": remote.Admin, "profile.migrateRelay": remote.Admin,
 	"compile.preview": remote.Admin, "settings.set": remote.Admin, "node.update": remote.Admin,
@@ -121,6 +121,7 @@ var routeOperations = map[string]string{
 	"POST /v1/session/dns/query":              "session.dnsQuery",
 	"POST /v1/nodes/update":                   "node.update",
 	"POST /v1/selections/set":                 "selection.set",
+	"POST /v1/selections/exit":                "selection.exit",
 	"POST /v1/overrides/upsert":               "override.upsert",
 	"POST /v1/overrides/delete":               "override.delete",
 	"POST /v1/borrow/set":                     "borrow.set",

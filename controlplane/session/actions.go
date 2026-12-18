@@ -47,22 +47,6 @@ func (c *Coordinator) run(op *operation) {
 	c.finish(op, result)
 }
 
-// PreferExit applies the compiler's choices for the plan's preferred node,
-// or its warning when it found none. Deploy decides when it is applied.
-func (plan *Candidate) PreferExit() {
-	if plan.PreferredWarning != nil {
-		plan.Warnings = append(plan.Warnings, *plan.PreferredWarning)
-		return
-	}
-	if len(plan.PreferredSelections) == 0 {
-		return
-	}
-	if plan.Selections == nil {
-		plan.Selections = map[string]SelectionIntent{}
-	}
-	maps.Copy(plan.Selections, plan.PreferredSelections)
-}
-
 func (c *Coordinator) deploy(op *operation) outcome {
 	req := op.request
 	// Settle the target profile's pending choices so this compile has them;
@@ -83,12 +67,6 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	if Counter(epoch) != req.CatalogEpoch {
 		return c.recover(op, "catalog", reject("StaleEpoch", "catalog epoch changed during plan preparation"), false)
 	}
-	sameProfile := op.before != nil && op.before.ProfileID == int64(req.Payload.ProfileID)
-	if candidate.PreferredNode != "" &&
-		((sameProfile && op.before.PreferredNode != candidate.PreferredNode) ||
-			candidate.Selections[candidate.PrimaryGroup].Member == "") {
-		candidate.PreferExit()
-	}
 	dep, err := c.driver.Prepare(op.ctx, candidate)
 	if err != nil {
 		return c.recover(op, "preflight", err, false)
@@ -97,7 +75,6 @@ func (c *Coordinator) deploy(op *operation) outcome {
 		return c.recover(op, "preflight", errors.New("adapter returned an invalid deployment receipt"), false)
 	}
 	dep.ProfileID = int64(req.Payload.ProfileID)
-	dep.PreferredNode = candidate.PreferredNode
 	dep.Selections = maps.Clone(candidate.Selections)
 	dep.GroupOrder = slices.Clone(candidate.GroupOrder)
 	dep.CompileWarnings = cloneWarnings(candidate.Warnings)

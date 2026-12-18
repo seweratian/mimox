@@ -278,9 +278,9 @@ func (s *Server) compileProfile(w http.ResponseWriter, r *http.Request, id ID) (
 	return s.compileProfileSolo(w, r, id, nil)
 }
 
-// compileProfileSolo is compileProfile; for the library, a solo own node
-// compiles it with that node alone, as running the node alone does.
-func (s *Server) compileProfileSolo(w http.ResponseWriter, r *http.Request, id ID, solo *int64) (compiler.Result, int64, bool) {
+// compileProfileSolo is compileProfile; a non-nil solo is
+// preferences.compile's.
+func (s *Server) compileProfileSolo(w http.ResponseWriter, r *http.Request, id ID, solo **int64) (compiler.Result, int64, bool) {
 	ctx := r.Context()
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)

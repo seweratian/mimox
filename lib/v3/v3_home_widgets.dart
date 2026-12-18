@@ -26,7 +26,8 @@ class V3ProfileChip extends StatelessWidget {
   String get _label {
     final id = c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
     if (id == null) return tr('未选择配置');
-    return c.profiles.where((p) => p.id == id).firstOrNull?.name ?? id;
+    final p = c.profiles.where((p) => p.id == id).firstOrNull;
+    return p == null ? id : c.nameInUse(p);
   }
 
   @override
@@ -44,9 +45,7 @@ class V3ProfileChip extends StatelessWidget {
       child: InkWell(
         customBorder: const StadiumBorder(),
         // Closed while a command runs or when nothing could be picked.
-        onTap: c.busy || !c.profiles.any((p) => _can(p))
-            ? null
-            : () => _pick(context),
+        onTap: c.busy || !c.profiles.any(_can) ? null : () => _pick(context),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(
@@ -86,36 +85,85 @@ class V3ProfileChip extends StatelessWidget {
     );
   }
 
-  /// The library keeps the single node it runs.
-  bool _can(V3Profile p) => c.canActivateProfile(p, soloNode: p.soloNode);
+  bool _can(V3Profile p) =>
+      c.canActivateProfile(p) ||
+      p.isLibrary && (c.libraryDetail?.ownNodes ?? const []).any(_canAlone);
 
+  bool _canAlone(V3Node n) =>
+      c.library != null && c.canActivateProfile(c.library!, soloNode: n.id);
+
+  /// Three choices: the whole node library, one own node alone, or a
+  /// subscription.
   Future<void> _pick(BuildContext context) async {
     final current = c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
-    final id = await showDialog<String>(
+    final lib = c.library;
+    final own = c.libraryDetail?.ownNodes ?? const <V3Node>[];
+    final subs = c.profiles.where((p) => !p.isLibrary).toList();
+    final solo = lib != null && lib.id == current ? lib.soloNode : null;
+    final pick = await showDialog<(String, String?)>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(tr('选择配置')),
-        children: [
-          for (final p in c.profiles)
-            ListTile(
-              key: Key('v3-profile-pick-${p.id}'),
-              leading: Icon(
-                p.id == current
-                    ? Icons.radio_button_checked_rounded
-                    : Icons.radio_button_off_rounded,
-                size: 20,
+      builder: (context) {
+        Icon radio(bool on) => Icon(
+          on
+              ? Icons.radio_button_checked_rounded
+              : Icons.radio_button_off_rounded,
+          size: 20,
+        );
+        Widget section(
+          String key,
+          IconData icon,
+          String title,
+          bool open,
+          List<Widget> children,
+        ) => ExpansionTile(
+          key: Key('v3-profile-section-$key'),
+          leading: Icon(icon, size: 20),
+          title: Text(title),
+          shape: const Border(),
+          initiallyExpanded: open,
+          childrenPadding: const EdgeInsets.only(left: 16),
+          children: children,
+        );
+        return SimpleDialog(
+          title: Text(tr('选择配置')),
+          children: [
+            if (lib != null)
+              ListTile(
+                key: Key('v3-profile-pick-${lib.id}'),
+                leading: radio(lib.id == current && solo == null),
+                title: Text(tr('节点库')),
+                subtitle: Text(tr('{0} 个节点', [lib.nodeCount ?? 0])),
+                enabled: c.canActivateProfile(lib),
+                onTap: () => Navigator.pop(context, (lib.id, null)),
               ),
-              title: Text(p.name, overflow: TextOverflow.ellipsis),
-              enabled: !c.busy && _can(p),
-              onTap: () => Navigator.pop(context, p.id),
-            ),
-        ],
-      ),
+            if (lib != null && own.isNotEmpty)
+              section('own', Icons.dns_outlined, tr('自建节点'), solo != null, [
+                for (final n in own)
+                  ListTile(
+                    key: Key('v3-profile-own-${n.id}'),
+                    leading: radio(n.id == solo),
+                    title: Text(n.label, overflow: TextOverflow.ellipsis),
+                    enabled: _canAlone(n),
+                    onTap: () => Navigator.pop(context, (lib.id, n.id)),
+                  ),
+              ]),
+            if (subs.isNotEmpty)
+              section('subs', Icons.cloud_outlined, tr('订阅'), solo == null, [
+                for (final p in subs)
+                  ListTile(
+                    key: Key('v3-profile-pick-${p.id}'),
+                    leading: radio(p.id == current),
+                    title: Text(p.name, overflow: TextOverflow.ellipsis),
+                    enabled: c.canActivateProfile(p),
+                    onTap: () => Navigator.pop(context, (p.id, null)),
+                  ),
+              ]),
+          ],
+        );
+      },
     );
-    if (id == null || id == current) return;
-    // Switching profiles preserves the library’s preferred exit.
-    final p = c.profiles.where((p) => p.id == id).firstOrNull;
-    await c.useProfile(id, soloNode: p?.soloNode);
+    if (pick == null || pick == (current, solo)) return;
+    await c.useProfile(pick.$1, soloNode: pick.$2);
   }
 }
 

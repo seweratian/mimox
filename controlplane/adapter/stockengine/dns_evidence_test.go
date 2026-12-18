@@ -380,7 +380,7 @@ func runEvidence(t *testing.T, mihomo string, sc evidenceScenario) evidence {
 		sc.managed(&managed, ports)
 	}
 	ev.Layer1.ManagedDNS, ev.Layer1.ManagedDNSForce = managed.DNS, managed.DNSForce
-	compiled, err := compiler.Compile(ctx, snap, compiler.Options{Managed: &managed, Script: scriptjs.Run, LibraryPicker: true})
+	compiled, err := compiler.Compile(ctx, snap, compiler.Options{Managed: &managed, Script: scriptjs.Run})
 	if err != nil {
 		t.Fatal(err)
 	}

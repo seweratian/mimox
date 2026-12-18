@@ -21,6 +21,7 @@ func (s *Server) addCatalogRoutes() {
 	s.routes["/v1/profiles/delete"] = route{"POST", s.deleteProfile}
 	s.routes["/v1/nodes/update"] = route{"POST", s.updateNode}
 	s.routes["/v1/selections/set"] = route{"POST", s.setSelection}
+	s.routes["/v1/selections/exit"] = route{"POST", s.setExit}
 	s.routes["/v1/overrides/upsert"] = route{"POST", s.upsertOverride}
 	s.routes["/v1/overrides/delete"] = route{"POST", s.deleteOverride}
 	s.routes["/v1/borrow/set"] = route{"POST", s.setBorrow}
@@ -402,6 +403,53 @@ func (s *Server) setSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	s.catalogEdit(w, r, func(ctx context.Context) error {
 		return s.coordinator.WritePreference(ctx, int64(req.ProfileID), req.Group, member, req.Fixed)
+	})
+}
+
+// setExit saves the choices that make one node the exit of a profile that
+// is not running, along the path the globe takes on a running engine. The
+// library is compiled whole, whatever node it runs alone now.
+func (s *Server) setExit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProfileRequest
+		NodeID ID `json:"nodeId"`
+	}
+	if !readJSON(w, r, &req, maxJSON) {
+		return
+	}
+	if req.ProfileID <= 0 || req.NodeID <= 0 {
+		invalidEdit(w, "profileId and nodeId are required")
+		return
+	}
+	var whole *int64
+	plan, _, ok := s.compileProfileSolo(w, r, req.ProfileID, &whole)
+	if !ok {
+		return
+	}
+	root := plan.ControlGroup()
+	if s.settings.snapshot().managed.Mode == "global" {
+		root = "GLOBAL"
+	}
+	path := plan.ExitPath(root, plan.NameByNodeID[int64(req.NodeID)])
+	if path == nil {
+		fail(w, http.StatusConflict, "NotReachable", "no policy group of this profile leads to the node")
+		return
+	}
+	s.catalogEdit(w, r, func(ctx context.Context) error {
+		for group, intent := range path {
+			ref := catalog.Member{Group: &intent.Member}
+			if id, isNode := plan.NodeIDByName[intent.Member]; isNode {
+				ref = catalog.Member{Node: &id}
+			}
+			member, err := json.Marshal(ref)
+			if err != nil {
+				return err
+			}
+			if err := s.coordinator.WritePreference(ctx, int64(req.ProfileID), group, member, intent.Fixed); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
