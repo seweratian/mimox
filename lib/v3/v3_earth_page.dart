@@ -9,7 +9,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
-import '../ui/common.dart' show fmtBytes, fmtRate, snack;
+import '../ui/common.dart' show fmtBytes, fmtRate, fmtTime, snack;
 import '../ui/earth/flip.dart';
 import '../ui/earth/geo_place.dart';
 import '../ui/earth/geo_region.dart';
@@ -1873,9 +1873,11 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
         : (L10n.english ? region.en : region.zh);
     final subtitleParts = <String>[
       if (flag.isNotEmpty) '$flag $regionText' else regionText,
-      if (loc != null && loc.isExit)
-        loc.exitIp.isNotEmpty ? tr('已验证落地 · {0}', [loc.exitIp]) : tr('已验证落地')
-      else if (loc != null)
+      if (loc != null && loc.isExit) ...[
+        loc.exitIp.isNotEmpty ? tr('已验证落地 · {0}', [loc.exitIp]) : tr('已验证落地'),
+        if (loc.checkedAt != null) fmtTime(loc.checkedAt),
+        if (loc.stale) tr('建议重新检测'),
+      ] else if (loc != null)
         tr('本地 GeoIP'),
     ];
     return Padding(

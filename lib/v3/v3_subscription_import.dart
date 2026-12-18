@@ -99,7 +99,7 @@ class SubscriptionUpdateFields extends StatelessWidget {
           key: Key('$keyPrefix-proxy'),
           contentPadding: EdgeInsets.zero,
           title: Text(tr('通过代理更新')),
-          subtitle: Text(tr('直连无法拉取订阅时开启')),
+          subtitle: Text(tr('直连无法更新订阅时开启；首次导入始终直连')),
           value: useProxy,
           onChanged: onUseProxy,
         ),

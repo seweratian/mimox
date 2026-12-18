@@ -270,9 +270,9 @@ func (s *Server) nodeLocation(w http.ResponseWriter, r *http.Request) {
 	}
 	if code = validCountryCode(code); code != "" {
 		s.putCachedNodeLocation(int64(req.NodeID), cachedNodeLocation{
-			Country:  code,
-			Source:   "geoip",
-			Endpoint: nodeEndpointKey(n.Node),
+			Country: code,
+			Source:  "geoip",
+			Spec:    nodeSpecKey(n.Node),
 		})
 	}
 	respond(w, 200, map[string]any{"nodeId": req.NodeID, "country": code, "source": "geoip", "ipFamily": ipFamily(addr.String())})

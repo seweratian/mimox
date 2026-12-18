@@ -1284,7 +1284,9 @@ class V3Controller extends ChangeNotifier {
               if (prev == null ||
                   (!prev.isExit && loc.isExit) ||
                   prev.country != loc.country ||
-                  prev.exitIp != loc.exitIp) {
+                  prev.exitIp != loc.exitIp ||
+                  prev.checkedAt != loc.checkedAt ||
+                  prev.stale != loc.stale) {
                 _locations[entry.key] = loc;
                 changed = true;
               }
@@ -1342,7 +1344,7 @@ class V3Controller extends ChangeNotifier {
       // the secondary sheet).
       final stage2 = [
         for (final name in unrecognized)
-          if (_locations[name]?.isExit != true &&
+          if ((_locations[name]?.isExit != true || _locations[name]!.stale) &&
               _autoExitTried.add(plan.nodeIds[name]!))
             name,
       ].take(12).toList();

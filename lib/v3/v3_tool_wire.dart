@@ -27,6 +27,8 @@ class V3NodeLocation {
     this.colo = '',
     this.source = 'geoip',
     this.cached = false,
+    this.checkedAt,
+    this.stale = false,
   });
   factory V3NodeLocation.fromJson(Map<String, dynamic> j) => V3NodeLocation(
     country: _string(j['country']).toUpperCase(),
@@ -34,6 +36,8 @@ class V3NodeLocation {
     colo: j['colo'] == null ? '' : _string(j['colo']).toUpperCase(),
     source: j['source'] == null ? 'geoip' : _string(j['source']),
     cached: j['cached'] == true,
+    checkedAt: _optInt(j['checkedAt'], 'checkedAt'),
+    stale: j['stale'] == true,
   );
   final String country;
   final String exitIp;
@@ -43,6 +47,13 @@ class V3NodeLocation {
   final String colo;
   final String source;
   final bool cached;
+
+  /// When it was looked up, unix ms; null from an older daemon.
+  final int? checkedAt;
+
+  /// An exit result the daemon no longer serves for a new probe: the
+  /// provider may have moved the exit since.
+  final bool stale;
   bool get isExit => source == 'exit';
 }
 

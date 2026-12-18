@@ -123,7 +123,7 @@
 
 | # | 变更 | 涉及章节 |
 |---|---|---|
-| 64 | 导入订阅先弹设置对话框（名称、自动更新与间隔、通过代理更新、User-Agent、导入后检测落地）；`/v1/profiles/import` 多一个可选的 `userAgent`。导入分享链接后自动检测新节点的落地（超过 10 个时先问）；`/v1/nodes/location` 检测节点库里未加入的自有节点时，把它单独编译后检测，不再报 ProxyNotFound | F-IMP-3、F-IMP-4 |
+| 64 | 导入订阅先弹设置对话框（名称、自动更新与间隔、通过代理更新、User-Agent、导入后检测落地）；`/v1/profiles/import` 多一个可选的 `userAgent`。导入分享链接后自动检测新节点的落地（超过 10 个时先问）；`/v1/nodes/location` 检测节点库里未加入的自有节点时，把它单独编译后检测，不再报 ProxyNotFound；`nodeId` 与 `proxyName` 不符时以 `nodeId` 为准。位置缓存按节点自身配置的指纹（不含名称与备注）识别，响应多出 `checkedAt` 与（列表中）`stale`，落地结果 7 天后算过期；旧版缓存没有指纹，升级后需重新检测 | F-IMP-3、F-IMP-4 |
 
 ---
 

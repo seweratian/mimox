@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/netip"
 	"os"
@@ -11,15 +10,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
+	"github.com/seweratian/mimox/controlplane/policy"
 )
 
 const (
 	maxNodeLocationEntries = 4096
 	maxNodeLocationBytes   = 1 << 20
+	// exitStaleAfter is how long an exit probe is trusted: the provider can
+	// move the exit while the node stays the same.
+	exitStaleAfter = 7 * 24 * time.Hour
 )
 
 type exitProber interface {
@@ -27,11 +31,18 @@ type exitProber interface {
 }
 
 type cachedNodeLocation struct {
-	Country  string `json:"country"`
-	ExitIP   string `json:"exitIp,omitempty"`
-	Colo     string `json:"colo,omitempty"` // Cloudflare data centre (IATA) of an exit probe
-	Source   string `json:"source"`         // "exit" or "geoip"
-	Endpoint string `json:"endpoint,omitempty"`
+	Country   string `json:"country"`
+	ExitIP    string `json:"exitIp,omitempty"`
+	Colo      string `json:"colo,omitempty"` // Cloudflare data centre (IATA) of an exit probe
+	Source    string `json:"source"`         // "exit" or "geoip"
+	Spec      string `json:"spec"`           // nodeSpecKey when it was looked up
+	CheckedAt int64  `json:"checkedAt"`      // unix ms
+}
+
+// stale reports an exit probe too old to answer for a new one; it still
+// beats a guess, so it keeps being shown.
+func (e cachedNodeLocation) stale() bool {
+	return e.Source == "exit" && time.Since(time.UnixMilli(e.CheckedAt)) > exitStaleAfter
 }
 
 type nodeLocationCache struct {
@@ -100,15 +111,12 @@ func (s *Server) saveNodeLocationsLocked() {
 	_ = localhost.WritePrivate(path, data)
 }
 
-func (s *Server) getCachedNodeLocation(nodeID int64, endpoint string) (cachedNodeLocation, bool) {
+func (s *Server) getCachedNodeLocation(nodeID int64, spec string) (cachedNodeLocation, bool) {
 	s.nodeLocs.mu.Lock()
 	defer s.nodeLocs.mu.Unlock()
 	s.loadNodeLocationsLocked()
 	entry, ok := s.nodeLocs.entries[strconv.FormatInt(nodeID, 10)]
-	if !ok {
-		return cachedNodeLocation{}, false
-	}
-	if endpoint != "" && entry.Endpoint != "" && entry.Endpoint != endpoint {
+	if !ok || entry.Spec != spec {
 		return cachedNodeLocation{}, false
 	}
 	return entry, true
@@ -123,8 +131,8 @@ func (s *Server) putCachedNodeLocation(nodeID int64, entry cachedNodeLocation) {
 	s.nodeLocs.mu.Lock()
 	defer s.nodeLocs.mu.Unlock()
 	s.loadNodeLocationsLocked()
-	// Never downgrade a verified exit probe for the same endpoint to an offline geoip guess.
-	if prev, ok := s.nodeLocs.entries[key]; ok && prev.Source == "exit" && entry.Source == "geoip" && prev.Endpoint == entry.Endpoint {
+	// Never downgrade a verified exit probe of the same spec to an offline geoip guess.
+	if prev, ok := s.nodeLocs.entries[key]; ok && prev.Source == "exit" && entry.Source == "geoip" && prev.Spec == entry.Spec {
 		return
 	}
 	if len(s.nodeLocs.entries) >= maxNodeLocationEntries {
@@ -132,6 +140,7 @@ func (s *Server) putCachedNodeLocation(nodeID int64, entry cachedNodeLocation) {
 			return
 		}
 	}
+	entry.CheckedAt = time.Now().UnixMilli()
 	s.nodeLocs.entries[key] = entry
 	s.saveNodeLocationsLocked()
 }
@@ -144,30 +153,14 @@ func validCountryCode(code string) string {
 	return ""
 }
 
-func nodeEndpointKey(n catalog.Node) string {
-	host := strings.ToLower(strings.TrimSpace(nodeHost(n)))
-	if host == "" {
+// nodeSpecKey identifies what decides where a node exits: its server, account
+// and transport, as a hash. A name or remark does not count.
+func nodeSpecKey(n catalog.Node) string {
+	fp, err := catalog.FingerprintOf(policy.EffectiveSpec(n))
+	if err != nil {
 		return ""
 	}
-	var port any
-	if p, ok := n.UserPatch["port"]; ok && p != nil {
-		port = p
-	} else if p, ok := n.MihomoSpec["port"]; ok && p != nil {
-		port = p
-	} else if settings, ok := n.XrayOutbound["settings"].(map[string]any); ok {
-		for _, key := range []string{"vnext", "servers"} {
-			if list, ok := settings[key].([]any); ok && len(list) > 0 {
-				if first, ok := list[0].(map[string]any); ok && first["port"] != nil {
-					port = first["port"]
-					break
-				}
-			}
-		}
-	}
-	if port == nil {
-		return host
-	}
-	return fmt.Sprintf("%s:%v", host, port)
+	return fp.Full
 }
 
 func (s *Server) nodeLocationsList(w http.ResponseWriter, r *http.Request) {
@@ -190,14 +183,15 @@ func (s *Server) nodeLocationsList(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			ep := nodeEndpointKey(n.Node)
-			if ep != "" && entry.Endpoint != "" && entry.Endpoint != ep {
+			if entry.Spec != nodeSpecKey(n.Node) {
 				continue
 			}
 		}
 		item := map[string]any{
-			"country": entry.Country,
-			"source":  entry.Source,
+			"country":   entry.Country,
+			"source":    entry.Source,
+			"checkedAt": ID(entry.CheckedAt),
+			"stale":     entry.stale(),
 		}
 		if entry.ExitIP != "" {
 			item["exitIp"] = entry.ExitIP
@@ -216,17 +210,18 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 		editError(w, err)
 		return
 	}
-	ep := nodeEndpointKey(n.Node)
+	spec := nodeSpecKey(n.Node)
 	if !refresh {
-		if cached, ok := s.getCachedNodeLocation(int64(nodeID), ep); ok && cached.Source == "exit" {
+		if cached, ok := s.getCachedNodeLocation(int64(nodeID), spec); ok && cached.Source == "exit" && !cached.stale() {
 			respond(w, http.StatusOK, map[string]any{
-				"nodeId":   nodeID,
-				"country":  cached.Country,
-				"exitIp":   cached.ExitIP,
-				"colo":     cached.Colo,
-				"source":   "exit",
-				"cached":   true,
-				"ipFamily": ipFamily(cached.ExitIP),
+				"nodeId":    nodeID,
+				"country":   cached.Country,
+				"exitIp":    cached.ExitIP,
+				"colo":      cached.Colo,
+				"source":    "exit",
+				"checkedAt": ID(cached.CheckedAt),
+				"cached":    true,
+				"ipFamily":  ipFamily(cached.ExitIP),
 			})
 			return
 		}
@@ -253,7 +248,8 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 		return
 	}
 	name := strings.TrimSpace(proxyName)
-	if name == "" || result.ProxySpec(name) == nil {
+	if id, ok := result.NodeIDByName[name]; !ok || id != int64(nodeID) {
+		// No name, or one that is another node's by now: the ID decides.
 		name = ""
 		for compiledName, id := range result.NodeIDByName {
 			if id == int64(nodeID) {
@@ -306,20 +302,21 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 	}
 	if country != "" {
 		s.putCachedNodeLocation(int64(nodeID), cachedNodeLocation{
-			Country:  country,
-			ExitIP:   exitIP,
-			Colo:     colo,
-			Source:   "exit",
-			Endpoint: ep,
+			Country: country,
+			ExitIP:  exitIP,
+			Colo:    colo,
+			Source:  "exit",
+			Spec:    spec,
 		})
 	}
 	respond(w, http.StatusOK, map[string]any{
-		"nodeId":   nodeID,
-		"country":  country,
-		"exitIp":   exitIP,
-		"colo":     colo,
-		"source":   "exit",
-		"cached":   false,
-		"ipFamily": ipFamily(exitIP),
+		"nodeId":    nodeID,
+		"country":   country,
+		"exitIp":    exitIP,
+		"colo":      colo,
+		"source":    "exit",
+		"checkedAt": ID(time.Now().UnixMilli()),
+		"cached":    false,
+		"ipFamily":  ipFamily(exitIP),
 	})
 }

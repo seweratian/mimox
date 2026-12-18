@@ -19,8 +19,8 @@ enum ExitProbeScope {
 }
 
 /// The nodes of [nodes] a batch probe of [scope] covers. Without [refresh],
-/// nodes that already have an exit result are left out (for
-/// [ExitProbeScope.missingCity] they never have the colo it is after).
+/// nodes that already have an exit result that is not stale are left out
+/// (for [ExitProbeScope.missingCity] they never have the colo it is after).
 List<String> exitProbeTargets(
   List<String> nodes,
   ExitProbeScope scope, {
@@ -39,7 +39,8 @@ List<String> exitProbeTargets(
         } &&
         (refresh ||
             scope == ExitProbeScope.missingCity ||
-            locationOf(n)?.isExit != true))
+            locationOf(n)?.isExit != true ||
+            locationOf(n)!.stale))
       n,
 ];
 

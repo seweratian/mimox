@@ -332,6 +332,15 @@ void main() {
       expect(pick(ExitProbeScope.missingCity), ['美国 01', '美国 02']);
       expect(pick(ExitProbeScope.all), ['relay-a', '美国 洛杉矶 01', '美国 02']);
       expect(pick(ExitProbeScope.all, refresh: true), region.keys.toList());
+
+      // A stale exit result is probed again without asking for a refresh.
+      location['德国 01'] = const V3NodeLocation(
+        country: 'DE',
+        source: 'exit',
+        colo: 'FRA',
+        stale: true,
+      );
+      expect(pick(ExitProbeScope.all), contains('德国 01'));
     },
   );
 
