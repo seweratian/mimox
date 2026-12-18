@@ -59,9 +59,11 @@
 - 复用同一套 Flutter 界面、首页、托盘、自绘标题栏和简洁模式，只补平台外壳：`linux/`、`macos/` 工程，图标，链接协议，开机启动，安装包。控制面在两个系统上的系统代理适配器已有（V3-D2a）。
 - S6a　工程与外壳，CI 在 Ubuntu 和 macOS 上真实构建。
 - S6b　打包：Linux 出 `.tar.gz` 与 `.deb`，macOS 出 `.dmg`。
-- S6c　TUN：两个系统都需要新的特权组件（Linux 可用 capability，macOS 需要特权助手）。做完之前界面不显示 TUN 与进程代理，不放不能用的按钮。
+- S6c　TUN：把 `mimox-svc` 移植到两个系统（systemd 服务、LaunchDaemon），协议和状态机不变，界面因此也不变。按程序分流走「仅规则进程 TUN」；不建网卡的进程代理依赖 Windows 驱动，只有 Windows 有。
 - macOS 的签名与公证需要 Apple 开发者账号，由用户提供；没有时是未签名包，首次打开要在系统设置里放行。
-- **待真机**：两个系统的界面、托盘与系统代理。
+- macOS 只支持 Apple 芯片：内核清单没有 Intel 的构建。
+- **待 CI**：本机是 Windows，Linux 与 macOS 的构建、安装、启动和真实 TUN 由 CI 的 `desktop` 作业完成，推送后才会运行。
+- **待真机**：见发布清单 5b。
 
 ### S7 文档
 - README 更正更新检查、驱动和开机连接的说明，加上新平台。截图等界面定下来后重拍。
@@ -77,7 +79,7 @@
 - [x] S3 自动换 Xray
 - [x] S4 城市定位
 - [x] S5 安卓前置链检测（待真机）
-- [ ] S6a Linux 与 macOS 工程
-- [ ] S6b 打包
-- [ ] S6c 两个系统的 TUN
-- [ ] S7 README
+- [ ] S6a Linux 与 macOS 工程（代码完成，待 CI）
+- [ ] S6b 打包（代码完成，待 CI）
+- [ ] S6c 两个系统的 TUN（代码完成，待 CI）
+- [x] S7 README

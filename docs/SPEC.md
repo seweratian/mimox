@@ -927,7 +927,11 @@ proxifier_rules (
 
 M6 再解决你明确提出的场景：**关闭 TUN、保留系统路由时，仍能接管选中的程序**。
 
-#### 6.5.8 macOS / Linux（之后）
+#### 6.5.8 macOS / Linux
+
+已有：`mimox-svc` 以 systemd 服务或 LaunchDaemon 运行，协议与 Windows 相同，提供 TUN 和 TUN 上的按程序分流（§6.5.7）。
+
+之后（不开 TUN 的进程代理）：
 
 - Linux：cgroup v2 + nftables 按 cgroup TPROXY 到 mihomo 的 tproxy 入站。
 - macOS：NetworkExtension `NETransparentProxyProvider`，需要 Apple 开发者账号和签名授权，单独评估。
