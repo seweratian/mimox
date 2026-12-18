@@ -387,3 +387,42 @@ func TestReplaySetsInnerGroupsFirst(t *testing.T) {
 		t.Fatalf("selects = %v, want %v", c.selects, want)
 	}
 }
+
+// Two choices wait for two providers; both load, then the engine refuses the
+// second. The error still comes with the first, its provider included: the
+// engine runs it.
+func TestAReconcileThatFailsHalfwayReportsWhatItApplied(t *testing.T) {
+	loaded := func(member string) ProviderStatus {
+		return ProviderStatus{VehicleType: "http", Members: []string{member}}
+	}
+	refused := errors.New("connection reset")
+	c := &replayController{
+		groups: map[string]session.ObservedGroup{
+			"Asia": {Type: "Selector", Now: "DIRECT", All: []string{"DIRECT", "JP"}},
+			"West": {Type: "Selector", Now: "DIRECT", All: []string{"DIRECT", "US"}},
+		},
+		providers: map[string]ProviderStatus{"a": loaded("JP"), "b": loaded("US")},
+		fault: func(c *replayController, group, member string) error {
+			if group == "West" {
+				return refused
+			}
+			g := c.groups[group]
+			g.Now = member
+			c.groups[group] = g
+			return nil
+		},
+	}
+	waiting := func(group, member, provider string) session.SelectionWarning {
+		return session.SelectionWarning{Group: group, Member: member, Runtime: true, Provider: provider, Code: "ProviderFailed",
+			Reason: "provider_initial_failed", PendingProviders: []string{session.ProviderKey("proxy", provider)}}
+	}
+	d := session.Deployment{
+		Identity:          session.DeploymentIdentity{GroupProviders: map[string][]string{"Asia": {"a"}, "West": {"b"}}},
+		SelectionWarnings: []session.SelectionWarning{waiting("Asia", "JP", "a"), waiting("West", "US", "b")},
+	}
+	res, err := ReconcileProviders(t.Context(), c, &Flights{}, d)
+	want := map[string]session.SelectionIntent{"Asia": {Member: "JP", Runtime: true, Provider: "a"}}
+	if !errors.Is(err, refused) || !reflect.DeepEqual(res.AppliedSelections, want) {
+		t.Fatalf("applied = %+v, err = %v", res.AppliedSelections, err)
+	}
+}

@@ -19,16 +19,29 @@ import (
 const providerTimeout = 2 * time.Second
 
 // observedIntents is what a running engine replays for each group: a
-// Selector's current member and a URLTest or Fallback pin.
-func observedIntents(obs Observation) map[string]SelectionIntent {
+// Selector's current member and a URLTest or Fallback pin. A member the
+// engine shows keeps the runtime identity of the first of chosen that chose
+// that same member, so a later replay still checks its provider; the engine
+// alone decides the member and Fixed.
+func observedIntents(obs Observation, chosen ...map[string]SelectionIntent) map[string]SelectionIntent {
 	out := map[string]SelectionIntent{}
 	for name, g := range obs.Groups {
+		var shown SelectionIntent
 		switch {
 		case g.Type == "Selector" && g.Now != "":
-			out[name] = SelectionIntent{Member: g.Now}
+			shown = SelectionIntent{Member: g.Now}
 		case (g.Type == "URLTest" || g.Type == "Fallback") && g.Fixed != "":
-			out[name] = SelectionIntent{Member: g.Fixed, Fixed: true}
+			shown = SelectionIntent{Member: g.Fixed, Fixed: true}
+		default:
+			continue
 		}
+		for _, m := range chosen {
+			if want, ok := m[name]; ok && want.Member == shown.Member {
+				shown.Runtime, shown.Provider = want.Runtime, want.Provider
+				break
+			}
+		}
+		out[name] = shown
 	}
 	return out
 }
@@ -156,7 +169,7 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 		err = errors.New("required deployment is not observable")
 	}
 	if err != nil {
-		return c.settleSelection(op, live, makeFault("SelectionFailed", req.Command, err))
+		return c.settleSelection(op, live, nil, makeFault("SelectionFailed", req.Command, err))
 	}
 	current := copyDeployment(op.before)
 	steps, code, err := selectionSteps(obs, req)
@@ -212,14 +225,13 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 		}
 		if len(sources) > 1 {
 			// Saved without a provider; the next deployment reports it stale.
-			desired.SelectionWarnings = append(desired.SelectionWarnings, SelectionWarning{Group: step.Group, Member: step.Member,
-				Code: "AmbiguousRuntimeMember", Reason: "ambiguous"})
+			desired.SelectionWarnings = append(desired.SelectionWarnings, intent.Warning(step.Group, "AmbiguousRuntimeMember", "ambiguous"))
 		}
 		// A Fallback select may time out after the engine applied it: what the
 		// engine shows decides, and the request error only explains a mismatch.
 		selected, confirmErr := c.confirmChanged(op.ctx, desired, []string{step.Group})
 		if confirmErr != nil {
-			return carry(c.settleSelection(op, live, makeFault("SelectionFailed", req.Command, errors.Join(err, confirmErr))))
+			return carry(c.settleSelection(op, live, desired, makeFault("SelectionFailed", req.Command, errors.Join(err, confirmErr))))
 		}
 		current = selected
 		changed = append(changed, step.Group)
@@ -318,7 +330,8 @@ func (c *Coordinator) settleGroup(ctx context.Context, profileID int64, group st
 func (c *Coordinator) settleEntry(ctx context.Context, e PendingSelectionEntry) (*SelectionWarning, error) {
 	discard := func(why string) *SelectionWarning {
 		log.Printf("session: dropped the pending choice %q of group %q in profile %d: %s", e.Intent.Member, e.Group, e.ProfileID, why)
-		return &SelectionWarning{Group: e.Group, Member: e.Intent.Member, Fixed: e.Intent.Fixed, Code: "PendingSelectionDiscarded", Reason: "selection_rejected"}
+		w := e.Intent.Warning(e.Group, "PendingSelectionDiscarded", "selection_rejected")
+		return &w
 	}
 	if !e.Delete && len(e.MemberJSON) == 0 {
 		return discard("no member to save"), nil
@@ -417,8 +430,10 @@ func (c *Coordinator) WritePreference(ctx context.Context, profileID int64, grou
 }
 
 // settleSelection reports a failed selection or reconcile with what the
-// engine actually runs, never with the choice that was asked for.
-func (c *Coordinator) settleSelection(op *operation, live func(*Deployment) outcome, failure *Fault) outcome {
+// engine actually runs, never with the choice that was asked for. tried,
+// when not nil, is what the operation was applying: a member the engine
+// shows from it keeps the identity it was chosen with.
+func (c *Coordinator) settleSelection(op *operation, live func(*Deployment) outcome, tried *Deployment, failure *Fault) outcome {
 	if c.stopWaiting() {
 		res := live(nil)
 		res.status, res.recovery, res.failure = Recovering, nil, failure
@@ -429,7 +444,11 @@ func (c *Coordinator) settleSelection(op *operation, live func(*Deployment) outc
 	actual, err := c.driver.Observe(ctx)
 	if err == nil && actual.Running && actual.DeploymentID == op.before.ID {
 		deployment := copyDeployment(op.before)
-		deployment.Selections = observedIntents(actual)
+		var attempted map[string]SelectionIntent
+		if tried != nil {
+			attempted = tried.Selections
+		}
+		deployment.Selections = observedIntents(actual, attempted, op.before.Selections)
 		res := live(deployment)
 		res.failure = failure
 		return res
@@ -447,9 +466,10 @@ func (c *Coordinator) settleSelection(op *operation, live func(*Deployment) outc
 func (c *Coordinator) reconcileProviders(op *operation) outcome {
 	live := c.liveOutcome(op.ctx)
 	replayed, err := c.driver.ReconcileProviders(op.ctx, *op.before)
+	// A replay that failed still reports the choices it applied before that.
+	desired := copyDeployment(op.before)
+	maps.Copy(desired.Selections, replayed.AppliedSelections)
 	if err == nil {
-		desired := copyDeployment(op.before)
-		maps.Copy(desired.Selections, replayed.AppliedSelections)
 		desired.SelectionWarnings = replayed.Warnings
 		var actual *Deployment
 		changed := make([]string, 0, len(replayed.AppliedSelections))
@@ -460,5 +480,5 @@ func (c *Coordinator) reconcileProviders(op *operation) outcome {
 			return live(actual)
 		}
 	}
-	return c.settleSelection(op, live, makeFault("ProviderReconcileFailed", op.request.Command, err))
+	return c.settleSelection(op, live, desired, makeFault("ProviderReconcileFailed", op.request.Command, err))
 }
