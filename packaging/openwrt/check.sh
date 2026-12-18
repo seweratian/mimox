@@ -106,6 +106,7 @@ if command -v node >/dev/null 2>&1; then
 	for file in common status panel globe earth; do
 		node --check "$here/files/luci-$file.js" && echo "node --check ok: luci-$file.js" || status=1
 	done
+	node "$here/panel_test.js" || status=1
 fi
 
 out=$(mktemp -d)

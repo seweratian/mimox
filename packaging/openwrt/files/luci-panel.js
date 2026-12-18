@@ -187,8 +187,11 @@ function model(s) {
 		})(m.primary);
 		return m.primary && known.has(m.primary) ? out : [];
 	};
+	// A delay that arrives after the profile or deployment changed is dropped.
 	m.measure = function(name) {
+		var of = deployment;
 		return s.measure(m.view, name).then(function(ms) {
+			if (of !== deployment) return ms;
 			m.delays.set(name, ms);
 			tell('delay');
 			return ms;
@@ -213,7 +216,8 @@ function home(s, m, pick, openProfiles) {
 			if (!r) { unknown++; return; }
 			var p = places.get(r.code) || { region: r, count: 0, best: undefined };
 			p.count++;
-			if (ms >= 0 && !(p.best <= ms) || p.best === undefined) p.best = ms;
+			// -1, a timeout, counts only while no node of the region answered.
+			if (p.best === undefined || ms >= 0 && (p.best < 0 || ms < p.best)) p.best = ms;
 			places.set(r.code, p);
 		});
 		var here = exit && globe.regionOf(exit);
@@ -429,6 +433,8 @@ function proxies(s, m) {
 		if (dirty) return;
 		pills = new Map();
 		var view = m.view, content;
+		// Another profile or deployment is loading: its nodes are not these.
+		if (!m.view) testing = null;
 		filter.textContent = region ? regionName(region) + ' ✕' : '';
 		mx.show(filter, region);
 		if (m.error) content = [ mx.errorBody(m.error) ];
