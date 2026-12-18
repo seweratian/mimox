@@ -225,6 +225,7 @@ macOS 为暂定平台，其中的 macOS 项等恢复后再签收。
 - [ ] `auto_reconnect=1`：先断开再重启，开机后保持空闲
 - [ ] `auto_reconnect=1`：恢复一份备份（资料代次变化）后重启，保持空闲并在日志说明原因
 - [ ] `auto_reconnect=1`：断网且无缓存时重启，日志说明启动失败，LuCI 与 `mimoxctl` 照常可用；联网后手动连接成功
+- [ ] 全屏面板：一个节点「检测落地」后地球上的位置更新，手动改位置与恢复自动生效；单独使用一个自建节点后连接正常；mihomo 连不上、Xray 能通的节点测速后自动换 Xray
 - [ ] `opkg remove mimox-gateway` 后表被删除、`gateway_enabled` 被置 0，`mimoxd` 以无接管模式继续运行
 
 签收人／日期：________

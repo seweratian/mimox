@@ -41,8 +41,13 @@ const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
   profile detail PROFILE_ID
   profile delete PROFILE_ID
   profile refresh PROFILE_ID
+  profile solo PROFILE_ID NODE_ID|off
   node archive NODE_ID
   node delete NODE_ID
+  node place NODE_ID COUNTRY [CITY LATITUDE LONGITUDE]
+  node place NODE_ID auto
+  node locate PROFILE_ID NODE_ID [--refresh]
+  node try-xray PROFILE_ID NODE_ID
   settings get
   settings set FILE|-
   compile preview PROFILE_ID
@@ -195,6 +200,12 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return err
 		}
 		return c.show(ctx, http.MethodPost, "/v1/nodes/"+action, map[string]any{"nodeId": id})
+	case "profile/solo":
+		return c.solo(ctx, args)
+	case "node/place":
+		return c.place(ctx, args)
+	case "node/locate", "node/try-xray":
+		return c.probeNode(ctx, action, args)
 	case "settings/get":
 		if len(args) != 0 {
 			return errors.New("usage: settings get")

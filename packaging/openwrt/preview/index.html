@@ -164,6 +164,12 @@ if (S === 'many' || S === 'hostile') {
 		{ name: 'Auto', type: 'URLTest', current: names[1], options: names }
 	];
 }
+groups.nodes.forEach(function(n, i) { n.id = String(i + 11); });
+groups.primary = groups.policyGroups[0].name;
+var exits = { '🇯🇵 Tokyo 02': { country: 'JP', city: 'Tokyo', lat: 35.68, lon: 139.69, exitIp: '203.0.113.7' },
+	'🇸🇬 Singapore 01': { country: 'SG', exitIp: '203.0.113.8' }, '🇺🇸 Los Angeles': { country: 'US', city: 'Los Angeles', lat: 34.05, lon: -118.24, exitIp: '203.0.113.9' } };
+var nodePlaces = {}, alone = null, own = [ { id: '31', name: 'My VPS' }, { id: '32', name: 'Home server', remark: '家里的服务器' } ];
+function nodeOf(id) { return groups.nodes.filter(function(n) { return n.id === id; })[0]; }
 groups.primaryGroup = groups.policyGroups[0].name;
 groups.primaryGroupStatus = 'auto';
 var tokens = S === 'remote' ? [
@@ -173,7 +179,7 @@ var tokens = S === 'remote' ? [
 ] : [];
 var delays = { '🇭🇰 Hong Kong 01': 62, '🇯🇵 Tokyo 02': 238, '🇸🇬 Singapore 01': 512, '🇺🇸 Los Angeles': -1, 'Auto': 240 };
 var write = acl.readonly ? [] : [ 'import', 'refresh', 'start', 'switch', 'stop', 'select', 'gateway', 'gateway_repair',
-	'settings', 'settings_set', 'detail', 'groups', 'archive', 'delay', 'backup_prepare', 'backup_export', 'backup_import' ];
+	'settings', 'settings_set', 'detail', 'groups', 'archive', 'delay', 'solo', 'place', 'locate', 'try_xray', 'backup_prepare', 'backup_export', 'backup_import' ];
 if (acl.remote) write = write.concat([ 'remote_status', 'remote_tokens', 'remote_pair', 'remote_revoke' ]);
 var imported = [];
 var allowed = new Set([ 'inspect', 'profiles', 'proxies', 'traffic' ].concat(write));
@@ -191,7 +197,8 @@ function handle(method, args) {
 		{ id: '1', name: 'Home subscription', nodeCount: 48, lastUpdatedAt: '1765972800000', lastError: '',
 			infoUpload: '8589934592', infoDownload: '64424509440', infoTotal: '214748364800', infoExpire: '1798675200' },
 		{ id: '2', name: S === 'hostile' ? '<u>Travel</u>' : 'Travel (Clash YAML)', nodeCount: groups.nodes.length, lastUpdatedAt: '0',
-			lastError: S === 'hostile' ? '<b>HTTP 500</b>' : '', infoTotal: '0', infoExpire: '0' } ]);
+			lastError: S === 'hostile' ? '<b>HTTP 500</b>' : '', infoTotal: '0', infoExpire: '0' },
+		{ id: '3', name: 'Node library', kind: 'library', nodeCount: '2', soloNode: alone } ]);
 	case 'proxies':
 		if (S === 'error') return fail('mimoxctl: RuntimeQueryFailed: the controller gave no answer <b>untrusted</b>');
 		// Live answers name no primary group and end with GLOBAL.
@@ -214,13 +221,30 @@ function handle(method, args) {
 	case 'delay':
 		if (delays[args[1]] < 0) return fail('mimoxctl: ProbeTimeout: runtime probe timed out');
 		return ok({ delayMs: delays[args[1]] == null ? 120 : delays[args[1]] });
+	case 'solo': alone = args[1] === 'off' ? null : args[1]; return ok({});
+	case 'place':
+		var placed = nodeOf(args[0]);
+		[ 'country', 'city', 'lat', 'lon' ].forEach(function(k) { delete placed[k]; });
+		delete nodePlaces[args[0]];
+		if (args[1] !== 'auto')
+			Object.assign(placed, nodePlaces[args[0]] = args[2] ? { country: args[1], city: args[2], lat: Number(args[3]), lon: Number(args[4]) } : { country: args[1] });
+		return ok({});
+	case 'locate':
+		return new Promise(function(done) {
+			setTimeout(function() {
+				var n = nodeOf(args[1]), at = exits[n.name];
+				if (at && !nodePlaces[n.id]) Object.assign(n, at);
+				done(at ? { result: at } : { error: 'mimoxctl: ExitProbeFailed: could not probe node exit location' });
+			}, 700);
+		});
+	case 'try_xray': return ok({ switched: true, delayMs: 88 });
 	case 'select': groups.policyGroups.forEach(function(g) { if (g.name === args[1]) g.current = args[2]; }); return ok({});
 	case 'start': case 'switch': router.status = 'Active'; router.profile = args[0]; return ok({});
 	case 'stop': router.status = 'Idle'; router.gateway = false; return ok({});
 	case 'gateway': router.gateway = args[0]; return ok({});
 	case 'settings': return ok({ mixedPort: 7893, advanced: { port: 8080, 'socks-port': 1080 }, allowLan: true,
-		lanAddresses: [ '192.168.1.1' ], lanUser: 'lan' });
-	case 'detail': return ok({ nodes: [ { id: 'n9', name: 'Old HK 03', remark: '🇭🇰 Old HK 03', stale: true } ] });
+		lanAddresses: [ '192.168.1.1' ], lanUser: 'lan', nodePlaces: nodePlaces });
+	case 'detail': return ok({ profile: { soloNode: alone }, ownNodes: own, nodes: [ { id: 'n9', name: 'Old HK 03', remark: '🇭🇰 Old HK 03', stale: true } ] });
 	case 'remote_status': return ok({ enabled: S !== 'idle', listen: '192.168.1.1:8443',
 		certSha256: '3f9a1c0b7e44d2a8915c6e0f2b7d3a4c5e6f708192a3b4c5d6e7f8091a2b3c4d' });
 	case 'remote_tokens': return ok({ tokens: tokens });

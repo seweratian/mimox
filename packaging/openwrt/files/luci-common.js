@@ -27,6 +27,10 @@ var callGateway = method('gateway', [ 'enabled' ]);
 var callRepair = method('gateway_repair', [ 'action' ]);
 var callDetail = method('detail', [ 'profile' ]);
 var callArchive = method('archive', [ 'node' ]);
+var callSolo = method('solo', [ 'profile', 'node' ]);
+var callPlace = method('place', [ 'node', 'country', 'city', 'lat', 'lon' ]);
+var callLocate = method('locate', [ 'profile', 'node', 'refresh' ], true);
+var callTryXray = method('try_xray', [ 'profile', 'node' ], true);
 var callSettings = method('settings');
 var callSettingsSet = method('settings_set', [ 'patch' ]);
 var callPrepare = method('backup_prepare');
@@ -128,6 +132,13 @@ var en = {
 	'没有已移除的节点': 'No removed nodes',
 	'保留为本地节点': 'Keep as local node',
 	'重新连接': 'Reconnect',
+	'自建节点': 'Own nodes',
+	'还没有自建节点': 'No own nodes yet',
+	'单独使用': 'Use alone',
+	'正在单独使用': 'Used alone',
+	'恢复使用整个节点库': 'Use the whole library again',
+	'已选用，点「连接」开始使用': 'Chosen; press Connect to use it',
+	'「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行': '“{0}” did not answer through mihomo and runs on Xray from the next connect',
 	'保存后，重新连接才会生效。': 'Reconnect after saving to apply the changes.',
 	'混合端口': 'Mixed port',
 	'留空自动分配': 'Empty: automatic',
@@ -199,6 +210,7 @@ var en = {
 	'无法切换节点，请检查策略组中是否仍有该节点。': 'Cannot switch the node. Check that it is still in its group.',
 	'节点已切换，但选择没有保存。': 'The node was switched, but the choice was not saved.',
 	'测速失败，请稍后重试。': 'The delay test failed. Try again shortly.',
+	'落地检测失败，请检查节点后重试。': 'The exit probe failed. Check the node and try again.',
 	'订阅更新失败，请检查网址、网络和订阅内容。': 'Subscription update failed. Check the URL, network and content.',
 	'无法下载订阅，请检查网址和网络。': 'Could not download the subscription. Check the URL and network.',
 	'订阅内容无法识别。': 'The subscription content is not usable.',
@@ -266,6 +278,7 @@ var errorCodes = {
 	'无法切换节点，请检查策略组中是否仍有该节点。': 'SelectionFailed MemberMissing GroupMissing NotReachable',
 	'节点已切换，但选择没有保存。': 'SelectionNotSaved',
 	'测速失败，请稍后重试。': 'ProbeFailed ProbeBusy',
+	'落地检测失败，请检查节点后重试。': 'ExitProbeFailed ExitProbeUnsupported LookupBusy',
 	'等待超时，操作可能仍在进行，请稍后查看状态。': 'RequestTimeout',
 	'订阅更新失败，请检查网址、网络和订阅内容。': 'RefreshFailed',
 	'无法下载订阅，请检查网址和网络。': 'FetchFailed',
@@ -340,11 +353,16 @@ function errorBody(e) {
 }
 
 // The panel covers LuCI's notifications and shows errors itself.
-var notify = function(body) { ui.addNotification(null, body, 'error'); };
-function onError(fn) { notify = fn; }
+var notify = function(body, type) { ui.addNotification(null, body, type); };
+function onNotify(fn) { notify = fn; }
 
 function report(e) {
-	notify(errorBody(e));
+	notify(errorBody(e), 'error');
+}
+
+// notice tells what MimoX did, without being an error.
+function notice(zh, args) {
+	notify(live(E('p', {}), function(n) { n.textContent = tr(zh, args); }), 'info');
 }
 
 // result unwraps a bridge reply. LuCI resolves a failed ubus call to its
@@ -568,10 +586,13 @@ function session(d, offline) {
 	// groups reads the live groups of the running profile; otherwise the
 	// compiled preview, for accounts that may read it. Without either it
 	// resolves to the reason: { note: text }.
-	// places: what is known of where the nodes are, { country, city, lat, lon }
-	// by name; without a city only the country.
-	function places(r) {
-		return new Map((r.nodes || []).filter(function(n) { return n.country; }).map(function(n) { return [ n.name, n ]; }));
+	// known: from a compiled preview, by name, the ID of each node and what is
+	// known of where it is, { country, city, lat, lon }; without a city only
+	// the country.
+	function known(r) {
+		var nodes = r.nodes || [];
+		return { ids: new Map(nodes.filter(function(n) { return n.id; }).map(function(n) { return [ n.name, n.id ]; })),
+			places: new Map(nodes.filter(function(n) { return n.country; }).map(function(n) { return [ n.name, n ]; })) };
 	}
 	s.groups = function() {
 		var profile = s.chosen, running = s.running();
@@ -579,12 +600,11 @@ function session(d, offline) {
 			return Promise.resolve({ note: s.active() && profile ? '切换到此配置后显示策略组' : '连接后显示策略组' });
 		return (running ? callProxies() : callGroups(profile)).then(result).then(function(r) {
 			r = r || {};
-			return {
+			return Object.assign(known(r), {
 				profile: profile, running: running, primary: r.primary, plan: r.planId,
 				nodes: new Set((r.nodes || []).map(function(n) { return n.name; })),
-				places: places(r),
 				groups: (running ? r.groups : r.policyGroups) || []
-			};
+			});
 		});
 	};
 	// usable: choices and delays work live, or offline while nothing runs.
@@ -592,13 +612,35 @@ function session(d, offline) {
 	s.select = function(view, group, member) {
 		return callSelect(view.profile, group, member).then(result).then(s.groupsChanged);
 	};
-	// measure resolves to milliseconds, or -1 for a timeout.
+	// measure resolves to milliseconds, or -1 for a node that does not answer.
 	s.measure = function(view, member) {
 		return callDelay(view.running ? 'live' : view.profile, member).then(result)
 			.then(function(r) { return r.delayMs; }, function(e) {
-				if (/^ProbeTimeout: /.test(e.message)) return -1;
+				if (/^(ProbeTimeout|ProbeFailed|RuntimeQueryFailed): /.test(e.message)) return -1;
 				throw e;
 			});
+	};
+	// tryXray tests a node that does not answer through Xray. When that works
+	// it runs on Xray from the next connect, and this resolves to its
+	// milliseconds; otherwise, or when it cannot be tried, to 0.
+	s.tryXray = function(profile, node) {
+		return callTryXray(profile, node).then(result).then(function(r) { return r.switched ? r.delayMs : 0; }, function() { return 0; });
+	};
+	// locate looks up where a node exits: { country, city, lat, lon, exitIp }.
+	s.locate = function(profile, node, refresh) { return callLocate(profile, node, refresh).then(result); };
+	// place puts a node on the map by hand; null leaves it to MimoX again.
+	s.place = function(node, at) {
+		function degrees(n) { return at.city ? n.toFixed(6) : ''; }
+		return (at ? callPlace(node, at.country, at.city || '', degrees(at.lat), degrees(at.lon)) : callPlace(node, 'auto', '', '', '')).then(result);
+	};
+	s.reconnect = function() { return s.run(function() { return callSwitch(s.active().profileId); }); };
+	// solo has the library run one own node alone, or with 'off' itself again.
+	// Like any profile it starts now only where a session runs already.
+	s.solo = function(library, node) {
+		return callSolo(library, node).then(result).then(function() {
+			if (s.active()) return s.run(function() { return callSwitch(library); });
+			s.chosen = library;
+		}).then(s.reloadProfiles);
 	};
 	s.traffic = function() { return callTraffic().then(result); };
 	// readSettings: another client can change the run mode. An account that may
@@ -607,9 +649,9 @@ function session(d, offline) {
 		return s.settings ? callSettings().then(result).then(function(now) { s.settings = now; }).catch(function() {}) : Promise.resolve();
 	};
 	// planOf: what only the compiled preview of a profile says: its primary
-	// group, and the places of its nodes.
+	// group, and the IDs and places of its nodes.
 	s.planOf = function(profile) {
-		return callGroups(profile).then(result).then(function(r) { return { primary: r.primary || '', places: places(r) }; });
+		return callGroups(profile).then(result).then(function(r) { return Object.assign(known(r), { primary: r.primary || '' }); });
 	};
 
 	setProfiles(d[1]);
@@ -712,9 +754,7 @@ function controls(s, openProfiles) {
 // --- Sections shared by both pages ---
 // reconnect applies saved ports or an updated subscription.
 function reconnect(s) {
-	var b = button('重新连接', function() {
-		return s.run(function() { return callSwitch(s.active().profileId); });
-	});
+	var b = button('重新连接', s.reconnect);
 	function update() {
 		show(b, s.operate && s.active());
 		b.disabled = s.working() || !!s.offline;
@@ -724,16 +764,16 @@ function reconnect(s) {
 	return b;
 }
 
-// profiles: import, refresh and removed nodes. describe, when given, adds
+// profiles: import, refresh, own and removed nodes. describe, when given, adds
 // nodes about a profile to its row.
 function profiles(s, describe) {
-	var url = input('password', '订阅链接'), done = E('span', { 'class': 'mx-done' }), list = E('div', {}), updated = {};
+	var url = input('password', '订阅链接'), done = E('span', { 'class': 'mx-done' }), list = E('div', {}), kept = {};
 	var mine = card('我的配置', [ list ].concat(s.operate
 		? [ text('p', 'mx-hint', '正在使用的配置更新后，重新连接才会生效。'), reconnect(s) ] : []));
 	function update() {
 		list.replaceChildren.apply(list, s.profiles.map(function(p) {
-			updated[p.id] = updated[p.id] || E('span', { 'class': 'mx-done' });
-			return profile(s, p, describe, updated[p.id]);
+			kept[p.id] = kept[p.id] || { done: E('span', { 'class': 'mx-done' }), own: E('div', { 'class': 'mx-stale' }) };
+			return profile(s, p, describe, kept[p.id]);
 		}));
 		show(mine, s.profiles.length);
 	}
@@ -749,9 +789,28 @@ function profiles(s, describe) {
 		}, 'cbi-button-action'), done ]) ]) : '', mine ]);
 }
 
-// done tells the last result; it outlives the row, which a reload rebuilds.
-function profile(s, p, describe, done) {
-	var stale = E('div', { 'class': 'mx-stale' });
+// kept outlives the row, which a reload rebuilds: done tells the last result,
+// own lists the library's own nodes once opened.
+function profile(s, p, describe, kept) {
+	var stale = E('div', { 'class': 'mx-stale' }), done = kept.done;
+	function own() {
+		return callDetail(p.id).then(result).then(function(d) {
+			var alone = d.profile.soloNode, nodes = d.ownNodes || [];
+			function use(zh, node) {
+				return button(zh, function() {
+					return s.solo(p.id, node).then(function() {
+						if (!s.active()) flash(done, '已选用，点「连接」开始使用');
+						return own();
+					});
+				});
+			}
+			// An empty library has nothing to run but a node alone.
+			kept.own.replaceChildren.apply(kept.own, nodes.length ? nodes.map(function(n) {
+				return row([ E('strong', {}, [ n.remark || n.name, n.id === alone ? text('span', 'mx-chip', '正在单独使用') : '' ]),
+					n.id !== alone ? use('单独使用', n.id) : Number(p.nodeCount) ? use('恢复使用整个节点库', 'off') : '' ]);
+			}) : [ text('p', 'mx-hint', '还没有自建节点') ]);
+		});
+	}
 	function removed() {
 		return callDetail(p.id).then(result).then(function(d) {
 			var nodes = (d.nodes || []).filter(function(n) { return n.stale; });
@@ -763,13 +822,14 @@ function profile(s, p, describe, done) {
 		});
 	}
 	return E('div', { 'class': 'mx-item' }, [ E('strong', {}, [ p.name ]), done,
-		s.operate ? button('更新订阅', function() {
+		s.operate && p.kind !== 'library' ? button('更新订阅', function() {
 			return callRefresh(p.id).then(result).then(function() {
 				flash(done, '已更新');
 				return s.reloadProfiles();
 			});
 		}) : '',
-		s.admin ? button('已移除的节点', removed) : '' ].concat(describe ? describe(p) : [], [ stale ]));
+		s.admin && p.kind === 'library' ? button('自建节点', own) : '',
+		s.admin ? button('已移除的节点', removed) : '' ].concat(describe ? describe(p) : [], [ kept.own, stale ]));
 }
 
 function listeners(s) {
@@ -919,7 +979,7 @@ function language() {
 
 return baseclass.extend({
 	tr: tr, strings: strings, english: function() { return english; }, live: live, text: text, input: input,
-	errorBody: errorBody, report: report, onError: onError, button: button, show: show,
+	errorBody: errorBody, report: report, notice: notice, onNotify: onNotify, button: button, show: show,
 	delayClass: delayClass, dress: dress, load: load, controls: controls,
 	profiles: profiles, listeners: listeners, backup: backup, remote: remote, language: language
 });
