@@ -384,6 +384,7 @@ jobs:
       - name: TUN
         run: python3 core/cmd/mimox-svc/tun_check.py "$APP/mihomo"
       - name: Start the app
+        if: ${{ !cancelled() && env.APP != '' }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash tools/check_desktop_app.sh "$APP/mimox" "$RUNNER_TEMP/app.png"
@@ -397,6 +398,7 @@ jobs:
           path: ${{ runner.temp }}/app*.png
           if-no-files-found: ignore
       - name: Uninstall
+        if: ${{ !cancelled() && env.APP != '' }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get remove -y mimox

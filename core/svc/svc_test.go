@@ -48,7 +48,7 @@ func TestBuildTunConfig(t *testing.T) {
 	if err := yaml.Unmarshal(b, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Tun["enable"] != true || cfg.Tun["auto-route"] != true {
+	if cfg.Tun["enable"] != true || cfg.Tun["auto-route"] != true || cfg.Tun["dns-mode"] != "hijack" {
 		t.Fatalf("tun %v", cfg.Tun)
 	}
 	// One proxy for the core, one per distinct listener port.

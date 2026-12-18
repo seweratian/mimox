@@ -35,9 +35,9 @@ type exitProber interface {
 }
 
 type cachedNodeLocation struct {
-	Country   string `json:"country"`
-	ExitIP    string `json:"exitIp,omitempty"`
-	Colo      string `json:"colo,omitempty"` // Cloudflare data centre (IATA) of an exit probe
+	Country string `json:"country"`
+	ExitIP  string `json:"exitIp,omitempty"`
+	Colo    string `json:"colo,omitempty"` // Cloudflare data centre (IATA) of an exit probe
 	// City, Lat and Lon are where a database puts the exit IP; all empty
 	// when it does not say.
 	City      string  `json:"city,omitempty"`

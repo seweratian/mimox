@@ -194,6 +194,9 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 	tun := map[string]any{
 		"enable": true, "stack": stack, "auto-route": true, "auto-detect-interface": true,
 		"dns-hijack": []string{"any:53"},
+		// Point the system's resolver at the TUN. The default everywhere but
+		// on macOS, where an empty mode leaves it alone and no name arrives.
+		"dns-mode": "hijack",
 	}
 	if r.MTU != 0 {
 		tun["mtu"] = r.MTU

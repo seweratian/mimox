@@ -38,6 +38,7 @@ def wait(what, check, seconds=20):
         except OSError as e:
             error = e
         if time.time() > end:
+            subprocess.run(["resolvectl", "status"] if sys.platform == "linux" else ["scutil", "--dns"])
             sys.exit(f"{what}: {error}")
         time.sleep(0.5)
 
@@ -63,9 +64,9 @@ def main(mihomo):
 
             started = call(cmd="start", tun=tun, expected_run_id="")
             assert started["ok"] and started["running"], started
-            # Through the TUN, and the core still sees the name.
-            wait("request through the TUN", lambda: fetch() == 204)
-            assert seen(), open(log_path).read()
+            # Through the TUN, and the core sees the name, not an address
+            # (sing-tun sets the resolver in the background).
+            wait("name through the TUN", lambda: fetch() == 204 and seen())
             mine = [c for c in call(cmd="conns").get("conns") or [] if HOST in c["host"]]
             print("seen by the service:", mine, flush=True)
             assert not call(cmd="stop", expected_run_id="0" * 32)["ok"], "stopped by someone else"
@@ -87,6 +88,7 @@ def main(mihomo):
             wait("network after that", lambda: fetch() == 204)
         finally:
             core.kill()
+            print(open(log_path).read(), flush=True)
             call(cmd="status")
     print("tun ok")
 

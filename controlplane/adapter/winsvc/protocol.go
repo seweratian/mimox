@@ -23,8 +23,8 @@ import (
 const (
 	// ProtocolVersion is the mimox-svc JSON line protocol version this adapter requires.
 	ProtocolVersion = "6"
-	maxReplyBytes = 1 << 20
-	maxTotalRules = 512
+	maxReplyBytes   = 1 << 20
+	maxTotalRules   = 512
 )
 
 // DefaultPipeName is where mimox-svc listens: a named pipe, or a socket,
