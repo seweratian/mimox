@@ -176,7 +176,7 @@ mimoxctl remote pair --role operator --name "test phone"
 - [ ] 中文字形正确；高分屏清晰
 - [ ] 托盘图标、菜单切换、关闭到托盘、再次启动时唤出窗口
 - [ ] 开机启动：开启后重新登录，应用在托盘里；关闭后不再启动
-- [ ] `mimox://` 链接与拖入文件能导入；装有其他 Clash 客户端时 `clash://` 不被抢占（Linux）
+- [ ] `mimox://` 链接与拖入文件能导入；装有其他 Clash 客户端时 `clash://` 不被抢占（Linux 查询后才注册，macOS 不注册）
 - [ ] 系统代理：开启后浏览器生效，退出后恢复原值（GNOME、KDE、macOS 分别测）
 - [ ] 应用内安装 `mimox-svc`（系统弹出授权）；TUN 开启与关闭；DNS 恢复；按程序分流；卸载
 - [ ] TUN 开启时睡眠唤醒、切换 Wi-Fi 后流量恢复

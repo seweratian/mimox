@@ -21,7 +21,7 @@ class AppDelegate: FlutterAppDelegate {
     return true
   }
 
-  // mimox:// and clash:// links, also the one that launched the app, and
+  // mimox:// links, also the one that launched the app, and
   // files dropped on the Dock icon.
   override func application(_ application: NSApplication, open urls: [URL]) {
     let files = urls.filter { $0.isFileURL }.map { $0.path }

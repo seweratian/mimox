@@ -173,7 +173,8 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
           }),
     );
     if (!widget.attachOnly && V3DesktopShell.integrated) {
-      // macOS reads the links from the app's Info.plist.
+      // macOS reads mimox:// from the app's Info.plist. Declaring clash://
+      // there could take it from another client, so it is left out.
       final exe = Platform.resolvedExecutable;
       if (Platform.isWindows) {
         unawaited(const V3UrlSchemes().ensureRegistered(exe));
