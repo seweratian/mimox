@@ -152,6 +152,32 @@ void main() {
       expect(c.exitNode, 'vir jp');
     },
   );
+  test('load balancing members are on the globe but not selectable', () {
+    c.profiles = [
+      const V3Profile(
+        id: '1',
+        name: 'Sub',
+        kind: 'subscription',
+        primaryGroup: 'Main',
+      ),
+    ];
+    c.selectedProfileId = '1';
+    V3ProxyGroup group(String name, String type, List<String> options) =>
+        V3ProxyGroup.fromJson({
+          'name': name,
+          'type': type,
+          'current': options.first,
+          'options': options,
+        });
+    c.proxyGroups = [
+      group('Main', 'Selector', ['pick', 'spread']),
+      group('pick', 'Selector', ['A', 'B']),
+      group('spread', 'LoadBalance', ['B', 'C']),
+    ];
+    expect(c.homeLeaves, ['A', 'B', 'C']);
+    expect(c.canSelectLeaf('B'), isTrue);
+    expect(c.canSelectLeaf('C'), isFalse);
+  });
   test('visible errors follow the selected language', () {
     final previous = L10n.english;
     addTearDown(() => L10n.english = previous);

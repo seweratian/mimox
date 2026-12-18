@@ -165,9 +165,12 @@ extension V3Home on V3Controller {
   }
 
   /// Every node (not a group, not a built-in) [primaryGroup] can reach
-  /// through Selector, URLTest and Fallback groups, as the 1.0.15 globe
-  /// listed them: used for globe region markers and node delay probes.
-  List<String> get homeLeaves {
+  /// through its groups: used for globe region markers and node delay
+  /// probes. The members of a load balancing group are all in use, so they
+  /// are listed but cannot be chosen; see [canSelectLeaf].
+  List<String> get homeLeaves => _leaves(balanced: true);
+
+  List<String> _leaves({required bool balanced}) {
     final g = primaryGroup;
     if (g == null) {
       return _isIdleUncompiledPreview ? _previewNodes.keys.toList() : const [];
@@ -180,7 +183,7 @@ extension V3Home on V3Controller {
       final group = byName[name];
       if (group == null) {
         if (!_builtin.contains(name)) out.add(name);
-      } else if (!group.isLoadBalance) {
+      } else if (balanced || !group.isLoadBalance) {
         group.options.forEach(walk);
       }
     }
@@ -244,7 +247,7 @@ extension V3Home on V3Controller {
       // A deeper node switches several groups: the daemon does it, live only.
       return isLiveGroups &&
           allows('session.submit') &&
-          homeLeaves.contains(label);
+          _leaves(balanced: false).contains(label);
     }
     if (!_isIdleUncompiledPreview) return false;
     final n = _previewNodes[label];

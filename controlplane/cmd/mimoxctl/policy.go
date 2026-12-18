@@ -12,8 +12,10 @@ import (
 )
 
 type policyView struct {
-	Groups []session.ProxyGroup `json:"policyGroups"`
-	Nodes  []struct {
+	PlanID  string               `json:"planId"`
+	Primary string               `json:"primary,omitempty"`
+	Groups  []session.ProxyGroup `json:"policyGroups"`
+	Nodes   []struct {
 		Name string  `json:"name"`
 		ID   wire.ID `json:"id,omitempty"`
 	} `json:"nodes"`

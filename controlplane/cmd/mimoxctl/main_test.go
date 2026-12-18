@@ -44,6 +44,8 @@ func TestCLIWaitsForReceiptAndKeepsWireCountersExact(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/session/inspect":
 			respond(session.Snapshot{CatalogEpoch: wide, Generation: wide + 1})
+		case "POST /v1/compile/preview":
+			respond(map[string]any{"planId": "p1", "primary": "Main", "policyGroups": []any{}, "nodes": []any{}})
 		case "POST /v1/session/submit":
 			if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil {
 				t.Error(err)
@@ -93,6 +95,15 @@ func TestCLIWaitsForReceiptAndKeepsWireCountersExact(t *testing.T) {
 	var snapshot map[string]any
 	if err := json.Unmarshal(output.Bytes(), &snapshot); err != nil || snapshot["generation"] != "9007199254740994" {
 		t.Fatalf("inspect --json printed %s (%v)", output.String(), err)
+	}
+	// The panel needs the primary group and the plan of a profile.
+	output.Reset()
+	if err := run(t.Context(), []string{"--data-dir", dir, "profile", "groups", "1"}, &output, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var groups map[string]any
+	if err := json.Unmarshal(output.Bytes(), &groups); err != nil || groups["primary"] != "Main" || groups["planId"] != "p1" {
+		t.Fatalf("profile groups printed %s (%v)", output.String(), err)
 	}
 	if err := run(t.Context(), []string{"--data-dir", dir, "session", "inspect", "--yaml"}, &output, &bytes.Buffer{}); err == nil {
 		t.Fatal("unknown inspect option accepted")

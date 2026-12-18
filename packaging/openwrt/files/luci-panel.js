@@ -110,24 +110,32 @@ function ticker(period, job) {
 // model is what home and proxies show of the chosen profile: its groups,
 // the delays measured here, and the exit its primary group leads to.
 function model(s) {
-	var m = { view: null, error: null, delays: new Map(), primary: '' }, revision = 0, loaded = 0, deployment, auto = {}, listeners = [];
+	var m = { view: null, error: null, delays: new Map(), primary: '' }, revision = 0, loaded = 0, deployment, plan, measured = 0, auto = {}, listeners = [];
 	function tell(what) { listeners.forEach(function(fn) { fn(what); }); }
 	m.listen = function(fn) { listeners.push(fn); };
 	m.group = function(name) {
 		return m.view && m.view.groups ? m.view.groups.filter(function(g) { return g.name === name; })[0] : undefined;
 	};
+	function forget() {
+		measured++;
+		m.delays.clear();
+	}
 	m.load = function() {
 		var mine = ++revision, now = s.active(), key = s.chosen + '/' + (s.running() ? now.deploymentId : '');
 		loaded = Date.now();
 		if (key !== deployment) {
 			// Another profile or deployment: its nodes were not measured.
 			deployment = key;
-			m.delays.clear();
+			plan = undefined;
+			forget();
 			m.view = m.error = null;
 			tell('view');
 		}
 		return s.groups().then(function(view) {
 			if (mine !== revision) return;
+			// An updated profile that does not run: a name can be another server.
+			if (plan && view.plan !== plan) forget();
+			plan = view.plan;
 			m.view = view;
 			m.error = null;
 			return findPrimary(view).then(function(name) {
@@ -182,16 +190,16 @@ function model(s) {
 			if (seen.has(name)) return;
 			seen.add(name);
 			var g = known.get(name);
-			if (g) { if (g.type !== 'LoadBalance') (g.options || []).forEach(walk); }
+			if (g) (g.options || []).forEach(walk);
 			else if (builtin.indexOf(name) < 0) out.push(name);
 		})(m.primary);
 		return m.primary && known.has(m.primary) ? out : [];
 	};
-	// A delay that arrives after the profile or deployment changed is dropped.
+	// A delay that arrives after the delays were forgotten is dropped.
 	m.measure = function(name) {
-		var of = deployment;
+		var of = measured;
 		return s.measure(m.view, name).then(function(ms) {
-			if (of !== deployment) return ms;
+			if (of !== measured) return ms;
 			m.delays.set(name, ms);
 			tell('delay');
 			return ms;

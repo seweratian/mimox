@@ -575,7 +575,7 @@ function session(d, offline) {
 		return (running ? callProxies() : callGroups(profile)).then(result).then(function(r) {
 			r = r || {};
 			return {
-				profile: profile, running: running, primary: r.primaryGroup,
+				profile: profile, running: running, primary: r.primary, plan: r.planId,
 				nodes: new Set((r.nodes || []).map(function(n) { return n.name; })),
 				groups: (running ? r.groups : r.policyGroups) || []
 			};
@@ -597,7 +597,7 @@ function session(d, offline) {
 	s.traffic = function() { return callTraffic().then(result); };
 	// primaryOf: the primary group of a profile as its compiled preview names it.
 	s.primaryOf = function(profile) {
-		return callGroups(profile).then(result).then(function(r) { return r.primaryGroup || ''; });
+		return callGroups(profile).then(result).then(function(r) { return r.primary || ''; });
 	};
 
 	setProfiles(d[1]);
@@ -715,11 +715,14 @@ function reconnect(s) {
 // profiles: import, refresh and removed nodes. describe, when given, adds
 // nodes about a profile to its row.
 function profiles(s, describe) {
-	var url = input('password', '订阅链接'), done = E('span', { 'class': 'mx-done' }), list = E('div', {});
+	var url = input('password', '订阅链接'), done = E('span', { 'class': 'mx-done' }), list = E('div', {}), updated = {};
 	var mine = card('我的配置', [ list ].concat(s.operate
 		? [ text('p', 'mx-hint', '正在使用的配置更新后，重新连接才会生效。'), reconnect(s) ] : []));
 	function update() {
-		list.replaceChildren.apply(list, s.profiles.map(function(p) { return profile(s, p, describe); }));
+		list.replaceChildren.apply(list, s.profiles.map(function(p) {
+			updated[p.id] = updated[p.id] || E('span', { 'class': 'mx-done' });
+			return profile(s, p, describe, updated[p.id]);
+		}));
 		show(mine, s.profiles.length);
 	}
 	s.listen(function(what) { if (what === 'profiles') update(); });
@@ -734,8 +737,9 @@ function profiles(s, describe) {
 		}, 'cbi-button-action'), done ]) ]) : '', mine ]);
 }
 
-function profile(s, p, describe) {
-	var stale = E('div', { 'class': 'mx-stale' }), done = E('span', { 'class': 'mx-done' });
+// done tells the last result; it outlives the row, which a reload rebuilds.
+function profile(s, p, describe, done) {
+	var stale = E('div', { 'class': 'mx-stale' });
 	function removed() {
 		return callDetail(p.id).then(result).then(function(d) {
 			var nodes = (d.nodes || []).filter(function(n) { return n.stale; });
@@ -750,8 +754,7 @@ function profile(s, p, describe) {
 		s.operate ? button('更新订阅', function() {
 			return callRefresh(p.id).then(result).then(function() {
 				flash(done, '已更新');
-				stale.replaceChildren();
-				s.groupsChanged();
+				return s.reloadProfiles();
 			});
 		}) : '',
 		s.admin ? button('已移除的节点', removed) : '' ].concat(describe ? describe(p) : [], [ stale ]));

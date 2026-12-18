@@ -52,6 +52,43 @@ async function lateDelay() {
 	assert.strictEqual(m.delays.get('JP'), 50);
 }
 
+// An update of a profile that does not run keeps its ID; its plan tells.
+async function updatedProfile() {
+	const s = session([ 'JP' ]);
+	let plan = 'p1';
+	s.snap = null;
+	s.running = () => false;
+	s.groups = () => Promise.resolve({ profile: '1', running: false, primary: 'Main', plan, groups: [ { name: 'Main', type: 'Selector', options: [ 'JP' ], current: 'JP' } ] });
+	const m = model(s);
+	await settle();
+	assert.deepStrictEqual(m.leaves(), [ 'JP' ]);
+	m.measure('JP');
+	s.probes.JP(35);
+	await settle();
+	await m.load();
+	assert.strictEqual(m.delays.get('JP'), 35, 'a reload without a change lost the delay');
+	m.measure('JP');
+	plan = 'p2';
+	await m.load();
+	assert.strictEqual(m.delays.has('JP'), false, 'the delay of the old node stayed');
+	s.probes.JP(40);
+	await settle();
+	assert.strictEqual(m.delays.has('JP'), false, 'a late delay of the old node arrived');
+}
+
+// Every member of a load balancing group can be the exit; none is the one.
+async function balanced() {
+	const s = session([ 'Auto', 'US' ]);
+	s.groups = () => Promise.resolve({ profile: '1', running: true, groups: [
+		{ name: 'Main', type: 'LoadBalance', options: [ 'Auto', 'US' ], current: 'US' },
+		{ name: 'Auto', type: 'LoadBalance', options: [ 'JP', 'US' ] }
+	] });
+	const m = model(s);
+	await settle();
+	assert.deepStrictEqual(m.leaves(), [ 'JP', 'US' ]);
+	assert.deepStrictEqual(m.chain(), []);
+}
+
 async function bestDelay() {
 	const s = session([ 'JP 1', 'JP 2', 'JP 3' ]), m = model(s);
 	const color = async delays => {
@@ -69,4 +106,4 @@ async function bestDelay() {
 	assert.strictEqual(await color([ null, -1, null ]), bad);
 }
 
-lateDelay().then(bestDelay).then(() => console.log('panel ok'));
+lateDelay().then(updatedProfile).then(balanced).then(bestDelay).then(() => console.log('panel ok'));

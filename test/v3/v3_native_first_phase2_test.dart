@@ -542,9 +542,18 @@ void main() {
       await c.start();
 
       // The picker lists direct members; the globe every node reachable
-      // through Selector, URLTest and Fallback groups (not LoadBalance).
+      // through the groups; those of LoadBalance (美西) cannot be chosen.
       expect(c.homeMembers, ['DIRECT', '地区组', '日本自动', '负载均衡', '香港 01']);
-      expect(c.homeLeaves, ['台湾 01', '新加坡 01', '日本 01', '日本 02', '香港 01']);
+      expect(c.homeLeaves, [
+        '台湾 01',
+        '新加坡 01',
+        '日本 01',
+        '日本 02',
+        '美西 01',
+        '美西 02',
+        '香港 01',
+      ]);
+      expect(c.canSelectLeaf('美西 01'), isFalse);
 
       await tester.pumpWidget(
         _app(
