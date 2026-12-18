@@ -62,7 +62,7 @@
 - S6c　TUN：把 `mimox-svc` 移植到两个系统（systemd 服务、LaunchDaemon），协议和状态机不变，界面因此也不变。按程序分流走「仅规则进程 TUN」；不建网卡的进程代理依赖 Windows 驱动，只有 Windows 有。
 - macOS 的签名与公证需要 Apple 开发者账号，由用户提供；没有时是未签名包，首次打开要在系统设置里放行。
 - macOS 只支持 Apple 芯片：内核清单没有 Intel 的构建。
-- **待 CI**：本机是 Windows，Linux 与 macOS 的构建、安装、启动和真实 TUN 由 CI 的 `desktop` 作业完成，推送后才会运行。
+- **CI**：`desktop` 作业在 Ubuntu 22.04 与 macOS 15 上打包、安装、启动、跑真实 TUN、卸载，已于 `a619cb3` 全部通过。
 - **待真机**：见发布清单 5b。
 
 ### S7 文档
@@ -79,7 +79,7 @@
 - [x] S3 自动换 Xray
 - [x] S4 城市定位
 - [x] S5 安卓前置链检测（待真机）
-- [ ] S6a Linux 与 macOS 工程（代码完成，待 CI）
-- [ ] S6b 打包（代码完成，待 CI）
-- [ ] S6c 两个系统的 TUN（代码完成，待 CI）
+- [x] S6a Linux 与 macOS 工程（CI 通过，待真机）
+- [x] S6b 打包（CI 通过，待真机）
+- [x] S6c 两个系统的 TUN（CI 通过，待真机）
 - [x] S7 README
