@@ -1260,6 +1260,10 @@ abstract interface class V3PolicyApi {
   /// Saves the choices that make [nodeId] the exit of a profile that is not
   /// running, through as many groups as it takes.
   Future<void> rememberExit(String profileId, String nodeId);
+
+  /// Asks the daemon to test a node that failed through mihomo with Xray.
+  /// Its delay when the node now belongs to Xray, else null.
+  Future<int?> tryXray(String profileId, String nodeId);
   Future<int> offlineDelay(String profileId, String name);
 }
 
@@ -1749,6 +1753,19 @@ class V3Client
     '/v1/selections/exit',
     body: {..._profile(profileId), 'nodeId': nodeId},
   );
+
+  @override
+  Future<int?> tryXray(String profileId, String nodeId) async {
+    final data = _object(
+      await _json(
+        'POST',
+        '/v1/nodes/try-xray',
+        body: {..._profile(profileId), 'nodeId': nodeId},
+      ),
+      'try-xray',
+    );
+    return data['switched'] == true ? (data['delayMs'] as num).toInt() : null;
+  }
 
   @override
   Future<int> offlineDelay(String profileId, String name) async {

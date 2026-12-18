@@ -275,12 +275,11 @@ func base64JSONLimit(payload int) int {
 }
 
 func (s *Server) compileProfile(w http.ResponseWriter, r *http.Request, id ID) (compiler.Result, int64, bool) {
-	return s.compileProfileSolo(w, r, id, nil)
+	return s.compileProfileWith(w, r, id, nil)
 }
 
-// compileProfileSolo is compileProfile; a non-nil solo is
-// preferences.compile's.
-func (s *Server) compileProfileSolo(w http.ResponseWriter, r *http.Request, id ID, solo **int64) (compiler.Result, int64, bool) {
+// compileProfileWith is compileProfile with the edit of preferences.compile.
+func (s *Server) compileProfileWith(w http.ResponseWriter, r *http.Request, id ID, edit func(*catalog.Snapshot)) (compiler.Result, int64, bool) {
 	ctx := r.Context()
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)
@@ -292,7 +291,7 @@ func (s *Server) compileProfileSolo(w http.ResponseWriter, r *http.Request, id I
 		transportError(w, err)
 		return compiler.Result{}, 0, false
 	}
-	result, err := s.settings.snapshot().compile(ctx, s.store, int64(id), solo)
+	result, err := s.settings.snapshot().compile(ctx, s.store, int64(id), edit)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")

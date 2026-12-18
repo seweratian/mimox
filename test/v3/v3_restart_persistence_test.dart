@@ -199,6 +199,9 @@ class _Daemon implements V3Api, V3PolicyApi {
   Future<void> rememberExit(String profileId, String nodeId) async {}
 
   @override
+  Future<int?> tryXray(String profileId, String nodeId) async => null;
+
+  @override
   Future<void> remember(
     String profileId,
     String group,

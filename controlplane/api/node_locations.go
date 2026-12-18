@@ -288,9 +288,8 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 	}
 	if name == "" && n.Node.OwnerProfile == int64(targetProfile) {
 		// An own node outside the library's picks: probe it alone.
-		id := int64(nodeID)
-		solo := &id
-		if result, _, ok = s.compileProfileSolo(w, r, targetProfile, &solo); !ok {
+		solo := int64(nodeID)
+		if result, _, ok = s.compileProfileWith(w, r, targetProfile, func(snap *catalog.Snapshot) { snap.Profile.SoloNode = &solo }); !ok {
 			return
 		}
 		for compiledName, id := range result.NodeIDByName {

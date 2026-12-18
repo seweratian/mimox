@@ -322,15 +322,15 @@ func (s *Settings) compile(ctx context.Context, store *catalog.Store, profileID 
 	return s.snapshot().compile(ctx, store, profileID, nil)
 }
 
-// compile compiles profileID; a non-nil solo replaces the own node the
-// library runs alone, with nil inside for the whole library.
-func (p preferences) compile(ctx context.Context, store *catalog.Store, profileID int64, solo **int64) (compiler.Result, error) {
+// compile compiles profileID; a non-nil edit changes the snapshot first,
+// to see what a change would run without storing it.
+func (p preferences) compile(ctx context.Context, store *catalog.Store, profileID int64, edit func(*catalog.Snapshot)) (compiler.Result, error) {
 	snapshot, err := store.Snapshot(ctx, profileID)
 	if err != nil {
 		return compiler.Result{}, err
 	}
-	if solo != nil {
-		snapshot.Profile.SoloNode = *solo
+	if edit != nil {
+		edit(&snapshot)
 	}
 	m := p.managed.ManagedSettings
 	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run, SoloRules: p.managed.OwnNodeRules})

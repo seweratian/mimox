@@ -407,6 +407,7 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
           'selection.exit',
           'session.delay',
           'session.offlineDelay',
+          'node.tryXray',
         ],
       ) {
     picks.add('7');
@@ -427,6 +428,21 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
     calls.add('exit $profileId $nodeId');
     choices[profileId] = nodeId;
   }
+
+  /// Nodes mihomo cannot reach, and of those the ones Xray can.
+  final dead = <String>{}, onXray = <String>{};
+
+  @override
+  Future<int?> tryXray(String profileId, String nodeId) async {
+    calls.add('xray $nodeId');
+    if (!onXray.contains(nodeId)) return null;
+    dead.remove(_Api._names[nodeId]);
+    return 33;
+  }
+
+  @override
+  Future<int> delay(String name, {String? url, int? timeoutMs}) async =>
+      dead.contains(name) ? throw V3ApiException(502, 'ProbeFailed', '') : 33;
 
   @override
   Future<Map<String, dynamic>> settings() async => {'ownNodeRules': ownRules};
@@ -461,6 +477,7 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
   @override
   Future<int> offlineDelay(String profileId, String name) async {
     expect(active, isFalse);
+    if (dead.contains(name)) throw V3ApiException(502, 'ProbeFailed', '');
     expect(profileId, _sub);
     expect(name, 'Osaka');
     return 42;
@@ -629,6 +646,43 @@ void main() {
     await c.setOwnNodeRules('library');
     expect(api.ownRules, 'library');
     expect(api.payloads.map((p) => p.$1), ['switch']);
+  });
+
+  test('a node mihomo cannot reach moves to Xray, with a notice', () async {
+    final api = _PolicyFixture()
+      ..dead.addAll(['Tokyo', 'Osaka'])
+      ..onXray.add('1');
+    final c = await _start(api);
+    final heard = <String>[];
+    final sub = c.notices.listen(heard.add);
+    addTearDown(sub.cancel);
+    await c.testBatch(['Tokyo', 'Osaka']);
+    await pumpEventQueue();
+    expect(api.calls.toSet(), {'xray 1', 'xray 2'});
+    expect(c.delayOf('Tokyo'), 33);
+    expect(c.delayOf('Osaka'), -1);
+    expect(heard, [
+      tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', ['Tokyo']),
+    ]);
+    expect(api.payloads, isEmpty);
+
+    // Connected, the node in use is tested at once, and the session is
+    // restarted for it alone.
+    api
+      ..choices[_sub] = '1'
+      ..dead.add('Tokyo');
+    api.calls.clear();
+    await c.connect(_sub);
+    await pumpEventQueue();
+    expect(api.calls, ['xray 1']);
+    expect(api.payloads.map((p) => p.$1), ['start', 'switch']);
+    expect(c.delayOf('Tokyo'), 33);
+    api.payloads.clear();
+    api.onXray.add('2');
+    await c.testDelay('Osaka');
+    await pumpEventQueue();
+    expect(api.payloads, isEmpty);
+    expect(heard.last, tr('「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', ['Osaka']));
   });
 
   testWidgets('the home switcher offers the library, own nodes and '

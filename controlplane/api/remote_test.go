@@ -128,6 +128,7 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/compile/preview", `{}`, remote.Admin},
 		{"PUT", "/v1/settings", `{}`, remote.Admin},
 		{"POST", "/v1/nodes/update", `{}`, remote.Admin},
+		{"POST", "/v1/nodes/try-xray", `{}`, remote.Admin},
 		{"POST", "/v1/overrides/upsert", `{}`, remote.Admin},
 		{"POST", "/v1/overrides/delete", `{}`, remote.Admin},
 		{"POST", "/v1/borrow/set", `{}`, remote.Admin},

@@ -9,7 +9,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
-import '../ui/common.dart' show fmtRate;
+import '../ui/common.dart' show fmtRate, snack;
 import '../ui/desktop_frame.dart' show captionOverDark;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -92,6 +92,15 @@ class _V3WorkbenchState extends State<V3Workbench> {
   void initState() {
     super.initState();
     _syncTelemetry();
+    _listenNotices();
+  }
+
+  StreamSubscription<String>? _notices;
+  void _listenNotices() {
+    unawaited(_notices?.cancel());
+    _notices = widget.controller.notices.listen((text) {
+      if (mounted) snack(context, text);
+    });
   }
 
   @override
@@ -100,12 +109,14 @@ class _V3WorkbenchState extends State<V3Workbench> {
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.setLiveTelemetry(traffic: false, connections: false);
       _syncTelemetry();
+      _listenNotices();
     }
   }
 
   @override
   void dispose() {
     widget.controller.setLiveTelemetry(traffic: false, connections: false);
+    unawaited(_notices?.cancel());
     _ownPrefs.dispose();
     super.dispose();
   }

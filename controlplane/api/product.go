@@ -22,6 +22,7 @@ func (s *Server) addCatalogRoutes() {
 	s.routes["/v1/nodes/update"] = route{"POST", s.updateNode}
 	s.routes["/v1/selections/set"] = route{"POST", s.setSelection}
 	s.routes["/v1/selections/exit"] = route{"POST", s.setExit}
+	s.routes["/v1/nodes/try-xray"] = route{"POST", s.tryXray}
 	s.routes["/v1/overrides/upsert"] = route{"POST", s.upsertOverride}
 	s.routes["/v1/overrides/delete"] = route{"POST", s.deleteOverride}
 	s.routes["/v1/borrow/set"] = route{"POST", s.setBorrow}
@@ -421,8 +422,7 @@ func (s *Server) setExit(w http.ResponseWriter, r *http.Request) {
 		invalidEdit(w, "profileId and nodeId are required")
 		return
 	}
-	var whole *int64
-	plan, _, ok := s.compileProfileSolo(w, r, req.ProfileID, &whole)
+	plan, _, ok := s.compileProfileWith(w, r, req.ProfileID, func(snap *catalog.Snapshot) { snap.Profile.SoloNode = nil })
 	if !ok {
 		return
 	}

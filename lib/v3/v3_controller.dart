@@ -3,12 +3,14 @@
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/earth/geo_region.dart';
 import 'v3_client.dart';
+import 'v3_home_model.dart';
 import 'v3_host_bridge.dart';
 
 /// Translate at render time so switching language also updates a visible error.
@@ -805,12 +807,10 @@ class V3Controller extends ChangeNotifier {
     String profileId, {
     bool? systemProxy,
     V3PrivilegedIntent? privileged,
-  }) {
-    return _guard(
-      () =>
-          _connect(profileId, systemProxy: systemProxy, privileged: privileged),
-    );
-  }
+  }) => _guard(() async {
+    await _connect(profileId, systemProxy: systemProxy, privileged: privileged);
+    _checkExit();
+  });
 
   /// A start carries the takeover chosen beforehand unless the caller
   /// names one; a switch keeps the running takeover.
@@ -870,6 +870,7 @@ class V3Controller extends ChangeNotifier {
         preview = null;
         selectedProfileDetail = await api.profileDetail(profileId);
         await _loadPolicy();
+        _checkExit();
       });
 
   /// Makes library node [nodeId] the exit of the whole library, on the
@@ -1166,6 +1167,7 @@ class V3Controller extends ChangeNotifier {
 
   void _cancelProbes() {
     testing.clear();
+    _failed.clear();
     while (_pendingProbes.isNotEmpty) {
       _pendingProbes.removeFirst().done.complete();
     }
@@ -1188,6 +1190,7 @@ class V3Controller extends ChangeNotifier {
           job.done.complete();
           _pumpProbes();
           _notify();
+          if (_inFlight == 0) unawaited(_tryFailedOnXray());
         }),
       );
     }
@@ -1216,6 +1219,7 @@ class V3Controller extends ChangeNotifier {
         }
         if (_disposed || deployment != _probeTarget) return;
         delays[name] = null;
+        _failed.add(name);
         if (!e.code.startsWith('Probe') && e.code != 'RuntimeQueryFailed') {
           lastError = _describe(e);
         }
@@ -1227,6 +1231,89 @@ class V3Controller extends ChangeNotifier {
         return;
       }
     }
+  }
+
+  /// Things MimoX did on its own that the user should hear about.
+  Stream<String> get notices => _notices.stream;
+  final _notices = StreamController<String>.broadcast();
+
+  /// Tests the node in use right after a connect, so that one mihomo cannot
+  /// reach is noticed, and tried on Xray, without the user testing it.
+  void _checkExit() {
+    final name = serving && supports('node.tryXray') ? exitNode : null;
+    if (name != null && (policy?.nodeIds.containsKey(name) ?? false)) {
+      unawaited(testDelay(name));
+    }
+  }
+
+  /// Nodes that failed since the last trial.
+  final _failed = <String>{};
+  bool _tryingXray = false;
+
+  /// Has the daemon try the nodes that just failed on Xray. Where the node
+  /// in use moved, the session restarts on it: nothing works through it
+  /// anyway. Any other waits for the next connect.
+  Future<void> _tryFailedOnXray() async {
+    final plan = policy;
+    if (_tryingXray || _failed.isEmpty || plan == null) return;
+    final target = _probeTarget;
+    final left = Queue.of([
+      for (final name in _failed)
+        if (plan.nodeIds[name] case final id?) (name, id),
+    ]);
+    _failed.clear();
+    if (!supports('node.tryXray') || left.isEmpty) return;
+    final moved = <String, int>{};
+    Future<void> worker() async {
+      while (left.isNotEmpty && target == _probeTarget && !_disposed) {
+        final (name, id) = left.removeFirst();
+        try {
+          final ms = await (api as V3PolicyApi).tryXray(plan.profileId, id);
+          if (ms != null) moved[name] = ms;
+        } on V3ApiException {
+          // Not tried: the next failed test asks again.
+        }
+      }
+    }
+
+    _tryingXray = true;
+    try {
+      await Future.wait([
+        for (var i = 0; i < min(4, _probeLimit); i++) worker(),
+      ]);
+    } finally {
+      _tryingXray = false;
+    }
+    if (moved.isEmpty || _disposed) return;
+    if (live) {
+      final exit = exitNode;
+      final restart =
+          target == _probeTarget && !busy && moved.containsKey(exit);
+      if (restart) {
+        await _guard(() async {
+          await _connect(plan.profileId);
+          await _loadPolicy();
+        });
+        unawaited(testDelay(exit!));
+      }
+      for (final name in moved.keys) {
+        _notices.add(
+          restart && name == exit
+              ? tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', [name])
+              : tr('「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', [name]),
+        );
+      }
+      return;
+    }
+    for (final name in moved.keys) {
+      _notices.add(tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', [name]));
+    }
+    if (target != _probeTarget) return;
+    // The plan is new only in who runs these nodes: the other results hold.
+    final results = {...delays, ...moved};
+    await _loadPolicy();
+    if (policy?.profileId == plan.profileId) delays.addAll(results);
+    _notify();
   }
 
   Future<void> testBatch(Iterable<String> names) =>
@@ -2106,6 +2193,7 @@ class V3Controller extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_notices.close());
     _cancelProbes();
     _timer?.cancel();
     _telemetryTimer?.cancel();

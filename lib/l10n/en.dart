@@ -468,6 +468,10 @@ const en = <String, String>{
   '选择配置': 'Choose a profile',
   '点一个节点就单独使用它；节点库里的节点用节点库的规则':
       'Tap a node to run it alone; nodes in the library use the library rules',
+  '「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行':
+      '"{0}" did not answer through mihomo and now runs on Xray',
+  '「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行':
+      '"{0}" did not answer through mihomo and runs on Xray from the next connect',
   '单独使用时的规则': 'Rules when run alone',
   '跟随节点库的规则': 'Same as the node library',
   '当前出口': 'Current exit',
