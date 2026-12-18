@@ -64,6 +64,8 @@ type fakeEngine struct {
 	// providers are what ProviderMembers reports, or providersErr fails it.
 	providers    map[string][]string
 	providersErr error
+	// reconcile, when set, is what ReconcileProviders does.
+	reconcile func() (ActivateResult, error)
 }
 
 // fakeMembers are the members of every fake group; Main always runs.
@@ -162,6 +164,9 @@ func (f *fakeEngine) ProviderMembers(context.Context) (map[string][]string, erro
 	return f.providers, f.providersErr
 }
 func (f *fakeEngine) ReconcileProviders(_ context.Context, d Deployment) (ActivateResult, error) {
+	if f.reconcile != nil {
+		return f.reconcile()
+	}
 	return ActivateResult{Warnings: d.SelectionWarnings}, nil
 }
 func (f *fakeEngine) Stop(context.Context) error {

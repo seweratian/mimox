@@ -571,6 +571,114 @@ func TestAPendingRuntimeChoiceKeepsItsIdentityAcrossARestart(t *testing.T) {
 			if replayed != tc.want {
 				t.Fatalf("restart replayed %+v, want %+v", replayed, tc.want)
 			}
+			wantWarning := tc.want.Warning("Main", "PendingSelectionUnsynced", "catalog_unavailable")
+			if !slices.ContainsFunc(c.readState().Active.CompileWarnings, func(w SelectionWarning) bool { return reflect.DeepEqual(w, wantWarning) }) {
+				t.Fatalf("warnings = %+v, want %+v", c.readState().Active.CompileWarnings, wantWarning)
+			}
 		})
+	}
+}
+
+// A confirmed runtime choice stays one in the running deployment, through
+// later commands on other groups too, so a rollback to that deployment
+// replays it with its provider check rather than by name.
+// openRuntime runs a session whose Main and Region groups take the runtime
+// proxies JP (only provider "a" holds it) and US (only "c").
+func openRuntime(t *testing.T, f *fakeEngine) *Coordinator {
+	t.Helper()
+	f.providers = map[string][]string{"a": {"JP"}, "c": {"US"}}
+	providers := map[string][]string{"Main": {"a", "c"}, "Region": {"a", "c"}}
+	c, err := Open(t.Context(), &memoryJournal{}, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
+		func(ctx context.Context, id int64) (Candidate, error) {
+			return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: providers}}, ctx.Err()
+		}, &fakePersister{runtime: []string{"JP", "US"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
+	return c
+}
+
+// jpFromA is the runtime choice of JP from provider "a".
+var jpFromA = SelectionIntent{Member: "JP", Runtime: true, Provider: "a"}
+
+// selectJP starts the session and chooses JP for Main.
+func selectJP(t *testing.T, c *Coordinator) Receipt {
+	t.Helper()
+	got := execute(t, c, txCommand("select", "jp", startTx(t, c).Generation, Payload{Group: "Main", Member: "JP"}))
+	if active := c.readState().Active; got.Status != Succeeded || active.Selections["Main"] != jpFromA {
+		t.Fatalf("after the select: %+v %+v", got, active.Selections)
+	}
+	return got
+}
+
+func TestTheRunningDeploymentKeepsARuntimeChoice(t *testing.T) {
+	c := openRuntime(t, &fakeEngine{types: map[string]string{"Other": "Selector"}})
+	got := execute(t, c, txCommand("select", "other", selectJP(t, c).Generation, Payload{Group: "Other", Member: "HK"}))
+	if active := c.readState().Active; got.Status != Succeeded || active.Selections["Main"] != jpFromA {
+		t.Fatalf("after another group's select: %+v %+v", got, active.Selections)
+	}
+}
+
+// A choice of another group the engine refuses is settled with what the
+// engine runs; Main's runtime choice keeps its provider, so a rollback
+// still checks it.
+func TestAFailedChoiceOfAnotherGroupKeepsARuntimeChoice(t *testing.T) {
+	f := &fakeEngine{types: map[string]string{"Other": "Selector"}}
+	c := openRuntime(t, f)
+	gen := selectJP(t, c).Generation
+	f.selectFault = func(group string) (bool, error) { return false, errors.New("refused") }
+	got := execute(t, c, txCommand("select", "other", gen, Payload{Group: "Other", Member: "HK"}))
+	if active := c.readState().Active; got.Status != Failed || got.Failure.Code != "SelectionFailed" || active.Selections["Main"] != jpFromA {
+		t.Fatalf("after the refused select: %+v %+v", got, active.Selections)
+	}
+}
+
+// A stop the engine survives keeps the running deployment, and with it the
+// identity of its runtime choice.
+func TestAFailedStopKeepsARuntimeChoice(t *testing.T) {
+	f := &fakeEngine{}
+	c := openRuntime(t, f)
+	gen := selectJP(t, c).Generation
+	f.stopErr = errors.New("still running")
+	got := execute(t, c, txCommand("stop", "stop", gen, Payload{}))
+	if active := c.readState().Active; got.Status != Failed || got.Failure.Code != "StopFailed" || active == nil || active.Selections["Main"] != jpFromA {
+		t.Fatalf("after the failed stop: %+v %+v", got, active)
+	}
+}
+
+// A path select that fails on its outer group keeps the inner group the
+// engine already switched, with the identity this request chose it by.
+func TestAPathThatFailsHalfwayKeepsTheIdentityOfWhatItSet(t *testing.T) {
+	f := &fakeEngine{members: map[string][]string{"Main": {"DIRECT", "Region"}, "Region": {"JP", "US"}}}
+	c := openRuntime(t, f)
+	gen := startTx(t, c).Generation
+	f.selectFault = func(group string) (bool, error) {
+		if group == "Main" {
+			return false, errors.New("refused")
+		}
+		return true, nil
+	}
+	got := execute(t, c, txCommand("select", "jp", gen, Payload{Group: "Main", Member: "JP", Path: true}))
+	if active := c.readState().Active; got.Status != Failed || active.Selections["Region"] != jpFromA {
+		t.Fatalf("after the half path: %+v %+v", got, active.Selections)
+	}
+}
+
+// A reconcile that applies one waiting choice and fails on the next runs the
+// first one: it keeps the provider it waited for.
+func TestAReconcileThatFailsHalfwayKeepsTheIdentityOfWhatItApplied(t *testing.T) {
+	f := &fakeEngine{types: map[string]string{"Region": "Selector"}}
+	c := openRuntime(t, f)
+	gen := startTx(t, c).Generation
+	f.reconcile = func() (ActivateResult, error) {
+		if err := f.Select(t.Context(), "Main", "JP"); err != nil {
+			return ActivateResult{}, err
+		}
+		return ActivateResult{AppliedSelections: map[string]SelectionIntent{"Main": jpFromA}}, errors.New("Region refused")
+	}
+	got := execute(t, c, txCommand("reconcile_providers", "reconcile", gen, Payload{}))
+	if active := c.readState().Active; got.Status != Failed || got.Failure.Code != "ProviderReconcileFailed" || active.Selections["Main"] != jpFromA {
+		t.Fatalf("after the failed reconcile: %+v %+v", got, active.Selections)
 	}
 }

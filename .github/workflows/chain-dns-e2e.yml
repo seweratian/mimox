@@ -2,16 +2,11 @@ name: Chain DNS end-to-end
 
 # Design docs/architecture/chain-dns-design.md 7.2, cases E1-E5: stock
 # mihomo in two network namespaces, real DoH, SOCKS front, ss, hysteria2
-# and kernel WireGuard landings. ci.yml calls this on pull requests; the
-# push trigger and workflow_dispatch let the branch run it alone.
+# and kernel WireGuard landings. ci.yml calls this on pull requests and
+# pushes to main; workflow_dispatch runs it alone.
 on:
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: [feat/chain-dns]
-    paths:
-      - controlplane/**
-      - .github/workflows/chain-dns-e2e.yml
 
 jobs:
   e2e:

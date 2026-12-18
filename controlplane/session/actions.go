@@ -181,8 +181,7 @@ func overlayPending(plan *Candidate, unsynced []PendingSelectionEntry) {
 		} else {
 			plan.Selections[e.Group] = e.Intent
 		}
-		plan.Warnings = append(withoutGroup(plan.Warnings, e.Group), SelectionWarning{Group: e.Group, Member: e.Intent.Member,
-			Fixed: e.Intent.Fixed, Code: "PendingSelectionUnsynced", Reason: "catalog_unavailable"})
+		plan.Warnings = append(withoutGroup(plan.Warnings, e.Group), e.Intent.Warning(e.Group, "PendingSelectionUnsynced", "catalog_unavailable"))
 	}
 }
 
@@ -248,10 +247,12 @@ func (c *Coordinator) confirmChanged(ctx context.Context, dep *Deployment, chang
 		if changed == nil || slices.Contains(changed, group) {
 			return nil, fmt.Errorf("selection for group %q was not confirmed", group)
 		}
-		actual.SelectionWarnings = append(withoutGroup(actual.SelectionWarnings, group),
-			SelectionWarning{Group: group, Member: intent.Member, Fixed: intent.Fixed, Code: "SelectionStale", Reason: drift(g, intent)})
+		actual.SelectionWarnings = append(withoutGroup(actual.SelectionWarnings, group), intent.Warning(group, "SelectionStale", drift(g, intent)))
 	}
-	actual.Selections = observedIntents(observation)
+	// What the engine runs, with the identity dep chose it by: a runtime
+	// proxy the engine still shows stays one, so a later rollback replays
+	// it with its provider check.
+	actual.Selections = observedIntents(observation, dep.Selections)
 	return actual, nil
 }
 
@@ -523,7 +524,7 @@ func (c *Coordinator) stop(ctx context.Context, before *Deployment) outcome {
 	if engineErr != nil && before != nil {
 		if obs, err := c.driver.Observe(ctx); err == nil && obs.Running && obs.DeploymentID == before.ID {
 			res.deployment = copyDeployment(before)
-			res.deployment.Selections = observedIntents(obs)
+			res.deployment.Selections = observedIntents(obs, before.Selections)
 			res.privilegedIntent = current.PrivilegedIntent
 		}
 	}

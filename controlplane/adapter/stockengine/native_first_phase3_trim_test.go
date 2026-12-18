@@ -247,7 +247,7 @@ rules:
 `)
 	s.start()
 	got := s.run("select", session.Payload{Group: "Sub", Member: "JP-01"})
-	ambiguous := []session.SelectionWarning{{Group: "Sub", Member: "JP-01", Code: "AmbiguousRuntimeMember", Reason: "ambiguous"}}
+	ambiguous := []session.SelectionWarning{{Group: "Sub", Member: "JP-01", Runtime: true, Code: "AmbiguousRuntimeMember", Reason: "ambiguous"}}
 	if got.Status != session.Succeeded || !reflect.DeepEqual(got.Active.SelectionWarnings, ambiguous) {
 		t.Fatalf("select JP-01 = %+v %s", got.Active, faultText(got.Failure))
 	}
