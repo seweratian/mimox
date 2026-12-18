@@ -71,7 +71,8 @@
 
 ## 4. 仍由用户完成
 - Windows、安卓、OpenWrt 的签收清单（`V3-RELEASE-CHECKLIST.md`）。
-- Linux、macOS 真机；Apple 开发者账号。
+- Linux 真机。
+- macOS 暂定，暂不发布（2026-12-19 用户决定）：真机与 Apple 开发者账号都先不做，问题只记在 [macOS 已知问题](MACOS-KNOWN-ISSUES.md)。
 
 ## 5. 进度
 

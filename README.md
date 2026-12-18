@@ -4,7 +4,7 @@
 
 # MimoX
 
-**基于 [mihomo](https://github.com/MetaCubeX/mihomo) 内核的 Windows / Android / Linux / macOS 代理客户端，另有 OpenWrt 独立版**
+**基于 [mihomo](https://github.com/MetaCubeX/mihomo) 内核的 Windows / Android / Linux 代理客户端，另有 OpenWrt 独立版；macOS 版暂定**
 
 地球主页 · 节点库 · 进程代理 · TUN · 双内核（mihomo + Xray）
 
@@ -48,7 +48,7 @@ mihomo 不支持的节点（例如部分 XHTTP、REALITY 组合）会自动交�
 - 通知栏可以显示**媒体卡片**：固定在通知栏第一页，⏮ ⏭ 切换节点，中间的按钮连接或断开；也可以换成只显示网速的普通通知。
 - 快捷设置开关（下拉通知栏一键连接），并针对小米、OPPO / 一加 / 真我、vivo / iQOO、华为 / 荣耀给出添加步骤和自启动设置入口。
 
-### 🐧 Linux 与 macOS
+### 🐧 Linux 与 macOS（macOS 暂定）
 和 Windows 是同一套界面：地球主页、简洁卡片、托盘、自绘标题栏、链接导入、开机启动都一样。区别在于不建虚拟网卡的进程代理只有 Windows 有，另外两个系统用 TUN 按程序分流。目前没有应用内更新。
 
 ### 🧰 更多
@@ -86,14 +86,14 @@ mihomo 不支持的节点（例如部分 XHTTP、REALITY 组合）会自动交�
 | Windows（免安装） | `MimoX-<版本>-windows-x64.zip`：解压后运行 `mimox.exe` |
 | Linux（Debian / Ubuntu） | `mimox_<版本>_amd64.deb` |
 | Linux（其他发行版） | `mimox-<版本>-linux-amd64.tar.gz`：解压后运行 `mimox` |
-| macOS（Apple 芯片） | `MimoX-<版本>-macos-arm64.dmg` |
+| macOS（Apple 芯片，暂定，暂不发布） | `MimoX-<版本>-macos-arm64.dmg` |
 | Android（大多数手机） | `MimoX-<版本>-android-arm64-v8a.apk` |
 | Android（老机型） | `MimoX-<版本>-android-armeabi-v7a.apk` |
 | Android 模拟器 | `MimoX-<版本>-android-x86_64.apk` |
 
 系统要求：Windows 10 / 11（x64），Android 8.0 及以上，Ubuntu 22.04 或同期的发行版（x64，GTK 3），macOS 12 及以上（Apple 芯片）。
 
-Linux 与 macOS 版还没有正式发布，目前只有测试包。macOS 包没有 Apple 公证，第一次打开要到「系统设置 → 隐私与安全性」里放行。GNOME 要有 AppIndicator 扩展才显示托盘图标（Ubuntu 自带）；看不到图标时，再启动一次 MimoX 就会打开窗口。
+Linux 版还没有正式发布，目前只有测试包。macOS 版为暂定，暂不发布，[已知问题](docs/MACOS-KNOWN-ISSUES.md)只记录、不修复。自行构建的 macOS 包没有 Apple 公证，第一次打开要到「系统设置 → 隐私与安全性」里放行。GNOME 要有 AppIndicator 扩展才显示托盘图标（Ubuntu 自带）；看不到图标时，再启动一次 MimoX 就会打开窗口。
 
 进程代理需要另外安装 Windows Packet Filter 驱动。它的授权不允许随软件打包，由 MimoX 引导你下载安装。
 
