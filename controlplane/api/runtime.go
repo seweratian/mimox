@@ -322,7 +322,7 @@ func isHelperProcess(path string) bool {
 	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
 		base = base[i+1:]
 	}
-	return base == "" || base == "mimox-svc.exe"
+	return base == "" || strings.TrimSuffix(base, ".exe") == "mimox-svc"
 }
 
 // mergePrivilegedConnections annotates user-core flows whose process path was

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/l10n.dart';
 import '../ui/common.dart';
 import 'v3_controller.dart';
+import 'v3_desktop_shell.dart' show V3DesktopShell;
 import 'v3_wpf_driver.dart';
 
 enum _SetupAction { install, uninstall, useTunOnly }
@@ -63,11 +64,15 @@ Future<void> showServiceSetup(
           const SizedBox(height: 6),
           if (!serviceReady)
             Text(
-              tr(
-                'TUN 和进程代理由受限的 Windows 特权服务（mimox-svc）驱动。点击下方按钮可直接请求管理员授权安装服务；进程代理与 TUN 二选一，系统代理可与进程代理共存。',
-              ),
+              Platform.isWindows
+                  ? tr(
+                      'TUN 和进程代理由受限的 Windows 特权服务（mimox-svc）驱动。点击下方按钮可直接请求管理员授权安装服务；进程代理与 TUN 二选一，系统代理可与进程代理共存。',
+                    )
+                  : tr(
+                      'TUN 和按程序分流由受限的特权服务（mimox-svc）驱动，只接受当前用户的固定命令。点击下方按钮后，系统会要求输入管理员密码。',
+                    ),
             ),
-          if (c.canTun && !c.canProxify) ...[
+          if (Platform.isWindows && c.canTun && !c.canProxify) ...[
             const SizedBox(height: 6),
             Text(tr('未检测到 Windows Packet Filter (NDIS) 驱动')),
             const SizedBox(height: 4),
@@ -90,10 +95,10 @@ Future<void> showServiceSetup(
           if (c.live || c.busy)
             Text(tr('请断开连接后再安装服务。'))
           else if (!serviceReady || mismatch)
-            Text(tr('安装会替换本机旧服务。请先退出旧版客户端，并在 Windows 提示时确认。')),
+            Text(tr('安装会替换本机旧服务。请先退出旧版客户端，并在系统提示时确认。')),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
-            title: Text(tr('安装或卸载服务与驱动')),
+            title: Text(serviceSetupTitle),
             children: [SelectableText(serviceInstructions)],
           ),
         ],
@@ -108,7 +113,7 @@ Future<void> showServiceSetup(
         if (serviceReady &&
             !c.live &&
             !c.busy &&
-            Platform.isWindows &&
+            V3DesktopShell.supported &&
             !c.remote)
           OutlinedButton(
             onPressed: () => Navigator.pop(ctx, _SetupAction.uninstall),
@@ -116,7 +121,7 @@ Future<void> showServiceSetup(
           ),
         if (!c.live &&
             !c.busy &&
-            Platform.isWindows &&
+            V3DesktopShell.supported &&
             !c.remote &&
             caps?.reason != 'AccessDenied')
           FilledButton(
@@ -137,43 +142,47 @@ Future<void> showServiceSetup(
       return;
     case _SetupAction.install:
       if (c.live || c.busy) return;
-      final exe = File(Platform.resolvedExecutable).parent.uri
-          .resolve('mimox-svc.exe');
-      try {
-        final result = await Process.run(exe.toFilePath(), ['setup']);
-        if (result.exitCode == 0) {
-          if (context.mounted) {
-            snack(context, tr('已请求安装，服务就绪后将自动启用入口。'));
-            unawaited(_pollServiceState(context, c, expectReady: true));
-          }
-          return;
-        }
-      } on ProcessException {
-        // Missing companion executable, e.g. an incomplete portable installation.
+      final started = await _runService('setup');
+      if (!context.mounted) return;
+      if (started) {
+        snack(context, tr('已请求安装，服务就绪后将自动启用入口。'));
+        unawaited(_pollServiceState(context, c, expectReady: true));
+      } else {
+        snack(context, tr('服务安装未启动，请检查授权和安装文件。'));
       }
-      if (context.mounted) snack(context, tr('服务安装未启动，请检查授权和安装文件。'));
-      return;
     case _SetupAction.uninstall:
       if (c.live || c.busy) return;
-      final exe = File(Platform.resolvedExecutable).parent.uri
-          .resolve('mimox-svc.exe');
-      try {
-        final result = await Process.run(exe.toFilePath(), ['unsetup']);
-        if (result.exitCode == 0) {
-          if (context.mounted) {
-            snack(context, tr('已请求卸载服务，请在授权窗口确认。'));
-            unawaited(_pollServiceState(context, c, expectReady: false));
-          }
-          return;
-        }
-      } on ProcessException {
-        // Missing companion executable.
+      final started = await _runService('unsetup');
+      if (!context.mounted) return;
+      if (started) {
+        snack(context, tr('已请求卸载服务，请在授权窗口确认。'));
+        unawaited(_pollServiceState(context, c, expectReady: false));
+      } else {
+        snack(context, tr('服务卸载未启动，请检查授权和安装文件。'));
       }
-      if (context.mounted) snack(context, tr('服务卸载未启动，请检查授权和安装文件。'));
-      return;
   }
 }
 
-String get serviceInstructions => tr(
-  '先停止接管。用当前账户运行 whoami /user 复制 SID。在可信的 MimoX 安装目录以管理员身份打开 PowerShell，将 SID 替换为该值。\n安装  .\\mimox-svc.exe install -user SID\n卸载  .\\mimox-svc.exe uninstall\n进程代理还需 Windows Packet Filter (WPF/NDIS)。从 https://github.com/wiresock/ndisapi/releases 安装，卸载请在 Windows 已安装的应用中移除 Windows Packet Filter。完成后重启 MimoX。',
-);
+/// Runs mimox-svc next to the app; it asks for the administrator itself.
+Future<bool> _runService(String command) async {
+  final exe = File(Platform.resolvedExecutable).parent.uri
+      .resolve(Platform.isWindows ? 'mimox-svc.exe' : 'mimox-svc');
+  try {
+    final result = await Process.run(exe.toFilePath(), [command]);
+    if (result.exitCode != 0) stderr.writeln('mimox-svc: ${result.stderr}');
+    return result.exitCode == 0;
+  } on ProcessException {
+    return false; // no companion executable, e.g. an incomplete copy
+  }
+}
+
+String get serviceSetupTitle =>
+    Platform.isWindows ? tr('安装或卸载服务与驱动') : tr('安装或卸载服务');
+
+String get serviceInstructions => Platform.isWindows
+    ? tr(
+        '先停止接管。用当前账户运行 whoami /user 复制 SID。在可信的 MimoX 安装目录以管理员身份打开 PowerShell，将 SID 替换为该值。\n安装  .\\mimox-svc.exe install -user SID\n卸载  .\\mimox-svc.exe uninstall\n进程代理还需 Windows Packet Filter (WPF/NDIS)。从 https://github.com/wiresock/ndisapi/releases 安装，卸载请在 Windows 已安装的应用中移除 Windows Packet Filter。完成后重启 MimoX。',
+      )
+    : tr(
+        '先停止接管，再在终端进入 MimoX 的程序目录。\n安装  sudo ./mimox-svc install -user \$(id -u)\n卸载  sudo ./mimox-svc uninstall',
+      );

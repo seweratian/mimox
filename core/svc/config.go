@@ -1,5 +1,5 @@
-// Package svc is the restricted privileged service (SPEC §6.5.6, M5): a
-// Windows service that only runs a TUN in front of the user's own core.
+// Package svc is the restricted privileged service (SPEC §6.5.6, M5), on
+// Windows, Linux and macOS, that only runs a TUN in front of the user's own core.
 //
 // It never accepts a config or a path. The app sends whitelisted
 // parameters (loopback ports, a random account, per-program rules); the
@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/metacubex/mihomo/common/yaml"
@@ -31,7 +32,15 @@ import (
 const PipeName = `\\.\pipe\mimox-svc`
 
 // Programs that always go DIRECT from the TUN (anti-loop, SPEC §6.2).
-var selfPrograms = []string{"mimox-core.exe", "xray.exe", "mimox.exe", "mimox-svc.exe", "mihomo.exe", "mimoxd.exe"}
+var selfPrograms = func() []string {
+	names := []string{"mimox-core", "xray", "mimox", "mimox-svc", "mihomo", "mimoxd"}
+	if runtime.GOOS == "windows" {
+		for i := range names {
+			names[i] += ".exe"
+		}
+	}
+	return names
+}()
 
 // Rule is one per-program rule (SPEC §6.5.7).
 type Rule struct {

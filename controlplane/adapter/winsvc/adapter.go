@@ -24,7 +24,7 @@ type Adapter struct {
 
 var _ session.PrivilegedAdapter = (*Adapter)(nil)
 
-// New creates a Windows privileged capture adapter targeting pipeName (or
+// New creates a privileged capture adapter targeting pipeName (or
 // DefaultPipeName when empty).
 func New(dataDir, pipeName string) (*Adapter, error) {
 	return NewWithClient(dataDir, LineClient{Transport: PipeTransport{PipeName: pipeName}})
@@ -94,9 +94,9 @@ func classifyError(err error) (code, message string) {
 	case errors.Is(err, ErrServiceNotInstalled):
 		return "ServiceNotInstalled", "mimox-svc is not installed or not running"
 	case errors.Is(err, ErrAccessDenied):
-		return "AccessDenied", "access denied to the mimox-svc named pipe"
+		return "AccessDenied", "access denied to mimox-svc"
 	case errors.Is(err, ErrUnsupportedPlatform):
-		return "Unsupported", "Windows privileged capture is unavailable on this platform"
+		return "Unsupported", "privileged capture is unavailable on this platform"
 	default:
 		return "ServiceUnavailable", err.Error()
 	}

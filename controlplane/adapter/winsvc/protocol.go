@@ -1,5 +1,5 @@
-// Package winsvc drives the Windows privileged mimox-svc helper (protocol v6)
-// over its restricted named pipe without importing core/ or using cgo.
+// Package winsvc drives the privileged mimox-svc helper (protocol v6) over its
+// restricted named pipe (Windows) or socket (Linux, macOS) without importing core/ or using cgo.
 package winsvc
 
 import (
@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -22,23 +23,36 @@ import (
 const (
 	// ProtocolVersion is the mimox-svc JSON line protocol version this adapter requires.
 	ProtocolVersion = "6"
-	// DefaultPipeName is the ACL-protected Windows named pipe served by mimox-svc.
-	DefaultPipeName = `\\.\pipe\mimox-svc`
-
 	maxReplyBytes = 1 << 20
 	maxTotalRules = 512
 )
 
+// DefaultPipeName is where mimox-svc listens: a named pipe, or a socket,
+// that only the installing user may open. Empty where it does not exist.
+var DefaultPipeName = map[string]string{
+	"windows": `\\.\pipe\mimox-svc`,
+	"linux":   "/run/mimox-svc.sock",
+	"darwin":  "/var/run/mimox-svc.sock",
+}[runtime.GOOS]
+
 // Structured transport / capability errors.
 var (
 	ErrServiceNotInstalled = errors.New("mimox-svc is not installed or not running")
-	ErrAccessDenied        = errors.New("access denied to mimox-svc named pipe")
-	ErrUnsupportedPlatform = errors.New("Windows privileged service is unavailable on this platform")
+	ErrAccessDenied        = errors.New("access denied to mimox-svc")
+	ErrUnsupportedPlatform = errors.New("mimox-svc is unavailable on this platform")
 )
 
 // SelfPrograms are always prepended as direct rules (defense in depth even
 // against an older mimox-svc binary that only exempts mimox-core.exe).
-var selfPrograms = []string{"mihomo.exe", "mimoxd.exe", "xray.exe", "mimox.exe"}
+var selfPrograms = func() []string {
+	names := []string{"mihomo", "mimoxd", "xray", "mimox"}
+	if runtime.GOOS == "windows" {
+		for i := range names {
+			names[i] += ".exe"
+		}
+	}
+	return names
+}()
 
 // Request is one JSON line sent to mimox-svc (protocol v6).
 type Request struct {

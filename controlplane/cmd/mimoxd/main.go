@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -56,8 +55,8 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	xrayBin := flags.String("xray-bin", "xray", "stock Xray executable used as needed")
 	listen := flags.String("listen", "", "private endpoint (unix:/absolute/path or 127.0.0.1:0)")
 	captureMode := flags.String("capture-mode", "auto", "system capture: auto, none or "+gatewayMode)
-	privilegedPipe := flags.String("privileged-pipe", "", "Windows mimox-svc named pipe path override")
-	disablePrivileged := flags.Bool("disable-privileged", false, "disable Windows mimox-svc privileged capture")
+	privilegedPipe := flags.String("privileged-pipe", "", "mimox-svc named pipe or socket path override")
+	disablePrivileged := flags.Bool("disable-privileged", false, "disable mimox-svc privileged capture (TUN)")
 	remoteListen := flags.String("remote-listen", "", "optional HTTPS remote control listener ip:port (default off)")
 	remoteAllowPublic := flags.Bool("remote-allow-public", false, "allow --remote-listen on a wildcard or public address")
 	reconnect := flags.Bool("auto-reconnect", false, "start again the session left running before the daemon stopped (routers)")
@@ -144,7 +143,7 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		}
 	}
 	privilegedAdapter := injectedPrivileged
-	if privilegedAdapter == nil && runtime.GOOS == "windows" && !*disablePrivileged && *captureMode == "auto" && injected == nil {
+	if privilegedAdapter == nil && winsvc.DefaultPipeName != "" && !*disablePrivileged && *captureMode == "auto" && injected == nil {
 		engine.EnablePrivilegedUpstream(true)
 		privilegedAdapter, err = winsvc.New(dir, *privilegedPipe)
 		if err != nil {

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -206,7 +205,7 @@ class _RulesState extends State<RulesPage> {
     final ready = !loading && !writing && !failed;
     final drag = ready && can('reorder') && shown.length > 1;
     final add = ready && can('upsert');
-    final scan = process && c.canScanPrograms && Platform.isWindows;
+    final scan = process && c.canScanPrograms;
     return Scaffold(
       appBar: AppBar(
         title: Text(process ? tr('选择程序') : tr('我的规则')),

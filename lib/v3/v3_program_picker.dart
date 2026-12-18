@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -27,16 +28,17 @@ class PickedProgram {
 
 /// A rule pattern covering everything inside [dir].
 String folderPattern(String dir) =>
-    '${dir.replaceAll(RegExp(r'[\\/]+$'), '')}\\*';
+    '${dir.replaceAll(RegExp(r'[\\/]+$'), '')}${dir.startsWith('/') ? '/' : r'\'}*';
 
 /// True for a rule made from a folder (the picker's apps and games).
 bool isFolderPattern(String kind, String pattern) =>
     kind == 'path_glob' &&
-    pattern.endsWith(r'\*') &&
+    (pattern.endsWith(r'\*') || pattern.endsWith('/*')) &&
     !pattern.substring(0, pattern.length - 2).contains('*');
 
-/// 选择程序 (desktop): installed apps and games found on this PC (Uninstall
-/// entries, Steam, Epic, with their icons), the running programs, or any
+/// 选择程序 (desktop): installed apps and games found on this PC (on Windows
+/// Uninstall entries, Steam and Epic with their icons; app bundles on macOS,
+/// menu entries on Linux), the running programs, or any
 /// exe / folder by hand. Apps and games become a rule for their whole
 /// folder, so launchers, helpers and updated exe names are all covered.
 class ProgramPickerPage extends StatefulWidget {
@@ -91,7 +93,7 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
         setState(
           () =>
               _errors[running] = e is V3ApiException && e.code == 'Unsupported'
-              ? tr('仅支持 Windows')
+              ? tr('这个系统不支持扫描程序')
               : tr('扫描失败，请重试'),
         );
       }
@@ -103,7 +105,10 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
   static bool _isSystem(String? path) {
     if (path == null) return true;
     final p = path.toLowerCase();
-    return p.startsWith(r'c:\windows\') ||
+    return RegExp(r'^/(system|sbin|usr/(sbin|lib/systemd|libexec))/')
+            .hasMatch(p) ||
+        Platform.isMacOS && p.startsWith('/usr/') ||
+        p.startsWith(r'c:\windows\') ||
         p.contains(r'\windowsapps\') ||
         p.contains(r'\microsoft\edgewebview\');
   }
@@ -114,8 +119,9 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
         _Item(
           PickedProgram(
             name: a.name,
-            matchKind: 'path_glob',
-            pattern: folderPattern(a.dir),
+            // Without a folder of its own (/usr/bin): the program alone.
+            matchKind: a.dir.isEmpty ? 'exe_path' : 'path_glob',
+            pattern: a.dir.isEmpty ? a.exe : folderPattern(a.dir),
             icon: a.icon,
           ),
           [
@@ -125,7 +131,7 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
               "Epic"
             else if (a.publisher.isNotEmpty)
               a.publisher,
-            a.dir,
+            a.dir.isEmpty ? a.exe : a.dir,
           ].join(" · "),
         ),
   ];
@@ -154,17 +160,18 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
   Future<void> _browseExe() async {
     final f = await FilePicker.pickFile(
       dialogTitle: tr('选择程序'),
-      type: FileType.custom,
-      allowedExtensions: const ['exe'],
+      type: Platform.isWindows ? FileType.custom : FileType.any,
+      allowedExtensions: Platform.isWindows ? const ['exe'] : null,
     );
     final path = f?.path;
     if (path == null || !mounted) return;
+    final bundle = path.endsWith('.app'); // macOS: a folder
     Navigator.pop(context, <PickedProgram>[
       ..._sel.values,
       PickedProgram(
         name: path.split(RegExp(r'[\\/]')).last,
-        matchKind: 'exe_path',
-        pattern: path,
+        matchKind: bundle ? 'path_glob' : 'exe_path',
+        pattern: bundle ? folderPattern(path) : path,
       ),
     ]);
   }
@@ -174,7 +181,7 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
       dialogTitle: tr('选择文件夹：里面的所有程序都按这条规则走'),
     );
     if (uri == null || !mounted) return;
-    final dir = uri.toFilePath(windows: true);
+    final dir = uri.toFilePath();
     Navigator.pop(context, <PickedProgram>[
       ..._sel.values,
       PickedProgram(
@@ -251,7 +258,7 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
             TextButton.icon(
               onPressed: _browseExe,
               icon: const Icon(Icons.description_outlined, size: 18),
-              label: Text(tr('浏览 exe')),
+              label: Text(Platform.isWindows ? tr('浏览 exe') : tr('浏览程序')),
             ),
             TextButton.icon(
               onPressed: _browseFolder,

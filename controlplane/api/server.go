@@ -250,7 +250,8 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if runtime.GOOS == "linux" {
 		operations = append(operations, "settings.routingMark")
 	}
-	if runtime.GOOS == "windows" {
+	// Where process rules can run: not on a router.
+	if runtime.GOOS == "windows" || capabilities.Privileged != nil {
 		operations = append(operations, "apps.scan")
 	}
 	if _, ok := s.runtime.(offlineProber); ok {

@@ -187,11 +187,15 @@ class _SettingsPageState extends State<V3SettingsPage> {
             margin: _groupMargin,
             children: [
               if (desktop) const StartupTile(),
-              if (desktop && Platform.isWindows)
+              if (desktop)
                 ListTile(
                   leading: icon(Icons.admin_panel_settings_outlined),
-                  title: Text(tr('安装或卸载服务与驱动')),
-                  subtitle: const Text('mimox-svc · WPF / NDIS'),
+                  title: Text(serviceSetupTitle),
+                  subtitle: Text(
+                    Platform.isWindows
+                        ? 'mimox-svc · WPF / NDIS'
+                        : 'mimox-svc · TUN',
+                  ),
                   onTap: () => showServiceSetup(context, c),
                 ),
               if (showTray)
