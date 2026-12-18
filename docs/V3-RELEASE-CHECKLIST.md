@@ -175,7 +175,7 @@ mimoxctl remote pair --role operator --name "test phone"
 - [ ] 默认安装后远程端口不监听；`remote_enabled=1` 且 `remote_listen` 为 LAN 地址时监听，WAN 侧扫描不到该端口
 - [ ] `remote_listen` 填 `0.0.0.0:8443` 或公网地址时 `mimoxd` 拒绝启动，日志说明原因
 - [ ] `mimoxctl remote status` 显示的指纹与 LuCI 一致；重启后指纹不变；改监听地址后重新签发
-- [ ] LuCI 生成配对链接，点击“Open in MimoX”唤起 Windows 与 Android 客户端，确认框指纹前 16 位与 LuCI 一致；取消后无记录
+- [ ] LuCI 生成配对链接，点击「在 MimoX 中打开」（英文界面为“Open in MimoX”）唤起 Windows 与 Android 客户端，确认框指纹前 16 位与 LuCI 一致；取消后无记录
 - [ ] `mimoxctl remote pair` 生成的链接可手动粘贴配对
 - [ ] 替换路由器证书（删除 `remote/` 后重启）后，客户端报指纹不符、不发令牌
 - [ ] 只读令牌：能看状态与资料，所有写入按钮不可用；用 curl 直接调写入接口返回 403

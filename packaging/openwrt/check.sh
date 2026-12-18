@@ -43,6 +43,19 @@ if missing:
 print("acl ok: %d methods" % len(granted))
 PY
 
+# The LuCI page is Chinese with an English table: each Chinese text needs an
+# entry, and each entry a use.
+python3 - "$here/files/luci-status.js" <<'PY' || status=1
+import re, sys
+view = open(sys.argv[1], encoding="utf-8").read()
+table, code = view.split("var en = {", 1)[1].split("// End of the language table.", 1)
+keys = re.findall(r"^\t'([^']+)': ['\"]", table, re.M)
+used = {t for t in re.findall(r"'([^'\n]*)'", re.sub(r"^\s*//.*", "", code, flags=re.M)) if re.search("[\u4e00-\u9fff]", t)}
+if len(keys) != len(set(keys)) or set(keys) != used:
+    sys.exit("LuCI language table differs from the page: %s" % sorted(set(keys) ^ used))
+print("language table ok: %d texts" % len(keys))
+PY
+
 # Backups stage in the root-only /var/run/mimox/backup, never world-writable
 # /tmp, and the LuCI file ACL names that one file only.
 python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" "$here/luci-app-mimox/Makefile" <<'PY' || status=1

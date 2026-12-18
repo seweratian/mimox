@@ -39,6 +39,8 @@ UCI 的配置读写、netifd 的接口状态和 firewall4 的规则生成均由�
 - **应用包升级。** 交给设备的包管理器与信任配置；产品只报告可用版本与不相容的组合。升级前生成可读备份并记录各包版本、引擎能力及所需容量。准备新的状态库与制品后，先查会话、再移交唯一执行权。回退包与资料格式分别验证；恢复前版本不能写新 schema 时，使用匹配的资料副本。
 - **固件 sysupgrade。** 单独验证能保留的配置、私有资料和需要重装的包。安装器管理备份清单；敏感资料用管理员可在新系统解开的加密归档，可另存到可信存储。严禁假定保留配置就会保留二进制或一致的活跃数据库。新固件首次启动按“组件就绪 → 导入／核对资料世代 → 重新勘测能力 → 确认接管范围”的顺序恢复。未满足条件时可通过 CLI 查看下一步。[OpenWrt sysupgrade 的备份和保留逻辑](https://github.com/openwrt/openwrt/blob/main/package/base-files/files/sbin/sysupgrade)
 
+- **LuCI 页面语言。** MimoX 页默认中文，与 LuCI 的语言设置无关；在「语言 / Language」标签切换英文，选择只存在当前浏览器的 localStorage，不经 rpcd，也不写 UCI。文字与英文对照都在 `luci-status.js`，`check.sh` 检查两者一致。
+
 ## 5. 可发布的充分条件
 
 | 验收 | 必须取得的证据 |
@@ -61,7 +63,7 @@ UCI 的配置读写、netifd 的接口状态和 firewall4 的规则生成均由�
 
 **配对。** 二选一：
 
-- LuCI「MimoX」页的“Remote control”：选角色、填设备标签，点“Generate pairing link”，在装有 MimoX 的设备上点“Open in MimoX”，或把链接复制到 MimoX「设置 → 远程设备（OpenWrt）」。
+- LuCI「MimoX」页的「远程控制」标签：填设备名称、选权限，点「生成配对链接」，在装有 MimoX 的设备上点「在 MimoX 中打开」，或把链接复制到 MimoX「设置 → 远程设备（OpenWrt）」。
 - 命令行：`mimoxctl remote pair --role operator --name "我的手机"`；监听在通配地址时加 `--addr 192.168.1.1:8443`。`mimoxctl remote status`、`mimoxctl remote tokens` 查看状态与已配对设备，`mimoxctl remote revoke <id>` 撤销。
 
 链接形如 `mimox://remote?addr=&fp=&token=&name=`，含令牌，只交给要配对的那台设备。MimoX 收到链接后总会弹出确认框，显示名称、地址与指纹前 16 位，可先“测试连接”；点“添加并连接”前不保存、不联网。保存在客户端 `<dataDir>/remote_devices.json`（POSIX 下 0600）。

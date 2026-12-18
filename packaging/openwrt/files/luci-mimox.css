@@ -19,7 +19,7 @@
 	font-family: -apple-system, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", Roboto, "Noto Sans", sans-serif;
 	font-size: 14px;
 	line-height: 1.5;
-	max-width: 1180px;
+	max-width: 960px;
 }
 .mimox.mx-dark {
 	--mx-panel: #10152A;
@@ -31,6 +31,22 @@
 }
 
 .mimox *, .mimox *::before, .mimox *::after { box-sizing: border-box; }
+
+/* Tabs: the app's navigation, with the selected item in the accent. They
+ * have a panel because argon's coloured header reaches behind them. */
+.mimox .mx-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0 0 14px;
+	padding: 6px;
+	border: 1px solid var(--mx-border);
+	border-radius: 20px;
+	background: var(--mx-panel);
+}
+.mimox .mx-tabs button { border-color: transparent; background: transparent; color: var(--mx-muted); }
+.mimox .mx-tabs button:hover { background: var(--mx-high); color: var(--mx-text); }
+.mimox .mx-tabs button[aria-current="page"] { background: var(--mx-accent); color: #fff; }
 
 /* Cards: thin border and large radius, no shadow. */
 .mimox .mx-card {
@@ -54,34 +70,10 @@
 	font-weight: 700;
 	letter-spacing: -.2px;
 }
-.mimox .mx-card h4 {
-	margin: 18px 0 8px;
-	padding: 0;
-	border: 0;
-	background: none;
-	color: var(--mx-muted);
-	font-size: 12px;
-	font-weight: 600;
-	letter-spacing: .6px;
-	text-transform: uppercase;
-}
 .mimox .mx-card p { margin: 0 0 10px; color: inherit; }
-.mimox .mx-hint { color: var(--mx-muted); font-size: 12.5px; }
-.mimox .mx-icon {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 30px;
-	height: 30px;
-	border-radius: 10px;
-	background: var(--mx-soft);
-	color: var(--mx-primary);
-	font-size: 15px;
-	line-height: 1;
-	flex: none;
-}
-.mimox.mx-dark .mx-icon { color: #C9BDFF; }
-.mimox .mx-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mimox .mx-card .mx-hint { color: var(--mx-muted); font-size: 12.5px; }
+.mimox .mx-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 14px; }
+.mimox .mx-card .mx-head h3 { margin: 0; }
 .mimox .mx-row {
 	display: flex;
 	flex-wrap: wrap;
@@ -111,8 +103,8 @@
 	font-weight: 800;
 	flex: none;
 }
-.mimox .mx-name { font-size: 24px; font-weight: 800; letter-spacing: -.5px; line-height: 1.15; }
-.mimox .mx-state { display: flex; align-items: center; gap: 8px; color: var(--mx-muted); font-weight: 600; }
+.mimox .mx-state { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 800; line-height: 1.3; }
+.mimox .mx-hero .mx-lead { margin: 2px 0 0; color: var(--mx-muted); overflow-wrap: anywhere; }
 .mimox .mx-dot {
 	width: 9px;
 	height: 9px;
@@ -123,9 +115,10 @@
 .mimox .mx-hero[data-state="active"] .mx-dot { background: var(--mx-good); box-shadow: 0 0 0 4px rgba(34, 197, 94, .25); }
 .mimox .mx-hero[data-state="degraded"] .mx-dot,
 .mimox .mx-hero[data-state="recovering"] .mx-dot { background: var(--mx-fair); box-shadow: 0 0 0 4px rgba(245, 158, 11, .25); }
+.mimox .mx-hero[data-state="offline"] .mx-dot { background: var(--mx-bad); }
 .mimox .mx-hero[data-state="degraded"] { border-color: rgba(245, 158, 11, .55); }
 .mimox .mx-fault {
-	margin: -8px 0 16px;
+	margin: 0 0 14px;
 	padding: 10px 14px;
 	border-radius: 14px;
 	background: rgba(244, 63, 94, .12);
@@ -133,22 +126,6 @@
 	font-weight: 600;
 }
 .mimox .mx-fault:empty { display: none; }
-.mimox .mx-tiles {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-	gap: 10px;
-	margin-bottom: 18px;
-}
-.mimox .mx-tile {
-	background: var(--mx-high);
-	border: 1px solid var(--mx-border);
-	border-radius: 14px;
-	padding: 10px 14px;
-	min-width: 0;
-}
-.mimox .mx-tile-label { color: var(--mx-muted); font-size: 12px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
-.mimox .mx-tile-value { font-weight: 600; overflow-wrap: anywhere; }
-
 .mimox .mx-hero[data-state="active"] {
 	background: var(--mx-accent);
 	border-color: transparent;
@@ -156,11 +133,54 @@
 	box-shadow: 0 12px 36px -12px rgba(124, 92, 255, .65);
 }
 .mimox .mx-hero[data-state="active"] .mx-logo { background: rgba(255, 255, 255, .2); }
-.mimox .mx-hero[data-state="active"] .mx-state { color: rgba(255, 255, 255, .9); }
-.mimox .mx-hero[data-state="active"] .mx-tile { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .22); }
-.mimox .mx-hero[data-state="active"] .mx-tile-label { color: rgba(255, 255, 255, .75); }
+.mimox .mx-hero[data-state="active"] .mx-lead,
+.mimox .mx-hero[data-state="active"] small,
+.mimox .mx-hero[data-state="active"] dt { color: rgba(255, 255, 255, .88); }
 .mimox .mx-hero[data-state="active"] .mx-fault { background: rgba(255, 255, 255, .92); }
-.mimox .mx-hero[data-state="active"] .mx-hint { color: rgba(255, 255, 255, .8); }
+/* Gateway: one line with a switch. It is a button, so no theme's checkbox
+ * styling applies. */
+.mimox .mx-gateway {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	margin: 14px 0;
+	padding: 12px 14px;
+	border-radius: 14px;
+	background: var(--mx-high);
+}
+.mimox .mx-gateway small { display: block; color: var(--mx-muted); font-size: 12.5px; }
+.mimox .mx-hero[data-state="active"] .mx-gateway { background: rgba(255, 255, 255, .14); }
+.mimox button.mx-switch {
+	flex: none;
+	position: relative;
+	width: 46px;
+	min-height: 26px;
+	height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: 13px;
+	background: var(--mx-muted);
+}
+.mimox button.mx-switch::before {
+	content: "";
+	position: absolute;
+	top: 3px;
+	left: 3px;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: #fff;
+}
+.mimox button.mx-switch[aria-checked="true"] { background: var(--mx-good); }
+.mimox button.mx-switch[aria-checked="true"]::before { left: 23px; }
+
+.mimox details { margin-top: 12px; }
+.mimox details summary { width: max-content; color: var(--mx-muted); font-size: 12.5px; cursor: pointer; }
+.mimox details[open] summary { margin-bottom: 8px; }
+.mimox .mx-hero[data-state="active"] summary { color: #fff; }
+.mimox .mx-done { color: var(--mx-good); font-weight: 600; }
+.mimox .mx-done:empty { display: none; }
 
 .mimox .mx-alert {
 	margin: 0 0 16px;
@@ -170,12 +190,14 @@
 	background: rgba(245, 158, 11, .12);
 }
 .mimox .mx-alert p { margin: 0 0 8px; font-weight: 600; }
+.mimox .mx-alert .mx-row { margin: 0; }
 
 /* Controls. LuCI themes style .btn and form fields their own way; inside
  * the page they follow the app instead. Argon sets the text colour of
  * coloured buttons with !important, so those colours need it too. */
 .mimox .btn,
 .mimox button {
+	white-space: nowrap;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -257,10 +279,13 @@
 .mimox input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--mx-primary); }
 .mimox textarea { width: 100%; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; resize: vertical; }
 .mimox .mx-hero[data-state="active"] select { background-color: rgba(255, 255, 255, .92); color: #12162A; border-color: transparent; }
-.mimox .mx-grow { flex: 1 1 220px; }
+.mimox .mx-grow { flex: 1 1 220px; min-width: 0; }
+.mimox .mx-grow > input,
+.mimox .mx-grow > select { width: 100%; }
+.mimox .mx-main { min-width: 120px; min-height: 42px; }
 
-/* Proxy groups: one list item per group, like the app's group cards. */
-.mimox .mx-group {
+/* Proxy groups and profiles: one list item each, like the app's cards. */
+.mimox .mx-item {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -271,15 +296,16 @@
 	border-radius: 14px;
 	background: var(--mx-high);
 }
-.mimox .mx-group strong { flex: 0 1 180px; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
-.mimox .mx-group select { flex: 1 1 200px; background-color: var(--mx-panel); }
-.mimox .mx-group .btn { min-height: 32px; padding: 5px 12px; }
+.mimox .mx-item strong { flex: 1 1 160px; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.mimox .mx-item select { flex: 2 1 200px; background-color: var(--mx-panel); }
+.mimox .mx-item small { color: var(--mx-muted); }
+.mimox .mx-item .btn { min-height: 32px; padding: 5px 12px; }
 .mimox .btn[data-delay] { border-color: transparent; color: #fff; }
 .mimox .btn[data-delay="good"] { background: var(--mx-good); }
 .mimox .btn[data-delay="fair"] { background: var(--mx-fair); }
 .mimox .btn[data-delay="bad"] { background: var(--mx-bad); }
-.mimox .mx-stale { margin-top: 10px; }
-.mimox .mx-stale p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mimox .mx-stale { flex-basis: 100%; }
+.mimox .mx-stale:empty { display: none; }
 
 /* Listener form. */
 .mimox .mx-fields {
@@ -290,12 +316,12 @@
 }
 .mimox .mx-field { display: flex; flex-direction: column; gap: 5px; margin: 0; }
 .mimox .mx-field > span { color: var(--mx-muted); font-size: 12.5px; font-weight: 600; }
-.mimox .mx-field input:not([type="checkbox"]) { width: 100%; }
-.mimox .mx-field.mx-check { flex-direction: row; align-items: center; gap: 10px; grid-column: 1 / -1; }
-.mimox .mx-field.mx-check > span { order: 1; flex: 1 1 auto; color: var(--mx-text); font-size: 14px; text-align: left; }
+.mimox .mx-field > :last-child { width: 100%; }
+.mimox .mx-check { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; color: var(--mx-text); }
+.mimox .mx-check input { position: static; }
 
 /* Remote control. */
-.mimox .mx-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 14px; }
+.mimox .mx-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
 .mimox .mx-kv dt { color: var(--mx-muted); font-weight: 600; }
 .mimox .mx-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .mimox code {
@@ -315,34 +341,6 @@
 	background: var(--mx-soft);
 }
 .mimox .mx-pair:empty { display: none; }
-.mimox table.table {
-	display: table;
-	width: 100%;
-	margin: 0;
-	border: 1px solid var(--mx-border);
-	border-collapse: separate;
-	border-spacing: 0;
-	border-radius: 14px;
-	overflow: hidden;
-	background: var(--mx-panel);
-	--row-alt: transparent; /* argon's zebra rows */
-}
-/* :nth-child(n) outranks bootstrap's zebra rows (.table .tr:nth-child(2n)). */
-.mimox table.table .tr:nth-child(n) { display: table-row; background: none; }
-.mimox table.table .tr:nth-child(n) > .th,
-.mimox table.table .tr:nth-child(n) > .td {
-	display: table-cell;
-	padding: 10px 14px;
-	border: 0;
-	border-bottom: 1px solid var(--mx-border);
-	background: none;
-	color: var(--mx-text);
-	text-align: left;
-	vertical-align: middle;
-}
-.mimox table.table .tr:nth-child(n) > .th { background: var(--mx-high); color: var(--mx-muted); font-size: 12px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
-.mimox table.table .tr:last-child > .td { border-bottom: 0; }
-.mimox table.table .tr:nth-child(n) > .td:last-child { text-align: right; }
 .mimox .mx-chip {
 	display: inline-block;
 	padding: 2px 10px;
@@ -352,10 +350,12 @@
 	font-size: 12px;
 	font-weight: 700;
 }
+.mimox strong > .mx-chip { margin-left: 8px; }
 .mimox.mx-dark .mx-chip { color: #C9BDFF; }
 
 @media (max-width: 600px) {
 	.mimox .mx-card { padding: 16px; border-radius: 16px; }
+	.mimox .mx-tabs button { padding: 7px 11px; }
+	.mimox .mx-main { flex: 1 1 100%; }
 	.mimox .mx-kv { grid-template-columns: 1fr; }
-	.mimox table.table .tr:nth-child(n) > .td:last-child { text-align: left; }
 }

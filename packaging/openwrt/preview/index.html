@@ -4,7 +4,9 @@ Off-router preview of the MimoX LuCI page (not part of any package).
 Serve the repository root over HTTP and open
   /packaging/openwrt/preview/index.html?theme=bootstrap&mode=light&state=idle
 theme: bootstrap | argon; mode: light | dark;
-state: idle | active | gateway | remote | error | noremote | readonly.
+state: idle | active | gateway | remote | error | noremote | readonly | empty |
+offline. Run router.down = false in the console to bring the service back;
+bar=0 hides the preview bar.
 The real view (files/luci-status.js) runs against a mocked rpc / ui / poll
 layer with sample data; the theme stylesheets come from the upstream repos.
 -->
@@ -27,12 +29,16 @@ layer with sample data; the theme stylesheets come from the upstream repos.
 		bootstrap: [ 'https://cdn.jsdelivr.net/gh/openwrt/luci@master/themes/luci-theme-bootstrap/htdocs/luci-static/bootstrap/cascade.css' ],
 		argon: [ 'https://cdn.jsdelivr.net/gh/jerrykuku/luci-theme-argon@master/htdocs/luci-static/argon/css/cascade.css' ]
 	}[theme];
-	css.forEach(function(href) {
-		var l = document.createElement('link');
-		l.rel = 'stylesheet';
-		l.href = href;
-		document.head.appendChild(l);
-	});
+	// A router's theme is in place before the view runs, so the view waits.
+	window.themeReady = Promise.all(css.map(function(href) {
+		return new Promise(function(done) {
+			var l = document.createElement('link');
+			l.rel = 'stylesheet';
+			l.href = href;
+			l.onload = l.onerror = done;
+			document.head.appendChild(l);
+		});
+	}));
 	if (theme === 'bootstrap')
 		document.documentElement.setAttribute('data-darkmode', mode === 'dark' ? 'true' : 'false');
 	if (theme === 'argon')
@@ -54,6 +60,7 @@ layer with sample data; the theme stylesheets come from the upstream repos.
 		  '<div id="maincontent" class="container"><div id="view"></div></div>';
 	document.body.classList.add('logged-in');
 	var bar = document.getElementById('preview-bar');
+	bar.hidden = new URLSearchParams(location.search).get('bar') === '0';
 	function link(k, v) {
 		var q = new URLSearchParams(location.search);
 		q.set(k, v);
@@ -61,7 +68,7 @@ layer with sample data; the theme stylesheets come from the upstream repos.
 	}
 	bar.innerHTML = [ 'bootstrap', 'argon' ].map(function(v) { return link('theme', v); }).join('') + ' | ' +
 		[ 'light', 'dark' ].map(function(v) { return link('mode', v); }).join('') + ' | ' +
-		[ 'idle', 'active', 'gateway', 'remote', 'error', 'noremote', 'readonly' ].map(function(v) { return link('state', v); }).join('');
+		[ 'idle', 'active', 'gateway', 'remote', 'error', 'noremote', 'readonly', 'empty', 'offline' ].map(function(v) { return link('state', v); }).join('');
 })();
 
 // --- Minimal LuCI runtime: E(), _(), L, rpc, ui, poll, view ---------------
@@ -77,6 +84,8 @@ function E(tag, attrs, children) {
 		else if (v === true) node.setAttribute(k, '');
 		else if (v != null && v !== false) node.setAttribute(k, v);
 	}
+	// As in LuCI: a bare string is HTML, only array members are text.
+	if (typeof children === 'string') { node.innerHTML = children; return node; }
 	(function add(c) {
 		if (c == null || c === false) return;
 		if (Array.isArray(c)) return c.forEach(add);
@@ -99,7 +108,7 @@ var ui = {
 	},
 	uploadFile: function() { return Promise.resolve(null); }
 };
-var poll = { add: function() {} };
+var poll = { add: function(fn) { window.previewPoll = fn; } };
 
 // --- Sample router ---------------------------------------------------------
 var S = PREVIEW.state;
@@ -110,22 +119,24 @@ var acl = {
 var core = { requested: true, observed: 'on', owner: 'mimox', target: '127.0.0.1:7893' };
 var off = { requested: false, observed: 'off', owner: 'none' };
 var router = {
-	status: { idle: 'Idle', noremote: 'Idle', readonly: 'Active', error: 'Degraded' }[S] || 'Active',
+	status: { idle: 'Idle', noremote: 'Idle', readonly: 'Active', error: 'Degraded', empty: 'Idle', offline: 'Idle' }[S] || 'Active',
+	profile: '2',
+	down: S === 'offline',
 	gateway: S === 'gateway' || S === 'remote'
 };
 function inspect() {
 	var running = router.status !== 'Idle';
 	var r = {
 		status: router.status,
-		active: running ? { profileId: '2', deploymentId: 'dep-7' } : null,
+		active: running ? { profileId: router.profile, deploymentId: 'dep-' + router.profile, mixedPort: 7893 } : null,
 		capabilities: { systemProxySupported: true },
 		resources: { core: running ? core : off, systemProxy: router.gateway
-			? { requested: true, observed: 'on', owner: 'mimox', target: 'inet mimox_gateway (br-lan, IPv4 + IPv6)' } : off }
+			? { requested: true, observed: 'on', owner: 'mimox', target: 'gateway:tcp/7892' } : off }
 	};
 	if (S === 'error') {
-		r.fault = { code: 'EngineExited', message: 'mihomo exited with status 1 after 3 restarts' };
-		r.resources.systemProxy = { requested: true, observed: 'on', owner: 'mixed', target: 'inet mimox_gateway',
-			reason: { code: 'ExternalChange', message: 'chain prerouting was changed by another program' } };
+		r.fault = { code: 'ExternalConflict', stage: 'observe', message: 'the MimoX gateway rules were changed outside MimoX' };
+		r.resources.systemProxy = { requested: true, observed: 'on', owner: 'mixed',
+			reason: { code: 'ExternalConflict', message: 'the MimoX gateway rules were changed outside MimoX' } };
 	}
 	return r;
 }
@@ -146,21 +157,32 @@ var delays = { '🇭🇰 Hong Kong 01': 62, '🇯🇵 Tokyo 02': 238, '🇸🇬 
 var write = acl.readonly ? [] : [ 'import', 'refresh', 'start', 'switch', 'stop', 'select', 'gateway', 'gateway_repair',
 	'settings', 'settings_set', 'detail', 'groups', 'archive', 'delay', 'backup_prepare', 'backup_export', 'backup_import' ];
 if (acl.remote) write = write.concat([ 'remote_status', 'remote_tokens', 'remote_pair', 'remote_revoke' ]);
+var imported = [];
 var allowed = new Set([ 'inspect', 'profiles', 'proxies' ].concat(write));
 
+var calls = window.previewCalls = [];
 function handle(method, args) {
 	if (!allowed.has(method)) return Promise.reject(new Error('Access denied'));
+	calls.push([ method ].concat(args));
+	if (router.down) return Promise.resolve({ error: 'mimoxctl: Get "http://mimoxd/v1": dial unix /etc/mimox/mimoxd.sock: connect: no such file or directory' });
 	var ok = function(v) { return Promise.resolve({ result: v }); };
+	var fail = function(e) { return Promise.resolve({ error: e }); };
 	switch (method) {
 	case 'inspect': return ok(inspect());
-	case 'profiles': return ok([ { id: '1', name: 'Home subscription' }, { id: '2', name: 'Travel (Clash YAML)' } ]);
+	case 'profiles': return ok(S === 'empty' ? imported : [ { id: '1', name: 'Home subscription' }, { id: '2', name: 'Travel (Clash YAML)' } ]);
 	case 'proxies':
-		if (S === 'error') return Promise.reject(new Error('mimoxctl: engine API unreachable: dial unix /var/run/mimox/engine.sock: connection refused'));
+		if (S === 'error') return fail('mimoxctl: RuntimeQueryFailed: the controller gave no answer <b>untrusted</b>');
 		return ok(groups);
 	case 'groups': return ok(groups);
-	case 'delay': return ok({ delayMs: delays[args[1]] == null ? 120 : delays[args[1]] });
+	case 'import':
+		if (!/^https?:/.test(args[0])) return fail('url must be an http or https link');
+		imported = [ { id: '1', name: 'Home subscription' } ];
+		return ok({});
+	case 'delay':
+		if (delays[args[1]] < 0) return fail('mimoxctl: ProbeTimeout: runtime probe timed out');
+		return ok({ delayMs: delays[args[1]] == null ? 120 : delays[args[1]] });
 	case 'select': groups.policyGroups.forEach(function(g) { if (g.name === args[1]) g.current = args[2]; }); return ok({});
-	case 'start': case 'switch': router.status = 'Active'; return ok({});
+	case 'start': case 'switch': router.status = 'Active'; router.profile = args[0]; return ok({});
 	case 'stop': router.status = 'Idle'; router.gateway = false; return ok({});
 	case 'gateway': router.gateway = args[0]; return ok({});
 	case 'settings': return ok({ mixedPort: 7893, advanced: { port: 8080, 'socks-port': 1080 }, allowLan: true,
@@ -169,6 +191,8 @@ function handle(method, args) {
 	case 'remote_status': return ok({ enabled: S !== 'idle', listen: '192.168.1.1:8443',
 		certSha256: '3f9a1c0b7e44d2a8915c6e0f2b7d3a4c5e6f708192a3b4c5d6e7f8091a2b3c4d' });
 	case 'remote_tokens': return ok({ tokens: tokens });
+	case 'remote_revoke': tokens = tokens.filter(function(t) { return t.id !== args[0]; }); return ok({});
+	case 'backup_import': return fail('mimoxctl: BadPassphrase: wrong passphrase or damaged backup');
 	case 'remote_pair':
 		tokens.push({ id: 't' + (tokens.length + 1), name: args[1], role: args[0], createdAt: '2026-12-18T10:00:00Z' });
 		return ok({ link: 'mimox://remote?addr=192.168.1.1%3A8443&fp=3f9a1c0b7e44d2a8&token=REDACTED-SAMPLE&name=' + encodeURIComponent(args[1]) });
@@ -188,7 +212,7 @@ var rpc = {
 };
 var view = { extend: function(proto) { return proto; } };
 
-fetch('../files/luci-status.js').then(function(r) { return r.text(); }).then(function(src) {
+themeReady.then(function() { return fetch('../files/luci-status.js'); }).then(function(r) { return r.text(); }).then(function(src) {
 	var v = new Function('view', 'rpc', 'ui', 'poll', 'E', '_', 'L', src)(view, rpc, ui, poll, E, _, L);
 	return v.load().then(function(data) {
 		document.getElementById('view').appendChild(v.render(data));
