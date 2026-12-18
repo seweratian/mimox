@@ -508,6 +508,39 @@ void main() {
     },
   );
 
+  testWidgets('direct mode shows no node in use and keeps the choice', (
+    tester,
+  ) async {
+    final api = _Phase2Api()
+      ..savedPrimaryGroup = '手动切换'
+      ..previewPrimaryGroup = '手动切换'
+      ..previewStatus = 'bound';
+    api.choices['手动切换'] = '香港 01';
+    final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    await c.start();
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: ListenableBuilder(
+            listenable: c,
+            builder: (_, _) => V3ExitTile(c),
+          ),
+        ),
+      ),
+    );
+    expect(c.exitNode, '香港 01');
+    expect(find.text('香港 01'), findsOneWidget);
+
+    c.managedSettings = {...c.managedSettings, 'mode': 'direct'};
+    await tester.pumpWidget(_app(Scaffold(body: V3ExitTile(c))));
+    expect(c.exitNode, isNull);
+    expect(c.chosenNode, '香港 01');
+    expect(find.text('直连 · 不经过节点'), findsOneWidget);
+    expect(find.textContaining('香港 01'), findsNothing);
+    expect(find.textContaining('手动切换'), findsNothing);
+  });
+
   // T02 / T23: the selection path follows each group's current choice
   // down to a leaf, through nested Selector and URLTest groups, and ends at
   // a LoadBalance group, which has no single current exit.

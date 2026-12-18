@@ -869,14 +869,14 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
           if (name != null &&
               root != null &&
               root.options.contains(name) &&
-              c.exitNode != name &&
+              c.chosenNode != name &&
               c.canSelectDirectMember(root.name, name)) {
             await c.selectDirectMember(root.name, name);
           }
         };
 
   String? _soloInUse(V3Profile? lib) => lib != null && _current == lib.id
-      ? (c.policy == null ? lib.soloNode : c.policy!.nodeIds[c.exitNode])
+      ? (c.policy == null ? lib.soloNode : c.policy!.nodeIds[c.chosenNode])
       : null;
 
   String? get _current =>

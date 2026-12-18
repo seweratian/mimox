@@ -199,6 +199,7 @@ extension V3Home on V3Controller {
       (runMode != 'global' && selectablePrimaryGroups.isNotEmpty);
 
   String get homePlaceholder {
+    if (isDirect) return tr('直连 · 不经过节点');
     final root = primaryGroup;
     final end = root == null
         ? null
@@ -263,12 +264,18 @@ extension V3Home on V3Controller {
         canActivateProfile(library!, soloNode: n.id);
   }
 
-  /// The live or preview exit resolved along [primaryGroup]'s current choice
+  /// Direct mode: the groups keep their choices but carry no traffic.
+  bool get isDirect => runMode == 'direct';
+
+  /// The node in use: [chosenNode], or null in direct mode.
+  String? get exitNode => isDirect ? null : chosenNode;
+
+  /// The live or preview node resolved along [primaryGroup]'s current choice
   /// chain, or an explicitly selected own node for an uncompiled library.
   /// Returns null when primaryGroup is unbound/missing/invalid_type, or when
   /// the chain ends at a group: LoadBalance uses several exits, and an
   /// automatic group has none before the core chose.
-  String? get exitNode {
+  String? get chosenNode {
     final g = primaryGroup;
     if (g == null) {
       if (!_isIdleUncompiledPreview) return null;

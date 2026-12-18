@@ -771,7 +771,8 @@ class _CurrentNode extends StatelessWidget {
     final count = c.homeMembers.length;
     final canPick = c.canOpenHomePicker;
     final heading = c.runMode == 'global' ? tr('全局出口（GLOBAL）') : tr('当前节点');
-    final primaryTag = c.runMode == 'global' || c.primaryGroup == null
+    final primaryTag =
+        c.runMode == 'global' || c.isDirect || c.primaryGroup == null
         ? null
         : c.primaryGroupStatus == 'auto'
         ? '${c.primaryGroup!.name} · ${tr('自动')}'
@@ -1173,7 +1174,7 @@ class _RegionSheet extends StatelessWidget {
       final regions = groupByRegion(c.homeLeaves, c);
       final r = regions.where((x) => x.id == regionId).firstOrNull;
       if (r == null) return const SizedBox(height: 120);
-      final leaf = c.exitNode;
+      final leaf = c.chosenNode;
 
       return ConstrainedBox(
         // Leave most of the globe visible so its turn to the region shows.

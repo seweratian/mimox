@@ -170,6 +170,8 @@ class V3ExitTile extends StatelessWidget {
     final leaf = c.exitNode;
     final heading = c.runMode == 'global'
         ? tr('全局出口（GLOBAL）')
+        : c.isDirect
+        ? tr('当前出口')
         : g != null
         ? '${tr('当前出口')} · ${g.name}'
         : tr('首页控制组');
@@ -196,7 +198,7 @@ class V3ExitTile extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (g != null && chain.isNotEmpty)
+                if (g != null && chain.isNotEmpty && !c.isDirect)
                   Text(
                     [
                       g.name,
@@ -396,7 +398,7 @@ Future<void> showV3NodePicker(
           // Idle uncompiled library fallback (no compiled policy groups yet).
           if (root == null) {
             final nodes = c.homeMembers;
-            final cur = c.exitNode;
+            final cur = c.chosenNode;
             return Dialog(
               insetPadding: const EdgeInsets.all(12),
               child: ConstrainedBox(
