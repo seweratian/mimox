@@ -121,10 +121,13 @@ type productSettings struct {
 	LastProfileID    *ID    `json:"lastProfileId"`
 	// OwnNodeRules is compiler.Options.SoloRules.
 	OwnNodeRules string `json:"ownNodeRules"`
+	// NodePlaces is where the user put nodes on the map. They go by node,
+	// not by its spec: editing a node does not move it.
+	NodePlaces map[ID]nodePlace `json:"nodePlaces,omitempty"`
 }
 
 func defaultProductSettings() productSettings {
-	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil, "template:bypass_cn"}
+	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil, "template:bypass_cn", nil}
 }
 
 var managedPreferenceKeys = [][2]string{
@@ -167,6 +170,12 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 			entries["advanced"] = adv
 		}
 	}
+	if v, ok := raw["ui.nodePlaces"].(string); ok {
+		var places catalog.Config
+		if compiler.DecodeJSON([]byte(v), &places) == nil {
+			entries["nodePlaces"] = places
+		}
+	}
 	if v, ok := raw["dns.yaml"].(string); ok {
 		var dns catalog.Config
 		if yaml.Unmarshal([]byte(v), &dns) == nil {
@@ -201,6 +210,7 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 	default:
 		return preferences{}, errors.New("unsupported own node rules")
 	}
+	maps.DeleteFunc(m.NodePlaces, func(id ID, p nodePlace) bool { return id <= 0 || !p.valid() })
 	if m.LastProfileID != nil && *m.LastProfileID <= 0 {
 		return preferences{}, errors.New("invalid lastProfileId")
 	}
@@ -303,7 +313,7 @@ func (p preferences) export() (catalog.Config, error) {
 			delete(raw, key[1])
 		}
 	}
-	for _, key := range [][2]string{{"advanced", "adv.json"}, {"dns", "dns.yaml"}} {
+	for _, key := range [][2]string{{"advanced", "adv.json"}, {"dns", "dns.yaml"}, {"nodePlaces", "ui.nodePlaces"}} {
 		// JSON maps are also valid YAML and preserve opaque settings.
 		if value := entries[key[0]]; value != nil {
 			encoded, err := json.Marshal(value)

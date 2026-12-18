@@ -15,6 +15,7 @@ const mx = new Proxy({
 }, { get: (o, k) => k in o ? o[k] : () => node() });
 const regions = {};
 const globe = {
+	regions,
 	create: () => ({ set(v) { pins = v.pins; }, active() {} }),
 	// One object per region, as in luci-globe.js.
 	regionOf: name => regions[name.slice(0, 2)] ||= { code: name.slice(0, 2), zh: name.slice(0, 2), lat: 0, lon: 0 }
@@ -31,10 +32,10 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 // until the test answers them.
 function session(members) {
 	const s = {
-		chosen: '1', snap: { deploymentId: 'd1' }, settings: { mode: 'rule' }, profiles: [], probes: {},
+		chosen: '1', snap: { deploymentId: 'd1' }, settings: { mode: 'rule' }, profiles: [], probes: {}, places: [],
 		active: () => s.snap, running: () => true, listen() {},
 		groups: () => Promise.resolve({ profile: s.chosen, running: true, groups: [ { name: 'Main', type: 'Selector', options: members, current: members[0] } ] }),
-		readSettings: () => Promise.resolve(), primaryOf: () => Promise.resolve('Main'),
+		readSettings: () => Promise.resolve(), planOf: () => Promise.resolve({ primary: 'Main', countries: new Map(s.places) }),
 		measure: (view, name) => new Promise(resolve => { s.probes[name] = resolve; })
 	};
 	return s;
@@ -155,7 +156,7 @@ async function runModes() {
 async function primaryRetry() {
 	const s = session([ 'JP' ]);
 	let reads = 0, answer = () => Promise.reject(new Error('busy'));
-	s.primaryOf = () => { reads++; return answer(); };
+	s.planOf = () => { reads++; return answer().then(primary => ({ primary, countries: new Map() })); };
 	const m = model(s);
 	shown = [];
 	home(s, m, () => {}, () => {});
@@ -191,4 +192,19 @@ async function bestDelay() {
 	assert.strictEqual(await color([ null, -1, null ]), bad);
 }
 
-lateDelay().then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(() => console.log('panel ok'));
+// A country the router knows beats the one in the name, live as offline.
+async function knownCountry() {
+	for (const running of [ true, false ]) {
+		const s = session([ 'JP 1', 'US 1' ]), read = s.groups;
+		s.running = () => running;
+		s.places = [ [ 'JP 1', 'US' ] ];
+		globe.regionOf('US 1');
+		s.groups = () => read().then(v => Object.assign(v, { running, primary: 'Main', countries: new Map(running ? [] : s.places) }));
+		const m = model(s);
+		home(s, m, () => {}, () => {});
+		await m.load();
+		assert.deepStrictEqual(pins.map(p => [ p.code, p.label ]), [ [ 'US', 'US 2' ] ]);
+	}
+}
+
+lateDelay().then(knownCountry).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(() => console.log('panel ok'));

@@ -12,12 +12,12 @@ import (
 type Request struct {
 	Method string `json:"method"` // "delay" or "exit"
 
-	// delay / exit: proxies (mihomo specs) tested without a running core
+	// The proxy Target among Proxies (mihomo specs) is tested without a
+	// running core, dialling through the fronts it names there.
 	Proxies     []map[string]any `json:"proxies,omitempty"`
 	Target      string           `json:"target,omitempty"`
 	URL         string           `json:"url,omitempty"`
 	TimeoutMs   int              `json:"timeoutMs,omitempty"`
-	Concurrency int              `json:"concurrency,omitempty"`
 }
 
 // Response: Error is empty on success.
@@ -30,6 +30,10 @@ type Response struct {
 	Country string `json:"country,omitempty"`
 	ExitIP  string `json:"exitIp,omitempty"`
 	Colo    string `json:"colo,omitempty"`
+	// where a database puts the exit IP
+	City string  `json:"city,omitempty"`
+	Lat  float64 `json:"lat,omitempty"`
+	Lon  float64 `json:"lon,omitempty"`
 }
 
 // CallFiles reads a Request from inPath and writes the Response to outPath.
@@ -62,16 +66,16 @@ func Call(req Request) Response {
 		if req.TimeoutMs <= 0 {
 			req.TimeoutMs = 5000
 		}
-		return Response{Delays: Delays(req.Proxies, req.URL, time.Duration(req.TimeoutMs)*time.Millisecond, req.Concurrency)}
+		return Response{Delays: map[string]int{req.Target: Delay(req.Proxies, req.Target, req.URL, time.Duration(req.TimeoutMs)*time.Millisecond)}}
 	case "exit":
 		if req.TimeoutMs <= 0 {
 			req.TimeoutMs = 8000
 		}
-		country, exitIP, colo, err := ExitLocation(req.Proxies, req.Target, time.Duration(req.TimeoutMs)*time.Millisecond)
+		r, err := ExitLocation(req.Proxies, req.Target, time.Duration(req.TimeoutMs)*time.Millisecond)
 		if err != nil {
 			return Response{Error: err.Error()}
 		}
-		return Response{Country: country, ExitIP: exitIP, Colo: colo}
+		return r
 	default:
 		return Response{Error: fmt.Sprintf("unknown method %q", req.Method)}
 	}

@@ -124,6 +124,7 @@
 | # | 变更 | 涉及章节 |
 |---|---|---|
 | 64 | 导入订阅先弹设置对话框（名称、自动更新与间隔、通过代理更新、User-Agent、导入后检测落地）；`/v1/profiles/import` 多一个可选的 `userAgent`。导入分享链接后自动检测新节点的落地（超过 10 个时先问）；`/v1/nodes/location` 检测节点库里未加入的自有节点时，把它单独编译后检测，不再报 ProxyNotFound；`nodeId` 与 `proxyName` 不符时以 `nodeId` 为准。位置缓存按节点自身配置的指纹（不含名称与备注）识别，响应多出 `checkedAt` 与（列表中）`stale`，落地结果 7 天后算过期；旧版缓存没有指纹，升级后需重新检测 | F-IMP-3、F-IMP-4 |
+| 65 | 自建节点可单独使用（`soloNode`，规则由设置 `ownNodeRules` 决定，默认绕过大陆），在节点库里点它仍用节点库的规则；配置切换分节点库、自建节点、订阅三项。引擎为「自动」的节点用 mihomo 测速失败后，后端隔离地用 Xray 再测一次，通了就改为 `auto:xray`（`POST /v1/nodes/try-xray`，失败后 30 分钟内不重试，手动选定内核的不动）。节点位置可手动设置（`POST /v1/nodes/place`，设置 `nodePlaces`），落地检测多返回出口 IP 的 `city`、`lat`、`lon`；安卓能检测带前置代理的节点，`ExitProbeChainUnsupported` 取消 | F-PRX-3、§7 |
 
 ---
 

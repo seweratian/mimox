@@ -202,8 +202,7 @@ const en = <String, String>{
   '进程代理驱动': 'Process proxy driver',
   '正在检查 Windows Packet Filter': 'Checking for Windows Packet Filter',
   'Windows Packet Filter 已安装': 'Windows Packet Filter is installed',
-  '进程代理需要它。下载官方安装程序并打开':
-      'The process proxy needs it. Downloads the official installer and opens it',
+  '进程代理需要它。下载官方安装程序并打开': 'The process proxy needs it. Downloads the official installer and opens it',
   '卸载驱动': 'Remove driver',
   '安装驱动': 'Install driver',
   '断开连接后才能卸载驱动': 'Disconnect before removing the driver',
@@ -218,8 +217,7 @@ const en = <String, String>{
   '安装被取消': 'Installation cancelled',
   '安装程序没有完成（代码 {0}）': 'The installer did not finish (code {0})',
   '安装程序结束了，但没有找到驱动': 'The installer ended but the driver was not found',
-  '没有找到驱动的卸载信息，请在 Windows「已安装的应用」里卸载 Windows Packet Filter':
-      'No uninstall entry found. Remove Windows Packet Filter in Windows installed apps',
+  '没有找到驱动的卸载信息，请在 Windows「已安装的应用」里卸载 Windows Packet Filter': 'No uninstall entry found. Remove Windows Packet Filter in Windows installed apps',
   '卸载被取消': 'Removal cancelled',
   '卸载没有完成（代码 {0}）': 'Removal did not finish (code {0})',
   '下载失败：HTTP {0}': 'Download failed: HTTP {0}',
@@ -470,8 +468,7 @@ const en = <String, String>{
       'Tap a node to run it alone; nodes in the library use the library rules',
   '「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行':
       '"{0}" did not answer through mihomo and now runs on Xray',
-  '「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行':
-      '"{0}" did not answer through mihomo and runs on Xray from the next connect',
+  '「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行': '"{0}" did not answer through mihomo and runs on Xray from the next connect',
   '单独使用时的规则': 'Rules when run alone',
   '跟随节点库的规则': 'Same as the node library',
   '当前出口': 'Current exit',
@@ -1025,11 +1022,19 @@ const en = <String, String>{
   '建议重新检测': 'Check again',
   '城市按名称推断': 'city from the name',
   '城市按 Cloudflare 机房估算': 'city estimated from the Cloudflare data centre',
-  '带前置代理的节点，本设备暂不支持检测落地':
-      'This device cannot check the exit of a node behind a front proxy yet',
+  '城市按出口 IP 定位': 'city of the exit IP',
+  '修改位置': 'Change the place',
+  '位置已更新': 'Place updated',
+  '节点位置': 'Place of the node',
+  '国家或地区': 'Country or region',
+  '城市': 'City',
+  '城市名称': 'City name',
+  '不指定（国家中心）': 'None (centre of the country)',
+  '其他城市…': 'Another city…',
+  '纬度（南纬为负）': 'Latitude (south is negative)',
+  '经度（西经为负）': 'Longitude (west is negative)',
+  '只影响地图和地区分组，不改变节点的实际出口。': 'Only moves the node on the map and between regions; its exit stays the same.',
   '{0} 个检测失败': '{0} failed',
-  '{0} 个带前置代理，本设备暂不支持检测':
-      '{0} behind a front proxy, which this device cannot check yet',
   '自定义 User-Agent（可选）': 'Custom User-Agent (optional)',
   '已自定义；留空保持不变': 'Custom value set; leave blank to keep',
   '恢复默认 User-Agent': 'Reset to default User-Agent',

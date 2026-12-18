@@ -55,7 +55,7 @@ var operationRoles = map[string]remote.Role{
 	"session.unpin": remote.Operator, "session.closeConnection": remote.Operator, "profile.refresh": remote.Operator, "selection.set": remote.Operator, "selection.exit": remote.Operator,
 
 	"profile.import": remote.Admin, "profile.update": remote.Admin, "profile.delete": remote.Admin, "profile.migrateRelay": remote.Admin,
-	"compile.preview": remote.Admin, "settings.set": remote.Admin, "node.update": remote.Admin, "node.tryXray": remote.Admin,
+	"compile.preview": remote.Admin, "settings.set": remote.Admin, "node.update": remote.Admin, "node.tryXray": remote.Admin, "node.place": remote.Admin,
 	"override.upsert": remote.Admin, "override.delete": remote.Admin, "borrow.set": remote.Admin,
 	"webdav.test":     remote.Admin,
 	"webdav.list":     remote.Admin,
@@ -121,6 +121,7 @@ var routeOperations = map[string]string{
 	"POST /v1/session/dns/query":              "session.dnsQuery",
 	"POST /v1/nodes/update":                   "node.update",
 	"POST /v1/nodes/try-xray":                 "node.tryXray",
+	"POST /v1/nodes/place":                    "node.place",
 	"POST /v1/selections/set":                 "selection.set",
 	"POST /v1/selections/exit":                "selection.exit",
 	"POST /v1/overrides/upsert":               "override.upsert",

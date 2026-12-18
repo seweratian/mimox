@@ -34,7 +34,6 @@ class V3ApiException implements Exception {
   bool get sessionInactive => code == 'SessionInactive';
   bool get runtimeChanged => code == 'RuntimeChanged';
   bool get profileInUse => code == 'ProfileInUse';
-  bool get probeChainUnsupported => code == 'ExitProbeChainUnsupported';
   bool get notExportable => code == 'NotExportable';
 
   @override
@@ -1445,6 +1444,13 @@ class V3Client
     if (j['nodeId'] != id) throw const FormatException('Invalid location');
     return V3NodeLocation.fromJson(j);
   }
+
+  @override
+  Future<void> setNodePlace(String id, V3NodePlace? place) => _json(
+    'POST',
+    '/v1/nodes/place',
+    body: {'nodeId': id, 'place': place?.toJson()},
+  );
 
   static const delayUrl = 'https://www.gstatic.com/generate_204';
   static const _maxResponse = 300 << 20;

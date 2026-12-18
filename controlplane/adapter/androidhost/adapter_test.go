@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1084,6 +1085,7 @@ func TestRepairThatStopsTheHostIsNeverReportedActive(t *testing.T) {
 type testProbeHost struct {
 	*fakeHost
 	request string
+	sent    []string
 }
 
 func (h *testProbeHost) Probe(input, output, xray, port string) error {
@@ -1094,23 +1096,29 @@ func (h *testProbeHost) Probe(input, output, xray, port string) error {
 	}
 	var req struct {
 		Method  string
+		Target  string
 		Proxies []catalog.Config
 	}
 	if err = json.Unmarshal(data, &req); err != nil {
 		return err
 	}
-	if req.Method != "delay" || len(req.Proxies) != 1 || req.Proxies[0]["name"] != "A" || xray != "" || port != "" {
+	var names []string
+	for _, p := range req.Proxies {
+		names = append(names, p["name"].(string))
+	}
+	h.sent = append(h.sent, req.Method+" "+req.Target+": "+strings.Join(names, " "))
+	if xray != "" || port != "" {
 		return errors.New("bad request")
 	}
-	return os.WriteFile(output, []byte(`{"delays":{"A":35}}`), 0600)
+	return os.WriteFile(output, []byte(`{"delays":{"`+req.Target+`":35},"country":"JP","city":"Tokyo","lat":35.6,"lon":139.7}`), 0600)
 }
-func TestStandaloneProbeUsesOnlyRequestedNode(t *testing.T) {
+func TestStandaloneProbeSendsTheNodeAndItsFronts(t *testing.T) {
 	h := &testProbeHost{fakeHost: newFakeHost()}
 	a, err := New(shortDir(t), h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := compiler.Result{Nodes: []string{"A", "B"}, Config: catalog.Config{"proxies": []any{catalog.Config{"name": "A"}, catalog.Config{"name": "B", "dialer-proxy": "A"}}}}
+	result := compiler.Result{Nodes: []string{"A", "B", "C"}, Config: catalog.Config{"proxies": []any{catalog.Config{"name": "A"}, catalog.Config{"name": "B", "dialer-proxy": "front"}, catalog.Config{"name": "front"}, catalog.Config{"name": "C", "dialer-proxy": "gone"}}}}
 	ms, err := a.OfflineDelay(t.Context(), result, "A", "https://example.invalid", 5000)
 	if err != nil || ms != 35 || !h.allOff() {
 		t.Fatal(ms, err)
@@ -1118,13 +1126,18 @@ func TestStandaloneProbeUsesOnlyRequestedNode(t *testing.T) {
 	if _, err = os.Stat(h.request); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("probe files retained")
 	}
-	for _, name := range []string{"B", "missing"} {
+	// C has no front to go through: it is not tested without one.
+	for _, name := range []string{"C", "front", "missing"} {
 		if _, err = a.OfflineDelay(t.Context(), result, name, "https://example.invalid", 5000); err == nil {
 			t.Fatal(name)
 		}
 	}
-	if _, _, _, err = a.ProbeExit(t.Context(), result, "B", 5000); !errors.Is(err, session.ErrProbeChain) {
-		t.Fatalf("a node behind a front proxy: %v", err)
+	loc, err := a.ProbeExit(t.Context(), result, "B", 5000)
+	if err != nil || loc != (session.ExitLocation{Country: "JP", City: "Tokyo", Lat: 35.6, Lon: 139.7}) {
+		t.Fatalf("a node behind a front proxy: %+v, %v", loc, err)
+	}
+	if want := []string{"delay A: A", "exit B: B front"}; !slices.Equal(h.sent, want) {
+		t.Fatalf("sent %q", h.sent)
 	}
 }
 

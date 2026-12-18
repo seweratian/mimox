@@ -1346,9 +1346,27 @@ class V3Controller extends ChangeNotifier {
   /// Whether an exit probe of [name] is running.
   bool isLocating(String name) => _locating.contains(policy?.nodeIds[name]);
 
-  /// Resolved region code for [name]: verified real-exit probe wins over
-  /// node name, which in turn wins over an offline entry-IP GeoIP fallback.
+  /// Where the user put [name] on the map; null leaves it to MimoX.
+  V3NodePlace? placeSetOf(String name) {
+    final places = managedSettings['nodePlaces'];
+    final place = places is Map ? places[policy?.nodeIds[name]] : null;
+    return place is Map<String, dynamic> ? V3NodePlace.fromJson(place) : null;
+  }
+
+  Future<void> setNodePlace(String name, V3NodePlace? place) =>
+      _guard(() async {
+        final id = policy?.nodeIds[name];
+        if (id == null) return;
+        await api.setNodePlace(id, place);
+        await _loadSettings();
+      });
+
+  /// Resolved region code for [name]: the user's word wins over a verified
+  /// real-exit probe, that over the node name, which in turn wins over an
+  /// offline entry-IP GeoIP fallback.
   Region? resolvedRegionOf(String name) {
+    final set = regionByCode[placeSetOf(name)?.country];
+    if (set != null) return set;
     final loc = locationOf(name);
     if (loc != null && loc.isExit) {
       final exitRegion = regionByCode[loc.country];
@@ -1451,7 +1469,7 @@ class V3Controller extends ChangeNotifier {
       // Only auto-locate nodes whose name does not specify a region.
       final unrecognized = [
         for (final name in plan.nodeIds.keys)
-          if (regionOf(name) == null) name,
+          if (regionOf(name) == null && placeSetOf(name) == null) name,
       ];
       if (unrecognized.isEmpty) return;
 
@@ -1618,11 +1636,8 @@ class V3Controller extends ChangeNotifier {
             batch.found++;
             if (!_disposed) _locations[id] = loc;
           }
-        } catch (e) {
+        } catch (_) {
           // A node that cannot be probed keeps what it had.
-          if (e is V3ApiException && e.probeChainUnsupported) {
-            batch.unsupported++;
-          }
         } finally {
           _locating.remove(id);
         }
@@ -2209,8 +2224,5 @@ class V3ExitBatch {
   final int total;
   int done = 0;
   int found = 0;
-
-  /// Nodes behind a front proxy on a host that cannot probe those.
-  int unsupported = 0;
   bool stopped = false;
 }

@@ -13,7 +13,7 @@ enum ExitProbeScope {
   unrecognized,
 
   /// A country, but no city from the name and no colo yet: a probe brings
-  /// the colo, and with it a city.
+  /// the colo and the city of the exit IP.
   missingCity,
   all,
 }
@@ -58,14 +58,12 @@ String exitProbeEstimate(int n) {
   ]);
 }
 
-/// How many nodes of [batch] got a location, how many failed, and how many
-/// this host cannot probe.
+/// How many nodes of [batch] got a location and how many failed.
 String exitBatchSummary(V3ExitBatch batch) {
-  final failed = batch.done - batch.found - batch.unsupported;
+  final failed = batch.done - batch.found;
   return [
     tr('已识别落地 {0}/{1} 个节点', [batch.found, batch.done]),
     if (failed > 0) tr('{0} 个检测失败', [failed]),
-    if (batch.unsupported > 0) tr('{0} 个带前置代理，本设备暂不支持检测', [batch.unsupported]),
   ].join(L10n.english ? ', ' : '，');
 }
 

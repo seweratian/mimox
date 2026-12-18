@@ -6,76 +6,83 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
-	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/constant"
 )
 
-var exitTraceURLs = []string{
+// The first one also answers with the city of the exit IP; the others are
+// for when it does not answer.
+var exitURLs = []string{
+	"https://speed.cloudflare.com/__down?bytes=0",
 	"https://www.cloudflare.com/cdn-cgi/trace",
 	"https://1.1.1.1/cdn-cgi/trace",
 }
 
-// ParseCloudflareTrace extracts a validated 2-letter uppercase ISO country code
-// (excluding unknown/Tor placeholders XX and T1), the exit IP and the colo (the
-// IATA code of the Cloudflare data centre that answered, near the exit) from a
-// Cloudflare /cdn-cgi/trace response body.
-func ParseCloudflareTrace(body string) (country, exitIP, colo string) {
-	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimSpace(line)
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
+// parseExit reads what Cloudflare says about the exit: from the headers of
+// the speed test, else from a /cdn-cgi/trace body. The control plane checks
+// the values. (controlplane/adapter/stockengine/probe.go is the same for a
+// separate mihomo.)
+func parseExit(h http.Header, body string) (r Response) {
+	head := func(name string) string {
+		if v := h.Get("cf-meta-" + name); v != "" {
+			return v
 		}
-		v = strings.TrimSpace(v)
+		return h.Get(name)
+	}
+	// Header bytes that are no UTF-8 are Latin-1 ("São Paulo").
+	text := func(v string) string {
+		if utf8.ValidString(v) {
+			return v
+		}
+		runes := make([]rune, len(v))
+		for i := range len(v) {
+			runes[i] = rune(v[i])
+		}
+		return string(runes)
+	}
+	if r.ExitIP = h.Get("cf-meta-ip"); r.ExitIP != "" {
+		r.Country, r.Colo, r.City = head("country"), head("colo"), text(head("city"))
+		lat, latErr := strconv.ParseFloat(head("latitude"), 64)
+		lon, lonErr := strconv.ParseFloat(head("longitude"), 64)
+		// JSON has no NaN or infinity.
+		if latErr == nil && lonErr == nil && math.Abs(lat) <= 90 && math.Abs(lon) <= 180 {
+			r.Lat, r.Lon = lat, lon
+		}
+		return r
+	}
+	for _, line := range strings.Split(body, "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		switch k {
 		case "ip":
-			if addr, err := netip.ParseAddr(v); err == nil {
-				exitIP = addr.Unmap().String()
-			}
+			r.ExitIP = v
 		case "loc":
-			u := strings.ToUpper(v)
-			if len(u) == 2 && u[0] >= 'A' && u[0] <= 'Z' && u[1] >= 'A' && u[1] <= 'Z' && u != "XX" && u != "T1" {
-				country = u
-			}
+			r.Country = v
 		case "colo":
-			if u := strings.ToUpper(v); len(u) == 3 && strings.Trim(u, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
-				colo = u
-			}
+			r.Colo = v
 		}
 	}
-	return country, exitIP, colo
+	return r
 }
 
-// ExitLocation dials through a standalone proxy spec to observe the true
-// egress IP, landing country and Cloudflare colo (penetrating relays, CDNs,
-// and transit hops).
-func ExitLocation(proxies []map[string]any, targetName string, timeout time.Duration) (country, exitIP, colo string, err error) {
+// ExitLocation asks Cloudflare through proxy target, behind its fronts,
+// where its traffic leaves.
+func ExitLocation(proxies []map[string]any, target string, timeout time.Duration) (r Response, err error) {
 	if timeout <= 0 {
 		timeout = 8 * time.Second
 	}
-	var raw map[string]any
-	for _, m := range proxies {
-		name, _ := m["name"].(string)
-		if targetName == "" || name == targetName {
-			raw = m
-			break
-		}
-	}
-	if raw == nil {
-		return "", "", "", errors.New("proxy spec not found")
-	}
-	p, err := adapter.ParseProxy(wholeNumbersToInt(raw).(map[string]any))
+	p, closeAll, err := build(proxies, target)
 	if err != nil {
-		return "", "", "", err
+		return r, err
 	}
-	defer p.Close()
+	defer closeAll()
 
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -112,9 +119,11 @@ func ExitLocation(proxies []map[string]any, targetName string, timeout time.Dura
 		},
 	}
 
+	all, stop := context.WithTimeout(context.Background(), 2*timeout)
+	defer stop()
 	var lastErr error
-	for _, u := range exitTraceURLs {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	for _, u := range exitURLs {
+		ctx, cancel := context.WithTimeout(all, timeout)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			cancel()
@@ -135,14 +144,13 @@ func ExitLocation(proxies []map[string]any, targetName string, timeout time.Dura
 			lastErr = fmt.Errorf("trace status %d", resp.StatusCode)
 			continue
 		}
-		country, exitIP, colo := ParseCloudflareTrace(string(buf))
-		if country != "" || exitIP != "" {
-			return country, exitIP, colo, nil
+		if r := parseExit(resp.Header, string(buf)); r.ExitIP != "" || r.Country != "" {
+			return r, nil
 		}
-		lastErr = errors.New("trace response lacked ip and loc")
+		lastErr = errors.New("the answer named no exit")
 	}
 	if lastErr == nil {
 		lastErr = errors.New("exit probe failed")
 	}
-	return "", "", "", lastErr
+	return r, lastErr
 }

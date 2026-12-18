@@ -221,6 +221,8 @@ func readProfile(w http.ResponseWriter, r *http.Request) (ID, bool) {
 type previewNode struct {
 	ID   *ID    `json:"id,omitempty"`
 	Name string `json:"name"`
+	// Country is where the user put the node, else where its exit was seen.
+	Country string `json:"country,omitempty"`
 }
 
 type previewView struct {
@@ -255,6 +257,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		if id, ok := result.NodeIDByName[name]; ok {
 			wire := ID(id)
 			n.ID = &wire
+			n.Country = s.knownCountry(r.Context(), id)
 		}
 		nodes = append(nodes, n)
 	}

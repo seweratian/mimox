@@ -568,6 +568,9 @@ function session(d, offline) {
 	// groups reads the live groups of the running profile; otherwise the
 	// compiled preview, for accounts that may read it. Without either it
 	// resolves to the reason: { note: text }.
+	function countries(r) {
+		return new Map((r.nodes || []).filter(function(n) { return n.country; }).map(function(n) { return [ n.name, n.country ]; }));
+	}
 	s.groups = function() {
 		var profile = s.chosen, running = s.running();
 		if (!profile || !running && !s.settings)
@@ -577,6 +580,7 @@ function session(d, offline) {
 			return {
 				profile: profile, running: running, primary: r.primary, plan: r.planId,
 				nodes: new Set((r.nodes || []).map(function(n) { return n.name; })),
+				countries: countries(r),
 				groups: (running ? r.groups : r.policyGroups) || []
 			};
 		});
@@ -600,9 +604,10 @@ function session(d, offline) {
 	s.readSettings = function() {
 		return s.settings ? callSettings().then(result).then(function(now) { s.settings = now; }).catch(function() {}) : Promise.resolve();
 	};
-	// primaryOf: the primary group of a profile as its compiled preview names it.
-	s.primaryOf = function(profile) {
-		return callGroups(profile).then(result).then(function(r) { return r.primary || ''; });
+	// planOf: what only the compiled preview of a profile says: its primary
+	// group, and the countries of its nodes.
+	s.planOf = function(profile) {
+		return callGroups(profile).then(result).then(function(r) { return { primary: r.primary || '', countries: countries(r) }; });
 	};
 
 	setProfiles(d[1]);

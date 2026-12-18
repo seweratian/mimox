@@ -9,6 +9,7 @@ import 'package:mimox/v3/v3_earth_page.dart';
 import 'package:mimox/v3/v3_exit_batch.dart';
 import 'package:mimox/v3/v3_node_draft.dart';
 import 'package:mimox/v3/v3_node_form.dart';
+import 'package:mimox/v3/v3_node_place.dart';
 
 import 'v3_r5b_test.dart' show app;
 
@@ -18,8 +19,8 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
   Map<String, V3NodeLocation> geoResponses = {};
   Map<String, V3NodeLocation> exitResponses = {};
 
-  /// Nodes behind a front proxy, which this host cannot probe.
-  Set<String> chained = {};
+  /// Nodes whose probe fails.
+  Set<String> unreachable = {};
 
   /// Other profiles' nodes by name; each is one node in one group.
   Map<String, (String, String)> others = {};
@@ -108,6 +109,12 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
     return Map<String, V3NodeLocation>.from(cached);
   }
 
+  final places = <String, V3NodePlace>{};
+
+  @override
+  Future<void> setNodePlace(String id, V3NodePlace? place) async =>
+      place == null ? places.remove(id) : places[id] = place;
+
   @override
   Future<V3NodeLocation> locateNode(
     String id, {
@@ -129,8 +136,8 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
       await gate.future;
     }
     if (exitProbe) {
-      if (chained.contains(id)) {
-        throw V3ApiException(422, 'ExitProbeChainUnsupported', 'front proxy');
+      if (unreachable.contains(id)) {
+        throw V3ApiException(502, 'ExitProbeFailed', '');
       }
       return exitResponses[id] ??
           const V3NodeLocation(country: '', source: 'exit');
@@ -175,7 +182,13 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
       });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<Map<String, dynamic>> settings() async => {
+    'mode': 'rule',
+    'nodePlaces': {
+      for (final e in places.entries)
+        e.key: Map<String, dynamic>.of(e.value.toJson()),
+    },
+  };
 
   @override
   Future<List<V3Snapshot>> watch(String instanceId, String after) async => [];
@@ -474,9 +487,9 @@ void main() {
       expect(c.countryOf('opaque-relay'), isNull);
     });
 
-    test('a batch tells failed nodes from those it cannot probe', () async {
+    test('a batch counts what failed', () async {
       api
-        ..chained = {'11'}
+        ..unreachable = {'11'}
         ..exitResponses = {
           '10': const V3NodeLocation(country: 'JP', source: 'exit'),
         };
@@ -487,11 +500,136 @@ void main() {
         'opaque-relay',
         'unknown-2',
       ]);
-      expect(
-        exitBatchSummary(done!),
-        '已识别落地 1/3 个节点，1 个检测失败，1 个带前置代理，本设备暂不支持检测',
-      );
+      expect(exitBatchSummary(done!), '已识别落地 1/3 个节点，2 个检测失败');
     });
+  });
+
+  test(
+    'the city: by hand, else named, else of the exit IP, else the colo',
+    () async {
+      final api = _LocationTestApi();
+      final c = V3Controller(api);
+      addTearDown(c.dispose);
+      c.hello = await api.hello();
+      c.profiles = await api.profiles();
+      await c.selectProfile('1');
+      await pumpEventQueue();
+      const node = 'opaque-relay';
+      Future<(String, String)?> city(
+        V3NodeLocation exit, {
+        String name = node,
+      }) async {
+        api.cached = {'10': exit, '11': exit};
+        await c.selectProfile('1');
+        await pumpEventQueue();
+        final at = nodeCity(c, name, c.resolvedRegionOf(name)!);
+        return at == null ? null : (at.city, at.basis);
+      }
+
+      const tokyo = V3NodeLocation(
+        country: 'JP',
+        source: 'exit',
+        checkedAt: 1,
+        colo: 'KIX',
+        city: 'Tokyo',
+        lat: 35.69,
+        lon: 139.69,
+      );
+      expect(await city(tokyo), ('东京', '城市按出口 IP 定位'));
+      expect(
+        await city(
+          const V3NodeLocation(country: 'JP', source: 'exit', checkedAt: 2),
+        ),
+        isNull,
+      );
+      expect(
+        (await city(
+          const V3NodeLocation(
+            country: 'JP',
+            source: 'exit',
+            checkedAt: 3,
+            colo: 'KIX',
+          ),
+        ))?.$2,
+        '城市按 Cloudflare 机房估算',
+      );
+      // A city the table does not have keeps its own name.
+      expect(
+        await city(
+          const V3NodeLocation(
+            country: 'JP',
+            source: 'exit',
+            checkedAt: 4,
+            city: 'Nagano',
+            lat: 36.65,
+            lon: 138.18,
+          ),
+        ),
+        ('Nagano', '城市按出口 IP 定位'),
+      );
+
+      await c.setNodePlace(
+        node,
+        const V3NodePlace('US', city: 'Boise', lat: 43.6, lon: -116.2),
+      );
+      expect(await city(tokyo), ('Boise', '手动设置'));
+      // Only a country: its centre, whatever the probe saw.
+      await c.setNodePlace(node, const V3NodePlace('JP'));
+      expect(await city(tokyo), isNull);
+      await c.setNodePlace(node, null);
+      expect(await city(tokyo), ('东京', '城市按出口 IP 定位'));
+    },
+  );
+
+  testWidgets('a place is set by hand and given back', (t) async {
+    final api = _LocationTestApi();
+    final c = V3Controller(api);
+    addTearDown(c.dispose);
+    c.hello = await api.hello();
+    c.profiles = await api.profiles();
+    await c.selectProfile('1');
+    await t.pumpAndSettle();
+    await t.pumpWidget(
+      app(
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showNodePlaceDialog(context, c, '🇯🇵 Japan-1'),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('v3-place-auto')), findsNothing);
+    await t.tap(find.byKey(const Key('v3-place-city-JP')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('其他城市…').last);
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('v3-place-name')), '长野');
+    await t.enterText(find.byKey(const Key('v3-place-lat')), '136');
+    await t.enterText(find.byKey(const Key('v3-place-lon')), '138.18');
+    await t.pump();
+    final save = find.byKey(const Key('v3-place-save'));
+    expect(t.widget<FilledButton>(save).onPressed, isNull);
+    await t.enterText(find.byKey(const Key('v3-place-lat')), '36.65');
+    await t.pump();
+    await t.tap(save);
+    await t.pumpAndSettle();
+    expect(api.places['10']?.toJson(), {
+      'country': 'JP',
+      'city': '长野',
+      'lat': 36.65,
+      'lon': 138.18,
+    });
+
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('v3-place-auto')));
+    await t.pumpAndSettle();
+    expect(api.places, isEmpty);
   });
 
   testWidgets('batch probe dialog counts the scope, then probes it', (t) async {

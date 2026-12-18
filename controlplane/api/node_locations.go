@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
 	"net/http"
 	"net/netip"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -30,16 +31,38 @@ const (
 )
 
 type exitProber interface {
-	ProbeExit(context.Context, compiler.Result, string, int) (country, exitIP, colo string, err error)
+	ProbeExit(context.Context, compiler.Result, string, int) (session.ExitLocation, error)
 }
 
 type cachedNodeLocation struct {
 	Country   string `json:"country"`
 	ExitIP    string `json:"exitIp,omitempty"`
 	Colo      string `json:"colo,omitempty"` // Cloudflare data centre (IATA) of an exit probe
-	Source    string `json:"source"`         // "exit" or "geoip"
-	Spec      string `json:"spec"`           // nodeSpecKey when it was looked up
-	CheckedAt int64  `json:"checkedAt"`      // unix ms
+	// City, Lat and Lon are where a database puts the exit IP; all empty
+	// when it does not say.
+	City      string  `json:"city,omitempty"`
+	Lat       float64 `json:"lat,omitempty"`
+	Lon       float64 `json:"lon,omitempty"`
+	Source    string  `json:"source"`    // "exit" or "geoip"
+	Spec      string  `json:"spec"`      // nodeSpecKey when it was looked up
+	CheckedAt int64   `json:"checkedAt"` // unix ms
+}
+
+// view is the entry as clients read it.
+func (e cachedNodeLocation) view() map[string]any {
+	v := map[string]any{"country": e.Country, "source": e.Source, "checkedAt": ID(e.CheckedAt), "stale": e.stale(),
+		"exitIp": e.ExitIP, "colo": e.Colo}
+	if e.City != "" {
+		v["city"], v["lat"], v["lon"] = e.City, e.Lat, e.Lon
+	}
+	return v
+}
+
+// validPlace reports whether city can name a place on a map at lat, lon.
+// 0,0 is what a database without an answer gives.
+func validPlace(city string, lat, lon float64) bool {
+	return city != "" && utf8.RuneCountInString(city) <= 64 && utf8.ValidString(city) && strings.IndexFunc(city, unicode.IsControl) < 0 &&
+		math.Abs(lat) <= 90 && math.Abs(lon) <= 180 && (lat != 0 || lon != 0)
 }
 
 // stale reports a result too old to answer for a new one; it still beats no
@@ -97,6 +120,9 @@ func (s *Server) loadNodeLocationsLocked() {
 			} else {
 				v.ExitIP = ""
 			}
+		}
+		if !validPlace(v.City, v.Lat, v.Lon) {
+			v.City, v.Lat, v.Lon = "", 0, 0
 		}
 		s.nodeLocs.entries[k] = v
 	}
@@ -215,19 +241,7 @@ func (s *Server) nodeLocationsList(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		item := map[string]any{
-			"country":   entry.Country,
-			"source":    entry.Source,
-			"checkedAt": ID(entry.CheckedAt),
-			"stale":     entry.stale(),
-		}
-		if entry.ExitIP != "" {
-			item["exitIp"] = entry.ExitIP
-		}
-		if entry.Colo != "" {
-			item["colo"] = entry.Colo
-		}
-		out[idStr] = item
+		out[idStr] = entry.view()
 	}
 	respond(w, http.StatusOK, map[string]any{"locations": out})
 }
@@ -239,18 +253,14 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 		return
 	}
 	spec := nodeSpecKey(n.Node)
+	answer := func(e cachedNodeLocation, cached bool) {
+		v := e.view()
+		v["nodeId"], v["cached"], v["ipFamily"] = nodeID, cached, ipFamily(e.ExitIP)
+		respond(w, http.StatusOK, v)
+	}
 	if !refresh {
 		if cached, ok := s.getCachedNodeLocation(int64(nodeID), spec); ok && cached.Source == "exit" && !cached.stale() {
-			respond(w, http.StatusOK, map[string]any{
-				"nodeId":    nodeID,
-				"country":   cached.Country,
-				"exitIp":    cached.ExitIP,
-				"colo":      cached.Colo,
-				"source":    "exit",
-				"checkedAt": ID(cached.CheckedAt),
-				"cached":    true,
-				"ipFamily":  ipFamily(cached.ExitIP),
-			})
+			answer(cached, true)
 			return
 		}
 	}
@@ -308,47 +318,35 @@ func (s *Server) nodeLocationExit(w http.ResponseWriter, r *http.Request, nodeID
 	}
 	defer s.dnsBusy.Add(-1)
 
-	country, exitIP, colo, err := prober.ProbeExit(r.Context(), result, name, 10000)
-	if errors.Is(err, session.ErrProbeChain) {
-		fail(w, http.StatusUnprocessableEntity, "ExitProbeChainUnsupported", "this host cannot probe a node behind a front proxy")
-		return
-	}
+	loc, err := prober.ProbeExit(r.Context(), result, name, 10000)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "ExitProbeFailed", "could not probe node exit location")
 		return
 	}
-	country = validCountryCode(country)
-	if exitIP != "" {
-		if addr, parseErr := netip.ParseAddr(exitIP); parseErr == nil {
-			exitIP = addr.Unmap().String()
-			if country == "" {
-				if status, db := s.geoFile(1, true); status.Valid {
-					if looked, geoErr := db.country(addr); geoErr == nil {
-						country = validCountryCode(looked)
-					}
+	entry := cachedNodeLocation{Country: validCountryCode(loc.Country), Colo: validColo(loc.Colo), Source: "exit", Spec: spec, CheckedAt: time.Now().UnixMilli()}
+	if addr, err := netip.ParseAddr(loc.IP); err == nil {
+		addr = addr.Unmap()
+		entry.ExitIP = addr.String()
+		if entry.Country == "" {
+			if status, db := s.geoFile(1, true); status.Valid {
+				if looked, err := db.country(addr); err == nil {
+					entry.Country = validCountryCode(looked)
 				}
 			}
-		} else {
-			exitIP = ""
 		}
 	}
-	if country != "" {
-		s.putCachedNodeLocation(int64(nodeID), cachedNodeLocation{
-			Country: country,
-			ExitIP:  exitIP,
-			Colo:    colo,
-			Source:  "exit",
-			Spec:    spec,
-		})
+	if city := strings.TrimSpace(loc.City); validPlace(city, loc.Lat, loc.Lon) {
+		entry.City, entry.Lat, entry.Lon = city, loc.Lat, loc.Lon
 	}
-	respond(w, http.StatusOK, map[string]any{
-		"nodeId":    nodeID,
-		"country":   country,
-		"exitIp":    exitIP,
-		"colo":      colo,
-		"source":    "exit",
-		"checkedAt": ID(time.Now().UnixMilli()),
-		"cached":    false,
-		"ipFamily":  ipFamily(exitIP),
-	})
+	s.putCachedNodeLocation(int64(nodeID), entry)
+	answer(entry, false)
+}
+
+// validColo is the IATA code of a Cloudflare data centre, or "".
+func validColo(code string) string {
+	u := strings.ToUpper(strings.TrimSpace(code))
+	if len(u) == 3 && strings.Trim(u, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
+		return u
+	}
+	return ""
 }

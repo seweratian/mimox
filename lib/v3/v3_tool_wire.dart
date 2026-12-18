@@ -18,6 +18,26 @@ abstract interface class ToolApi {
     String? proxyName,
     bool refresh = false,
   });
+
+  /// Puts node [id] on the map by hand; null leaves it to what is found out.
+  Future<void> setNodePlace(String id, V3NodePlace? place);
+}
+
+/// Where the user put a node: a city, or without one the country's centre.
+class V3NodePlace {
+  const V3NodePlace(this.country, {this.city = '', this.lat = 0, this.lon = 0});
+  factory V3NodePlace.fromJson(Map<String, dynamic> j) => V3NodePlace(
+    _string(j['country']),
+    city: j['city'] == null ? '' : _string(j['city']),
+    lat: (j['lat'] as num?)?.toDouble() ?? 0,
+    lon: (j['lon'] as num?)?.toDouble() ?? 0,
+  );
+  final String country, city;
+  final double lat, lon;
+  Map<String, Object> toJson() => {
+    'country': country,
+    if (city.isNotEmpty) ...{'city': city, 'lat': lat, 'lon': lon},
+  };
 }
 
 class V3NodeLocation {
@@ -25,6 +45,9 @@ class V3NodeLocation {
     required this.country,
     this.exitIp = '',
     this.colo = '',
+    this.city = '',
+    this.lat = 0,
+    this.lon = 0,
     this.source = 'geoip',
     this.cached = false,
     this.checkedAt,
@@ -34,6 +57,9 @@ class V3NodeLocation {
     country: _string(j['country']).toUpperCase(),
     exitIp: j['exitIp'] == null ? '' : _string(j['exitIp']),
     colo: j['colo'] == null ? '' : _string(j['colo']).toUpperCase(),
+    city: j['city'] == null ? '' : _string(j['city']),
+    lat: (j['lat'] as num?)?.toDouble() ?? 0,
+    lon: (j['lon'] as num?)?.toDouble() ?? 0,
     source: j['source'] == null ? 'geoip' : _string(j['source']),
     cached: j['cached'] == true,
     checkedAt: _optInt(j['checkedAt'], 'checkedAt'),
@@ -45,6 +71,11 @@ class V3NodeLocation {
   /// IATA code of the Cloudflare data centre an exit probe reached (near the
   /// exit); empty for GeoIP lookups.
   final String colo;
+
+  /// The city a database gives the exit IP, and its place on the map; empty
+  /// when it does not say. A data centre's IP can be listed elsewhere.
+  final String city;
+  final double lat, lon;
   final String source;
   final bool cached;
 

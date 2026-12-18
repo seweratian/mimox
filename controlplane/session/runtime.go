@@ -146,6 +146,10 @@ func (c *Coordinator) HasActiveDeployment(id string, generation Counter) bool {
 		c.state.Active != nil && c.state.Active.ID == id
 }
 
-// ErrProbeChain reports a node behind a front proxy on a host that can only
-// probe a node by itself.
-var ErrProbeChain = errors.New("the node needs its front proxy")
+// ExitLocation is where the traffic of a node leaves, as Cloudflare sees it.
+// The city and coordinates are those its database gives the exit IP; both
+// coordinates are zero when unknown.
+type ExitLocation struct {
+	Country, IP, Colo, City string
+	Lat, Lon                float64
+}
