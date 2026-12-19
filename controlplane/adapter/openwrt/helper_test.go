@@ -3,6 +3,7 @@ package openwrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -162,7 +163,9 @@ func TestHelperRejectsMalformedRequests(t *testing.T) {
 		"unknown op":    `{"v":1,"op":"exec",` + valid + `}`,
 		"unknown field": `{"v":1,"op":"apply","script":"flush ruleset",` + valid + `}`,
 		"unsafe spec":   `{"v":1,"op":"apply",` + strings.Replace(valid, `"tproxyPort":0`, `"tproxyPort":1`, 1) + `}`,
-		"no newline":    `{"v":1,"op":"apply",` + valid + `}` + strings.Repeat(" ", maxHelperMessage),
+		// One byte too long: what the helper leaves unread could reset the
+		// connection before its reply arrives.
+		"no newline": fmt.Sprintf("%-*s", maxHelperMessage+1, `{"v":1,"op":"apply",`+valid+`}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn, err := net.Dial("tcp", address)
