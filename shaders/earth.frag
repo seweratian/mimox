@@ -83,7 +83,7 @@ void main() {
   // can fail to compile on Windows).
   // ---- outside the disc: thin atmosphere halo, brighter towards the sun
   if (r > 1.0) {
-    float h = smoothstep(1.10, 1.0, r);
+    float h = 1.0 - smoothstep(1.0, 1.10, r);
     vec2 dir = p / r;
     float lit = clamp(dot(dir, sunV.xy) * 0.7 + 0.5, 0.12, 1.0);
     vec3 c = vec3(0.36, 0.62, 1.0) * lit;
@@ -94,7 +94,7 @@ void main() {
     vec3 nV = vec3(p, sqrt(max(0.0, 1.0 - r * r)));
     vec3 n = toWorld(nV, cl, sl, cp, sp);
     float lat = asin(clamp(n.y, -1.0, 1.0));
-    float lon = atan(n.x, n.z);
+    float lon = (n.x == 0.0 && n.z == 0.0) ? 0.0 : atan(n.x, n.z);
     vec2 uv = vec2((lon + PI) / (2.0 * PI), (PI * 0.5 - lat) / PI);
 
     float du = abs(uv.x - 0.5);
@@ -144,7 +144,8 @@ void main() {
     float diff = pow(clamp(ndl, 0.0, 1.0), 0.55) * 1.05 + 0.10;
     vec3 col = surface * diff * dayAmt * (1.0 - 0.28 * cloud);
 
-    vec3 hv = normalize(sunV + vec3(0.0, 0.0, 1.0));
+    vec3 halfDir = sunV + vec3(0.0, 0.0, 1.0);
+    vec3 hv = halfDir * inversesqrt(max(dot(halfDir, halfDir), 1e-8));
     float spec = pow(max(dot(nV, hv), 0.0), 120.0) * w * dayAmt * (1.0 - cloud);
     col += vec3(1.0, 0.94, 0.85) * spec * 0.6;
 
