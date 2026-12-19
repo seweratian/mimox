@@ -68,7 +68,7 @@ var operationRoles = map[string]remote.Role{
 	"library.unpick": remote.Admin, "library.reorder": remote.Admin, "library.node": remote.Admin,
 	// These return or change secrets.
 	"profile.source": remote.Admin,
-	"node.detail": remote.Admin, "node.archive": remote.Admin, "node.delete": remote.Admin, "node.export": remote.Admin,
+	"node.detail":    remote.Admin, "node.archive": remote.Admin, "node.delete": remote.Admin, "node.export": remote.Admin,
 }
 
 // routeOperations names the operation of each remotely reachable route.
