@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/common.dart' show snack;
-import '../ui/earth/geo_place.dart';
 import '../ui/earth/geo_region.dart';
 import 'v3_client.dart' show V3NodeLocation, V3Preview;
 import 'v3_controller.dart';
@@ -12,29 +11,30 @@ enum ExitProbeScope {
   /// No country from any source.
   unrecognized,
 
-  /// A country, but no city from the name and no colo yet: a probe brings
-  /// the colo, and with it a city.
+  /// A country, but no city known: neither set by the user nor seen for the
+  /// exit IP. One in the name or a Cloudflare colo is only a guess.
   missingCity,
   all,
 }
 
 /// The nodes of [nodes] a batch probe of [scope] covers. Without [refresh],
 /// nodes that already have an exit result that is not stale are left out
-/// (for [ExitProbeScope.missingCity] they never have the colo it is after).
+/// (for [ExitProbeScope.missingCity] they never have the city it is after).
 List<String> exitProbeTargets(
   List<String> nodes,
   ExitProbeScope scope, {
   required bool refresh,
   required Region? Function(String) regionOf,
   required V3NodeLocation? Function(String) locationOf,
+  required bool Function(String) isPlaced,
 }) => [
   for (final n in nodes)
     if (switch (scope) {
           ExitProbeScope.unrecognized => regionOf(n) == null,
           ExitProbeScope.missingCity =>
             regionOf(n) != null &&
-                placeOf(n, regionOf(n)!.code) == null &&
-                (locationOf(n)?.colo ?? '').isEmpty,
+                !isPlaced(n) &&
+                (locationOf(n)?.city ?? '').isEmpty,
           ExitProbeScope.all => true,
         } &&
         (refresh ||
@@ -58,14 +58,12 @@ String exitProbeEstimate(int n) {
   ]);
 }
 
-/// How many nodes of [batch] got a location, how many failed, and how many
-/// this host cannot probe.
+/// How many nodes of [batch] got a location and how many failed.
 String exitBatchSummary(V3ExitBatch batch) {
-  final failed = batch.done - batch.found - batch.unsupported;
+  final failed = batch.done - batch.found;
   return [
     tr('已识别落地 {0}/{1} 个节点', [batch.found, batch.done]),
     if (failed > 0) tr('{0} 个检测失败', [failed]),
-    if (batch.unsupported > 0) tr('{0} 个带前置代理，本设备暂不支持检测', [batch.unsupported]),
   ].join(L10n.english ? ', ' : '，');
 }
 
@@ -166,6 +164,7 @@ Future<void> probeProfileExits(
     refresh: false,
     regionOf: regionOf,
     locationOf: (n) => null,
+    isPlaced: (n) => false,
   );
   if (names.isEmpty) {
     snack(context, tr('没有需要检测落地的节点'));

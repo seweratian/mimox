@@ -2,31 +2,71 @@ package tools
 
 import (
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/metacubex/mihomo/adapter"
 )
 
 // A proxy that cannot be built, and one that answers nothing, both -1.
-func TestDelaysFailures(t *testing.T) {
-	r := Call(Request{Method: "delay", URL: "http://127.0.0.1:1/", TimeoutMs: 1500, Proxies: []map[string]any{
+func TestDelayFailures(t *testing.T) {
+	proxies := []map[string]any{
 		{"name": "bad", "type": "nope"},
 		{"name": "dead", "type": "socks5", "server": "127.0.0.1", "port": 1},
-	}})
-	if r.Error != "" || r.Delays["bad"] != -1 || r.Delays["dead"] != -1 || len(r.Delays) != 2 {
-		t.Fatalf("%+v", r)
+		{"name": "fronted", "type": "direct", "dialer-proxy": "gone"},
+		{"name": "loop", "type": "direct", "dialer-proxy": "loop"},
+	}
+	for _, name := range []string{"bad", "dead", "fronted", "loop", "missing", ""} {
+		r := Call(Request{Method: "delay", URL: "http://127.0.0.1:1/", TimeoutMs: 1500, Target: name, Proxies: proxies})
+		if r.Error != "" || r.Delays[name] != -1 {
+			t.Fatalf("%q: %+v", name, r)
+		}
 	}
 }
 
-// A working proxy (a direct one, to a local server) gets its delay.
-func TestDelaysOK(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
-	defer srv.Close()
-	r := Call(Request{Method: "delay", URL: srv.URL, TimeoutMs: 3000, Proxies: []map[string]any{{"name": "d", "type": "direct"}}})
-	if r.Error != "" || r.Delays["d"] <= 0 {
+// connectProxy is an HTTP proxy that notes where it is asked to connect.
+func connectProxy(t *testing.T, seen *[]string) (spec map[string]any, addr string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*seen = append(*seen, r.Host)
+		up, err := net.Dial("tcp", r.Host)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		down, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			up.Close()
+			return
+		}
+		go func() { io.Copy(up, buf); up.Close() }()
+		io.Copy(down, up)
+		down.Close()
+	}))
+	t.Cleanup(srv.Close)
+	addr = srv.Listener.Addr().String()
+	return map[string]any{"type": "http", "server": "127.0.0.1", "port": float64(srv.Listener.Addr().(*net.TCPAddr).Port)}, addr
+}
+
+// The request goes to the front, from there to the node, and from there out.
+func TestDelayThroughAFront(t *testing.T) {
+	out := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	defer out.Close()
+	var atFront, atNode []string
+	front, _ := connectProxy(t, &atFront)
+	node, nodeAddr := connectProxy(t, &atNode)
+	front["name"], node["name"], node["dialer-proxy"] = "front", "node", "front"
+	r := Call(Request{Method: "delay", URL: out.URL, TimeoutMs: 3000, Target: "node", Proxies: []map[string]any{node, front}})
+	if r.Delays["node"] <= 0 {
 		t.Fatalf("%+v", r)
+	}
+	if len(atFront) == 0 || atFront[0] != nodeAddr || len(atNode) == 0 || atNode[0] != out.Listener.Addr().String() {
+		t.Fatalf("front %v, node %v", atFront, atNode)
 	}
 }
 
@@ -53,13 +93,20 @@ func TestDelaysJSONNumbers(t *testing.T) {
 	}
 }
 
-func TestParseCloudflareTrace(t *testing.T) {
-	c, ip, colo := ParseCloudflareTrace("fl=12f34\nh=www.cloudflare.com\nip=203.0.113.9\ncolo=nrt\nloc=jp\n")
-	if c != "JP" || ip != "203.0.113.9" || colo != "NRT" {
-		t.Fatalf("got country=%q ip=%q colo=%q", c, ip, colo)
+func TestParseExit(t *testing.T) {
+	h := http.Header{}
+	for k, v := range map[string]string{"cf-meta-ip": "203.0.113.9", "country": "BR", "colo": "GRU", "city": "S\xe3o Paulo", "latitude": "-23.5", "longitude": "-46.6"} {
+		h.Set(k, v)
 	}
-	c, ip, colo = ParseCloudflareTrace("ip=not-an-ip\nloc=XX\ncolo=N1T\n")
-	if c != "" || ip != "" || colo != "" {
-		t.Fatalf("expected invalid values ignored, got country=%q ip=%q colo=%q", c, ip, colo)
+	want := Response{Country: "BR", ExitIP: "203.0.113.9", Colo: "GRU", City: "São Paulo", Lat: -23.5, Lon: -46.6}
+	if r := parseExit(h, ""); !reflect.DeepEqual(r, want) {
+		t.Fatalf("%+v", r)
+	}
+	h.Set("latitude", "NaN")
+	if r := parseExit(h, ""); r.Lat != 0 || r.Lon != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r := parseExit(http.Header{}, "fl=12f34\nip=203.0.113.9\ncolo=NRT\nloc=JP\n"); !reflect.DeepEqual(r, Response{Country: "JP", ExitIP: "203.0.113.9", Colo: "NRT"}) {
+		t.Fatalf("%+v", r)
 	}
 }

@@ -119,7 +119,7 @@ func TestLibraryPicksOwnNodesAndSoloNodeCompile(t *testing.T) {
 		t.Fatalf("reordered library: %v", got)
 	}
 
-	// 仅导入: an own node outside the library still lists, and can be preferred without dropping existing picks.
+	// 仅导入: an own node outside the library still lists, and can run alone.
 	var alone struct {
 		NodeIDs []ID `json:"nodeIds"`
 	}
@@ -129,8 +129,8 @@ func TestLibraryPicksOwnNodesAndSoloNodeCompile(t *testing.T) {
 		t.Fatalf("library detail: %+v", d)
 	}
 	call(t, s, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": lib, "soloNode": alone.NodeIDs[0]}, http.StatusOK, nil)
-	if got := previewNames(t, s, lib); len(got) != 4 || got[0] != "Own2" || got[1] != "SubB" || got[2] != "Own1" || got[3] != "Own3" {
-		t.Fatalf("preferred node preserves library: %v", got)
+	if got := previewNames(t, s, lib); len(got) != 1 || got[0] != "Own3" {
+		t.Fatalf("a solo node runs alone: %v", got)
 	}
 	call(t, s, http.MethodGet, "/v1/profiles", nil, http.StatusOK, &list)
 	for _, p := range list {
@@ -151,6 +151,56 @@ func TestLibraryPicksOwnNodesAndSoloNodeCompile(t *testing.T) {
 	call(t, s, http.MethodPost, "/v1/library/picks/"+idText(subNodes[1].ID), nil, http.StatusMethodNotAllowed, nil)
 	if got := previewNames(t, s, lib); len(got) != 2 {
 		t.Fatalf("unpicked node still compiled: %v", got)
+	}
+}
+
+// A node picked in the library is saved as the exit of the whole library,
+// also while one own node runs alone and through nested groups.
+func TestSetExitSavesThePathThroughTheLibrary(t *testing.T) {
+	s, _ := openPersistenceServer(t)
+	var sub libraryProfile
+	call(t, s, http.MethodPost, "/v1/profiles/import", map[string]any{"name": "Airport", "content": []byte(`
+proxies: [{name: SubA, type: ss, server: a.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}]
+proxy-groups:
+  - {name: Main, type: select, proxies: [DIRECT, Region]}
+  - {name: Region, type: url-test, url: "http://u.invalid", interval: 300, proxies: [SubA]}
+rules: ["MATCH,Main"]
+`)}, http.StatusCreated, &sub)
+	var imported struct {
+		LibraryID ID   `json:"libraryId"`
+		NodeIDs   []ID `json:"nodeIds"`
+	}
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"pick": true,
+		"content": "ss://aes-128-gcm:synthetic@own1.invalid:8388#Own1\nss://aes-128-gcm:synthetic@own2.invalid:8388#Own2\n"}, http.StatusOK, &imported)
+	lib, own1, own2 := imported.LibraryID, imported.NodeIDs[0], imported.NodeIDs[1]
+	call(t, s, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": lib, "soloNode": own1, "ruleSource": "borrow:" + idText(sub.ID)}, http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/selections/exit", map[string]any{"profileId": lib, "nodeId": own2}, http.StatusOK, nil)
+	call(t, s, http.MethodPost, "/v1/selections/exit", map[string]any{"profileId": lib, "nodeId": detailOf(t, s, sub.ID).Nodes[0].ID}, http.StatusConflict, nil)
+
+	var plan struct {
+		Nodes      []struct{ Name string } `json:"nodes"`
+		Selections map[string]struct {
+			Member string `json:"member"`
+			Fixed  bool   `json:"fixed"`
+		} `json:"selections"`
+		PrimaryGroup string `json:"primaryGroup"`
+	}
+	preview := func() {
+		t.Helper()
+		plan.Selections, plan.Nodes = nil, nil
+		call(t, s, http.MethodPost, "/v1/compile/preview", map[string]any{"profileId": lib}, http.StatusOK, &plan)
+	}
+	if preview(); len(plan.Nodes) != 1 || plan.PrimaryGroup == "Main" || plan.Selections[plan.PrimaryGroup].Member != "Own1" {
+		t.Fatalf("alone: %+v", plan)
+	}
+	call(t, s, http.MethodPut, "/v1/settings", map[string]any{"ownNodeRules": "library"}, http.StatusOK, nil)
+	if preview(); len(plan.Nodes) != 1 || plan.PrimaryGroup != "Main" || plan.Selections["Region"].Member != "Own1" {
+		t.Fatalf("alone on the library's rules: %+v", plan)
+	}
+	call(t, s, http.MethodPut, "/v1/settings", map[string]any{"ownNodeRules": "template:none"}, http.StatusBadRequest, nil)
+	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":"`+idText(lib)+`","soloNode":null}`), http.StatusOK, nil)
+	if preview(); len(plan.Nodes) != 2 || plan.Selections["Main"].Member != "Region" || plan.Selections["Region"].Member != "Own2" || !plan.Selections["Region"].Fixed {
+		t.Fatalf("whole library: %+v", plan)
 	}
 }
 

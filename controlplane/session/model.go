@@ -137,19 +137,14 @@ func ProviderKey(kind, name string) string { return kind + ":" + name }
 
 // Candidate is a compiled plan and its input bindings, before host adaptation.
 type Candidate struct {
-	ProfileID     int64
-	PreferredNode string
-	// PreferredSelections are the compiler's choices that point the plan
-	// at PreferredNode; PreferredWarning says why it found none.
-	PreferredSelections map[string]SelectionIntent
-	PreferredWarning    *SelectionWarning
-	PrimaryGroup        string
-	GroupOrder          []string
-	Inbounds            Inbounds
-	PlanID              string
-	Plan, Bindings      map[string]any
-	Unbound             []string
-	Selections          map[string]SelectionIntent
+	ProfileID      int64
+	PrimaryGroup   string
+	GroupOrder     []string
+	Inbounds       Inbounds
+	PlanID         string
+	Plan, Bindings map[string]any
+	Unbound        []string
+	Selections     map[string]SelectionIntent
 	// Warnings are choices the compiler could not apply.
 	Warnings []SelectionWarning
 	Identity DeploymentIdentity
@@ -161,7 +156,6 @@ type Planner func(context.Context, int64) (Candidate, error)
 // Deployment is a private receipt for exact, restorable engine artifacts.
 // It is persisted by the session store and deliberately omitted from API views.
 type Deployment struct {
-	PreferredNode       string `json:"preferredNode,omitempty"`
 	HTTPPort            int    `json:"httpPort,omitempty"`
 	SocksPort           int    `json:"socksPort,omitempty"`
 	LANAddress          string `json:"lanAddress,omitempty"`

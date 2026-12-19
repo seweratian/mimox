@@ -3,12 +3,14 @@
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/earth/geo_region.dart';
 import 'v3_client.dart';
+import 'v3_home_model.dart';
 import 'v3_host_bridge.dart';
 
 /// Translate at render time so switching language also updates a visible error.
@@ -299,6 +301,14 @@ class V3Controller extends ChangeNotifier {
 
   V3Profile? get library => profiles.where((p) => p.isLibrary).firstOrNull;
 
+  /// The own node the library runs alone, when [p] is that library.
+  V3Node? soloNodeOf(V3Profile p) => !p.isLibrary || p.soloNode == null
+      ? null
+      : libraryDetail?.ownNodes.where((n) => n.id == p.soloNode).firstOrNull;
+
+  /// How [p] reads where the profile in use is named.
+  String nameInUse(V3Profile p) => soloNodeOf(p)?.label ?? p.name;
+
   /// Whether [p] has something to run: a library needs a member or a
   /// single own node; an empty library only holds rule choices.
   bool isRunnable(V3Profile p) =>
@@ -356,7 +366,7 @@ class V3Controller extends ChangeNotifier {
     final activeId = sessionSnapshot?.active?.profileId;
     if (activeId == null) return '';
     for (final p in profiles) {
-      if (p.id == activeId) return p.name;
+      if (p.id == activeId) return nameInUse(p);
     }
     return activeId;
   }
@@ -797,12 +807,10 @@ class V3Controller extends ChangeNotifier {
     String profileId, {
     bool? systemProxy,
     V3PrivilegedIntent? privileged,
-  }) {
-    return _guard(
-      () =>
-          _connect(profileId, systemProxy: systemProxy, privileged: privileged),
-    );
-  }
+  }) => _guard(() async {
+    await _connect(profileId, systemProxy: systemProxy, privileged: privileged);
+    _checkExit();
+  });
 
   /// A start carries the takeover chosen beforehand unless the caller
   /// names one; a switch keeps the running takeover.
@@ -838,7 +846,7 @@ class V3Controller extends ChangeNotifier {
 
   /// Tapping a profile card: switches to it while a deployment is live
   /// (also while it is being repaired); otherwise it becomes what the power
-  /// button starts. An own node changes the preferred exit while keeping library rules.
+  /// button starts. With [soloNode] the library runs that own node alone.
   Future<void> useProfile(String profileId, {String? soloNode}) =>
       _guard(() async {
         final p = profiles.where((x) => x.id == profileId).firstOrNull;
@@ -862,7 +870,44 @@ class V3Controller extends ChangeNotifier {
         preview = null;
         selectedProfileDetail = await api.profileDetail(profileId);
         await _loadPolicy();
+        _checkExit();
       });
+
+  /// Makes library node [nodeId] the exit of the whole library, on the
+  /// library's rules. Where the library is what runs, its groups change on
+  /// the engine only: the caller selects the node once this returns.
+  Future<void> useLibraryNode(String nodeId) => _guard(() async {
+    final lib = library;
+    if (lib == null) return;
+    final running = sessionSnapshot?.active?.profileId == lib.id;
+    final alone = lib.soloNode != null;
+    if (!running) await (api as V3PolicyApi).rememberExit(lib.id, nodeId);
+    if (alone) {
+      await api.updateProfile(lib.id, {'soloNode': null});
+      await _loadProfiles();
+    }
+    if (!live) {
+      await _rememberLastProfile(lib.id);
+    } else if (!running || alone) {
+      await _connect(lib.id);
+    }
+    selectedProfileId = lib.id;
+    preview = null;
+    selectedProfileDetail = await api.profileDetail(lib.id);
+    await _loadPolicy();
+  });
+
+  /// The rules an own node run alone uses: a built-in template, or `library`
+  /// for the library's. Null when the daemon has no such setting.
+  String? get ownNodeRules => managedSettings['ownNodeRules'] as String?;
+
+  Future<void> setOwnNodeRules(String rules) => _guard(() async {
+    managedSettings = await api.updateSettings({'ownNodeRules': rules});
+    final lib = library;
+    if (lib?.soloNode == null) return;
+    if (sessionSnapshot?.active?.profileId == lib!.id) await _connect(lib.id);
+    await _loadPolicy();
+  });
 
   /// Makes the node library if there is none yet and shows it, so its
   /// rule source can be set before it has nodes. It is not selected: an
@@ -1122,6 +1167,7 @@ class V3Controller extends ChangeNotifier {
 
   void _cancelProbes() {
     testing.clear();
+    _failed.clear();
     while (_pendingProbes.isNotEmpty) {
       _pendingProbes.removeFirst().done.complete();
     }
@@ -1144,6 +1190,7 @@ class V3Controller extends ChangeNotifier {
           job.done.complete();
           _pumpProbes();
           _notify();
+          if (_inFlight == 0) unawaited(_tryFailedOnXray());
         }),
       );
     }
@@ -1172,6 +1219,7 @@ class V3Controller extends ChangeNotifier {
         }
         if (_disposed || deployment != _probeTarget) return;
         delays[name] = null;
+        _failed.add(name);
         if (!e.code.startsWith('Probe') && e.code != 'RuntimeQueryFailed') {
           lastError = _describe(e);
         }
@@ -1183,6 +1231,89 @@ class V3Controller extends ChangeNotifier {
         return;
       }
     }
+  }
+
+  /// Things MimoX did on its own that the user should hear about.
+  Stream<String> get notices => _notices.stream;
+  final _notices = StreamController<String>.broadcast();
+
+  /// Tests the node in use right after a connect, so that one mihomo cannot
+  /// reach is noticed, and tried on Xray, without the user testing it.
+  void _checkExit() {
+    final name = serving && supports('node.tryXray') ? exitNode : null;
+    if (name != null && (policy?.nodeIds.containsKey(name) ?? false)) {
+      unawaited(testDelay(name));
+    }
+  }
+
+  /// Nodes that failed since the last trial.
+  final _failed = <String>{};
+  bool _tryingXray = false;
+
+  /// Has the daemon try the nodes that just failed on Xray. Where the node
+  /// in use moved, the session restarts on it: nothing works through it
+  /// anyway. Any other waits for the next connect.
+  Future<void> _tryFailedOnXray() async {
+    final plan = policy;
+    if (_tryingXray || _failed.isEmpty || plan == null) return;
+    final target = _probeTarget;
+    final left = Queue.of([
+      for (final name in _failed)
+        if (plan.nodeIds[name] case final id?) (name, id),
+    ]);
+    _failed.clear();
+    if (!supports('node.tryXray') || left.isEmpty) return;
+    final moved = <String, int>{};
+    Future<void> worker() async {
+      while (left.isNotEmpty && target == _probeTarget && !_disposed) {
+        final (name, id) = left.removeFirst();
+        try {
+          final ms = await (api as V3PolicyApi).tryXray(plan.profileId, id);
+          if (ms != null) moved[name] = ms;
+        } on V3ApiException {
+          // Not tried: the next failed test asks again.
+        }
+      }
+    }
+
+    _tryingXray = true;
+    try {
+      await Future.wait([
+        for (var i = 0; i < min(4, _probeLimit); i++) worker(),
+      ]);
+    } finally {
+      _tryingXray = false;
+    }
+    if (moved.isEmpty || _disposed) return;
+    if (live) {
+      final exit = exitNode;
+      final restart =
+          target == _probeTarget && !busy && moved.containsKey(exit);
+      if (restart) {
+        await _guard(() async {
+          await _connect(plan.profileId);
+          await _loadPolicy();
+        });
+        unawaited(testDelay(exit!));
+      }
+      for (final name in moved.keys) {
+        _notices.add(
+          restart && name == exit
+              ? tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', [name])
+              : tr('「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', [name]),
+        );
+      }
+      return;
+    }
+    for (final name in moved.keys) {
+      _notices.add(tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', [name]));
+    }
+    if (target != _probeTarget) return;
+    // The plan is new only in who runs these nodes: the other results hold.
+    final results = {...delays, ...moved};
+    await _loadPolicy();
+    if (policy?.profileId == plan.profileId) delays.addAll(results);
+    _notify();
   }
 
   Future<void> testBatch(Iterable<String> names) =>
@@ -1215,9 +1346,27 @@ class V3Controller extends ChangeNotifier {
   /// Whether an exit probe of [name] is running.
   bool isLocating(String name) => _locating.contains(policy?.nodeIds[name]);
 
-  /// Resolved region code for [name]: verified real-exit probe wins over
-  /// node name, which in turn wins over an offline entry-IP GeoIP fallback.
+  /// Where the user put [name] on the map; null leaves it to MimoX.
+  V3NodePlace? placeSetOf(String name) {
+    final places = managedSettings['nodePlaces'];
+    final place = places is Map ? places[policy?.nodeIds[name]] : null;
+    return place is Map<String, dynamic> ? V3NodePlace.fromJson(place) : null;
+  }
+
+  Future<void> setNodePlace(String name, V3NodePlace? place) =>
+      _guard(() async {
+        final id = policy?.nodeIds[name];
+        if (id == null) return;
+        await api.setNodePlace(id, place);
+        await _loadSettings();
+      });
+
+  /// Resolved region code for [name]: the user's word wins over a verified
+  /// real-exit probe, that over the node name, which in turn wins over an
+  /// offline entry-IP GeoIP fallback.
   Region? resolvedRegionOf(String name) {
+    final set = regionByCode[placeSetOf(name)?.country];
+    if (set != null) return set;
     final loc = locationOf(name);
     if (loc != null && loc.isExit) {
       final exitRegion = regionByCode[loc.country];
@@ -1320,7 +1469,7 @@ class V3Controller extends ChangeNotifier {
       // Only auto-locate nodes whose name does not specify a region.
       final unrecognized = [
         for (final name in plan.nodeIds.keys)
-          if (regionOf(name) == null) name,
+          if (regionOf(name) == null && placeSetOf(name) == null) name,
       ];
       if (unrecognized.isEmpty) return;
 
@@ -1487,11 +1636,8 @@ class V3Controller extends ChangeNotifier {
             batch.found++;
             if (!_disposed) _locations[id] = loc;
           }
-        } catch (e) {
+        } catch (_) {
           // A node that cannot be probed keeps what it had.
-          if (e is V3ApiException && e.probeChainUnsupported) {
-            batch.unsupported++;
-          }
         } finally {
           _locating.remove(id);
         }
@@ -2062,6 +2208,7 @@ class V3Controller extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_notices.close());
     _cancelProbes();
     _timer?.cancel();
     _telemetryTimer?.cancel();
@@ -2077,8 +2224,5 @@ class V3ExitBatch {
   final int total;
   int done = 0;
   int found = 0;
-
-  /// Nodes behind a front proxy on a host that cannot probe those.
-  int unsupported = 0;
   bool stopped = false;
 }

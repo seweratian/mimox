@@ -55,16 +55,23 @@ backup_dir() {
 	[ ! -L "$BACKUP_FILE" ] || fail "$BACKUP_FILE is a symbolic link"
 }
 
+# one_line refuses a line break: grep, which the checks below use, looks at
+# each line on its own.
+one_line() {
+	case "$1" in *"
+"*) return 1 ;; esac
+}
+
 is_id() {
-	echo "$1" | grep -Eqx '[1-9][0-9]{0,18}'
+	one_line "$1" && echo "$1" | grep -Eqx '[1-9][0-9]{0,18}'
 }
 
 is_name() {
-	[ -n "$1" ] && [ "${#1}" -le 256 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
+	one_line "$1" && [ -n "$1" ] && [ "${#1}" -le 256 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
 }
 
 is_url() {
-	[ "${#1}" -le 4096 ] && echo "$1" | grep -Eqx 'https?://[^[:space:][:cntrl:]]+'
+	one_line "$1" && [ "${#1}" -le 4096 ] && echo "$1" | grep -Eqx 'https?://[^[:space:][:cntrl:]]+'
 }
 
 is_role() {
@@ -73,19 +80,27 @@ is_role() {
 }
 
 is_label() {
-	[ -n "$1" ] && [ "${#1}" -le 64 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
+	one_line "$1" && [ -n "$1" ] && [ "${#1}" -le 64 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
 }
 
 is_addr() {
-	[ "${#1}" -le 255 ] && echo "$1" | grep -Eqx '([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}'
+	one_line "$1" && [ "${#1}" -le 255 ] && echo "$1" | grep -Eqx '([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}'
+}
+
+is_country() {
+	one_line "$1" && echo "$1" | grep -Eqx '[A-Z]{2}'
+}
+
+is_degrees() {
+	one_line "$1" && echo "$1" | grep -Eqx -e '-?[0-9]{1,3}(\.[0-9]{1,12})?'
 }
 
 is_token_id() {
-	echo "$1" | grep -Eqx '[0-9a-f]{16}'
+	one_line "$1" && echo "$1" | grep -Eqx '[0-9a-f]{16}'
 }
 
 is_passphrase() {
-	[ "${#1}" -le 1024 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
+	one_line "$1" && [ "${#1}" -le 1024 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
 }
 
 case "$1" in
@@ -108,6 +123,10 @@ list)
 		"gateway_repair": { "action": "str" },
 		"detail": { "profile": "str" },
 		"archive": { "node": "str" },
+		"solo": { "profile": "str", "node": "str" },
+		"place": { "node": "str", "country": "str", "city": "str", "lat": "str", "lon": "str" },
+		"locate": { "profile": "str", "node": "str", "refresh": false },
+		"try_xray": { "profile": "str", "node": "str" },
 		"settings": {},
 		"settings_set": { "patch": "str" },
 		"backup_prepare": {},
@@ -198,6 +217,48 @@ call)
 		json_get_var node node
 		is_id "$node" || fail "invalid node id"
 		ctl node archive "$node"
+		;;
+	solo)
+		json_get_var profile profile
+		json_get_var node node
+		is_id "$profile" || fail "invalid profile id"
+		[ "$node" = off ] || is_id "$node" || fail "node must be a node id or off"
+		ctl profile solo "$profile" "$node"
+		;;
+	place)
+		json_get_var node node
+		json_get_var country country
+		json_get_var city city
+		json_get_var lat lat
+		json_get_var lon lon
+		is_id "$node" || fail "invalid node id"
+		if [ "$country" = auto ]; then
+			ctl node place "$node" auto
+		elif ! is_country "$country"; then
+			fail "country must be auto or a two-letter code"
+		elif [ -z "$city" ]; then
+			ctl node place "$node" "$country"
+		else
+			is_name "$city" && is_degrees "$lat" && is_degrees "$lon" || fail "a city needs a name and its coordinates"
+			ctl node place "$node" "$country" "$city" "$lat" "$lon"
+		fi
+		;;
+	locate)
+		json_get_var profile profile
+		json_get_var node node
+		json_get_var refresh refresh
+		is_id "$profile" && is_id "$node" || fail "invalid profile or node id"
+		if [ "$refresh" = 1 ]; then
+			ctl node locate "$profile" "$node" --refresh
+		else
+			ctl node locate "$profile" "$node"
+		fi
+		;;
+	try_xray)
+		json_get_var profile profile
+		json_get_var node node
+		is_id "$profile" && is_id "$node" || fail "invalid profile or node id"
+		ctl node try-xray "$profile" "$node"
 		;;
 	settings) ctl settings get ;;
 	settings_set)

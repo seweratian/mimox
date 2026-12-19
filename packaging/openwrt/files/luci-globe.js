@@ -385,4 +385,4 @@ function create(canvas, onPick) {
 	};
 }
 
-return baseclass.extend({ regions: byCode, regionOf: regionOf, create: create });
+return baseclass.extend({ regions: byCode, cities: earth.cities, regionOf: regionOf, create: create });

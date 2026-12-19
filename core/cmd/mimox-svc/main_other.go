@@ -1,6 +1,6 @@
-//go:build !windows
+//go:build !windows && !linux && !darwin
 
-// Command mimox-svc is Windows only for now (SPEC §6.5.8: macOS / Linux later).
+// Command mimox-svc runs on Windows, Linux and macOS.
 package main
 
 import (
@@ -9,6 +9,6 @@ import (
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "mimox-svc: Windows only for now")
+	fmt.Fprintln(os.Stderr, "mimox-svc: not available on this system")
 	os.Exit(1)
 }

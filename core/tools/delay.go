@@ -3,52 +3,25 @@ package tools
 import (
 	"context"
 	"math"
-	"sync"
 	"time"
-
-	"github.com/metacubex/mihomo/adapter"
 )
 
-// Delays tests proxies without a running core (SPEC F-PRX-3 while
-// disconnected): each one is built on its own from its mihomo spec and
-// fetches [url] once. A proxy that cannot be built or does not answer in
-// time gets -1. Proxies that need the running core (the Xray plugin, chains
-// through other proxies) fail here and get -1 too; the app leaves those
-// untested instead of sending them.
-func Delays(proxies []map[string]any, url string, timeout time.Duration, concurrency int) map[string]int {
-	if concurrency < 1 {
-		concurrency = 8
+// Delay tests proxy target without a running core (SPEC F-PRX-3 while
+// disconnected): it is built with its fronts from their mihomo specs and
+// fetches url once. A proxy that cannot be built or does not answer in time
+// gets -1.
+func Delay(proxies []map[string]any, target, url string, timeout time.Duration) int {
+	p, closeAll, err := build(proxies, target)
+	if err != nil {
+		return -1
 	}
-	out := make(map[string]int, len(proxies))
-	var mu sync.Mutex
-	sem := make(chan struct{}, concurrency)
-	var wg sync.WaitGroup
-	for _, m := range proxies {
-		name, _ := m["name"].(string)
-		if name == "" {
-			continue
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(name string, m map[string]any) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			d := -1
-			if p, err := adapter.ParseProxy(wholeNumbersToInt(m).(map[string]any)); err == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), timeout)
-				if t, err := p.URLTest(ctx, url, nil); err == nil && t > 0 {
-					d = int(t)
-				}
-				cancel()
-				p.Close()
-			}
-			mu.Lock()
-			out[name] = d
-			mu.Unlock()
-		}(name, m)
+	defer closeAll()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if ms, err := p.URLTest(ctx, url, nil); err == nil && ms > 0 {
+		return int(ms)
 	}
-	wg.Wait()
-	return out
+	return -1
 }
 
 // wholeNumbersToInt turns the float64s that encoding/json makes of every

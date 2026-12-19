@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,14 @@ import (
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/hub/executor"
 )
+
+// exe is the file name of one of MimoX's own programs on this system.
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
 
 func okReq() TunRequest {
 	return TunRequest{
@@ -39,7 +48,7 @@ func TestBuildTunConfig(t *testing.T) {
 	if err := yaml.Unmarshal(b, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Tun["enable"] != true || cfg.Tun["auto-route"] != true {
+	if cfg.Tun["enable"] != true || cfg.Tun["auto-route"] != true || cfg.Tun["dns-mode"] != "hijack" {
 		t.Fatalf("tun %v", cfg.Tun)
 	}
 	// One proxy for the core, one per distinct listener port.
@@ -52,8 +61,8 @@ func TestBuildTunConfig(t *testing.T) {
 		}
 	}
 	want := []string{
-		"PROCESS-NAME,mimox-core.exe,DIRECT", "PROCESS-NAME,xray.exe,DIRECT", "PROCESS-NAME,mimox.exe,DIRECT", "PROCESS-NAME,mimox-svc.exe,DIRECT",
-		"PROCESS-NAME,mihomo.exe,DIRECT", "PROCESS-NAME,mimoxd.exe,DIRECT",
+		"PROCESS-NAME," + exe("mimox-core") + ",DIRECT", "PROCESS-NAME," + exe("xray") + ",DIRECT", "PROCESS-NAME," + exe("mimox") + ",DIRECT", "PROCESS-NAME," + exe("mimox-svc") + ",DIRECT",
+		"PROCESS-NAME," + exe("mihomo") + ",DIRECT", "PROCESS-NAME," + exe("mimoxd") + ",DIRECT",
 		"PROCESS-NAME,Game.exe,core-40001",
 		`PROCESS-PATH-WILDCARD,C:\Games\*\launcher.exe,core-40001`,
 		"PROCESS-NAME,updater.exe,DIRECT",
@@ -95,8 +104,8 @@ func TestBuildTunConfigAlwaysExemptsV3SelfPrograms(t *testing.T) {
 	if wildcardIdx < 0 {
 		t.Fatalf("missing wildcard rule: %v", cfg.Rules)
 	}
-	for _, exe := range []string{"mihomo.exe", "mimoxd.exe", "xray.exe", "mimox.exe", "mimox-core.exe", "mimox-svc.exe"} {
-		wantRule := "PROCESS-NAME," + exe + ",DIRECT"
+	for _, name := range []string{"mihomo", "mimoxd", "xray", "mimox", "mimox-core", "mimox-svc"} {
+		wantRule := "PROCESS-NAME," + exe(name) + ",DIRECT"
 		idx := -1
 		for i, r := range cfg.Rules {
 			if r == wantRule {

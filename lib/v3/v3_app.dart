@@ -20,6 +20,7 @@ import 'v3_compact.dart';
 import 'v3_daemon_process.dart';
 import 'v3_deep_link.dart';
 import 'v3_desktop_shell.dart';
+import 'v3_linux_desktop.dart';
 import 'v3_home_shell.dart';
 import 'v3_home_page.dart';
 import 'v3_host_bridge.dart';
@@ -134,9 +135,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
 
   bool get _shouldUseDesktopShell =>
       widget.enableDesktopShell ??
-      (V3DesktopShell.supported &&
-          !widget.attachOnly &&
-          !Platform.environment.containsKey('FLUTTER_TEST'));
+      (V3DesktopShell.integrated && !widget.attachOnly);
 
   @override
   void initState() {
@@ -173,10 +172,15 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
             if (initial != null) _onLink(initial);
           }),
     );
-    if (!widget.attachOnly && V3UrlSchemes.supported) {
-      unawaited(
-        const V3UrlSchemes().ensureRegistered(Platform.resolvedExecutable),
-      );
+    if (!widget.attachOnly && V3DesktopShell.integrated) {
+      // macOS reads mimox:// from the app's Info.plist. Declaring clash://
+      // there could take it from another client, so it is left out.
+      final exe = Platform.resolvedExecutable;
+      if (Platform.isWindows) {
+        unawaited(const V3UrlSchemes().ensureRegistered(exe));
+      } else if (Platform.isLinux) {
+        unawaited(LinuxUrlSchemes().ensureRegistered(exe));
+      }
     }
     unawaited(_connect());
     unawaited(_loadDevices());
@@ -447,12 +451,12 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
         space: prefs.space,
         accent: prefs.dynamicColor ? _accent?.dark : null,
       ),
-      // Windows: MimoX's own title bar over the pages, while the shell has
+      // Desktop: MimoX's own title bar over the pages, while the shell has
       // hidden the system's.
       builder: (context, child) => DesktopFrame(
         enabled: shell != null,
         onClose: () => shell?.requestClose(),
-        child: shell != null && controller != null && V3UrlSchemes.supported
+        child: shell != null && controller != null && V3DesktopShell.integrated
             ? CompactSwitch(
                 key: ObjectKey(_remoteController ?? controller),
                 compact: (_) =>

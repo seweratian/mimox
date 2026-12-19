@@ -181,9 +181,28 @@ ThemeData buildMimoTheme(
     // the system's CJK fallback) draws a number of Chinese characters with
     // the wrong glyph forms.
     fontFamily: Platform.isWindows ? 'Microsoft YaHei UI' : null,
+    // macOS and Linux keep their own UI font, but Chinese must not fall back
+    // to a Japanese one.
     fontFamilyFallback: Platform.isWindows
         ? const ['Microsoft YaHei', 'Segoe UI', 'Segoe UI Emoji']
+        : Platform.isMacOS
+        ? const ['PingFang SC']
+        : Platform.isLinux
+        ? const [
+            'Ubuntu',
+            'Cantarell',
+            'Noto Sans',
+            'Noto Sans CJK SC',
+            'Noto Sans SC',
+            'Source Han Sans SC',
+            'WenQuanYi Micro Hei',
+          ]
         : null,
+  );
+  // These styles replace the inherited one whole, so they name the font too.
+  final font = TextStyle(
+    fontFamily: t.textTheme.bodyMedium!.fontFamily,
+    fontFamilyFallback: t.textTheme.bodyMedium!.fontFamilyFallback,
   );
   return t.copyWith(
     // Every pushed page: the same rise-and-fade on all platforms (the
@@ -231,7 +250,7 @@ ThemeData buildMimoTheme(
       elevation: 0,
       centerTitle: false,
       foregroundColor: text,
-      titleTextStyle: TextStyle(
+      titleTextStyle: font.copyWith(
         fontSize: 20,
         fontWeight: FontWeight.w700,
         color: text,
@@ -252,7 +271,7 @@ ThemeData buildMimoTheme(
       iconColor: muted,
       shape: round,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      subtitleTextStyle: TextStyle(color: muted, fontSize: 12.5),
+      subtitleTextStyle: font.copyWith(color: muted, fontSize: 12.5),
     ),
     expansionTileTheme: ExpansionTileThemeData(
       shape: round,
@@ -348,7 +367,7 @@ ThemeData buildMimoTheme(
         borderRadius: BorderRadius.circular(kRadiusSmall),
       ),
       backgroundColor: dark ? panelHigh : const Color(0xFF1B2140),
-      contentTextStyle: const TextStyle(color: Colors.white),
+      contentTextStyle: font.copyWith(color: Colors.white),
     ),
     tabBarTheme: TabBarThemeData(
       dividerColor: Colors.transparent,

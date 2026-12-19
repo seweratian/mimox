@@ -5,9 +5,8 @@
 **3.0.0 发行范围**
 
 - **正式发行**：Windows（x64）；Android（arm64-v8a、armeabi-v7a、x86_64）；OpenWrt（x86_64 与指定的一款 ARM64 机型）。
-- **不随 3.0.0 发行**（实验性控制面／CLI 预览，目标 3.1+）：
-  - macOS：尚无 Flutter runner、签名、公证与安装包。
-  - Linux 桌面 GUI：尚无 Flutter runner。Linux 无头控制面（`mimoxd`／`mimoxctl`）与 CI 端到端仍持续验证。
+- **暂定，暂不发布**：macOS 桌面版。代码和 CI 作业保留，问题只记录在 [macOS 已知问题](MACOS-KNOWN-ISSUES.md)，不修复。
+- **不随 3.0.0 发行**：Linux 桌面版。代码、安装包和 CI 作业已有，真机签收（第 5b 节）之前只出测试包。Linux 无头控制面（`mimoxd`／`mimoxctl`）与 CI 端到端仍持续验证。
 
 V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/`、`lib/domain/`、`lib/m0/` 与旧页面），也移除了 `--dart-define=MIMOX_V3_DAEMON=false` 回退开关；应用只有 V3 入口。架构依据见[五平台架构设计书](ARCHITECTURE.md)、[运行时契约](architecture/runtime-contract.md)与[原版内核契约](architecture/upstream-engines.md)。
 
@@ -19,8 +18,8 @@ V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/
 |---|---|---|---|---|
 | Windows | 正式发行（x64） | 控制面 vet、darwin/arm64 vet、android/arm64 vet、无 cgo 单测（`go-controlplane`，windows-latest）；core 的 `engine`、`tools`、`xrayplug`、`svc`、`procmatch`、`sysproxy` vet 与单测，`cmd/mimox-core` vet；`proxifier`、`cmd/mimox-setup` vet 与单测；`cmd/mimox-svc` 按发布标签 vet 与构建；`cmd/mimox-setup` 构建（`go-core`，windows-latest） | 安装、升级、卸载；系统代理接管与恢复；`mimox-svc` v6 TUN／进程代理；托盘与退出；`mimox://`、`clash://` 协议 | `mimox-svc` 须为 v6；旧 UI 不能驱动 v6 服务的 TUN（见第 3 节）；`mimox-svc` 只面向单交互桌面用户（见第 4 节） |
 | Android | 正式发行（arm64-v8a、armeabi-v7a、x86_64） | Kotlin 编译与 JVM 单测（`android-kotlin`，ubuntu-latest）；控制面 android/arm64 vet（`go-controlplane`） | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
-| Linux | 无头控制面预览；桌面 GUI 3.1+ | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，`sysproxy`、`xrayplug` 竞态测试，`engine` 的 M2-ENG-01 路径与 WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；真实 Xray 验收，不允许跳过（`xray-real`） | GNOME／KDE 系统代理接管；桌面运行 | 无图形会话或会话总线时只提供本地代理端口 |
-| macOS | 实验性预览，3.1+ | 控制面 darwin/arm64 vet（`go-controlplane`）；`mimoxd`／`mimoxctl` darwin/arm64 交叉编译（`go-controlplane-cross`） | 全部运行行为 | 尚无签名、公证或安装包 |
+| Linux | 桌面版测试包与无头控制面，不随 3.0.0 发行 | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，`sysproxy`、`xrayplug` 竞态测试，`engine` 的 M2-ENG-01 路径与 WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；真实 Xray 验收，不允许跳过（`xray-real`）；`.deb` 打包、安装、启动、真实 TUN、卸载（`desktop`，ubuntu-22.04） | 第 5b 节 | 无图形会话或会话总线时只提供本地代理端口 |
+| macOS | 暂定，暂不发布（Apple 芯片） | 控制面 darwin/arm64 vet（`go-controlplane`）；`mimoxd`／`mimoxctl` darwin/arm64 交叉编译（`go-controlplane-cross`）；`.dmg` 打包、安装、启动、真实 TUN、卸载（`desktop`，macos-15） | 恢复后再做第 5b 节 | 见 [macOS 已知问题](MACOS-KNOWN-ISSUES.md) |
 | 共享界面（Dart） | 随发行平台 | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `v3_daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
 | OpenWrt | 正式发行（x86_64、指定 ARM64 机型） | `packaging/openwrt/check.sh`：脚本语法、ACL JSON 与备份暂存路径校验、linux amd64／arm64 构建；私有网络命名空间内真实 nftables 规则（`openwrt-packaging`，ubuntu-latest） | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
 
@@ -94,16 +93,17 @@ keytool -genkeypair -v -keystore mimox-release.jks -keyalg RSA -keysize 4096 -va
 
 改动 JNI 签名后须重编所有 ABI 的 `libmimox_controlplane.so`，避免旧库被打进 APK。
 
-### Linux 与 macOS（实验性，不随 3.0.0 发行）
+### Linux 与 macOS
+
+在对应的系统上运行（需要 Flutter、Go、git、jq；Linux 另需 `clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev`）：
 
 ```sh
-cd controlplane
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o ../build/v3/ ./cmd/mimoxd ./cmd/mimoxctl
-# macOS：GOOS=darwin GOARCH=arm64
-cd .. && flutter run -d linux   # 或 -d macos
+bash tools/package_desktop.sh   # 产物在 build/dist
 ```
 
-`build/v3/` 里还需放入按清单构建的 `mihomo`、`xray`，或设置 `MIMOX_MIHOMO_BIN`／`MIMOX_XRAY_BIN`。
+Linux 得到 `.tar.gz` 与 `.deb`，macOS 得到 `.dmg`（仅 Apple 芯片）。两个内核按清单固定的提交构建，或取自 `MIMOX_MIHOMO_BIN`／`MIMOX_XRAY_BIN`，SHA-256 与清单不符即失败。CI 的 `desktop` 作业打包后会安装、启动应用、用真实 mihomo 跑一次 TUN 再卸载，并留下安装包和截图。
+
+macOS 包只有 ad hoc 签名，没有公证。用 Developer ID 签名时内核文件也要重签，哈希随之改变，`InstalledVersions` 会把它们认成未验证；拿到账号后先解决这一点。
 
 ### OpenWrt
 
@@ -168,6 +168,25 @@ mimoxctl remote pair --role operator --name "test phone"
 
 签收人／日期：________
 
+## 5b. Linux 与 macOS 真机签收
+
+macOS 为暂定平台，其中的 macOS 项等恢复后再签收。
+
+记录系统版本、桌面环境（GNOME／KDE，X11／Wayland）、安装包版本与 SHA-256：________
+
+- [ ] 安装、首次启动；macOS 在「隐私与安全性」放行后能打开
+- [ ] 自绘标题栏：拖动、双击、最大化、最小化、关闭；缩小进入简洁卡片，拉大后恢复；macOS 上没有多出系统自带的三个按钮
+- [ ] 中文字形正确；高分屏清晰
+- [ ] 托盘图标、菜单切换、关闭到托盘、再次启动时唤出窗口
+- [ ] 开机启动：开启后重新登录，应用在托盘里；关闭后不再启动
+- [ ] `mimox://` 链接与拖入文件能导入；装有其他 Clash 客户端时 `clash://` 不被抢占（Linux 查询后才注册，macOS 不注册）
+- [ ] 系统代理：开启后浏览器生效，退出后恢复原值（GNOME、KDE、macOS 分别测）
+- [ ] 应用内安装 `mimox-svc`（系统弹出授权）；TUN 开启与关闭；DNS 恢复；按程序分流；卸载
+- [ ] TUN 开启时睡眠唤醒、切换 Wi-Fi 后流量恢复
+- [ ] 程序选择器：已安装与正在运行的程序
+
+签收人／日期：________
+
 ## 6. OpenWrt 远程控制签收
 
 记录路由器型号、OpenWrt 版本、包版本；客户端平台与版本：________
@@ -206,6 +225,7 @@ mimoxctl remote pair --role operator --name "test phone"
 - [ ] `auto_reconnect=1`：先断开再重启，开机后保持空闲
 - [ ] `auto_reconnect=1`：恢复一份备份（资料代次变化）后重启，保持空闲并在日志说明原因
 - [ ] `auto_reconnect=1`：断网且无缓存时重启，日志说明启动失败，LuCI 与 `mimoxctl` 照常可用；联网后手动连接成功
+- [ ] 全屏面板：一个节点「检测落地」后地球上的位置更新，手动改位置与恢复自动生效；单独使用一个自建节点后连接正常；mihomo 连不上、Xray 能通的节点测速后自动换 Xray
 - [ ] `opkg remove mimox-gateway` 后表被删除、`gateway_enabled` 被置 0，`mimoxd` 以无接管模式继续运行
 
 签收人／日期：________

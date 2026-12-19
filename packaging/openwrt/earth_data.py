@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Prints files/luci-earth.js from the app's globe sources.
 
-The land outline and the region rules have one source, lib/ui/earth/*.dart.
+The land outline, the region rules and the cities have one source,
+lib/ui/earth/*.dart.
 After changing them run, from the repository root:
 
   python3 packaging/openwrt/earth_data.py > packaging/openwrt/files/luci-earth.js
@@ -44,6 +45,13 @@ for body in re.split(r"\n  Region\(", source)[1:]:
 
     regions.append([code, zh, en, number(lat), number(lon), words("zhWords"), words("enWords"), words("codes")])
 
+source = read("geo_place.dart").split("const places = <Place>[", 1)[1].split("\n];", 1)[0]
+cities = []
+for body in re.split(r"\n  Place\(", source)[1:]:
+    code, lat, lon = re.match(r"\s*'(\w\w)',\s*(-?[\d.]+),\s*(-?[\d.]+),", body).groups()
+    zh, en = (re.search(field + r": \['([^']*)'", body).group(1) for field in ("zh", "en"))
+    cities.append([code, number(lat), number(lon), zh, re.sub(r"\b[a-z]", lambda m: m.group().upper(), en)])
+
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 print("""'use strict';
 'require baseclass';
@@ -60,5 +68,9 @@ var land = [
 var regions = [
 %s
 ];
+// cities: country code, latitude, longitude, Chinese name, English name.
+var cities = [
+%s
+];
 
-return baseclass.extend({ land: land, regions: regions });""" % (dump(land), dump(regions)))
+return baseclass.extend({ land: land, regions: regions, cities: cities });""" % (dump(land), dump(regions), dump(cities)))

@@ -18,9 +18,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"unsafe"
 
 	"github.com/seweratian/mimox/controlplane/adapter/androidhost"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/api"
 )
 
@@ -116,8 +118,9 @@ func (h jniHost) SetMode(_ context.Context, id, mode string) error {
 	return err
 }
 
-func (h jniHost) Probe(input, output, xray, port string) error {
-	_, err := h.call("probe", map[string]string{"input": input, "output": output, "xray": xray, "port": port})
+func (h jniHost) Probe(input, output, xray string, socks shared.SOCKSEndpoint) error {
+	_, err := h.call("probe", map[string]string{"input": input, "output": output, "xray": xray,
+		"port": strconv.Itoa(socks.Port), "user": socks.User, "password": socks.Password})
 	return err
 }
 

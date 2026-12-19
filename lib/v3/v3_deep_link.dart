@@ -77,8 +77,8 @@ V3LinkImport? parseV3ImportLink(String raw) {
   return (rest, name);
 }
 
-/// Where deep links and OS-level imports (Windows Drag & Drop, Android Share /
-/// Open With) come from: the native runner's `mimox/app` channel.
+/// Where deep links and OS-level imports (desktop drag and drop, Android
+/// Share / Open With) come from: the native runner's `mimox/app` channel.
 abstract interface class V3LinkSource {
   /// Starts delivering raw links, incoming OS imports, and window activations;
   /// returns the link the app was launched with, if any.
@@ -95,7 +95,7 @@ class MethodChannelV3LinkSource implements V3LinkSource {
   static const _channel = MethodChannel('mimox/app');
 
   /// The runners that implement `mimox/app`.
-  static bool get supported => Platform.isAndroid || Platform.isWindows;
+  static bool get supported => !Platform.isIOS;
 
   @override
   Future<String?> listen({
@@ -155,7 +155,7 @@ class V3LinkQueue extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Queues an OS-delivered import (Windows Drag & Drop or Android Share /
+  /// Queues an OS-delivered import (desktop drag and drop or Android Share /
   /// Open With).
   void addImport(V3IncomingImport payload) {
     _pending.add(payload);

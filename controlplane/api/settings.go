@@ -119,10 +119,15 @@ type productSettings struct {
 	DelayTimeoutMS   int    `json:"delayTimeoutMs"`
 	DelayConcurrency int    `json:"delayConcurrency"`
 	LastProfileID    *ID    `json:"lastProfileId"`
+	// OwnNodeRules is compiler.Options.SoloRules.
+	OwnNodeRules string `json:"ownNodeRules"`
+	// NodePlaces is where the user put nodes on the map. They go by node,
+	// not by its spec: editing a node does not move it.
+	NodePlaces map[ID]nodePlace `json:"nodePlaces,omitempty"`
 }
 
 func defaultProductSettings() productSettings {
-	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil}
+	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil, "template:bypass_cn", nil}
 }
 
 var managedPreferenceKeys = [][2]string{
@@ -130,7 +135,7 @@ var managedPreferenceKeys = [][2]string{
 	{"mixedPort", "net.mixedPort"}, {"allowLan", "net.allowLan"}, {"lanUser", "net.lanUser"},
 	{"lanAddress", "net.lanAddress"}, {"lanPassword", "net.lanPassword"}, {"ipv6", "net.ipv6"}, {"mode", "run.mode"},
 	{"tunStack", "tun.stack"}, {"tunMtu", "tun.mtu"}, {"dnsForce", "dns.force"}, {"sniffer", "net.sniffer"},
-	{"lastProfileId", "ui.lastProfileId"},
+	{"lastProfileId", "ui.lastProfileId"}, {"ownNodeRules", "run.ownNodeRules"},
 }
 
 func decodePreferences(raw catalog.Config) (preferences, error) {
@@ -165,6 +170,12 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 			entries["advanced"] = adv
 		}
 	}
+	if v, ok := raw["ui.nodePlaces"].(string); ok {
+		var places catalog.Config
+		if compiler.DecodeJSON([]byte(v), &places) == nil {
+			entries["nodePlaces"] = places
+		}
+	}
 	if v, ok := raw["dns.yaml"].(string); ok {
 		var dns catalog.Config
 		if yaml.Unmarshal([]byte(v), &dns) == nil {
@@ -194,6 +205,12 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
 		return preferences{}, errors.New("invalid delay test settings")
 	}
+	switch m.OwnNodeRules {
+	case "template:bypass_cn", "template:fine", "template:global", compiler.SoloRulesLibrary:
+	default:
+		return preferences{}, errors.New("unsupported own node rules")
+	}
+	maps.DeleteFunc(m.NodePlaces, func(id ID, p nodePlace) bool { return id <= 0 || !p.valid() })
 	if m.LastProfileID != nil && *m.LastProfileID <= 0 {
 		return preferences{}, errors.New("invalid lastProfileId")
 	}
@@ -296,7 +313,7 @@ func (p preferences) export() (catalog.Config, error) {
 			delete(raw, key[1])
 		}
 	}
-	for _, key := range [][2]string{{"advanced", "adv.json"}, {"dns", "dns.yaml"}} {
+	for _, key := range [][2]string{{"advanced", "adv.json"}, {"dns", "dns.yaml"}, {"nodePlaces", "ui.nodePlaces"}} {
 		// JSON maps are also valid YAML and preserve opaque settings.
 		if value := entries[key[0]]; value != nil {
 			encoded, err := json.Marshal(value)
@@ -315,18 +332,18 @@ func (s *Settings) compile(ctx context.Context, store *catalog.Store, profileID 
 	return s.snapshot().compile(ctx, store, profileID, nil)
 }
 
-// compile compiles profileID; a non-nil solo runs a library with that one
-// own node instead of its picks.
-func (p preferences) compile(ctx context.Context, store *catalog.Store, profileID int64, solo *int64) (compiler.Result, error) {
+// compile compiles profileID; a non-nil edit changes the snapshot first,
+// to see what a change would run without storing it.
+func (p preferences) compile(ctx context.Context, store *catalog.Store, profileID int64, edit func(*catalog.Snapshot)) (compiler.Result, error) {
 	snapshot, err := store.Snapshot(ctx, profileID)
 	if err != nil {
 		return compiler.Result{}, err
 	}
-	if solo != nil {
-		snapshot.Profile.SoloNode = solo
+	if edit != nil {
+		edit(&snapshot)
 	}
 	m := p.managed.ManagedSettings
-	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run, LibraryPicker: true})
+	return compiler.Compile(ctx, snapshot, compiler.Options{Managed: &m, Script: scriptjs.Run, SoloRules: p.managed.OwnNodeRules})
 }
 
 // Plan freezes the current catalog and settings for a session deployment.
@@ -350,21 +367,10 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 		p.inbounds.Address = ips[0]
 	}
 	return session.Candidate{
-		PreferredNode: compiled.PreferredNode, PrimaryGroup: compiled.ControlGroup(),
-		PreferredSelections: intents(compiled.PreferredExit.Selections), PreferredWarning: preferredWarning(compiled),
-		GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
+		PrimaryGroup: compiled.ControlGroup(), GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
 		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: intents(compiled.Selections),
 		ProfileID: profileID, Identity: identity(compiled), Warnings: staleWarnings(compiled.StaleSelections),
 	}, nil
-}
-
-// preferredWarning is why the compiler found no choices for the preferred node.
-func preferredWarning(compiled compiler.Result) *session.SelectionWarning {
-	exit := compiled.PreferredExit
-	if exit.Code == "" {
-		return nil
-	}
-	return &session.SelectionWarning{Group: exit.Group, Member: compiled.PreferredNode, Code: exit.Code, Reason: exit.Reason}
 }
 
 func staleWarnings(stale []compiler.StaleSelection) []session.SelectionWarning {

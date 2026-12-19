@@ -111,8 +111,8 @@ func TestPathIsOnlyForSelect(t *testing.T) {
 }
 
 // T9b: the globe's path through these groups, the url-test group on it
-// pinned. compiler.TestPreferredExitTakesTheGlobesPath gives the preferred
-// node the same groups and expects the same choices.
+// pinned. compiler.TestExitPathIsTheGlobesPath gives the offline
+// path the same groups and expects the same choices.
 func TestGlobePathPinsTheAutoGroups(t *testing.T) {
 	selectors := map[string][]string{"Main": {"DIRECT", "Asia", "Region"}, "Asia": {"Fast", "HK"}, "Region": {"Japan", "US"}}
 	autos := map[string][]string{"Fast": {"JP-1", "HK-1"}, "Japan": {"JP-1"}}

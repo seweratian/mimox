@@ -1,4 +1,5 @@
-// Windows desktop tray and window lifecycle for the V3 workbench.
+// Desktop tray and window lifecycle (Windows, macOS, Linux) for the V3
+// workbench.
 // Standalone V3 shell with no dependency on the legacy app layer.
 // ignore_for_file: deprecated_member_use
 
@@ -70,7 +71,7 @@ abstract interface class V3DesktopTrayBackend {
   });
 }
 
-/// Real Windows window_manager adapter.
+/// Real window_manager adapter.
 class PluginV3DesktopWindowBackend
     with WindowListener
     implements V3DesktopWindowBackend {
@@ -82,7 +83,11 @@ class PluginV3DesktopWindowBackend
   @override
   Future<void> ensureInitialized() async {
     await windowManager.ensureInitialized();
-    await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
+    // macOS would keep its own three buttons over the page.
+    await windowManager.setTitleBarStyle(
+      TitleBarStyle.hidden,
+      windowButtonVisibility: !Platform.isMacOS,
+    );
   }
 
   @override
@@ -117,7 +122,7 @@ class PluginV3DesktopWindowBackend
   void onWindowClose() => _onClose?.call();
 }
 
-/// Real Windows tray_manager adapter.
+/// Real tray_manager adapter.
 class PluginV3DesktopTrayBackend
     with TrayListener
     implements V3DesktopTrayBackend {
@@ -214,9 +219,16 @@ class V3DesktopShell {
   final V3DesktopWindowBackend window;
   final V3DesktopTrayBackend tray;
 
-  static bool get supported => Platform.isWindows;
+  static bool get supported =>
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+
+  /// The app itself rather than a test: it may write links and the sign-in
+  /// start to the desktop, and resize the real window.
+  static bool get integrated =>
+      supported && !Platform.environment.containsKey('FLUTTER_TEST');
   static const minimizedFlag = '--minimized';
-  static const trayIconPath = 'assets/icon/tray.ico';
+  static final trayIconPath =
+      'assets/icon/tray.${Platform.isWindows ? 'ico' : 'png'}';
 
   bool _initialized = false;
   bool _disposed = false;

@@ -330,6 +330,106 @@ jobs:
           fi
           grep -Eq ' \+[1-9][0-9]*: All tests passed' "$RUNNER_TEMP/v3-live.txt"
 
+  # The Linux and macOS desktop app: packed as it ships, installed, started,
+  # and its TUN service run for real.
+  desktop:
+    name: Desktop package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # macOS is provisional (docs/MACOS-KNOWN-ISSUES.md): its failure is shown
+    # but does not fail the run.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu whose glibc the Linux package supports.
+        os: [ubuntu-22.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            controlplane/go.sum
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev xvfb dbus-x11 imagemagick xdg-utils fonts-noto-cjk libegl1 libgl1-mesa-dri
+      - name: Go tests of the desktop parts
+        run: |
+          (cd core && go vet -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp ./svc ./cmd/mimox-svc && go test -count=1 -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp ./svc ./cmd/mimox-svc)
+          (cd controlplane && go vet ./adapter/winsvc ./adapter/apps ./adapter/capture && go test -count=1 ./adapter/winsvc ./adapter/apps ./adapter/capture)
+      - name: Package
+        run: bash tools/package_desktop.sh "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mimox-${{ runner.os }}
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+      - name: Install
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
+            app=/opt/mimox
+          else
+            hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP"/dist/*.dmg
+            cp -R "$RUNNER_TEMP/dmg/MimoX.app" /Applications/
+            app=/Applications/MimoX.app/Contents/MacOS
+          fi
+          echo "APP=$app" >> "$GITHUB_ENV"
+          sudo "$app/mimox-svc" install -user "$(id -u)"
+      - name: TUN
+        run: python3 core/cmd/mimox-svc/tun_check.py "$APP/mihomo"
+      - name: Start the app
+        if: ${{ !cancelled() && env.APP != '' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash tools/check_desktop_app.sh "$APP/mimox" "$RUNNER_TEMP/app.png"
+          else
+            bash tools/check_desktop_app.sh "$APP/mimox" "$RUNNER_TEMP/app.png"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: screenshots-${{ runner.os }}
+          path: ${{ runner.temp }}/app*.png
+          if-no-files-found: ignore
+      # Another user cannot take the service over, and it also goes when its
+      # unit file is gone already.
+      - name: Remove and install the service again
+        if: ${{ !cancelled() && env.APP != '' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then unit=/etc/systemd/system/mimox-svc.service
+          else unit=/Library/LaunchDaemons/io.github.seweratian.mimox.svc.plist; fi
+          runs() { for _ in $(seq 20); do pgrep -x mimox-svc && return; sleep 0.5; done; return 1; }
+          runs
+          if sudo "$APP/mimox-svc" install -user 4242; then exit 1; fi
+          pgrep -x mimox-svc
+          sudo rm "$unit"
+          sudo "$APP/mimox-svc" uninstall
+          if pgrep -x mimox-svc; then exit 1; fi
+          sudo "$APP/mimox-svc" uninstall
+          sudo "$APP/mimox-svc" install -user "$(id -u)"
+          runs
+      - name: Uninstall
+        if: ${{ !cancelled() && env.APP != '' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get remove -y mimox
+            test ! -e /usr/local/lib/mimox/mimox-svc
+            test ! -e /etc/systemd/system/mimox-svc.service
+          else
+            sudo "$APP/mimox-svc" uninstall
+            test ! -e /Library/LaunchDaemons/io.github.seweratian.mimox.svc.plist
+          fi
+          if pgrep -x mimox-svc; then exit 1; fi
+
   android-kotlin:
     name: Android Kotlin Compile
     runs-on: ubuntu-latest

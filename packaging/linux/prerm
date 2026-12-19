@@ -1,0 +1,9 @@
+#!/bin/sh
+# The TUN service is a copy the app installed outside this package.
+set -e
+svc=/usr/local/lib/mimox/mimox-svc
+if [ "$1" = remove ] && [ -x "$svc" ]; then
+  # A service that does not stop keeps the package: it would go on running
+  # as root with nothing left to remove it.
+  "$svc" uninstall
+fi

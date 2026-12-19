@@ -23,6 +23,8 @@ func readJSON(t *testing.T, path string, into any) {
 	}
 }
 
+// The goldens are the Dart compiler's output, but for one: a library that runs
+// one own node alone also names that node as the exit.
 func TestDartGoldens(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata", "v3a")
 	dirs, err := os.ReadDir(root)

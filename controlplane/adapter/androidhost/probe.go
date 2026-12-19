@@ -4,61 +4,104 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"github.com/seweratian/mimox/controlplane/compiler"
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 type probeHost interface {
-	Probe(input, output, xray, port string) error
+	// Probe runs the test once the Xray of config xray answers as socks; no
+	// config needs none.
+	Probe(input, output, xray string, socks shared.SOCKSEndpoint) error
 }
 
-// OfflineDelay uses the linked core's isolated URL test. No VpnService
-// interface, system proxy or controller is opened for a measurement.
-func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, url string, timeout int) (int, error) {
+// probeRequest and probeReply are Request and Response of core/tools.
+type probeRequest struct {
+	Method    string `json:"method"`
+	Target    string `json:"target"`
+	URL       string `json:"url,omitempty"`
+	TimeoutMS int    `json:"timeoutMs"`
+	Proxies   any    `json:"proxies"`
+}
+
+type probeReply struct {
+	Error   string         `json:"error"`
+	Delays  map[string]int `json:"delays"`
+	Country string         `json:"country"`
+	ExitIP  string         `json:"exitIp"`
+	Colo    string         `json:"colo"`
+	City    string         `json:"city"`
+	Lat     float64        `json:"lat"`
+	Lon     float64        `json:"lon"`
+}
+
+// probe has the linked core test req.Target and its fronts on their own. No
+// VpnService interface, system proxy or controller is opened for it.
+func (a *Adapter) probe(ctx context.Context, r compiler.Result, req probeRequest) (reply probeReply, err error) {
 	host, ok := a.bridge.(probeHost)
 	if !ok {
-		return 0, errors.New("probe unavailable")
+		return reply, errors.New("probe unavailable")
 	}
-	spec, sidecar, err := shared.ProbeOutbound(ctx, r, name)
+	specs, sidecar, err := shared.ProbeChainOutbounds(ctx, r, req.Target)
 	if err != nil {
-		return 0, err
+		return reply, err
 	}
+	req.Proxies = specs
 	dir, err := os.MkdirTemp(a.home, "probe-")
 	if err != nil {
-		return 0, err
+		return reply, err
 	}
 	defer os.RemoveAll(dir)
 	input, output := filepath.Join(dir, "request"), filepath.Join(dir, "reply")
-	xray, port := "", ""
+	xray, socks := "", shared.SOCKSEndpoint{}
 	if len(sidecar) > 0 {
-		xray, port = filepath.Join(dir, "xray.json"), fmt.Sprint(spec["port"])
+		// The host waits for one listener of Xray; any hop's will do.
+		for _, spec := range specs {
+			if name, _ := spec["name"].(string); slices.Contains(r.XrayRunIDs, r.NodeIDByName[name]) {
+				socks.Port, _ = spec["port"].(int)
+				socks.User, _ = spec["username"].(string)
+				socks.Password, _ = spec["password"].(string)
+			}
+		}
+		xray = filepath.Join(dir, "xray.json")
 		if err = os.WriteFile(xray, sidecar, 0600); err != nil {
-			return 0, err
+			return reply, err
 		}
 	}
-	request, err := json.Marshal(map[string]any{"method": "delay", "url": url, "timeoutMs": timeout, "proxies": []any{spec}})
+	request, err := json.Marshal(req)
 	if err != nil {
-		return 0, err
+		return reply, err
 	}
 	if err = os.WriteFile(input, request, 0600); err != nil {
-		return 0, err
+		return reply, err
 	}
 	if err = ctx.Err(); err != nil {
-		return 0, err
+		return reply, err
 	}
-	if err = host.Probe(input, output, xray, port); err != nil {
-		return 0, err
+	if err = host.Probe(input, output, xray, socks); err != nil {
+		return reply, err
 	}
 	data, err := os.ReadFile(output)
 	if err != nil {
-		return 0, err
+		return reply, err
 	}
-	var reply struct{ Delays map[string]int }
 	if err = json.Unmarshal(data, &reply); err != nil {
+		return reply, err
+	}
+	if reply.Error != "" {
+		return reply, errors.New(reply.Error)
+	}
+	return reply, nil
+}
+
+// OfflineDelay is the delay of the named proxy without the VPN.
+func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, url string, timeout int) (int, error) {
+	reply, err := a.probe(ctx, r, probeRequest{Method: "delay", Target: name, URL: url, TimeoutMS: timeout})
+	if err != nil {
 		return 0, err
 	}
 	ms, ok := reply.Delays[name]
@@ -68,65 +111,18 @@ func (a *Adapter) OfflineDelay(ctx context.Context, r compiler.Result, name, url
 	return ms, nil
 }
 
-// ProbeExit uses the linked core's isolated exit-location probe to observe the
-// real egress country, IP and Cloudflare colo through the named proxy without
-// disturbing VPN.
-func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string, timeout int) (country, exitIP, colo string, err error) {
-	host, ok := a.bridge.(probeHost)
-	if !ok {
-		return "", "", "", errors.New("probe unavailable")
-	}
-	spec, sidecar, err := shared.ProbeOutbound(ctx, r, name)
-	if err != nil {
-		return "", "", "", err
-	}
-	dir, err := os.MkdirTemp(a.home, "exit-probe-")
-	if err != nil {
-		return "", "", "", err
-	}
-	defer os.RemoveAll(dir)
-	input, output := filepath.Join(dir, "request"), filepath.Join(dir, "reply")
-	xray, port := "", ""
-	if len(sidecar) > 0 {
-		xray, port = filepath.Join(dir, "xray.json"), fmt.Sprint(spec["port"])
-		if err = os.WriteFile(xray, sidecar, 0600); err != nil {
-			return "", "", "", err
-		}
-	}
+// ProbeExit asks Cloudflare through the named proxy where its traffic
+// leaves, without disturbing the VPN.
+func (a *Adapter) ProbeExit(ctx context.Context, r compiler.Result, name string, timeout int) (session.ExitLocation, error) {
 	if timeout <= 0 {
 		timeout = 10000
 	}
-	request, err := json.Marshal(map[string]any{"method": "exit", "target": name, "timeoutMs": timeout, "proxies": []any{spec}})
+	reply, err := a.probe(ctx, r, probeRequest{Method: "exit", Target: name, TimeoutMS: timeout})
 	if err != nil {
-		return "", "", "", err
-	}
-	if err = os.WriteFile(input, request, 0600); err != nil {
-		return "", "", "", err
-	}
-	if err = ctx.Err(); err != nil {
-		return "", "", "", err
-	}
-	if err = host.Probe(input, output, xray, port); err != nil {
-		return "", "", "", err
-	}
-	data, err := os.ReadFile(output)
-	if err != nil {
-		return "", "", "", err
-	}
-	var reply struct {
-		Error   string `json:"error"`
-		Country string `json:"country"`
-		ExitIP  string `json:"exitIp"`
-		Colo    string `json:"colo"`
-	}
-	if err = json.Unmarshal(data, &reply); err != nil {
-		return "", "", "", err
-	}
-	if reply.Error != "" {
-		return "", "", "", errors.New(reply.Error)
+		return session.ExitLocation{}, err
 	}
 	if reply.Country == "" && reply.ExitIP == "" {
-		return "", "", "", errors.New("exit probe returned empty result")
+		return session.ExitLocation{}, errors.New("exit probe returned empty result")
 	}
-	return reply.Country, reply.ExitIP, reply.Colo, nil
+	return session.ExitLocation{Country: reply.Country, IP: reply.ExitIP, Colo: reply.Colo, City: reply.City, Lat: reply.Lat, Lon: reply.Lon}, nil
 }

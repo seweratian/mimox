@@ -12,39 +12,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// ProbeOutbound resolves a standalone node, including the actual authenticated
-// loopback binding for Xray. Never measure a preview placeholder or bypass a chain.
-func ProbeOutbound(ctx context.Context, r compiler.Result, name string) (catalog.Config, []byte, error) {
-	spec := r.ProxySpec(name)
-	if spec == nil || !slices.Contains(r.Nodes, name) {
-		return nil, nil, errors.New("proxy not found")
-	}
-	if spec["dialer-proxy"] != nil {
-		return nil, nil, session.ErrProbeChain
-	}
-	if !slices.Contains(r.XrayRunIDs, r.NodeIDByName[name]) {
-		return spec, nil, nil
-	}
-	if r.PlanID == nil {
-		return nil, nil, errors.New("missing probe plan")
-	}
-	hosted, err := RenderHosted(ctx, session.Candidate{PlanID: *r.PlanID, Plan: r.Plan, Bindings: r.Bindings, Unbound: r.Unbound})
-	if err != nil {
-		return nil, nil, err
-	}
-	var cfg catalog.Config
-	if err = yaml.Unmarshal(hosted.Mihomo, &cfg); err != nil {
-		return nil, nil, err
-	}
-	spec = (compiler.Result{Config: cfg}).ProxySpec(name)
-	if spec == nil || spec["type"] != "socks5" || spec["server"] != Loopback || len(hosted.Xray) == 0 {
-		return nil, nil, errors.New("invalid probe binding")
-	}
-	return spec, hosted.Xray, nil
-}
-
 // ProbeChainOutbounds resolves a node and any dialer-proxy front chain it
-// depends on (up to 4 hops), hosting Xray bindings if any hop uses Xray.
+// depends on (up to 4 hops), the node first, with the actual authenticated
+// loopback bindings of the hops Xray runs and the Xray config that serves
+// them. A chain that does not resolve is an error: never measure a preview
+// placeholder or a node without its front.
 func ProbeChainOutbounds(ctx context.Context, r compiler.Result, name string) ([]catalog.Config, []byte, error) {
 	names := make([]string, 0, 4)
 	seen := map[string]bool{}
@@ -56,7 +28,8 @@ func ProbeChainOutbounds(ctx context.Context, r compiler.Result, name string) ([
 		}
 		seen[cur] = true
 		spec := r.ProxySpec(cur)
-		if spec == nil || !slices.Contains(r.Nodes, cur) {
+		// A front embedded in its node is an outbound but not a listed node.
+		if spec == nil || cur == name && !slices.Contains(r.Nodes, cur) {
 			return nil, nil, errors.New("proxy not found")
 		}
 		names = append(names, cur)
@@ -91,6 +64,9 @@ func ProbeChainOutbounds(ctx context.Context, r compiler.Result, name string) ([
 		spec := source.ProxySpec(n)
 		if spec == nil {
 			return nil, nil, errors.New("missing hosted proxy")
+		}
+		if id, known := r.NodeIDByName[n]; known && slices.Contains(r.XrayRunIDs, id) && (spec["type"] != "socks5" || spec["server"] != Loopback) {
+			return nil, nil, errors.New("invalid probe binding")
 		}
 		specs = append(specs, spec)
 	}

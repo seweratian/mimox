@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1084,9 +1085,10 @@ func TestRepairThatStopsTheHostIsNeverReportedActive(t *testing.T) {
 type testProbeHost struct {
 	*fakeHost
 	request string
+	sent    []string
 }
 
-func (h *testProbeHost) Probe(input, output, xray, port string) error {
+func (h *testProbeHost) Probe(input, output, xray string, socks shared.SOCKSEndpoint) error {
 	h.request = input
 	data, err := os.ReadFile(input)
 	if err != nil {
@@ -1094,23 +1096,29 @@ func (h *testProbeHost) Probe(input, output, xray, port string) error {
 	}
 	var req struct {
 		Method  string
+		Target  string
 		Proxies []catalog.Config
 	}
 	if err = json.Unmarshal(data, &req); err != nil {
 		return err
 	}
-	if req.Method != "delay" || len(req.Proxies) != 1 || req.Proxies[0]["name"] != "A" || xray != "" || port != "" {
+	var names []string
+	for _, p := range req.Proxies {
+		names = append(names, p["name"].(string))
+	}
+	h.sent = append(h.sent, req.Method+" "+req.Target+": "+strings.Join(names, " "))
+	if xray != "" || socks.Port != 0 {
 		return errors.New("bad request")
 	}
-	return os.WriteFile(output, []byte(`{"delays":{"A":35}}`), 0600)
+	return os.WriteFile(output, []byte(`{"delays":{"`+req.Target+`":35},"country":"JP","city":"Tokyo","lat":35.6,"lon":139.7}`), 0600)
 }
-func TestStandaloneProbeUsesOnlyRequestedNode(t *testing.T) {
+func TestStandaloneProbeSendsTheNodeAndItsFronts(t *testing.T) {
 	h := &testProbeHost{fakeHost: newFakeHost()}
 	a, err := New(shortDir(t), h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := compiler.Result{Nodes: []string{"A", "B"}, Config: catalog.Config{"proxies": []any{catalog.Config{"name": "A"}, catalog.Config{"name": "B", "dialer-proxy": "A"}}}}
+	result := compiler.Result{Nodes: []string{"A", "B", "C"}, Config: catalog.Config{"proxies": []any{catalog.Config{"name": "A"}, catalog.Config{"name": "B", "dialer-proxy": "front"}, catalog.Config{"name": "front"}, catalog.Config{"name": "C", "dialer-proxy": "gone"}}}}
 	ms, err := a.OfflineDelay(t.Context(), result, "A", "https://example.invalid", 5000)
 	if err != nil || ms != 35 || !h.allOff() {
 		t.Fatal(ms, err)
@@ -1118,13 +1126,105 @@ func TestStandaloneProbeUsesOnlyRequestedNode(t *testing.T) {
 	if _, err = os.Stat(h.request); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("probe files retained")
 	}
-	for _, name := range []string{"B", "missing"} {
+	// C has no front to go through: it is not tested without one.
+	for _, name := range []string{"C", "front", "missing"} {
 		if _, err = a.OfflineDelay(t.Context(), result, name, "https://example.invalid", 5000); err == nil {
 			t.Fatal(name)
 		}
 	}
-	if _, _, _, err = a.ProbeExit(t.Context(), result, "B", 5000); !errors.Is(err, session.ErrProbeChain) {
-		t.Fatalf("a node behind a front proxy: %v", err)
+	loc, err := a.ProbeExit(t.Context(), result, "B", 5000)
+	if err != nil || loc != (session.ExitLocation{Country: "JP", City: "Tokyo", Lat: 35.6, Lon: 139.7}) {
+		t.Fatalf("a node behind a front proxy: %+v, %v", loc, err)
+	}
+	if want := []string{"delay A: A", "exit B: B front"}; !slices.Equal(h.sent, want) {
+		t.Fatalf("sent %q", h.sent)
+	}
+}
+
+// xrayProbeHost keeps what it was asked to start.
+type xrayProbeHost struct {
+	*fakeHost
+	dir             string
+	socks           shared.SOCKSEndpoint
+	request, config []byte
+	fail            error
+}
+
+func (h *xrayProbeHost) Probe(input, output, xray string, socks shared.SOCKSEndpoint) (err error) {
+	h.dir, h.socks = filepath.Dir(input), socks
+	if h.request, err = os.ReadFile(input); err != nil {
+		return err
+	}
+	if h.config, err = os.ReadFile(xray); err != nil {
+		return err
+	}
+	if h.fail != nil {
+		return h.fail
+	}
+	return os.WriteFile(output, []byte(`{"delays":{"X":42}}`), 0600)
+}
+
+// A node Xray runs is tested through a sidecar of its own: the host gets its
+// config and where it listens with which account, and no file outlives the test.
+func TestStandaloneProbeStartsXray(t *testing.T) {
+	plan, err := compiler.ExtractPlan(catalog.Config{
+		"mixed-port": 7890,
+		"proxies": []any{catalog.Config{"name": "X", "type": "socks5", "server": "127.0.0.1",
+			"port": 20000, "username": "u", "password": "p"}},
+		"x-mimox-xray": catalog.Config{
+			"inbounds": []any{catalog.Config{"tag": "in-1", "listen": "127.0.0.1", "port": 20000, "protocol": "socks",
+				"settings": catalog.Config{"auth": "password", "accounts": []any{catalog.Config{"user": "u", "pass": "p"}}}}},
+			"outbounds": []any{catalog.Config{"protocol": "vless", "tag": "out-1"}},
+		},
+	}, []compiler.PlanNode{{ID: 1, Name: "X"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := compiler.Result{
+		Nodes: []string{"X"}, NodeIDByName: map[string]int64{"X": 1}, XrayRunIDs: []int64{1},
+		Config: catalog.Config{"proxies": []any{catalog.Config{"name": "X"}}},
+		PlanID: &plan.ID, Plan: plan.Body, Bindings: plan.Bindings, Unbound: plan.Unbound,
+	}
+	for _, fail := range []error{nil, errors.New("Xray did not start")} {
+		h := &xrayProbeHost{fakeHost: newFakeHost(), fail: fail}
+		a, err := New(shortDir(t), h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms, err := a.OfflineDelay(t.Context(), result, "X", "https://example.invalid", 5000)
+		if !errors.Is(err, fail) || fail == nil && ms != 42 {
+			t.Fatalf("%d, %v; want %v", ms, err, fail)
+		}
+		var sent struct {
+			Proxies []struct {
+				Type, Server, Username, Password string
+				Port                             int
+			}
+		}
+		var xray struct {
+			Inbounds []struct {
+				Port     int
+				Settings struct {
+					Accounts []struct{ User, Pass string }
+				}
+			}
+			Outbounds []struct{ Protocol string }
+		}
+		if err = errors.Join(json.Unmarshal(h.request, &sent), json.Unmarshal(h.config, &xray)); err != nil {
+			t.Fatal(err)
+		}
+		if len(sent.Proxies) != 1 || len(xray.Inbounds) != 1 || len(xray.Outbounds) != 1 || xray.Outbounds[0].Protocol != "vless" {
+			t.Fatalf("sent %s, Xray %s", h.request, h.config)
+		}
+		// Port and account are of this run, the same on both sides.
+		p, in := sent.Proxies[0], xray.Inbounds[0]
+		if p.Type != "socks5" || p.Server != "127.0.0.1" || h.socks != (shared.SOCKSEndpoint{Port: p.Port, User: p.Username, Password: p.Password}) || in.Port != p.Port || p.Port == 0 ||
+			len(in.Settings.Accounts) != 1 || in.Settings.Accounts[0].User != p.Username || in.Settings.Accounts[0].Pass != p.Password {
+			t.Fatalf("%+v, sent %s, Xray %s", h.socks, h.request, h.config)
+		}
+		if _, err = os.Stat(h.dir); !errors.Is(err, os.ErrNotExist) || !h.allOff() {
+			t.Fatal("the test left files or a session")
+		}
 	}
 }
 

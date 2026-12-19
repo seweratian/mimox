@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -49,6 +50,7 @@ type Server struct {
 	runtime           RuntimeReader
 	privConns         PrivilegedConnectionsReader
 	probes            atomic.Int32
+	xrayTried         sync.Map // xrayTrial -> time.Time
 	logs              logBuffer
 	transferBusy      atomic.Bool
 	transferTransport http.RoundTripper
@@ -224,7 +226,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"update.check",
 		"update.download",
 		"backup.export", "backup.import",
-		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "profile.migrateRelay", "node.update", "selection.set", "override.upsert", "override.delete", "borrow.set",
+		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "profile.migrateRelay", "node.update", "node.tryXray", "node.place", "selection.set", "selection.exit", "override.upsert", "override.delete", "borrow.set",
 		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node",
 		"rule.list",
 		"rule.upsert",
@@ -248,7 +250,8 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if runtime.GOOS == "linux" {
 		operations = append(operations, "settings.routingMark")
 	}
-	if runtime.GOOS == "windows" {
+	// Where process rules can run: not on a router.
+	if runtime.GOOS == "windows" || capabilities.Privileged != nil {
 		operations = append(operations, "apps.scan")
 	}
 	if _, ok := s.runtime.(offlineProber); ok {

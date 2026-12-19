@@ -681,6 +681,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         if (_librarySettings && libDetail != null) ..._details(libDetail),
         _Section(
           tr('自建节点'),
+          hint: tr('点一个节点就单独使用它；节点库里的节点用节点库的规则'),
           action: c.canCreateNodes
               ? TextButton.icon(
                   key: const Key('v3-library-new-node'),
@@ -703,9 +704,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   key: const Key('v3-own-nodes'),
                   list: 'own',
                   nodes: own,
-                  activeId: _soloInUse(lib),
+                  activeId: _runsAlone(lib) ? lib!.soloNode : null,
                   canDrag: _canPick,
-                  onTap: lib == null ? null : (n) => _preferNode(lib, n),
+                  onTap: lib == null ? null : (n) => _runAlone(lib, n),
                   onDrag: (d) => setState(() => _dragging = d),
                   onAdd: _canPick ? (n) => _addToLibrary(n) : null,
                   onRemove: _canPick ? _removeFromLibrary : null,
@@ -719,6 +720,40 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   onDelete: c.canDeleteNodes ? _deleteNode : null,
                 ),
               ),
+        if (own.isNotEmpty && c.ownNodeRules != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+            child: Row(
+              children: [
+                Text(
+                  tr('单独使用时的规则'),
+                  style: TextStyle(fontSize: 12.5, color: m.muted),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: DropdownButton<String>(
+                    key: const Key('v3-own-node-rules'),
+                    isExpanded: true,
+                    underline: const SizedBox.shrink(),
+                    value: c.ownNodeRules,
+                    onChanged: c.busy || !c.allows('settings.set')
+                        ? null
+                        : (v) => c.setOwnNodeRules(v!),
+                    items: [
+                      for (final (value, label) in [
+                        ..._ruleTemplates(),
+                        ('library', tr('跟随节点库的规则')),
+                      ])
+                        DropdownMenuItem(
+                          value: value,
+                          child: Text(label, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
       _Section(
         tr('订阅'),
@@ -849,35 +884,20 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     );
   }
 
-  /// An explicit tap supersedes an older selector choice, including when
-  /// this same library node was the last own node tapped.
-  VoidCallback? _preferNode(V3Profile lib, V3Node n) =>
+  /// A tap in 自建节点: the node alone, on its own rules.
+  VoidCallback? _runAlone(V3Profile lib, V3Node n) =>
       c.busy || !c.canActivateProfile(lib, soloNode: n.id)
       ? null
-      : () async {
-          await c.useProfile(lib.id, soloNode: n.id);
-          if (!mounted ||
-              c.displayError != null ||
-              c.policy?.profileId != lib.id) {
-            return;
-          }
-          final name = c.policy!.nodeIds.entries
-              .where((e) => e.value == n.id)
-              .firstOrNull
-              ?.key;
-          final root = c.primaryGroup;
-          if (name != null &&
-              root != null &&
-              root.options.contains(name) &&
-              c.chosenNode != name &&
-              c.canSelectDirectMember(root.name, name)) {
-            await c.selectDirectMember(root.name, name);
-          }
-        };
+      : () => c.useProfile(lib.id, soloNode: n.id);
 
-  String? _soloInUse(V3Profile? lib) => lib != null && _current == lib.id
-      ? (c.policy == null ? lib.soloNode : c.policy!.nodeIds[c.chosenNode])
-      : null;
+  bool _runsAlone(V3Profile? lib) =>
+      lib != null && _current == lib.id && lib.soloNode != null;
+
+  /// The library node in use while the whole library runs.
+  String? _libraryNodeInUse(V3Profile? lib) =>
+      lib == null || _current != lib.id || lib.soloNode != null
+      ? null
+      : c.policy?.nodeIds[c.chosenNode];
 
   String? get _current =>
       c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
@@ -886,7 +906,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   /// start with.
   Widget _libraryCard(V3Profile? lib, V3ProfileDetail? d) {
     final m = Mimo.of(context);
-    final whole = lib != null && _current == lib.id;
+    final whole = lib != null && _current == lib.id && !_runsAlone(lib);
     final picks = lib == null ? const <V3Node>[] : d?.nodes;
     final ownCount = picks?.where((n) => n.source == 'user').length;
     final subCount = picks == null ? null : picks.length - ownCount!;
@@ -895,7 +915,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       lib == null ? 'template:bypass_cn' : d?.ruleSource,
     );
     // An empty library cannot run: a tap opens it to set its rules.
-    final VoidCallback? tap = c.busy || (whole && lib.soloNode == null)
+    final VoidCallback? tap = c.busy || whole
         ? null
         : lib != null && (lib.nodeCount ?? 0) > 0
         ? (c.canActivateProfile(lib) ? () => c.useProfile(lib.id) : null)
@@ -992,11 +1012,11 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       key: const Key('v3-library-nodes'),
                       list: 'lib',
                       nodes: picks!,
-                      activeId: _soloInUse(lib),
+                      activeId: _libraryNodeInUse(lib),
                       canDrag: _canReorder,
-                      // Only an own node can run alone.
-                      onTap: (n) =>
-                          n.source == 'user' ? _preferNode(lib!, n) : null,
+                      onTap: (n) => c.canPickLibraryNode
+                          ? () => c.pickLibraryNode(n)
+                          : null,
                       onReorder: _canReorder ? c.reorderLibrary : null,
                       onDrag: (x) => setState(() => _dragging = x),
                       onRemove: _canPick ? _removeFromLibrary : null,

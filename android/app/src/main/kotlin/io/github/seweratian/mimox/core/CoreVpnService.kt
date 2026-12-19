@@ -95,8 +95,10 @@ class CoreVpnService : VpnService() {
 
         override fun defaultXrayBinary(): String = xrayBinary()
 
-        override fun probe(input: String, output: String, xray: String, port: Int) {
-            OfflineProbe.run(input, output, xrayBinary(), xray, port)
+        override fun probe(
+            input: String, output: String, xray: String, port: Int, user: String, password: String,
+        ) = OfflineProbe.run(xrayBinary(), xray, port, user, password) {
+            check(NativeCore.nativeCall(input, output) == null)
         }
 
         override fun nativeSetMode(mode: String): String? = NativeCore.nativeSetMode(mode)

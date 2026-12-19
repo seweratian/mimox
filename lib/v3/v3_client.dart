@@ -34,7 +34,6 @@ class V3ApiException implements Exception {
   bool get sessionInactive => code == 'SessionInactive';
   bool get runtimeChanged => code == 'RuntimeChanged';
   bool get profileInUse => code == 'ProfileInUse';
-  bool get probeChainUnsupported => code == 'ExitProbeChainUnsupported';
   bool get notExportable => code == 'NotExportable';
 
   @override
@@ -1256,6 +1255,14 @@ abstract interface class V3PolicyApi {
     String group,
     Map<String, String> member,
   );
+
+  /// Saves the choices that make [nodeId] the exit of a profile that is not
+  /// running, through as many groups as it takes.
+  Future<void> rememberExit(String profileId, String nodeId);
+
+  /// Asks the daemon to test a node that failed through mihomo with Xray.
+  /// Its delay when the node now belongs to Xray, else null.
+  Future<int?> tryXray(String profileId, String nodeId);
   Future<int> offlineDelay(String profileId, String name);
 }
 
@@ -1437,6 +1444,13 @@ class V3Client
     if (j['nodeId'] != id) throw const FormatException('Invalid location');
     return V3NodeLocation.fromJson(j);
   }
+
+  @override
+  Future<void> setNodePlace(String id, V3NodePlace? place) => _json(
+    'POST',
+    '/v1/nodes/place',
+    body: {'nodeId': id, 'place': place?.toJson()},
+  );
 
   static const delayUrl = 'https://www.gstatic.com/generate_204';
   static const _maxResponse = 300 << 20;
@@ -1737,6 +1751,26 @@ class V3Client
       '/v1/selections/set',
       body: {..._profile(profileId), 'group': group, 'member': member},
     );
+  }
+
+  @override
+  Future<void> rememberExit(String profileId, String nodeId) => _json(
+    'POST',
+    '/v1/selections/exit',
+    body: {..._profile(profileId), 'nodeId': nodeId},
+  );
+
+  @override
+  Future<int?> tryXray(String profileId, String nodeId) async {
+    final data = _object(
+      await _json(
+        'POST',
+        '/v1/nodes/try-xray',
+        body: {..._profile(profileId), 'nodeId': nodeId},
+      ),
+      'try-xray',
+    );
+    return data['switched'] == true ? (data['delayMs'] as num).toInt() : null;
   }
 
   @override

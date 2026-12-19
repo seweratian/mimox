@@ -21,12 +21,21 @@ function renderGroup(s, view, g) {
 				if (options.value !== member) return;
 				tested = ms;
 				delay.mxLive(delay);
+				return ms < 0 ? onXray(member) : undefined;
 			});
 		}), function(n) {
 			n.textContent = tested === null ? mx.tr('测速') : tested < 0 ? mx.tr('超时') : tested + ' ms';
 			if (tested === null) n.removeAttribute('data-delay');
 			else n.setAttribute('data-delay', mx.delayClass(tested));
 		});
+	// As in the app, a node mihomo cannot reach is tried on Xray.
+	function onXray(member) {
+		return (view.running ? s.planOf(view.profile) : Promise.resolve(view)).then(function(plan) {
+			return plan.ids.has(member) ? s.tryXray(view.profile, plan.ids.get(member)) : 0;
+		}).then(function(ms) {
+			if (ms) mx.notice('「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', [ member ]);
+		});
+	}
 	options.onchange = function() {
 		if (use) mx.show(use, options.value !== current);
 		if (!delay) return;

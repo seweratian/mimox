@@ -133,12 +133,9 @@ extension V3Home on V3Controller {
         : nodeLists[id];
     if (d == null) return {};
     final nodes = <String, V3Node>{};
-    for (final n in [
-      ...d.nodes,
-      ...d.ownNodes.where(
-        (n) => d.nodes.isEmpty || n.id == d.profile.soloNode && !n.inLibrary,
-      ),
-    ]) {
+    final lib = library;
+    final solo = d.profile.id == lib?.id ? soloNodeOf(lib!) : null;
+    for (final n in solo == null ? d.nodes : [solo]) {
       if (n.hidden || n.stale || n.needsReview) continue;
       var label = n.name;
       while (nodes.containsKey(label)) {
@@ -256,12 +253,32 @@ extension V3Home on V3Controller {
           allows('session.submit') &&
           _leaves(balanced: false).contains(label);
     }
-    if (!_isIdleUncompiledPreview) return false;
-    final n = _previewNodes[label];
-    return n != null &&
-        n.source == 'user' &&
-        library != null &&
-        canActivateProfile(library!, soloNode: n.id);
+    return false;
+  }
+
+  /// Whether [pickLibraryNode] could act.
+  bool get canPickLibraryNode {
+    final lib = library;
+    if (working || lib == null || !canActivateProfile(lib)) return false;
+    return sessionSnapshot?.active?.profileId == lib.id
+        ? allows('session.submit')
+        : supports('selection.exit');
+  }
+
+  /// Makes [n] the exit of the node library, with the library's rules: what
+  /// a tap inside the library does. An own node run alone is
+  /// [useProfile] with a soloNode.
+  Future<void> pickLibraryNode(V3Node n) async {
+    final running = sessionSnapshot?.active?.profileId == library?.id;
+    if (!running || library?.soloNode != null) {
+      await useLibraryNode(n.id);
+      if (!running || displayError != null) return;
+    }
+    final name = policy?.nodeIds.entries
+        .where((e) => e.value == n.id)
+        .firstOrNull
+        ?.key;
+    if (name != null && chosenNode != name) await selectLeaf(name);
   }
 
   /// Direct mode: the groups keep their choices but carry no traffic.
@@ -271,7 +288,7 @@ extension V3Home on V3Controller {
   String? get exitNode => isDirect ? null : chosenNode;
 
   /// The live or preview node resolved along [primaryGroup]'s current choice
-  /// chain, or an explicitly selected own node for an uncompiled library.
+  /// chain, or the own node an uncompiled library runs alone.
   /// Returns null when primaryGroup is unbound/missing/invalid_type, or when
   /// the chain ends at a group: LoadBalance uses several exits, and an
   /// automatic group has none before the core chose.
@@ -304,16 +321,10 @@ extension V3Home on V3Controller {
   }
 
   /// Makes [member] the exit of [primaryGroup]: a direct member with one
-  /// native PUT, a deeper node by the daemon along the shortest path; or
-  /// picks an own node for an uncompiled idle library.
+  /// native PUT, a deeper node by the daemon along the shortest path.
   Future<bool> selectLeaf(String member) async {
     final root = primaryGroup;
-    if (root == null) {
-      if (!canSelectLeaf(member)) return false;
-      final id = _previewNodes[member]!.id;
-      await useProfile(library!.id, soloNode: id);
-      return library?.soloNode == id;
-    }
+    if (root == null) return false;
     if (root.options.contains(member)) {
       return selectDirectMember(root.name, member);
     }

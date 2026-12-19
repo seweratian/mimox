@@ -43,6 +43,8 @@ if missing:
 print("acl ok: %d methods" % len(granted))
 PY
 
+python3 "$here/rpcd_test.py" || status=1
+
 # The LuCI pages are Chinese with an English table in common.js and one for
 # the panel's own texts: each Chinese text needs an entry its page can see,
 # and each entry a use.

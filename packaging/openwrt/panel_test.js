@@ -5,16 +5,18 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-let pins = [], shown = [];
+let pins = [], shown = [], notices = [];
 const node = () => ({ appendChild() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [], getContext: () => null });
 // Anything of luci-common.js the code under test does not depend on.
 const mx = new Proxy({
+	notice: (zh, args) => notices.push([ zh, args[0] ]),
 	tr: s => s, english: () => false, strings() {}, live: n => n,
 	delayClass: ms => ms < 0 ? 'bad' : 'good',
 	controls: () => ({ card: node() }), text: node
 }, { get: (o, k) => k in o ? o[k] : () => node() });
 const regions = {};
 const globe = {
+	regions,
 	create: () => ({ set(v) { pins = v.pins; }, active() {} }),
 	// One object per region, as in luci-globe.js.
 	regionOf: name => regions[name.slice(0, 2)] ||= { code: name.slice(0, 2), zh: name.slice(0, 2), lat: 0, lon: 0 }
@@ -31,10 +33,10 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 // until the test answers them.
 function session(members) {
 	const s = {
-		chosen: '1', snap: { deploymentId: 'd1' }, settings: { mode: 'rule' }, profiles: [], probes: {},
+		chosen: '1', snap: { deploymentId: 'd1' }, settings: { mode: 'rule' }, profiles: [], probes: {}, places: [],
 		active: () => s.snap, running: () => true, listen() {},
 		groups: () => Promise.resolve({ profile: s.chosen, running: true, groups: [ { name: 'Main', type: 'Selector', options: members, current: members[0] } ] }),
-		readSettings: () => Promise.resolve(), primaryOf: () => Promise.resolve('Main'),
+		readSettings: () => Promise.resolve(), planOf: () => Promise.resolve({ primary: 'Main', places: new Map(s.places) }),
 		measure: (view, name) => new Promise(resolve => { s.probes[name] = resolve; })
 	};
 	return s;
@@ -155,7 +157,7 @@ async function runModes() {
 async function primaryRetry() {
 	const s = session([ 'JP' ]);
 	let reads = 0, answer = () => Promise.reject(new Error('busy'));
-	s.primaryOf = () => { reads++; return answer(); };
+	s.planOf = () => { reads++; return answer().then(primary => ({ primary, places: new Map() })); };
 	const m = model(s);
 	shown = [];
 	home(s, m, () => {}, () => {});
@@ -191,4 +193,82 @@ async function bestDelay() {
 	assert.strictEqual(await color([ null, -1, null ]), bad);
 }
 
-lateDelay().then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(() => console.log('panel ok'));
+// A country the router knows beats the one in the name, live as offline.
+async function knownCountry() {
+	for (const running of [ true, false ]) {
+		const s = session([ 'JP 1', 'US 1' ]), read = s.groups;
+		s.running = () => running;
+		s.places = [ [ 'JP 1', { country: 'US' } ] ];
+		globe.regionOf('US 1');
+		s.groups = () => read().then(v => Object.assign(v, { running, primary: 'Main', places: new Map(running ? [] : s.places) }));
+		const m = model(s);
+		home(s, m, () => {}, () => {});
+		await m.load();
+		assert.deepStrictEqual(pins.map(p => [ p.code, p.label ]), [ [ 'US', 'US 2' ] ]);
+	}
+}
+
+// Nodes whose city is known get their own mark, the others their country's.
+async function knownCity() {
+	const s = session([ 'JP 1', 'JP 2', 'JP 3', 'JP 4' ]), tokyo = { country: 'JP', city: 'Tokyo', lat: 35.7, lon: 139.7 };
+	s.places = [ [ 'JP 1', tokyo ], [ 'JP 2', tokyo ], [ 'JP 3', { country: 'JP', city: 'Osaka', lat: 34.7, lon: 135.5 } ] ];
+	globe.regionOf('JP 1');
+	const m = model(s);
+	home(s, m, () => {}, () => {});
+	await m.load();
+	assert.deepStrictEqual(pins.map(p => [ p.code, p.label, p.lat, p.selected ]),
+		[ [ 'JP', 'JP Tokyo 2', 35.7, true ], [ 'JP', 'JP Osaka 1', 34.7, false ], [ 'JP', 'JP 1', 0, false ] ]);
+}
+
+// A node that does not answer is tried on Xray. Only where it is the one in
+// use does the session restart, once the tests are over.
+async function onXray() {
+	for (const [ running, name, answer, reconnects, text ] of [
+		[ true, 'JP', 80, 1, '「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行' ],
+		[ true, 'US', 80, 0, '「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行' ],
+		[ false, 'JP', 80, 0, '「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行' ],
+		[ true, 'JP', 0, 0, undefined ]
+	]) {
+		const s = session([ 'JP', 'US' ]), read = s.groups, ids = new Map([ [ 'JP', '7' ], [ 'US', '8' ] ]), tried = [];
+		let restarts = 0, plan = 'p1';
+		notices = [];
+		s.running = () => running;
+		s.working = () => false;
+		s.groups = () => read().then(v => Object.assign(v, { running, primary: 'Main', plan, ids }));
+		s.planOf = () => Promise.resolve({ primary: 'Main', ids });
+		s.tryXray = async (profile, id) => { tried.push([ profile, id ]); return answer; };
+		s.reconnect = () => { restarts++; };
+		const m = model(s);
+		await settle();
+		const test = m.measure(name);
+		s.probes[name](-1);
+		await test;
+		assert.deepStrictEqual([ tried, restarts ], [ [ [ '1', ids.get(name) ] ], 0 ]);
+		m.settle();
+		m.settle();
+		assert.strictEqual(restarts, reconnects, name + ' ' + running);
+		assert.deepStrictEqual(notices, text ? [ [ text, name ] ] : []);
+		// Offline the plan is new only in who runs the node.
+		plan = 'p2';
+		if (!running) await m.load();
+		assert.strictEqual(m.delays.get(name), running ? -1 : answer);
+	}
+}
+
+// The node in use is tested once after a connect, not on opening the page.
+async function checkedExit() {
+	const s = session([ 'JP' ]), asked = [];
+	s.admin = true;
+	s.planOf = () => Promise.resolve({ primary: 'Main', ids: new Map([ [ 'JP', '7' ] ]) });
+	s.measure = async (view, name) => { asked.push(name); return 35; };
+	const m = model(s);
+	await settle();
+	await m.load();
+	assert.deepStrictEqual(asked, []);
+	s.snap = { deploymentId: 'd2' };
+	await m.load();
+	await m.load();
+	assert.deepStrictEqual(asked, [ 'JP' ]);
+}
+
+lateDelay().then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(onXray).then(checkedExit).then(() => console.log('panel ok'));

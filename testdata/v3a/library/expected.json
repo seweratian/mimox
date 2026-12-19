@@ -813,7 +813,10 @@
         "GEOIP,cn,DIRECT",
         "MATCH,节点选择"
       ],
-      "selections": {},
+      "selections": {
+        "GLOBAL": "Solo own",
+        "节点选择": "Solo own"
+      },
       "unbound": [],
       "warnings": []
     }

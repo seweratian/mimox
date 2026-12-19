@@ -404,8 +404,10 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
         operations: [
           'compile.preview',
           'selection.set',
+          'selection.exit',
           'session.delay',
           'session.offlineDelay',
+          'node.tryXray',
         ],
       ) {
     picks.add('7');
@@ -422,8 +424,60 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
   }
 
   @override
+  Future<void> rememberExit(String profileId, String nodeId) async {
+    calls.add('exit $profileId $nodeId');
+    choices[profileId] = nodeId;
+  }
+
+  /// Nodes mihomo cannot reach, and of those the ones Xray can.
+  final dead = <String>{}, onXray = <String>{};
+
+  @override
+  Future<int?> tryXray(String profileId, String nodeId) async {
+    calls.add('xray $nodeId');
+    if (!onXray.contains(nodeId)) return null;
+    dead.remove(_Api._names[nodeId]);
+    return 33;
+  }
+
+  @override
+  Future<int> delay(String name, {String? url, int? timeoutMs}) async =>
+      dead.contains(name) ? throw V3ApiException(502, 'ProbeFailed', '') : 33;
+
+  @override
+  Future<Map<String, dynamic>> settings() async => {'ownNodeRules': ownRules};
+  String ownRules = 'template:bypass_cn';
+
+  @override
+  Future<Map<String, dynamic>> updateSettings(
+    Map<String, Object?> patch,
+  ) async {
+    ownRules = patch['ownNodeRules'] as String? ?? ownRules;
+    return settings();
+  }
+
+  @override
+  Future<List<V3ProxyGroup>> proxies() async =>
+      active ? (await preview(activeProfile)).policyGroups : const [];
+
+  @override
+  Future<V3Receipt> submit(
+    String command, [
+    V3Payload payload = const V3Payload(),
+  ]) async {
+    if (command == 'select') {
+      choices[activeProfile] = const {
+        'Home VPS': '7',
+        'Paste': '8',
+      }[payload.member]!;
+    }
+    return super.submit(command, payload);
+  }
+
+  @override
   Future<int> offlineDelay(String profileId, String name) async {
     expect(active, isFalse);
+    if (dead.contains(name)) throw V3ApiException(502, 'ProbeFailed', '');
     expect(profileId, _sub);
     expect(name, 'Osaka');
     return 42;
@@ -433,7 +487,10 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
   Future<V3Preview> preview(String profileId) async {
     final names = profileId == _sub
         ? {'1': 'Tokyo', '2': 'Osaka'}
-        : {'7': 'Home VPS'};
+        : {
+            for (final id in solo == null ? picks : [solo!])
+              id: _Api._names[id]!,
+          };
     return V3Preview.fromJson({
       'profileId': profileId,
       'catalogEpoch': '1',
@@ -447,7 +504,9 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
         {
           'name': 'Main',
           'type': 'Selector',
-          'current': names[choices[profileId]] ?? 'DIRECT',
+          'current': profileId == _lib && solo != null
+              ? names[solo]
+              : names[choices[profileId]] ?? 'DIRECT',
           'options': ['DIRECT', ...names.values],
         },
       ],
@@ -518,7 +577,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test(
-    'idle library shows both nodes and selects by ID before startup',
+    'idle library shows both nodes, or only the one it runs alone',
     () async {
       final api = _Api()
         ..own.add('8')
@@ -528,9 +587,11 @@ void main() {
       await c.useProfile(_lib);
       expect(c.homeLeaves, ['Home VPS', 'Paste']);
       expect(c.exitNode, isNull);
-      expect(await c.selectLeaf('Paste'), isTrue);
+      await c.useProfile(_lib, soloNode: '8');
       expect(api.solo, '8');
+      expect(c.homeLeaves, ['Paste']);
       expect(c.exitNode, 'Paste');
+      expect(c.nameInUse(c.library!), 'Paste');
       expect(api.picks, ['7', '8']);
       await c.useProfile(_sub);
       expect(c.homeLeaves, ['Tokyo', 'Osaka']);
@@ -539,6 +600,119 @@ void main() {
       expect(regionOf('vir jp')?.code, 'JP');
     },
   );
+
+  testWidgets('the same own node runs on the library\'s rules from the '
+      'library, and alone from its own list', (tester) async {
+    final api = _PolicyFixture()
+      ..own.add('8')
+      ..picks.add('8');
+    final c = await _start(api);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+
+    await _tap(tester, find.byKey(const Key('v3-own-node-8')));
+    expect(api.calls, ['update $_lib 8']);
+    expect(c.homeLeaves, ['Paste']);
+    expect(c.exitNode, 'Paste');
+
+    api.calls.clear();
+    await _tap(tester, find.byKey(const Key('v3-library-expand')));
+    await _tap(tester, find.byKey(const Key('v3-lib-node-8')));
+    expect(api.calls, ['exit $_lib 8', 'update $_lib null']);
+    expect(c.homeLeaves, ['Home VPS', 'Paste']);
+    expect(c.exitNode, 'Paste');
+
+    // Running: the engine's group changes, and only leaving the lone node
+    // needs a switch.
+    api.active = true;
+    api.activeProfile = _lib;
+    await c.refreshSession();
+    await tester.pumpAndSettle();
+    api.calls.clear();
+    await _tap(tester, find.byKey(const Key('v3-lib-node-7')));
+    expect(api.calls, isEmpty);
+    expect(api.payloads.map((p) => p.$1), ['select']);
+    expect(c.exitNode, 'Home VPS');
+    await c.useProfile(_lib, soloNode: '8');
+    api.payloads.clear();
+    await _tap(tester, find.byKey(const Key('v3-lib-node-8')));
+    expect(api.payloads.map((p) => p.$1), ['switch', 'select']);
+    expect(api.solo, isNull);
+    expect(c.exitNode, 'Paste');
+
+    // The rules of a node run alone are a setting; a change re-runs it.
+    await c.useProfile(_lib, soloNode: '8');
+    api.payloads.clear();
+    await c.setOwnNodeRules('library');
+    expect(api.ownRules, 'library');
+    expect(api.payloads.map((p) => p.$1), ['switch']);
+  });
+
+  test('a node mihomo cannot reach moves to Xray, with a notice', () async {
+    final api = _PolicyFixture()
+      ..dead.addAll(['Tokyo', 'Osaka'])
+      ..onXray.add('1');
+    final c = await _start(api);
+    final heard = <String>[];
+    final sub = c.notices.listen(heard.add);
+    addTearDown(sub.cancel);
+    await c.testBatch(['Tokyo', 'Osaka']);
+    await pumpEventQueue();
+    expect(api.calls.toSet(), {'xray 1', 'xray 2'});
+    expect(c.delayOf('Tokyo'), 33);
+    expect(c.delayOf('Osaka'), -1);
+    expect(heard, [
+      tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', ['Tokyo']),
+    ]);
+    expect(api.payloads, isEmpty);
+
+    // Connected, the node in use is tested at once, and the session is
+    // restarted for it alone.
+    api
+      ..choices[_sub] = '1'
+      ..dead.add('Tokyo');
+    api.calls.clear();
+    await c.connect(_sub);
+    await pumpEventQueue();
+    expect(api.calls, ['xray 1']);
+    expect(api.payloads.map((p) => p.$1), ['start', 'switch']);
+    expect(c.delayOf('Tokyo'), 33);
+    api.payloads.clear();
+    api.onXray.add('2');
+    await c.testDelay('Osaka');
+    await pumpEventQueue();
+    expect(api.payloads, isEmpty);
+    expect(heard.last, tr('「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', ['Osaka']));
+  });
+
+  testWidgets('the home switcher offers the library, own nodes and '
+      'subscriptions', (tester) async {
+    final api = _PolicyFixture()..own.add('8');
+    final c = await _start(api);
+    await _pump(tester, c);
+    final chip = find.byKey(const Key('v3-profile-chip')).first;
+    Finder inChip(String text) =>
+        find.descendant(of: chip, matching: find.text(text));
+
+    await _tap(tester, chip);
+    expect(find.byKey(const Key('v3-profile-pick-$_lib')), findsOneWidget);
+    expect(find.byKey(const Key('v3-profile-pick-$_sub')), findsOneWidget);
+    expect(find.byKey(const Key('v3-profile-own-8')), findsNothing);
+    await _tap(tester, find.byKey(const Key('v3-profile-section-own')));
+    await _tap(tester, find.byKey(const Key('v3-profile-own-8')));
+    expect(api.solo, '8');
+    expect(c.selectedProfileId, _lib);
+    expect(inChip('Paste'), findsOneWidget);
+
+    // Open on the node in use: another is one tap away.
+    await _tap(tester, chip);
+    await _tap(tester, find.byKey(const Key('v3-profile-own-7')));
+    expect(api.solo, '7');
+    await _tap(tester, chip);
+    await _tap(tester, find.byKey(const Key('v3-profile-pick-$_lib')));
+    expect(api.solo, isNull);
+    expect(inChip('节点库'), findsOneWidget);
+  });
 
   test('offline diagnostics exports only local aggregate data', () async {
     final c = await _start(_Api());

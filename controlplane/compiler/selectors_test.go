@@ -37,30 +37,51 @@ func TestSelectorOptionsReturnsSelectGroupsWithoutGuessing(t *testing.T) {
 	}
 }
 
-func TestLibraryPickerKeepsBorrowedPolicyAndAllPicks(t *testing.T) {
+// An own node the library runs alone takes MimoX's own rules and is the
+// exit, whatever the library borrows or has chosen; SoloRulesLibrary keeps
+// the borrowed ones. Without a solo node the whole library runs them.
+func TestSoloNodeRunsAloneOnItsOwnRules(t *testing.T) {
 	snap := frontSnapshot(socksNode(1, "JP", false), socksNode(2, "US", false))
 	snap.Nodes[0].UpstreamName = "JP"
-	source := "borrow:3"
-	snap.Profile.RuleSource = &source
+	solo, source, saved, direct, us := snap.Profile.SoloNode, "borrow:3", "Main", "DIRECT", int64(2)
+	if solo == nil || *solo != 1 {
+		t.Fatalf("fixture runs %v alone", solo)
+	}
+	snap.Profile.RuleSource, snap.Profile.PrimaryGroup = &source, &saved
 	snap.Lender = &catalog.Profile{ID: 3, Kind: "subscription"}
 	lenderID := int64(99)
 	snap.LenderLayers = catalog.Layers{
-		Groups:        []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Node: &lenderID}}}},
+		Groups:        []catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{{Builtin: &direct}, {Node: &lenderID}}}},
 		Rules:         []string{"RULE-SET,example,DIRECT", "MATCH,Main"},
 		RuleProviders: map[string]catalog.Config{"example": {"type": "inline", "behavior": "classical", "payload": []any{"DOMAIN,example.invalid"}}},
 	}
-	for _, picks := range [][]int64{{2}, {2, 1}} {
-		snap.LibraryPicks = picks
-		r, err := Compile(t.Context(), snap, Options{LibraryPicker: true})
-		if err != nil || r.Error != nil || len(r.Nodes) != 2 || len(r.Rules) != 2 || len(asMap(r.Config["rule-providers"])) != 1 || r.PreferredNode != "JP" {
-			t.Fatalf("compiled %v %v %v %v %v", err, r.Error, r.Nodes, r.Rules, r.PreferredNode)
+	snap.LibraryPicks = []int64{2, 1}
+	snap.Selections = map[string]catalog.Selection{
+		"Main": {Member: catalog.Member{Builtin: &direct}}, policy.TemplatePrimaryGroup: {Member: catalog.Member{Node: &us}}}
+	for _, tc := range []struct {
+		rules, primary string
+		solo           *int64
+		nodes          int
+		exit           string
+	}{
+		{"", policy.TemplatePrimaryGroup, solo, 1, "JP"},
+		{"template:global", policy.TemplatePrimaryGroup, solo, 1, "JP"},
+		{SoloRulesLibrary, "Main", solo, 1, "JP"},
+		{"", "Main", nil, 2, "DIRECT"},
+	} {
+		snap.Profile.SoloNode = tc.solo
+		r, err := Compile(t.Context(), snap, Options{SoloRules: tc.rules})
+		if err != nil || r.Error != nil || r.PrimaryGroup != tc.primary || r.PrimaryGroupStatus != PrimaryGroupBound {
+			t.Fatalf("%+v: %v %v, primary %q (%s)", tc, err, r.Error, r.PrimaryGroup, r.PrimaryGroupStatus)
 		}
-		if r.PrimaryGroup != "Main" || r.PrimaryGroupStatus != PrimaryGroupAuto {
-			t.Fatalf("borrow:* library primary group = %q (%q), want the MATCH target Main (auto)", r.PrimaryGroup, r.PrimaryGroupStatus)
+		if len(r.Nodes) != tc.nodes || r.Selections[tc.primary].Member != tc.exit {
+			t.Fatalf("%+v: nodes %v, choices %+v", tc, r.Nodes, r.Selections)
 		}
-		opts := r.SelectorOptions()
-		if len(opts["Main"]) != 2 {
-			t.Fatal(opts)
+		if tc.solo != nil && (r.Selections["GLOBAL"].Member != "JP" || len(r.StaleSelections) != 0) {
+			t.Fatalf("%+v: choices %+v, stale %+v", tc, r.Selections, r.StaleSelections)
+		}
+		if tc.rules == "template:global" && !slices.Equal(r.Rules, []string{"MATCH," + policy.TemplatePrimaryGroup}) {
+			t.Fatalf("rules = %v", r.Rules)
 		}
 	}
 }
@@ -70,6 +91,7 @@ func TestLibraryPickerKeepsBorrowedPolicyAndAllPicks(t *testing.T) {
 // that never existed, a built-in and GLOBAL are passed on as written.
 func TestBorrowedRuleRedirectsOnlyTheLendersNodes(t *testing.T) {
 	snap := frontSnapshot(socksNode(1, "JP", false))
+	snap.Profile.SoloNode, snap.LibraryPicks = nil, []int64{1}
 	source := "borrow:3"
 	snap.Profile.RuleSource = &source
 	snap.Lender = &catalog.Profile{ID: 3, Kind: "subscription"}
@@ -87,7 +109,7 @@ func TestBorrowedRuleRedirectsOnlyTheLendersNodes(t *testing.T) {
 		Rules: []string{"DOMAIN,a.invalid,HK-Air", "DOMAIN,b.invalid,Nowhere", "DOMAIN,c.invalid,OldExit",
 			"DOMAIN,d.invalid,PASS-RULE", "DOMAIN,e.invalid,GLOBAL", "MATCH,Main"},
 	}
-	r, err := Compile(t.Context(), snap, Options{LibraryPicker: true})
+	r, err := Compile(t.Context(), snap, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +128,7 @@ func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
 	snap.Nodes[1].UpstreamName = "US"
 	src := "template:bypass_cn"
 	snap.Profile.RuleSource = &src
-	r, err := Compile(t.Context(), snap, Options{LibraryPicker: true})
+	r, err := Compile(t.Context(), snap, Options{})
 	if err != nil || r.Error != nil {
 		t.Fatalf("compile library template: %v %v", err, r.Error)
 	}
@@ -121,7 +143,7 @@ func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
 		Kind:    "yaml_merge",
 		Content: "proxy-groups:\n  - {name: CustomOnly, type: select, proxies: [JP]}\nrules:\n  - MATCH,CustomOnly\n",
 	}}
-	r2, err := Compile(t.Context(), snap, Options{LibraryPicker: true})
+	r2, err := Compile(t.Context(), snap, Options{})
 	if err != nil || r2.Error != nil {
 		msg := ""
 		if r2.Error != nil {

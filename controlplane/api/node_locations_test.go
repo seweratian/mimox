@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,9 @@ type fakeExitRuntime struct {
 	country string
 	exitIP  string
 	colo    string
+	city    string
+	lat     float64
+	lon     float64
 	probed  string
 	err     error
 }
@@ -30,10 +34,97 @@ func (f *fakeExitRuntime) Delay(context.Context, string, string, string, time.Du
 	return 10, nil
 }
 
-func (f *fakeExitRuntime) ProbeExit(_ context.Context, _ compiler.Result, name string, _ int) (string, string, string, error) {
+func (f *fakeExitRuntime) ProbeExit(_ context.Context, _ compiler.Result, name string, _ int) (session.ExitLocation, error) {
 	f.calls++
 	f.probed = name
-	return f.country, f.exitIP, f.colo, f.err
+	return session.ExitLocation{Country: f.country, IP: f.exitIP, Colo: f.colo, City: f.city, Lat: f.lat, Lon: f.lon}, f.err
+}
+
+// A city comes with coordinates on the map or not at all.
+func TestExitCityNeedsCoordinates(t *testing.T) {
+	srv, _ := testAPI(t)
+	node := ownNode(t, srv, "Edge", true)
+	for _, tc := range []struct {
+		city     string
+		lat, lon float64
+		want     bool
+	}{
+		{"São Paulo", -23.5475, -46.6361, true},
+		{"Nowhere", 0, 0, false},
+		{"Off the map", 91, 10, false},
+		{"", 35.6, 139.6, false},
+		{strings.Repeat("x", 65), 35.6, 139.6, false},
+	} {
+		srv.runtime = &fakeExitRuntime{country: "BR", exitIP: "203.0.113.7", city: tc.city, lat: tc.lat, lon: tc.lon}
+		var got map[string]any
+		call(t, srv, "POST", "/v1/nodes/location", map[string]any{"nodeId": node.NodeID, "mode": "exit", "profileId": node.LibraryID, "refresh": true}, 200, &got)
+		if tc.want != (got["city"] == tc.city && got["lat"] == tc.lat && got["lon"] == tc.lon) || !tc.want && (got["city"] != nil || got["lat"] != nil) {
+			t.Errorf("%q: %v", tc.city, got)
+		}
+	}
+}
+
+// The user's place outlives an edit of the node and goes with the backup.
+func TestNodePlaceByHand(t *testing.T) {
+	srv, _ := testAPI(t)
+	node := ownNode(t, srv, "Edge", true)
+	places := func(s *Server) string {
+		t.Helper()
+		var view struct {
+			NodePlaces map[string]nodePlace `json:"nodePlaces"`
+		}
+		call(t, s, "GET", "/v1/settings", nil, 200, &view)
+		p := view.NodePlaces[idText(node.NodeID)]
+		return p.Country + "/" + p.City
+	}
+	set := func(place any, code int) {
+		t.Helper()
+		call(t, srv, "POST", "/v1/nodes/place", map[string]any{"nodeId": node.NodeID, "place": place}, code, nil)
+	}
+	set(map[string]any{"country": "US"}, 200)
+	set(map[string]any{"country": "JP", "city": "大阪", "lat": 34.69, "lon": 135.5}, 200)
+	set(map[string]any{"country": "JP", "city": "大阪"}, 400)
+	set(map[string]any{"country": "JP", "lat": 34.69, "lon": 135.5}, 400)
+	set(map[string]any{"country": "Japan"}, 400)
+	call(t, srv, "POST", "/v1/nodes/place", map[string]any{"nodeId": "999", "place": nil}, 404, nil)
+	call(t, srv, "POST", "/v1/nodes/update", map[string]any{"nodeId": node.NodeID, "userPatch": map[string]any{"port": 8443}}, 200, nil)
+	if got := places(srv); got != "JP/大阪" {
+		t.Fatal(got)
+	}
+	known := func(country, city string) {
+		t.Helper()
+		var preview previewView
+		call(t, srv, "POST", "/v1/compile/preview", ProfileRequest{ProfileID: node.LibraryID}, 200, &preview)
+		if len(preview.Nodes) != 1 || preview.Nodes[0].Country != country || preview.Nodes[0].City != city || (preview.Nodes[0].Lat != nil) != (city != "") || (preview.Nodes[0].Lon != nil) != (city != "") {
+			t.Fatalf("%+v, want %q %q", preview.Nodes, country, city)
+		}
+	}
+	srv.runtime = &fakeExitRuntime{country: "KR", exitIP: "203.0.113.7", city: "Seoul", lat: 37.57, lon: 126.98}
+	call(t, srv, "POST", "/v1/nodes/location", map[string]any{"nodeId": node.NodeID, "mode": "exit", "profileId": node.LibraryID}, 200, nil)
+	known("JP", "大阪") // the user's word counts more than the probe
+	exported, err := srv.settings.snapshot().export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, flat := exported["ui.nodePlaces"].(string); !flat {
+		t.Fatalf("the archive holds flat values only: %T", exported["ui.nodePlaces"])
+	}
+	restored, err := decodePreferences(exported)
+	if err != nil || restored.managed.NodePlaces[node.NodeID].City != "大阪" {
+		t.Fatal(restored.managed.NodePlaces, err)
+	}
+	// 0 is a latitude and a longitude like any other.
+	set(map[string]any{"country": "EC", "city": "Quito", "lat": 0, "lon": -78.5}, 200)
+	known("EC", "Quito")
+	set(map[string]any{"country": "GH", "city": "Tema", "lat": 5.67, "lon": 0}, 200)
+	known("GH", "Tema")
+	set(nil, 200)
+	if got := places(srv); got != "/" {
+		t.Fatal(got)
+	}
+	known("KR", "Seoul")
+	call(t, srv, "POST", "/v1/nodes/update", map[string]any{"nodeId": node.NodeID, "userPatch": map[string]any{"port": 9443}}, 200, nil)
+	known("", "") // another server: the probe says nothing about it
 }
 
 func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
@@ -152,17 +243,6 @@ func TestNodeExitLocationProbeCacheAndInvalidation(t *testing.T) {
 	n.UserPatch = catalog.Config{"password": "other"}
 	if _, ok := restarted.getCachedNodeLocation(1, nodeSpecKey(n)); ok {
 		t.Fatal("the result of another account was served")
-	}
-
-	// The host says why it cannot probe a node behind a front proxy.
-	rt.err = session.ErrProbeChain
-	exit["refresh"] = true
-	var refused struct {
-		Code string `json:"code"`
-	}
-	call(t, srv, "POST", "/v1/nodes/location", exit, 422, &refused)
-	if refused.Code != "ExitProbeChainUnsupported" {
-		t.Fatalf("refusal = %+v", refused)
 	}
 
 	// Invalid mode rejected.

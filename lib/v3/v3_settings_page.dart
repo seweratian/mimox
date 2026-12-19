@@ -2,6 +2,7 @@
 // backups and updates.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -22,11 +23,12 @@ import 'v3_home_widgets.dart' show V3TakeoverModes;
 import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
 import 'v3_rules_page.dart';
+import 'v3_desktop_shell.dart' show V3DesktopShell;
+import 'v3_login_start.dart';
 import 'v3_startup.dart';
 import 'v3_advanced_settings_page.dart';
 import 'v3_tools_page.dart';
 import 'v3_dns_page.dart';
-import 'v3_url_scheme.dart' show V3UrlSchemes;
 
 class V3SettingsPage extends StatefulWidget {
   const V3SettingsPage(
@@ -178,21 +180,24 @@ class _SettingsPageState extends State<V3SettingsPage> {
         c.canConfigureProcesses ||
         (caps != null && c.supports('proxifierRule.list'));
     final showTray = widget.showCloseToTray && !c.remote;
-    final links = V3UrlSchemes.supported && !c.remote;
-    final integration = showTray || caps != null || links
+    final desktop = V3DesktopShell.integrated && !c.remote;
+    final integration = showTray || caps != null || desktop
         ? SettingsGroup(
             title: tr('系统集成'),
             margin: _groupMargin,
             children: [
-              if (links) ...[
-                const StartupTile(),
+              if (desktop) const StartupTile(),
+              if (desktop)
                 ListTile(
                   leading: icon(Icons.admin_panel_settings_outlined),
-                  title: Text(tr('安装或卸载服务与驱动')),
-                  subtitle: const Text('mimox-svc · WPF / NDIS'),
+                  title: Text(serviceSetupTitle),
+                  subtitle: Text(
+                    Platform.isWindows
+                        ? 'mimox-svc · WPF / NDIS'
+                        : 'mimox-svc · TUN',
+                  ),
                   onTap: () => showServiceSetup(context, c),
                 ),
-              ],
               if (showTray)
                 SwitchListTile(
                   key: const Key('v3-close-to-tray-switch'),
@@ -206,7 +211,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
                     if (cb != null) unawaited(Future.value(cb(v)));
                   },
                 ),
-              if (links)
+              if (desktop)
                 ListTile(
                   leading: icon(Icons.link_rounded, Mimo.cyan),
                   title: Text(tr('订阅链接')),

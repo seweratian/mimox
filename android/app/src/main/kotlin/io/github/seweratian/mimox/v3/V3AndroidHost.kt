@@ -66,7 +66,8 @@ data class V3EstablishedTun(
 interface V3Platform {
     fun hasVpnPermission(): Boolean
     fun defaultXrayBinary(): String
-    fun probe(input: String, output: String, xray: String, port: Int) {
+    /** [user] and [password] are the account of the test's own Xray on [port]. */
+    fun probe(input: String, output: String, xray: String, port: Int, user: String, password: String) {
         throw V3HostException("NotWired", "probe unavailable")
     }
     fun nativeSetMode(mode: String): String?
@@ -209,6 +210,8 @@ class V3AndroidHost(
             requireNotNull(obj.string("output")),
             obj.string("xray").orEmpty(),
             obj.string("port")?.toIntOrNull() ?: 0,
+            obj.string("user").orEmpty(),
+            obj.string("password").orEmpty(),
         )
     }
 

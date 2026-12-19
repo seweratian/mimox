@@ -221,6 +221,12 @@ func readProfile(w http.ResponseWriter, r *http.Request) (ID, bool) {
 type previewNode struct {
 	ID   *ID    `json:"id,omitempty"`
 	Name string `json:"name"`
+	// The fields of knownPlace, left out while nothing is known. Both
+	// coordinates come with a city: 0 is one of them on the equator.
+	Country string   `json:"country,omitempty"`
+	City    string   `json:"city,omitempty"`
+	Lat     *float64 `json:"lat,omitempty"`
+	Lon     *float64 `json:"lon,omitempty"`
 }
 
 type previewView struct {
@@ -255,6 +261,11 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		if id, ok := result.NodeIDByName[name]; ok {
 			wire := ID(id)
 			n.ID = &wire
+			p := s.knownPlace(r.Context(), id)
+			n.Country, n.City = p.Country, p.City
+			if p.City != "" {
+				n.Lat, n.Lon = &p.Lat, &p.Lon
+			}
 		}
 		nodes = append(nodes, n)
 	}
@@ -275,12 +286,11 @@ func base64JSONLimit(payload int) int {
 }
 
 func (s *Server) compileProfile(w http.ResponseWriter, r *http.Request, id ID) (compiler.Result, int64, bool) {
-	return s.compileProfileSolo(w, r, id, nil)
+	return s.compileProfileWith(w, r, id, nil)
 }
 
-// compileProfileSolo is compileProfile; for the library, a solo own node
-// compiles it with that node alone, as running the node alone does.
-func (s *Server) compileProfileSolo(w http.ResponseWriter, r *http.Request, id ID, solo *int64) (compiler.Result, int64, bool) {
+// compileProfileWith is compileProfile with the edit of preferences.compile.
+func (s *Server) compileProfileWith(w http.ResponseWriter, r *http.Request, id ID, edit func(*catalog.Snapshot)) (compiler.Result, int64, bool) {
 	ctx := r.Context()
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)
@@ -292,7 +302,7 @@ func (s *Server) compileProfileSolo(w http.ResponseWriter, r *http.Request, id I
 		transportError(w, err)
 		return compiler.Result{}, 0, false
 	}
-	result, err := s.settings.snapshot().compile(ctx, s.store, int64(id), solo)
+	result, err := s.settings.snapshot().compile(ctx, s.store, int64(id), edit)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")

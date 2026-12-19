@@ -28,6 +28,14 @@ class Place {
   /// Upper-case codes, whole words: IATA airport or metro codes (Cloudflare
   /// colos use them too), and LA.
   final List<String> codes;
+
+  /// The city's name in the language shown.
+  String label({required bool english}) => english
+      ? en.first.replaceAllMapped(
+          RegExp(r'\b[a-z]'),
+          (m) => m[0]!.toUpperCase(),
+        )
+      : zh.first;
 }
 
 const places = <Place>[

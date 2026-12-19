@@ -16,8 +16,12 @@ type policyView struct {
 	Primary string               `json:"primary,omitempty"`
 	Groups  []session.ProxyGroup `json:"policyGroups"`
 	Nodes   []struct {
-		Name string  `json:"name"`
-		ID   wire.ID `json:"id,omitempty"`
+		Name    string   `json:"name"`
+		ID      wire.ID  `json:"id,omitempty"`
+		Country string   `json:"country,omitempty"`
+		City    string   `json:"city,omitempty"`
+		Lat     *float64 `json:"lat,omitempty"`
+		Lon     *float64 `json:"lon,omitempty"`
 	} `json:"nodes"`
 }
 

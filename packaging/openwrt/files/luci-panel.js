@@ -47,8 +47,29 @@ mx.strings({
 	'暂时读不到主组，稍后重试': 'The primary group cannot be read right now; trying again later',
 	'主组「{0}」已失效': 'The primary group “{0}” is no longer valid',
 	'当前：{0}': 'Current: {0}',
-	'停止测速': 'Stop testing',
+	'停止（{0}/{1}）': 'Stop ({0}/{1})',
 	'每次最多测 {0} 个，先测没测过的': 'Tests up to {0} at a time, untested ones first',
+	'检测落地': 'Probe exits',
+	'经由每个节点向 Cloudflare 发一次请求，查出它的出口在哪里。每次最多 {0} 个，只检测还不知道位置的': 'Sends one request to Cloudflare through each node to see where it exits. Up to {0} at a time, only nodes whose place is not known',
+	'识别出 {0} 个节点的落地': 'Found the exit of {0} node(s)',
+	'识别出 {0} 个节点的落地，{1} 个检测失败': 'Found the exit of {0} node(s); {1} failed',
+	'「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行': '“{0}” did not answer through mihomo and now runs on Xray',
+	'节点位置': 'Place of the node',
+	'现在的位置：{0}': 'Place now: {0}',
+	'现在的位置：{0}（按名称推断）': 'Place now: {0} (from the name)',
+	'出口：{0}': 'Exit: {0}',
+	'国家或地区': 'Country or region',
+	'城市': 'City',
+	'不指定（国家中心）': 'None (centre of the country)',
+	'其他城市…': 'Another city…',
+	'城市名称': 'City name',
+	'纬度（南纬为负）': 'Latitude (south is negative)',
+	'经度（西经为负）': 'Longitude (west is negative)',
+	'只影响地图和地区分组，不改变节点的实际出口。': 'Only moves the node on the map and between regions; its exit stays the same.',
+	'请选择国家，并填写城市的名称和经纬度': 'Choose a country, and give the city a name and coordinates',
+	'位置已更新': 'Place updated',
+	'恢复自动': 'Back to auto',
+	'关闭窗口': 'Close',
 	'再显示 {0} 个': 'Show {0} more',
 	'没有匹配的节点': 'No matching nodes',
 	'{0} 个节点': '{0} node(s)',
@@ -62,7 +83,7 @@ mx.strings({
 var builtin = [ 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE' ];
 var groupTypes = { Selector: '手选', URLTest: '自动', Fallback: '故障转移', LoadBalance: '负载均衡', Relay: '链式' };
 var delayColors = { good: '#22C55E', fair: '#F59E0B', bad: '#F43F5E' };
-// Tiles drawn at once, and delay tests per press: each test is a call.
+// Tiles drawn at once, and nodes tested or probed per press: each is a call.
 var PAGE = 120, TESTS = 50;
 
 function icon(path) {
@@ -114,7 +135,8 @@ function ticker(period, job) {
 // model is what home and proxies show of the chosen profile: its groups,
 // the delays measured here, and the exit its primary group leads to.
 function model(s) {
-	var m = { view: null, error: null, delays: new Map(), primary: '' }, revision = 0, loaded = 0, deployment, plan, measured = 0, auto = {}, listeners = [];
+	var m = { view: null, error: null, delays: new Map(), primary: '' }, revision = 0, loaded = 0, deployment, plan, measured = 0, auto = {}, places = new Map(), ids = new Map(), moved = null, listeners = [];
+	var seen = (s.active() || {}).deploymentId;
 	function tell(what) { listeners.forEach(function(fn) { fn(what); }); }
 	m.listen = function(fn) { listeners.push(fn); };
 	m.group = function(name) {
@@ -143,11 +165,15 @@ function model(s) {
 			plan = view.plan;
 			m.view = view;
 			m.error = null;
-			return findPrimary(view).then(function(name) {
+			return Promise.all([ findPrimary(view), view.running ? compiled(view) : view ]).then(function(read) {
 				if (mine !== revision) return;
+				var name = read[0];
+				places = (read[1] || {}).places || new Map();
+				ids = (read[1] || {}).ids || new Map();
 				m.primary = name || '';
 				m.unread = name === null;
 				tell('view');
+				checkExit(view);
 			});
 		}).catch(function(e) {
 			if (mine !== revision) return;
@@ -163,9 +189,7 @@ function model(s) {
 	};
 
 	// The primary group as in the app: GLOBAL in global mode, the bound one,
-	// else the target of the first MATCH rule, which only the compiled
-	// preview knows. That is read once per deployment; null is a failed read,
-	// which the next load tries again.
+	// else the target of the first MATCH rule; null when that cannot be read.
 	function findPrimary(view) {
 		var bound = (s.profiles.filter(function(p) { return p.id === view.profile; })[0] || {}).primaryGroup;
 		m.lost = '';
@@ -178,15 +202,36 @@ function model(s) {
 			return Promise.resolve('');
 		}
 		if (!view.running) return Promise.resolve(view.primary || '');
-		if (!s.settings) return Promise.resolve('');
+		return s.settings ? compiled(view).then(function(p) { return p && p.primary; }) : Promise.resolve('');
+	}
+	// compiled reads the compiled preview of the running profile once per
+	// deployment; null is a failed read, which the next load tries again.
+	function compiled(view) {
 		var of = deployment;
+		if (!s.settings) return Promise.resolve(null);
 		if (!(of in auto))
-			auto[of] = s.primaryOf(view.profile).catch(function() {
+			auto[of] = s.planOf(view.profile).catch(function() {
 				delete auto[of];
 				return null;
 			});
 		return auto[of];
 	}
+	// checkExit tests the node in use once after each connect, so that one
+	// mihomo cannot reach is noticed, and moved to Xray, as in the app.
+	function checkExit(view) {
+		var now = view.running && s.active() ? s.active().deploymentId : seen;
+		if (now === seen) return;
+		seen = now;
+		if (s.admin && ids.has(m.exit())) m.measure(m.exit()).then(m.settle).catch(function() {});
+	}
+	// regionOf: where the user put the node or its exit was seen, else what
+	// its name says.
+	m.regionOf = function(name) { return globe.regions[(places.get(name) || {}).country] || globe.regionOf(name); };
+	// cityOf: { city, lat, lon } set by the user or seen for the exit IP.
+	m.cityOf = function(name) {
+		var p = places.get(name);
+		return p && p.city && globe.regions[p.country] ? p : undefined;
+	};
 
 	// chain follows the current choices from the primary group to the exit.
 	m.chain = function() {
@@ -221,15 +266,47 @@ function model(s) {
 		})(m.primary);
 		return m.primary && known.has(m.primary) ? out : [];
 	};
-	// A delay that arrives after the delays were forgotten is dropped.
+	// measure tests a node, and one that does not answer also on Xray. A delay
+	// that arrives after the delays were forgotten is dropped. The caller runs
+	// settle after its last test.
 	m.measure = function(name) {
-		var of = measured;
-		return s.measure(m.view, name).then(function(ms) {
-			if (of !== measured) return ms;
+		var of = measured, view = m.view, id = ids.get(name);
+		return s.measure(view, name).then(function(ms) {
+			if (of !== measured) return;
 			m.delays.set(name, ms);
 			tell('delay');
-			return ms;
+			return ms < 0 && id ? s.tryXray(view.profile, id).then(function(ms) { if (ms) onXray(view, name, ms, of); }) : undefined;
 		});
+	};
+	function onXray(view, name, ms, of) {
+		var here = of === measured, used = here && view.running && m.exit() === name;
+		if (used) moved = { name: name, of: of };
+		mx.notice(used || !view.running ? '「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行' : '「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', [ name ]);
+		if (!here || view.running) return;
+		// The next plan is new only in who runs this node: the delays hold.
+		plan = undefined;
+		m.delays.set(name, ms);
+		tell('delay');
+	}
+	// settle reconnects when the node in use moved to Xray: nothing works
+	// through it until then.
+	m.settle = function() {
+		var last = moved;
+		moved = null;
+		if (last && last.of === measured && m.exit() === last.name && !s.working()) return s.reconnect();
+	};
+
+	// idOf is the ID of a node of the profile itself; others, of a provider,
+	// have none and cannot be located or moved.
+	m.idOf = function(name) { return ids.get(name); };
+	m.placed = function(name) { return places.has(name); };
+	m.byHand = function(name) { return !!((s.settings || {}).nodePlaces || {})[ids.get(name)]; };
+	m.locate = function(name, refresh) { return s.locate(m.view.profile, ids.get(name), refresh); };
+	m.place = function(name, at) { return s.place(ids.get(name), at).then(m.reread); };
+	// reread loads the groups with the places as they are now.
+	m.reread = function() {
+		delete auto[deployment];
+		return m.load();
 	};
 	s.listen(function(what) { if (what === 'groups') m.load(); });
 	m.load();
@@ -244,26 +321,32 @@ function home(s, m, pick, openProfiles) {
 	var planet = globe.create(canvas, pick);
 
 	function update() {
-		var chain = m.chain(), exit = m.exit(), on = s.running(), places = new Map(), unknown = 0;
+		var chain = m.chain(), exit = m.exit(), on = s.running(), regions = new Map(), spots = new Map(), unknown = 0;
+		// Nodes of one city share a mark; those without one stand for the
+		// country, at its centre.
+		function spotOf(name, r) { return r.code + '/' + (m.cityOf(name) || { city: '' }).city; }
 		m.leaves().forEach(function(name) {
-			var r = globe.regionOf(name), ms = m.delays.get(name);
+			var r = m.regionOf(name), ms = m.delays.get(name);
 			if (!r) { unknown++; return; }
-			var p = places.get(r.code) || { region: r, count: 0, best: undefined };
+			regions.set(r.code, { region: r, count: (regions.get(r.code) || { count: 0 }).count + 1 });
+			var key = spotOf(name, r), p = spots.get(key) || { region: r, at: m.cityOf(name) || r, count: 0, best: undefined };
 			p.count++;
-			// -1, a timeout, counts only while no node of the region answered.
+			// -1, a timeout, counts only while no node there answered.
 			if (p.best === undefined || ms >= 0 && (p.best < 0 || ms < p.best)) p.best = ms;
-			places.set(r.code, p);
+			spots.set(key, p);
 		});
-		var here = exit && globe.regionOf(exit);
-		var list = Array.from(places.values()).sort(function(a, b) { return b.count - a.count; });
-		planet.set({ on: on, pins: list.map(function(p) {
-			return { code: p.region.code, lat: p.region.lat, lon: p.region.lon, selected: p.region === here,
-				label: (mx.english() ? p.region.en : p.region.zh) + ' ' + p.count,
+		var here = exit && m.regionOf(exit);
+		function most(map) { return Array.from(map.values()).sort(function(a, b) { return b.count - a.count; }); }
+		function title(r) { return mx.english() ? r.en : r.zh; }
+		var list = most(regions), used = here && spots.get(spotOf(exit, here));
+		planet.set({ on: on, pins: most(spots).map(function(p) {
+			return { code: p.region.code, lat: p.at.lat, lon: p.at.lon, selected: p === used,
+				label: title(p.region) + (p.at.city ? ' ' + p.at.city : '') + ' ' + p.count,
 				color: p.best === undefined ? '#B8C0E0' : delayColors[mx.delayClass(p.best)] };
 		}) });
 		chips.replaceChildren.apply(chips, list.map(function(p) {
 			return E('button', { 'type': 'button', 'aria-pressed': p.region === here, 'click': function() { pick(p.region.code); } },
-				[ (mx.english() ? p.region.en : p.region.zh) + ' ' + p.count ]);
+				[ title(p.region) + ' ' + p.count ]);
 		}).concat(unknown ? [ E('button', { 'type': 'button', 'click': function() { pick('?'); } }, [ tr('未识别地区') + ' ' + unknown ]) ] : []));
 
 		var unbound = m.view && m.view.groups && m.view.groups.length && !m.group(m.primary);
@@ -354,6 +437,7 @@ function rate() {
 function proxies(s, m) {
 	var open = new Set(), shown = {}, seeded, region = null, query = '', pills = new Map(), testing = null, visible = false, dirty = true;
 	var list = E('div', {}), filter = E('button', { 'type': 'button', 'class': 'btn mxp-filter', 'click': function() { page.filter(null); } });
+	var stops = [];
 	var search = mx.input('text', '搜索节点'), timer;
 	search.oninput = function() {
 		clearTimeout(timer);
@@ -374,11 +458,12 @@ function proxies(s, m) {
 	function testable(name) {
 		return s.admin && s.usable(m.view) && isNode(name) && (m.view.running || m.view.nodes.has(name));
 	}
+	function locatable(name) { return s.admin && isNode(name) && !!m.idOf(name) && !m.placed(name); }
 	// members of g that match the search and the region, in the chosen order.
 	function members(g) {
 		var names = (g.options || []).filter(function(name) {
 			if (query && name.toLowerCase().indexOf(query) < 0) return false;
-			return !region || isNode(name) && (globe.regionOf(name) || { code: '?' }).code === region;
+			return !region || isNode(name) && (m.regionOf(name) || { code: '?' }).code === region;
 		});
 		// Untested after measured, timed out last.
 		function cost(name) {
@@ -400,7 +485,7 @@ function proxies(s, m) {
 	function tile(g, name, current, pickable) {
 		var chosen = name === current && g.type !== 'LoadBalance', pill = '';
 		if (testable(name)) {
-			pill = mx.live(mx.button('测速', function() { return m.measure(name); }, 'mxp-pill'), function(n) { paintPill(n, name); });
+			pill = mx.live(mx.button('测速', function() { return m.measure(name).then(m.settle); }, 'mxp-pill'), function(n) { paintPill(n, name); });
 			pills.set(name, (pills.get(name) || []).concat(pill));
 		}
 		var label = [ E('span', { 'class': 'mxp-name' }, [ name ]),
@@ -411,21 +496,49 @@ function proxies(s, m) {
 			target.disabled = true;
 			s.select(m.view, g.name, name).catch(mx.report).finally(function() { target.disabled = false; });
 		} }, label) : E('div', { 'title': name }, label);
-		return E('div', { 'class': 'mxp-tile' + (chosen ? ' on' : '') }, [ body, pill ]);
+		var more = s.admin && isNode(name) && m.idOf(name) ? mx.live(E('button', { 'type': 'button', 'class': 'mxp-more', 'data-key': g.name + '/' + name + '/place',
+			'click': function() { placeDialog(m, name, page.node.closest('.mxp')); } }, [ '⋯' ]), function(n) {
+			n.title = tr('节点位置');
+			n.setAttribute('aria-label', tr('节点位置') + ' ' + name);
+		}) : '';
+		return E('div', { 'class': 'mxp-tile' + (chosen ? ' on' : '') + (more ? ' has-more' : '') }, [ body, pill, more ]);
 	}
 
-	// test measures up to TESTS of the names, two at a time. Pressing again,
-	// leaving the page or hiding the tab stops it.
-	function test(names) {
-		var queue = names.filter(testable), run = testing = {};
-		queue = queue.filter(function(n) { return !m.delays.has(n); }).concat(queue.filter(function(n) { return m.delays.has(n); })).slice(0, TESTS);
+	// batch runs job for up to TESTS of the names, two at a time, then end.
+	// Pressing again, leaving the page or hiding the tab stops it.
+	function batch(names, job, end) {
+		var queue = names.slice(0, TESTS), run = testing = { done: 0, total: queue.length };
 		update();
 		function next() {
 			if (testing !== run || !queue.length) return Promise.resolve();
-			return m.measure(queue.shift()).then(next);
+			return job(queue.shift()).then(function() {
+				run.done++;
+				if (testing === run) stops.forEach(paintStop);
+				return next();
+			});
 		}
 		Promise.all([ next(), next() ]).catch(mx.report).then(function() {
 			if (testing === run) stop();
+			return end();
+		}).catch(mx.report);
+	}
+	function paintStop(n) { if (testing) n.textContent = tr('停止（{0}/{1}）', [ testing.done, testing.total ]); }
+	function test(names) {
+		var queue = names.filter(testable);
+		batch(queue.filter(function(n) { return !m.delays.has(n); }).concat(queue.filter(function(n) { return m.delays.has(n); })), m.measure, m.settle);
+	}
+	function locate(names) {
+		var found = 0, failed = 0;
+		batch(names.filter(locatable), function(name) {
+			return m.locate(name, false).then(function(at) { if (at.country) found++; else failed++; }, function(e) {
+				// This node does not work; anything else ends the batch.
+				if (!/^(ExitProbeFailed|ProxyNotFound|NotFound): /.test(e.message)) throw e;
+				failed++;
+			});
+		}, function() {
+			if (failed) mx.notice('识别出 {0} 个节点的落地，{1} 个检测失败', [ found, failed ]);
+			else if (found) mx.notice('识别出 {0} 个节点的落地', [ found ]);
+			return found ? m.reread() : undefined;
 		});
 	}
 	function stop() {
@@ -447,14 +560,22 @@ function proxies(s, m) {
 		if (wide) {
 			var limit = shown[g.name] || PAGE, rest = names.length - limit, visibleNames = names.slice(0, limit);
 			var pickable = s.operate && g.type === 'Selector' && s.usable(m.view);
-			var tests = visibleNames.some(testable) ? mx.button(testing ? '停止测速' : '测速', function() {
-				if (testing) stop(); else test(visibleNames);
-			}) : '';
-			if (tests) {
-				tests.setAttribute('data-key', g.name + '/');
-				tests.title = tr('每次最多测 {0} 个，先测没测过的', [ TESTS ]);
+			var tools = [];
+			function tool(zh, tip, run, any) {
+				if (!visibleNames.some(any)) return;
+				var b = mx.button(zh, function() { run(visibleNames); });
+				b.title = tr(tip, [ TESTS ]);
+				b.setAttribute('data-key', g.name + '/' + zh);
+				tools.push(b);
 			}
-			body = E('div', { 'class': 'mxp-body' }, [ tests, E('div', { 'class': 'mxp-grid' }, visibleNames.map(function(n) { return tile(g, n, current, pickable); })),
+			if (testing) {
+				tools.push(mx.live(E('button', { 'type': 'button', 'class': 'btn', 'click': stop }), paintStop));
+				stops.push(tools[0]);
+			} else {
+				tool('测速', '每次最多测 {0} 个，先测没测过的', test, testable);
+				tool('检测落地', '经由每个节点向 Cloudflare 发一次请求，查出它的出口在哪里。每次最多 {0} 个，只检测还不知道位置的', locate, locatable);
+			}
+			body = E('div', { 'class': 'mxp-body' }, [ E('div', { 'class': 'mxp-tools' }, tools), E('div', { 'class': 'mxp-grid' }, visibleNames.map(function(n) { return tile(g, n, current, pickable); })),
 				rest > 0 ? E('button', { 'type': 'button', 'class': 'btn', 'click': function() {
 					shown[g.name] = limit + PAGE;
 					update();
@@ -467,6 +588,7 @@ function proxies(s, m) {
 		dirty = !visible;
 		if (dirty) return;
 		pills = new Map();
+		stops = [];
 		var view = m.view, content;
 		// Another profile or deployment is loading: its nodes are not these.
 		if (!m.view) testing = null;
@@ -518,6 +640,92 @@ function proxies(s, m) {
 	return page;
 }
 
+// placeDialog lets the user look up where a node exits or say where it is
+// (lib/v3/v3_node_place.dart).
+function placeDialog(m, name, page) {
+	var OTHER = 'other', dialog = E('dialog', { 'class': 'mxp-dialog' });
+	var now = E('p', {}), exit = E('p', { 'class': 'mx-hint' }), hand = m.byHand(name);
+	var country = E('select', { 'class': 'cbi-input-select', 'change': function() { cities(''); } });
+	var city = E('select', { 'class': 'cbi-input-select', 'change': function() { mx.show(other, city.value === OTHER); } });
+	var label = mx.input('text'), lat = mx.input('text'), lon = mx.input('text');
+	function field(zh, control) { return E('label', { 'class': 'mx-field' }, [ text('span', '', zh), control ]); }
+	function option(value, title) { return E('option', { 'value': value }, [ title ]); }
+	function title(r) { return mx.english() ? r.en : r.zh; }
+	function flag(code) { return String.fromCodePoint(code.charCodeAt(0) + 0x1F1A5, code.charCodeAt(1) + 0x1F1A5); }
+	function cityName(c) { return mx.english() ? c[4] : c[3]; }
+	var other = E('div', { 'class': 'mx-fields' }, [ field('城市名称', label), field('纬度（南纬为负）', lat), field('经度（西经为负）', lon) ]);
+
+	function cities(value) {
+		city.replaceChildren.apply(city, [ option('', tr('不指定（国家中心）')) ].concat(globe.cities.map(function(c, i) {
+			return c[0] === country.value ? option(String(i), cityName(c)) : '';
+		}).filter(Boolean), [ option(OTHER, tr('其他城市…')) ]));
+		city.value = value;
+		mx.show(other, value === OTHER);
+	}
+	// fill shows the place the node has now.
+	function fill() {
+		var r = m.regionOf(name), at = m.cityOf(name), i = -1;
+		now.textContent = r ? tr(m.placed(name) ? '现在的位置：{0}' : '现在的位置：{0}（按名称推断）', [ title(r) + (at ? ' ' + at.city : '') ]) : tr('未识别地区');
+		country.value = r ? r.code : '';
+		if (at) globe.cities.forEach(function(c, n) { if (c[0] === r.code && c[1] === at.lat && c[2] === at.lon) i = n; });
+		cities(i >= 0 ? String(i) : at ? OTHER : '');
+		label.value = at ? at.city : '';
+		lat.value = at ? at.lat : '';
+		lon.value = at ? at.lon : '';
+	}
+	// chosen is what the form says now, or undefined while it is incomplete.
+	function chosen() {
+		var c = globe.cities[city.value];
+		if (!country.value) return;
+		if (city.value === '') return { country: country.value };
+		if (c) return { country: country.value, city: cityName(c), lat: c[1], lon: c[2] };
+		var at = { country: country.value, city: label.value.trim(), lat: Number(lat.value), lon: Number(lon.value) };
+		// 0,0 is what a database without an answer gives: the router refuses it.
+		if (at.city && lat.value.trim() && lon.value.trim() && Math.abs(at.lat) <= 90 && Math.abs(at.lon) <= 180 && (at.lat || at.lon)) return at;
+	}
+	function leave() {
+		dialog.close();
+		dialog.remove();
+	}
+	function save(at) {
+		return m.place(name, at).then(function() {
+			leave();
+			mx.notice('位置已更新');
+		});
+	}
+	function failed(e) { exit.replaceChildren(mx.errorBody(e)); }
+
+	country.replaceChildren.apply(country, [ option('', '—') ].concat(Object.keys(globe.regions).map(function(code) { return globe.regions[code]; })
+		.sort(function(a, b) { return mx.english() ? a.en.localeCompare(b.en) : 0; })
+		.map(function(r) { return option(r.code, flag(r.code) + ' ' + title(r)); })));
+	fill();
+	dialog.append(text('h3', '', '节点位置'), E('strong', {}, [ name ]), now, exit,
+		mx.button('检测落地', function() {
+			return m.locate(name, true).then(function(at) {
+				var r = globe.regions[at.country];
+				exit.textContent = tr('出口：{0}', [ [ r ? title(r) : at.country, at.city, at.exitIp ].filter(Boolean).join(' · ') || tr('未识别地区') ]);
+				return m.reread().then(fill);
+			}).catch(failed);
+		}),
+		E('div', { 'class': 'mx-fields' }, [ field('国家或地区', country), field('城市', city) ]), other,
+		text('p', 'mx-hint', '只影响地图和地区分组，不改变节点的实际出口。'),
+		E('div', { 'class': 'mx-row' }, [
+			mx.button('保存', function() {
+				var at = chosen();
+				if (!at) {
+					exit.textContent = tr('请选择国家，并填写城市的名称和经纬度');
+					return;
+				}
+				return save(at).catch(failed);
+			}, 'cbi-button-action'),
+			hand ? mx.button('恢复自动', function() { return save(null).catch(failed); }) : '',
+			mx.button('关闭窗口', leave) ]));
+	// Escape.
+	dialog.addEventListener('close', function() { dialog.remove(); });
+	page.appendChild(dialog);
+	dialog.showModal();
+}
+
 // describe adds the app's subscription facts to a profile's row.
 function describe(p) {
 	var used = (Number(p.infoUpload) || 0) + (Number(p.infoDownload) || 0), total = Number(p.infoTotal) || 0;
@@ -538,10 +746,11 @@ return view.extend({
 	render: function(s) {
 		var place = E('div', {}), m = model(s);
 		var toasts = E('div', { 'class': 'mxp-toasts', 'role': 'alert' });
-		mx.onError(function(body) {
-			var toast = E('div', {}, [ body, mx.button('知道了', function() { toast.remove(); }) ]);
+		mx.onNotify(function(body, type) {
+			var toast = E('div', { 'class': type }, [ body, mx.button('知道了', function() { toast.remove(); }) ]);
 			toasts.prepend(toast);
 			while (toasts.children.length > 3) toasts.lastChild.remove();
+			if (type === 'info') setTimeout(function() { toast.remove(); }, 8000);
 		});
 
 		var nodes = proxies(s, m);
