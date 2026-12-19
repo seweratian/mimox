@@ -206,18 +206,21 @@ void main() {
     await expectLater(driver().uninstall(), throwsA(isA<V3WpfError>()));
   });
 
-  test('a needed restart counts although the service changed already', () async {
-    pc
-      ..early = true
-      ..installCode = 3010;
-    expect(await install(driver()), isFalse);
-    expect(pc.driver, isTrue);
-    // Also where only the first of two products asks for it.
-    pc.uninstallCodes = [3010, 0];
-    expect(await driver().uninstall(), isFalse);
-    expect(pc.driver, isFalse);
-    expect(pc.ran.where((r) => r.endsWith('/x')), hasLength(2));
-  });
+  test(
+    'a needed restart counts although the service changed already',
+    () async {
+      pc
+        ..early = true
+        ..installCode = 3010;
+      expect(await install(driver()), isFalse);
+      expect(pc.driver, isTrue);
+      // Also where only the first of two products asks for it.
+      pc.uninstallCodes = [3010, 0];
+      expect(await driver().uninstall(), isFalse);
+      expect(pc.driver, isFalse);
+      expect(pc.ran.where((r) => r.endsWith('/x')), hasLength(2));
+    },
+  );
 
   group('the tile', () {
     late ValueNotifier<bool> state; // connected
