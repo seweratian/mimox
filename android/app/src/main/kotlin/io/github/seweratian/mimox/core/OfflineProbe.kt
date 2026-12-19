@@ -36,8 +36,8 @@ internal object OfflineProbe {
                 }
                 measure()
             } finally {
-                child.destroyForcibly()
-                child.waitFor(2, TimeUnit.SECONDS)
+                // Its place is free only once it has ended.
+                child.destroyForcibly().waitFor()
             }
         } finally {
             children.release()

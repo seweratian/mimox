@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -45,17 +46,27 @@ func claimDNS(up func() bool, wait time.Duration) error {
 	return nil
 }
 
-// holdDNS sets what is missing. The domain is set first, and resolved only
-// ever clears all settings together: while the domain is there, so is the rest.
+// holdDNS sets what is missing. Only finding all of it there is a success:
+// a setting that was accepted may be cleared right after.
 func holdDNS() error {
-	out, err := run([]string{"resolvectl", "domain", tunName})
-	if err != nil || strings.Contains(out, "~.") {
-		return err
-	}
-	for _, args := range [][]string{{"domain", tunName, "~."}, {"default-route", tunName, "true"}, {"dns", tunName, tunDNS}} {
-		if _, err := run(append([]string{"resolvectl"}, args...)); err != nil {
+	var missing []string
+	for _, s := range []struct{ name, value, shown string }{
+		{"domain", "~.", "~."}, {"default-route", "true", "yes"}, {"dns", tunDNS, tunDNS},
+	} {
+		out, err := run([]string{"resolvectl", s.name, tunName})
+		if err != nil {
 			return err
 		}
+		if slices.Contains(strings.Fields(out), s.shown) {
+			continue
+		}
+		missing = append(missing, s.name)
+		if _, err := run([]string{"resolvectl", s.name, tunName, s.value}); err != nil {
+			return err
+		}
+	}
+	if missing != nil {
+		return fmt.Errorf("%s did not stay set", strings.Join(missing, ", "))
 	}
 	return nil
 }
