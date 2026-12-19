@@ -154,9 +154,9 @@ void main() {
     float night = 1.0 - dayAmt;
     float lights = mix(texture(uNight, uvL).r, texture(uNight, uvR).r, side);
     lights = smoothstep(0.08, 0.9, lights);
-    col += vec3(1.0, 0.72, 0.40) * lights * night * 1.25 * (1.0 - cloud * 0.75);
+    col += vec3(1.0, 0.72, 0.40) * lights * night * mix(1.25, 1.15, uZoom) * (1.0 - cloud * 0.75);
     // Zoomed in it stays night, with moonlight enough to make out the coasts.
-    col += (surface * mix(vec3(0.07), vec3(0.13, 0.16, 0.22), uZoom) + vec3(0.004, 0.008, 0.022)) * night;
+    col += (surface * mix(0.07, 0.17, uZoom) + vec3(0.004, 0.008, 0.022)) * night;
 
     // ---- atmosphere rim
     float fres = pow(1.0 - nV.z, 2.8);
