@@ -47,9 +47,6 @@ class GlobePin {
 /// that should fill the globe's frame.
 typedef GlobeZoom = ({double lat, double lon, double span});
 
-/// A city on the map.
-typedef GlobeCity = ({double lat, double lon, String name});
-
 /// Orthographic dot-matrix globe: drag to spin, idles with a slow rotation,
 /// tap a landmark to open it. [focus] turns the globe to a point; [zoom]
 /// turns and enlarges it until a country fills the frame, and shows [nodes]
@@ -62,7 +59,6 @@ class Globe extends StatefulWidget {
     this.focus,
     this.zoom,
     this.nodes = const [],
-    this.cities = const [],
     this.zoomInsetBottom = 0,
     this.onPinTap,
     this.showArc = true,
@@ -74,8 +70,6 @@ class Globe extends StatefulWidget {
   /// [GlobeState.nodeAt].
   final List<GlobePin> nodes;
 
-  /// Other cities of the zoomed country, named where there is room.
-  final List<GlobeCity> cities;
   final GlobeZoom? zoom;
 
   /// How much of the globe's box, from the bottom, a sheet covers: the
@@ -410,7 +404,6 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
               _v,
               widget.pins,
               widget.nodes,
-              widget.cities,
               widget.zoomInsetBottom,
               _hits,
               widget.home,
@@ -488,7 +481,6 @@ class _GlobePainter extends CustomPainter {
     this.v,
     this.pins,
     this.nodes,
-    this.cities,
     this.inset,
     this.hits,
     this.home,
@@ -503,7 +495,6 @@ class _GlobePainter extends CustomPainter {
   final EarthDetail? detail;
   final _View v;
   final List<GlobePin> pins, nodes;
-  final List<GlobeCity> cities;
   final double inset;
 
   /// Filled while painting: where each node's label and dot went.
@@ -777,7 +768,7 @@ class _GlobePainter extends CustomPainter {
     spots.sort((a, b) => a.$2.length.compareTo(b.$2.length));
     for (final (o, group) in spots) {
       if (group.first.place.isEmpty) continue;
-      _cityName(canvas, o, group.first.place, placed, main: true);
+      _cityName(canvas, o, group.first.place, placed);
     }
     for (final (o, group) in spots) {
       final n = group.length;
@@ -829,65 +820,39 @@ class _GlobePainter extends CustomPainter {
         hits.add((group.single.id, Rect.fromCircle(center: o, radius: 14)));
       }
     }
-    for (final city in cities) {
-      final q = _project(city.lat, city.lon, lon0, lat0);
-      if (q.z < 0.05) continue;
-      final o = Offset(c.dx + r * q.x, c.dy - r * q.y);
-      if (placed.any(
-        (p) => p.overlaps(Rect.fromCircle(center: o, radius: 4)),
-      )) {
-        continue;
-      }
-      if (_cityName(canvas, o, city.name, placed, main: false)) {
-        canvas.drawCircle(
-          o,
-          2,
-          Paint()..color = Colors.white.withValues(alpha: 0.75),
-        );
-      }
-    }
   }
 
-  /// Writes a city's [name] on the land beside its dot at [o], on the first
-  /// free side; false when none is free. A city with nodes ([main]) is always
-  /// named.
-  bool _cityName(
-    Canvas canvas,
-    Offset o,
-    String name,
-    List<Rect> placed, {
-    required bool main,
-  }) {
+  /// Writes the [name] of a city with nodes on the land beside its dot at
+  /// [o], on the first free side.
+  void _cityName(Canvas canvas, Offset o, String name, List<Rect> placed) {
     final tp = TextPainter(
       text: TextSpan(
         text: name,
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: main ? 1 : 0.75),
-          fontSize: main ? 14 : 11,
-          fontWeight: main ? FontWeight.w800 : FontWeight.w500,
-          shadows: const [Shadow(blurRadius: 3), Shadow(blurRadius: 6)],
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 14,
+          fontWeight: FontWeight.w800,
+          shadows: [Shadow(blurRadius: 3), Shadow(blurRadius: 6)],
         ),
       ),
       maxLines: 1,
       ellipsis: '…',
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: 140);
-    final w = tp.width, h = tp.height, gap = main ? 9.0 : 5.0;
+    final w = tp.width, h = tp.height;
     final sides = [
-      Rect.fromLTWH(o.dx - w / 2, o.dy + gap, w, h),
-      Rect.fromLTWH(o.dx - w / 2, o.dy - gap - h, w, h),
-      Rect.fromLTWH(o.dx + gap, o.dy - h / 2, w, h),
-      Rect.fromLTWH(o.dx - gap - w, o.dy - h / 2, w, h),
+      Rect.fromLTWH(o.dx - w / 2, o.dy + 9, w, h),
+      Rect.fromLTWH(o.dx - w / 2, o.dy - 9 - h, w, h),
+      Rect.fromLTWH(o.dx + 9, o.dy - h / 2, w, h),
+      Rect.fromLTWH(o.dx - 9 - w, o.dy - h / 2, w, h),
     ];
-    final box =
-        sides.where((s) => !placed.any((p) => p.overlaps(s))).firstOrNull ??
-        (main ? sides.first : null);
-    if (box != null) {
-      placed.add(box);
-      tp.paint(canvas, box.topLeft);
-    }
+    final box = sides.firstWhere(
+      (s) => !placed.any((p) => p.overlaps(s)),
+      orElse: () => sides.first,
+    );
+    placed.add(box);
+    tp.paint(canvas, box.topLeft);
     tp.dispose();
-    return box != null;
   }
 
   /// A label box of [size] beside the point [radius] away from [o] towards
@@ -1127,7 +1092,6 @@ class _GlobePainter extends CustomPainter {
   bool shouldRepaint(covariant _GlobePainter old) =>
       old.pins != pins ||
       old.nodes != nodes ||
-      old.cities != cities ||
       old.detail != detail ||
       old.inset != inset ||
       old.home != home ||

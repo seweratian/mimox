@@ -17,6 +17,7 @@ import (
 func (s *Server) addCatalogRoutes() {
 	s.routes["/v1/settings"] = route{"", s.managedSettings}
 	s.routes["/v1/profiles/detail"] = route{"GET", s.profileDetail}
+	s.routes["/v1/profiles/source"] = route{"POST", s.profileSource}
 	s.routes["/v1/profiles/update"] = route{"POST", s.updateProfile}
 	s.routes["/v1/profiles/delete"] = route{"POST", s.deleteProfile}
 	s.routes["/v1/nodes/update"] = route{"POST", s.updateNode}
@@ -241,6 +242,26 @@ func sourceOrigin(raw *string) string {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host
+}
+
+// profileSource serves POST /v1/profiles/source: the whole address of a
+// subscription. It carries the account, so detail answers with its origin
+// only and this is for who may change it.
+func (s *Server) profileSource(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProfile(w, r)
+	if !ok {
+		return
+	}
+	d, err := s.store.Detail(r.Context(), int64(id))
+	if err != nil {
+		editError(w, err)
+		return
+	}
+	if d.Profile.URL == nil {
+		fail(w, http.StatusNotFound, "NotFound", "the profile has no subscription address")
+		return
+	}
+	respond(w, http.StatusOK, map[string]string{"url": *d.Profile.URL})
 }
 
 type profileUpdateRequest struct {

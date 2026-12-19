@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/l10n/l10n.dart';
@@ -25,6 +26,7 @@ class _UxApi implements V3Api {
       'profile.import',
       'profile.refresh',
       'profile.update',
+      'profile.source',
       'profile.delete',
       'library.ensure',
       'library.import',
@@ -72,6 +74,10 @@ class _UxApi implements V3Api {
       'lastUpdatedAt': '1700000000000',
     }),
   ];
+
+  @override
+  Future<String> profileSource(String profileId) async =>
+      'https://old.example.invalid/sub?token=t';
 
   @override
   Future<V3ProfileDetail> profileDetail(String profileId) async {
@@ -285,6 +291,53 @@ void main() {
       });
     },
   );
+
+  testWidgets('the subscription address is shown and can be copied', (
+    tester,
+  ) async {
+    final api = _UxApi();
+    final c = V3Controller(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    await c.start();
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMimoTheme(Brightness.light),
+        home: Scaffold(body: V3ProfilesPage(c)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v3-profile-menu-42')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v3-profile-edit-42')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('https://old.example.invalid/sub?token=t'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('v3-profile-edit-url-copy')));
+    await tester.pumpAndSettle();
+    expect(copied, 'https://old.example.invalid/sub?token=t');
+    // Left as it is, it is no change.
+    await tester.tap(find.byKey(const Key('v3-profile-edit-save')));
+    await tester.pumpAndSettle();
+    expect(api.profileUpdates, isEmpty);
+  });
 
   testWidgets(
     'own node row consolidates chevron and menu into a single overflow menu',

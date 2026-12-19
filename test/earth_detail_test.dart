@@ -53,7 +53,6 @@ void main() {
         home: Globe(
           pins: const [],
           zoom: (lat: 36, lon: 136.5, span: 20),
-          cities: const [(lat: 34.69, lon: 135.5, name: '大阪')],
           nodes: [
             for (final (i, (lat, lon)) in apart.indexed)
               GlobePin(

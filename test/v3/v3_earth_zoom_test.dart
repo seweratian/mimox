@@ -162,6 +162,24 @@ void main() {
       expect(at('Singapore single'), isNull);
     });
 
+    test('a city is named in the language shown', () {
+      String zh(String city, String country) =>
+          cityLabel(city, country, english: false);
+      expect(zh('Hong Kong', 'HK'), '香港');
+      expect(zh('Singapore', 'SG'), '新加坡');
+      expect(zh('Tokyo', 'JP'), '东京');
+      expect(zh('Frankfurt am Main', 'DE'), '法兰克福');
+      expect(zh('Draper', 'US'), '德雷珀');
+      expect(zh('Zürich', 'CH'), '苏黎世');
+      expect(zh('Nowhere', 'US'), 'Nowhere');
+      expect(cityLabel('大阪', 'JP', english: true), 'Osaka');
+      expect(cityLabel('Lyon', 'FR', english: true), 'Lyon');
+      for (final MapEntry(:key, :value) in cityNames.entries) {
+        expect(key, key.toLowerCase());
+        expect(value, matches(RegExp(r'^[\u4e00-\u9fff]+$')), reason: key);
+      }
+    });
+
     test('the place table is consistent', () {
       final codes = <String>{};
       final names = <String>{};

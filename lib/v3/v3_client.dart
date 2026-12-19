@@ -1202,6 +1202,9 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
   /// while a session holds it).
   Future<void> deleteNode(String nodeId);
   Future<V3NodeExport> exportNode(String nodeId);
+
+  /// The whole subscription address of a profile.
+  Future<String> profileSource(String profileId);
   void close();
 }
 
@@ -2225,6 +2228,14 @@ class V3Client
   Future<void> deleteNode(String nodeId) async {
     await _json('POST', '/v1/nodes/delete', body: _node(nodeId));
   }
+
+  @override
+  Future<String> profileSource(String profileId) async => _string(
+    _object(
+      await _json('POST', '/v1/profiles/source', body: _profile(profileId)),
+      'source',
+    )['url'],
+  );
 
   @override
   Future<V3NodeExport> exportNode(String nodeId) async => V3NodeExport.fromJson(

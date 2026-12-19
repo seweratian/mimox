@@ -52,6 +52,8 @@ for body in re.split(r"\n  Place\(", source)[1:]:
     zh, en = (re.search(field + r": \['([^']*)'", body).group(1) for field in ("zh", "en"))
     cities.append([code, number(lat), number(lon), zh, re.sub(r"\b[a-z]", lambda m: m.group().upper(), en)])
 
+names = dict(re.findall(r"'([^']*)': '([^']*)'", read("geo_place.dart").split("const cityNames = <String, String>{", 1)[1].split("\n};", 1)[0]))
+
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 print("""'use strict';
 'require baseclass';
@@ -72,5 +74,7 @@ var regions = [
 var cities = [
 %s
 ];
+// cityNames: Chinese names of more cities, by their lower-case English name.
+var cityNames = %s;
 
-return baseclass.extend({ land: land, regions: regions, cities: cities });""" % (dump(land), dump(regions), dump(cities)))
+return baseclass.extend({ land: land, regions: regions, cities: cities, cityNames: cityNames });""" % (dump(land), dump(regions), dump(cities), json.dumps(names, ensure_ascii=False, separators=(",", ":"))))

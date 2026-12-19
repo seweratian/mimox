@@ -226,7 +226,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		"update.check",
 		"update.download",
 		"backup.export", "backup.import",
-		"settings.get", "settings.set", "profile.detail", "profile.update", "profile.delete", "profile.migrateRelay", "node.update", "node.tryXray", "node.place", "selection.set", "selection.exit", "override.upsert", "override.delete", "borrow.set",
+		"settings.get", "settings.set", "profile.detail", "profile.source", "profile.update", "profile.delete", "profile.migrateRelay", "node.update", "node.tryXray", "node.place", "selection.set", "selection.exit", "override.upsert", "override.delete", "borrow.set",
 		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node",
 		"rule.list",
 		"rule.upsert",

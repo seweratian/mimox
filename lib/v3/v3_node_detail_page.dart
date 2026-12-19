@@ -14,6 +14,7 @@ import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_node_builder_page.dart';
 import 'v3_node_draft.dart';
+import 'v3_node_qr.dart';
 
 class V3NodeDetailPage extends StatefulWidget {
   const V3NodeDetailPage(this.c, this.nodeId, {super.key});
@@ -492,6 +493,15 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
               ),
               trailing: const Icon(Icons.copy_rounded),
               onTap: () => copyText(context, e.link!, what: tr('链接')),
+            ),
+          if (e.link != null)
+            ListTile(
+              key: const Key('v3-node-export-qr'),
+              leading: const Icon(Icons.qr_code_rounded),
+              title: Text(tr('显示二维码')),
+              subtitle: Text(tr('用另一台手机上的 MimoX 扫码导入')),
+              onTap: () =>
+                  showNodeQr(context, _detail?.node.label ?? tr('节点'), e),
             )
           else
             ListTile(

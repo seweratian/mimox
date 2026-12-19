@@ -15,8 +15,17 @@ const mx = new Proxy({
 	controls: () => ({ card: node() }), text: node
 }, { get: (o, k) => k in o ? o[k] : () => node() });
 const regions = {};
+const file = name => fs.readFileSync(path.join(__dirname, 'files', name), 'utf8');
+const baseclass = { extend: o => o };
+const earth = new Function('baseclass', file('luci-earth.js'))(baseclass);
+const { cityName } = new Function('baseclass', 'earth', file('luci-globe.js'))(baseclass, earth);
+for (const [ country, city, zh, en ] of [ [ 'HK', 'Hong Kong', '香港', 'Hong Kong' ], [ 'DE', 'Frankfurt am Main', '法兰克福', 'Frankfurt' ],
+	[ 'US', 'Draper', '德雷珀', 'Draper' ], [ 'JP', '大阪', '大阪', 'Osaka' ], [ 'US', 'Nowhere', 'Nowhere', 'Nowhere' ] ]) {
+	assert.strictEqual(cityName(country, city, false), zh);
+	assert.strictEqual(cityName(country, city, true), en);
+}
 const globe = {
-	regions,
+	regions, cityName,
 	create: () => ({ set(v) { pins = v.pins; }, active() {} }),
 	// One object per region, as in luci-globe.js.
 	regionOf: name => regions[name.slice(0, 2)] ||= { code: name.slice(0, 2), zh: name.slice(0, 2), lat: 0, lon: 0 }
@@ -217,7 +226,7 @@ async function knownCity() {
 	home(s, m, () => {}, () => {});
 	await m.load();
 	assert.deepStrictEqual(pins.map(p => [ p.code, p.label, p.lat, p.selected ]),
-		[ [ 'JP', 'JP Tokyo 2', 35.7, true ], [ 'JP', 'JP Osaka 1', 34.7, false ], [ 'JP', 'JP 1', 0, false ] ]);
+		[ [ 'JP', 'JP 东京 2', 35.7, true ], [ 'JP', 'JP 大阪 1', 34.7, false ], [ 'JP', 'JP 1', 0, false ] ]);
 }
 
 // A node that does not answer is tried on Xray. Only where it is the one in

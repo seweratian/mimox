@@ -1380,6 +1380,10 @@ void main() {
       );
       await _tap(tester, find.byKey(const Key('v3-node-export-link')));
       expect(copied, 'vless://redacted@tokyo.invalid:443#Tokyo');
+      await _tap(tester, find.byKey(const Key('v3-node-export-qr')));
+      expect(find.byKey(const Key('v3-node-qr')), findsOneWidget);
+      expect(find.byType(CustomPaint), findsWidgets);
+      await _tap(tester, find.text('关闭'));
       await _tap(tester, find.byKey(const Key('v3-node-export-yaml-copy')));
       expect(copied, 'name: Tokyo\ntype: vless\n');
 

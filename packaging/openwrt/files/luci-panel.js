@@ -230,7 +230,8 @@ function model(s) {
 	// cityOf: { city, lat, lon } set by the user or seen for the exit IP.
 	m.cityOf = function(name) {
 		var p = places.get(name);
-		return p && p.city && globe.regions[p.country] ? p : undefined;
+		return p && p.city && globe.regions[p.country] ?
+			{ city: globe.cityName(p.country, p.city, mx.english()), lat: p.lat, lon: p.lon } : undefined;
 	};
 
 	// chain follows the current choices from the primary group to the exit.
@@ -703,7 +704,7 @@ function placeDialog(m, name, page) {
 		mx.button('检测落地', function() {
 			return m.locate(name, true).then(function(at) {
 				var r = globe.regions[at.country];
-				exit.textContent = tr('出口：{0}', [ [ r ? title(r) : at.country, at.city, at.exitIp ].filter(Boolean).join(' · ') || tr('未识别地区') ]);
+				exit.textContent = tr('出口：{0}', [ [ r ? title(r) : at.country, at.city && globe.cityName(at.country, at.city, mx.english()), at.exitIp ].filter(Boolean).join(' · ') || tr('未识别地区') ]);
 				return m.reread().then(fill);
 			}).catch(failed);
 		}),

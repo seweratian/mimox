@@ -49,7 +49,12 @@ Region? _nodeRegion(V3Controller? c, String n) =>
   if (set != null && set.country == region.code) {
     return set.city.isEmpty
         ? null
-        : (lat: set.lat, lon: set.lon, city: set.city, basis: tr('手动设置'));
+        : (
+            lat: set.lat,
+            lon: set.lon,
+            city: cityLabel(set.city, region.code, english: L10n.english),
+            basis: tr('手动设置'),
+          );
   }
   final loc = switch (c.locationOf(n)) {
     final l? when l.isExit && l.country == region.code => l,
@@ -59,9 +64,7 @@ Region? _nodeRegion(V3Controller? c, String n) =>
     return (
       lat: loc.lat,
       lon: loc.lon,
-      city:
-          placeOf(loc.city, region.code)?.label(english: L10n.english) ??
-          loc.city,
+      city: cityLabel(loc.city, region.code, english: L10n.english),
       basis: tr('城市按出口 IP 定位'),
     );
   }
@@ -320,7 +323,6 @@ class _V3EarthPageState extends State<V3EarthPage>
       for (final n in spots.keys)
         n: nodeCity(c, n, openRegion!)?.city ?? tr('城市未知'),
     };
-    final taken = cityOf.values.toSet();
     final pins = [
       for (final r in regions)
         if (r.region != null)
@@ -374,13 +376,6 @@ class _V3EarthPageState extends State<V3EarthPage>
               color: _best([n]) == null ? null : m.delay(_best([n])),
               selected: n == leaf,
             ),
-        ],
-        cities: [
-          if (openRegion != null)
-            for (final p in places)
-              if (p.country == openRegion.code &&
-                  !taken.contains(p.label(english: L10n.english)))
-                (lat: p.lat, lon: p.lon, name: p.label(english: L10n.english)),
         ],
         onPinTap: (id) => _openRegion(regions.firstWhere((r) => r.id == id)),
       ),

@@ -150,6 +150,7 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		// Node secrets: viewer and operator get 403 for every form.
 		{"POST", "/v1/nodes/detail", `{"nodeId":"1"}`, remote.Admin},
 		{"POST", "/v1/nodes/export", `{"nodeId":"1"}`, remote.Admin},
+		{"POST", "/v1/profiles/source", `{"profileId":"1"}`, remote.Admin},
 		{"POST", "/v1/nodes/archive", `{"nodeId":"1"}`, remote.Admin},
 		{"POST", "/v1/nodes/delete", `{"nodeId":"1"}`, remote.Admin},
 		{"GET", "/v1/nodes/detail?nodeId=1", "", ""},

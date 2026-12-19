@@ -14,7 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
-import '../ui/common.dart' show Tag, fmtBytes, fmtTime, snack;
+import '../ui/common.dart' show Tag, copyText, fmtBytes, fmtTime, snack;
 import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_chain_dns_preview.dart';
@@ -26,6 +26,7 @@ import 'v3_rules_page.dart';
 import 'v3_composition_page.dart';
 import 'v3_node_builder_page.dart';
 import 'v3_node_detail_page.dart';
+import 'v3_node_qr.dart';
 import 'v3_ovpn_bundle.dart';
 import 'v3_patch_review.dart';
 import 'v3_qr_image_decoder.dart';
@@ -452,21 +453,38 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         detail = null;
       }
     }
+    // Null when it is not known: from an older daemon, or on an error.
+    String? url;
+    if (p.kind == 'subscription' && c.supports('profile.source')) {
+      try {
+        url = await c.api.profileSource(p.id);
+      } on Object {
+        url = null;
+      }
+    }
     if (!mounted) return;
     final patch = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (_) => _ProfileEditDialog(profile: p, detail: detail),
+      builder: (_) => _ProfileEditDialog(profile: p, detail: detail, url: url),
     );
     if (patch == null || patch.isEmpty || !mounted) return;
     final ok = await c.updateProfileSettings(p.id, patch);
     if (ok && mounted) snack(context, tr('已保存配置信息'));
   }
 
-  Future<void> _copyNodeExport(V3Node n, {required bool yaml}) async {
+  Future<void> _copyNodeExport(
+    V3Node n, {
+    bool yaml = false,
+    bool qr = false,
+  }) async {
     if (!c.canExportNodes) return;
     try {
       final exported = await c.exportNode(n.id);
       if (!mounted) return;
+      if (qr && exported.link != null) {
+        await showNodeQr(context, n.label, exported);
+        return;
+      }
       final text = yaml ? exported.yaml : (exported.link ?? '');
       if (text.trim().isEmpty) {
         snack(context, tr('这种节点没有通用的分享链接格式，可以复制 YAML'));
@@ -712,7 +730,10 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   onRemove: _canPick ? _removeFromLibrary : null,
                   onOpen: _openNode,
                   onCopyLink: c.canExportNodes
-                      ? (n) => _copyNodeExport(n, yaml: false)
+                      ? (n) => _copyNodeExport(n)
+                      : null,
+                  onShowQr: c.canExportNodes
+                      ? (n) => _copyNodeExport(n, qr: true)
                       : null,
                   onCopyYaml: c.canExportNodes
                       ? (n) => _copyNodeExport(n, yaml: true)
@@ -793,8 +814,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             onRefresh: () => _refresh(p),
             onMigrateRelay: c.canMigrateRelay ? () => _migrateRelay(p) : null,
             onOpen: _openNode,
-            onCopyLink: c.canExportNodes
-                ? (n) => _copyNodeExport(n, yaml: false)
+            onCopyLink: c.canExportNodes ? (n) => _copyNodeExport(n) : null,
+            onShowQr: c.canExportNodes
+                ? (n) => _copyNodeExport(n, qr: true)
                 : null,
             onCopyYaml: c.canExportNodes
                 ? (n) => _copyNodeExport(n, yaml: true)
@@ -1022,7 +1044,10 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       onRemove: _canPick ? _removeFromLibrary : null,
                       onOpen: _openNode,
                       onCopyLink: c.canExportNodes
-                          ? (n) => _copyNodeExport(n, yaml: false)
+                          ? (n) => _copyNodeExport(n)
+                          : null,
+                      onShowQr: c.canExportNodes
+                          ? (n) => _copyNodeExport(n, qr: true)
                           : null,
                       onCopyYaml: c.canExportNodes
                           ? (n) => _copyNodeExport(n, yaml: true)
@@ -1423,6 +1448,7 @@ class _SubscriptionCard extends StatelessWidget {
     required this.onOpen,
     this.onMigrateRelay,
     this.onCopyLink,
+    this.onShowQr,
     this.onCopyYaml,
     this.onDeleteNode,
   });
@@ -1434,7 +1460,11 @@ class _SubscriptionCard extends StatelessWidget {
   final ValueChanged<V3Node> onAdd, onRemove;
   final VoidCallback onEdit, onInspect, onDelete, onRefresh;
   final VoidCallback? onMigrateRelay;
-  final ValueChanged<V3Node>? onOpen, onCopyLink, onCopyYaml, onDeleteNode;
+  final ValueChanged<V3Node>? onOpen,
+      onCopyLink,
+      onShowQr,
+      onCopyYaml,
+      onDeleteNode;
 
   @override
   Widget build(BuildContext context) {
@@ -1731,6 +1761,7 @@ class _SubscriptionCard extends StatelessWidget {
                     star: true,
                     onOpen: onOpen,
                     onCopyLink: onCopyLink,
+                    onShowQr: onShowQr,
                     onCopyYaml: onCopyYaml,
                     onDelete: onDeleteNode,
                   ),
@@ -1763,6 +1794,7 @@ class _NodeList extends StatelessWidget {
     this.star = false,
     this.onOpen,
     this.onCopyLink,
+    this.onShowQr,
     this.onCopyYaml,
     this.onDelete,
   });
@@ -1771,7 +1803,7 @@ class _NodeList extends StatelessWidget {
 
   /// Opens a node's detail page; null where this client cannot.
   final ValueChanged<V3Node>? onOpen;
-  final ValueChanged<V3Node>? onCopyLink, onCopyYaml, onDelete;
+  final ValueChanged<V3Node>? onCopyLink, onShowQr, onCopyYaml, onDelete;
   final ValueChanged<_Drag?> onDrag;
   final bool canDrag;
 
@@ -1903,6 +1935,17 @@ class _NodeList extends StatelessWidget {
             title: Text(tr('复制分享链接')),
           ),
         ),
+      if (onShowQr != null)
+        PopupMenuItem(
+          key: Key('v3-node-qr-${n.id}'),
+          value: 'qr',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.qr_code_rounded, size: 18),
+            title: Text(tr('显示二维码')),
+          ),
+        ),
       if (onCopyYaml != null)
         PopupMenuItem(
           value: 'copy_yaml',
@@ -2002,6 +2045,8 @@ class _NodeList extends StatelessWidget {
                       onRemove!(n);
                     case 'copy_link':
                       onCopyLink!(n);
+                    case 'qr':
+                      onShowQr!(n);
                     case 'copy_yaml':
                       onCopyYaml!(n);
                     case 'delete':
@@ -2394,10 +2439,13 @@ class _ImportDialState extends State<_ImportDial>
 }
 
 class _ProfileEditDialog extends StatefulWidget {
-  const _ProfileEditDialog({required this.profile, this.detail});
+  const _ProfileEditDialog({required this.profile, this.detail, this.url});
 
   final V3Profile profile;
   final V3ProfileDetail? detail;
+
+  /// The address now, when known.
+  final String? url;
 
   @override
   State<_ProfileEditDialog> createState() => _ProfileEditDialogState();
@@ -2405,7 +2453,7 @@ class _ProfileEditDialog extends StatefulWidget {
 
 class _ProfileEditDialogState extends State<_ProfileEditDialog> {
   late final TextEditingController _name;
-  final _url = TextEditingController();
+  late final _url = TextEditingController(text: widget.url);
   final _interval = TextEditingController();
   final _userAgent = TextEditingController();
   late bool _autoUpdate;
@@ -2459,7 +2507,7 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
           setState(() => _error = tr('请输入有效的 http(s) 订阅链接'));
           return;
         }
-        patch['url'] = urlText;
+        if (urlText != widget.url) patch['url'] = urlText;
       }
       final prevAuto = widget.detail?.autoUpdate ?? true;
       if (_autoUpdate != prevAuto) {
@@ -2520,7 +2568,21 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
                   key: const Key('v3-profile-edit-url'),
                   controller: _url,
                   decoration: InputDecoration(
-                    labelText: tr('订阅地址（留空保留原地址）'),
+                    labelText: widget.url == null
+                        ? tr('订阅地址（留空保留原地址）')
+                        : tr('订阅地址'),
+                    suffixIcon: widget.url == null
+                        ? null
+                        : IconButton(
+                            key: const Key('v3-profile-edit-url-copy'),
+                            tooltip: tr('复制'),
+                            icon: const Icon(Icons.copy_rounded),
+                            onPressed: () => copyText(
+                              context,
+                              _url.text.trim(),
+                              what: tr('订阅地址'),
+                            ),
+                          ),
                     hintText: d != null && d.urlOrigin.isNotEmpty
                         ? '${d.urlOrigin}/…'
                         : 'https://',

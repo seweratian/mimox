@@ -66,7 +66,8 @@ var operationRoles = map[string]remote.Role{
 	"backup.export":   remote.Admin, "backup.import": remote.Admin, "session.set_privileged": remote.Admin,
 	"library.ensure": remote.Admin, "library.import": remote.Admin, "library.pick": remote.Admin,
 	"library.unpick": remote.Admin, "library.reorder": remote.Admin, "library.node": remote.Admin,
-	// These return or change node secrets.
+	// These return or change secrets.
+	"profile.source": remote.Admin,
 	"node.detail": remote.Admin, "node.archive": remote.Admin, "node.delete": remote.Admin, "node.export": remote.Admin,
 }
 
@@ -100,6 +101,7 @@ var routeOperations = map[string]string{
 	"GET /v1/profiles/detail":                 "profile.detail",
 	"POST /v1/profiles/import":                "profile.import",
 	"POST /v1/profiles/refresh":               "profile.refresh",
+	"POST /v1/profiles/source":                "profile.source",
 	"POST /v1/profiles/update":                "profile.update",
 	"POST /v1/profiles/delete":                "profile.delete",
 	"POST /v1/profiles/migrate-relay/preview": "profile.migrateRelay",

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,6 +76,13 @@ func TestV1ProductEditsAreRedactedAndKeepDecimalIDs(t *testing.T) {
 			t.Fatalf("profile detail disclosed %s: %s", secret, raw)
 		}
 	}
+	// Only the route for it answers with the whole address.
+	var source struct{ URL string }
+	call(t, s, http.MethodPost, "/v1/profiles/source", map[string]any{"profileId": strconv.FormatInt(profileID, 10)}, http.StatusOK, &source)
+	if !strings.Contains(source.URL, "path-secret") || !strings.Contains(source.URL, "query-secret") {
+		t.Fatalf("source address is %q", source.URL)
+	}
+	call(t, s, http.MethodPost, "/v1/profiles/source", map[string]any{"profileId": "4"}, http.StatusNotFound, nil)
 	for _, text := range []string{
 		`"name":"Edited"`, `"updateIntervalMin":"15"`, `"urlOrigin":"https://example.invalid"`, `"lastAttemptAt":"123000"`,
 		`"lastError":"RefreshFailed"`, `"node":"9007199254740994"`, `"fixed":true`, `"priority":"-5"`, `"hasUserPatch":true`,

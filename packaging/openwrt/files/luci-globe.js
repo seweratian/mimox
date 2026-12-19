@@ -385,4 +385,14 @@ function create(canvas, onPick) {
 	};
 }
 
-return baseclass.extend({ regions: byCode, cities: earth.cities, regionOf: regionOf, create: create });
+// cityName is a stored city of a country in the language shown: the database
+// names it in English, the user in either. An unknown one stays as it is.
+function cityName(country, city, english) {
+	var low = city.trim().toLowerCase();
+	var c = earth.cities.filter(function(c) {
+		return c[0] === country && (city.indexOf(c[3]) >= 0 || standing(low, c[4].toLowerCase()));
+	}).sort(function(a, b) { return b[4].length - a[4].length; })[0];
+	return c ? c[english ? 4 : 3] : !english && earth.cityNames[low] || city;
+}
+
+return baseclass.extend({ regions: byCode, cities: earth.cities, cityName: cityName, regionOf: regionOf, create: create });
