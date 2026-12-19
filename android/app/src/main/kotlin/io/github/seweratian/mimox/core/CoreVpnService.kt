@@ -50,6 +50,7 @@ import java.io.File
 import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
@@ -77,6 +78,9 @@ class CoreVpnService : VpnService() {
     private val worker = Executors.newSingleThreadExecutor()
     // Dedicated worker for V3 control-plane bridge calls (never blocks main or legacy worker).
     private val v3Worker = Executors.newSingleThreadExecutor()
+    // The V3 release of the instance destroyed before this one was made. The
+    // Go control plane is one per process, so it must stop before ours starts.
+    private val previousV3Release = v3Release
     @Volatile private var v3ControlPlaneStarted = false
     @Volatile private var v3HostInstance: V3AndroidHost? = null
     private val v3XrayLock = Any()
@@ -243,6 +247,7 @@ class CoreVpnService : VpnService() {
     /** Must run on [v3Worker]. Starts libmimox_controlplane.so once and returns null on success. */
     private fun ensureV3ControlPlaneOnWorker(): String? {
         if (v3ControlPlaneStarted) return null
+        runCatching { previousV3Release?.get() }
         try {
             seedGeoData()
         } catch (e: IOException) {
@@ -1029,7 +1034,7 @@ class CoreVpnService : VpnService() {
         // lets it run to the end. destroy() waits for a start in flight to
         // return before the bridge stops, so the bridge never waits on a Go
         // call that is itself waiting on the host.
-        v3Worker.execute {
+        v3Release = v3Worker.submit {
             v3Host?.let { host ->
                 runCatching { host.destroy() }.onFailure { Log.w(TAG, "V3 host release on destroy: $it") }
             }
@@ -1769,6 +1774,9 @@ class CoreVpnService : VpnService() {
 
         /** Which path builds the VPN; one per `:core` process, outliving a service instance. */
         val ownership = VpnOwnership()
+
+        /** The V3 release of the last destroyed instance. Main thread only. */
+        private var v3Release: Future<*>? = null
 
         /** Read by the tiles (same :core process). */
         @Volatile var current: State = State.IDLE
