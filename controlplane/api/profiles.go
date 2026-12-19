@@ -221,11 +221,12 @@ func readProfile(w http.ResponseWriter, r *http.Request) (ID, bool) {
 type previewNode struct {
 	ID   *ID    `json:"id,omitempty"`
 	Name string `json:"name"`
-	// The fields of knownPlace, left out while nothing is known.
-	Country string  `json:"country,omitempty"`
-	City    string  `json:"city,omitempty"`
-	Lat     float64 `json:"lat,omitempty"`
-	Lon     float64 `json:"lon,omitempty"`
+	// The fields of knownPlace, left out while nothing is known. Both
+	// coordinates come with a city: 0 is one of them on the equator.
+	Country string   `json:"country,omitempty"`
+	City    string   `json:"city,omitempty"`
+	Lat     *float64 `json:"lat,omitempty"`
+	Lon     *float64 `json:"lon,omitempty"`
 }
 
 type previewView struct {
@@ -261,7 +262,10 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 			wire := ID(id)
 			n.ID = &wire
 			p := s.knownPlace(r.Context(), id)
-			n.Country, n.City, n.Lat, n.Lon = p.Country, p.City, p.Lat, p.Lon
+			n.Country, n.City = p.Country, p.City
+			if p.City != "" {
+				n.Lat, n.Lon = &p.Lat, &p.Lon
+			}
 		}
 		nodes = append(nodes, n)
 	}

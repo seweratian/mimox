@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +14,9 @@ import (
 )
 
 type probeHost interface {
-	Probe(input, output, xray, port string) error
+	// Probe runs the test once the Xray of config xray answers as socks; no
+	// config needs none.
+	Probe(input, output, xray string, socks shared.SOCKSEndpoint) error
 }
 
 // probeRequest and probeReply are Request and Response of core/tools.
@@ -56,12 +57,14 @@ func (a *Adapter) probe(ctx context.Context, r compiler.Result, req probeRequest
 	}
 	defer os.RemoveAll(dir)
 	input, output := filepath.Join(dir, "request"), filepath.Join(dir, "reply")
-	xray, port := "", ""
+	xray, socks := "", shared.SOCKSEndpoint{}
 	if len(sidecar) > 0 {
 		// The host waits for one listener of Xray; any hop's will do.
 		for _, spec := range specs {
 			if name, _ := spec["name"].(string); slices.Contains(r.XrayRunIDs, r.NodeIDByName[name]) {
-				port = fmt.Sprint(spec["port"])
+				socks.Port, _ = spec["port"].(int)
+				socks.User, _ = spec["username"].(string)
+				socks.Password, _ = spec["password"].(string)
 			}
 		}
 		xray = filepath.Join(dir, "xray.json")
@@ -79,7 +82,7 @@ func (a *Adapter) probe(ctx context.Context, r compiler.Result, req probeRequest
 	if err = ctx.Err(); err != nil {
 		return reply, err
 	}
-	if err = host.Probe(input, output, xray, port); err != nil {
+	if err = host.Probe(input, output, xray, socks); err != nil {
 		return reply, err
 	}
 	data, err := os.ReadFile(output)

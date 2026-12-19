@@ -17,7 +17,13 @@ class _Pc {
 
   /// Another client connects while the signature or the registry is read.
   bool connectsMeanwhile = false;
-  int installCode = 0, uninstallCode = 0;
+  int installCode = 0;
+
+  /// One for each product listed.
+  List<int> uninstallCodes = [0];
+
+  /// Whether the service changes at once although a restart is needed.
+  bool early = false;
   bool listed = true;
   final ran = <String>[];
 
@@ -33,15 +39,21 @@ class _Pc {
         stdout: args.last.contains('Authenticode')
             ? '$signature\r\n'
             : listed && driver
-            ? '{0A1B2C3D-0000-4000-8000-0123456789AB}\r\nOther App\r\n'
+            ? [
+                for (final i in uninstallCodes.indexed)
+                  '{0A1B2C3D-0000-4000-8000-0123456789A${i.$1}}\r\n',
+                'Other App\r\n',
+              ].join()
             : '',
       );
     }
     ran.add('$tool ${args.first}');
     final install = args.first == '/i';
     if (install) expect(File(args[1]).readAsStringSync(), 'installer');
-    final code = install ? installCode : uninstallCode;
-    if (code == 0) driver = install;
+    final code = install
+        ? installCode
+        : uninstallCodes[int.parse(args[1][args[1].length - 2])];
+    if (code == 0 || code == 3010 && early) driver = install;
     return (exitCode: code, stdout: '');
   }
 }
@@ -180,11 +192,11 @@ void main() {
     expect(await install(driver()), isFalse);
 
     pc.driver = true;
-    pc.uninstallCode = 1602;
+    pc.uninstallCodes = [1602];
     await expectLater(driver().uninstall(), fails('卸载被取消'));
-    pc.uninstallCode = 3010;
+    pc.uninstallCodes = [3010];
     expect(await driver().uninstall(), isFalse);
-    pc.uninstallCode = 0;
+    pc.uninstallCodes = [0];
     expect(await driver().uninstall(), isTrue);
     expect(pc.driver, isFalse);
     expect(await driver().uninstall(), isTrue);
@@ -192,6 +204,19 @@ void main() {
       ..driver = true
       ..listed = false;
     await expectLater(driver().uninstall(), throwsA(isA<V3WpfError>()));
+  });
+
+  test('a needed restart counts although the service changed already', () async {
+    pc
+      ..early = true
+      ..installCode = 3010;
+    expect(await install(driver()), isFalse);
+    expect(pc.driver, isTrue);
+    // Also where only the first of two products asks for it.
+    pc.uninstallCodes = [3010, 0];
+    expect(await driver().uninstall(), isFalse);
+    expect(pc.driver, isFalse);
+    expect(pc.ran.where((r) => r.endsWith('/x')), hasLength(2));
   });
 
   group('the tile', () {
@@ -259,10 +284,10 @@ void main() {
       state.value = false;
       await t.pump();
 
-      pc.uninstallCode = 1602;
+      pc.uninstallCodes = [1602];
       await uninstall('卸载');
       expect(find.text(tr('卸载被取消')), findsOneWidget);
-      pc.uninstallCode = 0;
+      pc.uninstallCodes = [0];
       await uninstall('卸载');
       expect(find.byKey(add), findsOneWidget);
       expect(find.byKey(const Key('v3-wpf-note')), findsNothing);

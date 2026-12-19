@@ -1,5 +1,6 @@
 package io.github.seweratian.mimox.core
 
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -11,11 +12,13 @@ import java.util.concurrent.TimeUnit
 internal object OfflineProbe {
     private val children = Semaphore(2)
 
-    fun run(input: String, output: String, binary: String, config: String, port: Int) =
-        run(binary, config, port) { check(NativeCore.nativeCall(input, output) == null) }
-
-    /** Runs [measure] while a sidecar of its own listens on [port]; no [config] needs none. */
-    fun run(binary: String, config: String, port: Int, measure: () -> Unit) {
+    /**
+     * Runs [measure] while a sidecar of its own serves the account of [user] on
+     * [port]; no [config] needs none.
+     */
+    fun run(
+        binary: String, config: String, port: Int, user: String, password: String, measure: () -> Unit,
+    ) {
         if (config.isEmpty()) return measure()
         require(port in 1..65535)
         children.acquire()
@@ -26,15 +29,10 @@ internal object OfflineProbe {
                 .start()
             try {
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-                val address = InetSocketAddress("127.0.0.1", port)
                 while (true) {
                     check(child.isAlive && System.nanoTime() < deadline)
-                    try {
-                        Socket().use { it.connect(address, 100) }
-                        break
-                    } catch (_: IOException) {
-                        Thread.sleep(20)
-                    }
+                    if (answers(port, user, password)) break
+                    Thread.sleep(20)
                 }
                 measure()
             } finally {
@@ -44,5 +42,26 @@ internal object OfflineProbe {
         } finally {
             children.release()
         }
+    }
+
+    /**
+     * Whether SOCKS5 on [port] takes the account. It is new for each test, so
+     * another program that holds the port does not know it.
+     */
+    private fun answers(port: Int, user: String, password: String): Boolean = try {
+        Socket().use {
+            it.connect(InetSocketAddress("127.0.0.1", port), 100)
+            it.soTimeout = 1000
+            val input = DataInputStream(it.getInputStream())
+            val output = it.getOutputStream()
+            output.write(byteArrayOf(5, 1, 2))
+            if (input.readUnsignedShort() != 0x0502) return false
+            val name = user.toByteArray()
+            val word = password.toByteArray()
+            output.write(byteArrayOf(1, name.size.toByte()) + name + word.size.toByte() + word)
+            input.readUnsignedShort() == 0x0100
+        }
+    } catch (_: IOException) {
+        false
     }
 }

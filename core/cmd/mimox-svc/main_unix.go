@@ -190,10 +190,8 @@ func remove(unitPath, exe, data string) error {
 	if err := stopService(); err != nil {
 		return err
 	}
-	if _, err := os.Stat(unitPath); err == nil {
-		if err := unregister(); err != nil {
-			return err
-		}
+	if err := unregister(unitPath); err != nil {
+		return err
 	}
 	for _, f := range []string{unitPath, exe} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {

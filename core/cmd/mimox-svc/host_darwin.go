@@ -52,7 +52,7 @@ func serviceRunning() (bool, error) {
 }
 
 // unregister: bootout did it.
-func unregister() error { return nil }
+func unregister(string) error { return nil }
 
 func startService() error {
 	_, err := run([]string{"/bin/launchctl", "bootstrap", "system", unitPath})

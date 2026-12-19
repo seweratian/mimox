@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 const (
@@ -56,8 +57,18 @@ func serviceRunning() (bool, error) {
 	return state != "inactive" && state != "failed", err
 }
 
-func unregister() error {
-	_, err := run([]string{"systemctl", "disable", unitName})
+// unregister also removes the link that starts the service at boot where the
+// unit file is gone: systemctl may refuse a unit it does not find.
+func unregister(unitPath string) error {
+	if _, err := os.Stat(unitPath); err == nil {
+		if _, err := run([]string{"systemctl", "disable", unitName}); err != nil {
+			return err
+		}
+	}
+	err := os.Remove(filepath.Join(filepath.Dir(unitPath), "multi-user.target.wants", unitName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return err
 }
 

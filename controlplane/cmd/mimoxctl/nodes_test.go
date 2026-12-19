@@ -27,7 +27,7 @@ func TestCLINodeCommands(t *testing.T) {
 		got = r.Method + " " + r.URL.Path + " " + string(body)
 		answer := "{}"
 		if r.URL.Path == "/v1/compile/preview" {
-			answer = `{"planId":"p1","nodes":[{"name":"A","id":"7","country":"JP","city":"Tokyo","lat":35.7,"lon":139.7}]}`
+			answer = `{"planId":"p1","nodes":[{"name":"A","id":"7","country":"JP","city":"Tokyo","lat":35.7,"lon":139.7},{"name":"B","id":"8","country":"GH","city":"Tema","lat":5.7,"lon":0},{"name":"C","country":"US"}]}`
 		}
 		_, _ = io.WriteString(w, answer)
 	})}
@@ -64,7 +64,9 @@ func TestCLINodeCommands(t *testing.T) {
 	if err := run(t.Context(), []string{"--data-dir", dir, "profile", "groups", "3"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"city":"Tokyo","lat":35.7,"lon":139.7`) {
-		t.Fatalf("profile groups printed %s", out.String())
+	for _, want := range []string{`"city":"Tokyo","lat":35.7,"lon":139.7}`, `"city":"Tema","lat":5.7,"lon":0}`, `"country":"US"}`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("profile groups printed %s, want %s", out.String(), want)
+		}
 	}
 }

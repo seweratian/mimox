@@ -173,9 +173,10 @@ class V3WpfDriver {
       if (code != 0 && !_needsRestart.contains(code)) {
         throw V3WpfError(tr('安装程序没有完成（代码 {0}）', [code]));
       }
-      final ready = await installed();
-      if (!ready && code == 0) throw V3WpfError(tr('安装程序结束了，但没有找到驱动'));
-      return ready;
+      // The service may be registered already, but not work before that.
+      if (_needsRestart.contains(code)) return false;
+      if (!await installed()) throw V3WpfError(tr('安装程序结束了，但没有找到驱动'));
+      return true;
     } finally {
       await discard(msi);
     }
@@ -201,6 +202,7 @@ class V3WpfDriver {
         tr('没有找到驱动的卸载信息，请在 Windows「已安装的应用」里卸载 Windows Packet Filter'),
       );
     }
+    var restart = false;
     for (final product in products) {
       if (connected()) throw V3WpfError(tr('断开连接后才能卸载驱动'));
       final code = (await run('msiexec.exe', [
@@ -213,8 +215,9 @@ class V3WpfDriver {
       if (code != 0 && !_needsRestart.contains(code)) {
         throw V3WpfError(tr('卸载没有完成（代码 {0}）', [code]));
       }
+      restart |= _needsRestart.contains(code);
     }
-    return !await installed();
+    return !restart && !await installed();
   }
 }
 

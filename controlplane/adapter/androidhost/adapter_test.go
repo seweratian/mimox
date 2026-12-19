@@ -1088,7 +1088,7 @@ type testProbeHost struct {
 	sent    []string
 }
 
-func (h *testProbeHost) Probe(input, output, xray, port string) error {
+func (h *testProbeHost) Probe(input, output, xray string, socks shared.SOCKSEndpoint) error {
 	h.request = input
 	data, err := os.ReadFile(input)
 	if err != nil {
@@ -1107,7 +1107,7 @@ func (h *testProbeHost) Probe(input, output, xray, port string) error {
 		names = append(names, p["name"].(string))
 	}
 	h.sent = append(h.sent, req.Method+" "+req.Target+": "+strings.Join(names, " "))
-	if xray != "" || port != "" {
+	if xray != "" || socks.Port != 0 {
 		return errors.New("bad request")
 	}
 	return os.WriteFile(output, []byte(`{"delays":{"`+req.Target+`":35},"country":"JP","city":"Tokyo","lat":35.6,"lon":139.7}`), 0600)
@@ -1144,13 +1144,14 @@ func TestStandaloneProbeSendsTheNodeAndItsFronts(t *testing.T) {
 // xrayProbeHost keeps what it was asked to start.
 type xrayProbeHost struct {
 	*fakeHost
-	dir, port       string
+	dir             string
+	socks           shared.SOCKSEndpoint
 	request, config []byte
 	fail            error
 }
 
-func (h *xrayProbeHost) Probe(input, output, xray, port string) (err error) {
-	h.dir, h.port = filepath.Dir(input), port
+func (h *xrayProbeHost) Probe(input, output, xray string, socks shared.SOCKSEndpoint) (err error) {
+	h.dir, h.socks = filepath.Dir(input), socks
 	if h.request, err = os.ReadFile(input); err != nil {
 		return err
 	}
@@ -1164,7 +1165,7 @@ func (h *xrayProbeHost) Probe(input, output, xray, port string) (err error) {
 }
 
 // A node Xray runs is tested through a sidecar of its own: the host gets its
-// config and the port it listens on, and no file outlives the test.
+// config and where it listens with which account, and no file outlives the test.
 func TestStandaloneProbeStartsXray(t *testing.T) {
 	plan, err := compiler.ExtractPlan(catalog.Config{
 		"mixed-port": 7890,
@@ -1217,9 +1218,9 @@ func TestStandaloneProbeStartsXray(t *testing.T) {
 		}
 		// Port and account are of this run, the same on both sides.
 		p, in := sent.Proxies[0], xray.Inbounds[0]
-		if p.Type != "socks5" || p.Server != "127.0.0.1" || strconv.Itoa(p.Port) != h.port || in.Port != p.Port || p.Port == 0 ||
+		if p.Type != "socks5" || p.Server != "127.0.0.1" || h.socks != (shared.SOCKSEndpoint{Port: p.Port, User: p.Username, Password: p.Password}) || in.Port != p.Port || p.Port == 0 ||
 			len(in.Settings.Accounts) != 1 || in.Settings.Accounts[0].User != p.Username || in.Settings.Accounts[0].Pass != p.Password {
-			t.Fatalf("port %s, sent %s, Xray %s", h.port, h.request, h.config)
+			t.Fatalf("%+v, sent %s, Xray %s", h.socks, h.request, h.config)
 		}
 		if _, err = os.Stat(h.dir); !errors.Is(err, os.ErrNotExist) || !h.allOff() {
 			t.Fatal("the test left files or a session")

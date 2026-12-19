@@ -95,7 +95,7 @@ func TestNodePlaceByHand(t *testing.T) {
 		t.Helper()
 		var preview previewView
 		call(t, srv, "POST", "/v1/compile/preview", ProfileRequest{ProfileID: node.LibraryID}, 200, &preview)
-		if len(preview.Nodes) != 1 || preview.Nodes[0].Country != country || preview.Nodes[0].City != city || (preview.Nodes[0].Lat != 0) != (city != "") {
+		if len(preview.Nodes) != 1 || preview.Nodes[0].Country != country || preview.Nodes[0].City != city || (preview.Nodes[0].Lat != nil) != (city != "") || (preview.Nodes[0].Lon != nil) != (city != "") {
 			t.Fatalf("%+v, want %q %q", preview.Nodes, country, city)
 		}
 	}
@@ -113,6 +113,11 @@ func TestNodePlaceByHand(t *testing.T) {
 	if err != nil || restored.managed.NodePlaces[node.NodeID].City != "大阪" {
 		t.Fatal(restored.managed.NodePlaces, err)
 	}
+	// 0 is a latitude and a longitude like any other.
+	set(map[string]any{"country": "EC", "city": "Quito", "lat": 0, "lon": -78.5}, 200)
+	known("EC", "Quito")
+	set(map[string]any{"country": "GH", "city": "Tema", "lat": 5.67, "lon": 0}, 200)
+	known("GH", "Tema")
 	set(nil, 200)
 	if got := places(srv); got != "/" {
 		t.Fatal(got)
