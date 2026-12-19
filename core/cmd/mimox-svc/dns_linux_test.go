@@ -12,35 +12,43 @@ import (
 func TestClaimDNS(t *testing.T) {
 	real := run
 	defer func() { run = real }()
-	all := []string{"domain Meta ~.", "default-route Meta true", "dns Meta 198.18.0.2"}
+	all := []string{"domain ~.", "default-route true", "dns 198.18.0.2"}
 	for _, c := range []struct {
-		name   string
-		late   int           // the step resolved does not take at first
-		ready  time.Duration // when it does
-		gone   time.Duration // when the TUN closes
-		done   int
-		failed bool
+		name    string
+		seen    time.Duration // when resolved knows the link
+		cleared int           // the command before which it clears the link
+		gone    time.Duration // when the TUN closes
+		want    []string
+		failed  bool
 	}{
-		{"at once", 0, 0, time.Hour, 3, false},
-		{"the link is seen late", 0, 10 * time.Second, time.Hour, 3, false},
-		{"a later step is lost", 1, 5 * time.Second, time.Hour, 3, false},
-		{"the last step is lost", 2, 5 * time.Second, time.Hour, 3, false},
-		{"never", 0, time.Hour, time.Hour, 0, true},
-		{"stopped meanwhile", 1, time.Hour, time.Second, 1, false},
+		{"at once", 0, 0, time.Hour, all, false},
+		{"the link is seen late", 10 * time.Second, 0, time.Hour, all, false},
+		{"cleared between the settings", 0, 3, time.Hour, all, false},
+		{"cleared after them", 0, 20, time.Hour, all, false},
+		{"never seen", time.Hour, 0, time.Hour, nil, true},
+		{"stopped meanwhile", time.Hour, 0, time.Second, nil, false},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			begin := time.Now()
-			var done []string
+			begin, commands := time.Now(), 0
+			var link []string
 			run = func(argv []string) (string, error) {
-				if len(done) == c.late && time.Since(begin) < c.ready {
+				if time.Since(begin) < c.seen {
 					return "", errors.New("Link 6 not known")
 				}
-				done = append(done, strings.Join(argv[1:], " "))
+				if commands++; commands == c.cleared {
+					link = nil
+				}
+				if len(argv) == 3 {
+					return "Link 6 (Meta): " + strings.TrimPrefix(strings.Join(link, " "), "domain "), nil
+				}
+				link = append(link, argv[1]+" "+argv[3])
 				return "", nil
 			}
 			err := claimDNS(func() bool { return time.Since(begin) < c.gone }, 30*time.Second)
-			if (err != nil) != c.failed || !slices.Equal(done, all[:c.done]) {
-				t.Errorf("%s: %q, %v", c.name, done, err)
+			slices.Sort(link)
+			want := slices.Sorted(slices.Values(c.want))
+			if (err != nil) != c.failed || !slices.Equal(slices.Compact(link), want) {
+				t.Errorf("%s: %q, %v", c.name, link, err)
 			}
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -24,26 +25,36 @@ func init() {
 	}
 }
 
-// claimDNS makes the TUN the resolver of every name in systemd-resolved.
-// sing-tun asks for that too, but once and in the background: where resolved
-// has not seen the new link yet, the request is lost, and names go to the old
-// resolver as well. It gives up after wait, or without an error once the TUN
-// is gone, which takes the settings with it.
+// claimDNS makes the TUN the resolver of every name in systemd-resolved, and
+// for as long as wait puts that back when it is lost. sing-tun asks for it
+// too, but once: the request fails where resolved has not seen the new link
+// yet, and resolved clears the link again when systemd-networkd, having
+// looked at it, leaves it unmanaged. Names then go to the old resolver as
+// well. It ends without an error once the TUN is gone.
 func claimDNS(up func() bool, wait time.Duration) error {
-	end := time.Now().Add(wait)
+	for end := time.Now().Add(wait); up(); time.Sleep(250 * time.Millisecond) {
+		err := holdDNS()
+		if time.Now().Before(end) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("gave up after %s: %w", wait, err)
+		}
+		return nil
+	}
+	return nil
+}
+
+// holdDNS sets what is missing. The domain is set first, and resolved only
+// ever clears all settings together: while the domain is there, so is the rest.
+func holdDNS() error {
+	out, err := run([]string{"resolvectl", "domain", tunName})
+	if err != nil || strings.Contains(out, "~.") {
+		return err
+	}
 	for _, args := range [][]string{{"domain", tunName, "~."}, {"default-route", tunName, "true"}, {"dns", tunName, tunDNS}} {
-		for {
-			_, err := run(append([]string{"resolvectl"}, args...))
-			if err == nil {
-				break
-			}
-			if !up() {
-				return nil
-			}
-			if time.Now().After(end) {
-				return fmt.Errorf("gave up after %s: %w", wait, err)
-			}
-			time.Sleep(100 * time.Millisecond)
+		if _, err := run(append([]string{"resolvectl"}, args...)); err != nil {
+			return err
 		}
 	}
 	return nil

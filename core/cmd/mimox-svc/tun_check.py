@@ -62,16 +62,20 @@ def main(mihomo):
             wait("core", lambda: socket.create_connection(("127.0.0.1", PORT), 1).close() is None)
             tun = {"core_port": PORT, "user": user, "pass": password, "rules": []}
 
-            started = call(cmd="start", tun=tun, expected_run_id="")
-            assert started["ok"] and started["running"], started
-            # Through the TUN, and the core sees the name, not an address
-            # (sing-tun sets the resolver in the background).
-            wait("name through the TUN", lambda: fetch() == 204 and seen())
-            mine = [c for c in call(cmd="conns").get("conns") or [] if HOST in c["host"]]
-            print("seen by the service:", mine, flush=True)
-            assert not call(cmd="stop", expected_run_id="0" * 32)["ok"], "stopped by someone else"
-            assert call(cmd="stop", expected_run_id=started["run_id"])["ok"]
-            wait("network after stop", lambda: fetch() == 204)
+            # Several times: the system's network manager looks at each new
+            # link while its resolver is being set.
+            for _ in range(5):
+                open(log_path, "w").close()
+                started = call(cmd="start", tun=tun, expected_run_id="")
+                assert started["ok"] and started["running"], started
+                # Through the TUN, and the core sees the name, not an address
+                # (the resolver is set in the background).
+                wait("name through the TUN", lambda: fetch() == 204 and seen())
+                mine = [c for c in call(cmd="conns").get("conns") or [] if HOST in c["host"]]
+                print("seen by the service:", mine, flush=True)
+                assert not call(cmd="stop", expected_run_id="0" * 32)["ok"], "stopped by someone else"
+                assert call(cmd="stop", expected_run_id=started["run_id"])["ok"]
+                wait("network after stop", lambda: fetch() == 204)
 
             # Only the listed programs: Python alone, by name.
             name = os.path.basename(os.path.realpath(sys.executable))
