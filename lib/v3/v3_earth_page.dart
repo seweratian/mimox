@@ -316,6 +316,11 @@ class _V3EarthPageState extends State<V3EarthPage>
       if (openRegion != null)
         for (final n in open!.nodes) n: nodeSpot(c, n, openRegion),
     };
+    final cityOf = {
+      for (final n in spots.keys)
+        n: nodeCity(c, n, openRegion!)?.city ?? tr('城市未知'),
+    };
+    final taken = cityOf.values.toSet();
     final pins = [
       for (final r in regions)
         if (r.region != null)
@@ -365,9 +370,17 @@ class _V3EarthPageState extends State<V3EarthPage>
               lat: p.lat,
               lon: p.lon,
               label: shortNodeName(n, openRegion!),
+              place: cityOf[n]!,
               color: _best([n]) == null ? null : m.delay(_best([n])),
               selected: n == leaf,
             ),
+        ],
+        cities: [
+          if (openRegion != null)
+            for (final p in places)
+              if (p.country == openRegion.code &&
+                  !taken.contains(p.label(english: L10n.english)))
+                (lat: p.lat, lon: p.lon, name: p.label(english: L10n.english)),
         ],
         onPinTap: (id) => _openRegion(regions.firstWhere((r) => r.id == id)),
       ),
@@ -1931,6 +1944,13 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
       if (place != null) ...[
         place.city,
         place.basis,
+        // The data centre the probe reached: near the exit, whatever city a
+        // database files its IP under.
+        if (loc != null &&
+            loc.isExit &&
+            loc.city.isNotEmpty &&
+            loc.colo.isNotEmpty)
+          tr('Cloudflare 机房 {0}', [loc.colo]),
       ] else if (c.placeSetOf(name) != null)
         tr('手动设置'),
     ];

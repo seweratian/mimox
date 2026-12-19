@@ -729,6 +729,15 @@ class V3SelectionWarning {
 
   /// A manual provider update may still apply this choice.
   bool get waitsForProvider => code == 'ProviderFailed';
+
+  /// The saved choice no longer fits the profile, so every connection
+  /// reports it again.
+  bool get outdated => const {
+    'group_missing',
+    'node_deleted',
+    'member_missing',
+    'provider_changed',
+  }.contains(reason);
 }
 
 /// One rule the running engine matches with, in order.

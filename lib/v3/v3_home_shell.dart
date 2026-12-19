@@ -197,6 +197,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
     ),
     _Tab.proxies => V3ProxiesPage(
       c,
+      prefs: _prefs,
       onOpenProfiles: () => _selectPage(_Tab.profiles),
     ),
     _Tab.profiles => V3ProfilesPage(c),

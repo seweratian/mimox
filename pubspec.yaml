@@ -72,6 +72,7 @@ flutter:
   # App and tray icons, and the globe's textures.
   assets:
     - assets/earth/
+    - assets/earth/detail/
     - assets/icon/icon_1024.png
     - assets/icon/tray.ico
     - assets/icon/tray.png

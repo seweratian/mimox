@@ -11,9 +11,13 @@ uniform vec2 uView;   // lon0, lat0 (radians): the point facing the viewer
 uniform vec3 uSun;    // unit vector towards the sun, world space
 uniform float uTime;
 uniform vec2 uTexel;  // 1 / day texture size
+uniform float uZoom;  // 0: the whole globe, 1: zoomed into a country
+uniform float uSharp; // 1 when uDetail holds a picture
+uniform vec4 uWindow; // where uDetail lies on the map: left, top, width, height
 uniform sampler2D uDay;    // Blue Marble (flat navy ocean)
 uniform sampler2D uNight;  // city lights, grey
 uniform sampler2D uClouds; // cloud cover, grey
+uniform sampler2D uDetail; // sharp Blue Marble of the zoomed country
 
 out vec4 fragColor;
 
@@ -99,6 +103,10 @@ void main() {
     float side = step(0.5, uv.x);
 
     vec3 day = mix(texture(uDay, uvL).rgb, texture(uDay, uvR).rgb, side);
+    // The sharp picture where there is one, its edges faded into the rest.
+    vec2 q = vec2(fract(uv.x - uWindow.x), uv.y - uWindow.y) / uWindow.zw;
+    vec2 rim = smoothstep(0.0, 0.04, q) * smoothstep(0.0, 0.04, 1.0 - q);
+    day = mix(day, texture(uDetail, clamp(q, 0.0, 1.0)).rgb, uSharp * rim.x * rim.y);
     float w = waterColor(day);
 
     // ---- ocean: deep blue, lighter over the continental shelf near coasts
@@ -127,7 +135,8 @@ void main() {
     float cR = texture(uClouds, vec2(0.5 + cdu, uv.y)).r;
     float cWrap = smoothstep(0.498, 0.5, cdu);
     float cloud = mix(mix(cL, cR, step(0.5, cu)), 0.5 * (cL + cR), cWrap);
-    cloud = smoothstep(0.12, 0.85, cloud);
+    // Zoomed in, the land is what matters: the clouds clear.
+    cloud = smoothstep(0.12, 0.85, cloud) * (1.0 - 0.9 * uZoom);
 
     // ---- lighting
     float ndl = dot(n, uSun);
@@ -145,8 +154,9 @@ void main() {
     float night = 1.0 - dayAmt;
     float lights = mix(texture(uNight, uvL).r, texture(uNight, uvR).r, side);
     lights = smoothstep(0.08, 0.9, lights);
-    col += vec3(1.0, 0.72, 0.40) * lights * night * 1.25 * (1.0 - cloud * 0.75);
-    col += (surface * 0.07 + vec3(0.004, 0.008, 0.022)) * night;
+    col += vec3(1.0, 0.72, 0.40) * lights * night * mix(1.25, 0.45, uZoom) * (1.0 - cloud * 0.75);
+    // Zoomed in, the night is bright enough to make out the land.
+    col += (surface * mix(0.07, 0.55, uZoom) + vec3(0.004, 0.008, 0.022)) * night;
 
     // ---- atmosphere rim
     float fres = pow(1.0 - nV.z, 2.8);

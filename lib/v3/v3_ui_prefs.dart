@@ -4,6 +4,7 @@
 // keys where 1.0.x had them, so an earlier choice carries over.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,8 +40,10 @@ class V3UiPrefs extends ChangeNotifier {
     this._backgroundSleep = false,
     int backgroundSleepSeconds = 30,
     this._dynamicColor = false,
+    Iterable<String> closedWarnings = const [],
     this.persist = false,
-  }) : _language = const ['zh', 'en'].contains(language) ? language : 'system',
+  }) : _closedWarnings = {...closedWarnings},
+       _language = const ['zh', 'en'].contains(language) ? language : 'system',
        _backgroundSleepSeconds = _sleepChoice(backgroundSleepSeconds),
        _palette = paletteById(palette).id,
        _homeView = homeView,
@@ -54,6 +57,7 @@ class V3UiPrefs extends ChangeNotifier {
   static const backgroundSleepKey = 'android.lightweight';
   static const backgroundSleepSecondsKey = 'android.lightweightDelay';
   static const dynamicColorKey = 'ui.dynamicColor';
+  static const closedWarningsKey = 'ui.closedWarnings';
 
   /// How long the UI waits in the background before it sleeps.
   static const backgroundSleepChoices = [15, 30, 60];
@@ -84,11 +88,23 @@ class V3UiPrefs extends ChangeNotifier {
           _ => 30,
         },
         dynamicColor: p.get(dynamicColorKey) == true,
+        closedWarnings: switch (p.get(closedWarningsKey)) {
+          final String v => _decodeList(v),
+          _ => const [],
+        },
         persist: true,
       );
     } on Object {
       // Unreadable is not a first run: the plain defaults.
       return V3UiPrefs(persist: true);
+    }
+  }
+
+  static Iterable<String> _decodeList(String v) {
+    try {
+      return (jsonDecode(v) as List).whereType<String>();
+    } on Object {
+      return const [];
     }
   }
 
@@ -167,6 +183,20 @@ class V3UiPrefs extends ChangeNotifier {
   /// Android 12+: the accent follows the wallpaper (Material You).
   bool get dynamicColor => _dynamicColor;
   set dynamicColor(bool v) => _set(() => _dynamicColor = v, dynamicColorKey, v);
+
+  final Set<String> _closedWarnings;
+
+  /// Whether the user closed the warning [key] names.
+  bool warningClosed(String key) => _closedWarnings.contains(key);
+
+  /// Remembers closed warnings, the last 200 of them.
+  void closeWarnings(Iterable<String> keys) {
+    _closedWarnings.addAll(keys);
+    while (_closedWarnings.length > 200) {
+      _closedWarnings.remove(_closedWarnings.first);
+    }
+    _set(() {}, closedWarningsKey, jsonEncode([..._closedWarnings]));
+  }
 
   void _set(void Function() apply, String key, Object value) {
     apply();

@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme.dart';
 import '../widgets.dart'
     show ambientMotion, ambientMotionEnabled, motionAllowed;
+import 'detail.dart';
 import 'world_land.dart';
 
 /// A landmark on the globe: one region with nodes in it, or one node while
@@ -25,12 +26,17 @@ class GlobePin {
     required this.lat,
     required this.lon,
     required this.label,
+    this.place = '',
     this.color,
     this.selected = false,
   });
   final String id;
   final double lat, lon;
   final String label;
+
+  /// The city a node is in, written beside its dot. Nodes of one city share
+  /// the dot, whatever spot each was located at.
+  final String place;
 
   /// Delay colour (the region's best node, or the node); null = untested.
   final Color? color;
@@ -40,6 +46,9 @@ class GlobePin {
 /// A country to zoom into: its centre and the span (degrees of arc across)
 /// that should fill the globe's frame.
 typedef GlobeZoom = ({double lat, double lon, double span});
+
+/// A city on the map.
+typedef GlobeCity = ({double lat, double lon, String name});
 
 /// Orthographic dot-matrix globe: drag to spin, idles with a slow rotation,
 /// tap a landmark to open it. [focus] turns the globe to a point; [zoom]
@@ -53,6 +62,7 @@ class Globe extends StatefulWidget {
     this.focus,
     this.zoom,
     this.nodes = const [],
+    this.cities = const [],
     this.zoomInsetBottom = 0,
     this.onPinTap,
     this.showArc = true,
@@ -63,6 +73,9 @@ class Globe extends StatefulWidget {
   /// The zoomed country's nodes, labelled by name; tap one through
   /// [GlobeState.nodeAt].
   final List<GlobePin> nodes;
+
+  /// Other cities of the zoomed country, named where there is room.
+  final List<GlobeCity> cities;
   final GlobeZoom? zoom;
 
   /// How much of the globe's box, from the bottom, a sheet covers: the
@@ -216,6 +229,43 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
 
   _Gpu? _gpu;
 
+  /// The sharp picture of the country shown, and the one it should be.
+  EarthDetail? _detail;
+  DetailWindow? _wanted;
+
+  /// Where a drag left the zoomed globe.
+  ({double lat, double lon})? _dragged;
+
+  /// Loads the sharp picture for a globe zoomed in at [at], if the screen
+  /// shows more than the whole-earth texture holds.
+  void _sharpen(({double lat, double lon}) at, Size size, double pixelRatio) {
+    final r = _geometry(size, 1, widget.zoom!.span, widget.zoomInsetBottom).r;
+    final want = detailWindow(
+      lat: at.lat,
+      lon: at.lon,
+      radius: r * pixelRatio,
+      reach: size.center(Offset.zero).distance * pixelRatio,
+    );
+    if (want == null || want == _wanted) return;
+    _wanted = want;
+    loadDetail(want).then((d) {
+      if (!mounted || _wanted != want) return d.image.dispose();
+      setState(() {
+        _detail?.image.dispose();
+        _detail = d;
+      });
+    }, onError: (Object e) => debugPrint('earth detail unavailable: $e'));
+  }
+
+  void _dropDetail() {
+    _wanted = null;
+    if (_detail == null) return;
+    setState(() {
+      _detail!.image.dispose();
+      _detail = null;
+    });
+  }
+
   /// The globe moves on its own (drift) only with ambient motion; a drag,
   /// a fling or a focus change animates in light mode too, then it stops.
   void _syncTicker() {
@@ -253,11 +303,13 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
     }
     // Zooming out keeps the span the zoom had until the globe is whole.
     if (z != null) _v.span = z.span;
+    _dragged = null;
     _move = _Move(_v, lon, lat, z == null ? 0 : 1);
     if (!motionAllowed) {
       // No animation (tests): arrive at once.
       _move!.step(1);
       _move = null;
+      if (z == null) _dropDetail();
     }
     _idleFor = 0;
     _spinLon = 0;
@@ -269,7 +321,10 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
     _last = now;
     _v.t += dt;
     if (_move != null) {
-      if (!_move!.step(dt)) _move = null;
+      if (!_move!.step(dt)) {
+        _move = null;
+        if (widget.zoom == null) _dropDetail();
+      }
     } else if (!_dragging && _v.zoom == 0) {
       _idleFor += dt;
       if (_spinLon.abs() > 0.5) {
@@ -288,6 +343,7 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
     ambientMotionEnabled.removeListener(_syncTicker);
     _ticker.dispose();
     _v.dispose();
+    _detail?.image.dispose();
     super.dispose();
   }
 
@@ -315,6 +371,13 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
     return LayoutBuilder(
       builder: (context, c) {
         final size = Size(c.maxWidth, c.maxHeight);
+        if (widget.zoom case final z? when _gpu != null) {
+          _sharpen(
+            _dragged ?? (lat: z.lat.clamp(-70.0, 70.0), lon: z.lon),
+            size,
+            MediaQuery.devicePixelRatioOf(context),
+          );
+        }
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (d) => _tap(d.localPosition, size),
@@ -337,6 +400,9 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
             _spinLon =
                 d.velocity.pixelsPerSecond.dx * 180 / (math.pi * _radius(size));
             _syncTicker();
+            if (widget.zoom != null) {
+              setState(() => _dragged = (lat: _v.lat, lon: _v.lon));
+            }
           },
           child: CustomPaint(
             size: size,
@@ -344,12 +410,14 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
               _v,
               widget.pins,
               widget.nodes,
+              widget.cities,
               widget.zoomInsetBottom,
               _hits,
               widget.home,
               widget.showArc,
               m,
               _gpu,
+              _detail,
               widget.overlayOpacity,
             ),
           ),
@@ -420,18 +488,22 @@ class _GlobePainter extends CustomPainter {
     this.v,
     this.pins,
     this.nodes,
+    this.cities,
     this.inset,
     this.hits,
     this.home,
     this.showArc,
     this.m,
     this.gpu,
+    this.detail,
     this.overlay,
   ) : super(repaint: overlay == null ? v : Listenable.merge([v, overlay]));
   final ValueListenable<double>? overlay;
   final _Gpu? gpu;
+  final EarthDetail? detail;
   final _View v;
   final List<GlobePin> pins, nodes;
+  final List<GlobeCity> cities;
   final double inset;
 
   /// Filled while painting: where each node's label and dot went.
@@ -453,6 +525,7 @@ class _GlobePainter extends CustomPainter {
     final g = gpu;
     if (g != null) {
       final sun = sunVector(DateTime.now());
+      final d = detail;
       g.shader
         ..setFloat(0, c.dx)
         ..setFloat(1, c.dy)
@@ -465,9 +538,20 @@ class _GlobePainter extends CustomPainter {
         ..setFloat(8, v.t)
         ..setFloat(9, 1 / g.day.width)
         ..setFloat(10, 1 / g.day.height)
+        ..setFloat(11, v.zoom)
+        ..setFloat(12, d == null ? 0 : 1)
+        ..setFloat(13, d?.left ?? 0)
+        ..setFloat(14, d?.top ?? 0)
+        ..setFloat(15, d?.width ?? 1)
+        ..setFloat(16, d?.height ?? 1)
         ..setImageSampler(0, g.day, filterQuality: FilterQuality.medium)
         ..setImageSampler(1, g.night, filterQuality: FilterQuality.medium)
-        ..setImageSampler(2, g.clouds, filterQuality: FilterQuality.medium);
+        ..setImageSampler(2, g.clouds, filterQuality: FilterQuality.medium)
+        ..setImageSampler(
+          3,
+          d?.image ?? g.day,
+          filterQuality: FilterQuality.low,
+        );
       canvas.drawRect(
         Rect.fromCircle(center: c, radius: r * 1.12),
         Paint()..shader = g.shader,
@@ -671,13 +755,15 @@ class _GlobePainter extends CustomPainter {
   /// node. Several nodes at one place fan out around it on leader lines,
   /// moving outwards ring by ring until a label finds free space.
   void _nodes(Canvas canvas, Offset c, double r, double lon0, double lat0) {
-    final at = <(double, double), List<GlobePin>>{};
+    final at = <Object, List<GlobePin>>{};
     for (final n in nodes) {
-      at.putIfAbsent((n.lat, n.lon), () => []).add(n);
+      at
+          .putIfAbsent(n.place.isEmpty ? (n.lat, n.lon) : n.place, () => [])
+          .add(n);
     }
     final spots = <(Offset, List<GlobePin>)>[];
-    for (final MapEntry(key: (lat, lon), value: group) in at.entries) {
-      final q = _project(lat, lon, lon0, lat0);
+    for (final group in at.values) {
+      final q = _project(group.first.lat, group.first.lon, lon0, lat0);
       if (q.z < 0.05) continue;
       spots.add((Offset(c.dx + r * q.x, c.dy - r * q.y), group));
     }
@@ -689,6 +775,10 @@ class _GlobePainter extends CustomPainter {
       ..color = Colors.white.withValues(alpha: 0.45);
     // Lone nodes first: they want the space right beside their dot.
     spots.sort((a, b) => a.$2.length.compareTo(b.$2.length));
+    for (final (o, group) in spots) {
+      if (group.first.place.isEmpty) continue;
+      _cityName(canvas, o, group.first.place, placed, main: true);
+    }
     for (final (o, group) in spots) {
       final n = group.length;
       final base = n == 1 ? 8.0 : math.max(30.0, n * 7.5);
@@ -739,6 +829,65 @@ class _GlobePainter extends CustomPainter {
         hits.add((group.single.id, Rect.fromCircle(center: o, radius: 14)));
       }
     }
+    for (final city in cities) {
+      final q = _project(city.lat, city.lon, lon0, lat0);
+      if (q.z < 0.05) continue;
+      final o = Offset(c.dx + r * q.x, c.dy - r * q.y);
+      if (placed.any(
+        (p) => p.overlaps(Rect.fromCircle(center: o, radius: 4)),
+      )) {
+        continue;
+      }
+      if (_cityName(canvas, o, city.name, placed, main: false)) {
+        canvas.drawCircle(
+          o,
+          2,
+          Paint()..color = Colors.white.withValues(alpha: 0.75),
+        );
+      }
+    }
+  }
+
+  /// Writes a city's [name] on the land beside its dot at [o], on the first
+  /// free side; false when none is free. A city with nodes ([main]) is always
+  /// named.
+  bool _cityName(
+    Canvas canvas,
+    Offset o,
+    String name,
+    List<Rect> placed, {
+    required bool main,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: name,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: main ? 1 : 0.75),
+          fontSize: main ? 14 : 11,
+          fontWeight: main ? FontWeight.w800 : FontWeight.w500,
+          shadows: const [Shadow(blurRadius: 3), Shadow(blurRadius: 6)],
+        ),
+      ),
+      maxLines: 1,
+      ellipsis: '…',
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 140);
+    final w = tp.width, h = tp.height, gap = main ? 9.0 : 5.0;
+    final sides = [
+      Rect.fromLTWH(o.dx - w / 2, o.dy + gap, w, h),
+      Rect.fromLTWH(o.dx - w / 2, o.dy - gap - h, w, h),
+      Rect.fromLTWH(o.dx + gap, o.dy - h / 2, w, h),
+      Rect.fromLTWH(o.dx - gap - w, o.dy - h / 2, w, h),
+    ];
+    final box =
+        sides.where((s) => !placed.any((p) => p.overlaps(s))).firstOrNull ??
+        (main ? sides.first : null);
+    if (box != null) {
+      placed.add(box);
+      tp.paint(canvas, box.topLeft);
+    }
+    tp.dispose();
+    return box != null;
   }
 
   /// A label box of [size] beside the point [radius] away from [o] towards
@@ -978,6 +1127,8 @@ class _GlobePainter extends CustomPainter {
   bool shouldRepaint(covariant _GlobePainter old) =>
       old.pins != pins ||
       old.nodes != nodes ||
+      old.cities != cities ||
+      old.detail != detail ||
       old.inset != inset ||
       old.home != home ||
       old.m != m ||

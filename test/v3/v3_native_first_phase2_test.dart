@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mimox/l10n/l10n.dart';
 import 'package:mimox/ui/theme.dart';
 import 'package:mimox/v3/v3_client.dart';
@@ -9,6 +10,7 @@ import 'package:mimox/v3/v3_home_model.dart';
 import 'package:mimox/v3/v3_home_widgets.dart';
 import 'package:mimox/v3/v3_profiles_page.dart';
 import 'package:mimox/v3/v3_proxies_page.dart';
+import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:mimox/v3/v3_rules_page.dart';
 
 class _Phase2Api implements V3Api, V3PolicyApi, V3DiagnosticsApi {
@@ -855,6 +857,51 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('v3-selection-warnings')), findsOneWidget);
       expect(find.byKey(const Key('v3-selection-reconcile')), findsNothing);
+    });
+
+    testWidgets('a closed warning stays closed, a new one shows', (
+      tester,
+    ) async {
+      Map<String, Object> warning(String group, String reason) => {
+        'group': group,
+        'member': '旧节点',
+        'code': reason == 'group_missing' ? 'SelectionStale' : 'ProviderFailed',
+        'reason': reason,
+      };
+      SharedPreferences.setMockInitialValues({});
+      final card = find.byKey(const Key('v3-selection-warnings'));
+      // Opens the page as after a restart, with the saved preferences.
+      Future<void> open(List<Map<String, Object>> warnings) async {
+        final c = V3Controller(
+          _Phase2Api()..selectionWarnings = warnings,
+          refreshEvery: const Duration(hours: 1),
+        );
+        addTearDown(c.dispose);
+        await c.start();
+        final prefs = await V3UiPrefs.load();
+        await tester.pumpWidget(
+          _app(
+            Scaffold(
+              body: V3ProxiesPage(c, key: UniqueKey(), prefs: prefs),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await open([warning('手动切换', 'group_missing')]);
+      expect(card, findsOneWidget);
+      await tester.tap(find.byKey(const Key('v3-selection-warnings-close')));
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+
+      await open([warning('手动切换', 'group_missing')]);
+      expect(card, findsNothing);
+      await open([
+        warning('手动切换', 'group_missing'),
+        warning('地区组', 'provider_initial_failed'),
+      ]);
+      expect(find.text('1 个已保存的选择未生效'), findsOneWidget);
     });
 
     testWidgets('the running rules are listed read-only', (tester) async {

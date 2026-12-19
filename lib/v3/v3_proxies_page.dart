@@ -3,6 +3,8 @@
 // with their protocol and engine tags and delay badges. Selections and
 // probes go to the daemon.
 
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
@@ -13,13 +15,17 @@ import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_home_model.dart';
 import 'v3_node_draft.dart' show engineLabel;
+import 'v3_ui_prefs.dart';
 
 const _builtin = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'};
 
 class V3ProxiesPage extends StatefulWidget {
-  const V3ProxiesPage(this.c, {super.key, this.onOpenProfiles});
+  const V3ProxiesPage(this.c, {super.key, this.onOpenProfiles, this.prefs});
 
   final V3Controller c;
+
+  /// Remembers the warnings the user closed.
+  final V3UiPrefs? prefs;
 
   /// Leads to the profiles page from the empty state.
   final VoidCallback? onOpenProfiles;
@@ -32,6 +38,17 @@ class V3ProxiesPage extends StatefulWidget {
 enum V3ProxySort { byDefault, byDelay, byName }
 
 class _ProxiesPageState extends State<V3ProxiesPage> {
+  late final _prefs = widget.prefs ?? V3UiPrefs();
+
+  /// What closing [w] is remembered under: a choice that no longer fits the
+  /// profile stays closed, any other warning only for this connection.
+  String _warningKey(V3Deployment d, V3SelectionWarning w) => jsonEncode([
+    if (w.outdated) ...['profile', d.profileId] else ...['session', d.id],
+    w.group,
+    w.member,
+    w.reason,
+  ]);
+
   final _open = <String>{};
   String? _seededFor;
   var _q = '';
@@ -70,9 +87,21 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
           onHideTimeout: (v) => setState(() => _hideTimeout = v),
         ),
         const SizedBox(height: 12),
-        if (c.sessionSnapshot?.active?.selectionWarnings ?? const []
-            case final warnings when warnings.isNotEmpty)
-          _SelectionWarnings(c: c, warnings: warnings),
+        if (c.sessionSnapshot?.active case final d?)
+          if ([
+                for (final w in d.selectionWarnings)
+                  if (!_prefs.warningClosed(_warningKey(d, w))) w,
+              ]
+              case final warnings when warnings.isNotEmpty)
+            _SelectionWarnings(
+              c: c,
+              warnings: warnings,
+              onClose: () => setState(
+                () => _prefs.closeWarnings([
+                  for (final w in warnings) _warningKey(d, w),
+                ]),
+              ),
+            ),
         for (final g in c.proxyGroups)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
@@ -332,8 +361,13 @@ String _warningReason(V3SelectionWarning w) => switch (w.reason) {
 /// Saved choices the running engine could not apply. A choice waiting for
 /// a provider can be retried by fetching it.
 class _SelectionWarnings extends StatelessWidget {
-  const _SelectionWarnings({required this.c, required this.warnings});
+  const _SelectionWarnings({
+    required this.c,
+    required this.warnings,
+    required this.onClose,
+  });
   final V3Controller c;
+  final VoidCallback onClose;
   final List<V3SelectionWarning> warnings;
 
   @override
@@ -352,11 +386,24 @@ class _SelectionWarnings extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                tr('{0} 个已保存的选择未生效', [warnings.length]),
-                style: t.textTheme.titleSmall,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr('{0} 个已保存的选择未生效', [warnings.length]),
+                      style: t.textTheme.titleSmall,
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('v3-selection-warnings-close'),
+                    tooltip: tr('关闭提示'),
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    onPressed: onClose,
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
               ),
-              const SizedBox(height: 4),
               for (final w in warnings)
                 Text(
                   w.group.isEmpty

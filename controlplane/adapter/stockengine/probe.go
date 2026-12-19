@@ -120,8 +120,11 @@ func parseExit(h http.Header, body string) (loc session.ExitLocation) {
 		}
 		return h.Get(name)
 	}
-	// Header bytes that are no UTF-8 are Latin-1 ("São Paulo").
+	// A city arrives percent-encoded ("Z%C3%BCrich"), or as Latin-1 bytes.
 	text := func(v string) string {
+		if plain, err := url.PathUnescape(v); err == nil {
+			v = plain
+		}
 		if utf8.ValidString(v) {
 			return v
 		}
