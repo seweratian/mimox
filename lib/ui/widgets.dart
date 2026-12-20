@@ -101,9 +101,10 @@ class IconBadge extends StatelessWidget {
   }
 }
 
-/// Brand mark: the app icon (assets/icon/icon_1024.png, docs/M3.3.md R9).
+/// Brand mark using the app icon (docs/M3.3.md R9).
 class LogoMark extends StatelessWidget {
   const LogoMark({super.key, this.size = 36});
+
   final double size;
   @override
   Widget build(BuildContext context) => Container(
@@ -120,7 +121,11 @@ class LogoMark extends StatelessWidget {
       ],
     ),
     child: Image.asset(
-      'assets/icon/icon_1024.png',
+      // Use the same prefiltered artwork as the macOS icon. Keep at least
+      // 2x the physical resolution and share it across all small marks.
+      size * MediaQuery.devicePixelRatioOf(context) <= 128
+          ? 'assets/icon/icon_256.png'
+          : 'assets/icon/icon_1024.png',
       width: size,
       height: size,
       filterQuality: FilterQuality.medium,
@@ -266,54 +271,59 @@ class _PowerOrbState extends State<PowerOrb>
     final s = widget.size;
     return SizedBox.square(
       dimension: s,
-      child: AnimatedBuilder(
-        animation: _spin,
-        builder: (context, _) => CustomPaint(
-          painter: _OrbRing(
-            t: _spin.value,
-            on: widget.on,
-            busy: widget.busy,
-            m: m,
-          ),
-          child: Center(
-            child: AnimatedContainer(
-              curve: Curves.easeOutCubic,
-              duration: const Duration(milliseconds: 350),
-              width: s * 0.7,
-              height: s * 0.7,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: widget.on ? m.accent : null,
-                color: widget.on ? null : m.panelHigh,
-                border: widget.on
-                    ? null
-                    : Border.all(color: m.border, width: 1.5),
-                boxShadow: widget.on
-                    ? [
-                        BoxShadow(
-                          color: Mimo.violet.withValues(
-                            alpha:
-                                0.45 +
-                                0.15 * math.sin(_spin.value * 2 * math.pi),
-                          ),
-                          blurRadius: s * 0.28,
-                          spreadRadius: s * 0.02,
-                        ),
-                      ]
-                    : null,
+      // The ring and glow animate continuously. Keep their repaint local
+      // and reuse the interactive subtree between ticks.
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _spin,
+          child: Material(
+            type: MaterialType.transparency,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onTap,
+              child: Icon(
+                Icons.power_settings_new_rounded,
+                size: s * 0.3,
+                color: widget.on ? Colors.white : m.muted,
               ),
-              child: Material(
-                type: MaterialType.transparency,
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: widget.onTap,
-                  child: Icon(
-                    Icons.power_settings_new_rounded,
-                    size: s * 0.3,
-                    color: widget.on ? Colors.white : m.muted,
-                  ),
+            ),
+          ),
+          builder: (context, button) => CustomPaint(
+            painter: _OrbRing(
+              t: _spin.value,
+              on: widget.on,
+              busy: widget.busy,
+              m: m,
+            ),
+            child: Center(
+              child: AnimatedContainer(
+                curve: Curves.easeOutCubic,
+                duration: const Duration(milliseconds: 350),
+                width: s * 0.7,
+                height: s * 0.7,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: widget.on ? m.accent : null,
+                  color: widget.on ? null : m.panelHigh,
+                  border: widget.on
+                      ? null
+                      : Border.all(color: m.border, width: 1.5),
+                  boxShadow: widget.on
+                      ? [
+                          BoxShadow(
+                            color: Mimo.violet.withValues(
+                              alpha:
+                                  0.45 +
+                                  0.15 * math.sin(_spin.value * 2 * math.pi),
+                            ),
+                            blurRadius: s * 0.28,
+                            spreadRadius: s * 0.02,
+                          ),
+                        ]
+                      : null,
                 ),
+                child: button,
               ),
             ),
           ),

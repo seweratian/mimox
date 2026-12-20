@@ -1,11 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui'
-    as ui
-    show FragmentProgram, FragmentShader, Image, instantiateImageCodec;
-
-import 'package:flutter/services.dart' show rootBundle;
+import 'dart:ui' as ui show FragmentProgram, FragmentShader, Image;
 
 import 'dart:ui' show PointMode;
 
@@ -19,6 +15,7 @@ import '../widgets.dart'
     show ambientMotion, ambientMotionEnabled, motionAllowed;
 import 'detail.dart';
 import 'resources.dart';
+import 'texture.dart';
 import 'world_land.dart';
 
 /// A landmark on the globe: one region with nodes in it, or one node while
@@ -108,30 +105,47 @@ class _Surface {
 class _Gpu {
   _Gpu(_Surface surface)
     : shader = surface.program.fragmentShader(),
-      day = surface.images[0],
-      night = surface.images[1],
-      clouds = surface.images[2];
+      day = surface.images[0] {
+    // These samplers and texel sizes stay fixed for this surface's lifetime.
+    try {
+      shader
+        ..setFloat(9, 1 / day.width)
+        ..setFloat(10, 1 / day.height)
+        ..setImageSampler(0, day, filterQuality: FilterQuality.medium)
+        ..setImageSampler(
+          1,
+          surface.images[1],
+          filterQuality: FilterQuality.medium,
+        )
+        ..setImageSampler(
+          2,
+          surface.images[2],
+          filterQuality: FilterQuality.medium,
+        )
+        ..setImageSampler(3, day, filterQuality: FilterQuality.low);
+    } catch (_) {
+      shader.dispose();
+      rethrow;
+    }
+  }
   final ui.FragmentShader shader;
-  final ui.Image day, night, clouds;
+  final ui.Image day;
   bool disposed = false;
-  EarthDetail? detail;
+  EarthDetail? _detail;
+  EarthDetail? get detail => _detail;
+  set detail(EarthDetail? value) {
+    shader.setImageSampler(
+      3,
+      value?.image ?? day,
+      filterQuality: FilterQuality.low,
+    );
+    _detail = value;
+  }
 
   void dispose() {
     disposed = true;
     shader.dispose();
-    detail = null;
-  }
-}
-
-Future<ui.Image> _asset(String path) async {
-  final data = await rootBundle.load(path);
-  final codec = await ui.instantiateImageCodec(
-    data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-  );
-  try {
-    return (await codec.getNextFrame()).image;
-  } finally {
-    codec.dispose();
+    _detail = null;
   }
 }
 
@@ -142,9 +156,9 @@ final _surfaces = EarthPool<String, _Surface>((path, cancelled) async {
   // NASA Blue Marble / Black Marble (public domain), clouds by Solar
   // System Scope (CC BY 4.0); see assets/earth/README.md.
   final imgs = await Future.wait([
-    _asset('assets/earth/day.jpg'),
-    _asset('assets/earth/night.jpg'),
-    _asset('assets/earth/clouds.jpg'),
+    decodeEarthTexture('assets/earth/day.jpg'),
+    decodeEarthTexture('assets/earth/night.jpg'),
+    decodeEarthTexture('assets/earth/clouds.jpg'),
   ], cleanUp: (image) => image.dispose());
   return _Surface(program, imgs);
 }, (surface) => surface.dispose());
@@ -377,7 +391,6 @@ class GlobeState extends State<Globe>
     _pending = null;
     final gpu = _gpu;
     if (gpu != null && gpu.detail != null) {
-      gpu.shader.setImageSampler(3, gpu.day);
       gpu.detail = null;
     }
     _displayed?.release();
@@ -653,22 +666,12 @@ class _GlobePainter extends CustomPainter {
         ..setFloat(6, sun.y)
         ..setFloat(7, sun.z)
         ..setFloat(8, v.t)
-        ..setFloat(9, 1 / g.day.width)
-        ..setFloat(10, 1 / g.day.height)
         ..setFloat(11, v.zoom)
         ..setFloat(12, d == null ? 0 : 1)
         ..setFloat(13, d?.left ?? 0)
         ..setFloat(14, d?.top ?? 0)
         ..setFloat(15, d?.width ?? 1)
-        ..setFloat(16, d?.height ?? 1)
-        ..setImageSampler(0, g.day, filterQuality: FilterQuality.medium)
-        ..setImageSampler(1, g.night, filterQuality: FilterQuality.medium)
-        ..setImageSampler(2, g.clouds, filterQuality: FilterQuality.medium)
-        ..setImageSampler(
-          3,
-          d?.image ?? g.day,
-          filterQuality: FilterQuality.low,
-        );
+        ..setFloat(16, d?.height ?? 1);
       canvas.drawRect(
         Rect.fromCircle(center: c, radius: r * 1.12),
         Paint()..shader = g.shader,
@@ -929,11 +932,15 @@ class _GlobePainter extends CustomPainter {
             break search;
           }
         }
-        if (spot == null && !pin.selected) continue;
+        if (spot == null && !pin.selected) {
+          tp.dispose();
+          continue;
+        }
         final (box, end) = spot ?? first!;
         placed.add(box);
         if (n > 1) canvas.drawLine(o, end, line);
         _nodeLabel(canvas, pin, box, tp);
+        tp.dispose();
         hits.add((pin.id, box.inflate(3)));
       }
       canvas.drawCircle(
@@ -1194,7 +1201,10 @@ class _GlobePainter extends CustomPainter {
       break;
     }
     if (box == null) {
-      if (!pin.selected) return;
+      if (!pin.selected) {
+        tp.dispose();
+        return;
+      }
       box = candidates.first;
     }
     placed.add(box);
@@ -1212,6 +1222,7 @@ class _GlobePainter extends CustomPainter {
         ..color = Colors.white.withValues(alpha: 0.18 * alpha),
     );
     tp.paint(canvas, Offset(box.left + 6, box.top + 3));
+    tp.dispose();
   }
 
   @override

@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show rootBundle;
+import 'texture.dart';
 
 /// The part of the earth a zoomed globe shows, cut from the sharp surface
 /// tiles (`assets/earth/detail`, see the README there): [left], [top],
@@ -177,15 +177,5 @@ const oceanTiles = <int>{
 /// One tile [size] pixels wide; null for open ocean.
 Future<ui.Image?> _tile(int x, int y, int size) async {
   if (oceanTiles.contains(y * _across + x)) return null;
-  final data = await rootBundle.load('assets/earth/detail/${x}_$y.webp');
-  final codec = await ui.instantiateImageCodec(
-    data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-    targetWidth: size,
-    targetHeight: size,
-  );
-  try {
-    return (await codec.getNextFrame()).image;
-  } finally {
-    codec.dispose();
-  }
+  return decodeEarthTexture('assets/earth/detail/${x}_$y.webp', size: size);
 }
