@@ -1,10 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui'
-    as ui
-    show FragmentProgram, FragmentShader, Image, instantiateImageCodec;
-
-import 'package:flutter/services.dart' show rootBundle;
+import 'dart:ui' as ui show FragmentProgram, FragmentShader, Image;
 
 import 'dart:ui' show PointMode;
 
@@ -12,10 +9,13 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../desktop_visibility.dart';
 import '../theme.dart';
 import '../widgets.dart'
     show ambientMotion, ambientMotionEnabled, motionAllowed;
 import 'detail.dart';
+import 'resources.dart';
+import 'texture.dart';
 import 'world_land.dart';
 
 /// A landmark on the globe: one region with nodes in it, or one node while
@@ -88,38 +88,84 @@ class Globe extends StatefulWidget {
   State<Globe> createState() => GlobeState();
 }
 
-/// The shader and its land texture, loaded once. Null when the GPU path is
-/// unavailable; the dot-matrix globe is used then.
-class _Gpu {
-  _Gpu(this.shader, this.day, this.night, this.clouds);
-  final ui.FragmentShader shader;
-  final ui.Image day, night, clouds;
-}
+class _Surface {
+  _Surface(this.program, this.images);
+  final ui.FragmentProgram program;
+  final List<ui.Image> images;
 
-Future<ui.Image> _asset(String path) async {
-  final data = await rootBundle.load(path);
-  final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
-  return (await codec.getNextFrame()).image;
-}
-
-Future<_Gpu?>? _gpuLoad;
-
-Future<_Gpu?> _loadGpu() => _gpuLoad ??= () async {
-  try {
-    final program = await ui.FragmentProgram.fromAsset('shaders/earth.frag');
-    // NASA Blue Marble / Black Marble (public domain), clouds by Solar
-    // System Scope (CC BY 4.0); see assets/earth/README.md.
-    final imgs = await Future.wait([
-      _asset('assets/earth/day.jpg'),
-      _asset('assets/earth/night.jpg'),
-      _asset('assets/earth/clouds.jpg'),
-    ]);
-    return _Gpu(program.fragmentShader(), imgs[0], imgs[1], imgs[2]);
-  } catch (e) {
-    debugPrint('earth shader unavailable: $e');
-    return null;
+  void dispose() {
+    for (final image in images) {
+      image.dispose();
+    }
   }
-}();
+}
+
+/// Mutable samplers belong to one globe. Old painters can survive while
+/// offstage, so invalidate their shader before releasing its textures.
+class _Gpu {
+  _Gpu(_Surface surface)
+    : shader = surface.program.fragmentShader(),
+      day = surface.images[0] {
+    // These samplers and texel sizes stay fixed for this surface's lifetime.
+    try {
+      shader
+        ..setFloat(9, 1 / day.width)
+        ..setFloat(10, 1 / day.height)
+        ..setImageSampler(0, day, filterQuality: FilterQuality.medium)
+        ..setImageSampler(
+          1,
+          surface.images[1],
+          filterQuality: FilterQuality.medium,
+        )
+        ..setImageSampler(
+          2,
+          surface.images[2],
+          filterQuality: FilterQuality.medium,
+        )
+        ..setImageSampler(3, day, filterQuality: FilterQuality.low);
+    } catch (_) {
+      shader.dispose();
+      rethrow;
+    }
+  }
+  final ui.FragmentShader shader;
+  final ui.Image day;
+  bool disposed = false;
+  EarthDetail? _detail;
+  EarthDetail? get detail => _detail;
+  set detail(EarthDetail? value) {
+    shader.setImageSampler(
+      3,
+      value?.image ?? day,
+      filterQuality: FilterQuality.low,
+    );
+    _detail = value;
+  }
+
+  void dispose() {
+    disposed = true;
+    shader.dispose();
+    _detail = null;
+  }
+}
+
+const _shader = 'shaders/earth.frag';
+final _surfaces = EarthPool<String, _Surface>((path, cancelled) async {
+  final program = await ui.FragmentProgram.fromAsset(path);
+  if (cancelled()) return null;
+  // NASA Blue Marble / Black Marble (public domain), clouds by Solar
+  // System Scope (CC BY 4.0); see assets/earth/README.md.
+  final imgs = await Future.wait([
+    decodeEarthTexture('assets/earth/day.jpg'),
+    decodeEarthTexture('assets/earth/night.jpg'),
+    decodeEarthTexture('assets/earth/clouds.jpg'),
+  ], cleanUp: (image) => image.dispose());
+  return _Surface(program, imgs);
+}, (surface) => surface.dispose());
+final _details = EarthPool<DetailWindow, EarthDetail>(
+  loadDetail,
+  (d) => d.image.dispose(),
+);
 
 /// Unit vector towards the sun (world space) at [t]: subsolar latitude from
 /// the solar declination, longitude from the UTC time of day.
@@ -167,7 +213,8 @@ class _Move {
   }
 }
 
-class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
+class GlobeState extends State<Globe>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final _v = _View();
   late final Ticker _ticker;
   Duration _last = Duration.zero;
@@ -216,16 +263,86 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
     _ticker = createTicker(_onTick);
     ambientMotionEnabled.addListener(_syncTicker);
     _syncTicker();
-    _loadGpu().then((g) {
-      if (mounted && g != null) setState(() => _gpu = g);
-    });
+    WidgetsBinding.instance.addObserver(this);
+    desktopWindowHidden.addListener(_syncVisibility);
+    _lifecycle = WidgetsBinding.instance.lifecycleState;
   }
 
+  AppLifecycleState? _lifecycle;
+  bool _enabled = false;
+  bool _active = false;
+  Timer? _expiry;
+  EarthLease<_Surface>? _surface;
   _Gpu? _gpu;
-
-  /// The sharp picture of the country shown, and the one it should be.
-  EarthDetail? _detail;
+  EarthLease<EarthDetail>? _pending, _displayed;
   DetailWindow? _wanted;
+
+  @visibleForTesting
+  bool get hasSurfaceLease => _surface != null;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _enabled = TickerMode.valuesOf(context).enabled;
+    _syncVisibility();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycle = state;
+    _syncVisibility();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    if (!_active) _release();
+  }
+
+  void _syncVisibility() {
+    final hidden =
+        desktopWindowHidden.value ||
+        _lifecycle == AppLifecycleState.hidden ||
+        _lifecycle == AppLifecycleState.paused ||
+        _lifecycle == AppLifecycleState.detached;
+    _active = _enabled && !hidden;
+    _syncTicker();
+    if (hidden) {
+      _release();
+    } else if (!_active) {
+      if (_surface != null) {
+        _expiry ??= Timer(const Duration(seconds: 5), _release);
+      }
+    } else {
+      _expiry?.cancel();
+      _expiry = null;
+      if (_surface == null) {
+        final lease = _surface = _surfaces.acquire(_shader);
+        unawaited(_attach(lease));
+      }
+    }
+  }
+
+  Future<void> _attach(EarthLease<_Surface> lease) async {
+    final surface = await lease.ready;
+    if (!mounted || _surface != lease || surface == null) return;
+    try {
+      final gpu = _Gpu(surface);
+      setState(() => _gpu = gpu);
+    } catch (error) {
+      debugPrint('earth shader unavailable: $error');
+      _release();
+    }
+  }
+
+  void _release() {
+    _expiry?.cancel();
+    _expiry = null;
+    _gpu?.dispose();
+    _gpu = null;
+    _dropDetail();
+    _surface?.release();
+    _surface = null;
+  }
 
   /// Where a drag left the zoomed globe.
   ({double lat, double lon})? _dragged;
@@ -240,31 +357,51 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
       radius: r * pixelRatio,
       reach: size.center(Offset.zero).distance * pixelRatio,
     );
-    if (want == null || want == _wanted) return;
+    if (want == _wanted) return;
+    _pending?.release();
+    _pending = null;
     _wanted = want;
-    loadDetail(want).then((d) {
-      if (!mounted || _wanted != want) return d.image.dispose();
-      setState(() {
-        _detail?.image.dispose();
-        _detail = d;
-      });
-    }, onError: (Object e) => debugPrint('earth detail unavailable: $e'));
+    if (want == null) {
+      _dropDetail();
+      return;
+    }
+    if (want == _gpu?.detail?.window) return;
+    final lease = _pending = _details.acquire(want);
+    unawaited(_showDetail(lease));
+  }
+
+  Future<void> _showDetail(EarthLease<EarthDetail> lease) async {
+    final detail = await lease.ready;
+    if (!mounted || _pending != lease) return;
+    _pending = null;
+    if (detail == null) {
+      lease.release();
+      return;
+    }
+    setState(() {
+      _gpu!.detail = detail;
+      _displayed?.release();
+      _displayed = lease;
+    });
   }
 
   void _dropDetail() {
     _wanted = null;
-    if (_detail == null) return;
-    setState(() {
-      _detail!.image.dispose();
-      _detail = null;
-    });
+    _pending?.release();
+    _pending = null;
+    final gpu = _gpu;
+    if (gpu != null && gpu.detail != null) {
+      gpu.detail = null;
+    }
+    _displayed?.release();
+    _displayed = null;
   }
 
   /// The globe moves on its own (drift) only with ambient motion; a drag,
   /// a fling or a focus change animates in light mode too, then it stops.
   void _syncTicker() {
     final moving = _dragging || _move != null || _spinLon.abs() > 0.5;
-    final want = motionAllowed && (ambientMotion || moving);
+    final want = _active && motionAllowed && (ambientMotion || moving);
     if (want && !_ticker.isActive) {
       _last = Duration.zero;
       _ticker.start();
@@ -337,7 +474,9 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
     ambientMotionEnabled.removeListener(_syncTicker);
     _ticker.dispose();
     _v.dispose();
-    _detail?.image.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    desktopWindowHidden.removeListener(_syncVisibility);
+    _release();
     super.dispose();
   }
 
@@ -365,7 +504,7 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
     return LayoutBuilder(
       builder: (context, c) {
         final size = Size(c.maxWidth, c.maxHeight);
-        if (widget.zoom case final z? when _gpu != null) {
+        if (widget.zoom case final z? when _active && _gpu != null) {
           _sharpen(
             _dragged ?? (lat: z.lat.clamp(-70.0, 70.0), lon: z.lon),
             size,
@@ -410,7 +549,7 @@ class GlobeState extends State<Globe> with SingleTickerProviderStateMixin {
               widget.showArc,
               m,
               _gpu,
-              _detail,
+              _gpu?.detail,
               widget.overlayOpacity,
             ),
           ),
@@ -514,9 +653,9 @@ class _GlobePainter extends CustomPainter {
     if (v.zoom > 0) canvas.clipRect(Offset.zero & size);
 
     final g = gpu;
-    if (g != null) {
+    if (g != null && !g.disposed) {
       final sun = sunVector(DateTime.now());
-      final d = detail;
+      final d = g.detail;
       g.shader
         ..setFloat(0, c.dx)
         ..setFloat(1, c.dy)
@@ -527,22 +666,12 @@ class _GlobePainter extends CustomPainter {
         ..setFloat(6, sun.y)
         ..setFloat(7, sun.z)
         ..setFloat(8, v.t)
-        ..setFloat(9, 1 / g.day.width)
-        ..setFloat(10, 1 / g.day.height)
         ..setFloat(11, v.zoom)
         ..setFloat(12, d == null ? 0 : 1)
         ..setFloat(13, d?.left ?? 0)
         ..setFloat(14, d?.top ?? 0)
         ..setFloat(15, d?.width ?? 1)
-        ..setFloat(16, d?.height ?? 1)
-        ..setImageSampler(0, g.day, filterQuality: FilterQuality.medium)
-        ..setImageSampler(1, g.night, filterQuality: FilterQuality.medium)
-        ..setImageSampler(2, g.clouds, filterQuality: FilterQuality.medium)
-        ..setImageSampler(
-          3,
-          d?.image ?? g.day,
-          filterQuality: FilterQuality.low,
-        );
+        ..setFloat(16, d?.height ?? 1);
       canvas.drawRect(
         Rect.fromCircle(center: c, radius: r * 1.12),
         Paint()..shader = g.shader,
@@ -803,11 +932,15 @@ class _GlobePainter extends CustomPainter {
             break search;
           }
         }
-        if (spot == null && !pin.selected) continue;
+        if (spot == null && !pin.selected) {
+          tp.dispose();
+          continue;
+        }
         final (box, end) = spot ?? first!;
         placed.add(box);
         if (n > 1) canvas.drawLine(o, end, line);
         _nodeLabel(canvas, pin, box, tp);
+        tp.dispose();
         hits.add((pin.id, box.inflate(3)));
       }
       canvas.drawCircle(
@@ -1068,7 +1201,10 @@ class _GlobePainter extends CustomPainter {
       break;
     }
     if (box == null) {
-      if (!pin.selected) return;
+      if (!pin.selected) {
+        tp.dispose();
+        return;
+      }
       box = candidates.first;
     }
     placed.add(box);
@@ -1086,6 +1222,7 @@ class _GlobePainter extends CustomPainter {
         ..color = Colors.white.withValues(alpha: 0.18 * alpha),
     );
     tp.paint(canvas, Offset(box.left + 6, box.top + 3));
+    tp.dispose();
   }
 
   @override

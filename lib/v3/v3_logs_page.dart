@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ui/common.dart';
 import '../l10n/l10n.dart';
+import '../ui/desktop_visibility.dart';
 import 'v3_controller.dart';
 import 'v3_client.dart';
 
@@ -66,7 +67,15 @@ class _LogsPageState extends State<LogsPage> {
   void initState() {
     super.initState();
     widget.c.addListener(_sync);
+    desktopWindowHidden.addListener(_syncPolling);
     _sync();
+    _syncPolling();
+  }
+
+  void _syncPolling() {
+    _timer?.cancel();
+    _timer = null;
+    if (desktopWindowHidden.value || _paused) return;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
   }
 
@@ -87,6 +96,7 @@ class _LogsPageState extends State<LogsPage> {
   Future<void> _poll() async {
     final id = _deployment;
     if (!mounted ||
+        desktopWindowHidden.value ||
         _fetching ||
         id == null ||
         _paused ||
@@ -97,7 +107,11 @@ class _LogsPageState extends State<LogsPage> {
     _fetching = true;
     try {
       final page = await widget.c.api.logs(_cursor);
-      if (!mounted || _paused || page.deployment != id || id != _deployment) {
+      if (!mounted ||
+          desktopWindowHidden.value ||
+          _paused ||
+          page.deployment != id ||
+          id != _deployment) {
         return;
       }
       setState(() {
@@ -108,7 +122,10 @@ class _LogsPageState extends State<LogsPage> {
         _error = page.failed ? tr('日志流已断开，正在重试') : null;
       });
     } catch (_) {
-      if (mounted && id == _deployment) {
+      if (mounted &&
+          !desktopWindowHidden.value &&
+          !_paused &&
+          id == _deployment) {
         setState(() => _error = tr('日志流已断开，正在重试'));
       }
     } finally {
@@ -119,6 +136,7 @@ class _LogsPageState extends State<LogsPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    desktopWindowHidden.removeListener(_syncPolling);
     widget.c.removeListener(_sync);
     super.dispose();
   }
@@ -159,7 +177,10 @@ class _LogsPageState extends State<LogsPage> {
           IconButton(
             tooltip: _paused ? tr('继续') : tr('暂停'),
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-            onPressed: () => setState(() => _paused = !_paused),
+            onPressed: () {
+              setState(() => _paused = !_paused);
+              _syncPolling();
+            },
           ),
           IconButton(
             tooltip: tr('清空'),

@@ -1,6 +1,14 @@
 // English UI strings (SPEC F-SET-6). Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
+  '更新包缓存': 'Update package cache',
+  '共 {0}，可清理 {1}': '{0} total, {1} removable',
+  '查看更新包占用': 'Check update storage',
+  '清理旧安装包': 'Remove old installers',
+  '仅清理已安装版本及更早的安装包，保留待更新的安装包。': 'Only installers for the current or older versions will be removed. Pending updates are kept.',
+  '部分文件无法检查或清理': 'Some files could not be checked or removed',
+  '无法读取更新包缓存，点按重试': 'Cannot read update cache. Tap to retry',
+  '已释放 {0}': 'Freed {0}',
   '进程代理与 TUN': 'Process proxy and TUN',
   '当前服务协议为 v{0}，与此版本不兼容。':
       'Service protocol v{0} is incompatible with this version.',
