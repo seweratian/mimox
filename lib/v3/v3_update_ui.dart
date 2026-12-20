@@ -298,6 +298,11 @@ class UpdateTiles extends StatelessWidget {
                     }
                   },
           ),
+          if (Platform.isAndroid)
+            UpdateCacheTile(
+              icon: icon(Icons.cleaning_services_outlined),
+              installing: u.progress != null,
+            ),
           SwitchListTile(
             secondary: icon(Icons.update_rounded),
             title: Text(tr('连接时检查更新')),
@@ -309,4 +314,92 @@ class UpdateTiles extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Read only on demand. Opening Settings alone must not parse APK archives.
+class UpdateCacheTile extends StatefulWidget {
+  const UpdateCacheTile({
+    super.key,
+    required this.icon,
+    required this.installing,
+  });
+  final Widget icon;
+  final bool installing;
+  @override
+  State<UpdateCacheTile> createState() => _UpdateCacheTileState();
+}
+
+class _UpdateCacheTileState extends State<UpdateCacheTile> {
+  bool _busy = false;
+  String? _status;
+
+  Future<void> _check() async {
+    if (_busy || widget.installing) return;
+    setState(() => _busy = true);
+    try {
+      final info = await _read('updateCacheStats');
+      if (!mounted) return;
+      setState(() => _status = info.summary);
+      if (info.removable == 0 || widget.installing) return;
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(tr('清理旧安装包')),
+          content: Text(
+            "${info.summary}\n\n${tr('仅清理已安装版本及更早的安装包，保留待更新的安装包。')}",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('清理旧安装包')),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted || widget.installing) return;
+      final result = await _read('cleanUpdateCache');
+      if (mounted) {
+        setState(() => _status = result.summary);
+        snack(context, tr('已释放 {0}', [fmtBytes(result.deleted)]));
+      }
+    } on Exception {
+      if (mounted) setState(() => _status = tr('无法读取更新包缓存，点按重试'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<({String summary, int removable, int deleted})> _read(
+    String method,
+  ) async {
+    final data = await UpdateController.channel.invokeMethod<Object?>(method);
+    if (data
+        case {
+          'bytes': int bytes,
+          'reclaimableBytes': int old,
+          'deletedBytes': int deleted,
+          'failures': int errors,
+        }
+        when bytes >= old && old >= 0 && deleted >= 0 && errors >= 0) {
+      final text = tr('共 {0}，可清理 {1}', [fmtBytes(bytes), fmtBytes(old)]);
+      return (
+        summary: errors == 0 ? text : "$text\n${tr('部分文件无法检查或清理')}",
+        removable: old,
+        deleted: deleted,
+      );
+    }
+    throw const FormatException();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: widget.icon,
+    title: Text(tr('更新包缓存')),
+    subtitle: Text(_busy ? tr('正在检查…') : _status ?? tr('查看更新包占用')),
+    onTap: _busy || widget.installing ? null : _check,
+  );
 }
