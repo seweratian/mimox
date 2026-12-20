@@ -53,6 +53,33 @@ void main() {
     ),
   );
 
+  testWidgets('repeated tab, tray and restore cycles retain the zoomed state', (
+    tester,
+  ) async {
+    addTearDown(() => desktopWindowHidden.value = false);
+    await tester.pumpWidget(app(true));
+    final state = tester.state<GlobeState>(find.byType(Globe));
+    final initial = state.nodeLabels;
+    expect(initial, contains('a'));
+    for (var i = 0; i < 50; i++) {
+      await tester.pumpWidget(app(false));
+      await tester.pump(Duration(seconds: i.isEven ? 1 : 6));
+      expect(state.hasSurfaceLease, i.isEven);
+      await tester.pumpWidget(app(true));
+      expect(state.hasSurfaceLease, isTrue);
+      desktopWindowHidden.value = true;
+      expect(state.hasSurfaceLease, isFalse);
+      await tester.pump();
+      desktopWindowHidden.value = false;
+      await tester.pump();
+      expect(state.hasSurfaceLease, isTrue);
+      expect(state.nodeLabels, initial);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(state.hasSurfaceLease, isFalse);
+  });
+
   testWidgets('tab grace, cancellation and pressure', (tester) async {
     await tester.pumpWidget(app(false));
     final globe = tester.state<GlobeState>(find.byType(Globe));
