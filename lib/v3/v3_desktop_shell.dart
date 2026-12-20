@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
 
@@ -107,11 +108,18 @@ class PluginV3DesktopWindowBackend
   @override
   Future<void> hide() async {
     await windowManager.hide();
+    _markHidden();
+  }
+
+  void _markHidden() {
     desktopWindowHidden.value = true;
+    // Windows can stop scheduling frames before the hidden globe rebuilds.
+    // Submit one last frame to retire the previous scene and its textures.
+    if (Platform.isWindows) WidgetsBinding.instance.scheduleForcedFrame();
   }
 
   @override
-  void onWindowMinimize() => desktopWindowHidden.value = true;
+  void onWindowMinimize() => _markHidden();
 
   @override
   void onWindowRestore() => desktopWindowHidden.value = false;

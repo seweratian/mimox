@@ -1,8 +1,12 @@
 // Unit tests for V3DesktopShell using fake window and tray backends.
 
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mimox/l10n/l10n.dart';
+import 'package:mimox/ui/desktop_visibility.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_desktop_shell.dart';
@@ -215,6 +219,27 @@ class _TrayFakeApi implements V3Api {
 
 void main() {
   setUp(() => L10n.english = false);
+
+  testWidgets('Windows minimize submits one frame with scheduling paused', (
+    tester,
+  ) async {
+    final window = PluginV3DesktopWindowBackend();
+    final binding = tester.binding;
+    addTearDown(() {
+      window.onWindowRestore();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(binding.hasScheduledFrame, isFalse);
+    window.onWindowMinimize();
+    expect(desktopWindowHidden.value, isTrue);
+    expect(binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(binding.hasScheduledFrame, isFalse);
+    window.onWindowRestore();
+    expect(desktopWindowHidden.value, isFalse);
+  }, skip: !Platform.isWindows);
 
   test('initializes tray, syncs state/mode, handles toggle/mode clicks, and supports startHidden', () async {
     final api = _TrayFakeApi();
