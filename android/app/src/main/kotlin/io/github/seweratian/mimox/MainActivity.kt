@@ -35,7 +35,9 @@ import io.github.seweratian.mimox.v3.SafFolderReader
 import io.github.seweratian.mimox.v3.V3AndroidFiles
 import io.github.seweratian.mimox.v3.updateApk
 import io.github.seweratian.mimox.v3.V3AndroidVpnPrefs
+import io.github.seweratian.mimox.v3.updateCacheStats
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Flutter <-> core bridge for the UI process (SPEC §6.1).
@@ -180,6 +182,18 @@ class MainActivity : FlutterActivity() {
     private var dartImportReady = false
     private var pendingDeepLink: String? = null
     private var pendingIncomingImport: Map<String, Any?>? = null
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        if (!io.isShutdown && cleanupStarted.compareAndSet(false, true)) {
+            val app = applicationContext
+            io.execute {
+                runCatching { app.updateCacheStats(startupMillis, clean = true) }
+                    .onSuccess { Log.i(SESSION_TAG, "updateCleanup $it") }
+                    .onFailure { Log.w(SESSION_TAG, "updateCleanup failed") }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1000,6 +1014,9 @@ class MainActivity : FlutterActivity() {
                     result.error("folder_pick", "cannot open folder picker", null)
                 }
             }
+            "updateCacheStats", "cleanUpdateCache" -> onIo(result) {
+                updateCacheStats(startupMillis, clean = call.method == "cleanUpdateCache")
+            }
             "installApk" -> {
                 val path = call.argument<String>("path")
                 io.execute {
@@ -1264,6 +1281,8 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private val startupMillis = System.currentTimeMillis()
+        private val cleanupStarted = AtomicBoolean()
         private const val SESSION_TAG = "MimoXSession"
         private const val BIND_TIMEOUT_MS = 5_000L
         private const val REQ_VPN = 1001
