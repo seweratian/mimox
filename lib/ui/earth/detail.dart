@@ -67,42 +67,58 @@ class EarthDetail {
   double get height => window.height / (_down * window.tile);
 }
 
-Future<EarthDetail> loadDetail(DetailWindow w) async {
-  final jobs = <Future<(ui.Offset, ui.Image)?>>[
-    for (var y = w.top ~/ w.tile; y * w.tile < w.top + w.height; y++)
+/// The picture holds drawn tiles until rasterization. Limit simultaneous
+/// asset buffers and codecs, and stop starting batches for superseded views.
+Future<EarthDetail?> loadDetail(
+  DetailWindow w,
+  bool Function() cancelled,
+) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder)
+    ..drawColor(const ui.Color(0xFF0B0A32), ui.BlendMode.src);
+  final paint = ui.Paint();
+  Future<void> draw(int x, int y) async {
+    final image = await _tile(x % _across, y, w.tile);
+    if (image == null) return;
+    try {
+      if (!cancelled()) {
+        canvas.drawImage(
+          image,
+          ui.Offset(
+            (x * w.tile - w.left).toDouble(),
+            (y * w.tile - w.top).toDouble(),
+          ),
+          paint,
+        );
+      }
+    } finally {
+      image.dispose();
+    }
+  }
+
+  ui.Picture? picture;
+  try {
+    final batch = <Future<void>>[];
+    for (var y = w.top ~/ w.tile; y * w.tile < w.top + w.height; y++) {
       for (
         var x = (w.left / w.tile).floor();
         x * w.tile < w.left + w.width;
         x++
-      )
-        _tile(x % _across, y, w.tile).then(
-          (image) => image == null
-              ? null
-              : (
-                  ui.Offset(
-                    (x * w.tile - w.left).toDouble(),
-                    (y * w.tile - w.top).toDouble(),
-                  ),
-                  image,
-                ),
-        ),
-  ];
-  final tiles = (await Future.wait(jobs)).nonNulls.toList();
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder)
-    // Blue Marble's ocean fill, which the shader replaces.
-    ..drawColor(const ui.Color(0xFF0B0A32), ui.BlendMode.src);
-  for (final (at, image) in tiles) {
-    canvas.drawImage(image, at, ui.Paint());
-  }
-  final picture = recorder.endRecording();
-  try {
+      ) {
+        batch.add(draw(x, y));
+        if (batch.length == 4) {
+          await Future.wait(batch);
+          if (cancelled()) return null;
+          batch.clear();
+        }
+      }
+    }
+    await Future.wait(batch);
+    if (cancelled()) return null;
+    picture = recorder.endRecording();
     return EarthDetail(w, await picture.toImage(w.width, w.height));
   } finally {
-    picture.dispose();
-    for (final (_, image) in tiles) {
-      image.dispose();
-    }
+    (picture ?? recorder.endRecording()).dispose();
   }
 }
 
