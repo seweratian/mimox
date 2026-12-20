@@ -12,6 +12,7 @@ import '../l10n/l10n.dart';
 import '../ui/common.dart' show fmtRate, snack;
 import '../ui/desktop_frame.dart' show captionOverDark;
 import '../ui/theme.dart';
+import '../ui/desktop_visibility.dart';
 import '../ui/widgets.dart';
 import 'v3_connections_page.dart';
 import 'v3_controller.dart';
@@ -500,7 +501,16 @@ class _TabStackState extends State<_TabStack>
                 v ? shift : 0,
                 0,
               )..scaleByDouble(scale, scale, 1, 1),
-              child: RepaintBoundary(child: page),
+              // An offstage page otherwise holds its previous display list
+              // (including GPU images) even after the Dart handles are gone.
+              child: RepaintBoundary(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: desktopWindowHidden,
+                  builder: (_, hidden, child) =>
+                      Offstage(offstage: hidden || !shown, child: child),
+                  child: page,
+                ),
+              ),
             ),
           ),
         ),

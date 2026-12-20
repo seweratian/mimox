@@ -3,6 +3,7 @@
 // - Profile overrides CRUD, rule source / borrow switching, node favorite/hide
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mimox/ui/desktop_visibility.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/l10n/l10n.dart';
 import 'package:mimox/ui/theme.dart';
@@ -349,6 +350,31 @@ Future<V3Controller> _pumpD4a(
 }
 
 void main() {
+  testWidgets(
+    'hidden desktop suspends samples but keeps the session and refresh timer',
+    (tester) async {
+      final api = _D4aFakeApi();
+      final c = await _pumpD4a(tester, api);
+      addTearDown(() => desktopWindowHidden.value = false);
+      expect(c.serving, isTrue);
+      expect(c.hasActiveTelemetryTimer, isTrue);
+      desktopWindowHidden.value = true;
+      final counts = (api.trafficCalls, api.connectionsCalls);
+      await tester.pump(const Duration(seconds: 12));
+      expect((api.trafficCalls, api.connectionsCalls), counts);
+      expect(c.connectionsSnapshot, isNull);
+      expect(c.hasActiveTelemetryTimer, isFalse);
+      expect(c.hasRefreshTimer, isTrue);
+      expect(c.serving, isTrue);
+      desktopWindowHidden.value = false;
+      await tester.pump();
+      expect(c.hasActiveTelemetryTimer, isTrue);
+      expect(api.trafficCalls, greaterThan(counts.$1));
+      expect(api.connectionsCalls, greaterThan(counts.$2));
+      expect(c.connectionsSnapshot, isNotNull);
+    },
+  );
+
   testWidgets(
     'overview shows traffic/totals, connections page filters and closes, and polling stops on leave/dispose',
     (tester) async {

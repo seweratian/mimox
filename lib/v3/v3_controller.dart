@@ -8,6 +8,7 @@ import 'dart:math' show min;
 import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/desktop_visibility.dart';
 import '../ui/earth/geo_region.dart';
 import 'v3_client.dart';
 import 'v3_home_model.dart';
@@ -426,10 +427,26 @@ class V3Controller extends ChangeNotifier {
   @visibleForTesting
   bool get hasRefreshTimer => _timer != null;
 
+  // Keep the session refresh, tray actions and the running deployment alive.
+  // Only display samples can be discarded when the window disappears.
+  void _visibilityChanged() {
+    if (_disposed) return;
+    _syncTelemetryTimer();
+    if (desktopWindowHidden.value) {
+      _connectionRead++;
+      _trafficRead++;
+      connectionsSnapshot = null;
+    } else if (!_paused && _started) {
+      unawaited(refreshSession());
+      unawaited(_tickTelemetry());
+    }
+  }
+
   void _syncTelemetryTimer() {
     final want =
         !_disposed &&
         !_paused &&
+        !desktopWindowHidden.value &&
         serving &&
         ((_pollTraffic && _supportsTraffic) ||
             (_pollConnections && _supportsConnections));
@@ -445,14 +462,26 @@ class V3Controller extends ChangeNotifier {
   }
 
   Future<void> _tickTelemetry() async {
-    if (_disposed || _telemetryInFlight || busy || !serving) return;
+    if (_disposed ||
+        _paused ||
+        desktopWindowHidden.value ||
+        _telemetryInFlight ||
+        busy ||
+        !serving) {
+      return;
+    }
     final wantTraffic = _pollTraffic && _supportsTraffic;
     final wantConnections = _pollConnections && _supportsConnections;
     if (!wantTraffic && !wantConnections) return;
     _telemetryInFlight = true;
     try {
       if (wantTraffic) await refreshTraffic();
-      if (wantConnections) await refreshConnections(silent: true);
+      if (wantConnections &&
+          _pollConnections &&
+          !_paused &&
+          !desktopWindowHidden.value) {
+        await refreshConnections(silent: true);
+      }
     } finally {
       _telemetryInFlight = false;
     }
@@ -466,6 +495,7 @@ class V3Controller extends ChangeNotifier {
     });
     // Disposed meanwhile: nothing more. Paused: the refresh starts on resume.
     if (_disposed) return;
+    if (!_started) desktopWindowHidden.addListener(_visibilityChanged);
     _started = true;
     if (!_paused) {
       _timer ??= Timer.periodic(refreshEvery, (_) => refreshSession());
@@ -2208,6 +2238,7 @@ class V3Controller extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    desktopWindowHidden.removeListener(_visibilityChanged);
     unawaited(_notices.close());
     _cancelProbes();
     _timer?.cancel();

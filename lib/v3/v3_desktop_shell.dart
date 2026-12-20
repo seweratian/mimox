@@ -11,6 +11,7 @@ import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/desktop_visibility.dart';
 import 'v3_controller.dart';
 
 /// One item in the V3 tray context menu.
@@ -95,13 +96,28 @@ class PluginV3DesktopWindowBackend
       windowManager.setPreventClose(prevent);
 
   @override
-  Future<void> show() => windowManager.show();
+  Future<void> show() async {
+    await windowManager.show();
+    desktopWindowHidden.value = false;
+  }
 
   @override
   Future<void> focus() => windowManager.focus();
 
   @override
-  Future<void> hide() => windowManager.hide();
+  Future<void> hide() async {
+    await windowManager.hide();
+    desktopWindowHidden.value = true;
+  }
+
+  @override
+  void onWindowMinimize() => desktopWindowHidden.value = true;
+
+  @override
+  void onWindowRestore() => desktopWindowHidden.value = false;
+
+  @override
+  void onWindowFocus() => desktopWindowHidden.value = false;
 
   @override
   Future<void> destroy() => windowManager.destroy();

@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/desktop_visibility.dart';
 import '../ui/desktop_frame.dart';
 import '../ui/theme.dart';
 import 'v3_android_platform.dart';
@@ -153,7 +154,17 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
         await _release();
         return AppExitResponse.exit;
       },
-      onStateChange: (state) => _android?.onLifecycle(state),
+      onStateChange: (state) {
+        _android?.onLifecycle(state);
+        if (_shouldUseDesktopShell) {
+          if (state == AppLifecycleState.hidden) {
+            desktopWindowHidden.value = true;
+          } else if (state == AppLifecycleState.resumed ||
+              state == AppLifecycleState.inactive) {
+            desktopWindowHidden.value = false;
+          }
+        }
+      },
     );
     widget.args.forEach(_links.add);
     final links =
@@ -453,17 +464,23 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
       ),
       // Desktop: MimoX's own title bar over the pages, while the shell has
       // hidden the system's.
-      builder: (context, child) => DesktopFrame(
-        enabled: shell != null,
-        onClose: () => shell?.requestClose(),
-        child: shell != null && controller != null && V3DesktopShell.integrated
-            ? CompactSwitch(
-                key: ObjectKey(_remoteController ?? controller),
-                compact: (_) =>
-                    miniHome(_remoteController ?? controller, prefs),
-                child: child ?? const SizedBox.shrink(),
-              )
-            : child ?? const SizedBox.shrink(),
+      builder: (context, child) => ValueListenableBuilder<bool>(
+        valueListenable: desktopWindowHidden,
+        builder: (_, hidden, frame) =>
+            TickerMode(enabled: !hidden, child: frame!),
+        child: DesktopFrame(
+          enabled: shell != null,
+          onClose: () => shell?.requestClose(),
+          child:
+              shell != null && controller != null && V3DesktopShell.integrated
+              ? CompactSwitch(
+                  key: ObjectKey(_remoteController ?? controller),
+                  compact: (_) =>
+                      miniHome(_remoteController ?? controller, prefs),
+                  child: child ?? const SizedBox.shrink(),
+                )
+              : child ?? const SizedBox.shrink(),
+        ),
       ),
       home: controller != null
           ? V3LinkImporter(

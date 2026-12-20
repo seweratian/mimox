@@ -1,3 +1,4 @@
+import 'package:mimox/ui/desktop_visibility.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/ui/theme.dart';
@@ -253,6 +254,21 @@ void main() {
       contains('https://doh.pub/dns-query'),
     );
   });
+  testWidgets('logs stop in tray and resume at the saved cursor', (t) async {
+    addTearDown(() => desktopWindowHidden.value = false);
+    c.sessionSnapshot = snapshot();
+    await t.pumpWidget(app(LogsPage(c)));
+    await t.pump();
+    expect(api.calls, ['log 0']);
+    desktopWindowHidden.value = true;
+    await t.pump(const Duration(seconds: 10));
+    expect(api.calls, ['log 0']);
+    desktopWindowHidden.value = false;
+    await t.pump(const Duration(seconds: 1));
+    expect(api.calls, ['log 0', 'log 1']);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('logs pause and resume after the last cursor', (t) async {
     c.sessionSnapshot = snapshot();
     await t.pumpWidget(app(LogsPage(c)));
