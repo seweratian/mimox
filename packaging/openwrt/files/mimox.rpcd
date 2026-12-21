@@ -28,19 +28,39 @@ fail() {
 	exit 0
 }
 
+run_ctl() {
+	local user
+	user="$(uci -q get mimox.main.run_user)"
+	"$MIMOXCTL" --rpc-user "${user:-mimox}" --data-dir "$(data_dir)" "$@"
+}
+
 # ctl runs mimoxctl and wraps its JSON output, or reports its error text.
 ctl() {
-	local out user
-	user="$(uci -q get mimox.main.run_user)"
-	if out="$("$MIMOXCTL" --rpc-user "${user:-mimox}" --data-dir "$(data_dir)" "$@" 2>&1)"; then
+	local out
+	if out="$(run_ctl "$@" 2>&1)"; then
 		printf '{"result":%s}\n' "${out:-null}"
 	else
-		if [ "$1" = backup ] && [ "$2" = export ]; then
-			rm -f "$BACKUP_FILE"
-		fi
 		fail "$(printf '%s' "$out" | tail -c 1024)"
 	fi
 }
+
+# Publish only complete archives. A failed writer owns only its temporary
+# file, even when another export has already replaced the download.
+export_backup() (
+	umask 077
+	tmp="$(mktemp "$BACKUP_DIR/.export.XXXXXX")" || fail "cannot stage backup"
+	trap 'rm -f "$tmp"' 0
+	trap 'exit 1' HUP INT TERM
+	set -- backup export "$BACKUP_FILE"
+	if [ -n "$passphrase" ]; then
+		set -- "$@" --passphrase-stdin
+	fi
+	out="$(printf '%s' "$passphrase" | run_ctl "$@" 3>"$tmp" 2>&1)" ||
+		fail "$(printf '%s' "$out" | tail -c 1024)"
+	[ ! -d "$BACKUP_FILE" ] && mv -f "$tmp" "$BACKUP_FILE" || fail "cannot publish backup"
+	trap - 0
+	printf '{"result":%s}\n' "${out:-null}"
+)
 
 # root_dir DIR MODE creates DIR, or accepts an existing one, only as a real
 # directory owned by root, then sets MODE. Nothing is changed in a path that
@@ -277,14 +297,7 @@ call)
 		json_get_var passphrase passphrase
 		is_passphrase "$passphrase" || fail "invalid passphrase"
 		backup_dir
-		# Open the archive as root. stdin remains available for the password.
-		umask 077
-		rm -f "$BACKUP_FILE" || fail "cannot replace backup"
-		if [ -n "$passphrase" ]; then
-			printf '%s' "$passphrase" | ctl backup export "$BACKUP_FILE" --passphrase-stdin 3>"$BACKUP_FILE"
-		else
-			ctl backup export "$BACKUP_FILE" 3>"$BACKUP_FILE"
-		fi
+		export_backup
 		;;
 	backup_import)
 		json_get_var passphrase passphrase

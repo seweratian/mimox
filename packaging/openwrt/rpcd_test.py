@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise rpcd argument validation, service identity and backup descriptors."""
-import json, os, pathlib, subprocess, sys, tempfile
+import concurrent.futures, json, os, pathlib, subprocess, sys, tempfile, time
 
 files = pathlib.Path(__file__).parent / "files"
 failed = []
@@ -33,10 +33,17 @@ json_dump() { printf '%s' "$ERROR" | python3 -c 'import json, sys; print(json.du
 # Prints its arguments, one per line.
 CTL = """#!/bin/sh
 printf '%s\\n' "$@" > "$0.args"
+if [ "$CTL_FAILS" = late ]; then
+    printf partial >&3
+    touch "$0.ready"
+    while [ ! -f "$0.release" ]; do sleep 0.1; done
+    exit 1
+fi
 [ "$CTL_FAILS" = 1 ] && { echo 'node "Edge" is gone' >&2; exit 1; }
 if [ "$5" = backup ]; then
     case "$6" in
-        export) cat >&3 ;;
+        export)
+            if [ "$8" = --passphrase-stdin ]; then cat >&3; else printf plain >&3; fi ;;
         import) [ "$(cat <&3)" = "$(cat)" ] || exit 1 ;;
     esac
 fi
@@ -115,14 +122,46 @@ with tempfile.TemporaryDirectory() as tmp:
             failed.append("unexpected service identity or data directory: %s" % ran)
     archive = tmp / "backup" / "backup.mimoxbak"
     password = {"passphrase": "local test"}
+    answer, _ = call("backup_export", password, ctl_fails="1")
+    if "error" not in answer or list(archive.parent.iterdir()):
+        failed.append("failed first export left a file")
+    answer, _ = call("backup_export", {"passphrase": ""})
+    if "result" not in answer or archive.read_bytes() != b"plain":
+        failed.append("export without a passphrase failed")
     for action in ("backup_export", "backup_import"):
         answer, ran = call(action, password)
         if answer != {"result": {"done": True}} or archive.read_bytes() != b"local test":
             failed.append("%s did not keep the archive separate from stdin" % action)
     answer, _ = call("backup_export", password, ctl_fails="1")
-    if "error" not in answer or archive.exists():
-        failed.append("failed export left a staged backup")
+    if "error" not in answer or not archive.exists() or archive.read_bytes() != b"local test":
+        failed.append("failed export discarded the previous backup")
+
+    # Pause A after its first write. Publish B, then let A fail.
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(call, "backup_export", password, "late")
+        try:
+            deadline = time.monotonic() + 20
+            while not (tmp / "mimoxctl.ready").exists():
+                if pending.done() or time.monotonic() > deadline:
+                    sys.exit("export A did not reach the first write")
+                time.sleep(0.05)
+            if not archive.exists() or archive.read_bytes() != b"local test":
+                failed.append("unfinished export visible to readers")
+            answer, _ = call("backup_export", {"passphrase": "winner"})
+            if "result" not in answer or archive.read_bytes() != b"winner":
+                failed.append("export B was not published")
+        finally:
+            (tmp / "mimoxctl.release").touch()
+        if "error" not in pending.result()[0] or not archive.exists() or archive.read_bytes() != b"winner":
+            failed.append("late failure of A discarded successful export B")
+    if list(archive.parent.iterdir()) != [archive] or archive.stat().st_mode & 0o777 != 0o600:
+        failed.append("unexpected staging files or permissions")
+    archive.unlink(missing_ok=True)
+    archive.mkdir()
+    answer, _ = call("backup_export", password)
+    if "error" not in answer or list(archive.iterdir()) or list(archive.parent.iterdir()) != [archive]:
+        failed.append("publication into a directory succeeded or leaked a file")
 
 if failed:
     sys.exit("\n".join(failed))
-print("rpcd ok: %d calls of the real plugin" % (len(CASES) + 6))
+print("rpcd ok: %d calls of the real plugin" % (len(CASES) + 11))
