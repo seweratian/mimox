@@ -138,6 +138,10 @@ var managedPreferenceKeys = [][2]string{
 	{"lastProfileId", "ui.lastProfileId"}, {"ownNodeRules", "run.ownNodeRules"},
 }
 
+// Managed settings require an explicit MTU. Zero is reserved for an omitted
+// MTU in the service protocol, not a value the settings UI can save.
+func validTunMTU(mtu int) bool { return mtu >= 1280 && mtu <= 9000 }
+
 func decodePreferences(raw catalog.Config) (preferences, error) {
 	raw = maps.Clone(raw)
 	archive.StripWebDAV(raw)
@@ -201,6 +205,11 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 	}
 	if err := compiler.DecodeJSON(data, &m); err != nil {
 		return preferences{}, fmt.Errorf("decode managed settings: %w", err)
+	}
+	// Earlier releases persisted out-of-range values in both settings.json
+	// and flat backups. Keep the rest of the settings usable on upgrade.
+	if !validTunMTU(m.TunMtu) {
+		m.TunMtu = compiler.DefaultManagedSettings().TunMtu
 	}
 	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
 		return preferences{}, errors.New("invalid delay test settings")

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -277,6 +278,67 @@ func TestStaleNodeActions(t *testing.T) {
 	n, err := store.Node(ctx, 41)
 	if err != nil || n.Stale || !n.InLibrary || !n.Favorite || n.Source != "user" || n.Remark == nil || *n.Remark != "mine" || n.UserPatch["udp"] != true {
 		t.Fatalf("lost archived data: %+v %v", n, err)
+	}
+}
+
+func TestManagedTunMTU(t *testing.T) {
+	s, _ := testAPI(t)
+	for _, mtu := range []int{1280, 9000} {
+		call(t, s, "PUT", "/v1/settings", map[string]int{"tunMtu": mtu}, 200, nil)
+		if got := s.settings.snapshot().managed.TunMtu; got != mtu {
+			t.Fatalf("saved MTU %d, want %d", got, mtu)
+		}
+	}
+	for _, mtu := range []any{-1, 0, 1279, 9001, 1500.5, "1500", nil} {
+		call(t, s, "PUT", "/v1/settings", map[string]any{"tunMtu": mtu, "mixedPort": 7899}, 400, nil)
+		if got := s.settings.snapshot().managed; got.TunMtu != 9000 || got.MixedPort == 7899 {
+			t.Fatalf("invalid patch persisted: %+v", got)
+		}
+	}
+}
+
+func TestLegacyTunMTU(t *testing.T) {
+	for _, raw := range []catalog.Config{
+		{"tun.mtu": 1279, "net.mixedPort": 9001},
+		{"managed": catalog.Config{"tunMtu": 9001, "mixedPort": 9001}},
+		{"tun.mtu": 1400, "managed": catalog.Config{"tunMtu": 0, "mixedPort": 9001}},
+	} {
+		p, err := decodePreferences(raw)
+		if err != nil || p.managed.TunMtu != 1500 || p.managed.MixedPort != 9001 {
+			t.Fatalf("legacy settings: %+v, %v", p.managed, err)
+		}
+		exported, err := p.export()
+		if err != nil || exported["tun.mtu"] != json.Number("1500") {
+			t.Fatalf("exported MTU %v, %v", exported["tun.mtu"], err)
+		}
+	}
+}
+
+func TestLegacyTunMTUOnDisk(t *testing.T) {
+	s, _ := testAPI(t)
+	dir := filepath.Dir(s.settings.path)
+	for _, mtu := range []int{1279, 1280, 1450, 9000, 9001} {
+		data := []byte(`{"managed":{"tunMtu":` + strconv.Itoa(mtu) + `,"mixedPort":8100}}`)
+		if err := os.WriteFile(s.settings.path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := OpenSettings(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.settings = settings
+		call(t, s, "PUT", "/v1/settings", map[string]bool{"sniffer": false}, 200, nil)
+		reopened, err := OpenSettings(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := mtu
+		if mtu == 1279 || mtu == 9001 {
+			want = 1500
+		}
+		if m := reopened.snapshot().managed; m.TunMtu != want || m.MixedPort != 8100 || m.Sniffer {
+			t.Fatalf("upgrading MTU %d changed settings: %+v", mtu, m)
+		}
 	}
 }
 

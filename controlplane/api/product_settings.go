@@ -72,6 +72,12 @@ var errInvalidSetting = errors.New("invalid managed setting")
 // patchManaged merges known fields into the managed settings and persists
 // them. The caller holds the server gate.
 func (s *Server) patchManaged(patch map[string]json.RawMessage) (productSettings, error) {
+	if raw, ok := patch["tunMtu"]; ok {
+		var mtu int
+		if json.Unmarshal(raw, &mtu) != nil || !validTunMTU(mtu) {
+			return productSettings{}, errInvalidSetting
+		}
+	}
 	current := s.settings.snapshot()
 	fields, err := settingsFields(current.managed)
 	if err != nil {
