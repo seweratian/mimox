@@ -5,7 +5,8 @@ import 'dart:ui' as ui show FragmentProgram, FragmentShader, Image;
 
 import 'dart:ui' show PointMode;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -273,6 +274,7 @@ class GlobeState extends State<Globe>
   bool _active = false;
   Timer? _expiry;
   EarthLease<_Surface>? _surface;
+  bool _waitingForSurface = false;
   _Gpu? _gpu;
   EarthLease<EarthDetail>? _pending, _displayed;
   DetailWindow? _wanted;
@@ -317,6 +319,7 @@ class GlobeState extends State<Globe>
       _expiry = null;
       if (_surface == null) {
         final lease = _surface = _surfaces.acquire(_shader);
+        _waitingForSurface = defaultTargetPlatform == TargetPlatform.linux;
         unawaited(_attach(lease));
       }
     }
@@ -324,7 +327,9 @@ class GlobeState extends State<Globe>
 
   Future<void> _attach(EarthLease<_Surface> lease) async {
     final surface = await lease.ready;
-    if (!mounted || _surface != lease || surface == null) return;
+    if (!mounted || _surface != lease) return;
+    if (_waitingForSurface) setState(() => _waitingForSurface = false);
+    if (surface == null) return;
     try {
       final gpu = _Gpu(surface);
       setState(() => _gpu = gpu);
@@ -342,6 +347,7 @@ class GlobeState extends State<Globe>
     _dropDetail();
     _surface?.release();
     _surface = null;
+    _waitingForSurface = false;
   }
 
   /// Where a drag left the zoomed globe.
@@ -500,6 +506,9 @@ class GlobeState extends State<Globe>
 
   @override
   Widget build(BuildContext context) {
+    // Avoid compiling and rasterizing the temporary dot globe on Linux
+    // software GL. A failed load still paints the fallback.
+    if (_waitingForSurface) return const SizedBox.expand();
     final m = Mimo.of(context);
     return LayoutBuilder(
       builder: (context, c) {

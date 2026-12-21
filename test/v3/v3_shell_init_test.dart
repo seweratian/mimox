@@ -1,6 +1,7 @@
 // A desktop shell that fails to set up must not leave the daemon this
 // attempt started behind, and Retry must not pile up daemons.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,7 @@ import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_daemon_process.dart';
 import 'package:mimox/v3/v3_desktop_shell.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'v3_client_test.dart' show FakeDaemon;
 
@@ -52,7 +54,39 @@ class _Shell implements V3DesktopShell {
 }
 
 void main() {
-  setUp(() => L10n.english = false);
+  setUp(() {
+    L10n.english = false;
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets(
+    'Linux stops reporting a pending handshake before the heavy frame',
+    (tester) async {
+      final hello = Completer<V3DaemonProcess>();
+      final endpoint = V3Endpoint.parse(
+        '{"network":"unix","address":"/tmp/test.sock"}',
+      );
+      final daemon = _Daemon(V3Client(endpoint));
+      await tester.pumpWidget(
+        V3DesktopApp(
+          dataDir: '/tmp/test',
+          daemonLauncher: (_) => hello.future,
+          enableDesktopShell: true,
+          desktopShellFactory: (_, _) => _Shell(true),
+        ),
+      );
+      expect(find.text(tr('正在启动 MimoX…')), findsOneWidget);
+      hello.complete(daemon);
+      await tester.pump();
+      expect(find.text(tr('正在启动 MimoX…')), findsNothing);
+      expect(find.text(tr('已连接守护进程，正在加载界面…')), findsOneWidget);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('tray icon unavailable'), findsOneWidget);
+      expect(daemon.shutdowns, 1);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 
   testWidgets('a failed shell init shuts down its daemon; Retry keeps one', (
     tester,
@@ -79,6 +113,12 @@ void main() {
     final daemons = <_Daemon>[];
     final shells = <_Shell>[];
     Future<void> settle() async {
+      // Submit both launch frames before waiting for shell initialization.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 200)),
       );

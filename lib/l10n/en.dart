@@ -140,6 +140,8 @@ const en = <String, String>{
   '重试': 'Retry',
   '无法确认': 'Cannot be confirmed',
   '正在连接 MimoX 守护进程...': 'Connecting to the MimoX daemon...',
+  '正在启动 MimoX…': 'Starting MimoX…',
+  '已连接守护进程，正在加载界面…': 'Connected to the daemon. Loading the interface…',
   '无法启动 MimoX 守护进程': 'Could not start the MimoX daemon',
   '正在连接 MimoX 控制面...': 'Connecting to the MimoX control plane...',
   'MimoX 控制面尚未就绪': 'The MimoX control plane is not ready yet',

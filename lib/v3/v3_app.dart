@@ -6,6 +6,8 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -112,6 +114,7 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
   V3Controller? _controller;
   V3DesktopShell? _desktopShell;
   Object? _error;
+  bool _daemonReady = false;
   late final AppLifecycleListener _exit;
   final _links = V3LinkQueue();
 
@@ -304,8 +307,19 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
           ? const MethodChannelV3HostBridge()
           : null);
 
+  Future<void> _showDaemonReady() async {
+    setState(() => _daemonReady = true);
+    // A frame already in flight may still contain the launch message.
+    // Give the updated frame a chance to reach the compositor as well.
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) await WidgetsBinding.instance.endOfFrame;
+  }
+
   Future<void> _connect() async {
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      _daemonReady = false;
+    });
     try {
       final bridge = _hostBridge;
       if (widget.attachOnly) {
@@ -316,6 +330,20 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
               (widget.attachOnly
                   ? V3DaemonProcess.attach(widget.dataDir)
                   : V3DaemonProcess.attachOrLaunch(widget.dataDir)));
+      if (!mounted) {
+        await daemon.shutdown();
+        return;
+      }
+      if (defaultTargetPlatform == TargetPlatform.linux &&
+          !widget.attachOnly &&
+          !widget.startHidden) {
+        // On software GL the first workbench frame can take much longer
+        // than hello. Submit a light frame before queuing that work.
+        await _showDaemonReady().timeout(
+          const Duration(seconds: 1),
+          onTimeout: () {}, // Minimized windows may receive no frames.
+        );
+      }
       final controller = V3Controller(
         daemon.client,
         hostBridge: bridge,
@@ -512,8 +540,12 @@ class _V3DesktopAppState extends State<V3DesktopApp> {
                           const CircularProgressIndicator(),
                           const SizedBox(height: 16),
                           Text(
-                            widget.attachOnly
+                            _daemonReady
+                                ? tr('已连接守护进程，正在加载界面…')
+                                : widget.attachOnly
                                 ? tr('正在连接 MimoX 控制面...')
+                                : defaultTargetPlatform == TargetPlatform.linux
+                                ? tr('正在启动 MimoX…')
                                 : tr('正在连接 MimoX 守护进程...'),
                           ),
                         ],
