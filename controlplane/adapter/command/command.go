@@ -24,14 +24,20 @@ const (
 )
 
 // Exec runs real executables.
-type Exec struct{}
+type Exec struct {
+	// ExtraEnv overrides inherited variables for this runner's children only.
+	ExtraEnv []string
+}
 
 func (Exec) LookPath(name string) (string, error) { return exec.LookPath(name) }
 
-func (Exec) Run(ctx context.Context, name string, args []string, stdin []byte) ([]byte, error) {
+func (e Exec) Run(ctx context.Context, name string, args []string, stdin []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	if len(e.ExtraEnv) != 0 {
+		cmd.Env = append(cmd.Environ(), e.ExtraEnv...)
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stdout, stderr limitedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
