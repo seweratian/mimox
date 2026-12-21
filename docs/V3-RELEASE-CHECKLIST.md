@@ -95,13 +95,15 @@ keytool -genkeypair -v -keystore mimox-release.jks -keyalg RSA -keysize 4096 -va
 
 ### Linux 与 macOS
 
-在对应的系统上运行（需要 Flutter、Go、git、jq；Linux 另需 `clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev`）：
+在对应的系统上运行（需要 Flutter、Go、git、jq；Linux 另需 `clang cmake ninja-build pkg-config libgtk-3-dev libepoxy-dev libx11-dev libxi-dev`）：
 
 ```sh
 bash tools/package_desktop.sh   # 产物在 build/dist
 ```
 
 Linux 得到 `.tar.gz` 与 `.deb`，macOS 得到 `.dmg`（仅 Apple 芯片）。两个内核按清单固定的提交构建，或取自 `MIMOX_MIHOMO_BIN`／`MIMOX_XRAY_BIN`，SHA-256 与清单不符即失败。CI 的 `desktop` 作业打包后会安装、启动应用、用真实 mihomo 跑一次 TUN 再卸载，并留下安装包和截图。
+
+Linux 在检测到 Mesa llvmpipe 时使用 Skia OpenGL。验收时用 `G_MESSAGES_DEBUG=all mimox` 确认日志包含 `llvmpipe detected, using Skia OpenGL`。退出应用后用 `MIMOX_LINUX_RENDERER=impeller mimox` 复测默认路径。每次冷启动用独立空目录作为 `MESA_SHADER_CACHE_DIR`，分别记录导航栏出现、完整地球出现、点击设置到页面显示的时间。检查地球缩放、文字和渐变。硬件加速环境应保留默认渲染器。
 
 macOS 包只有 ad hoc 签名，没有公证。用 Developer ID 签名时内核文件也要重签，哈希随之改变，`InstalledVersions` 会把它们认成未验证；拿到账号后先解决这一点。
 

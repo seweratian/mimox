@@ -300,7 +300,7 @@ jobs:
       - name: Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libepoxy-dev libx11-dev libxi-dev
       - uses: actions/setup-go@v5
         with:
           go-version-file: controlplane/go.mod
@@ -360,7 +360,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev xvfb dbus-x11 imagemagick xdg-utils fonts-noto-cjk libegl1 libgl1-mesa-dri
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libepoxy-dev libx11-dev libxi-dev xvfb dbus-x11 imagemagick xdg-utils fonts-noto-cjk libegl1 libgl1-mesa-dri
       - name: Go tests of the desktop parts
         run: |
           (cd core && go vet -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp ./svc ./cmd/mimox-svc && go test -count=1 -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp ./svc ./cmd/mimox-svc)
@@ -377,7 +377,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             # Preinstalled graphics libraries can mask missing runtime dependencies.
             deps=$(dpkg-deb -f "$RUNNER_TEMP"/dist/*.deb Depends | tr ',' '\n')
-            for lib in libegl1 libgles2; do
+            for lib in libegl1 libgles2 libepoxy0; do
               grep -Ex "[[:space:]]*$lib[[:space:]]*" <<<"$deps"
             done
             sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
@@ -395,7 +395,8 @@ jobs:
         if: ${{ !cancelled() && env.APP != '' }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash tools/check_desktop_app.sh "$APP/mimox" "$RUNNER_TEMP/app.png"
+            LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe G_MESSAGES_DEBUG=all \
+              xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash tools/check_desktop_app.sh "$APP/mimox" "$RUNNER_TEMP/app.png"
           else
             bash tools/check_desktop_app.sh "$APP/mimox" "$RUNNER_TEMP/app.png"
           fi

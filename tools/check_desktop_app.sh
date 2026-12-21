@@ -30,6 +30,12 @@ sleep 15 # let the home page draw, in software on CI
 if [ "$(uname)" = Darwin ]; then
   screencapture -x "$shot"
 else
+  # CI explicitly requests Mesa software GL. Check the installed runner,
+  # not just that a daemon started while the window was loading.
+  if [[ ${GALLIUM_DRIVER:-} == llvmpipe && ${G_MESSAGES_DEBUG:-} == all &&
+        -z ${MIMOX_LINUX_RENDERER:-} && -z ${FLUTTER_LINUX_RENDERER:-} ]]; then
+    grep -Fq 'llvmpipe detected, using Skia OpenGL' "$log"
+  fi
   import -window root "$shot"
   # A second start with a link: macOS never starts one.
   timeout 20 "$app" 'mimox://import?url=https%3A%2F%2Fexample.com%2Fsub&name=Link'

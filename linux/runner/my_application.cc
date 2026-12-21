@@ -1,5 +1,6 @@
 #include "my_application.h"
 
+#include <epoxy/gl.h>
 #include <flutter_linux/flutter_linux.h>
 
 #include <cstring>
@@ -111,6 +112,39 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+// llvmpipe compiles several expensive Impeller shape variants synchronously
+// on the raster thread. Use Skia's GL path there, keeping Flutter's default
+// on hardware, unknown renderers and failed probes.
+static bool uses_llvmpipe(GtkWindow* window) {
+  if (g_strcmp0(g_getenv("MIMOX_LINUX_RENDERER"), "impeller") == 0 ||
+      g_strcmp0(g_getenv("FLUTTER_LINUX_RENDERER"), "software") == 0) {
+    return false;
+  }
+  GtkWidget* widget = GTK_WIDGET(window);
+  gtk_widget_realize(widget);
+  GdkWindow* surface = gtk_widget_get_window(widget);
+  if (surface == nullptr) return false;
+
+  g_autoptr(GdkGLContext) probe = gdk_window_create_gl_context(surface, nullptr);
+  if (probe == nullptr || !gdk_gl_context_realize(probe, nullptr)) return false;
+
+  g_autoptr(GdkGLContext) previous = nullptr;
+  if (auto* current = gdk_gl_context_get_current()) {
+    previous = GDK_GL_CONTEXT(g_object_ref(current));
+  }
+  gdk_gl_context_make_current(probe);
+  const char* renderer = gdk_gl_context_get_current() == probe
+                             ? reinterpret_cast<const char*>(glGetString(GL_RENDERER))
+                             : nullptr;
+  const bool software = renderer && g_str_has_prefix(renderer, "llvmpipe");
+  if (previous != nullptr) {
+    gdk_gl_context_make_current(previous);
+  } else {
+    gdk_gl_context_clear_current();
+  }
+  return software;
+}
+
 static void create_window(MyApplication* self) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(self)));
@@ -127,6 +161,10 @@ static void create_window(MyApplication* self) {
   g_signal_connect(window, "destroy", G_CALLBACK(window_destroy_cb), self);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  if (uses_llvmpipe(window)) {
+    g_debug("MimoX: llvmpipe detected, using Skia OpenGL");
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

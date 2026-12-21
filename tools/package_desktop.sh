@@ -101,7 +101,7 @@ Maintainer: seweratian <noreply@github.com>
 Section: net
 Priority: optional
 Installed-Size: $(du -sk "$deb/opt" | cut -f1)
-Depends: libgtk-3-0t64 | libgtk-3-0, libx11-6, libxi6, libegl1, libgles2, xdg-utils
+Depends: libgtk-3-0t64 | libgtk-3-0, libx11-6, libxi6, libegl1, libgles2, libepoxy0, xdg-utils
 Recommends: pkexec | policykit-1, fonts-noto-cjk
 Homepage: https://github.com/seweratian/mimox
 Description: Proxy client on unmodified mihomo and Xray
