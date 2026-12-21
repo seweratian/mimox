@@ -375,9 +375,11 @@ jobs:
       - name: Install
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            # The build host can already have GLES via development packages.
-            # Verify the shipped dependency even when starting the app works.
-            dpkg-deb -f "$RUNNER_TEMP"/dist/*.deb Depends | tr ',' '\n' | grep -Ex '[[:space:]]*libgles2[[:space:]]*'
+            # Preinstalled graphics libraries can mask missing runtime dependencies.
+            deps=$(dpkg-deb -f "$RUNNER_TEMP"/dist/*.deb Depends | tr ',' '\n')
+            for lib in libegl1 libgles2; do
+              grep -Ex "[[:space:]]*$lib[[:space:]]*" <<<"$deps"
+            done
             sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
             app=/opt/mimox
           else
