@@ -89,6 +89,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("mimoxctl", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "data directory of the local daemon")
+	rpcUser := flags.String("rpc-user", "", "OpenWrt rpcd: switch to the service user before connecting; backups use fd 3")
 	flags.Usage = func() { fmt.Fprint(stderr, commands) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -105,6 +106,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		flags.Usage()
 		return errors.New("a command and subcommand are required")
 	}
+	var archive *os.File
+	if *rpcUser != "" {
+		if err := assumeRPCUser(*rpcUser); err != nil {
+			return fmt.Errorf("rpc user: %w", err)
+		}
+		if command[0] == "backup" {
+			// rpcd opens the single ACL-protected staging file. Do not reopen
+			// its path or grant the daemon access to the staging directory.
+			archive = os.NewFile(3, "rpcd backup")
+			if archive == nil {
+				return errors.New("missing rpcd backup descriptor")
+			}
+			defer archive.Close()
+			info, err := archive.Stat()
+			if err != nil || !info.Mode().IsRegular() {
+				return errors.New("rpcd backup must be a regular file")
+			}
+		}
+	}
 	if *dataDir == "" {
 		var err error
 		*dataDir, err = localhost.DefaultDataDir()
@@ -119,7 +139,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer ctl.Close()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	c := cli{client: ctl, out: stdout}
+	c := cli{client: ctl, out: stdout, archive: archive}
 	if command[0] == "status" {
 		return c.execute(ctx, "session", "inspect", command[1:])
 	}
@@ -130,8 +150,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 type cli struct {
-	client *localhost.Client
-	out    io.Writer
+	archive *os.File
+	client  *localhost.Client
+	out     io.Writer
 }
 
 func (c cli) execute(ctx context.Context, group, action string, args []string) error {
@@ -338,7 +359,12 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 			return err
 		}
 		if action == "import" {
-			data, err := readFile(path, maxBackup)
+			var data []byte
+			if c.archive != nil {
+				data, err = readLimit(c.archive, maxBackup)
+			} else {
+				data, err = readFile(path, maxBackup)
+			}
 			if err != nil {
 				return err
 			}
@@ -348,7 +374,11 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 		if err != nil {
 			return err
 		}
-		if err := localhost.WritePrivate(path, data); err != nil {
+		if c.archive != nil {
+			if _, err := c.archive.Write(data); err != nil {
+				return err
+			}
+		} else if err := localhost.WritePrivate(path, data); err != nil {
 			return err
 		}
 		out, err := json.Marshal(struct {

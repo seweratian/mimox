@@ -30,10 +30,14 @@ fail() {
 
 # ctl runs mimoxctl and wraps its JSON output, or reports its error text.
 ctl() {
-	local out
-	if out="$("$MIMOXCTL" --data-dir "$(data_dir)" "$@" 2>&1)"; then
+	local out user
+	user="$(uci -q get mimox.main.run_user)"
+	if out="$("$MIMOXCTL" --rpc-user "${user:-mimox}" --data-dir "$(data_dir)" "$@" 2>&1)"; then
 		printf '{"result":%s}\n' "${out:-null}"
 	else
+		if [ "$1" = backup ] && [ "$2" = export ]; then
+			rm -f "$BACKUP_FILE"
+		fi
 		fail "$(printf '%s' "$out" | tail -c 1024)"
 	fi
 }
@@ -273,11 +277,13 @@ call)
 		json_get_var passphrase passphrase
 		is_passphrase "$passphrase" || fail "invalid passphrase"
 		backup_dir
-		rm -f "$BACKUP_FILE"
+		# Open the archive as root. stdin remains available for the password.
+		umask 077
+		rm -f "$BACKUP_FILE" || fail "cannot replace backup"
 		if [ -n "$passphrase" ]; then
-			printf '%s' "$passphrase" | ctl backup export "$BACKUP_FILE" --passphrase-stdin
+			printf '%s' "$passphrase" | ctl backup export "$BACKUP_FILE" --passphrase-stdin 3>"$BACKUP_FILE"
 		else
-			ctl backup export "$BACKUP_FILE"
+			ctl backup export "$BACKUP_FILE" 3>"$BACKUP_FILE"
 		fi
 		;;
 	backup_import)
@@ -286,9 +292,9 @@ call)
 		backup_dir
 		[ -f "$BACKUP_FILE" ] || fail "upload the backup to $BACKUP_FILE first"
 		if [ -n "$passphrase" ]; then
-			printf '%s' "$passphrase" | ctl backup import "$BACKUP_FILE" --passphrase-stdin
+			printf '%s' "$passphrase" | ctl backup import "$BACKUP_FILE" --passphrase-stdin 3<"$BACKUP_FILE"
 		else
-			ctl backup import "$BACKUP_FILE"
+			ctl backup import "$BACKUP_FILE" 3<"$BACKUP_FILE"
 		fi
 		;;
 	remote_status) ctl remote status --json ;;

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Runs the real mimox.rpcd against stubs of jshn.sh and mimoxctl: what the
-four node methods pass on, what they refuse, and who may call them."""
+"""Exercise rpcd argument validation, service identity and backup descriptors."""
 import json, os, pathlib, subprocess, sys, tempfile
 
 files = pathlib.Path(__file__).parent / "files"
@@ -16,7 +15,12 @@ for method in METHODS:
 
 # The part of jshn.sh the plugin uses; a boolean reads as 1 or 0 there too.
 JSHN = r"""
-uci() { :; }
+uci() {
+    case "$3" in
+        mimox.main.run_user) printf %s "$TEST_USER" ;;
+        mimox.main.data_dir) printf %s "$TEST_DIR" ;;
+    esac
+}
 json_load() { eval "$(printf '%s' "$1" | python3 -c '
 import json, shlex, sys
 for k, v in json.load(sys.stdin).items():
@@ -30,6 +34,12 @@ json_dump() { printf '%s' "$ERROR" | python3 -c 'import json, sys; print(json.du
 CTL = """#!/bin/sh
 printf '%s\\n' "$@" > "$0.args"
 [ "$CTL_FAILS" = 1 ] && { echo 'node "Edge" is gone' >&2; exit 1; }
+if [ "$5" = backup ]; then
+    case "$6" in
+        export) cat >&3 ;;
+        import) [ "$(cat <&3)" = "$(cat)" ] || exit 1 ;;
+    esac
+fi
 echo '{"done":true}'
 """
 
@@ -65,6 +75,10 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)
     plugin, ctl, seen = tmp / "mimox", tmp / "mimoxctl", tmp / "mimoxctl.args"
     text = (files / "mimox.rpcd").read_text(encoding="utf-8")
+    # The test never touches /var/run and does not need to be root.
+    text = text.replace("RUN_DIR=/var/run/mimox", 'RUN_DIR="%s"' % tmp.as_posix())
+    text = text.replace('root_dir "$RUN_DIR" 0755', ':')
+    text = text.replace('root_dir "$BACKUP_DIR" 0700', 'mkdir -p "$BACKUP_DIR"')
     for old, new in ((". /usr/share/libubox/jshn.sh", '. "%s"' % (tmp / "jshn.sh").as_posix()),
                      ("MIMOXCTL=/usr/bin/mimoxctl", 'MIMOXCTL="%s"' % ctl.as_posix())):
         if text.count(old + "\n") != 1:
@@ -74,12 +88,13 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_bytes(body.encode())
         path.chmod(0o700)
 
-    def call(method, args, ctl_fails="0"):
+    def call(method, args, ctl_fails="0", user="", directory=""):
         """The plugin's answer, and the arguments mimoxctl got, if it ran."""
         seen.unlink(missing_ok=True)
         done = subprocess.run(["sh", plugin.as_posix(), "call", method], input=(json.dumps(args) + "\n").encode(),
                               stdout=subprocess.PIPE, check=True,
-                              env={**os.environ, "PYTHONUTF8": "1", "CTL_FAILS": ctl_fails})
+                              env={**os.environ, "PYTHONUTF8": "1", "CTL_FAILS": ctl_fails,
+                                   "TEST_USER": user, "TEST_DIR": directory})
         ran = seen.read_text(encoding="utf-8").splitlines() if seen.exists() else None
         return json.loads(done.stdout), ran
 
@@ -88,13 +103,26 @@ with tempfile.TemporaryDirectory() as tmp:
         if isinstance(want, str):
             want = want.split(" ")
         if want is not None:
-            want = ["--data-dir", "/etc/mimox"] + want
+            want = ["--rpc-user", "mimox", "--data-dir", "/etc/mimox"] + want
         if ran != want or (answer != {"result": {"done": True}} if want else list(answer) != ["error"]):
             failed.append("%s %s ran %s and answered %s, want %s" % (method, args, ran, answer, want))
     answer, _ = call("try_xray", NODE, ctl_fails="1")
     if answer != {"error": 'node "Edge" is gone'}:
         failed.append("a failed command answered %s" % answer)
+    for user in ("routerproxy", "root"):
+        answer, ran = call("inspect", {"run_user": "attacker"}, user=user, directory="/srv/my proxy")
+        if ran != ["--rpc-user", user, "--data-dir", "/srv/my proxy", "session", "inspect", "--json"]:
+            failed.append("unexpected service identity or data directory: %s" % ran)
+    archive = tmp / "backup" / "backup.mimoxbak"
+    password = {"passphrase": "local test"}
+    for action in ("backup_export", "backup_import"):
+        answer, ran = call(action, password)
+        if answer != {"result": {"done": True}} or archive.read_bytes() != b"local test":
+            failed.append("%s did not keep the archive separate from stdin" % action)
+    answer, _ = call("backup_export", password, ctl_fails="1")
+    if "error" not in answer or archive.exists():
+        failed.append("failed export left a staged backup")
 
 if failed:
     sys.exit("\n".join(failed))
-print("rpcd ok: %d calls of the real plugin" % (len(CASES) + 1))
+print("rpcd ok: %d calls of the real plugin" % (len(CASES) + 6))
