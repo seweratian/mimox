@@ -59,7 +59,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	server, err := openwrt.NewHelperServer(*stateDir, openwrt.ExecRunner{}, uid)
+	server, err := newServer(*socket, *stateDir, uid)
 	if err != nil {
 		return err
 	}
@@ -77,6 +77,15 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		serveErr = errors.Join(serveErr, fmt.Errorf("release gateway table: %w", err))
 	}
 	return serveErr
+}
+
+// The private receipt directory can be a child of the socket directory.
+// Create the shared parent first, before the receipt creates it as 0700.
+func newServer(socket, stateDir string, uid uint32) (*openwrt.HelperServer, error) {
+	if err := os.MkdirAll(filepath.Dir(socket), 0755); err != nil {
+		return nil, err
+	}
+	return openwrt.NewHelperServer(stateDir, openwrt.ExecRunner{}, uid)
 }
 
 // allowed resolves exactly one of --allow-uid and --allow-user.
@@ -104,9 +113,6 @@ func allowed(uid int, name string) (uint32, error) {
 // user (mode 0600, owned by uid). Root may always connect; the peer check
 // in the server is the authority either way.
 func listen(path string, uid uint32) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return nil, err
-	}
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().Type() != fs.ModeSocket {
 			return nil, fmt.Errorf("%s exists and is not a socket", path)

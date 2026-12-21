@@ -175,7 +175,7 @@ func result(resp helperResponse) (session.ResourceFact, error) {
 
 func helperDown(requested bool) session.ResourceFact {
 	return reason(session.ResourceFact{Requested: requested, Observed: session.ResourceUnavailable, Owner: session.OwnerNone},
-		"HelperUnavailable", "gateway", "the MimoX gateway helper (mimox-gateway) is not running")
+		"HelperUnavailable", "gateway", "cannot reach mimox-gateway; check the helper and its socket and directory permissions")
 }
 
 func (c *HelperClient) Capabilities() session.Capabilities {
@@ -218,7 +218,7 @@ func (c *HelperClient) Repair(ctx context.Context, action string) (session.Resou
 func (c *HelperClient) change(ctx context.Context, req helperRequest, requested bool) (session.ResourceFact, error) {
 	resp, err := c.call(ctx, req)
 	if errors.Is(err, errHelperDown) {
-		return helperDown(requested), errors.Join(ErrUnsupported, err)
+		return helperDown(requested), err
 	}
 	if err != nil {
 		return unknown(requested, "HelperFailed", "the gateway helper gave an unusable reply"), err

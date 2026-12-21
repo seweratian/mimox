@@ -118,7 +118,7 @@ func TestHelperRefusesOtherUsersBeforeReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireFact(t, fact, session.ResourceUnavailable, session.OwnerNone, "HelperUnavailable")
-	if _, err := client.Apply(t.Context(), deployment); !errors.Is(err, ErrUnsupported) {
+	if _, err := client.Apply(t.Context(), deployment); !errors.Is(err, errHelperDown) || errors.Is(err, ErrUnsupported) {
 		t.Fatalf("apply by a refused peer: %v", err)
 	}
 	if len(nft.calls) != 0 {
@@ -148,7 +148,7 @@ func TestMissingHelperMakesTheGatewayUnavailable(t *testing.T) {
 		"repair":  func() (session.ResourceFact, error) { return client.Repair(t.Context(), "keepCurrent") },
 	} {
 		fact, err := change()
-		if !errors.Is(err, ErrUnsupported) || fact.Reason == nil || fact.Reason.Code != "HelperUnavailable" {
+		if !errors.Is(err, errHelperDown) || errors.Is(err, ErrUnsupported) || fact.Reason == nil || fact.Reason.Code != "HelperUnavailable" {
 			t.Errorf("%s without a helper = %+v, %v", name, fact, err)
 		}
 	}

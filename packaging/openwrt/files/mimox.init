@@ -89,6 +89,15 @@ start_service() {
 	chown -R "$run_user" "$data_dir" && chmod 0700 "$data_dir" || return 1
 
 	if [ "$gateway_enabled" = 1 ]; then
+		# Repair the 0700 parent left by earlier helpers. The receipt and
+		# backup subdirectories stay private. Never follow a planted link.
+		local runtime="${HELPER_SOCKET%/*}"
+		mkdir -m 0755 "$runtime" 2>/dev/null
+		[ ! -L "$runtime" ] && [ -d "$runtime" ] &&
+			[ "$(ls -ldn "$runtime" | awk '{print $3}')" = 0 ] && chmod 0755 "$runtime" || {
+			logger -t mimox "unsafe or inaccessible gateway directory: $runtime"
+			return 1
+		}
 		# The privileged half: owns the nftables table and answers only
 		# root and run_user on its socket.
 		procd_open_instance mimox-gateway
