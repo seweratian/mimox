@@ -375,6 +375,9 @@ jobs:
       - name: Install
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
+            # The build host can already have GLES via development packages.
+            # Verify the shipped dependency even when starting the app works.
+            dpkg-deb -f "$RUNNER_TEMP"/dist/*.deb Depends | tr ',' '\n' | grep -Ex '[[:space:]]*libgles2[[:space:]]*'
             sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
             app=/opt/mimox
           else
