@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,8 +62,12 @@ func TestChainWithoutTun(t *testing.T) {
 	defer os.RemoveAll(dir)
 
 	// The target.
-	tl, _ := net.Listen("tcp", "127.0.0.1:0")
-	go http.Serve(tl, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "chain-ok") }))
+	tl, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	go http.Serve(tl, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); io.WriteString(w, "chain-ok") }))
 	defer tl.Close()
 	target := "http://" + tl.Addr().String() + "/"
 
@@ -107,7 +112,14 @@ listeners:
 	}
 
 	// The service side: its real config, but a mixed port instead of a TUN.
-	self := filepath.Base(os.Args[0])
+	// Match the executable the OS reports, even when the test runner
+	// launches us through a differently named symlink.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Base(exe)
+	t.Logf("process rule: %q (invoked as %q)", self, filepath.Base(os.Args[0]))
 	mixed := freePort(t)
 	svcCfg := func(action string) []byte {
 		req := TunRequest{CorePort: mainPort, User: user, Pass: pass, Rules: []Rule{
@@ -152,6 +164,9 @@ listeners:
 	if body, err := get(); err == nil {
 		t.Fatalf("forced to the blocked group but got through: %q", body)
 	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("blocked group reached target %d times", n)
+	}
 	t.Log("force_group → Blocked (REJECT): refused")
 	// Same program, rule "follow the core's rules": MATCH,Open → DIRECT.
 	if err := engine.Reload(svcCfg("core")); err != nil {
@@ -169,6 +184,9 @@ listeners:
 		t.Fatalf("direct: %q %v", body, err)
 	}
 	t.Log("direct: ok")
+	if n := hits.Load(); n != 2 {
+		t.Fatalf("expected two allowed requests at target, got %d", n)
+	}
 	// "reject".
 	if err := engine.Reload(svcCfg("reject")); err != nil {
 		t.Fatal(err)
@@ -176,5 +194,8 @@ listeners:
 	if _, err := get(); err == nil {
 		t.Fatal("reject got through")
 	}
-	t.Log("reject: refused")
+	if n := hits.Load(); n != 2 {
+		t.Fatalf("reject changed target hit count to %d", n)
+	}
+	t.Log("reject: refused, target saw only the two allowed requests")
 }
