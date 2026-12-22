@@ -162,7 +162,10 @@ func TestRealHelperOverUnixSocket(t *testing.T) {
 	if refused.Capabilities().SystemProxySupported {
 		t.Fatal("helper answered a user it does not allow")
 	}
-	if _, err := refused.Apply(t.Context(), deployment); !errors.Is(err, ErrUnsupported) {
+	// Rejected peers get no protocol reply. Only an authenticated
+	// helper can report nftables as unsupported.
+	fact, err = refused.Apply(t.Context(), deployment)
+	if !errors.Is(err, errHelperDown) || errors.Is(err, ErrUnsupported) || fact.Reason == nil || fact.Reason.Code != "HelperUnavailable" {
 		t.Fatalf("apply by a refused user: %v", err)
 	}
 }

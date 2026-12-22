@@ -22,6 +22,22 @@ import (
 func freePort(t *testing.T) int {
 	t.Helper()
 	for i := 0; i < 50; i++ {
+		// Windows can allocate a consecutive block of TCP ports reserved
+		// for UDP. Alternate which allocator picks the candidate.
+		if i%2 == 1 {
+			u, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := net.Listen("tcp", u.LocalAddr().String())
+			u.Close()
+			if err == nil {
+				port := l.Addr().(*net.TCPAddr).Port
+				l.Close()
+				return port
+			}
+			continue
+		}
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
