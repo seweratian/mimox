@@ -321,6 +321,7 @@ func (c Controller) Connections(ctx context.Context) (session.ConnectionsSnapsho
 				SourceIP        string `json:"sourceIP"`
 				SourcePort      string `json:"sourcePort"`
 				ProcessPath     string `json:"processPath"`
+				InboundName     string `json:"inboundName"`
 			} `json:"metadata"`
 			Upload      int64    `json:"upload"`
 			Download    int64    `json:"download"`
@@ -349,6 +350,7 @@ func (c Controller) Connections(ctx context.Context) (session.ConnectionsSnapsho
 			SourceIP:        conn.Metadata.SourceIP,
 			SourcePort:      conn.Metadata.SourcePort,
 			ProcessPath:     conn.Metadata.ProcessPath,
+			LAN:             strings.HasPrefix(conn.Metadata.InboundName, session.LANInbound),
 			Chains:          chains,
 			Rule:            conn.Rule,
 			RulePayload:     conn.RulePayload,

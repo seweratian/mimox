@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
@@ -9,6 +7,7 @@ import '../ui/widgets.dart';
 import '../ui/adaptive.dart';
 import 'v3_dns_page.dart';
 import 'v3_controller.dart';
+import 'v3_lan_sharing.dart';
 
 class _Prefs {
   _Prefs(this.c);
@@ -788,138 +787,4 @@ bool validProxyPort(
     }
   }
   return true;
-}
-
-class LanSharingTile extends StatelessWidget {
-  const LanSharingTile(this.c, {super.key});
-  final V3Controller c;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = c.managedSettings;
-    final enabled = s['allowLan'] == true;
-    return SwitchListTile(
-      secondary: IconBadge(
-        Icons.wifi_tethering_rounded,
-        size: 32,
-        color: Mimo.indigo,
-      ),
-      title: Text(tr('允许局域网连接')),
-      subtitle: Text(
-        enabled
-            ? '${s['lanAddress']} · ${s['lanUser']}'
-            : tr('仅在可信网络开启，局域网 TCP 连接必须认证'),
-      ),
-      value: enabled,
-      onChanged: c.busy || !c.allows('settings.set')
-          ? null
-          : (on) async {
-              final patch = on
-                  ? await _credentials(context, s)
-                  : {'allowLan': false, 'lanPassword': null};
-              if (patch == null || !context.mounted) return;
-              await c.saveSettings(patch);
-              if (!context.mounted) return;
-              if (c.displayError != null) {
-                snack(context, c.displayError!);
-                return;
-              }
-              if (!c.live) return;
-              if (!c.allows('session.submit')) {
-                snack(context, tr('重新连接后生效'));
-                return;
-              }
-              await c.applyPending();
-              if (context.mounted && c.displayError != null) {
-                snack(context, tr('应用失败，请断开连接并检查监听地址和端口'));
-              }
-            },
-    );
-  }
-
-  Future<Map<String, Object?>?> _credentials(
-    BuildContext context,
-    Map<String, dynamic> s,
-  ) {
-    final ips = (s['lanAddresses'] as List? ?? []).whereType<String>().toList();
-    final saved = s['lanAddress'] as String?;
-    final form = GlobalKey<FormState>();
-    final patch = <String, Object?>{'allowLan': true};
-    String? credential(String? value) =>
-        value == null || value.trim().isEmpty || utf8.encode(value).length > 255
-        ? tr('不能为空或超过 255 字节')
-        : null;
-    return showDialog<Map<String, Object?>>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: Text(tr('局域网认证')),
-        content: Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                initialValue: ips.contains(saved)
-                    ? saved
-                    : ips.length == 1
-                    ? ips.single
-                    : '',
-                decoration: InputDecoration(
-                  labelText: tr('局域网 IPv4 地址'),
-                  helperText: ips.isEmpty ? null : ips.join(' · '),
-                  helperMaxLines: 3,
-                ),
-                validator: (value) {
-                  final parts = value!
-                      .trim()
-                      .split('.')
-                      .map(int.tryParse)
-                      .toList();
-                  if (parts.length == 4 &&
-                      parts.every((n) => n != null && n >= 0 && n <= 255) &&
-                      (parts[0] == 10 ||
-                          parts[0] == 192 && parts[1] == 168 ||
-                          parts[0] == 172 &&
-                              parts[1]! >= 16 &&
-                              parts[1]! <= 31)) {
-                    return null;
-                  }
-                  return tr('请输入本机的私有 IPv4 地址');
-                },
-                onSaved: (v) => patch['lanAddress'] = v!.trim(),
-              ),
-              TextFormField(
-                initialValue: s['lanUser'] as String?,
-                decoration: InputDecoration(labelText: tr('用户名')),
-                validator: (v) =>
-                    v!.contains(':') ? tr('用户名不能包含冒号') : credential(v),
-                onSaved: (v) => patch['lanUser'] = v!.trim(),
-              ),
-              TextFormField(
-                obscureText: true,
-                decoration: InputDecoration(labelText: tr('密码')),
-                validator: credential,
-                onSaved: (v) => patch['lanPassword'] = v,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (!form.currentState!.validate()) return;
-              form.currentState!.save();
-              Navigator.pop(ctx, patch);
-            },
-            child: Text(tr('开启')),
-          ),
-        ],
-      ),
-    );
-  }
 }

@@ -416,7 +416,7 @@ func ProxyPorts(d session.Deployment) []int {
 }
 
 // Keep local system proxy traffic on loopback. LAN clients use separate
-// authenticated TCP listeners on one private interface, never wildcard UDP.
+// TCP listeners on one private interface, never wildcard UDP.
 func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
 	if in.HTTP != 0 {
 		cfg["port"] = in.HTTP
@@ -424,12 +424,17 @@ func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
 	if in.SOCKS != 0 {
 		cfg["socks-port"] = in.SOCKS
 	}
-	if in.Address == "" && in.User == "" && in.Password == "" {
+	if in.Address == "" {
 		return nil
 	}
 	addr, err := netip.ParseAddr(in.Address)
-	if err != nil || !addr.Is4() || !addr.IsPrivate() || in.User == "" || in.Password == "" {
+	if err != nil || !addr.Is4() || !addr.IsPrivate() || (in.User == "") != (in.Password == "") {
 		return errors.New("invalid LAN listener settings")
+	}
+	// An empty list means no account; leaving it out would mean mihomo's own.
+	users := []any{}
+	if in.User != "" {
+		users = append(users, catalog.Config{"username": in.User, "password": in.Password})
 	}
 	listeners, _ := cfg["listeners"].([]any)
 	for _, entry := range []struct {
@@ -439,8 +444,7 @@ func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
 		if entry.port == 0 {
 			continue
 		}
-		listeners = append(listeners, catalog.Config{"name": "mimox-lan-" + entry.kind, "type": entry.kind, "port": entry.port, "listen": in.Address, "udp": false,
-			"users": []any{catalog.Config{"username": in.User, "password": in.Password}}})
+		listeners = append(listeners, catalog.Config{"name": session.LANInbound + entry.kind, "type": entry.kind, "port": entry.port, "listen": in.Address, "udp": false, "users": users})
 	}
 	cfg["listeners"] = listeners
 	return nil

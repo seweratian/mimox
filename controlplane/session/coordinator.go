@@ -676,7 +676,7 @@ func view(d *Deployment) *DeploymentView {
 	for group, intent := range d.Selections {
 		members[group] = intent.Member
 	}
-	return &DeploymentView{ID: d.ID, PlanID: d.PlanID, ProfileID: Counter(d.ProfileID), MixedPort: d.MixedPort, XrayActive: d.XrayPath != "",
+	return &DeploymentView{ID: d.ID, PlanID: d.PlanID, ProfileID: Counter(d.ProfileID), MixedPort: d.MixedPort, LANAddress: d.LANAddress, XrayActive: d.XrayPath != "",
 		Selections: members, SelectionWarnings: append(cloneWarnings(d.CompileWarnings), cloneWarnings(d.SelectionWarnings)...)}
 }
 

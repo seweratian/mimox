@@ -24,6 +24,7 @@ import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
 import 'v3_rules_page.dart';
 import 'v3_desktop_shell.dart' show V3DesktopShell;
+import 'v3_lan_sharing.dart';
 import 'v3_login_start.dart';
 import 'v3_startup.dart';
 import 'v3_advanced_settings_page.dart';

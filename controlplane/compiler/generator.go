@@ -189,9 +189,6 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 		cfg["rule-providers"] = providers(in.layers.RuleProviders)
 	}
 	g.config = mergeMaps(cfg, withoutManaged(m.Advanced))
-	if m.AllowLan && m.LanUser == nil {
-		g.fail("允许局域网连接时必须设置认证（SPEC F-SET-1）")
-	}
 }
 
 type chainedNode struct{ spec, front catalog.Config }

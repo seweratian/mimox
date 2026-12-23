@@ -346,7 +346,8 @@ func TestManagedInbounds(t *testing.T) {
 	s, _ := testAPI(t)
 	patch := func(v string, code int) { call(t, s, "PUT", "/v1/settings", json.RawMessage(v), code, nil) }
 	for _, v := range []string{
-		`{"allowLan":true}`,
+		`{"allowLan":true,"lanUser":"user"}`,
+		`{"allowLan":true,"lanPassword":"p"}`,
 		`{"allowLan":true,"lanUser":"a:b","lanPassword":"secret"}`,
 		`{"allowLan":true,"lanUser":"user","lanPassword":" "}`,
 		`{"allowLan":true,"lanAddress":"0.0.0.0","lanUser":"u","lanPassword":"p"}`,
@@ -377,6 +378,11 @@ func TestManagedInbounds(t *testing.T) {
 	migrated, err := decodePreferences(legacyZero)
 	if err != nil || migrated.managed.MixedPort != 7890 || migrated.inbounds.Mixed != 7890 {
 		t.Fatalf("expected legacy mixedPort=0 migration to 7890, got %+v %v", migrated.managed.MixedPort, err)
+	}
+	// One tap: no address, no account.
+	patch(`{"allowLan":true,"lanAddress":"","lanUser":null,"lanPassword":null,"advanced":null}`, 200)
+	if got := s.settings.snapshot().inbounds; got != (session.Inbounds{Mixed: 7890}) {
+		t.Fatalf("sharing without an account: %+v", got)
 	}
 	// Explicit user save of mixedPort=0 is still respected.
 	patch(`{"mixedPort":0}`, 200)

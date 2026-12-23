@@ -685,6 +685,7 @@ class V3Deployment {
       planId = _string(j['planId']),
       profileId = _counter(j['profileId'], 'profileId'),
       mixedPort = (j['mixedPort'] as num?)?.toInt() ?? 0,
+      lanAddress = _string(j['lanAddress'] ?? ''),
       xrayActive = j['xrayActive'] == true,
       selections = {
         for (final e
@@ -700,6 +701,9 @@ class V3Deployment {
   final String planId;
   final String profileId;
   final int mixedPort;
+
+  /// Where other devices connect; empty without LAN sharing.
+  final String lanAddress;
   final bool xrayActive;
   final Map<String, String> selections;
 
@@ -915,6 +919,7 @@ class V3Connection {
     this.sourceIP = '',
     this.sourcePort = '',
     this.processPath = '',
+    this.lan = false,
     this.chains = const [],
     this.rule = '',
     this.rulePayload = '',
@@ -933,6 +938,7 @@ class V3Connection {
       sourceIP = _string(j['sourceIP']),
       sourcePort = _string(j['sourcePort']),
       processPath = _string(j['processPath']),
+      lan = j['lan'] == true,
       chains = _list(j['chains']).whereType<String>().toList(),
       rule = _string(j['rule']),
       rulePayload = _string(j['rulePayload']),
@@ -949,6 +955,9 @@ class V3Connection {
   final String sourceIP;
   final String sourcePort;
   final String processPath;
+
+  /// Another device's, through LAN sharing.
+  final bool lan;
   final List<String> chains;
   final String rule;
   final String rulePayload;

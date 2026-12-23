@@ -20,7 +20,6 @@ const en = <String, String>{
   '服务安装未启动，请检查授权和安装文件。':
       'Could not start installation. Check permissions and installation files.',
   '无法恢复节点选择，请检查策略组中是否仍有该节点。': 'Cannot restore the selection. Check that the node is still in its group.',
-  '请在局域网设置中选择本机的 IPv4 地址。': 'Select a local IPv4 address in LAN settings.',
   '配置编译失败，请在配置页预览编译结果。':
       'Compilation failed. Preview the result on the Profiles page.',
   '内核未能启动，请检查端口占用和安全软件拦截记录。': 'Engine startup failed. Check for port conflicts and security software alerts.',
@@ -1078,7 +1077,6 @@ const en = <String, String>{
   "默认（{0}）": "Default ({0})",
   "留空 = 默认": "Empty = default",
   "每行一个，留空 = 默认": "One per line, empty = default",
-  "局域网认证": "LAN authentication",
   "已保存": "Saved",
   "总是使用下面的 DNS": "Always use the DNS below",
   "订阅自带的 DNS 设置会被替换": "The subscription's own DNS settings are replaced",
@@ -1292,9 +1290,6 @@ const en = <String, String>{
   '已移入节点库': 'Moved to the node library',
   '1 到 65535，不能与其他端口重复，留空关闭': '1–65535, unique. Leave blank to disable.',
   '端口不能重复': 'This port is already configured',
-  '局域网 IPv4 地址': 'LAN IPv4 address',
-  '请输入本机的私有 IPv4 地址': 'Enter a private IPv4 address of this device',
-  '仅在可信网络开启，局域网 TCP 连接必须认证': 'Use only on trusted networks. LAN TCP connections require authentication.',
   '不能为空或超过 255 字节': 'Required, up to 255 bytes',
   '用户名不能包含冒号': 'Usernames cannot contain a colon',
   '应用失败，请断开连接并检查监听地址和端口':
@@ -1505,4 +1500,26 @@ const en = <String, String>{
   '开启的节点：{0}': 'Turned on by: {0}',
   '也受影响的其他节点：{0}': 'Also affects: {0}',
   '无法列出的代理集合：{0}': 'Proxy providers that cannot be listed: {0}',
+  '同一网络的其他设备可以使用本机代理，仅在可信网络开启': 'Other devices on this network can use this proxy. Use only on trusted networks.',
+  '更多设置': 'More settings',
+  '已设置密码': 'Password set',
+  '未设置密码': 'No password',
+  '没有可用的局域网地址': 'No LAN address available',
+  '连接后可用': 'Available once connected',
+  '请先连接 Wi-Fi 或有线网络': 'Connect to Wi-Fi or a wired network first',
+  '本机地址：{0}': 'This device: {0}',
+  '在其他设备的 Wi-Fi 代理里填写这个地址和端口':
+      'Enter this address and port as the Wi-Fi proxy on the other device',
+  '连不上时，请在 Windows 防火墙中允许 MimoX':
+      'If it cannot connect, allow MimoX in Windows Firewall',
+  '地址': 'address',
+  '暂无设备连接': 'No devices connected',
+  '{0} 台设备正在使用': 'Devices in use: {0}',
+  '{0} 个连接': '{0} connections',
+  '局域网连接': 'LAN connections',
+  '本机地址': 'Address of this device',
+  '自动选择（推荐）': 'Automatic (recommended)',
+  '需要密码': 'Require a password',
+  '部分电视和游戏机不支持密码': 'Some TVs and consoles do not support one',
+  '留空保留原密码': 'Leave blank to keep the current one',
 };

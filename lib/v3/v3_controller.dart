@@ -28,9 +28,6 @@ String v3ErrorText(String error) {
         error.contains('selection for group')) {
       return tr('无法恢复节点选择，请检查策略组中是否仍有该节点。');
     }
-    if (error.contains('choose a private IPv4')) {
-      return tr('请在局域网设置中选择本机的 IPv4 地址。');
-    }
     if (error.contains('usable plan') || error.contains('unable to compile')) {
       return tr('配置编译失败，请在配置页预览编译结果。');
     }
@@ -291,6 +288,7 @@ class V3Controller extends ChangeNotifier {
   Timer? _telemetryTimer;
   bool _pollTraffic = false;
   bool _pollConnections = false;
+  int _connectionWatchers = 0;
   bool _telemetryInFlight = false;
   bool _disposed = false;
   bool _refreshing = false;
@@ -393,6 +391,22 @@ class V3Controller extends ChangeNotifier {
   bool get _supportsConnections =>
       hello?.operations.contains('session.connections') ?? false;
 
+  bool get _wantsConnections =>
+      (_pollConnections || _connectionWatchers > 0) && _supportsConnections;
+
+  /// Polls connections while something other than the current page shows
+  /// them, whatever [setLiveTelemetry] says. Pair with [unwatchConnections].
+  void watchConnections() {
+    _connectionWatchers++;
+    _syncTelemetryTimer();
+    if (_connectionWatchers == 1 && serving) unawaited(_tickTelemetry());
+  }
+
+  void unwatchConnections() {
+    _connectionWatchers--;
+    _syncTelemetryTimer();
+  }
+
   void setCloseToTray(bool value) {
     if (closeToTray == value) return;
     closeToTray = value;
@@ -460,8 +474,7 @@ class V3Controller extends ChangeNotifier {
         !_paused &&
         !desktopWindowHidden.value &&
         serving &&
-        ((_pollTraffic && _supportsTraffic) ||
-            (_pollConnections && _supportsConnections));
+        ((_pollTraffic && _supportsTraffic) || _wantsConnections);
     if (want) {
       _telemetryTimer ??= Timer.periodic(
         telemetryEvery,
@@ -483,15 +496,12 @@ class V3Controller extends ChangeNotifier {
       return;
     }
     final wantTraffic = _pollTraffic && _supportsTraffic;
-    final wantConnections = _pollConnections && _supportsConnections;
+    final wantConnections = _wantsConnections;
     if (!wantTraffic && !wantConnections) return;
     _telemetryInFlight = true;
     try {
       if (wantTraffic) await refreshTraffic();
-      if (wantConnections &&
-          _pollConnections &&
-          !_paused &&
-          !desktopWindowHidden.value) {
+      if (_wantsConnections && !_paused && !desktopWindowHidden.value) {
         await refreshConnections(silent: true);
       }
     } finally {
@@ -1789,6 +1799,20 @@ class V3Controller extends ChangeNotifier {
   Future<void> saveSettings(Map<String, Object?> patch) => _guard(() async {
     managedSettings = await api.updateSettings(patch);
   });
+
+  /// Reads the settings again, for what the system changed under them (this
+  /// machine's addresses). A failure or a newer edit keeps what is shown.
+  Future<void> refreshSettings() async {
+    final before = managedSettings;
+    try {
+      final now = await api.settings();
+      if (_disposed || busy || !identical(before, managedSettings)) return;
+      managedSettings = now;
+      _notify();
+    } on V3ApiException {
+      return;
+    }
+  }
 
   /// Switches rule / global / direct. A daemon with `session.mode` applies it
   /// to the running core at once; an older one only saves it for the next
