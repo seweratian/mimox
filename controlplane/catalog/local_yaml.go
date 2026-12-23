@@ -11,25 +11,44 @@ import (
 )
 
 // failpoint lets tests fail a named step of a source write: syncparent,
-// create, write, sync, rename, syncdir. It is never set outside tests.
+// create, write, sync, rename, syncdir, or committed, a write transaction
+// that took effect but reports an error. It is never set outside tests.
 var failpoint = func(string) error { return nil }
 
-// CreateLocalYAML makes a local YAML profile from content in one step: the
-// source file is written and synced first (stageRaw), then one transaction
-// creates the profile with its nodes, groups, rules and the file's path,
-// and validates the candidate. Either both exist or neither does: if the
-// transaction fails the file is removed, and if the process stops before
-// the commit, OpenStore removes the file nobody refers to.
+// CreateLocalYAML makes a local YAML profile from content (createSource).
 func (s *Store) CreateLocalYAML(ctx context.Context, name string, content []byte, opts RefreshOptions) (int64, RefreshReport, error) {
 	if name == "" {
 		name = "Local YAML"
 	}
-	sub, incoming, err := parseContent(content)
+	// AutoUpdate is the column's default; only subscriptions act on it.
+	return s.createSource(ctx, ProfileSettings{Kind: "local_yaml", Name: name, AutoUpdate: true}, FetchResult{Body: content}, opts)
+}
+
+// CreateSubscription makes a subscription from its first download
+// (createSource). The scheduler never sees it without content, so an
+// automatic refresh cannot supersede the import.
+func (s *Store) CreateSubscription(ctx context.Context, p ProfileSettings, res FetchResult, opts RefreshOptions) (int64, RefreshReport, error) {
+	p.Kind = "subscription"
+	return s.createSource(ctx, p, res, opts)
+}
+
+// createSource makes a profile and its first content in one step: the
+// source file is written and synced first (stageRaw), then one transaction
+// creates the profile with its nodes, groups, rules and the file's path,
+// and validates the candidate. The commit decides: a profile never refers to
+// a file that is not there, and a file no profile refers to is removed, at
+// once when the transaction fails (discardRaw) or by OpenStore when the
+// process stopped first.
+func (s *Store) createSource(ctx context.Context, p ProfileSettings, res FetchResult, opts RefreshOptions) (int64, RefreshReport, error) {
+	if err := validateProfile(&p); err != nil {
+		return 0, RefreshReport{}, err
+	}
+	sub, incoming, err := parseContent(res.Body)
 	if err != nil {
 		return 0, RefreshReport{}, err
 	}
-	if sub.Format != FormatClashYAML {
-		return 0, RefreshReport{}, fmt.Errorf("local YAML source requires Clash YAML")
+	if p.Kind == "local_yaml" && sub.Format != FormatClashYAML {
+		return 0, RefreshReport{}, rejected(errors.New("local YAML source requires Clash YAML"))
 	}
 	release, err := opts.beforeCommit(ctx)
 	if err != nil {
@@ -43,7 +62,7 @@ func (s *Store) CreateLocalYAML(ctx context.Context, name string, content []byte
 	// Closing the directory handle cannot lose data (stageRaw synced it), and an
 	// error there must not turn a committed import into a failure.
 	defer root.Close()
-	path, err := stageRaw(root, "local", content)
+	path, err := stageRaw(root, "local", res.Body)
 	if err != nil {
 		return 0, RefreshReport{}, err
 	}
@@ -51,16 +70,15 @@ func (s *Store) CreateLocalYAML(ctx context.Context, name string, content []byte
 		Warnings: append([]string{}, sub.Warnings...), RawRelPath: path}
 	var id int64
 	err = s.Write(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name) VALUES('local_yaml',?) RETURNING id`, name).Scan(&id); err != nil {
-			return fmt.Errorf("insert profile: %w", err)
+		var err error
+		if id, err = insertProfile(ctx, tx, p); err != nil {
+			return err
 		}
-		return writeContent(ctx, tx, id, refreshSource{kind: "local_yaml", name: name}, sub, incoming, report.IdentityPlan,
-			FetchResult{Body: content}, path, opts, &report)
+		return writeContent(ctx, tx, id, refreshSource{kind: p.Kind, name: p.Name, url: p.URL, ruleSource: p.RuleSource}, sub, incoming,
+			report.IdentityPlan, res, path, opts, &report)
 	})
 	if err != nil {
-		if removeErr := root.Remove(path); removeErr != nil {
-			err = errors.Join(err, fmt.Errorf("remove uncommitted source: %w", removeErr))
-		}
+		s.discardRaw(context.WithoutCancel(ctx), &path)
 		return 0, RefreshReport{}, err
 	}
 	return id, report, nil

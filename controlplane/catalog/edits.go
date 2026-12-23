@@ -46,17 +46,25 @@ func (s *Store) CreateProfile(ctx context.Context, p ProfileSettings) (int64, er
 	}
 	var id int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {
-		if err := validateRuleSource(ctx, tx, 0, p.RuleSource); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name,url,user_agent,auto_update,use_proxy_update,rule_source,primary_group)
-            VALUES(?,?,?,?,?,?,?,?) RETURNING id`, p.Kind, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, p.PrimaryGroup).Scan(&id); err != nil {
-			return fmt.Errorf("insert profile: %w", err)
-		}
-		return nil
+		var err error
+		id, err = insertProfile(ctx, tx, p)
+		return err
 	})
 	if err != nil {
 		return 0, err
+	}
+	return id, nil
+}
+
+// insertProfile adds the row of a validated profile.
+func insertProfile(ctx context.Context, tx *sql.Tx, p ProfileSettings) (int64, error) {
+	if err := validateRuleSource(ctx, tx, 0, p.RuleSource); err != nil {
+		return 0, err
+	}
+	var id int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO profiles(kind,name,url,user_agent,auto_update,use_proxy_update,rule_source,primary_group)
+            VALUES(?,?,?,?,?,?,?,?) RETURNING id`, p.Kind, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, p.PrimaryGroup).Scan(&id); err != nil {
+		return 0, fmt.Errorf("insert profile: %w", err)
 	}
 	return id, nil
 }

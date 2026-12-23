@@ -227,7 +227,7 @@ func replaceSourceLayers(ctx context.Context, tx *sql.Tx, profileID int64, sub S
 		}
 		spec, err := CanonicalJSON(g.Spec)
 		if err != nil {
-			return err
+			return rejected(fmt.Errorf("encode source group: %w", err))
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO "groups"(profile_id,source,name,spec_json,members_json,sort_order)
             VALUES(?,'subscription',?,?,?,?)`, profileID, g.Name, spec, string(members), i)
@@ -249,7 +249,7 @@ func replaceSourceLayers(ctx context.Context, tx *sql.Tx, profileID int64, sub S
 		for _, name := range layer.order {
 			spec, err := CanonicalJSON(layer.values[name])
 			if err != nil {
-				return err
+				return rejected(fmt.Errorf("encode source provider: %w", err))
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO providers(profile_id,kind,name,spec_json,source)
                 VALUES(?,?,?,?,'subscription')`, profileID, layer.kind, name, spec); err != nil {
