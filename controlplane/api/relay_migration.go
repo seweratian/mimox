@@ -78,11 +78,7 @@ func (s *Server) saveRelayMigration(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _, err := s.store.CreateLocalYAML(ctx, req.Name, m.YAML, catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			transportError(w, err)
-			return
-		}
-		fail(w, http.StatusUnprocessableEntity, "SourceRejected", "the migrated source is unusable")
+		sourceError(w, err, "the migrated source is unusable")
 		return
 	}
 	candidate, err := s.settings.Plan(ctx, s.store, id)

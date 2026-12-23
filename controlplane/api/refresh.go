@@ -58,11 +58,18 @@ func (s *Server) usesSource(ctx context.Context, active *session.DeploymentView,
 // An explicit through-proxy preference fails closed if that deployment is
 // unavailable. The callbacks sampled under SQLite locks only read memory.
 func (s *Server) Refresh(ctx context.Context, id int64, scheduled *catalog.ScheduledRefresh) (catalog.RefreshReport, error) {
-	// Commits take the same gate as restores, so a refresh
-	// cannot land between a pre-restore backup and the restore itself; the
-	// download runs outside it.
+	// Admissions and commits take the same gate as restores: a refresh
+	// cannot land between a pre-restore backup and the restore itself, and
+	// a quarantined process neither records an attempt nor contacts the
+	// provider. The download runs outside the gate.
 	var affected string
 	options := catalog.RefreshOptions{Validate: compiler.ValidateSource, RequireProxy: true, Scheduled: scheduled,
+		BeforeAccept: func(ctx context.Context) (func(), error) {
+			if err := s.acquire(ctx); err != nil {
+				return nil, err
+			}
+			return s.release, nil
+		},
 		BeforeCommit: func(ctx context.Context) (func(), error) {
 			if err := s.acquire(ctx); err != nil {
 				return nil, err

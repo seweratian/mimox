@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/seweratian/mimox/controlplane/api/wire"
@@ -87,10 +86,10 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	source := catalog.ProfileSettings{Kind: "local_yaml", Name: input.Name}
+	source := catalog.ProfileSettings{Name: input.Name}
 	var downloaded catalog.FetchResult
 	if input.URL != "" {
-		source.Kind, source.URL, source.AutoUpdate = "subscription", &input.URL, true
+		source.URL, source.AutoUpdate = &input.URL, true
 		ua := "clash.meta"
 		if input.UserAgent != "" {
 			ua, source.UserAgent = input.UserAgent, &input.UserAgent
@@ -112,41 +111,28 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.release()
 	validate := catalog.RefreshOptions{Validate: compiler.ValidateSource}
-	if source.Kind == "local_yaml" {
-		id, _, err := s.store.CreateLocalYAML(ctx, source.Name, input.Content, validate)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				transportError(w, err)
-				return
-			}
-			fail(w, http.StatusUnprocessableEntity, "SourceRejected", "subscription or local YAML is unusable")
-			return
-		}
-		s.respondProfile(ctx, w, id)
-		return
+	var id int64
+	var err error
+	if source.URL != nil {
+		id, _, err = s.store.CreateSubscription(ctx, source, downloaded, validate)
+	} else {
+		id, _, err = s.store.CreateLocalYAML(ctx, source.Name, input.Content, validate)
 	}
-	id, err := s.store.CreateProfile(ctx, source)
 	if err != nil {
-		transportError(w, err)
-		return
-	}
-	_, err = s.store.ApplySubscriptionContent(ctx, id, downloaded, validate)
-	if err != nil {
-		// A disconnected client must still leave a failed import unpublished.
-		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if clearErr := s.store.DeleteProfile(rollback, id); clearErr != nil {
-			fail(w, http.StatusInternalServerError, "ImportCleanupFailed", "could not remove failed import")
-			return
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			transportError(w, err)
-			return
-		}
-		fail(w, http.StatusUnprocessableEntity, "SourceRejected", "subscription or local YAML is unusable")
+		sourceError(w, err, "subscription or local YAML is unusable")
 		return
 	}
 	s.respondProfile(ctx, w, id)
+}
+
+// sourceError answers a failed first import: 422 only when the content is
+// at fault, never for storage.
+func sourceError(w http.ResponseWriter, err error, message string) {
+	if errors.Is(err, catalog.ErrSourceRejected) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		fail(w, http.StatusUnprocessableEntity, "SourceRejected", message)
+		return
+	}
+	transportError(w, err)
 }
 
 // respondProfile answers 201 with the profile just created.
@@ -179,6 +165,8 @@ func (s *Server) refreshProfile(w http.ResponseWriter, r *http.Request) {
 	refreshed, err := s.Refresh(r.Context(), int64(id), nil)
 	if err != nil {
 		switch {
+		case errors.As(err, new(*recoveryError)): // joined to what the refresh failed with
+			transportError(w, err)
 		case errors.Is(err, catalog.ErrRefreshProxyUnavailable):
 			fail(w, http.StatusConflict, "RefreshProxyUnavailable", "the subscription requires an active update proxy")
 		case errors.Is(err, catalog.ErrStaleEpoch):
@@ -193,8 +181,10 @@ func (s *Server) refreshProfile(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")
 		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 			transportError(w, err)
-		default:
+		case errors.Is(err, catalog.ErrFetchFailed) || errors.Is(err, catalog.ErrSourceRejected):
 			fail(w, http.StatusUnprocessableEntity, "RefreshFailed", "subscription download, parsing or validation failed")
+		default:
+			transportError(w, err)
 		}
 		return
 	}

@@ -18,6 +18,11 @@ import (
 )
 
 var (
+	// ErrSourceRejected marks a source whose content cannot be used. Any
+	// other failure of an import or refresh is not the content's fault.
+	ErrSourceRejected = errors.New("source is unusable")
+	// ErrFetchFailed means the subscription could not be downloaded.
+	ErrFetchFailed = errors.New("fetch subscription")
 	// ErrStaleEpoch indicates that all refreshes in an earlier epoch expired.
 	ErrStaleEpoch = errors.New("refresh catalog epoch changed")
 	// ErrSourceChanged indicates that the requested source or parameters changed.
@@ -33,6 +38,9 @@ var (
 	// ErrRefreshProxyChanged means the runtime proxy changed after admission.
 	ErrRefreshProxyChanged = fmt.Errorf("subscription proxy changed: %w", ErrSourceChanged)
 )
+
+// rejected marks err as the content's fault.
+func rejected(err error) error { return fmt.Errorf("%w: %w", ErrSourceRejected, err) }
 
 // RefreshOptions controls validation and runtime integration for refreshes.
 type RefreshOptions struct {
@@ -50,6 +58,12 @@ type RefreshOptions struct {
 	// pure check such as compiler.ValidateSource. It must not use external
 	// engines, run scripts, or reenter the store.
 	Validate func(context.Context, Snapshot) error
+	// BeforeAccept, when set, runs before a download is admitted: before
+	// the refresh sequence and the attempt time are written and before any
+	// request goes out. It may block like BeforeCommit and returns the
+	// release to call once the admission is recorded; an error refuses the
+	// refresh with nothing changed.
+	BeforeAccept func(context.Context) (func(), error)
 	// BeforeCommit, when set, runs after the download and parse and before
 	// any write to the catalog or its data directory. It may block (such as
 	// on a lock shared with restores) and returns the release to call once
@@ -128,6 +142,18 @@ func (s *Store) sourceKey(src refreshSource, r FetchRequest) ([32]byte, error) {
 	return [32]byte(h.Sum(nil)), nil
 }
 
+// admit accepts a download inside opts.BeforeAccept.
+func (s *Store) admit(ctx context.Context, id int64, opts RefreshOptions) (refreshTicket, FetchRequest, error) {
+	if opts.BeforeAccept != nil {
+		release, err := opts.BeforeAccept(ctx)
+		if err != nil {
+			return refreshTicket{}, FetchRequest{}, err
+		}
+		defer release()
+	}
+	return s.accept(ctx, id, true, opts)
+}
+
 func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts RefreshOptions) (refreshTicket, FetchRequest, error) {
 	ticket := refreshTicket{sourceID: id, network: requireNetwork}
 	var req FetchRequest
@@ -138,7 +164,7 @@ func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts 
 		}
 		if requireNetwork && (src.kind != "subscription" || src.url == nil) ||
 			(!requireNetwork && src.kind != "subscription" && src.kind != "local_yaml") {
-			return fmt.Errorf("source cannot accept subscription content")
+			return rejected(errors.New("source cannot accept subscription content"))
 		}
 		req = src.request(opts)
 		ticket.proxy, ticket.requireProxy = req.ViaProxy, src.useProxy && opts.RequireProxy
@@ -232,7 +258,7 @@ func (s *Store) RefreshSubscription(ctx context.Context, id int64, fetcher Fetch
 	if fetcher == nil {
 		fetcher = HTTPFetcher{}
 	}
-	ticket, request, err := s.accept(ctx, id, true, opts)
+	ticket, request, err := s.admit(ctx, id, opts)
 	if err != nil {
 		return RefreshReport{}, err
 	}
@@ -241,7 +267,7 @@ func (s *Store) RefreshSubscription(ctx context.Context, id int64, fetcher Fetch
 	}
 	body, err := fetcher.Fetch(ctx, request)
 	if err != nil {
-		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "FetchFailed", fmt.Errorf("fetch subscription: %w", err))
+		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "FetchFailed", fmt.Errorf("%w: %w", ErrFetchFailed, err))
 	}
 	report, err := s.applyContent(ctx, ticket, body, opts)
 	if errors.Is(err, ErrRefreshProxyChanged) {
@@ -249,7 +275,11 @@ func (s *Store) RefreshSubscription(ctx context.Context, id int64, fetcher Fetch
 	}
 	if err != nil && !errors.Is(err, ErrStaleEpoch) && !errors.Is(err, ErrSourceChanged) &&
 		!errors.Is(err, ErrSuperseded) && !errors.Is(err, ErrRevisionConflict) {
-		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "SourceRejected", err)
+		code := "RefreshFailed"
+		if errors.Is(err, ErrSourceRejected) {
+			code = "SourceRejected"
+		}
+		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, code, err)
 	}
 	return report, err
 }
@@ -286,20 +316,24 @@ func (s *Store) ApplySubscriptionContent(ctx context.Context, id int64, res Fetc
 	return s.applyContent(ctx, ticket, res, opts)
 }
 
-// parseContent parses a source body and prepares its nodes.
+// parseContent parses a source body and prepares its nodes. Its errors are
+// ErrSourceRejected.
 func parseContent(body []byte) (Subscription, []preparedNode, error) {
 	if len(body) > maxSubscriptionBytes {
-		return Subscription{}, nil, errors.New("subscription content exceeds size limit")
+		return Subscription{}, nil, rejected(errors.New("subscription content exceeds size limit"))
 	}
 	sub, err := ParseSubscription(body)
 	if err != nil {
-		return Subscription{}, nil, fmt.Errorf("parse subscription: %w", err)
+		return Subscription{}, nil, rejected(fmt.Errorf("parse subscription: %w", err))
 	}
 	incoming, err := prepareNodes(sub.Nodes)
-	return sub, incoming, err
+	if err != nil {
+		return Subscription{}, nil, rejected(err)
+	}
+	return sub, incoming, nil
 }
 
-func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResult, opts RefreshOptions) (_ RefreshReport, err error) {
+func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResult, opts RefreshOptions) (RefreshReport, error) {
 	sub, incoming, err := parseContent(res.Body)
 	if err != nil {
 		return RefreshReport{}, err
@@ -311,7 +345,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 			return err
 		}
 		if src.kind == "local_yaml" && sub.Format != FormatClashYAML {
-			return fmt.Errorf("local YAML source requires Clash YAML")
+			return rejected(errors.New("local YAML source requires Clash YAML"))
 		}
 		old, err = readIdentities(ctx, tx, t.sourceID)
 		return err
@@ -340,14 +374,6 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		return RefreshReport{}, err
 	}
 	var previous *string
-	committed := false
-	defer func() {
-		if !committed {
-			if removeErr := root.Remove(path); removeErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove uncommitted source: %w", removeErr))
-			}
-		}
-	}()
 	report := RefreshReport{IdentityPlan: plan, Inserted: map[int]int64{}, Warnings: append([]string{}, sub.Warnings...), RawRelPath: path}
 	err = s.Write(ctx, func(tx *sql.Tx) error {
 		src, err := s.checkTicket(ctx, tx, t, opts, false)
@@ -372,9 +398,9 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		return nil
 	})
 	if err != nil {
+		s.discardRaw(context.WithoutCancel(ctx), &path)
 		return RefreshReport{}, err
 	}
-	committed = true
 	s.discardRaw(ctx, previous)
 	return report, nil
 }
@@ -410,7 +436,7 @@ func writeContent(ctx context.Context, tx *sql.Tx, id int64, src refreshSource, 
 		return err
 	}
 	if err := opts.Validate(ctx, snap); err != nil {
-		return fmt.Errorf("validate source candidate: %w", err)
+		return rejected(fmt.Errorf("validate source candidate: %w", err))
 	}
 	return nil
 }
@@ -420,8 +446,11 @@ func writeContent(ctx context.Context, tx *sql.Tx, id int64, src refreshSource, 
 // directory, a file someone put there — is ever removed.
 var generatedRaw = regexp.MustCompile(`^raw/(?:[0-9]+|local)-[0-9a-f]{32}\.txt(?:\.tmp)?$`)
 
-// Only release files we generated ourselves, after commit and only when
-// no profile still refers to them. A cleanup failure cannot undo the commit.
+// Only release files we generated ourselves, once the write is over and only
+// when no profile refers to them: a replaced source after its commit, or a
+// new one after a failed write. The database decides, not the error, as a
+// commit that reports one may still have taken effect. A file that cannot be
+// checked or removed stays; OpenStore removes it if nothing refers to it.
 func (s *Store) discardRaw(ctx context.Context, previous *string) {
 	if previous == nil || !generatedRaw.MatchString(*previous) || strings.HasSuffix(*previous, ".tmp") {
 		return
@@ -539,7 +568,7 @@ func updateSource(ctx context.Context, tx *sql.Tx, id int64, src refreshSource, 
 	}
 	extra, err := CanonicalJSON(cfg)
 	if err != nil {
-		return fmt.Errorf("encode source extension: %w", err)
+		return rejected(fmt.Errorf("encode source extension: %w", err))
 	}
 	return changeRow(ctx, tx, `UPDATE profiles SET name=?,source_format=?,rule_source=?,base_extra_json=?,raw_rel_path=?,
         info_upload=?,info_download=?,info_total=?,info_expire=?,update_interval_min=COALESCE(?,update_interval_min),web_page_url=?,last_updated_at=?,last_error=NULL WHERE id=?`,

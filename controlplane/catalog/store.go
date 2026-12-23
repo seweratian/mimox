@@ -140,7 +140,10 @@ func (s *Store) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 // Write executes fn in an immediate SQLite transaction. The caller should
 // keep external I/O outside the transaction, except atomic archive publication.
 func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
-	return transaction(ctx, s.writer, nil, fn)
+	if err := transaction(ctx, s.writer, nil, fn); err != nil {
+		return err
+	}
+	return failpoint("committed")
 }
 
 func transaction(ctx context.Context, db *sql.DB, opts *sql.TxOptions, fn func(*sql.Tx) error) (err error) {

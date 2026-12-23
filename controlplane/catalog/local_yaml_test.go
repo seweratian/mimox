@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const localSource = `proxies:
@@ -319,5 +320,126 @@ func TestLocalSourceIsReleasedWithItsProfile(t *testing.T) {
 	}
 	if got := rawFiles(t, root); !slices.Equal(got, []string{report.RawRelPath}) || slices.Contains(got, bReport.RawRelPath) {
 		t.Fatalf("after delete: %v", got)
+	}
+}
+
+type fetchFunc func(context.Context, FetchRequest) (FetchResult, error)
+
+func (f fetchFunc) Fetch(ctx context.Context, r FetchRequest) (FetchResult, error) { return f(ctx, r) }
+
+// The first import of a subscription is one commit: until it, neither the
+// profile list nor the scheduler sees a row, and after it the source is
+// not due again.
+func TestCreateSubscriptionPublishesTheRowWithItsContent(t *testing.T) {
+	root := t.TempDir()
+	s := openAt(t, root)
+	defer s.Close()
+	link, agent, file, interval := "https://sub.example.com/x", "agent/1", "Airport", int64(60)
+	settings := ProfileSettings{URL: &link, UserAgent: &agent, AutoUpdate: true}
+	res := FetchResult{Body: []byte(localSource)}
+	res.FileName, res.IntervalMinutes = &file, &interval
+	due := func() []DueSubscription {
+		t.Helper()
+		rows, err := s.DueSubscriptions(t.Context(), time.Now(), 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	id, report, err := s.CreateSubscription(t.Context(), settings, res, RefreshOptions{BeforeCommit: func(context.Context) (func(), error) {
+		if ids, rows := profileIDs(t, s), due(); len(ids) != 0 || len(rows) != 0 {
+			t.Errorf("before the commit: profiles %v, due %v", ids, rows)
+		}
+		return func() {}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := due(); len(rows) != 0 {
+		t.Fatalf("due right after the import: %v", rows)
+	}
+	snap, err := s.Snapshot(t.Context(), id)
+	if err != nil || snap.Profile.Kind != "subscription" || snap.Profile.Name != file || len(snap.Nodes) != 1 {
+		t.Fatalf("snapshot: %+v %v", snap.Profile, err)
+	}
+	if got := rawFiles(t, root); !slices.Equal(got, []string{report.RawRelPath}) {
+		t.Fatalf("raw = %v", got)
+	}
+	// An ordinary refresh replaces the content and releases the first file.
+	next, err := s.RefreshSubscription(t.Context(), id, fetchFunc(func(_ context.Context, r FetchRequest) (FetchResult, error) {
+		if r.URL != link || r.UserAgent != agent {
+			t.Errorf("refresh request = %+v", r)
+		}
+		return res, nil
+	}), RefreshOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rawFiles(t, root); !slices.Equal(got, []string{next.RawRelPath}) {
+		t.Fatalf("raw after refresh = %v", got)
+	}
+
+	// Refused content leaves neither a profile nor a file.
+	injected := errors.New("injected")
+	if _, _, err := s.CreateSubscription(t.Context(), settings, res, RefreshOptions{Validate: func(context.Context, Snapshot) error { return injected }}); !errors.Is(err, injected) {
+		t.Fatalf("validate: %v", err)
+	}
+	if ids, raw := profileIDs(t, s), rawFiles(t, root); !slices.Equal(ids, []int64{id}) || !slices.Equal(raw, []string{next.RawRelPath}) {
+		t.Fatalf("after a refused import: profiles %v, raw %v", ids, raw)
+	}
+}
+
+// A commit can take effect and still report an error. The profile then
+// refers to the new source, so the file must stay, for a first import and
+// for a refresh, and survive the next start.
+func TestAmbiguousCommitKeepsTheReferencedSource(t *testing.T) {
+	root := t.TempDir()
+	s := openAt(t, root)
+	injected := errors.New("injected")
+	fetched := localSource
+	fetch := fetchFunc(func(context.Context, FetchRequest) (FetchResult, error) {
+		// Past the admission, whose own commit must succeed.
+		failpoint = func(at string) error {
+			if at == "committed" {
+				return injected
+			}
+			return nil
+		}
+		return FetchResult{Body: []byte(fetched)}, nil
+	})
+	defer func() { failpoint = func(string) error { return nil } }()
+	url := "https://s.invalid/sub"
+	body, _ := fetch(t.Context(), FetchRequest{})
+	_, _, err := s.CreateSubscription(t.Context(), ProfileSettings{URL: &url, AutoUpdate: true}, body, RefreshOptions{})
+	failpoint = func(string) error { return nil }
+	if !errors.Is(err, injected) {
+		t.Fatalf("import = %v", err)
+	}
+	ids := profileIDs(t, s)
+	if len(ids) != 1 {
+		t.Fatalf("profiles = %v", ids)
+	}
+	check := func(what string) {
+		t.Helper()
+		if got, _, err := s.SourceText(t.Context(), ids[0]); err != nil || string(got) != fetched {
+			t.Errorf("%s: source = %q, %v", what, got, err)
+		}
+	}
+	check("import")
+	fetched += "# changed\n"
+	_, err = s.RefreshSubscription(t.Context(), ids[0], fetch, RefreshOptions{})
+	failpoint = func(string) error { return nil }
+	if !errors.Is(err, injected) {
+		t.Fatalf("refresh = %v", err)
+	}
+	check("refresh")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openAt(t, root)
+	defer s.Close()
+	check("restart")
+	if got := rawFiles(t, root); len(got) != 1 {
+		t.Errorf("raw = %v", got)
 	}
 }
