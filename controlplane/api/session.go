@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
@@ -148,59 +146,4 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 		events = []session.Event{}
 	}
 	respond(w, http.StatusOK, events)
-}
-
-func (s *Server) stopForRestore(ctx context.Context) error {
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	wait := func() error {
-		select {
-		case <-ticker.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	// The service gate blocks new user commands until restore finishes. A
-	// previously accepted command may still be settling when this runs.
-	const client = "mimoxd-backup"
-	request := rand.Text()
-	var receipt session.Receipt
-	for {
-		snapshot, err := s.coordinator.Inspect(ctx)
-		if err != nil {
-			return err
-		}
-		if snapshot.Status == session.Idle && snapshot.Operation == nil {
-			return nil
-		}
-		receipt, err = s.coordinator.Submit(ctx, session.Request{
-			ClientID: client, RequestID: request, CatalogEpoch: snapshot.CatalogEpoch,
-			ExpectedGeneration: snapshot.Generation, Command: "stop",
-		})
-		if err == nil {
-			break
-		}
-		var protocol *session.ProtocolError
-		if !errors.As(err, &protocol) || protocol.Code != "Busy" {
-			return err
-		}
-		if err := wait(); err != nil {
-			return err
-		}
-	}
-	for receipt.Status == session.Accepted {
-		if err := wait(); err != nil {
-			return err
-		}
-		updated, err := s.coordinator.Result(ctx, client, request, receipt.CatalogEpoch)
-		if err != nil {
-			return err
-		}
-		receipt = updated
-	}
-	if receipt.Status != session.Succeeded {
-		return errors.New("active session could not be stopped")
-	}
-	return nil
 }
