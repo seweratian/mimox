@@ -360,6 +360,7 @@ class _LanOptionsState extends State<_LanOptions> {
             ],
             onChanged: (v) => _address = v ?? '',
           ),
+          const SizedBox(height: 4),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(tr('需要密码')),
@@ -368,12 +369,14 @@ class _LanOptionsState extends State<_LanOptions> {
             onChanged: (v) => setState(() => _account = v),
           ),
           if (_account) ...[
+            const SizedBox(height: 12),
             TextFormField(
               initialValue: _user,
               decoration: InputDecoration(labelText: tr('用户名')),
               validator: (v) => v!.contains(':') ? tr('用户名不能包含冒号') : _check(v),
               onChanged: (v) => _user = v,
             ),
+            const SizedBox(height: 12),
             TextFormField(
               obscureText: true,
               decoration: InputDecoration(
