@@ -3,6 +3,7 @@
 package capture
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"unsafe"
@@ -33,7 +34,7 @@ type RegistryStore struct {
 	NotifyWinINet bool
 }
 
-func (s RegistryStore) Read() (Snapshot, error) {
+func (s RegistryStore) Read(context.Context) (Snapshot, error) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, s.Path, registry.QUERY_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
 		return emptySnapshot(), nil
@@ -83,7 +84,7 @@ func queryRaw(key registry.Key, name string) (Value, error) {
 	}
 }
 
-func (s RegistryStore) Write(name string, value Value) error {
+func (s RegistryStore) Write(_ context.Context, name string, value Value) error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, s.Path, registry.SET_VALUE)
 	if errors.Is(err, registry.ErrNotExist) && !value.Present {
 		return nil
@@ -114,7 +115,7 @@ func (s RegistryStore) Write(name string, value Value) error {
 	return nil
 }
 
-func (s RegistryStore) Notify() {
+func (s RegistryStore) Notify(context.Context) {
 	if !s.NotifyWinINet {
 		return
 	}

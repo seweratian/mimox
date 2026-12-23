@@ -33,7 +33,7 @@ func startPhase3(t *testing.T, rawYAML string, saved map[string]session.Selectio
 func phase3Candidate(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Candidate) {
 	t.Helper()
 	store, profileID := phase3Profile(t, rawYAML)
-	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "")
+	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ proxy-groups:
 rules:
   - MATCH,Sub
 `)
-	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "")
+	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

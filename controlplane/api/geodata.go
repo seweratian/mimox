@@ -33,13 +33,6 @@ func (s *Server) geoDir() string {
 	return filepath.Join(filepath.Dir(s.settings.path), "mihomo")
 }
 
-// SetGeoSeeder attaches a bundled geodata restorer used to self-heal missing
-// or damaged local GeoSite.dat / geoip.metadb files when remote download fails.
-// Call before serving.
-func (s *Server) SetGeoSeeder(fn func(string) error) {
-	s.geoSeeder = fn
-}
-
 func (s *Server) activeLocalProxy(ctx context.Context) *url.URL {
 	if s.coordinator == nil {
 		return nil
@@ -327,7 +320,8 @@ func (s *Server) geoUpdate(w http.ResponseWriter, r *http.Request) {
 // behind a firewall). Valid existing files are left untouched and do not
 // suppress an online update error.
 func (s *Server) tryHealGeo(ctx context.Context, names []string) bool {
-	if s.geoSeeder == nil {
+	bundled, ok := s.runtime.(interface{ RestoreGeo() error })
+	if !ok {
 		return false
 	}
 	needHeal := false
@@ -345,7 +339,7 @@ func (s *Server) tryHealGeo(ctx context.Context, names []string) bool {
 		return false
 	}
 	defer s.release()
-	if err := s.geoSeeder(s.geoDir()); err != nil {
+	if err := bundled.RestoreGeo(); err != nil {
 		return false
 	}
 	for _, f := range s.geoFiles() {

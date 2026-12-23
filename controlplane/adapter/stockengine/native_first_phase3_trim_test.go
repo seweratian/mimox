@@ -38,7 +38,7 @@ func newTrimSession(t *testing.T, rawYAML string) *trimSession {
 	t.Helper()
 	store, profileID := phase3Profile(t, rawYAML)
 	phase3Compile(t, store, profileID) // the catalog side runs without mihomo too
-	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "")
+	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

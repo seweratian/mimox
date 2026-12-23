@@ -31,7 +31,7 @@ func newMemoryStore() *memoryStore {
 	}}
 }
 
-func (s *memoryStore) Read() (Snapshot, error) {
+func (s *memoryStore) Read(ctx context.Context) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.readCount++
@@ -40,7 +40,7 @@ func (s *memoryStore) Read() (Snapshot, error) {
 	}
 	return cloneSnapshot(s.values), nil
 }
-func (s *memoryStore) Write(field string, value Value) error {
+func (s *memoryStore) Write(ctx context.Context, field string, value Value) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failWrite == field {
@@ -51,7 +51,7 @@ func (s *memoryStore) Write(field string, value Value) error {
 	s.writes = append(s.writes, field)
 	return nil
 }
-func (s *memoryStore) Notify() {}
+func (s *memoryStore) Notify(context.Context) {}
 func (s *memoryStore) set(field string, value Value) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,7 +71,7 @@ func (s *memoryStore) writeLog() []string {
 
 func testAdapter(t *testing.T, store Store) *Adapter {
 	t.Helper()
-	a, err := NewWithStore(t.TempDir(), store, true)
+	a, err := NewWithStore(t.TempDir(), store, WindowsSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestObserveReportsTargetMismatch(t *testing.T) {
 }
 
 func TestUnsupportedPlatformIsExplicit(t *testing.T) {
-	a, err := NewWithStore(t.TempDir(), nil, false)
+	a, err := Unavailable(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,9 @@ func TestWindowsProxySwitchIsWrittenLastAndRestoredFirst(t *testing.T) {
 // failingReadStore is a store whose every read fails.
 type failingReadStore struct{ *memoryStore }
 
-func (failingReadStore) Read() (Snapshot, error) { return nil, errors.New("injected read failure") }
+func (failingReadStore) Read(ctx context.Context) (Snapshot, error) {
+	return nil, errors.New("injected read failure")
+}
 
 // The codes and messages are shared by Windows, Linux and macOS, so none
 // may name the Windows registry.
@@ -502,10 +504,13 @@ func (s *crashStore) step() {
 		panic(errCrash)
 	}
 }
-func (s *crashStore) Read() (Snapshot, error) { s.step(); return s.memoryStore.Read() }
-func (s *crashStore) Write(field string, value Value) error {
+func (s *crashStore) Read(ctx context.Context) (Snapshot, error) {
 	s.step()
-	return s.memoryStore.Write(field, value)
+	return s.memoryStore.Read(ctx)
+}
+func (s *crashStore) Write(ctx context.Context, field string, value Value) error {
+	s.step()
+	return s.memoryStore.Write(ctx, field, value)
 }
 
 // crashAfter runs action over store until its nth store call and reports
@@ -561,7 +566,7 @@ func TestPortChangeInterruptedAnywhereIsRecovered(t *testing.T) {
 		for name, recovery := range next {
 			for n, crashed := 0, true; crashed; n++ {
 				store := &memoryStore{values: cloneSnapshot(platform.original)}
-				a, err := NewWithSchema(t.TempDir(), store, platform.schema)
+				a, err := NewWithStore(t.TempDir(), store, platform.schema)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -606,12 +611,12 @@ type failOnce struct {
 	field string
 }
 
-func (s *failOnce) Write(field string, value Value) error {
+func (s *failOnce) Write(ctx context.Context, field string, value Value) error {
 	if s.field == field {
 		s.field = ""
 		return errors.New("injected write failure")
 	}
-	return s.memoryStore.Write(field, value)
+	return s.memoryStore.Write(ctx, field, value)
 }
 
 // A port change that fails without a crash does not leave the fields it

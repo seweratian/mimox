@@ -528,7 +528,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 	t.Run("D4_stockengine_prepare_never_auto_writes_global", func(t *testing.T) {
 		mihomoBin := resolveStockMihomo(t)
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
-		adapter, err := New(t.TempDir(), mihomoBin, "")
+		adapter, err := New(t.TempDir(), mihomoBin, "", Options{})
 		if err != nil {
 			t.Fatalf("stockengine.New: %v", err)
 		}
@@ -602,7 +602,7 @@ rules:
 		t.Fatalf("unsaved primary group = %q (%q), want the MATCH target C-外层分流 (auto)", compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
 	}
 
-	adapter, err := New(t.TempDir(), mihomoBin, "")
+	adapter, err := New(t.TempDir(), mihomoBin, "", Options{})
 	if err != nil {
 		t.Fatalf("stockengine.New: %v", err)
 	}

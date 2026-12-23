@@ -85,7 +85,7 @@ dns: {enable: false}
 	defer cancel()
 	daemonCtx, interrupt := context.WithCancel(ctx)
 	// The stock-engine path never reads the real Internet Settings.
-	noCapture, err := capture.NewWithStore(root, nil, false)
+	noCapture, err := capture.Unavailable(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}

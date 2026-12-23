@@ -174,7 +174,7 @@ func TestKDENotifyFollowsTheOperationContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	within(t, time.Second, "notify after the operation was canceled", func() {
-		boundStore{KDEStore{Runner: r}, ctx}.Notify()
+		KDEStore{Runner: r}.Notify(ctx)
 	})
 	if r.calls.Load() != 1 {
 		t.Fatalf("%d dbus-send calls, want 1", r.calls.Load())

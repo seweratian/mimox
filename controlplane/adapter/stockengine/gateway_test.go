@@ -89,13 +89,10 @@ func TestGatewayDNSNeedsProfileNameservers(t *testing.T) {
 	resources.Close()
 }
 
-func TestEnableGatewayValidates(t *testing.T) {
-	adapter, err := New(t.TempDir(), "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestNewValidatesTheGateway(t *testing.T) {
+	with := func(g shared.Gateway) (*Adapter, error) { return New(t.TempDir(), "", "", Options{Gateway: &g}) }
 	if runtime.GOOS != "linux" {
-		if err := adapter.EnableGateway(shared.Gateway{RedirPort: 7892, RoutingMark: 1}); err == nil {
+		if _, err := with(shared.Gateway{RedirPort: 7892, RoutingMark: 1}); err == nil {
 			t.Fatal("gateway enabled off Linux")
 		}
 		return
@@ -106,11 +103,11 @@ func TestEnableGatewayValidates(t *testing.T) {
 		{RedirPort: 7892, DNSPort: 70000, RoutingMark: 1},
 		{RedirPort: 7892, RoutingMark: 1 << 31},
 	} {
-		if err := adapter.EnableGateway(bad); err == nil {
+		if _, err := with(bad); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	if err := adapter.EnableGateway(shared.Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 0x162}); err != nil || adapter.gatewayPort() != 7892 {
+	if adapter, err := with(shared.Gateway{RedirPort: 7892, DNSPort: 1053, RoutingMark: 0x162}); err != nil || adapter.gatewayPort() != 7892 {
 		t.Fatalf("valid gateway: %v", err)
 	}
 }

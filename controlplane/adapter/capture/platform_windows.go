@@ -3,5 +3,5 @@
 package capture
 
 func New(dataDir string) (*Adapter, error) {
-	return NewWithStore(dataDir, RegistryStore{Path: internetSettings, NotifyWinINet: true}, true)
+	return NewWithStore(dataDir, RegistryStore{Path: internetSettings, NotifyWinINet: true}, WindowsSchema)
 }

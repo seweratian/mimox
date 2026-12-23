@@ -73,7 +73,7 @@ func TestPhase4StockEngineCheckErrorRedactsEndToEnd(t *testing.T) {
 		t.Run(c.kind, func(t *testing.T) {
 			raw := "proxies: []\nproxy-groups:\n  - {name: G, type: select, proxies: [DIRECT]}\nrules:\n  - 'DOMAIN-KEYWORD," + c.payload + ",Nowhere'\n  - MATCH,G\n"
 			store, profileID := phase3Profile(t, raw)
-			adapter, err := New(t.TempDir(), resolveStockMihomo(t), "")
+			adapter, err := New(t.TempDir(), resolveStockMihomo(t), "", Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -148,13 +148,7 @@ func faultText(f *session.Fault) string {
 // reason is not kept.
 func TestPhase4StockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
 	root := t.TempDir()
-	adapter, err := New(root, resolveStockMihomo(t), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// As the daemon does before serving: the bundled geodata, so the
-	// default DNS template checks offline.
-	adapter.SetGeoSeeder(func(dir string) error {
+	adapter, err := New(root, resolveStockMihomo(t), "", Options{SeedGeo: func(dir string) error {
 		for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
 			data, err := os.ReadFile(filepath.Join("..", "..", "cmd", "mimoxd", "geo", name))
 			if err != nil {
@@ -168,7 +162,12 @@ func TestPhase4StockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
 			}
 		}
 		return nil
-	})
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As the daemon does before serving: the bundled geodata, so the
+	// default DNS template checks offline.
 	store, err := catalog.OpenStore(t.Context(), filepath.Join(root, "catalog.db"), root)
 	if err != nil {
 		t.Fatal(err)

@@ -36,29 +36,21 @@ type Adapter struct {
 	state   sync.RWMutex
 	current *run
 
-	// gateway is fixed before first use; nil keeps every listener loopback.
-	gateway *shared.Gateway
-	// privilegedUpstream opens an authenticated loopback SOCKS5 inbound for
-	// Windows mimox-svc without adding authentication to mixed-port.
-	privilegedUpstream bool
-	// seedGeo repairs missing or damaged GeoSite.dat / geoip.metadb before and
-	// after mihomo preflight checks so mihomo never stalls downloading them.
-	seedGeo func(string) error
+	options Options
 	// flights guards manual provider updates across reconciles.
 	flights shared.Flights
 }
 
-// SetGeoSeeder attaches an optional bundled geodata healer invoked before (and
-// on failure after) mihomo configuration checks. Call before serving.
-func (a *Adapter) SetGeoSeeder(fn func(string) error) {
-	a.seedGeo = fn
-}
-
-// EnablePrivilegedUpstream toggles injection of a control-plane-managed
-// authenticated loopback SOCKS5 listener into every subsequent deployment.
-// Call before the coordinator starts using the adapter.
-func (a *Adapter) EnablePrivilegedUpstream(enabled bool) {
-	a.privilegedUpstream = enabled
+// Options are what a platform adds to the engines.
+type Options struct {
+	// Gateway opens the router's inbounds; nil keeps every listener loopback.
+	Gateway *shared.Gateway
+	// PrivilegedUpstream opens an authenticated loopback SOCKS5 inbound for
+	// mimox-svc without adding authentication to mixed-port.
+	PrivilegedUpstream bool
+	// SeedGeo repairs missing or damaged GeoSite.dat / geoip.metadb in a
+	// directory, so that mihomo never stalls downloading them.
+	SeedGeo func(dir string) error
 }
 
 type run struct {
@@ -71,9 +63,14 @@ type run struct {
 var _ session.EngineAdapter = (*Adapter)(nil)
 
 // New creates an adapter rooted in the service's private data directory.
-func New(dataDir, mihomoBin, xrayBin string) (*Adapter, error) {
+func New(dataDir, mihomoBin, xrayBin string, options Options) (*Adapter, error) {
 	if dataDir == "" {
 		return nil, errors.New("engine data directory is required")
+	}
+	if options.Gateway != nil {
+		if err := options.Gateway.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	root, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -86,7 +83,8 @@ func New(dataDir, mihomoBin, xrayBin string) (*Adapter, error) {
 		xrayBin = "xray"
 	}
 	return &Adapter{
-		mihomo: mihomoBin, xray: xrayBin, probeSlots: make(chan struct{}, 2),
+		options: options,
+		mihomo:  mihomoBin, xray: xrayBin, probeSlots: make(chan struct{}, 2),
 		home: filepath.Join(root, "mihomo"), deployments: filepath.Join(root, "session", "deployments"),
 	}, nil
 }
@@ -109,7 +107,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if err != nil {
 		return session.Deployment{}, session.Because(session.ReasonEngineMissing, fmt.Errorf("stock mihomo unavailable: %w", err))
 	}
-	res, err := shared.Render(ctx, candidate, a.gateway, a.privilegedUpstream)
+	res, err := shared.Render(ctx, candidate, a.options.Gateway, a.options.PrivilegedUpstream)
 	if err != nil {
 		return session.Deployment{}, err
 	}
@@ -158,15 +156,15 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 			return session.Deployment{}, err
 		}
 	}
-	if a.seedGeo != nil {
-		_ = a.seedGeo(a.home)
+	if a.options.SeedGeo != nil {
+		_ = a.options.SeedGeo(a.home)
 	}
 	if err := shared.SeedProviderCache(d.WorkDir, d.ProviderCache); err != nil {
 		return session.Deployment{}, err
 	}
 	if err := check(ctx, "mihomo", a.InstalledVersions()["mihomo"], mihomo, d.WorkDir, "-t", "-d", d.WorkDir, "-f", d.ConfigPath); err != nil {
-		if a.seedGeo != nil {
-			_ = a.seedGeo(a.home)
+		if a.options.SeedGeo != nil {
+			_ = a.options.SeedGeo(a.home)
 		}
 		return session.Deployment{}, err
 	}
@@ -442,10 +440,10 @@ func verifyMihomoListeners(r *run) error {
 }
 
 func (a *Adapter) gatewayPort() int {
-	if a.gateway == nil {
+	if a.options.Gateway == nil {
 		return 0
 	}
-	return a.gateway.RedirPort
+	return a.options.Gateway.RedirPort
 }
 
 func probeOwnedMihomo(ctx context.Context, r *run) (map[string]session.ObservedGroup, error) {
@@ -568,3 +566,11 @@ func (a *Adapter) Stop(ctx context.Context) error {
 
 // GeoDirectory returns the private home passed to the stock engine.
 func (a *Adapter) GeoDirectory() string { return a.home }
+
+// RestoreGeo repairs the databases there from the bundled ones.
+func (a *Adapter) RestoreGeo() error {
+	if a.options.SeedGeo == nil {
+		return errors.New("no bundled geographic databases")
+	}
+	return a.options.SeedGeo(a.home)
+}

@@ -51,7 +51,7 @@ func TestOfflineDelayThroughStockProxy(t *testing.T) {
 	}))
 	defer proxy.Close()
 	dir := t.TempDir()
-	a, err := New(dir, bin, "")
+	a, err := New(dir, bin, "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestManagedListeners(t *testing.T) {
 // Exercise the exact stock config without exposing a test proxy to the LAN.
 func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 	ctx := t.Context()
-	a, err := New(t.TempDir(), bin, "")
+	a, err := New(t.TempDir(), bin, "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestProbeExitAsksThroughTheNode(t *testing.T) {
 	exitEndpoints = []string{"http://exit.invalid/"}
 	defer func() { exitEndpoints = endpoints }()
 	dir := t.TempDir()
-	a, err := New(dir, bin, "")
+	a, err := New(dir, bin, "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

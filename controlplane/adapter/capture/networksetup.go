@@ -154,14 +154,8 @@ type NetworkSetupStore struct {
 	Services []string
 }
 
-func (s NetworkSetupStore) Read() (Snapshot, error) { return s.ReadContext(context.Background()) }
-
-func (s NetworkSetupStore) Write(field string, value Value) error {
-	return s.WriteContext(context.Background(), field, value)
-}
-
-// ReadContext reads every service within networksetupBudget and ctx.
-func (s NetworkSetupStore) ReadContext(ctx context.Context) (Snapshot, error) {
+// Read reads every service within networksetupBudget and ctx.
+func (s NetworkSetupStore) Read(ctx context.Context) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, networksetupBudget)
 	defer cancel()
 	out := make(Snapshot, len(s.Services)*len(macKinds))
@@ -263,8 +257,8 @@ var macSetters = map[string][2]string{
 	"pac":       {"-setautoproxyurl", "-setautoproxystate"},
 }
 
-// WriteContext writes one field within networksetupBudget and ctx.
-func (s NetworkSetupStore) WriteContext(ctx context.Context, field string, value Value) error {
+// Write writes one field within networksetupBudget and ctx.
+func (s NetworkSetupStore) Write(ctx context.Context, field string, value Value) error {
 	ctx, cancel := context.WithTimeout(ctx, networksetupBudget)
 	defer cancel()
 	service, kind := splitMacField(field)
@@ -332,7 +326,7 @@ func (s NetworkSetupStore) run(ctx context.Context, args ...string) error {
 }
 
 // Notify is not needed: networksetup applies changes immediately.
-func (NetworkSetupStore) Notify() {}
+func (NetworkSetupStore) Notify(context.Context) {}
 
 func firstLine(text string) string {
 	line, _, _ := strings.Cut(text, "\n")

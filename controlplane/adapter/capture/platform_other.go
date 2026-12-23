@@ -2,4 +2,4 @@
 
 package capture
 
-func New(dataDir string) (*Adapter, error) { return NewWithStore(dataDir, nil, false) }
+func New(dataDir string) (*Adapter, error) { return Unavailable(dataDir, "") }
