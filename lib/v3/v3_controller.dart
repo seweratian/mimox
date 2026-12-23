@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
@@ -540,9 +541,87 @@ class V3Controller extends ChangeNotifier {
       _refreshing = false;
       _notify();
     }
+    await _followLan();
   }
 
   String? _transportError;
+
+  /// Where LAN sharing listens after a connect; empty when it cannot.
+  String get lanNext {
+    final chosen = managedSettings['lanAddress'] as String? ?? '';
+    if (chosen.isEmpty) {
+      return managedSettings['lanAutoAddress'] as String? ?? '';
+    }
+    final all = lanAddresses;
+    return all.isEmpty || all.contains(chosen) ? chosen : '';
+  }
+
+  List<String> get lanAddresses =>
+      (managedSettings['lanAddresses'] as List? ?? const [])
+          .whereType<String>()
+          .toList();
+
+  /// The running session shares where it should. The automatic address may
+  /// differ while a TUN holds the default route; the running one stays right
+  /// as long as this machine still has it.
+  bool get lanCurrent {
+    final listening = sessionSnapshot?.active?.lanAddress ?? '';
+    final chosen = managedSettings['lanAddress'] as String? ?? '';
+    return listening.isNotEmpty &&
+        (chosen.isEmpty
+            ? lanAddresses.contains(listening)
+            : listening == lanNext);
+  }
+
+  /// The address the last look wanted to move to, and the move last tried.
+  String? _lanWanted;
+  (String, String)? _lanTried;
+
+  /// Moves LAN sharing to the address of the network this machine is on
+  /// now. It restarts the engine, so only for an address two looks in a row
+  /// agree on, and once per deployment and address. Never while [_paused]:
+  /// Android may refuse to bring the VPN back from the background.
+  Future<void> _followLan() async {
+    if (remote || managedSettings['allowLan'] != true) return;
+    await _refreshLanAddresses();
+    final active = sessionSnapshot?.active;
+    final next = lanNext;
+    if (_disposed ||
+        _paused ||
+        busy ||
+        active == null ||
+        sessionSnapshot?.status != 'Active' ||
+        !allows('session.submit') ||
+        next.isEmpty ||
+        lanCurrent) {
+      _lanWanted = null;
+      return;
+    }
+    final move = (active.id, next);
+    if (_lanWanted != next) {
+      _lanWanted = next;
+    } else if (_lanTried != move) {
+      _lanTried = move;
+      await applyPending();
+    }
+  }
+
+  /// Reads this machine's addresses again, leaving every other setting as
+  /// it is shown.
+  Future<void> _refreshLanAddresses() async {
+    try {
+      final now = await api.settings();
+      if (_disposed || busy) return;
+      final before = managedSettings;
+      managedSettings = {
+        ...before,
+        for (final key in ['lanAddresses', 'lanAutoAddress']) key: now[key],
+      };
+      if (jsonEncode(before) != jsonEncode(managedSettings)) _notify();
+    } on V3ApiException {
+      return;
+    }
+  }
 
   /// The session before the profiles: the default selection looks at the
   /// deployment in use, so it must not depend on which answer comes first.
@@ -1799,20 +1878,6 @@ class V3Controller extends ChangeNotifier {
   Future<void> saveSettings(Map<String, Object?> patch) => _guard(() async {
     managedSettings = await api.updateSettings(patch);
   });
-
-  /// Reads the settings again, for what the system changed under them (this
-  /// machine's addresses). A failure or a newer edit keeps what is shown.
-  Future<void> refreshSettings() async {
-    final before = managedSettings;
-    try {
-      final now = await api.settings();
-      if (_disposed || busy || !identical(before, managedSettings)) return;
-      managedSettings = now;
-      _notify();
-    } on V3ApiException {
-      return;
-    }
-  }
 
   /// Switches rule / global / direct. A daemon with `session.mode` applies it
   /// to the running core at once; an older one only saves it for the next

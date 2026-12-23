@@ -163,7 +163,8 @@ func (c Controller) proxies(ctx context.Context) (map[string]proxyStatus, error)
 }
 
 // VerifyInbounds compares the controller's active ports with the intended
-// deployment. Named LAN listeners are separate from the global LAN switch.
+// deployment. Named LAN listeners are separate from the global LAN switch;
+// VerifyLAN checks them.
 func (c Controller) VerifyInbounds(ctx context.Context, deploy session.Deployment) error {
 	var cfg struct {
 		HTTPPort  int  `json:"port"`
@@ -179,19 +180,17 @@ func (c Controller) VerifyInbounds(ctx context.Context, deploy session.Deploymen
 	if cfg.MixedPort != deploy.MixedPort || cfg.HTTPPort != deploy.HTTPPort || cfg.SocksPort != deploy.SocksPort || cfg.AllowLAN {
 		return errors.New("mihomo listener ports differ from the deployment")
 	}
-	hosts := []string{Loopback}
-	if deploy.LANAddress != "" {
-		hosts = append(hosts, deploy.LANAddress)
-	}
-	for _, host := range hosts {
-		for _, port := range ProxyPorts(deploy) {
-			conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", net.JoinHostPort(host, fmt.Sprint(port)))
-			if err != nil {
-				return fmt.Errorf("probe proxy listener %d: %w", port, err)
-			}
-			if err := conn.Close(); err != nil {
-				return err
-			}
+	return dialPorts(ctx, Loopback, ProxyPorts(deploy))
+}
+
+func dialPorts(ctx context.Context, host string, ports []int) error {
+	for _, port := range ports {
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", net.JoinHostPort(host, fmt.Sprint(port)))
+		if err != nil {
+			return fmt.Errorf("probe proxy listener %s:%d: %w", host, port, err)
+		}
+		if err := conn.Close(); err != nil {
+			return err
 		}
 	}
 	return nil

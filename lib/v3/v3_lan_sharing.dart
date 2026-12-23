@@ -54,8 +54,6 @@ class _LanSharingTileState extends State<LanSharingTile> {
   @override
   void initState() {
     super.initState();
-    // The network may have changed since the settings were read.
-    if (_enabled) unawaited(c.refreshSettings());
     _watch();
   }
 
@@ -78,21 +76,6 @@ class _LanSharingTileState extends State<LanSharingTile> {
     _watched = want?..watchConnections();
   }
 
-  List<String> get _addresses =>
-      (c.managedSettings['lanAddresses'] as List? ?? const [])
-          .whereType<String>()
-          .toList();
-
-  /// Where sharing would listen after a connect; empty when it cannot.
-  String get _next {
-    final chosen = c.managedSettings['lanAddress'] as String? ?? '';
-    if (chosen.isEmpty) {
-      return c.managedSettings['lanAutoAddress'] as String? ?? '';
-    }
-    final all = _addresses;
-    return all.isEmpty || all.contains(chosen) ? chosen : '';
-  }
-
   Future<void> _toggle(bool on) {
     if (!on) return _save({'allowLan': false});
     final s = c.managedSettings;
@@ -100,7 +83,8 @@ class _LanSharingTileState extends State<LanSharingTile> {
     return _save({
       'allowLan': true,
       // What an earlier network or version left must not stop one tap.
-      if (chosen.isNotEmpty && !_addresses.contains(chosen)) 'lanAddress': '',
+      if (chosen.isNotEmpty && !c.lanAddresses.contains(chosen))
+        'lanAddress': '',
       if (s['hasLanPassword'] != true) ...{
         'lanUser': null,
         'lanPassword': null,
@@ -111,7 +95,7 @@ class _LanSharingTileState extends State<LanSharingTile> {
   Future<void> _more() async {
     final patch = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (_) => _LanOptions(c.managedSettings, _addresses),
+      builder: (_) => _LanOptions(c.managedSettings, c.lanAddresses),
     );
     if (patch != null && mounted) await _save(patch);
   }
@@ -169,15 +153,9 @@ class _LanSharingTileState extends State<LanSharingTile> {
   Widget _address(BuildContext context) {
     final active = c.sessionSnapshot?.active;
     final listening = active?.lanAddress ?? '';
-    final next = _next;
-    final chosen = c.managedSettings['lanAddress'] as String? ?? '';
-    // Nothing to copy until a session listens there. The automatic address
-    // may differ while a TUN holds the default route; the running one stays
-    // right as long as this machine still has it.
-    if (listening.isEmpty ||
-        !(chosen.isEmpty
-            ? _addresses.contains(listening)
-            : listening == next)) {
+    final next = c.lanNext;
+    // Nothing to copy until a session listens there.
+    if (!c.lanCurrent) {
       return ListTile(
         leading: const SizedBox(width: 32),
         title: Text(

@@ -379,6 +379,29 @@ func TestManagedListeners(t *testing.T) {
 		testLiveListeners(t, bin, candidate)
 		candidate.Inbounds.User, candidate.Inbounds.Password = "", ""
 		testLiveListeners(t, bin, candidate)
+		testVanishedLAN(t, bin, candidate)
+	}
+}
+
+// A rollback may start a deployment whose LAN address a network change took
+// away: it runs without sharing.
+func testVanishedLAN(t *testing.T, bin string, candidate session.Candidate) {
+	candidate.Inbounds.Address = "10.255.255.254"
+	a, err := New(t.TempDir(), bin, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	d, err := a.Prepare(ctx, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Activate(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx)
+	if obs, err := a.Observe(ctx); err != nil || !obs.Running {
+		t.Fatalf("a vanished LAN address broke the session: %+v %v", obs, err)
 	}
 }
 

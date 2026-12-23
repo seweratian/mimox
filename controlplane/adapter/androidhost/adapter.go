@@ -261,7 +261,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (session.A
 		return session.ActivateResult{}, errors.Join(startErr, a.release(ctx))
 	}
 	c := a.controller(d.ControllerAddr, d.ControllerSecret)
-	if err := c.VerifyInbounds(ctx, d); err != nil {
+	if err := errors.Join(c.VerifyInbounds(ctx, d), shared.VerifyLAN(ctx, d)); err != nil {
 		return session.ActivateResult{}, errors.Join(err, a.release(ctx))
 	}
 	res, err := shared.Replay(ctx, c, d)

@@ -450,10 +450,21 @@ func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
 	return nil
 }
 
+// LANPresent reports whether d shares on an address this machine has now. A
+// network change takes the address away; that ends the sharing, and must not
+// keep the session, or a rollback to it, from running.
+func LANPresent(ctx context.Context, d session.Deployment) bool {
+	if d.LANAddress == "" {
+		return false
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", net.JoinHostPort(d.LANAddress, "0"))
+	return err == nil && listener.Close() == nil
+}
+
 // CheckLAN checks the requested interface after the old deployment stops.
 // Startup cleanup must not require an old DHCP address to still exist.
 func CheckLAN(ctx context.Context, d session.Deployment) error {
-	if d.LANAddress == "" {
+	if !LANPresent(ctx, d) {
 		return nil
 	}
 	for _, port := range ProxyPorts(d) {
@@ -466,6 +477,15 @@ func CheckLAN(ctx context.Context, d session.Deployment) error {
 		}
 	}
 	return nil
+}
+
+// VerifyLAN proves a starting engine listens where d shares. Only a start
+// asks: a running session outlives the network it shares on.
+func VerifyLAN(ctx context.Context, d session.Deployment) error {
+	if !LANPresent(ctx, d) {
+		return nil
+	}
+	return dialPorts(ctx, d.LANAddress, ProxyPorts(d))
 }
 
 // Gateway adds the inbound a router gateway redirects to. The same values

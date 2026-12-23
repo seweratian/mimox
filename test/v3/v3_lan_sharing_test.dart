@@ -240,4 +240,67 @@ void main() {
     });
     expect(api.commands, ['switch']);
   });
+
+  group('following the network', () {
+    Future<(V3Controller, _Api)> live(String listening) async {
+      final api = _Api(_settings(on: true), listening: listening);
+      final c = V3Controller(
+        api,
+        refreshEvery: const Duration(hours: 1),
+        telemetryEvery: const Duration(hours: 1),
+      );
+      addTearDown(c.dispose);
+      await c.start();
+      return (c, api);
+    }
+
+    test('moves to the new address once two looks agree', () async {
+      final (c, api) = await live('192.168.1.5');
+      await c.refreshSession();
+      await c.refreshSession();
+      expect(api.commands, isEmpty, reason: 'nothing changed');
+
+      api.stored['lanAddresses'] = ['192.168.43.1'];
+      api.stored['lanAutoAddress'] = '192.168.43.1';
+      await c.refreshSession();
+      expect(api.commands, isEmpty, reason: 'one look may be a flicker');
+      await c.refreshSession();
+      expect(api.commands, ['switch']);
+      // It did not take: the same move is not tried again and again.
+      await c.refreshSession();
+      await c.refreshSession();
+      expect(api.commands, ['switch']);
+    });
+
+    test('starts sharing when a hotspot opens after the connect', () async {
+      final (c, api) = await live('');
+      await c.refreshSession();
+      await c.refreshSession();
+      expect(api.commands, ['switch']);
+    });
+
+    test('stays put when another adapter becomes the automatic one', () async {
+      final (c, api) = await live('10.0.0.5');
+      await c.refreshSession();
+      await c.refreshSession();
+      expect(api.commands, isEmpty);
+    });
+
+    test('keeps the session when no network is left', () async {
+      final (c, api) = await live('192.168.1.5');
+      api.stored['lanAddresses'] = <String>[];
+      api.stored['lanAutoAddress'] = '';
+      await c.refreshSession();
+      await c.refreshSession();
+      expect(api.commands, isEmpty);
+    });
+
+    test('waits while the app is in the background', () async {
+      final (c, api) = await live('192.168.7.7');
+      c.setPaused(true);
+      await c.refreshSession();
+      await c.refreshSession();
+      expect(api.commands, isEmpty);
+    });
+  });
 }
