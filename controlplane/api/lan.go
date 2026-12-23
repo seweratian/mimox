@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// LANInterface is one address of an interface that is up, neither loopback
-// nor point-to-point (a TUN).
+// LANInterface is one address of an interface that is up and can broadcast.
+// Wi-Fi, hotspots and Ethernet can; loopback, a TUN and the mobile-data
+// interfaces of phone modems, whatever a vendor names them, cannot.
 type LANInterface struct {
 	Name string
 	Addr netip.Addr
@@ -21,7 +22,7 @@ var HostInterfaces = func() []LANInterface {
 	var out []LANInterface
 	interfaces, _ := net.Interfaces()
 	for _, i := range interfaces {
-		if i.Flags&net.FlagUp == 0 || i.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
+		if i.Flags&(net.FlagUp|net.FlagBroadcast|net.FlagPointToPoint) != net.FlagUp|net.FlagBroadcast {
 			continue
 		}
 		addrs, _ := i.Addrs()
@@ -111,10 +112,11 @@ func orderLAN(interfaces []LANInterface, routed netip.Addr) (all []string, auto 
 	return all, auto
 }
 
-// cellular names a mobile-data interface: its private address belongs to the
-// carrier's network, so it is never offered.
+// cellular names a mobile-data interface that broadcasts all the same, as a
+// USB modem may: its private address belongs to the carrier's network, so it
+// is never offered.
 func cellular(name string) bool {
-	return hasAnyPrefix(name, "rmnet", "ccmni", "pdp", "wwan", "v4-rmnet", "v4-ccmni")
+	return hasAnyPrefix(name, "rmnet", "ccmni", "seth", "pdp", "wwan", "v4-rmnet", "v4-ccmni")
 }
 
 func virtualAdapter(name string) bool {

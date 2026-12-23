@@ -9,9 +9,9 @@ package main
 #include <string.h>
 
 static int lan_ipv4(const struct ifaddrs *i, unsigned char out[4]) {
-	const unsigned int skip = IFF_LOOPBACK | IFF_POINTOPOINT;
+	const unsigned int want = IFF_UP | IFF_BROADCAST;
 	if (i->ifa_addr == NULL || i->ifa_addr->sa_family != AF_INET) return 0;
-	if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & skip)) return 0;
+	if ((i->ifa_flags & (want | IFF_POINTOPOINT)) != want) return 0;
 	memcpy(out, &((const struct sockaddr_in *)i->ifa_addr)->sin_addr, 4);
 	return 1;
 }

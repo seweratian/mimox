@@ -25,6 +25,9 @@ func TestOrderLAN(t *testing.T) {
 			at("eth1", "192.168.0.7"), at("br-lan", "192.168.1.1"), at("docker0", "172.17.0.1"),
 		}, "192.168.0.7", []string{"192.168.1.1", "192.168.0.7", "172.17.0.1"}, "192.168.1.1"},
 		{"virtual adapters are offered but never taken", []LANInterface{at("docker0", "172.17.0.1")}, "8.8.8.8", []string{"172.17.0.1"}, ""},
+		{"a phone on mobile data shares its hotspot", []LANInterface{
+			at("seth_lte0", "10.20.30.40"), at("wlan1", "192.168.43.1"),
+		}, "10.20.30.40", []string{"192.168.43.1"}, "192.168.43.1"},
 		{"mobile data and public addresses are not offered", []LANInterface{
 			at("rmnet_data0", "10.20.30.40"), at("eth0", "203.0.113.5"), at("eth0", "fd00::1"),
 		}, "10.20.30.40", []string{}, ""},
