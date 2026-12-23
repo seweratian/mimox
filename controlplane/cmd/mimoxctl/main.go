@@ -31,51 +31,6 @@ const (
 	maxResponse = 32 << 20
 )
 
-const commands = `Usage: mimoxctl [--data-dir DIR] COMMAND
-
-  profile import FILE_OR_URL
-  profile list
-  profile groups PROFILE_ID
-  profile select PROFILE_ID GROUP MEMBER
-  profile delay PROFILE_ID NAME
-  profile detail PROFILE_ID
-  profile delete PROFILE_ID
-  profile refresh PROFILE_ID
-  profile solo PROFILE_ID NODE_ID|off
-  node archive NODE_ID
-  node delete NODE_ID
-  node place NODE_ID COUNTRY [CITY LATITUDE LONGITUDE]
-  node place NODE_ID auto
-  node locate PROFILE_ID NODE_ID [--refresh]
-  node try-xray PROFILE_ID NODE_ID
-  settings get
-  settings set FILE|-
-  compile preview PROFILE_ID
-  status [--json]
-  connect PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]
-  privileged set off|tun|tun_only|proxify
-  session start PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]
-  session switch PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]
-  session sysproxy on|off
-  session sysproxy repair --action restore|keep
-  session privileged set off|tun|tun_only|proxify
-  session select GROUP MEMBER
-  session mode rule|global|direct
-  session stop
-  session inspect [--json]
-  session proxies
-  session connections [--json]
-  session close-connection ID|--all
-  session traffic [--json]
-  session delay NAME URL [--timeout-ms MILLISECONDS]
-  backup export FILE [--passphrase VALUE | --passphrase-stdin]
-  backup import FILE [--passphrase VALUE | --passphrase-stdin]
-  remote status [--json]
-  remote pair --role admin|operator|readonly [--name LABEL] [--addr HOST:PORT] [--json]
-  remote tokens [--json]
-  remote revoke TOKEN_ID
-`
-
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -91,7 +46,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	dataDir := flags.String("data-dir", "", "data directory of the local daemon")
 	rpcUser := flags.String("rpc-user", "", "OpenWrt rpcd: switch to the service user before connecting; backups use fd 3")
 	epoch := flags.String("epoch", "", "catalog epoch the IDs come from; refused if a restore replaced that catalog")
-	flags.Usage = func() { fmt.Fprint(stderr, commands) }
+	flags.Usage = func() { fmt.Fprint(stderr, usage()) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -102,17 +57,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		flags.Usage()
 		return errors.New("a command is required")
 	}
-	command := flags.Args()
-	if command[0] != "status" && command[0] != "connect" && len(command) < 2 {
+	cmd, rest, err := findCommand(flags.Args())
+	if err != nil {
 		flags.Usage()
-		return errors.New("a command and subcommand are required")
+		return err
 	}
 	var archive *os.File
 	if *rpcUser != "" {
 		if err := assumeRPCUser(*rpcUser); err != nil {
 			return fmt.Errorf("rpc user: %w", err)
 		}
-		if command[0] == "backup" {
+		if strings.HasPrefix(cmd.name, "backup ") {
 			// rpcd opens the single ACL-protected staging file. Do not reopen
 			// its path or grant the daemon access to the staging directory.
 			archive = os.NewFile(3, "rpcd backup")
@@ -127,7 +82,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	if *dataDir == "" {
-		var err error
 		*dataDir, err = localhost.DefaultDataDir()
 		if err != nil {
 			return err
@@ -144,258 +98,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	c := cli{client: ctl, out: stdout, archive: archive}
-	if command[0] == "status" {
-		return c.execute(ctx, "session", "inspect", command[1:])
-	}
-	if command[0] == "connect" {
-		return c.connect(ctx, command[1:])
-	}
-	return c.execute(ctx, command[0], command[1], command[2:])
+	return cmd.execute(ctx, cli{client: ctl, out: stdout, archive: archive}, rest)
 }
 
 type cli struct {
 	archive *os.File
 	client  *localhost.Client
 	out     io.Writer
-}
-
-func (c cli) execute(ctx context.Context, group, action string, args []string) error {
-	switch group + "/" + action {
-	case "profile/groups", "profile/select", "profile/delay":
-		if len(args) != map[string]int{"groups": 1, "select": 3, "delay": 2}[action] {
-			return errors.New("invalid profile command arguments")
-		}
-		id, err := profileID(args[0])
-		if err != nil {
-			return err
-		}
-		if action == "delay" {
-			return c.show(ctx, http.MethodPost, "/v1/session/delay", map[string]any{"profileId": id, "name": args[1]})
-		}
-		if action == "select" {
-			return c.choose(ctx, id, args[1], args[2])
-		}
-		view, err := c.policy(ctx, id)
-		if err != nil {
-			return err
-		}
-		data, err := json.Marshal(view)
-		if err != nil {
-			return err
-		}
-		return c.print(data)
-	case "profile/list":
-		if len(args) != 0 {
-			return errors.New("usage: profile list")
-		}
-		return c.show(ctx, http.MethodGet, "/v1/profiles", nil)
-	case "profile/import":
-		if len(args) != 1 {
-			return errors.New("usage: profile import FILE_OR_URL")
-		}
-		input, err := importRequest(args[0])
-		if err != nil {
-			return err
-		}
-		return c.show(ctx, http.MethodPost, "/v1/profiles/import", input)
-	case "profile/detail", "profile/delete", "profile/refresh", "compile/preview":
-		if len(args) != 1 {
-			return fmt.Errorf("usage: %s %s PROFILE_ID", group, action)
-		}
-		id, err := profileID(args[0])
-		if err != nil {
-			return err
-		}
-		path := "/v1/profiles/refresh"
-		if group == "compile" {
-			path = "/v1/compile/preview"
-		} else if action == "detail" {
-			query := url.Values{"profileId": {strconv.FormatInt(int64(id), 10)}}
-			return c.show(ctx, http.MethodGet, "/v1/profiles/detail?"+query.Encode(), nil)
-		} else if action == "delete" {
-			path = "/v1/profiles/delete"
-		}
-		return c.show(ctx, http.MethodPost, path, wire.ProfileRequest{ProfileID: id})
-	case "node/archive", "node/delete":
-		if len(args) != 1 {
-			return fmt.Errorf("usage: node %s NODE_ID", action)
-		}
-		id, err := profileID(args[0])
-		if err != nil {
-			return err
-		}
-		return c.show(ctx, http.MethodPost, "/v1/nodes/"+action, map[string]any{"nodeId": id})
-	case "profile/solo":
-		return c.solo(ctx, args)
-	case "node/place":
-		return c.place(ctx, args)
-	case "node/locate", "node/try-xray":
-		return c.probeNode(ctx, action, args)
-	case "settings/get":
-		if len(args) != 0 {
-			return errors.New("usage: settings get")
-		}
-		return c.show(ctx, http.MethodGet, "/v1/settings", nil)
-	case "settings/set":
-		if len(args) != 1 {
-			return errors.New("usage: settings set FILE")
-		}
-		var data []byte
-		var err error
-		if args[0] == "-" {
-			data, err = readLimit(os.Stdin, 1<<20)
-		} else {
-			data, err = readFile(args[0], 1<<20)
-		}
-		if err != nil {
-			return err
-		}
-		data = bytes.TrimSpace(data)
-		if len(data) == 0 || data[0] != '{' || !json.Valid(data) {
-			return errors.New("settings file must contain one JSON object")
-		}
-		return c.show(ctx, http.MethodPut, "/v1/settings", json.RawMessage(data))
-	case "session/inspect":
-		switch {
-		case len(args) == 0:
-			return c.inspect(ctx)
-		case len(args) == 1 && args[0] == "--json":
-			return c.show(ctx, http.MethodGet, "/v1/session/inspect", nil)
-		}
-		return errors.New("usage: session inspect [--json]")
-	case "session/mode":
-		if len(args) != 1 {
-			return errors.New("usage: session mode rule|global|direct")
-		}
-		return c.show(ctx, http.MethodPost, "/v1/session/mode", wire.ModeRequest{Mode: args[0]})
-	case "session/proxies":
-		if len(args) != 0 {
-			return errors.New("usage: session proxies")
-		}
-		return c.show(ctx, http.MethodGet, "/v1/session/proxies", nil)
-	case "session/connections":
-		switch {
-		case len(args) == 0:
-			return c.connections(ctx)
-		case len(args) == 1 && args[0] == "--json":
-			return c.show(ctx, http.MethodGet, "/v1/session/connections", nil)
-		}
-		return errors.New("usage: session connections [--json]")
-	case "session/close-connection":
-		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-			return errors.New("usage: session close-connection ID|--all")
-		}
-		if args[0] == "--all" {
-			return c.show(ctx, http.MethodDelete, "/v1/session/connections", nil)
-		}
-		id := args[0]
-		if id == "." || id == ".." || strings.ContainsAny(id, "/\\") {
-			return errors.New("invalid connection ID")
-		}
-		return c.show(ctx, http.MethodDelete, "/v1/session/connections/"+url.PathEscape(id), nil)
-	case "session/traffic":
-		switch {
-		case len(args) == 0:
-			return c.traffic(ctx)
-		case len(args) == 1 && args[0] == "--json":
-			return c.show(ctx, http.MethodGet, "/v1/session/traffic", nil)
-		}
-		return errors.New("usage: session traffic [--json]")
-	case "remote/status", "remote/pair", "remote/tokens", "remote/revoke":
-		return c.remote(ctx, action, args)
-	case "session/delay":
-		const usage = "usage: session delay NAME URL [--timeout-ms MILLISECONDS]"
-		if len(args) < 2 {
-			return errors.New(usage)
-		}
-		request := wire.DelayRequest{Name: args[0], URL: args[1]}
-		flags := flag.NewFlagSet("session delay", flag.ContinueOnError)
-		flags.SetOutput(io.Discard)
-		flags.IntVar(&request.TimeoutMS, "timeout-ms", 0, "delay test timeout in milliseconds")
-		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
-			return errors.New(usage)
-		}
-		return c.show(ctx, http.MethodPost, "/v1/session/delay", request)
-	case "session/start", "session/switch":
-		id, sysproxy, priv, err := sessionDeployArgs(args)
-		if err != nil {
-			return fmt.Errorf("usage: session %s PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]: %w", action, err)
-		}
-		return c.submit(ctx, action, session.Payload{ProfileID: id, SystemProxy: sysproxy, Privileged: priv})
-	case "privileged/set":
-		return c.setPrivilegedArgs(ctx, args)
-	case "session/privileged":
-		if len(args) >= 1 && args[0] == "set" {
-			return c.setPrivilegedArgs(ctx, args[1:])
-		}
-		return errors.New("usage: session privileged set off|tun|tun_only|proxify")
-	case "session/sysproxy":
-		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
-			enabled := args[0] == "on"
-			return c.submit(ctx, "setSystemProxy", session.Payload{SystemProxy: &enabled})
-		}
-		if len(args) == 3 && args[0] == "repair" && args[1] == "--action" {
-			action := ""
-			switch args[2] {
-			case "restore":
-				action = "restoreOriginal"
-			case "keep":
-				action = "keepCurrent"
-			default:
-				return errors.New("usage: session sysproxy repair --action restore|keep")
-			}
-			return c.submit(ctx, "repairSystemProxy", session.Payload{Action: action})
-		}
-		return errors.New("usage: session sysproxy on|off|repair --action restore|keep")
-	case "session/select":
-		if len(args) != 2 {
-			return errors.New("usage: session select GROUP MEMBER")
-		}
-		return c.choose(ctx, 0, args[0], args[1])
-	case "session/stop":
-		if len(args) != 0 {
-			return errors.New("usage: session stop")
-		}
-		return c.submit(ctx, action, session.Payload{})
-	case "backup/export", "backup/import":
-		path, pass, err := backupArgs(args, os.Stdin)
-		if err != nil {
-			return err
-		}
-		if action == "import" {
-			var data []byte
-			if c.archive != nil {
-				data, err = readLimit(c.archive, maxBackup)
-			} else {
-				data, err = readFile(path, maxBackup)
-			}
-			if err != nil {
-				return err
-			}
-			return c.show(ctx, http.MethodPost, "/v1/backup/import", wire.BackupImportRequest{Data: data, Passphrase: pass})
-		}
-		data, err := c.request(ctx, http.MethodPost, "/v1/backup/export", wire.BackupExportRequest{Passphrase: pass}, maxBackup)
-		if err != nil {
-			return err
-		}
-		if c.archive != nil {
-			if _, err := c.archive.Write(data); err != nil {
-				return err
-			}
-		} else if err := localhost.WritePrivate(path, data); err != nil {
-			return err
-		}
-		out, err := json.Marshal(struct {
-			Path string `json:"path"`
-		}{path})
-		if err != nil {
-			return err
-		}
-		return c.print(out)
-	default:
-		return fmt.Errorf("unknown command %q", group+" "+action)
-	}
 }
 
 func parsePrivilegedMode(mode string) (*session.PrivilegedChoice, error) {
@@ -407,21 +116,10 @@ func parsePrivilegedMode(mode string) (*session.PrivilegedChoice, error) {
 	}
 }
 
-func (c cli) setPrivilegedArgs(ctx context.Context, args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: privileged set off|tun|tun_only|proxify")
-	}
-	intent, err := parsePrivilegedMode(args[0])
+func (c cli) connect(ctx context.Context, args []string) error {
+	payload, err := deployPayload(args)
 	if err != nil {
 		return err
-	}
-	return c.submit(ctx, "set_privileged", session.Payload{Privileged: intent})
-}
-
-func (c cli) connect(ctx context.Context, args []string) error {
-	id, sysproxy, priv, err := sessionDeployArgs(args)
-	if err != nil {
-		return fmt.Errorf("usage: connect PROFILE_ID [--sysproxy] [--privileged=off|tun|tun_only|proxify]: %w", err)
 	}
 	data, err := c.request(ctx, http.MethodGet, "/v1/session/inspect", nil, maxResponse)
 	if err != nil {
@@ -431,76 +129,59 @@ func (c cli) connect(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(data, &snap); err != nil {
 		return fmt.Errorf("read session snapshot: %w", err)
 	}
-	cmd := "start"
+	action := "start"
 	if snap.Active != nil {
-		cmd = "switch"
+		action = "switch"
 	}
-	return c.submit(ctx, cmd, session.Payload{ProfileID: id, SystemProxy: sysproxy, Privileged: priv})
+	return c.submitSnapshot(ctx, action, payload, snap)
 }
 
-func sessionDeployArgs(args []string) (wire.ID, *bool, *session.PrivilegedChoice, error) {
-	var raw string
-	requested := false
-	var priv *session.PrivilegedChoice
+// deployPayload reads the arguments of a command that runs a profile.
+func deployPayload(args []string) (session.Payload, error) {
+	wrong := func(why string) (session.Payload, error) {
+		return session.Payload{}, fmt.Errorf("%w: %s", errUsage, why)
+	}
+	var p session.Payload
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--sysproxy" {
-			if requested {
-				return 0, nil, nil, errors.New("duplicate --sysproxy")
+		mode, privileged := strings.CutPrefix(args[i], "--privileged=")
+		if args[i] == "--privileged" {
+			if i++; i == len(args) {
+				return wrong("--privileged requires a mode")
 			}
-			requested = true
-			continue
+			mode, privileged = args[i], true
 		}
-		if mode, ok := strings.CutPrefix(arg, "--privileged="); ok {
-			if priv != nil {
-				return 0, nil, nil, errors.New("duplicate --privileged")
+		switch {
+		case privileged:
+			if p.Privileged != nil {
+				return wrong("duplicate --privileged")
 			}
-			parsed, err := parsePrivilegedMode(mode)
+			choice, err := parsePrivilegedMode(mode)
 			if err != nil {
-				return 0, nil, nil, err
+				return wrong(err.Error())
 			}
-			priv = parsed
-			continue
-		}
-		if arg == "--privileged" {
-			if priv != nil {
-				return 0, nil, nil, errors.New("duplicate --privileged")
+			p.Privileged = choice
+		case args[i] == "--sysproxy":
+			if p.SystemProxy != nil {
+				return wrong("duplicate --sysproxy")
 			}
-			if i+1 >= len(args) {
-				return 0, nil, nil, errors.New("--privileged requires a mode")
-			}
-			i++
-			parsed, err := parsePrivilegedMode(args[i])
+			p.SystemProxy = new(true)
+		case strings.HasPrefix(args[i], "-") || p.ProfileID != 0:
+			return wrong("unexpected option or argument")
+		default:
+			id, err := profileID(args[i])
 			if err != nil {
-				return 0, nil, nil, err
+				return wrong(err.Error())
 			}
-			priv = parsed
-			continue
+			p.ProfileID = id
 		}
-		if strings.HasPrefix(arg, "-") || raw != "" {
-			return 0, nil, nil, errors.New("unexpected option or argument")
-		}
-		raw = arg
 	}
-	if raw == "" {
-		return 0, nil, nil, errors.New("profile ID is required")
+	if p.ProfileID == 0 {
+		return wrong("profile ID is required")
 	}
-	id, err := profileID(raw)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	if !requested {
-		return id, nil, priv, nil
-	}
-	enabled := true
-	return id, &enabled, priv, nil
+	return p, nil
 }
 
-func (c cli) inspect(ctx context.Context) error {
-	data, err := c.request(ctx, http.MethodGet, "/v1/session/inspect", nil, maxResponse)
-	if err != nil {
-		return err
-	}
+func (c cli) inspect(data []byte) error {
 	var snapshot session.Snapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return fmt.Errorf("read session snapshot: %w", err)
@@ -533,15 +214,11 @@ func (c cli) inspect(ctx context.Context) error {
 	if snapshot.Resources.Privileged != nil {
 		writeResource(&b, "Privileged", *snapshot.Resources.Privileged)
 	}
-	_, err = io.WriteString(c.out, b.String())
+	_, err := io.WriteString(c.out, b.String())
 	return err
 }
 
-func (c cli) connections(ctx context.Context) error {
-	data, err := c.request(ctx, http.MethodGet, "/v1/session/connections", nil, maxResponse)
-	if err != nil {
-		return err
-	}
+func (c cli) connections(data []byte) error {
 	var snap session.ConnectionsSnapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
 		return fmt.Errorf("read connections snapshot: %w", err)
@@ -559,20 +236,16 @@ func (c cli) connections(ctx context.Context) error {
 		fmt.Fprintf(&b, "  %s  %s  %s  rule=%s  chains=[%s]  up=%d  down=%d\n",
 			conn.ID, conn.Network, target, conn.Rule, strings.Join(conn.Chains, " -> "), conn.Upload, conn.Download)
 	}
-	_, err = io.WriteString(c.out, b.String())
+	_, err := io.WriteString(c.out, b.String())
 	return err
 }
 
-func (c cli) traffic(ctx context.Context) error {
-	data, err := c.request(ctx, http.MethodGet, "/v1/session/traffic", nil, maxResponse)
-	if err != nil {
-		return err
-	}
+func (c cli) traffic(data []byte) error {
 	var snap session.TrafficSnapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
 		return fmt.Errorf("read traffic snapshot: %w", err)
 	}
-	_, err = fmt.Fprintf(c.out, "Traffic: up %d B/s  down %d B/s\n", snap.Up, snap.Down)
+	_, err := fmt.Fprintf(c.out, "Traffic: up %d B/s  down %d B/s\n", snap.Up, snap.Down)
 	return err
 }
 
@@ -620,7 +293,7 @@ func profileID(raw string) (wire.ID, error) {
 
 func backupArgs(args []string, stdin io.Reader) (path, pass string, err error) {
 	if len(args) == 0 {
-		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE | --passphrase-stdin]")
+		return "", "", errUsage
 	}
 	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -630,7 +303,7 @@ func backupArgs(args []string, stdin io.Reader) (path, pass string, err error) {
 		return "", "", errors.New("invalid backup options")
 	}
 	if flags.NArg() != 0 || strings.HasPrefix(args[0], "-") {
-		return "", "", errors.New("usage: backup <export|import> FILE [--passphrase VALUE | --passphrase-stdin]")
+		return "", "", errUsage
 	}
 	if *fromStdin {
 		if flags.NFlag() != 1 {
