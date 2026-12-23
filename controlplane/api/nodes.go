@@ -91,7 +91,7 @@ func (s *Server) nodeDetail(w http.ResponseWriter, r *http.Request) {
 		ID:       ID(n.ID), OwnerProfileID: ID(n.OwnerProfile), Name: n.UpstreamName, Type: n.Type, Source: n.Source,
 		Engine: n.Engine, Remark: n.Remark, Favorite: n.Favorite, Hidden: n.Hidden, Stale: n.Stale,
 		NeedsReview: n.NeedsReview, InLibrary: n.InLibrary, MihomoSpec: n.MihomoSpec, XrayOutbound: n.XrayOutbound,
-		UserPatch: n.UserPatch, Caps: ID(n.Caps), UsableEngines: policy.UsableEngines(n.Node, policy.EngineOptions{}),
+		UserPatch: n.UserPatch, Caps: ID(n.Caps), UsableEngines: policy.UsableEngines(n.Node),
 	})
 }
 

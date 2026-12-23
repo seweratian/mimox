@@ -19,23 +19,6 @@ var portableTables = []string{
 	"overrides", "borrow_group_map", "library_picks", "proxifier_rules",
 }
 
-// CountPortableData counts the rows of every table a restore replaces, keyed
-// by table name, so callers can tell whether a restore would discard data.
-func CountPortableData(ctx context.Context, store *catalog.Store) (map[string]int64, error) {
-	counts := make(map[string]int64, len(portableTables))
-	err := store.Read(ctx, func(tx *sql.Tx) error {
-		for _, table := range portableTables {
-			var n int64
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM "`+table+`"`).Scan(&n); err != nil {
-				return fmt.Errorf("count %s: %w", table, err)
-			}
-			counts[table] = n
-		}
-		return nil
-	})
-	return counts, err
-}
-
 var booleanColumns = map[string]bool{
 	"auto_update": true, "use_proxy_update": true, "is_active": true,
 	"favorite": true, "hidden": true, "stale": true, "needs_review": true,
@@ -124,16 +107,6 @@ func (p *PreparedRestore) Settings() map[string]any {
 	// The shallow copy is sufficient for inspecting a backup. The values
 	// remain archive-owned and are never mutated during Apply.
 	return maps.Clone(p.contents.settings)
-}
-
-// Restore validates and replaces portable catalog rows and source files. The
-// caller receives the settings and decides how to apply those preferences.
-func Restore(ctx context.Context, store *catalog.Store, data []byte, opts Options) (map[string]any, error) {
-	prepared, err := PrepareRestore(data, opts.Passphrase)
-	if err != nil {
-		return nil, err
-	}
-	return prepared.Apply(ctx, store, opts)
 }
 
 // Apply replaces portable catalog rows and files using the prepared archive.

@@ -81,7 +81,7 @@ func TestSystemProxyCaptureE2E(t *testing.T) {
 	daemonCtx, interrupt := context.WithCancel(ctx)
 	terminated := make(chan error, 1)
 	go func() {
-		terminated <- runWithCapture(daemonCtx, []string{"--data-dir", root, "--mihomo-bin", mihomo, "--xray-bin", xray}, ioDiscard{}, captureAdapter)
+		terminated <- runWithAdapters(daemonCtx, []string{"--data-dir", root, "--mihomo-bin", mihomo, "--xray-bin", xray}, ioDiscard{}, captureAdapter, nil)
 	}()
 	finished := false
 	defer func() {

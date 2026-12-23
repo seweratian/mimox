@@ -10,7 +10,6 @@ import 'package:mimox/v3/v3_dns_page.dart';
 import 'package:mimox/v3/v3_dns_text.dart';
 import 'package:mimox/v3/v3_tools_page.dart';
 import 'package:mimox/v3/v3_logs_page.dart';
-import 'package:mimox/v3/v3_earth_page.dart';
 
 class _Api implements V3Api {
   final calls = <String>[];
@@ -55,12 +54,6 @@ class _Api implements V3Api {
       {'name': 'opaque', 'id': '9007199254740993'},
     ],
   });
-  @override
-  Future<String> country(String id, {bool allowDoh = false}) async {
-    calls.add('$id $allowDoh');
-    return 'US';
-  }
-
   @override
   Future<String> dnsStatus({String? nodeId}) async {
     calls.add('dns $nodeId');
@@ -168,14 +161,6 @@ void main() {
     );
     expect(c.delays.length, 4);
     expect(c.testing, isEmpty);
-  });
-  test('location uses compiled IDs and does not opt in to DoH', () async {
-    c.sessionSnapshot = snapshot();
-    expect(await c.locateNodes(['opaque', 'missing']), 1);
-    expect(api.calls.single, '9007199254740993 false');
-    expect(groupByRegion(['opaque'], c).single.id, 'US');
-    c.resetLocations();
-    expect(c.countryOf('opaque'), isNull);
   });
   test('DNS objects accept presets and block YAML, reject malformed input', () {
     for (final preset in DnsPreset.values) {

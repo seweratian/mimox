@@ -17,8 +17,7 @@
       },
       "name": "ordered library picks",
       "profileId": "2",
-      "scripts": [],
-      "xrayPlugin": true
+      "scripts": []
     },
     {
       "managed": {
@@ -37,8 +36,7 @@
       },
       "name": "solo ignores picks and borrow",
       "profileId": "3",
-      "scripts": [],
-      "xrayPlugin": true
+      "scripts": []
     }
   ]
 }

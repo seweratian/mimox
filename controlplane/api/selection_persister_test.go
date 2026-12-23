@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -84,17 +85,9 @@ func TestSelectionPersisterRejectsForeignNodeButDeletesStale(t *testing.T) {
 func TestSelectionPersisterKeepsTheFrozenNodeAcrossARefresh(t *testing.T) {
 	s, store := openPersistenceServer(t)
 	url := "https://fixture.invalid/sub"
-	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "subscription", Name: "Sub", URL: &url})
+	id, _, err := store.CreateSubscription(t.Context(), catalog.ProfileSettings{Name: "Sub", URL: &url}, catalog.FetchResult{Body: []byte(twoNodeProfileYAML)}, catalog.RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	apply := func(body string) catalog.RefreshReport {
-		t.Helper()
-		r, err := store.ApplySubscriptionContent(t.Context(), id, catalog.FetchResult{Body: []byte(body)}, catalog.RefreshOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return r
 	}
 	plan := func() session.Deployment {
 		t.Helper()
@@ -104,15 +97,18 @@ func TestSelectionPersisterKeepsTheFrozenNodeAcrossARefresh(t *testing.T) {
 		}
 		return session.Deployment{ProfileID: id, GroupOrder: p.GroupOrder, Identity: p.Identity}
 	}
-	apply(twoNodeProfileYAML)
 	dep := plan()
 	// A user patch keeps the old Beta as a stale node; a new type makes the
 	// incoming Beta a different node with its own NodeID.
-	if err := store.SetNodePatch(t.Context(), dep.Identity.NodeIDByName["Beta"], catalog.Config{"udp": true}); err != nil {
+	if err := store.PatchNode(t.Context(), dep.Identity.NodeIDByName["Beta"], catalog.NodePatch{UserPatch: &catalog.Config{"udp": true}}); err != nil {
 		t.Fatal(err)
 	}
-	report := apply(strings.Replace(twoNodeProfileYAML, "{name: Beta, type: ss, server: 1.0.0.1, port: 443, cipher: aes-128-gcm, password: p}",
-		"{name: Beta, type: trojan, server: 1.0.0.2, port: 8443, password: q}", 1))
+	renewed := strings.Replace(twoNodeProfileYAML, "{name: Beta, type: ss, server: 1.0.0.1, port: 443, cipher: aes-128-gcm, password: p}",
+		"{name: Beta, type: trojan, server: 1.0.0.2, port: 8443, password: q}", 1)
+	report, err := store.RefreshSubscription(t.Context(), id, catalogtest.Content(renewed), catalog.RefreshOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	frozen, fresh := dep.Identity.NodeIDByName["Beta"], report.Inserted[1]
 	if fresh == 0 || frozen == fresh || !slices.Contains(report.IdentityPlan.Stale, frozen) {
 		t.Fatalf("the refresh must insert a new Beta and keep %d stale: %+v", frozen, report.IdentityPlan)

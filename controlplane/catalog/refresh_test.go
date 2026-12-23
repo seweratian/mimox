@@ -19,6 +19,13 @@ func sourceBody(name string) []byte {
 	return fmt.Appendf(nil, "proxies:\n  - {name: %s, type: ss, server: fixture.invalid, port: 443, cipher: aes-128-gcm, password: fixture}\nproxy-groups:\n  - {name: Main, type: select, proxies: [%s]}\nrules: [\"MATCH,Main\"]\n", name, name)
 }
 
+// content is a subscription server that always answers with these bytes.
+type content []byte
+
+func (c content) Fetch(context.Context, FetchRequest) (FetchResult, error) {
+	return FetchResult{Body: c}, nil
+}
+
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
 	root := t.TempDir()
@@ -36,11 +43,7 @@ func openTestStore(t *testing.T) *Store {
 
 func seedRefresh(t *testing.T, s *Store, url string) (int64, RefreshReport) {
 	t.Helper()
-	id, err := s.CreateProfile(t.Context(), ProfileSettings{Kind: "subscription", Name: "Fixture", URL: &url})
-	if err != nil {
-		t.Fatal(err)
-	}
-	report, err := s.ApplySubscriptionContent(t.Context(), id, FetchResult{Body: sourceBody("Initial")}, RefreshOptions{})
+	id, report, err := s.CreateSubscription(t.Context(), ProfileSettings{Name: "Fixture", URL: &url}, FetchResult{Body: sourceBody("Initial")}, RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,14 +61,14 @@ func TestRefreshRejectsPreviousResponse(t *testing.T) {
 			return err
 		}},
 		{"source URL changes", ErrSourceChanged, func(ctx context.Context, s *Store, id int64, _ RefreshReport, raw string) error {
-			updated := raw + "/new"
-			return s.UpdateProfile(ctx, id, ProfileSettings{Kind: "subscription", Name: "Fixture", URL: &updated})
+			updated := ptr(raw + "/new")
+			return s.PatchProfile(ctx, id, ProfilePatch{URL: &updated})
 		}},
 		{"catalog epoch changes", ErrStaleEpoch, func(ctx context.Context, s *Store, _ int64, _ RefreshReport, _ string) error {
-			return s.InvalidateInFlight(ctx)
+			return s.Write(ctx, func(tx *sql.Tx) error { return BumpEpoch(ctx, tx) })
 		}},
 		{"node patch changes", ErrRevisionConflict, func(ctx context.Context, s *Store, _ int64, seed RefreshReport, _ string) error {
-			return s.SetNodePatch(ctx, seed.Inserted[0], Config{"udp": true})
+			return s.PatchNode(ctx, seed.Inserted[0], NodePatch{UserPatch: &Config{"udp": true}})
 		}},
 	} {
 		t.Run(transition.name, func(t *testing.T) {
@@ -236,7 +239,7 @@ func TestRefreshPreservesMatchedSortOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := s.ApplySubscriptionContent(ctx, id, FetchResult{Body: sourceBody("Renamed")}, RefreshOptions{})
+	report, err := s.RefreshSubscription(ctx, id, content(sourceBody("Renamed")), RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,23 +255,20 @@ func TestRefreshPreservesMatchedSortOrder(t *testing.T) {
 func TestRefreshPersistsAndUsesUpstreamID(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
-	id, err := s.CreateProfile(ctx, ProfileSettings{Kind: "local_yaml", Name: "Fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	url := "https://fixture.invalid/feed"
 	raw := func(name, host string) []byte {
 		return fmt.Appendf(nil, "proxies: [{name: %s, type: ss, server: %s, port: 443, cipher: aes-128-gcm, password: fixture, x-id: stable}]\n",
 			name, host)
 	}
-	first, err := s.ApplySubscriptionContent(ctx, id, FetchResult{Body: raw("Before", "one.invalid")}, RefreshOptions{})
+	id, first, err := s.CreateSubscription(ctx, ProfileSettings{Name: "Fixture", URL: &url}, FetchResult{Body: raw("Before", "one.invalid")}, RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	remark := "display"
-	if err := s.SetNodeRemark(ctx, first.Inserted[0], &remark); err != nil {
+	remark := ptr("display")
+	if err := s.PatchNode(ctx, first.Inserted[0], NodePatch{Remark: &remark}); err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.ApplySubscriptionContent(ctx, id, FetchResult{Body: raw("After", "two.invalid")}, RefreshOptions{})
+	second, err := s.RefreshSubscription(ctx, id, content(raw("After", "two.invalid")), RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestRefreshPersistsAndUsesUpstreamID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Nodes) != 1 || snap.Nodes[0].Remark == nil || *snap.Nodes[0].Remark != remark || snap.Nodes[0].UpstreamName != "After" {
+	if len(snap.Nodes) != 1 || snap.Nodes[0].Remark == nil || *snap.Nodes[0].Remark != *remark || snap.Nodes[0].UpstreamName != "After" {
 		t.Fatal("stable upstream identity did not retain the edited node")
 	}
 }
@@ -306,7 +306,7 @@ func TestRefreshAndDeletePreserveBorrowPicks(t *testing.T) {
 	if err := s.SetBorrowEntry(ctx, a, b, "Main", BorrowEntry{Mode: "pick", NodeIDs: []int64{first, second, third}, UserSet: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ApplySubscriptionContent(ctx, a, FetchResult{Body: sourceBody("Initial")}, RefreshOptions{}); err != nil {
+	if _, err := s.RefreshSubscription(ctx, a, content(sourceBody("Initial")), RefreshOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteProfile(ctx, c); err != nil {

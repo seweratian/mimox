@@ -17,7 +17,7 @@ func TestSelectorOptionsReturnsSelectGroupsWithoutGuessing(t *testing.T) {
 		map[string]any{"type": "select", "name": main, "proxies": []any{"vir jp", "us"}},
 		map[string]any{"type": "url-test", "name": "Auto", "proxies": []any{"vir jp", "us"}},
 	}
-	result := Result{MatchTarget: &main, Config: map[string]any{"proxy-groups": groups}}
+	result := Result{Config: map[string]any{"proxy-groups": groups}}
 	options := result.SelectorOptions()
 	if len(options) != 2 || len(options[main]) != 2 || len(options["Domestic"]) != 2 {
 		t.Fatalf("unexpected selector options: %v", options)

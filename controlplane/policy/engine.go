@@ -10,23 +10,12 @@ import (
 	"github.com/seweratian/mimox/controlplane/catalog"
 )
 
-// EngineOptions controls whether the Xray plugin and the stored choice apply.
-type EngineOptions struct {
-	DisableXray   bool
-	IgnoreChoice  bool
-	PluginIssue   string
-	PluginVersion *string
-}
-
 // EngineIssue carries a backend refusal without any node credentials.
 type EngineIssue struct {
-	Backend  string   `json:"backend"`
-	Stage    string   `json:"stage"`
-	Code     string   `json:"code"`
-	NodeID   int64    `json:"nodeId,string"`
-	Resource *string  `json:"resource"`
-	Field    *string  `json:"field"`
-	Usable   []string `json:"usable"`
+	Backend string
+	Code    string
+	NodeID  int64
+	Field   *string // the parameters Xray cannot run, when that is why
 }
 
 func deref(v *string) string {
@@ -154,17 +143,12 @@ func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 
 // UsableEngines lists the backends that can run the stored node now, in
 // the order DecideEngine considers them.
-func UsableEngines(n catalog.Node, opts EngineOptions) []string {
-	xray, _ := xrayForEdits(n)
-	return usableEngines(n.MihomoSpec != nil, xray, opts)
-}
-
-func usableEngines(mihomo bool, xray catalog.Config, opts EngineOptions) []string {
+func UsableEngines(n catalog.Node) []string {
 	usable := []string{}
-	if mihomo {
+	if n.MihomoSpec != nil {
 		usable = append(usable, "mihomo")
 	}
-	if xray != nil && !opts.DisableXray {
+	if xray, _ := xrayForEdits(n); xray != nil {
 		usable = append(usable, "xray")
 	}
 	return usable
@@ -172,48 +156,26 @@ func usableEngines(mihomo bool, xray catalog.Config, opts EngineOptions) []strin
 
 // DecideEngine chooses the backend for a stored node. A nil outbound and
 // nil issue indicate native mihomo. A non-nil issue blocks compilation.
-func DecideEngine(n catalog.Node, opts EngineOptions) (catalog.Config, *EngineIssue) {
+func DecideEngine(n catalog.Node) (catalog.Config, *EngineIssue) {
 	xray, refusedField := xrayForEdits(n)
 	mihomo := n.MihomoSpec != nil
-	usable := usableEngines(mihomo, xray, opts)
-	refuse := func(backend, stage, code string, field, resource *string) (catalog.Config, *EngineIssue) {
-		return nil, &EngineIssue{Backend: backend, Stage: stage, Code: code, NodeID: n.ID, Resource: resource, Field: field, Usable: usable}
-	}
-	onXray := func() (catalog.Config, *EngineIssue) {
-		if !opts.DisableXray {
-			return xray, nil
-		}
-		code := opts.PluginIssue
-		if code == "" {
-			code = "plugin_missing"
-		}
-		return refuse("xray", "preflight", code, nil, opts.PluginVersion)
-	}
 	if !mihomo && xray == nil {
-		return refuse("xray", "static", "no_runnable_backend", nil, nil)
+		return nil, &EngineIssue{Backend: "xray", Code: "no_runnable_backend", NodeID: n.ID}
 	}
-
-	engine := n.Engine
-	if opts.IgnoreChoice {
-		engine = "auto"
-	}
-	switch engine {
+	switch n.Engine {
 	case "mihomo":
-		if mihomo {
-			return nil, nil
+		if !mihomo {
+			return nil, &EngineIssue{Backend: "mihomo", Code: "engine_unsupported", NodeID: n.ID}
 		}
-		return refuse("mihomo", "static", "engine_unsupported", nil, nil)
+		return nil, nil
 	case "xray":
 		if xray == nil {
-			return refuse("xray", "static", "engine_unsupported", refusedField, nil)
+			return nil, &EngineIssue{Backend: "xray", Code: "engine_unsupported", NodeID: n.ID, Field: refusedField}
 		}
-		return onXray()
+		return xray, nil
 	}
-	if xray != nil {
-		preferred := engine == "auto:xray" || engine == "auto" && mapValue(n.XrayOutbound["streamSettings"])["network"] == "xhttp"
-		if !mihomo || preferred && !opts.DisableXray {
-			return onXray()
-		}
+	if !mihomo || n.Engine == "auto:xray" || n.Engine == "auto" && mapValue(n.XrayOutbound["streamSettings"])["network"] == "xhttp" {
+		return xray, nil
 	}
 	return nil, nil
 }

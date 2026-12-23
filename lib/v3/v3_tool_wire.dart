@@ -8,11 +8,9 @@ abstract interface class ToolApi {
   Future<GeoStatus> geoStatus();
   Future<GeoStatus> updateGeo({String? name});
   Future<String> dnsStatus({String? nodeId});
-  Future<String> country(String id, {bool allowDoh = false});
   Future<Map<String, V3NodeLocation>> nodeLocations();
   Future<V3NodeLocation> locateNode(
     String id, {
-    bool allowDoh = false,
     bool exitProbe = false,
     String? profileId,
     String? proxyName,

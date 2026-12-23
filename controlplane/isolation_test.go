@@ -209,13 +209,17 @@ func allowedDirectImport(source, imported string) bool {
 		return true
 	}
 	if withinPackage(imported, controlplaneModule) {
+		// Shared fixtures: any test may use them, no product code may.
+		if withinPackage(imported, controlplaneModule+"/internal/catalogtest") {
+			return strings.HasSuffix(source, "_test.go")
+		}
 		dep, _, _ := strings.Cut(strings.TrimPrefix(imported, controlplaneModule+"/"), "/")
 		switch layer {
 		case "catalog", "selectpath":
 			return dep == layer
 		case "session":
 			return dep == layer || dep == "selectpath"
-		case "archive", "policy":
+		case "archive", "policy", "internal":
 			return dep == layer || dep == "catalog"
 		case "compiler":
 			return dep == "catalog" || dep == "policy" || dep == "compiler" || dep == "selectpath"

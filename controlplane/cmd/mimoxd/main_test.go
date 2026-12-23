@@ -24,7 +24,7 @@ func TestDaemonReleasesProcessOwnershipOnShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- runWithCapture(ctx, args, io.Discard, captureAdapter) }()
+	go func() { done <- runWithAdapters(ctx, args, io.Discard, captureAdapter, nil) }()
 	startup, stopStartup := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopStartup()
 
@@ -89,7 +89,7 @@ func TestShutdownRequestEndsTheDaemonLikeSIGTERM(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- runWithCapture(t.Context(), args, io.Discard, captureAdapter) }()
+	go func() { done <- runWithAdapters(t.Context(), args, io.Discard, captureAdapter, nil) }()
 	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
 	var client *localhost.Client

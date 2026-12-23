@@ -17,8 +17,7 @@
       },
       "name": "four borrow modes",
       "profileId": "2",
-      "scripts": [],
-      "xrayPlugin": true
+      "scripts": []
     }
   ]
 }

@@ -294,13 +294,14 @@ func TestOpenStoreRecoversAnInterruptedLocalImport(t *testing.T) {
 	}
 }
 
-// Deleting or refreshing a local profile releases its raw/local-* file
+// Deleting or refreshing a profile releases its raw/local-* file
 // once nothing refers to it.
 func TestLocalSourceIsReleasedWithItsProfile(t *testing.T) {
 	root := t.TempDir()
 	s := openAt(t, root)
 	defer s.Close()
-	a, aReport, err := s.CreateLocalYAML(t.Context(), "A", []byte(localSource), RefreshOptions{})
+	url := "https://fixture.invalid/feed"
+	a, aReport, err := s.CreateSubscription(t.Context(), ProfileSettings{Name: "A", URL: &url}, FetchResult{Body: []byte(localSource)}, RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +309,7 @@ func TestLocalSourceIsReleasedWithItsProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := s.ApplySubscriptionContent(t.Context(), a, FetchResult{Body: []byte(localSource)}, RefreshOptions{})
+	report, err := s.RefreshSubscription(t.Context(), a, content(localSource), RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

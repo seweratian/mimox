@@ -118,13 +118,12 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
   @override
   Future<V3NodeLocation> locateNode(
     String id, {
-    bool allowDoh = false,
     bool exitProbe = false,
     String? profileId,
     String? proxyName,
     bool refresh = false,
   }) async {
-    calls.add(exitProbe ? 'exit:$id:$refresh' : 'geo:$id:$allowDoh');
+    calls.add(exitProbe ? 'exit:$id:$refresh' : 'geo:$id');
     if (exitProbe && holdExit) {
       final gate = Completer<void>();
       exitGates.add(gate);
@@ -145,10 +144,6 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
     return geoResponses[id] ??
         const V3NodeLocation(country: '', source: 'geoip');
   }
-
-  @override
-  Future<String> country(String id, {bool allowDoh = false}) async =>
-      (await locateNode(id, allowDoh: allowDoh)).country;
 
   @override
   Future<List<V3Profile>> profiles() async => [
@@ -257,7 +252,7 @@ void main() {
 
     expect(c.lastError, isNull);
     expect(c.policy?.nodeIds, isNotEmpty);
-    expect(api.calls, contains('geo:11:false'));
+    expect(api.calls, contains('geo:11'));
     expect(c.resolvedRegionOf('opaque-relay')?.code, 'CN');
     expect(c.locationOf('opaque-relay')?.isExit, isFalse);
     expect(api.calls.any((e) => e.startsWith('exit:')), isFalse);
@@ -465,7 +460,7 @@ void main() {
       await c.selectProfile('2');
       await pumpEventQueue();
       expect(c.countryOf('opaque-relay'), isNull);
-      expect(api.calls, contains('geo:21:false'));
+      expect(api.calls, contains('geo:21'));
     });
 
     test('a probe that ends after a switch stays with its node', () async {
@@ -493,10 +488,10 @@ void main() {
       await pumpEventQueue();
       await c.selectProfile('2');
       await pumpEventQueue();
-      expect(api.calls, isNot(contains('geo:21:false')));
+      expect(api.calls, isNot(contains('geo:21')));
       gate.complete();
       await pumpEventQueue();
-      expect(api.calls, contains('geo:21:false'));
+      expect(api.calls, contains('geo:21'));
     });
 
     test('a result the daemon dropped goes away', () async {

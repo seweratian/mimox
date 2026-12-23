@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 )
@@ -33,7 +32,7 @@ func TestRunCopiesInputAndAcceptsAsyncMain(t *testing.T) {
 		t.Fatalf("run: %v (%+v)", err, got.Error)
 	}
 	want := catalog.Config{"nested": []any{catalog.Config{"port": int64(8443)}}, "profile": "sample"}
-	if !reflect.DeepEqual(got.Config, want) || !reflect.DeepEqual(got.Logs, []string{`[warn] changed {"port":8443}`, "sample-symbol"}) {
+	if !reflect.DeepEqual(got.Config, want) {
 		t.Fatalf("unexpected result %+v", got)
 	}
 	if want := (catalog.Config{"nested": []any{catalog.Config{"port": 443}}}); !reflect.DeepEqual(config, want) {
@@ -119,36 +118,15 @@ func TestRunDisablesSourceMapFileAccess(t *testing.T) {
 	}
 }
 
-func TestRunBoundsLogsAndIsolatesRuntimes(t *testing.T) {
-	got, err := Run(t.Context(), `
-		function main(c) {
-			globalThis.leaked = true;
-			for (let i = 0; i < 500; i++) console.log("one");
-			return c;
-		}
-	`, catalog.Config{}, "sample")
-	if err != nil || got.Error != nil || len(got.Logs) != maxLogLines || got.Logs[0] != "one" {
-		t.Fatalf("unexpected line cap, %d logs: %+v, %v", len(got.Logs), got.Error, err)
-	}
-	got, err = Run(t.Context(), `
-		function main(c) {
+func TestRunIsolatesRuntimes(t *testing.T) {
+	for range 2 {
+		got, err := Run(t.Context(), `
 			if (typeof leaked !== "undefined") throw new Error("shared runtime");
-			console.log("abc", {toJSON() { console.log("recursive"); return "x"; }});
-			for (let i = 0; i < 500; i++) console.log("你".repeat(8000));
-			return c;
+			globalThis.leaked = true;
+			function main(c) { return c; }
+		`, catalog.Config{}, "sample")
+		if err != nil || got.Error != nil {
+			t.Fatalf("run: %v (%+v)", err, got.Error)
 		}
-	`, catalog.Config{}, "sample")
-	if err != nil || got.Error != nil || len(got.Logs) == 0 || got.Logs[0] != `abc "x"` {
-		t.Fatalf("unexpected bounded logs: %+v, %v", got.Error, err)
-	}
-	total := 0
-	for _, line := range got.Logs {
-		if !utf8.ValidString(line) || len(line) > maxLogLineBytes {
-			t.Fatalf("invalid or oversize log line: %d bytes", len(line))
-		}
-		total += len(line)
-	}
-	if total > maxLogBytes {
-		t.Fatalf("oversize retained logs: %d bytes", total)
 	}
 }

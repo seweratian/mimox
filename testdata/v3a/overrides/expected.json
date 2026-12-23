@@ -133,65 +133,6 @@
       "engineIssues": [],
       "error": null,
       "fixedSelections": {},
-      "frozenInput": {
-        "additions": [],
-        "appendRules": [],
-        "baseExtra": {},
-        "groups": [
-          {
-            "members": [
-              {
-                "node": 1
-              }
-            ],
-            "name": "Main",
-            "spec": {
-              "type": "select"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {
-            "port": 8088,
-            "tun": {
-              "auto-route": false
-            }
-          },
-          "allowLan": true,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": "test-only",
-          "lanUser": "synthetic",
-          "mixedPort": 8890,
-          "mode": "rule",
-          "sniffer": false,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": "Native",
-            "id": 1,
-            "spec": {
-              "name": "Native",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          }
-        ],
-        "notes": [],
-        "prependRules": [],
-        "proxyProviders": {},
-        "ruleProviders": {},
-        "rules": [
-          "MATCH,Main"
-        ]
-      },
       "groups": [
         "Main"
       ],
@@ -327,7 +268,6 @@
         ]
       },
       "planId": "2ceae745089c3a17174130b27db1655727c75a24e96308a2ec69efdbb413293d",
-      "processProblems": {},
       "rules": [
         "DOMAIN,script.invalid,DIRECT",
         "DOMAIN,visual.invalid,Main",
@@ -452,60 +392,6 @@
       "engineIssues": [],
       "error": null,
       "fixedSelections": {},
-      "frozenInput": {
-        "additions": [],
-        "appendRules": [],
-        "baseExtra": {},
-        "groups": [
-          {
-            "members": [
-              {
-                "node": 2
-              }
-            ],
-            "name": "Main",
-            "spec": {
-              "type": "select"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {},
-          "allowLan": false,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": null,
-          "lanUser": null,
-          "mixedPort": 7890,
-          "mode": "rule",
-          "sniffer": false,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": "Native",
-            "id": 2,
-            "spec": {
-              "name": "Native",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          }
-        ],
-        "notes": [],
-        "prependRules": [],
-        "proxyProviders": {},
-        "ruleProviders": {},
-        "rules": [
-          "MATCH,Main"
-        ]
-      },
       "groups": [
         "Main"
       ],
@@ -624,7 +510,6 @@
         }
       },
       "planId": "c6369e39a5cf371a31d36e63952e4212c22034528cc03e818802314c57cd8880",
-      "processProblems": {},
       "rules": [
         "DOMAIN,visual.invalid,Main",
         "MATCH,Main"

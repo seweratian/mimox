@@ -3,6 +3,7 @@ package compiler
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -24,13 +25,13 @@ func TestOverrideStorageOrder(t *testing.T) {
 			t.Fatalf("script saw rules %v, want %v", got, want)
 		}
 		config["script-ran"] = true
-		return ScriptOutcome{Config: config, Logs: []string{"recorded"}}, nil
+		return ScriptOutcome{Config: config}, nil
 	}
 	out, err := applyOverrides(context.Background(), input, overrides, "fixture", run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Config["script-ran"] != true || !reflect.DeepEqual(out.Logs[3], []string{"recorded"}) {
+	if out.Config["script-ran"] != true {
 		t.Fatalf("script result was lost: %+v", out)
 	}
 	if !reflect.DeepEqual(input, catalog.Config{"rules": []any{"MATCH,DIRECT"}}) {
@@ -115,5 +116,18 @@ tun: {enable: true, mtu: 1400}
 	}
 	if !reflect.DeepEqual(out.Notes, []string{"可视化覆写：要修改的策略组「Missing」不存在"}) {
 		t.Fatalf("unexpected visual diagnostics: %v", out.Notes)
+	}
+}
+
+// What an override asked for and did not get is a warning of the compile.
+func TestOverrideNotesAreWarnings(t *testing.T) {
+	snap := frontSnapshot(socksNode(1, "JP", false))
+	snap.Overrides = []catalog.Override{{ID: 1, Kind: "visual", Name: "mine", Content: "patchGroups: {Missing: {type: select}}\n"}}
+	r, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r.Error != nil {
+		t.Fatal(err, r.Error)
+	}
+	if want := (catalog.Issue{Layer: "覆写", Message: "可视化覆写：要修改的策略组「Missing」不存在"}); !slices.Contains(r.Warnings, want) {
+		t.Fatalf("warnings: %+v", r.Warnings)
 	}
 }

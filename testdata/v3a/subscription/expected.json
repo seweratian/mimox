@@ -183,126 +183,6 @@
       "fixedSelections": {
         "Main": "duplicate ②"
       },
-      "frozenInput": {
-        "additions": [
-          {
-            "groupName": "Main",
-            "head": true,
-            "id": 1,
-            "member": {
-              "node": 1
-            }
-          }
-        ],
-        "appendRules": [
-          "DOMAIN,last.invalid,REJECT"
-        ],
-        "baseExtra": {
-          "DNS-placeholder": false,
-          "mixed-port": 12345,
-          "x-upstream": {
-            "future-option": [
-              "a<&",
-              {
-                "x-mimox-slot": "literal",
-                "雪": true
-              }
-            ]
-          }
-        },
-        "groups": [
-          {
-            "members": [
-              {
-                "node": 9007199254740993
-              },
-              {
-                "group": "Fallback"
-              }
-            ],
-            "name": "Main",
-            "spec": {
-              "type": "select"
-            }
-          },
-          {
-            "members": [
-              {
-                "builtin": "DIRECT"
-              }
-            ],
-            "name": "Fallback",
-            "spec": {
-              "type": "select"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {},
-          "allowLan": false,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": null,
-          "lanUser": null,
-          "mixedPort": 7890,
-          "mode": "rule",
-          "sniffer": true,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": " duplicate ",
-            "id": 9007199254740993,
-            "spec": {
-              "name": "original",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http",
-              "udp": false,
-              "x-inline": "retained"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          },
-          {
-            "displayName": "duplicate",
-            "id": 1,
-            "spec": {
-              "name": "duplicate",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          }
-        ],
-        "notes": [],
-        "prependRules": [
-          "DOMAIN,first.invalid,DIRECT"
-        ],
-        "proxyProviders": {
-          "native": {
-            "path": "./synthetic/native.yaml",
-            "type": "file"
-          }
-        },
-        "ruleProviders": {
-          "local": {
-            "behavior": "classical",
-            "path": "./synthetic/local.yaml",
-            "type": "file"
-          }
-        },
-        "rules": [
-          "RULE-SET,local,Main",
-          "MATCH,Main"
-        ]
-      },
       "groups": [
         "Main",
         "Fallback"
@@ -490,7 +370,6 @@
         }
       },
       "planId": "1de4a981c7d326e4d0740fd26b68b1be1bb62c8fa5e92309677d7616f9120a98",
-      "processProblems": {},
       "rules": [
         "DOMAIN,first.invalid,DIRECT",
         "RULE-SET,local,Main",

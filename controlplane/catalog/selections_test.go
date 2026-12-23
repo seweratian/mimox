@@ -119,7 +119,7 @@ func TestWriteSelection(t *testing.T) {
 		t.Fatalf("missing profile = %v", err)
 	}
 	epoch, _ := s.Epoch(ctx)
-	if err := s.InvalidateInFlight(ctx); err != nil {
+	if err := s.Write(ctx, func(tx *sql.Tx) error { return BumpEpoch(ctx, tx) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.WriteSelection(ctx, profile, "Main", epoch, direct); !errors.Is(err, ErrEpochMismatch) {
@@ -157,10 +157,7 @@ func ptr[T any](v T) *T { return &v }
 func TestRefreshKeepsValidSelections(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
-	id, err := s.CreateProfile(ctx, ProfileSettings{Kind: "local_yaml", Name: "Fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	url := "https://fixture.invalid/feed"
 	body := func(names ...string) []byte {
 		out := "proxies:\n"
 		for _, n := range names {
@@ -175,7 +172,7 @@ proxy-groups:
 rules: [MATCH,Main]
 `)
 	}
-	first, err := s.ApplySubscriptionContent(ctx, id, FetchResult{Body: body("A", "B")}, RefreshOptions{})
+	id, first, err := s.CreateSubscription(ctx, ProfileSettings{Name: "Fixture", URL: &url}, FetchResult{Body: body("A", "B")}, RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +187,7 @@ rules: [MATCH,Main]
 			t.Fatalf("%s: %v", group, err)
 		}
 	}
-	if _, err := s.ApplySubscriptionContent(ctx, id, FetchResult{Body: body("C", "B", "A")}, RefreshOptions{}); err != nil {
+	if _, err := s.RefreshSubscription(ctx, id, content(body("C", "B", "A")), RefreshOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := stored(t, s, id); !reflect.DeepEqual(got, want) {

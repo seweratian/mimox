@@ -38,16 +38,28 @@ func newStore(t *testing.T) *catalog.Store {
 
 func seed(t *testing.T, store *catalog.Store, url string, auto bool) int64 {
 	t.Helper()
-	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "subscription", Name: "Synthetic", URL: &url, AutoUpdate: auto})
-	if err != nil {
-		t.Fatal(err)
-	}
 	minutes := int64(1)
-	_, err = store.ApplySubscriptionContent(t.Context(), id, catalog.FetchResult{Body: []byte(fixtureYAML("Initial")), IntervalMinutes: &minutes}, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	id, _, err := store.CreateSubscription(t.Context(), catalog.ProfileSettings{Name: "Synthetic", URL: &url, AutoUpdate: auto},
+		catalog.FetchResult{Body: []byte(fixtureYAML("Initial")), IntervalMinutes: &minutes}, catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// viaProxy makes the subscription update through the running proxy.
+func viaProxy(t *testing.T, store *catalog.Store, id int64) {
+	t.Helper()
+	on := true
+	if err := store.PatchProfile(t.Context(), id, catalog.ProfilePatch{UseProxyUpdate: &on}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func refreshStatus(t *testing.T, store *catalog.Store, id int64) (catalog.RefreshStatus, error) {
+	t.Helper()
+	d, err := store.Detail(t.Context(), id)
+	return d.Refresh, err
 }
 
 func events(t *testing.T, store *catalog.Store, refresh func(context.Context, int64, *catalog.ScheduledRefresh) (catalog.RefreshReport, error)) (chan time.Time, context.CancelFunc, <-chan struct{}) {
@@ -127,7 +139,7 @@ func TestTickRefreshesDueAutomaticSubscriptionsOnly(t *testing.T) {
 	if names[manual] != "Initial" || names[auto] != "Fresh" {
 		t.Fatalf("node names after tick = %v", names)
 	}
-	status, err := store.SubscriptionRefreshStatus(t.Context(), auto)
+	status, err := refreshStatus(t, store, auto)
 	if err != nil || status.LastAttemptAt == nil || status.LastError != "" || status.PendingDeployment != "deployment-1" {
 		t.Fatalf("refresh status = %+v, %v", status, err)
 	}
@@ -185,36 +197,31 @@ func TestAutomaticProxyFailureRecordsSafeStatusAndDelaysRetry(t *testing.T) {
 	}))
 	defer feed.Close()
 	store := newStore(t)
-	url := feed.URL
-	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{
-		Kind: "subscription", Name: "Synthetic", URL: &url, AutoUpdate: true, UseProxyUpdate: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := seed(t, store, feed.URL, true)
+	viaProxy(t, store, id)
 	results := make(chan error, 1)
 	ticks, _, _ := events(t, store, func(ctx context.Context, id int64, sched *catalog.ScheduledRefresh) (catalog.RefreshReport, error) {
 		r, err := store.RefreshSubscription(ctx, id, nil, catalog.RefreshOptions{Scheduled: sched, RequireProxy: true})
 		results <- err
 		return r, err
 	})
-	now := time.Now()
+	now := time.Now().Add(2 * time.Minute)
 	ticks <- now
 	if err := outcome(t, results); !errors.Is(err, catalog.ErrRefreshProxyUnavailable) {
 		t.Fatalf("proxy failure = %v", err)
 	}
-	status, err := store.SubscriptionRefreshStatus(t.Context(), id)
-	if err != nil || status.LastError != "ProxyUnavailable" || status.LastAttemptAt == nil || status.LastUpdatedAt != nil {
+	status, err := refreshStatus(t, store, id)
+	if err != nil || status.LastError != "ProxyUnavailable" || status.LastAttemptAt == nil {
 		t.Fatalf("proxy failure status = %+v, %v", status, err)
 	}
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("direct HTTP requests = %d, want 0", n)
 	}
-	if due, err := store.DueSubscriptions(t.Context(), now.Add(time.Minute), 64); err != nil || len(due) != 0 {
+	if due, err := store.DueSubscriptions(t.Context(), now.Add(30*time.Second), 64); err != nil || len(due) != 0 {
 		t.Fatalf("immediate retry scan = %+v, %v", due, err)
 	}
-	if due, err := store.DueSubscriptions(t.Context(), now.Add(25*time.Hour), 64); err != nil || len(due) != 1 || due[0].ProfileID != id {
-		t.Fatalf("default interval retry scan = %+v, %v", due, err)
+	if due, err := store.DueSubscriptions(t.Context(), now.Add(2*time.Minute), 64); err != nil || len(due) != 1 || due[0].ProfileID != id {
+		t.Fatalf("later retry scan = %+v, %v", due, err)
 	}
 }
 
@@ -234,11 +241,7 @@ func TestAutomaticProxyResponseCannotCommitAfterRouteChanges(t *testing.T) {
 	store := newStore(t)
 	url := "http://subscription.invalid/synthetic"
 	id := seed(t, store, url, true)
-	if err := store.UpdateProfile(t.Context(), id, catalog.ProfileSettings{
-		Kind: "subscription", Name: "Synthetic", URL: &url, AutoUpdate: true, UseProxyUpdate: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	viaProxy(t, store, id)
 	var active atomic.Bool
 	active.Store(true)
 	results := make(chan error, 1)
@@ -262,7 +265,7 @@ func TestAutomaticProxyResponseCannotCommitAfterRouteChanges(t *testing.T) {
 	if err := outcome(t, results); !errors.Is(err, catalog.ErrRefreshProxyChanged) {
 		t.Fatalf("changed proxy result = %v", err)
 	}
-	status, err := store.SubscriptionRefreshStatus(t.Context(), id)
+	status, err := refreshStatus(t, store, id)
 	if err != nil || status.LastError != "ProxyChanged" {
 		t.Fatalf("proxy change status = %+v, %v", status, err)
 	}
@@ -340,7 +343,11 @@ func TestAutomaticResponseCannotOverwriteRestoredCatalog(t *testing.T) {
 	})
 	ticks <- time.Now().Add(2 * time.Minute)
 	wait(t, entered)
-	if _, err := archive.Restore(t.Context(), store, backup, archive.Options{}); err != nil {
+	prepared, err := archive.PrepareRestore(backup, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepared.Apply(t.Context(), store, archive.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -351,7 +358,7 @@ func TestAutomaticResponseCannotOverwriteRestoredCatalog(t *testing.T) {
 	if err != nil || len(snap.Nodes) != 1 || snap.Nodes[0].UpstreamName != "Initial" {
 		t.Fatalf("restored data was altered: %+v, %v", snap.Nodes, err)
 	}
-	status, err := store.SubscriptionRefreshStatus(t.Context(), id)
+	status, err := refreshStatus(t, store, id)
 	if err != nil || status.LastError != "" || status.LastAttemptAt != nil {
 		t.Fatalf("stale request altered restored telemetry: %+v, %v", status, err)
 	}

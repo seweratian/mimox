@@ -1,4 +1,4 @@
-package compiler_test
+package compiler
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
-	"github.com/seweratian/mimox/controlplane/compiler"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 )
 
 func TestData02DartRefresh(t *testing.T) {
@@ -82,7 +82,7 @@ func TestData02DartRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := store.ApplySubscriptionContent(ctx, expected.ProfileID, catalog.FetchResult{Body: body}, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	report, err := store.RefreshSubscription(ctx, expected.ProfileID, catalogtest.Content(body), catalog.RefreshOptions{Validate: ValidateSource})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestData02DartRefresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := compiler.Compile(ctx, snap, compiler.Options{})
+		result, err := Compile(ctx, snap, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +167,7 @@ func readProjection(ctx context.Context, tx *sql.Tx, query string) ([]any, error
 			return nil, err
 		}
 		var row any
-		if err := compiler.DecodeJSON([]byte(raw), &row); err != nil {
+		if err := DecodeJSON([]byte(raw), &row); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
@@ -183,10 +183,10 @@ func sameGolden(t *testing.T, field string, got, want any) {
 			t.Fatal(err)
 		}
 		var decoded any
-		if err := compiler.DecodeJSON(data, &decoded); err != nil {
+		if err := DecodeJSON(data, &decoded); err != nil {
 			t.Fatal(err)
 		}
-		canonical, err := compiler.CanonicalJSON(decoded)
+		canonical, err := CanonicalJSON(decoded)
 		if err != nil {
 			t.Fatal(err)
 		}

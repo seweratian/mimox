@@ -42,7 +42,7 @@ func TestHangupReconcilesWithoutRestart(t *testing.T) {
 	dir := t.TempDir()
 	done := make(chan error, 1)
 	go func() {
-		done <- runWithCapture(ctx, []string{"--data-dir", dir, "--listen", "127.0.0.1:0"}, io.Discard, capture)
+		done <- runWithAdapters(ctx, []string{"--data-dir", dir, "--listen", "127.0.0.1:0"}, io.Discard, capture, nil)
 	}()
 	deadline := time.After(10 * time.Second)
 	waitFor := func(n int64) {

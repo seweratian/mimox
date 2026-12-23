@@ -13,6 +13,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -85,10 +86,7 @@ func newReconnectRig(t *testing.T) *reconnectRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "local_yaml", Name: "router"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := catalogtest.LocalYAML(t, store, "router")
 	return &reconnectRig{t: t, dir: dir, store: store, engine: &reconnectEngine{}, profile: id}
 }
 
@@ -183,9 +181,7 @@ func TestAutoReconnectNeverCrossesACatalogChange(t *testing.T) {
 	rig := newReconnectRig(t)
 	next, log := rig.reboot(func(*session.Coordinator) {
 		// A restore in between moves the catalog epoch.
-		if err := rig.store.InvalidateInFlight(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		catalogtest.BumpEpoch(t, rig.store)
 	})
 	if rig.status(next) != session.Idle || !strings.Contains(log, "profiles changed") || rig.engine.started() != 1 {
 		t.Fatalf("reconnected across a restore: %s, log %q", rig.status(next), log)

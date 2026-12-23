@@ -129,14 +129,16 @@ key C:\\secret.key
     expect(res.text, isNot(contains('<ca>')));
   });
 
-  test('extractOvpnFromZip extracts nested 4-file OpenVPN folder cleanly', () {
-    final arch = Archive();
-    void add(String name, String body) {
-      final bytes = utf8.encode(body);
-      arch.addFile(ArchiveFile(name, bytes.length, bytes));
-    }
+  test(
+    'extractImportBundleFromZip extracts nested 4-file OpenVPN folder cleanly',
+    () {
+      final arch = Archive();
+      void add(String name, String body) {
+        final bytes = utf8.encode(body);
+        arch.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
 
-    add('myvpn/client.ovpn', '''
+      add('myvpn/client.ovpn', '''
 client
 dev tun
 remote vpn.example.invalid 1194
@@ -144,21 +146,22 @@ ca ca.crt
 cert client.crt
 key client.key
 ''');
-    add('myvpn/ca.crt', _ca);
-    add('myvpn/client.crt', _cert);
-    add('myvpn/client.key', _key);
+      add('myvpn/ca.crt', _ca);
+      add('myvpn/client.crt', _cert);
+      add('myvpn/client.key', _key);
 
-    final zipBytes = ZipEncoder().encode(arch);
-    final bundles = extractOvpnFromZip(zipBytes);
-    expect(bundles, hasLength(1));
-    expect(bundles.single.name, 'client.ovpn');
-    expect(bundles.single.missing, isEmpty);
-    expect(bundles.single.text, contains('<ca>\n$_ca\n</ca>'));
-    expect(bundles.single.text, contains('<cert>\n$_cert\n</cert>'));
-    expect(bundles.single.text, contains('<key>\n$_key\n</key>'));
-  });
+      final zipBytes = ZipEncoder().encode(arch);
+      final bundles = extractImportBundleFromZip(zipBytes).items;
+      expect(bundles, hasLength(1));
+      expect(bundles.single.name, 'client.ovpn');
+      expect(bundles.single.missing, isEmpty);
+      expect(bundles.single.text, contains('<ca>\n$_ca\n</ca>'));
+      expect(bundles.single.text, contains('<cert>\n$_cert\n</cert>'));
+      expect(bundles.single.text, contains('<key>\n$_key\n</key>'));
+    },
+  );
 
-  test('loadOvpnFromDirectory and loadOvpnWithSiblings resolve 4-file folder on disk', () async {
+  test('loadImportBundleFromDirectory and loadOvpnWithSiblings resolve 4-file folder on disk', () async {
     final dir = await Directory.systemTemp.createTemp('mimox_ovpn_test_');
     addTearDown(() => dir.delete(recursive: true));
     final ovpnFile = File('${dir.path}${Platform.pathSeparator}office.ovpn');
@@ -176,7 +179,7 @@ key client.key
     await File('${dir.path}${Platform.pathSeparator}client.key')
         .writeAsString(_key);
 
-    final fromDir = await loadOvpnFromDirectory(dir);
+    final fromDir = (await loadImportBundleFromDirectory(dir)).items;
     expect(fromDir, hasLength(1));
     expect(fromDir.single.missing, isEmpty);
     expect(fromDir.single.text, contains('<ca>\n$_ca\n</ca>'));

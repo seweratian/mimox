@@ -53,11 +53,8 @@ func phase3Profile(t *testing.T, rawYAML string) (*catalog.Store, int64) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	profileID, err := store.CreateProfile(ctx, catalog.ProfileSettings{Kind: "local_yaml", Name: "phase3-live"})
+	profileID, _, err := store.CreateLocalYAML(ctx, "phase3-live", []byte(rawYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.ApplySubscriptionContent(ctx, profileID, catalog.FetchResult{Body: []byte(rawYAML)}, catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
 		t.Fatal(err)
 	}
 	return store, profileID

@@ -15,17 +15,15 @@ import (
 // replay a recorded result without executing the script.
 type ScriptRunner func(ctx context.Context, script string, config catalog.Config, profileName string) (ScriptOutcome, error)
 
-// ScriptOutcome contains the config, log lines and failure reported by a script.
+// ScriptOutcome contains the config or the failure a script reported.
 type ScriptOutcome struct {
-	Config catalog.Config `json:"config"`
-	Logs   []string       `json:"logs"`
-	Error  *string        `json:"error"`
+	Config catalog.Config
+	Error  *string
 }
 
 // OverrideResult is the candidate after all overrides, before managed fields.
 type OverrideResult struct {
 	Config catalog.Config
-	Logs   map[int64][]string
 	Notes  []string
 }
 
@@ -49,7 +47,7 @@ func applyOverrides(ctx context.Context, config catalog.Config, items []catalog.
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	out := OverrideResult{Config: copyOverrideConfig(config), Logs: map[int64][]string{}, Notes: []string{}}
+	out := OverrideResult{Config: copyOverrideConfig(config)}
 	for _, item := range sorted {
 		if err := ctx.Err(); err != nil {
 			return OverrideResult{}, err
@@ -87,7 +85,6 @@ func (out *OverrideResult) apply(ctx context.Context, item catalog.Override, pro
 		if result.Config == nil {
 			return errors.New("脚本没有返回配置")
 		}
-		out.Logs[item.ID] = slices.Clone(result.Logs)
 		out.Config = copyOverrideConfig(result.Config)
 		return nil
 	}

@@ -1,15 +1,16 @@
-package compiler_test
+package compiler
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
-	"github.com/seweratian/mimox/controlplane/compiler"
 )
 
 func readJSON(t *testing.T, path string, into any) {
@@ -18,7 +19,7 @@ func readJSON(t *testing.T, path string, into any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := compiler.DecodeJSON(data, into); err != nil {
+	if err := DecodeJSON(data, into); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -41,11 +42,10 @@ func TestDartGoldens(t *testing.T) {
 		t.Run(dir.Name(), func(t *testing.T) {
 			var args struct {
 				Cases []struct {
-					Name       string
-					ProfileID  int64 `json:"profileId,string"`
-					Managed    compiler.ManagedSettings
-					XrayPlugin *bool
-					Scripts    []compiler.ScriptRecord
+					Name      string
+					ProfileID int64 `json:"profileId,string"`
+					Managed   ManagedSettings
+					Scripts   []scriptRecord
 				}
 			}
 			var expected struct{ Cases []map[string]any }
@@ -57,30 +57,16 @@ func TestDartGoldens(t *testing.T) {
 			for idx, c := range args.Cases {
 				t.Run(c.Name, func(t *testing.T) {
 					ctx := context.Background()
-					snap, err := catalog.Load(ctx, filepath.Join(path, "catalog.db"), c.ProfileID)
+					snap := goldenSnapshot(t, filepath.Join(path, "catalog.db"), c.ProfileID)
+					tape := replay{records: c.Scripts}
+					out, err := Compile(ctx, snap, Options{Managed: &c.Managed, Script: tape.run})
 					if err != nil {
 						t.Fatal(err)
 					}
-					tape := compiler.NewReplay(c.Scripts)
-					out, err := compiler.Compile(ctx, snap, compiler.Options{
-						Managed:    &c.Managed,
-						XrayPlugin: c.XrayPlugin,
-						Script:     tape.Run,
-					})
-					if err != nil {
-						t.Fatal(err)
+					if tape.next != len(c.Scripts) {
+						t.Fatalf("ran %d of %d recorded scripts", tape.next, len(c.Scripts))
 					}
-					if err := tape.Finish(); err != nil {
-						t.Fatal(err)
-					}
-					data, err := json.Marshal(out)
-					if err != nil {
-						t.Fatal(err)
-					}
-					var got map[string]any
-					if err := compiler.DecodeJSON(data, &got); err != nil {
-						t.Fatal(err)
-					}
+					got := goldenResult(t, out)
 					got["name"] = c.Name
 					want := expected.Cases[idx]
 					for field, value := range want {
@@ -102,4 +88,87 @@ func TestDartGoldens(t *testing.T) {
 	if count != 5 {
 		t.Fatalf("expected five fixture directories, got %d", count)
 	}
+}
+
+// goldenSnapshot reads a frozen catalog as an upgraded install does: from a
+// copy the store has opened.
+func goldenSnapshot(t *testing.T, path string, profileID int64) catalog.Snapshot {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	copied := filepath.Join(dir, "catalog.db")
+	if err := os.WriteFile(copied, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := catalog.OpenStore(t.Context(), copied, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	snap, err := store.Snapshot(t.Context(), profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+// goldenResult is out in the shape of the recorded results: each group's
+// member name, with fixed choices listed again.
+func goldenResult(t *testing.T, out Result) map[string]any {
+	t.Helper()
+	selections, fixed := map[string]string{}, map[string]string{}
+	for group, intent := range out.Selections {
+		selections[group] = intent.Member
+		if intent.Fixed {
+			fixed[group] = intent.Member
+		}
+	}
+	issues := []map[string]any{}
+	for _, e := range out.EngineIssues {
+		issues = append(issues, map[string]any{"backend": e.Backend, "code": e.Code, "nodeId": strconv.FormatInt(e.NodeID, 10), "field": e.Field})
+	}
+	data, err := json.Marshal(map[string]any{
+		"planId": out.PlanID, "plan": out.Plan, "bindings": out.Bindings, "unbound": out.Unbound, "config": out.Config,
+		"layer": out.Layer, "error": out.Error, "nodes": out.Nodes, "groups": out.Groups, "rules": out.Rules,
+		"selections": selections, "fixedSelections": fixed, "warnings": out.Warnings, "engineIssues": issues,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := DecodeJSON(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// scriptRecord is one recorded script call: what it was given and returned.
+type scriptRecord struct {
+	InputDigest string
+	Config      catalog.Config
+}
+
+// replay answers script calls from their records, in order.
+type replay struct {
+	records []scriptRecord
+	next    int
+}
+
+func (r *replay) run(_ context.Context, js string, config catalog.Config, profileName string) (ScriptOutcome, error) {
+	if r.next == len(r.records) {
+		return ScriptOutcome{}, errors.New("no recorded call")
+	}
+	input, err := digest(catalog.Config{"js": js, "config": config, "profile": profileName})
+	if err != nil {
+		return ScriptOutcome{}, err
+	}
+	record := r.records[r.next]
+	if input != record.InputDigest {
+		return ScriptOutcome{}, errors.New("the input differs from the recording")
+	}
+	r.next++
+	return ScriptOutcome{Config: record.Config}, nil
 }

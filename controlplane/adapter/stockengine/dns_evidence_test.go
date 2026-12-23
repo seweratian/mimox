@@ -227,7 +227,7 @@ func evidenceScenarios() []evidenceScenario {
 		return "proxies:\n" + evidenceFront + evidenceNodeSpec("Landing", "land.mimox.test", landingExtra) + dns + evidenceGroups
 	}
 	patchDialer := func(t *testing.T, s *catalog.Store, _ int64, nodes map[string]int64, _ [2]int) int64 {
-		if err := s.SetNodePatch(t.Context(), nodes["Landing"], catalog.Config{"dialer-proxy": "Front"}); err != nil {
+		if err := s.PatchNode(t.Context(), nodes["Landing"], catalog.NodePatch{UserPatch: &catalog.Config{"dialer-proxy": "Front"}}); err != nil {
 			t.Fatal(err)
 		}
 		return 0
@@ -387,7 +387,6 @@ func runEvidence(t *testing.T, mihomo string, sc evidenceScenario) evidence {
 	for _, w := range compiled.Warnings {
 		ev.Layer2.Warnings = append(ev.Layer2.Warnings, w.Layer+": "+w.Message)
 	}
-	ev.Layer2.Warnings = append(ev.Layer2.Warnings, compiled.OverrideNotes...)
 	if compiled.Error != nil {
 		ev.Layer2.CompileError = compiled.Error
 		return ev

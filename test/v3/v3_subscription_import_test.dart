@@ -105,7 +105,6 @@ class _Api implements V3Api {
   @override
   Future<V3NodeLocation> locateNode(
     String id, {
-    bool allowDoh = false,
     bool exitProbe = false,
     String? profileId,
     String? proxyName,

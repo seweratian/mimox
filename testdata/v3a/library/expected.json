@@ -143,113 +143,6 @@
       "engineIssues": [],
       "error": null,
       "fixedSelections": {},
-      "frozenInput": {
-        "additions": [],
-        "appendRules": [],
-        "baseExtra": {},
-        "groups": [
-          {
-            "members": [
-              {
-                "group": "自动选择"
-              },
-              {
-                "group": "故障转移"
-              },
-              {
-                "node": 2
-              },
-              {
-                "node": 1
-              },
-              {
-                "builtin": "DIRECT"
-              }
-            ],
-            "name": "节点选择",
-            "spec": {
-              "type": "select"
-            }
-          },
-          {
-            "members": [
-              {
-                "node": 1
-              }
-            ],
-            "name": "自动选择",
-            "spec": {
-              "interval": 300,
-              "lazy": true,
-              "tolerance": 50,
-              "type": "url-test",
-              "url": "https://www.gstatic.com/generate_204"
-            }
-          },
-          {
-            "members": [
-              {
-                "node": 1
-              }
-            ],
-            "name": "故障转移",
-            "spec": {
-              "interval": 300,
-              "type": "fallback",
-              "url": "https://www.gstatic.com/generate_204"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {},
-          "allowLan": false,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": null,
-          "lanUser": null,
-          "mixedPort": 7890,
-          "mode": "rule",
-          "sniffer": false,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": "Picked own",
-            "id": 2,
-            "spec": {
-              "name": "Picked own",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": true,
-            "unavailable": null,
-            "xray": null
-          },
-          {
-            "displayName": "Picked subscription",
-            "id": 1,
-            "spec": {
-              "name": "Picked subscription",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          }
-        ],
-        "notes": [],
-        "prependRules": [],
-        "proxyProviders": {},
-        "ruleProviders": {},
-        "rules": [
-          "MATCH,节点选择"
-        ]
-      },
       "groups": [
         "节点选择",
         "自动选择",
@@ -400,7 +293,6 @@
         }
       },
       "planId": "4f0652cbab1aaedb743ac5896c2bab5f889f5a1e992157643fb138f0a8ef8d49",
-      "processProblems": {},
       "rules": [
         "MATCH,节点选择"
       ],
@@ -552,105 +444,6 @@
       "engineIssues": [],
       "error": null,
       "fixedSelections": {},
-      "frozenInput": {
-        "additions": [],
-        "appendRules": [],
-        "baseExtra": {},
-        "groups": [
-          {
-            "members": [
-              {
-                "group": "自动选择"
-              },
-              {
-                "group": "故障转移"
-              },
-              {
-                "node": 4
-              },
-              {
-                "builtin": "DIRECT"
-              }
-            ],
-            "name": "节点选择",
-            "spec": {
-              "type": "select"
-            }
-          },
-          {
-            "members": [
-              {
-                "node": 4
-              }
-            ],
-            "name": "自动选择",
-            "spec": {
-              "interval": 300,
-              "lazy": true,
-              "tolerance": 50,
-              "type": "url-test",
-              "url": "https://www.gstatic.com/generate_204"
-            }
-          },
-          {
-            "members": [
-              {
-                "node": 4
-              }
-            ],
-            "name": "故障转移",
-            "spec": {
-              "interval": 300,
-              "type": "fallback",
-              "url": "https://www.gstatic.com/generate_204"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {},
-          "allowLan": false,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": null,
-          "lanUser": null,
-          "mixedPort": 7890,
-          "mode": "rule",
-          "sniffer": false,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": "Solo own",
-            "id": 4,
-            "spec": {
-              "name": "Solo own",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          }
-        ],
-        "notes": [],
-        "prependRules": [],
-        "proxyProviders": {},
-        "ruleProviders": {},
-        "rules": [
-          "GEOSITE,private,DIRECT",
-          "GEOIP,private,DIRECT,no-resolve",
-          "DOMAIN-SUFFIX,google.cn,节点选择",
-          "DOMAIN-SUFFIX,g.cn,节点选择",
-          "GEOSITE,google,节点选择",
-          "GEOSITE,geolocation-!cn,节点选择",
-          "GEOSITE,cn,DIRECT",
-          "GEOIP,cn,DIRECT",
-          "MATCH,节点选择"
-        ]
-      },
       "groups": [
         "节点选择",
         "自动选择",
@@ -801,7 +594,6 @@
         }
       },
       "planId": "9e3023ef50e3e80029f1ff1d2d578aeaf5f2c45e2b8ad492a5f9ebfe74da10d5",
-      "processProblems": {},
       "rules": [
         "GEOSITE,private,DIRECT",
         "GEOIP,private,DIRECT,no-resolve",

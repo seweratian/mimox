@@ -17,8 +17,7 @@
       },
       "name": "ordered subscription",
       "profileId": "1",
-      "scripts": [],
-      "xrayPlugin": true
+      "scripts": []
     }
   ]
 }
