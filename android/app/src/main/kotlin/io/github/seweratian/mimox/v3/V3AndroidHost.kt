@@ -71,7 +71,7 @@ interface V3Platform {
         throw V3HostException("NotWired", "probe unavailable")
     }
     fun nativeSetMode(mode: String): String?
-    fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String?
+    fun nativeValidate(homeDir: String, configPath: String): String?
     fun establishTun(configPath: String): V3EstablishedTun?
     fun prepareCoreStart(controllerSocket: String, initialDns: String)
     fun nativeStart(
@@ -80,7 +80,6 @@ interface V3Platform {
         tunFd: Int,
         controllerSocket: String,
         secret: String,
-        xrayBin: String,
     ): String?
 
     fun nativeStop()
@@ -229,8 +228,8 @@ class V3AndroidHost(
 
     override fun validate(request: String) {
         val req = V3StartRequest.parse(request)
-        val xrayBin = resolveXrayBin(req.xrayPath)
         if (!req.xrayPath.isNullOrBlank()) {
+            val xrayBin = platform.defaultXrayBinary()
             if (xrayBin.isBlank()) {
                 throw V3HostException("XrayMissing", "libxray.so is not available or not executable")
             }
@@ -240,7 +239,7 @@ class V3AndroidHost(
             }
         }
         val err = try {
-            platform.nativeValidate(req.homeDir, req.configPath, xrayBin)
+            platform.nativeValidate(req.homeDir, req.configPath)
         } catch (e: UnsatisfiedLinkError) {
             throw V3HostException("ValidateFailed", "native core unavailable: ${e.message}")
         }
@@ -286,7 +285,7 @@ class V3AndroidHost(
             throw V3HostException("PermissionDenied", "VPN permission is not granted")
         }
         val needsXray = !req.xrayPath.isNullOrBlank()
-        val xrayBin = resolveXrayBin(req.xrayPath)
+        val xrayBin = platform.defaultXrayBinary()
         if (needsXray && xrayBin.isBlank()) {
             throw V3HostException("XrayMissing", "libxray.so is not available or not executable")
         }
@@ -378,7 +377,6 @@ class V3AndroidHost(
                 fd,
                 req.controllerSocket,
                 req.secret,
-                xrayBin,
             )
         }
         when (outcome) {
@@ -466,13 +464,6 @@ class V3AndroidHost(
     }
 
     private data class Quad(val first: V3HostState, val second: Boolean)
-
-    private fun resolveXrayBin(xrayPath: String?): String {
-        if (!xrayPath.isNullOrBlank() && !xrayPath.endsWith(".json", ignoreCase = true)) {
-            return xrayPath
-        }
-        return platform.defaultXrayBinary()
-    }
 
     /**
      * Best-effort UI notification. It reports state and holds no resource, so

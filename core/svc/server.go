@@ -90,17 +90,12 @@ type Proxifier interface {
 type ConnLister interface{ Conns() []Conn }
 
 // Engine runs a config. The real one is core/engine with TUN allowed.
-// A Reload error that wraps ErrEngineStopped means the engine could not
-// go back to the config it ran and stopped.
+// After a failed Reload it still runs the config it had.
 type Engine interface {
 	Start(cfg []byte) error
 	Reload(cfg []byte) error
 	Stop()
 }
-
-// ErrEngineStopped marks a Reload failure after which the engine no
-// longer runs.
-var ErrEngineStopped = errors.New("engine stopped")
 
 // Version of the pipe protocol.
 const Version = "6"
@@ -116,10 +111,8 @@ type Handler struct {
 	Proxy Proxifier
 	// Probe checks that the user core still answers on the run's SOCKS5
 	// port with the run's account (watchdog). Nil: a SOCKS5 handshake
-	// (defaultProbe), or Dial when that is set. Tests replace them.
+	// (defaultProbe).
 	Probe func(req TunRequest) error
-	// Dial only connects to the port (older tests).
-	Dial func(port int) error
 	// WatchEvery: how often the watchdog probes (default 2 s).
 	WatchEvery time.Duration
 	// Snapshot lists running processes for rules with Children (nil: not
@@ -277,7 +270,7 @@ func (h *Handler) Handle(r Request) Response {
 			return resp(err)
 		}
 		if h.req != nil {
-			err = h.reloadLocked(cfg, "start")
+			err = h.Engine.Reload(cfg)
 		} else {
 			err = h.Engine.Start(cfg)
 		}
@@ -302,7 +295,7 @@ func (h *Handler) Handle(r Request) Response {
 		if err != nil {
 			return resp(err)
 		}
-		if err := h.reloadLocked(cfg, "rules"); err != nil {
+		if err := h.Engine.Reload(cfg); err != nil {
 			return resp(err)
 		}
 		h.req = &next
@@ -411,17 +404,6 @@ func (h *Handler) stopLocked(why string) {
 	h.childReload = ""
 }
 
-// reloadLocked hands the running TUN a new config. When the engine
-// stopped instead of going back to its previous config, the run ends here
-// too: nothing may go on reporting a TUN that no longer exists.
-func (h *Handler) reloadLocked(cfg []byte, why string) error {
-	err := h.Engine.Reload(cfg)
-	if errors.Is(err, ErrEngineStopped) {
-		h.stopLocked(fmt.Sprintf("%s: the reload failed and the core stopped: %v", why, err))
-	}
-	return err
-}
-
 // watchChildren follows the programs that rules with Children start
 // (SPEC §6.5.4): when they change, the TUN config is rebuilt with their
 // paths after the rule (a reload keeps the TUN and its connections).
@@ -463,12 +445,10 @@ func (h *Handler) watchChildren() {
 		}
 		cfg, err := BuildTunConfig(next)
 		if err == nil {
-			err = h.reloadLocked(cfg, "child programs changed")
+			err = h.Engine.Reload(cfg)
 		}
-		switch {
-		case err == nil:
-			h.childReload = ""
-		case h.req != nil: // still running: on the rules it had
+		h.childReload = ""
+		if err != nil { // still running, on the rules it had
 			h.childReload = err.Error()
 		}
 	})
@@ -500,12 +480,7 @@ func (h *Handler) watch(req TunRequest) {
 	done := make(chan struct{})
 	h.stopDog = done
 	probe := h.Probe
-	switch {
-	case probe != nil:
-	case h.Dial != nil:
-		dial := h.Dial
-		probe = func(r TunRequest) error { return dial(r.CorePort) }
-	default:
+	if probe == nil {
 		probe = defaultProbe
 	}
 	every := h.WatchEvery
@@ -569,38 +544,4 @@ func (h *Handler) serveConn(c net.Conn) {
 	}
 	b, _ := json.Marshal(resp)
 	c.Write(append(b, '\n'))
-}
-
-// Call sends one command over conn and reads the reply (the client side).
-func Call(conn net.Conn, r Request) (Response, error) {
-	line, err := CallRaw(conn, r)
-	if err != nil {
-		return Response{}, err
-	}
-	var out Response
-	if err := json.Unmarshal(line, &out); err != nil {
-		return Response{}, err
-	}
-	return out, nil
-}
-
-// CallRaw is Call without decoding: the reply line as the service sent it,
-// so a field it left out stays out (Response would make a missing "running"
-// false). An error when the line is not JSON.
-func CallRaw(conn net.Conn, r Request) (json.RawMessage, error) {
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
-	b, _ := json.Marshal(r)
-	if _, err := conn.Write(append(b, '\n')); err != nil {
-		return nil, err
-	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
-	if err != nil && len(line) == 0 {
-		return nil, err
-	}
-	line = bytes.TrimSpace(line)
-	if !json.Valid(line) {
-		return nil, fmt.Errorf("reply is not JSON: %.80q", line)
-	}
-	return line, nil
 }

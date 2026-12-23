@@ -72,12 +72,11 @@ static jstring take_cstring(JNIEnv *env, char *s) {
 #define NATIVE(name) Java_io_github_seweratian_mimox_core_NativeCore_##name
 
 JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring home, jstring config,
-                                              jint fd, jstring unixPath, jstring secret, jstring xray) {
+                                              jint fd, jstring unixPath, jstring secret) {
     char *h = dup_jstring(env, home), *c = dup_jstring(env, config);
     char *u = dup_jstring(env, unixPath), *s = dup_jstring(env, secret);
-    char *x = dup_jstring(env, xray);
-    char *err = mimoxStart(h, c, fd, u, s, x);
-    free(h); free(c); free(u); free(s); free(x);
+    char *err = mimoxStart(h, c, fd, u, s);
+    free(h); free(c); free(u); free(s);
     return take_cstring(env, err);
 }
 
@@ -92,10 +91,10 @@ JNIEXPORT void JNICALL NATIVE(nativeStop)(JNIEnv *env, jobject thiz) {
     mimoxStop();
 }
 
-JNIEXPORT jstring JNICALL NATIVE(nativeValidate)(JNIEnv *env, jobject thiz, jstring home, jstring config, jstring xray) {
-    char *h = dup_jstring(env, home), *c = dup_jstring(env, config), *x = dup_jstring(env, xray);
-    char *err = mimoxValidate(h, c, x);
-    free(h); free(c); free(x);
+JNIEXPORT jstring JNICALL NATIVE(nativeValidate)(JNIEnv *env, jobject thiz, jstring home, jstring config) {
+    char *h = dup_jstring(env, home), *c = dup_jstring(env, config);
+    char *err = mimoxValidate(h, c);
+    free(h); free(c);
     return take_cstring(env, err);
 }
 

@@ -130,7 +130,8 @@ jobs:
           MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
         run: |
           set -euo pipefail
-          go test -count=1 -v -run '^TestManagedListeners$' ./adapter/stockengine
+          go test -count=1 -v -run '^(TestManagedListeners|TestStockProtocols)$' ./adapter/stockengine | tee "$RUNNER_TEMP/stock-protocols.txt"
+          grep -q -- '^--- PASS: TestStockProtocols' "$RUNNER_TEMP/stock-protocols.txt"
           go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E)$' ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
           grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
           grep -q -- '^--- PASS: TestSystemProxyCaptureE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
@@ -210,9 +211,9 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
       - name: Go vet
-        run: go vet ./engine ./tools ./xrayplug ./svc ./procmatch
+        run: go vet ./engine ./tools ./svc ./procmatch
       - name: Go test
-        run: go test -count=1 ./engine ./tools ./xrayplug ./svc ./procmatch
+        run: go test -count=1 ./engine ./tools ./svc ./procmatch
       # Windows-only desktop pieces: the process proxy, the installer and
       # mimox-svc (same build tags as tools/build_v3_desktop.ps1).
       - name: Go vet (Windows desktop)
@@ -230,61 +231,11 @@ jobs:
         run: |
           go build -trimpath -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp -o "$RUNNER_TEMP/mimox-svc.exe" ./cmd/mimox-svc
           go build -trimpath -o "$RUNNER_TEMP/mimox-setup.exe" ./cmd/mimox-setup
-      # M2-ENG-01. xrayplug in full: Apply, the restart watch and the
-      # readiness probe run on separate goroutines. In engine, the tests of
-      # this slice's code (preflight, coded errors, plugin probe, Validate with
-      # Xray). The engine tests that start mihomo are not run here: mihomo
-      # v1.19.34 races in its own hub.ApplyConfig (the controller goroutine
-      # started by route.ReCreateServer logs while executor.ApplyConfig calls
-      # log.SetLevel), in TestManagedControllerOverridesConfig and
-      # TestSelectionsAppliedBeforeStart; fixing that means patching mihomo
-      # (docs/architecture/implementation.md, M2-ENG-01 round 2).
-      - name: Go race (xrayplug)
-        if: runner.os == 'Linux'
-        run: go test -race -count=1 ./xrayplug
-      - name: Go race (engine, M2-ENG-01 paths)
-        if: runner.os == 'Linux'
-        run: go test -race -count=1 -run '^(TestPreflightReportsAMissingPluginWithItsCode|TestCodedFailures|TestPluginProbe|TestValidateChecksXrayInboundsAndApplyManaged|TestValidateWithXrayExplicitBinary|TestReloadRefusesAnAndroidTunChangeBeforeTouchingXrayMihomoOrWireGuard|TestStartWhileRunningIsRefusedBeforeChangingAnything)$' ./engine
       # The WireGuard dual-stack wrapper races DNS families, endpoint dials
       # and late answers on separate goroutines; its tests start no mihomo.
       - name: Go race (engine, WireGuard dual-stack)
         if: runner.os == 'Linux'
         run: go test -race -count=1 -run '^(TestDualStackWG_|TestOrderWGCandidates)' ./engine
-
-  xray-real:
-    name: Real Xray acceptance (Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: core/go.mod
-          cache-dependency-path: |
-            core/go.sum
-            plugins/xray/go.sum
-      # The plugin as the product ships it (plugins/xray/build.ps1): built
-      # from the xray-core version pinned in plugins/xray/go.mod, its module
-      # hashes (SHA-256) fixed by go.sum and checked by go mod verify.
-      - name: Build the pinned Xray plugin
-        working-directory: plugins/xray
-        run: |
-          go mod download
-          go mod verify
-          CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -buildid=' -o "$RUNNER_TEMP/xray" github.com/xtls/xray-core/main
-          "$RUNNER_TEMP/xray" version | head -n 1
-          sha256sum "$RUNNER_TEMP/xray"
-      # These tests skip without a binary; here a skip fails the job.
-      - name: Real Xray tests
-        working-directory: core
-        shell: bash
-        env:
-          XRAY_BIN: ${{ runner.temp }}/xray
-        run: |
-          go test -count=1 -v -run '^(TestXrayAcceptance|TestPluginProbe|TestRealXrayNamesTheRejectedOutbound)$' ./engine | tee "$RUNNER_TEMP/xray-test.txt"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/xray-test.txt"; then
-            echo 'a real Xray test was skipped'
-            exit 1
-          fi
 
   flutter:
     name: Flutter Analyze & Test

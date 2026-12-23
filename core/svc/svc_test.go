@@ -163,7 +163,7 @@ func (e *fakeEngine) Stop() { e.mu.Lock(); defer e.mu.Unlock(); e.stop++ }
 
 func TestHandlerCommands(t *testing.T) {
 	e := &fakeEngine{}
-	h := &Handler{Engine: e, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: e, Probe: func(TunRequest) error { return nil }}
 	if r := h.Handle(Request{Cmd: "status"}); !r.OK || r.Running {
 		t.Fatalf("status %+v", r)
 	}
@@ -202,7 +202,7 @@ func TestWatchdogStopsWhenCoreGone(t *testing.T) {
 	e := &fakeEngine{}
 	var mu sync.Mutex
 	alive := true
-	h := &Handler{Engine: e, WatchEvery: 5 * time.Millisecond, Dial: func(int) error {
+	h := &Handler{Engine: e, WatchEvery: 5 * time.Millisecond, Probe: func(TunRequest) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if alive {
@@ -229,17 +229,20 @@ func TestWatchdogStopsWhenCoreGone(t *testing.T) {
 }
 
 // The line protocol end to end over a real connection.
-func TestServeAndCall(t *testing.T) {
+func TestServe(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	h := &Handler{Engine: &fakeEngine{}, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: &fakeEngine{}, Probe: func(TunRequest) error { return nil }}
 	go h.Serve(l)
 	c, _ := net.Dial("tcp", l.Addr().String())
-	r, err := Call(c, Request{Cmd: "status"})
-	if err != nil || !r.OK || r.Version != Version {
+	if err := json.NewEncoder(c).Encode(Request{Cmd: "status"}); err != nil {
+		t.Fatal(err)
+	}
+	var r Response
+	if err := json.NewDecoder(c).Decode(&r); err != nil || !r.OK || r.Version != Version {
 		t.Fatalf("%+v %v", r, err)
 	}
 	c, _ = net.Dial("tcp", l.Addr().String())
@@ -265,7 +268,7 @@ func (p *fakeProxy) Stats() map[string]int64  { return map[string]int64{"misses"
 // place; a new account or port restarts it.
 func TestHandlerProxify(t *testing.T) {
 	px := &fakeProxy{}
-	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Probe: func(TunRequest) error { return nil }}
 	req := okReq()
 	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK || !r.Proxify || r.Stats == nil || px.starts != 1 {
 		t.Fatalf("proxify %+v", r)
@@ -329,7 +332,7 @@ func TestBuildTunConfigOnly(t *testing.T) {
 func TestHandlerProxifyEngine(t *testing.T) {
 	px := &fakeProxy{}
 	ndis := false
-	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Dial: func(int) error { return nil }, NdisReady: func() bool { return ndis }}
+	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Probe: func(TunRequest) error { return nil }, NdisReady: func() bool { return ndis }}
 	req := okReq()
 	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK || r.Engine != "ndis" {
 		t.Fatalf("default engine %+v", r)
@@ -363,7 +366,7 @@ func (connProxy) Conns() []Conn {
 // While the process proxy runs, "conns" lists its flows (review 0.7.5 #10).
 func TestConnsFromProcessProxy(t *testing.T) {
 	px := &connProxy{}
-	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Probe: func(TunRequest) error { return nil }}
 	if r := h.Handle(Request{Cmd: "conns"}); len(r.Conns) != 0 {
 		t.Fatalf("conns while stopped: %+v", r.Conns)
 	}
@@ -393,7 +396,7 @@ func TestStatusReportsBuildVersion(t *testing.T) {
 // the upstream account.
 func TestRunIDNamesEachRunAndIsClearedOnStop(t *testing.T) {
 	e := &fakeEngine{}
-	h := &Handler{Engine: e, Proxy: &fakeProxy{}, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: e, Proxy: &fakeProxy{}, Probe: func(TunRequest) error { return nil }}
 	req := okReq()
 	first := do(h, Request{Cmd: "start", Tun: &req})
 	if !first.OK || len(first.RunID) != 32 || first.CorePort != req.CorePort {
@@ -433,7 +436,7 @@ func TestRunIDNamesEachRunAndIsClearedOnStop(t *testing.T) {
 func TestExpectedRunIDRefusesCommandsForAnotherRun(t *testing.T) {
 	e := &fakeEngine{}
 	px := &fakeProxy{}
-	h := &Handler{Engine: e, Proxy: px, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: e, Proxy: px, Probe: func(TunRequest) error { return nil }}
 	req := okReq()
 	idle, a, b := "", "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
 	if r := do(h, Request{Cmd: "start", Tun: &req, ExpectedRunID: &idle, RunID: a}); !r.OK || r.RunID != a {
@@ -472,7 +475,7 @@ func TestExpectedRunIDRefusesCommandsForAnotherRun(t *testing.T) {
 }
 
 func TestClientRunIDsMustBeWellFormedAndNew(t *testing.T) {
-	h := &Handler{Engine: &fakeEngine{}, Proxy: &fakeProxy{}, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: &fakeEngine{}, Proxy: &fakeProxy{}, Probe: func(TunRequest) error { return nil }}
 	req := okReq()
 	for _, bad := range []string{"short", strings.Repeat("x", 65), "has space in it!!", "ünïcødé-run-id-000"} {
 		if r := do(h, Request{Cmd: "start", Tun: &req, RunID: bad}); r.OK || r.Running {
@@ -506,7 +509,7 @@ func do(h *Handler, r Request) Response {
 func TestCommandsWithoutExpectedRunIDAreRefused(t *testing.T) {
 	e := &fakeEngine{}
 	px := &fakeProxy{}
-	h := &Handler{Engine: e, Proxy: px, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: e, Proxy: px, Probe: func(TunRequest) error { return nil }}
 	req := okReq()
 	unnamed := []Request{
 		{Cmd: "start", Tun: &req},
@@ -541,7 +544,7 @@ func TestCommandsWithoutExpectedRunIDAreRefused(t *testing.T) {
 func TestShutdownRejectsCommandsAfterShutdown(t *testing.T) {
 	e := &fakeEngine{}
 	px := &fakeProxy{}
-	h := &Handler{Engine: e, Proxy: px, Dial: func(int) error { return nil }}
+	h := &Handler{Engine: e, Proxy: px, Probe: func(TunRequest) error { return nil }}
 	h.Shutdown()
 	req := okReq()
 	idle := ""

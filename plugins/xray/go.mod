@@ -1,4 +1,4 @@
-// Pins the Xray plugin build (SPEC §6.4). The binary is Xray-core's own
+// Pins the Android Xray build. The binary is Xray-core's own
 // `main` package, built as a separate executable; nothing here links into
 // the mimox core.
 module github.com/seweratian/mimox/plugins/xray

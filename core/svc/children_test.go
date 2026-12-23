@@ -83,7 +83,7 @@ func TestHandlerChildren(t *testing.T) {
 		}
 		return ps, nil
 	}
-	h := &Handler{Engine: e, Dial: func(int) error { return nil }, Snapshot: snap, ChildEvery: 10 * time.Millisecond}
+	h := &Handler{Engine: e, Probe: func(TunRequest) error { return nil }, Snapshot: snap, ChildEvery: 10 * time.Millisecond}
 	req := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Only: true, Rules: []Rule{
 		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true},
 	}}
@@ -119,7 +119,7 @@ func TestHandlerChildrenProxify(t *testing.T) {
 		}
 		return ps, nil
 	}
-	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Dial: func(int) error { return nil }, Snapshot: snap, ChildEvery: 10 * time.Millisecond}
+	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Probe: func(TunRequest) error { return nil }, Snapshot: snap, ChildEvery: 10 * time.Millisecond}
 	req := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Rules: []Rule{
 		{Kind: "name", Pattern: "Launcher.exe", Action: "listener", Port: 7001, Children: true},
 		{Kind: "name", Pattern: "Other.exe", Action: "direct"},

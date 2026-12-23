@@ -67,7 +67,7 @@ func sideUpdate(t *testing.T, p any, body string) {
 // download, or finishes late and calls onUpdate after the switch, never
 // reaches the new deployment's providers, rules or cache.
 func TestOldProvidersNeverPolluteTheNextDeployment(t *testing.T) {
-	home := mixedTempHome(t)
+	home := engineHome(t)
 	if err := Start(Options{HomeDir: home}, providerConfig("providers/1/a",
 		serveText(t, ssProxy("Remote-A")), serveText(t, "payload:\n  - a.mimox.test\n"))); err != nil {
 		t.Fatal(err)
@@ -189,7 +189,7 @@ func matches(host string) bool {
 // refreshed both providers. B's running providers and its cache keep B's
 // data, and an offline start of the profile afterwards reads B's data.
 func TestSameProfileLateProviderWriteNeverReachesTheNextDeployment(t *testing.T) {
-	home := mixedTempHome(t)
+	home := engineHome(t)
 	proxies, rules := serveSwitchable(t, ssProxy("Remote-A")), serveSwitchable(t, "payload:\n  - a.mimox.test\n")
 	config := func(gen string) []byte {
 		return providerConfig("providers/1/"+gen, proxies.server.URL, rules.server.URL)

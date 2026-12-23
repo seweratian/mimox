@@ -16,9 +16,9 @@ V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/
 
 | 平台 | 3.0.0 | 已由 CI 验证 | 待真机签收 | 已知限制 |
 |---|---|---|---|---|
-| Windows | 正式发行（x64） | 控制面 vet、darwin/arm64 vet、android/arm64 vet、无 cgo 单测（`go-controlplane`，windows-latest）；core 的 `engine`、`tools`、`xrayplug`、`svc`、`procmatch`、`sysproxy` vet 与单测，`cmd/mimox-core` vet；`proxifier`、`cmd/mimox-setup` vet 与单测；`cmd/mimox-svc` 按发布标签 vet 与构建；`cmd/mimox-setup` 构建（`go-core`，windows-latest） | 安装、升级、卸载；系统代理接管与恢复；`mimox-svc` v6 TUN／进程代理；托盘与退出；`mimox://`、`clash://` 协议 | `mimox-svc` 须为 v6；旧 UI 不能驱动 v6 服务的 TUN（见第 3 节）；`mimox-svc` 只面向单交互桌面用户（见第 4 节） |
+| Windows | 正式发行（x64） | 控制面 vet、darwin/arm64 vet、android/arm64 vet、无 cgo 单测（`go-controlplane`，windows-latest）；core 的 `engine`、`tools`、`svc`、`procmatch` vet 与单测；`proxifier`、`cmd/mimox-setup` vet 与单测；`cmd/mimox-svc` 按发布标签 vet 与构建；`cmd/mimox-setup` 构建（`go-core`，windows-latest） | 安装、升级、卸载；系统代理接管与恢复；`mimox-svc` v6 TUN／进程代理；托盘与退出；`mimox://`、`clash://` 协议 | `mimox-svc` 须为 v6；旧 UI 不能驱动 v6 服务的 TUN（见第 3 节）；`mimox-svc` 只面向单交互桌面用户（见第 4 节） |
 | Android | 正式发行（arm64-v8a、armeabi-v7a、x86_64） | Kotlin 编译与 JVM 单测（`android-kotlin`，ubuntu-latest）；控制面 android/arm64 vet（`go-controlplane`） | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
-| Linux | 桌面版测试包与无头控制面，不随 3.0.0 发行 | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，`sysproxy`、`xrayplug` 竞态测试，`engine` 的 M2-ENG-01 路径与 WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；真实 Xray 验收，不允许跳过（`xray-real`）；`.deb` 打包、安装、启动、真实 TUN、卸载（`desktop`，ubuntu-22.04） | 第 5b 节 | 无图形会话或会话总线时只提供本地代理端口 |
+| Linux | 桌面版测试包与无头控制面，不随 3.0.0 发行 | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E` 与双内核协议验收 `TestStockProtocols`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；`.deb` 打包、安装、启动、真实 TUN、卸载（`desktop`，ubuntu-22.04） | 第 5b 节 | 无图形会话或会话总线时只提供本地代理端口 |
 | macOS | 暂定，暂不发布（Apple 芯片） | 控制面 darwin/arm64 vet（`go-controlplane`）；`mimoxd`／`mimoxctl` darwin/arm64 交叉编译（`go-controlplane-cross`）；`.dmg` 打包、安装、启动、真实 TUN、卸载（`desktop`，macos-15） | 恢复后再做第 5b 节 | 见 [macOS 已知问题](MACOS-KNOWN-ISSUES.md) |
 | 共享界面（Dart） | 随发行平台 | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `v3_daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
 | OpenWrt | 正式发行（x86_64、指定 ARM64 机型） | `packaging/openwrt/check.sh`：脚本语法、ACL JSON 与备份暂存路径校验、linux amd64／arm64 构建；私有网络命名空间内真实 nftables 规则（`openwrt-packaging`，ubuntu-latest） | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
@@ -77,10 +77,10 @@ keytool -genkeypair -v -keystore mimox-release.jks -keyalg RSA -keysize 4096 -va
    pwsh core/build_android.ps1 -Abis arm64-v8a,armeabi-v7a,x86_64
    ```
 
-2. Xray 插件 `libxray.so`（写入 `android/app/src/main/jniLibs/<abi>/libxray.so`；只构建 Android，不加 `-Android` 时还会构建 Windows 的 `xray.exe`）：
+2. Xray 插件 `libxray.so`（写入 `android/app/src/main/jniLibs/<abi>/libxray.so`）：
 
    ```powershell
-   pwsh plugins/xray/build.ps1 -Android -Abis arm64-v8a,armeabi-v7a,x86_64
+   pwsh plugins/xray/build.ps1 -Abis arm64-v8a,armeabi-v7a,x86_64
    ```
 
 3. 控制面 `libmimox_controlplane.so`，并打包正式签名的 APK：

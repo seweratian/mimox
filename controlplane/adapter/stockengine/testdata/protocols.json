@@ -1,0 +1,234 @@
+[
+  {
+    "name": "vless-tcp",
+    "node": "vless://b831381d-6324-4d53-ad4f-8cda48b30811@127.0.0.1:{port}?encryption=none&type=tcp#vless-tcp",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "b831381d-6324-4d53-ad4f-8cda48b30811"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp"
+      }
+    }
+  },
+  {
+    "name": "vless-ws",
+    "node": "vless://b831381d-6324-4d53-ad4f-8cda48b30811@127.0.0.1:{port}?encryption=none&type=ws&path=%2Fws&host=example.test#vless-ws",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "b831381d-6324-4d53-ad4f-8cda48b30811"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "ws",
+        "wsSettings": {
+          "path": "/ws"
+        }
+      }
+    }
+  },
+  {
+    "name": "vless-xhttp",
+    "node": "vless://b831381d-6324-4d53-ad4f-8cda48b30811@127.0.0.1:{port}?encryption=none&type=xhttp&path=%2Fx&mode=auto#vless-xhttp",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "b831381d-6324-4d53-ad4f-8cda48b30811"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "/x",
+          "mode": "auto"
+        }
+      }
+    }
+  },
+  {
+    "name": "vmess-tcp",
+    "node": "{\"outbounds\":[{\"type\":\"vmess\",\"tag\":\"vmess-tcp\",\"server\":\"127.0.0.1\",\"server_port\":{port},\"uuid\":\"b831381d-6324-4d53-ad4f-8cda48b30811\",\"security\":\"auto\"}]}",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "vmess",
+      "settings": {
+        "clients": [
+          {
+            "id": "b831381d-6324-4d53-ad4f-8cda48b30811"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp"
+      }
+    }
+  },
+  {
+    "name": "trojan-tcp",
+    "node": "trojan://mimox-test@127.0.0.1:{port}?security=none&type=tcp#trojan-tcp",
+    "engines": [
+      "xray"
+    ],
+    "server": {
+      "protocol": "trojan",
+      "settings": {
+        "clients": [
+          {
+            "password": "mimox-test"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp"
+      }
+    }
+  },
+  {
+    "name": "ss-aes-128-gcm",
+    "node": "ss://YWVzLTEyOC1nY206bWltb3gtdGVzdA@127.0.0.1:{port}#ss-aes-128-gcm",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "shadowsocks",
+      "settings": {
+        "method": "aes-128-gcm",
+        "password": "mimox-test",
+        "network": "tcp,udp"
+      }
+    }
+  },
+  {
+    "name": "ss-2022",
+    "node": "ss://2022-blake3-aes-128-gcm:MTIzNDU2Nzg5MDEyMzQ1Ng%3D%3D@127.0.0.1:{port}#ss-2022",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "shadowsocks",
+      "settings": {
+        "method": "2022-blake3-aes-128-gcm",
+        "password": "MTIzNDU2Nzg5MDEyMzQ1Ng==",
+        "network": "tcp,udp"
+      }
+    }
+  },
+  {
+    "name": "hy2-salamander",
+    "node": "hysteria2://mimox-test@127.0.0.1:{port}/?sni=hy2.mimox.test&obfs=salamander&obfs-password=mimox-obfs&pinSHA256=af95f39ac29213e8ecfbf2ac73b2b0ab4ff91462f115742f8743ff12e8a4e1f7#hy2-salamander",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "hysteria",
+      "settings": {
+        "version": 2,
+        "clients": [
+          {
+            "auth": "mimox-test"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "alpn": [
+            "h3"
+          ],
+          "certificates": [
+            {
+              "certificate": [
+                "-----BEGIN CERTIFICATE-----",
+                "MIIBZTCCAQugAwIBAgIBATAKBggqhkjOPQQDAjAZMRcwFQYDVQQDEw5oeTIubWlt",
+                "b3gudGVzdDAgFw0yNTAxMDEwMDAwMDBaGA8yMTI1MDEwMTAwMDAwMFowGTEXMBUG",
+                "A1UEAxMOaHkyLm1pbW94LnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATN",
+                "rc7Szi6PJ8oSPzhhWfxsJrmA5pXNW6fmvTNtDGzs2CR33numVKLVpCFtNvHEZG02",
+                "86Hj3hNXFJX1lqpU/M8wo0IwQDAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYI",
+                "KwYBBQUHAwEwGQYDVR0RBBIwEIIOaHkyLm1pbW94LnRlc3QwCgYIKoZIzj0EAwID",
+                "SAAwRQIgGX8XA/R4LyDpVD3heI8uisZUAiRPJvDiIWeiSkOrHnACIQC+1fo4Iy27",
+                "q3462gGynDJKWcFxja0+yjzXo9wCgDTlzQ==",
+                "-----END CERTIFICATE-----"
+              ],
+              "key": [
+                "-----BEGIN EC PRIVATE KEY-----",
+                "MHcCAQEEICHm7vrtBvOa0CVjKuTgu+1tRfTRAVzKXn0FHgzdgCuPoAoGCCqGSM49",
+                "AwEHoUQDQgAEza3O0s4ujyfKEj84YVn8bCa5gOaVzVun5r0zbQxs7Ngkd957plSi",
+                "1aQhbTbxxGRtNvOh494TVxSV9ZaqVPzPMA==",
+                "-----END EC PRIVATE KEY-----"
+              ]
+            }
+          ]
+        },
+        "hysteriaSettings": {
+          "version": 2
+        },
+        "finalmask": {
+          "udp": [
+            {
+              "type": "salamander",
+              "settings": {
+                "password": "mimox-obfs"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "wireguard",
+    "node": "[Interface]\nPrivateKey = oDSaMOgOrTmOv+bGxy5dddTEDyuv7YbpgLDhF6S773I=\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = GNKdkNOL4AoN6tbmVVEpBxOeaYe3cW3rwgjlNzCwgyQ=\nEndpoint = 127.0.0.1:{port}\nAllowedIPs = 0.0.0.0/0\n",
+    "engines": [
+      "mihomo",
+      "xray"
+    ],
+    "server": {
+      "protocol": "wireguard",
+      "settings": {
+        "secretKey": "mMDj+/uLa818YBxmI1aIjwHVa1976YjvOr1jLb6YXHc=",
+        "peers": [
+          {
+            "publicKey": "htfztEepGDv6rGfZRNBXy5YKiEmtz/oIFffq2FKKVmU=",
+            "allowedIPs": [
+              "10.0.0.2/32"
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

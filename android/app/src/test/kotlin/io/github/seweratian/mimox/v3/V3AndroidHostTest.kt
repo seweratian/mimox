@@ -47,7 +47,7 @@ class V3AndroidHostTest {
             }
         }
 
-        val validatedCalls = mutableListOf<Triple<String, String, String>>()
+        val validatedCalls = mutableListOf<Pair<String, String>>()
         val validatedXrayCalls = mutableListOf<Pair<String, String>>()
         val startedXrayCalls = mutableListOf<Pair<String, String>>()
         val preparedSockets = mutableListOf<Pair<String, String>>()
@@ -70,8 +70,8 @@ class V3AndroidHostTest {
             return null
         }
 
-        override fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String? {
-            validatedCalls += Triple(homeDir, configPath, xrayBin)
+        override fun nativeValidate(homeDir: String, configPath: String): String? {
+            validatedCalls += homeDir to configPath
             return validateError
         }
 
@@ -92,7 +92,6 @@ class V3AndroidHostTest {
             tunFd: Int,
             controllerSocket: String,
             secret: String,
-            xrayBin: String,
         ): String? {
             startedFds += tunFd
             return track { onNativeStart?.invoke(tunFd) }
@@ -219,24 +218,20 @@ class V3AndroidHostTest {
     }
 
     @Test
-    fun validateResolvesDefaultXrayBinaryAndMapsErrors() {
+    fun validateChecksBothEnginesAndMapsErrors() {
         val platform = FakeV3Platform()
         val host = V3AndroidHost(platform)
 
-        // Empty xrayPath resolves to default libxray.so.
         host.validate(startJson(xrayPath = null))
         assertEquals(
-            Triple("/data/files/v3/engine", "/data/files/v3/deployments/dep-1/mihomo.yaml", platform.defaultXray),
+            "/data/files/v3/engine" to "/data/files/v3/deployments/dep-1/mihomo.yaml",
             platform.validatedCalls.last(),
         )
+        assertTrue(platform.validatedXrayCalls.isEmpty())
 
-        // JSON config path does not override the executable path.
-        host.validate(startJson(xrayPath = "/data/files/v3/deployments/dep-1/xray.json"))
-        assertEquals(platform.defaultXray, platform.validatedCalls.last().third)
-
-        // Explicit binary path is honored.
-        host.validate(startJson(xrayPath = "/custom/libxray.so"))
-        assertEquals("/custom/libxray.so", platform.validatedCalls.last().third)
+        val config = "/data/files/v3/deployments/dep-1/xray.json"
+        host.validate(startJson(xrayPath = config))
+        assertEquals(platform.defaultXray to config, platform.validatedXrayCalls.last())
 
         // Native validation error maps to ValidateFailed.
         platform.validateError = "yaml: line 3: invalid proxy"

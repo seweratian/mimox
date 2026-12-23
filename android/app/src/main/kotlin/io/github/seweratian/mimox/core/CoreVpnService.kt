@@ -97,8 +97,8 @@ class CoreVpnService : VpnService() {
 
         override fun nativeSetMode(mode: String): String? = NativeCore.nativeSetMode(mode)
 
-        override fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String? =
-            NativeCore.nativeValidate(homeDir, configPath, xrayBin)
+        override fun nativeValidate(homeDir: String, configPath: String): String? =
+            NativeCore.nativeValidate(homeDir, configPath)
 
         override fun establishTun(configPath: String): V3EstablishedTun? {
             val cm = getSystemService(ConnectivityManager::class.java)
@@ -136,8 +136,7 @@ class CoreVpnService : VpnService() {
             tunFd: Int,
             controllerSocket: String,
             secret: String,
-            xrayBin: String,
-        ): String? = NativeCore.nativeStart(homeDir, configPath, tunFd, controllerSocket, secret, xrayBin)
+        ): String? = NativeCore.nativeStart(homeDir, configPath, tunFd, controllerSocket, secret)
 
         override fun nativeStop() = NativeCore.nativeStop()
 

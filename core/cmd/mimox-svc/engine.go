@@ -3,13 +3,10 @@
 package main
 
 import (
-	"errors"
-	"fmt"
 	"io"
 	"os"
 
 	"github.com/seweratian/mimox/core/engine"
-	msvc "github.com/seweratian/mimox/core/svc"
 )
 
 // realEngine runs the TUN config in this process (core/engine, TUN allowed).
@@ -28,9 +25,6 @@ func (realEngine) Start(cfg []byte) error {
 }
 func (realEngine) Reload(cfg []byte) error {
 	err := engine.Reload(cfg)
-	if errors.Is(err, engine.ErrEngineStopped) {
-		return fmt.Errorf("%w: %w", msvc.ErrEngineStopped, err)
-	}
 	if err == nil {
 		go started()
 	}
