@@ -1,11 +1,11 @@
-// Package proxifier is the M6a prototype of the process proxy without TUN
-// (SPEC §6.5): WinDivert hands MimoX the packets of chosen programs, which
-// are reflected to a local listener in the service and from there handed to
-// the user's core like the TUN does (M5).
+// Package proxifier is the process proxy without TUN (SPEC §6.5): Windows
+// Packet Filter hands MimoX every outbound packet, and those of chosen
+// programs are reflected to a local listener in the service and from there
+// handed to the user's core like the TUN does.
 //
 // Everything here except the *_windows.go files is plain Go and tested
 // without the driver: packet parsing and rewriting, the NAT used for
-// reflection, the flow-owner table and the rule matcher.
+// reflection and the rule matcher.
 package proxifier
 
 import (
@@ -21,9 +21,7 @@ const (
 
 // TCP flags.
 const (
-	FlagFIN = 0x01
 	FlagSYN = 0x02
-	FlagRST = 0x04
 	FlagACK = 0x10
 )
 
@@ -167,24 +165,4 @@ func (p *Packet) FixChecksums() {
 		c = 0xffff
 	}
 	binary.BigEndian.PutUint16(t[ck:ck+2], c)
-}
-
-// ChecksumOK verifies the transport checksum (tests).
-func (p *Packet) ChecksumOK() bool {
-	b := p.Raw
-	t := b[p.IPHdr:]
-	if !p.V6 {
-		t = b[p.IPHdr:int(binary.BigEndian.Uint16(b[2:4]))]
-		if fold(sum(b[:p.IPHdr], 0)) != 0 {
-			return false
-		}
-	}
-	var acc uint32
-	if p.V6 {
-		acc = sum(b[8:40], 0)
-	} else {
-		acc = sum(b[12:20], 0)
-	}
-	acc += uint32(p.Proto) + uint32(len(t))
-	return fold(sum(t, acc)) == 0
 }

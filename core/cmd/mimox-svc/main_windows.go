@@ -90,24 +90,17 @@ func usage() {
 	os.Exit(2)
 }
 
+// userFlag reads -user SID.
 func userFlag(args []string) (string, error) {
-	sid, _, err := installFlags(args)
-	return sid, err
-}
-
-// installFlags: -user SID. (-divert, from the WinDivert engine removed in
-// 0.6.8, is still accepted and ignored, so an older app can reinstall.)
-func installFlags(args []string) (string, string, error) {
 	fs := flag.NewFlagSet("svc", flag.ContinueOnError)
 	user := fs.String("user", "", "SID of the user allowed to use the pipe")
-	divert := fs.String("divert", "", "ignored")
 	if err := fs.Parse(args); err != nil {
-		return "", "", err
+		return "", err
 	}
 	if _, err := windows.StringToSid(*user); err != nil || !strings.HasPrefix(*user, "S-1-5-21-") {
-		return "", "", fmt.Errorf("-user must be a user SID (S-1-5-21-…), got %q", *user)
+		return "", fmt.Errorf("-user must be a user SID (S-1-5-21-…), got %q", *user)
 	}
-	return *user, *divert, nil
+	return *user, nil
 }
 
 // installDir is writable only by administrators: a SYSTEM service must not
@@ -129,7 +122,7 @@ func dataDir() string {
 }
 
 func install(args []string) error {
-	sid, _, err := installFlags(args)
+	sid, err := userFlag(args)
 	if err != nil {
 		return err
 	}
@@ -163,10 +156,6 @@ func install(args []string) error {
 	exe := filepath.Join(installDir(), "mimox-svc.exe")
 	if err := copyFile(self, exe); err != nil {
 		return fmt.Errorf("copy to %s: %w", exe, err)
-	}
-	// WinDivert (the old process proxy engine) is gone: drop its files.
-	for _, f := range []string{"WinDivert.dll", "WinDivert64.sys"} {
-		os.Remove(filepath.Join(installDir(), f))
 	}
 	s, err := m.CreateService(serviceName, exe, mgr.Config{
 		DisplayName:  "MimoX TUN service",
@@ -262,22 +251,19 @@ func uninstall() error {
 			return fmt.Errorf("the service is gone, its file is not: %w", err)
 		}
 	}
-	for _, f := range []string{"WinDivert.dll", "WinDivert64.sys"} {
-		os.Remove(filepath.Join(installDir(), f))
-	}
 	os.Remove(installDir())
 	fmt.Println("OK uninstalled")
 	return nil
 }
 
 // realProxy is the process proxy without TUN on Windows Packet Filter
-// (core/proxifier, M6c).
-type realProxy struct{ e proxifier.Runner }
+// (core/proxifier).
+type realProxy struct{ e *proxifier.NdisEngine }
 
 func pxRules(rs []msvc.Rule) []proxifier.Rule {
 	out := make([]proxifier.Rule, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, proxifier.Rule{Kind: r.Kind, Pattern: r.Pattern, Target: proxifier.Target{Action: r.Action, Port: r.Port}})
+		out = append(out, proxifier.Rule{Kind: r.Kind, Pattern: r.Pattern, Action: r.Action})
 	}
 	return out
 }
@@ -305,23 +291,18 @@ func (p *realProxy) Stop() {
 
 // Conns lists the flows the process proxy took over (connections page).
 func (p *realProxy) Conns() []msvc.Conn {
-	f, ok := p.e.(interface{ Flows() []proxifier.FlowInfo })
-	if !ok {
+	if p.e == nil {
 		return nil
 	}
 	var out []msvc.Conn
-	for _, x := range f.Flows() {
-		target := "core"
-		if x.Target.Action == "listener" && x.Target.Port > 0 {
-			target = fmt.Sprintf("core-%d", x.Target.Port)
-		}
+	for _, x := range p.e.Flows() {
 		network := "tcp"
 		if x.Key.Proto == proxifier.ProtoUDP {
 			network = "udp"
 		}
 		out = append(out, msvc.Conn{
 			Process: filepath.Base(x.Owner.Path), Path: x.Owner.Path, Host: x.Key.Remote.String(),
-			Network: network, Rule: "PROCESS", Payload: filepath.Base(x.Owner.Path), Target: target,
+			Network: network, Rule: "PROCESS", Payload: filepath.Base(x.Owner.Path), Target: "core",
 			Up: x.Up, Down: x.Down, Start: x.Started,
 		})
 		if len(out) >= 500 {

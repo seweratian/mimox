@@ -15,21 +15,11 @@ import (
 
 // Config of a running process proxy.
 type Config struct {
-	// The user core's socks listeners take over (as with the TUN, M5).
+	// The user core's socks listener, with its account.
 	CorePort int
 	User     string
 	Pass     string
 	Rules    []Rule
-	// How long a new flow of an unknown owner is held for its owner to show
-	// up (§6.5.2, 50 ms to start; tuned in M6a).
-	HoldWait time.Duration
-}
-
-// Runner is a running process proxy, whichever driver captures for it.
-type Runner interface {
-	SetRules(r []Rule)
-	Stats() map[string]int64
-	Stop()
 }
 
 // relay is the half of a process proxy that does not depend on the
@@ -50,9 +40,6 @@ type relay struct {
 }
 
 func newRelay(cfg Config) (*relay, error) {
-	if cfg.HoldWait <= 0 {
-		cfg.HoldWait = 50 * time.Millisecond
-	}
 	r := &relay{cfg: cfg, procs: newProcInfo(), done: make(chan struct{}), udpSes: map[uint16]*udpSession{}}
 	r.rules.Store(cfg.Rules)
 	var err error
@@ -67,12 +54,11 @@ func newRelay(cfg Config) (*relay, error) {
 		return nil, err
 	}
 	r.redir = &Redirector{
-		NAT:      NewNAT(50000, 59999),
-		Owners:   NewOwners(),
-		Fallback: r.procs.Fallback,
-		Rules:    func() []Rule { return r.rules.Load().([]Rule) },
-		TCPPort:  uint16(r.tcpL.Addr().(*net.TCPAddr).Port),
-		UDPPort:  uint16(r.udpL.LocalAddr().(*net.UDPAddr).Port),
+		NAT:     NewNAT(50000, 59999),
+		OwnerOf: r.procs.OwnerOf,
+		Rules:   func() []Rule { return r.rules.Load().([]Rule) },
+		TCPPort: uint16(r.tcpL.Addr().(*net.TCPAddr).Port),
+		UDPPort: uint16(r.udpL.LocalAddr().(*net.UDPAddr).Port),
 	}
 	return r, nil
 }
@@ -92,14 +78,13 @@ func (r *relay) SetRules(rs []Rule) {
 	r.redir.ClearSeen()
 }
 
-// Stats for the M6a report.
+// Stats are the counters the service reports.
 func (r *relay) Stats() map[string]int64 {
 	s := &r.redir.Stats
 	return map[string]int64{
 		"reflected_tcp": s.ReflectedTCP.Load(), "reflected_udp": s.ReflectedUDP.Load(),
 		"passed": s.Passed.Load(), "dropped": s.Dropped.Load(),
-		"owner_by_socket": s.BySocket.Load(), "owner_by_table": s.ByTable.Load(),
-		"misses": s.Misses.Load(), "preexisting": s.Preexisting.Load(), "nat_full": s.NATFull.Load(),
+		"misses": s.Misses.Load(), "nat_full": s.NATFull.Load(),
 		"flows": int64(r.redir.NAT.Len()),
 	}
 }
@@ -144,13 +129,6 @@ func (r *relay) expire() {
 
 func unmap(ap netip.AddrPort) netip.AddrPort { return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()) }
 
-func (r *relay) corePort(t Target) int {
-	if t.Action == "listener" && t.Port > 0 {
-		return t.Port
-	}
-	return r.cfg.CorePort
-}
-
 func (r *relay) acceptTCP() {
 	defer r.wg.Done()
 	for {
@@ -171,7 +149,7 @@ func (r *relay) handleTCP(c net.Conn) {
 	}
 	defer e.tcpState.Store(tcpFinished)
 	k := e.Key
-	up, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(r.corePort(e.Target)), 5*time.Second)
+	up, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(r.cfg.CorePort), 5*time.Second)
 	if err != nil {
 		return
 	}
@@ -228,11 +206,11 @@ func (r *relay) serveUDP() {
 			return
 		}
 		peer := unmap(from)
-		k, t, _, ok := r.redir.Original(ProtoUDP, peer)
+		k, _, ok := r.redir.Original(ProtoUDP, peer)
 		if !ok {
 			continue
 		}
-		s, err := r.session(peer, k, t)
+		s, err := r.session(peer, k)
 		if err != nil {
 			continue
 		}
@@ -247,7 +225,7 @@ func (r *relay) serveUDP() {
 	}
 }
 
-func (r *relay) session(peer netip.AddrPort, k FlowKey, t Target) (*udpSession, error) {
+func (r *relay) session(peer netip.AddrPort, k FlowKey) (*udpSession, error) {
 	r.udpMu.Lock()
 	if s := r.udpSes[peer.Port()]; s != nil {
 		if s.key == k {
@@ -260,7 +238,7 @@ func (r *relay) session(peer netip.AddrPort, k FlowKey, t Target) (*udpSession, 
 	} else {
 		r.udpMu.Unlock()
 	}
-	ctl, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(r.corePort(t)), 5*time.Second)
+	ctl, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(r.cfg.CorePort), 5*time.Second)
 	if err != nil {
 		return nil, err
 	}

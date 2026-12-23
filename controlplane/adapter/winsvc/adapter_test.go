@@ -253,7 +253,6 @@ func TestTunTunOnlyProxifyLifecycleAndAntiLoopRules(t *testing.T) {
 	if err != nil || fact.Observed != session.ResourceOn || fact.Owner != session.OwnerMimoX || fact.Target != "tun:dep-1" {
 		t.Fatalf("apply tun = %+v, %v", fact, err)
 	}
-	// Verify defense-in-depth anti-loop rules were prepended before user rules.
 	var startReq *Request
 	for i := range svc.requests {
 		if svc.requests[i].Cmd == "start" {
@@ -265,17 +264,8 @@ func TestTunTunOnlyProxifyLifecycleAndAntiLoopRules(t *testing.T) {
 		startReq.Tun.Only || startReq.Tun.Stack != "gvisor" || startReq.Tun.MTU != 1400 || !startReq.Tun.IPv6 {
 		t.Fatalf("start request = %+v", startReq)
 	}
-	if len(startReq.Tun.Rules) != len(selfPrograms)+1 {
-		t.Fatalf("rules = %+v", startReq.Tun.Rules)
-	}
-	for i, exe := range selfPrograms {
-		r := startReq.Tun.Rules[i]
-		if r.Kind != "name" || r.Pattern != exe || r.Action != "direct" {
-			t.Fatalf("anti-loop rule %d = %+v, want direct %s", i, r, exe)
-		}
-	}
-	if last := startReq.Tun.Rules[len(selfPrograms)]; last.Pattern != "Game.exe" || last.Action != "core" || !last.Children {
-		t.Fatalf("user rule = %+v", last)
+	if r := startReq.Tun.Rules; len(r) != 1 || r[0].Pattern != "Game.exe" || r[0].Action != "core" || !r[0].Children {
+		t.Fatalf("rules = %+v", r)
 	}
 
 	// Switch online to tun_only.
@@ -355,13 +345,12 @@ func TestValidateIntentRejectsUnsafeInputs(t *testing.T) {
 			t.Errorf("case %d accepted: %+v", i, tc)
 		}
 	}
-	// Verify >508 user rules rejected so total stays <= 512 with anti-loop rules.
-	tooMany := make([]session.PrivilegedRule, maxTotalRules-len(selfPrograms)+1)
+	tooMany := make([]session.PrivilegedRule, maxRules+1)
 	for i := range tooMany {
 		tooMany[i] = session.PrivilegedRule{Kind: "name", Pattern: "app.exe", Action: "core"}
 	}
 	if err := ValidateIntent(session.PrivilegedIntent{Mode: session.PrivilegedTun, Rules: tooMany}); err == nil {
-		t.Fatal("accepted more than 512 total rules")
+		t.Fatal("accepted more than 512 rules")
 	}
 	// Confirm ErrUnsupportedPlatform maps cleanly.
 	if code, _ := classifyError(errors.Join(ErrUnsupportedPlatform)); code != "Unsupported" {

@@ -24,7 +24,7 @@ func TestOwnerFromSystemTables(t *testing.T) {
 	local := c.LocalAddr().(*net.TCPAddr).AddrPort()
 	remote := c.RemoteAddr().(*net.TCPAddr).AddrPort()
 	pi := newProcInfo()
-	o, ok := pi.Fallback(FlowKey{ProtoTCP, local, remote})
+	o, ok := pi.OwnerOf(FlowKey{ProtoTCP, local, remote})
 	if !ok || o.PID != uint32(os.Getpid()) {
 		t.Fatalf("tcp owner %+v %v", o, ok)
 	}
@@ -39,23 +39,12 @@ func TestOwnerFromSystemTables(t *testing.T) {
 	}
 	defer u.Close()
 	ul := u.LocalAddr().(*net.UDPAddr).AddrPort()
-	o, ok = pi.Fallback(FlowKey{ProtoUDP, ul, netip.MustParseAddrPort("203.0.113.1:53")})
+	o, ok = pi.OwnerOf(FlowKey{ProtoUDP, ul, netip.MustParseAddrPort("203.0.113.1:53")})
 	if !ok || o.PID != uint32(os.Getpid()) {
 		t.Fatalf("udp owner %+v %v", o, ok)
 	}
 
-	if _, ok := pi.Fallback(FlowKey{ProtoTCP, netip.MustParseAddrPort("127.0.0.1:1"), remote}); ok {
+	if _, ok := pi.OwnerOf(FlowKey{ProtoTCP, netip.MustParseAddrPort("127.0.0.1:1"), remote}); ok {
 		t.Fatal("found an owner for a port nobody uses")
-	}
-}
-
-func TestAddrFromWords(t *testing.T) {
-	// 192.168.1.5 as WinDivert gives it: ::ffff:c0a8:0105, low word first.
-	if a := addrFromWords([4]uint32{0xc0a80105, 0x0000ffff, 0, 0}, true); a != netip.MustParseAddr("192.168.1.5") {
-		t.Fatal(a)
-	}
-	// 2001:db8::5
-	if a := addrFromWords([4]uint32{0x00000005, 0, 0x00000000, 0x20010db8}, true); a != netip.MustParseAddr("2001:db8::5") {
-		t.Fatal(a)
 	}
 }

@@ -62,8 +62,6 @@ type Response struct {
 	Only bool `json:"only,omitempty"`
 	// Conns: the TUN's connections with their programs ("conns").
 	Conns []Conn `json:"conns,omitempty"`
-	// Engine of the running process proxy ("ndis").
-	Engine string `json:"engine,omitempty"`
 	// Ndis: the Windows Packet Filter driver answers (status; version 4).
 	Ndis bool `json:"ndis,omitempty"`
 	// RunID names the running TUN or process proxy: a fresh random value
@@ -211,10 +209,6 @@ func (h *Handler) Handle(r Request) Response {
 			out.RunID, out.CorePort = h.runID, h.preq.CorePort
 			out.Rules = len(h.preq.Rules)
 			out.Stats = h.Proxy.Stats()
-			out.Engine = h.preq.Engine
-			if out.Engine == "" {
-				out.Engine = "ndis"
-			}
 		}
 		if r.Cmd == "status" && h.NdisReady != nil {
 			out.Ndis = h.NdisReady()
@@ -319,7 +313,7 @@ func (h *Handler) Handle(r Request) Response {
 			return resp(err)
 		}
 		t := *r.Tun
-		same := h.preq != nil && h.preq.CorePort == t.CorePort && h.preq.User == t.User && h.preq.Pass == t.Pass && h.preq.Engine == t.Engine
+		same := h.preq != nil && h.preq.CorePort == t.CorePort && h.preq.User == t.User && h.preq.Pass == t.Pass
 		switch {
 		case same:
 			h.Proxy.SetRules(t.Rules)
@@ -462,7 +456,7 @@ func WithKids(rules []Rule, kids map[int][]string) []Rule {
 	for i, r := range rules {
 		out = append(out, r)
 		for _, k := range kids[i] {
-			out = append(out, Rule{Kind: "path", Pattern: k, Action: r.Action, Port: r.Port})
+			out = append(out, Rule{Kind: "path", Pattern: k, Action: r.Action})
 		}
 	}
 	return out

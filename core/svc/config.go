@@ -9,8 +9,8 @@
 //
 // Traffic path with TUN on:
 //
-//	program → TUN (service, SYSTEM) ─ PROCESS-* rule ─→ socks5 127.0.0.1:<listener> → user core
-//	                                 └ MATCH ─────────→ socks5 127.0.0.1:<main>     → user core (its rules)
+//	program → TUN (service, SYSTEM) ─ PROCESS-* rule ─→ user core, DIRECT or REJECT
+//	                                 └ MATCH ─────────→ socks5 127.0.0.1:<port> → user core (its rules)
 //
 // The service's own fake-ip DNS hands domain names on, so the user core
 // still matches domain rules. The core, Xray and the app itself always go
@@ -33,7 +33,7 @@ const PipeName = `\\.\pipe\mimox-svc`
 
 // Programs that always go DIRECT from the TUN (anti-loop, SPEC §6.2).
 var selfPrograms = func() []string {
-	names := []string{"mimox-core", "xray", "mimox", "mimox-svc", "mihomo", "mimoxd"}
+	names := []string{"xray", "mimox", "mimox-svc", "mihomo", "mimoxd"}
 	if runtime.GOOS == "windows" {
 		for i := range names {
 			names[i] += ".exe"
@@ -48,10 +48,8 @@ type Rule struct {
 	// "path-wildcard".
 	Kind    string `json:"kind"`
 	Pattern string `json:"pattern"`
-	// Action: "core" (the user core's own rules), "listener" (a user core
-	// listener bound to one policy group, see Port), "direct", "reject".
+	// Action: "core" (the user core's own rules), "direct", "reject".
 	Action string `json:"action"`
-	Port   int    `json:"port,omitempty"`
 	// Children: programs this one starts, and theirs, follow the same rule
 	// (SPEC §6.5.4). The service watches the process tree and adds their
 	// paths (Kids) after the rule.
@@ -62,7 +60,7 @@ type Rule struct {
 
 // TunRequest is everything the app may choose about the TUN.
 type TunRequest struct {
-	// The user core's main socks listener (its own rules apply there).
+	// The user core's socks listener (its own rules apply there).
 	CorePort int    `json:"core_port"`
 	User     string `json:"user"`
 	Pass     string `json:"pass"`
@@ -74,10 +72,6 @@ type TunRequest struct {
 	// Only: the process proxy on the TUN — programs without a rule go
 	// DIRECT instead of to the user core (no driver besides the TUN's).
 	Only bool `json:"only,omitempty"`
-	// Engine of the process proxy without TUN ("proxify"): "ndis" (Windows
-	// Packet Filter, installed by the user; the only one since 0.6.8 — ""
-	// means it too).
-	Engine string `json:"engine,omitempty"`
 }
 
 var (
@@ -102,11 +96,6 @@ func (r *TunRequest) Validate() error {
 	default:
 		return fmt.Errorf("stack %q", r.Stack)
 	}
-	switch r.Engine {
-	case "", "ndis":
-	default:
-		return fmt.Errorf("engine %q", r.Engine)
-	}
 	if r.MTU != 0 && (r.MTU < 1280 || r.MTU > 9000) {
 		return fmt.Errorf("mtu %d", r.MTU)
 	}
@@ -125,10 +114,6 @@ func (r *TunRequest) Validate() error {
 		}
 		switch x.Action {
 		case "core", "direct", "reject":
-		case "listener":
-			if !validPort(x.Port) {
-				return fmt.Errorf("rule %d: port %d", i, x.Port)
-			}
 		default:
 			return fmt.Errorf("rule %d: action %q", i, x.Action)
 		}
@@ -153,27 +138,12 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
-	sock := func(name string, port int) map[string]any {
-		return map[string]any{
-			"name": name, "type": "socks5", "server": "127.0.0.1", "port": port,
-			"username": r.User, "password": r.Pass, "udp": true,
-		}
-	}
-	proxies := []any{sock("core", r.CorePort)}
-	seen := map[int]bool{}
 	var rules []string
 	for _, p := range selfPrograms {
 		rules = append(rules, "PROCESS-NAME,"+p+",DIRECT")
 	}
 	for _, x := range r.Rules {
 		target := map[string]string{"core": "core", "direct": "DIRECT", "reject": "REJECT"}[x.Action]
-		if x.Action == "listener" {
-			target = fmt.Sprintf("core-%d", x.Port)
-			if !seen[x.Port] {
-				seen[x.Port] = true
-				proxies = append(proxies, sock(target, x.Port))
-			}
-		}
 		rules = append(rules, ruleType(x.Kind)+","+strings.TrimSpace(x.Pattern)+","+target)
 		for _, k := range x.Kids {
 			if k != "" && len(k) <= 1024 && !patternBad.MatchString(k) {
@@ -223,8 +193,11 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 			},
 			"nameserver": []string{"223.5.5.5", "119.29.29.29"},
 		},
-		"proxies": proxies,
-		"rules":   rules,
+		"proxies": []any{map[string]any{
+			"name": "core", "type": "socks5", "server": "127.0.0.1", "port": r.CorePort,
+			"username": r.User, "password": r.Pass, "udp": true,
+		}},
+		"rules": rules,
 	}
 	return yaml.Marshal(cfg)
 }

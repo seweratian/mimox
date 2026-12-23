@@ -61,14 +61,14 @@ func TestChildTracker(t *testing.T) {
 
 func TestBuildTunConfigKids(t *testing.T) {
 	r := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Rules: []Rule{
-		{Kind: "name", Pattern: "Launcher.exe", Action: "listener", Port: 7001, Children: true, Kids: []string{`E:\Game\game.exe`, "bad,path"}},
+		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true, Kids: []string{`E:\Game\game.exe`, "bad,path"}},
 	}}
 	b, err := BuildTunConfig(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	if !strings.Contains(s, `PROCESS-PATH,E:\Game\game.exe,core-7001`) || strings.Contains(s, "bad,path") {
+	if !strings.Contains(s, `PROCESS-PATH,E:\Game\game.exe,core`) || strings.Contains(s, "bad,path") {
 		t.Fatalf("config:\n%s", s)
 	}
 }
@@ -121,7 +121,7 @@ func TestHandlerChildrenProxify(t *testing.T) {
 	}
 	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Probe: func(TunRequest) error { return nil }, Snapshot: snap, ChildEvery: 10 * time.Millisecond}
 	req := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Rules: []Rule{
-		{Kind: "name", Pattern: "Launcher.exe", Action: "listener", Port: 7001, Children: true},
+		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true},
 		{Kind: "name", Pattern: "Other.exe", Action: "direct"},
 	}}
 	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK {
@@ -135,7 +135,7 @@ func TestHandlerChildrenProxify(t *testing.T) {
 		rs := slices.Clone(px.rules)
 		mu.Unlock()
 		if len(rs) == 3 {
-			if rs[1].Kind != "path" || rs[1].Pattern != `E:\Game\game.exe` || rs[1].Action != "listener" || rs[1].Port != 7001 || rs[2].Pattern != "Other.exe" {
+			if rs[1].Kind != "path" || rs[1].Pattern != `E:\Game\game.exe` || rs[1].Action != "core" || rs[2].Pattern != "Other.exe" {
 				t.Fatalf("rules %+v", rs)
 			}
 			return
