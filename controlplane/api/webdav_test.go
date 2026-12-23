@@ -119,36 +119,6 @@ func TestWebDAVTransferGuards(t *testing.T) {
 	call(t, srv, "POST", "/v1/webdav/restore", in, 413, nil)
 }
 
-func TestWebDAVLegacyCredentialsExcluded(t *testing.T) {
-	srv, store := testAPI(t)
-	const secret = "old-private-account"
-	settings := map[string]any{"webdav.user": secret, "webdav.url": "https://" + secret + "@dav.example.org", "webdav.pass": secret, "flutter.webdav.user": secret, "other": true}
-	prefs, err := decodePreferences(settings)
-	if err != nil || len(prefs.raw) != 1 || prefs.raw["other"] != true {
-		t.Fatal("legacy settings were not filtered")
-	}
-	if err := srv.settings.replace(prefs); err != nil {
-		t.Fatal(err)
-	}
-	data, err := archive.Export(t.Context(), store, archive.Options{Settings: settings})
-	if err != nil {
-		t.Fatal(err)
-	}
-	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := z.Open("settings.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	body, err := io.ReadAll(f)
-	if err != nil || bytes.Contains(body, []byte(secret)) || !bytes.Contains(body, []byte("other")) || len(settings) != 5 {
-		t.Fatal("unsafe settings export")
-	}
-}
-
 func TestWebDAVEncryptedRoundTrip(t *testing.T) {
 	srv, store, plain, before := restoreFixture(t)
 	in := cloudInput()

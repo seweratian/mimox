@@ -18,11 +18,9 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/scriptjs"
-	"github.com/seweratian/mimox/controlplane/archive"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
-	"go.yaml.in/yaml/v3"
 )
 
 const maxSettingsBytes = 4 << 20
@@ -34,8 +32,20 @@ type Settings struct {
 	current preferences
 }
 
+// settingsVersion is the version of the settings document. 3.0.x wrote one
+// without a version (migrateSettingsV1); it reads this one's "managed" too,
+// with LAN sharing off.
+const settingsVersion = 2
+
+// settingsDocument is settings.json, the settings of an archive and both
+// sides of a restore journal.
+type settingsDocument struct {
+	Version int             `json:"version"`
+	Managed json.RawMessage `json:"managed"`
+}
+
+// preferences are checked settings and what follows from them.
 type preferences struct {
-	raw      catalog.Config
 	managed  productSettings
 	inbounds session.Inbounds
 }
@@ -43,22 +53,13 @@ type preferences struct {
 // OpenSettings loads settings.json or publishes the default preferences.
 func OpenSettings(dataDir string) (*Settings, error) {
 	s := &Settings{path: filepath.Join(dataDir, "settings.json")}
-	var raw catalog.Config
 	f, err := os.Open(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		raw = catalog.Config{
-			"managed":              compiler.DefaultManagedSettings(),
-			"net.inboundsV1":       true,
-			"net.fixedMixedPortV1": true,
-		}
-		p, err := decodePreferences(raw)
+		p, err := newPreferences(defaultProductSettings())
 		if err != nil {
 			return nil, err
 		}
-		if err := s.replace(p); err != nil {
-			return nil, err
-		}
-		return s, nil
+		return s, s.replace(p)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open settings: %w", err)
@@ -70,14 +71,15 @@ func OpenSettings(dataDir string) (*Settings, error) {
 	if len(data) > maxSettingsBytes {
 		return nil, errors.New("settings exceed size limit")
 	}
-	if err := compiler.DecodeJSON(data, &raw); err != nil {
-		return nil, fmt.Errorf("decode settings: %w", err)
+	p, version, err := decodeSettings(data)
+	if err != nil {
+		return nil, err
 	}
-	if raw == nil {
-		return nil, errors.New("settings must be a JSON object")
+	if version != settingsVersion {
+		return s, s.replace(p)
 	}
-	s.current, err = decodePreferences(raw)
-	return s, err
+	s.current = p
+	return s, nil
 }
 
 func (s *Settings) snapshot() preferences {
@@ -87,7 +89,11 @@ func (s *Settings) snapshot() preferences {
 }
 
 func encodeSettings(p preferences) ([]byte, error) {
-	data, err := json.MarshalIndent(p.raw, "", "  ")
+	managed, err := json.Marshal(p.managed)
+	if err != nil {
+		return nil, fmt.Errorf("encode settings: %w", err)
+	}
+	data, err := json.MarshalIndent(settingsDocument{settingsVersion, managed}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encode settings: %w", err)
 	}
@@ -130,86 +136,51 @@ func defaultProductSettings() productSettings {
 	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil, "template:bypass_cn", nil}
 }
 
-var managedPreferenceKeys = [][2]string{
-	{"delayTestUrl", "test.url"}, {"delayTimeoutMs", "test.timeout"}, {"delayConcurrency", "test.concurrency"},
-	{"mixedPort", "net.mixedPort"}, {"allowLan", "net.allowLan"}, {"lanUser", "net.lanUser"},
-	{"lanAddress", "net.lanAddress"}, {"lanPassword", "net.lanPassword"}, {"ipv6", "net.ipv6"}, {"mode", "run.mode"},
-	{"tunStack", "tun.stack"}, {"tunMtu", "tun.mtu"}, {"dnsForce", "dns.force"}, {"sniffer", "net.sniffer"},
-	{"lastProfileId", "ui.lastProfileId"}, {"ownNodeRules", "run.ownNodeRules"},
-}
-
 // Managed settings require an explicit MTU. Zero is reserved for an omitted
 // MTU in the service protocol, not a value the settings UI can save.
 func validTunMTU(mtu int) bool { return mtu >= 1280 && mtu <= 9000 }
 
-func decodePreferences(raw catalog.Config) (preferences, error) {
-	raw = maps.Clone(raw)
-	archive.StripWebDAV(raw)
-	m := defaultProductSettings()
-	entries := catalog.Config{}
-	for _, key := range managedPreferenceKeys {
-		if value, ok := raw[key[1]]; ok {
-			entries[key[0]] = value
-		}
+// decodeSettings reads a settings document of any supported version and
+// reports which one it was.
+func decodeSettings(data []byte) (preferences, int, error) {
+	var doc *settingsDocument
+	if err := compiler.DecodeJSON(data, &doc); err != nil {
+		return preferences{}, 0, fmt.Errorf("decode settings: %w", err)
 	}
-	// Older clients accepted arbitrary test URLs and up to 30 s. Keep old
-	// archives readable without passing unsupported values to the engine.
-	if legacy, ok := entries["delayTestUrl"].(string); !ok || !validProbeURL(legacy) {
-		delete(entries, "delayTestUrl")
+	if doc == nil {
+		return preferences{}, 0, errors.New("settings must be a JSON object")
 	}
-	for key, limit := range map[string]int{"delayTimeoutMs": 15000, "delayConcurrency": 64} {
-		if value, ok := entries[key]; ok {
-			b, _ := json.Marshal(value)
-			var v int
-			if json.Unmarshal(b, &v) != nil || v < 1 {
-				delete(entries, key)
-			} else {
-				entries[key] = min(limit, v)
-			}
-		}
+	var m productSettings
+	var err error
+	switch doc.Version {
+	case 0:
+		m, err = migrateSettingsV1(data)
+	case settingsVersion:
+		m, err = decodeProductSettings(doc.Managed)
+	default:
+		err = fmt.Errorf("settings version %d is from a newer version", doc.Version)
 	}
-	if v, ok := raw["adv.json"].(string); ok {
-		var adv catalog.Config
-		if compiler.DecodeJSON([]byte(v), &adv) == nil {
-			entries["advanced"] = adv
-		}
-	}
-	if v, ok := raw["ui.nodePlaces"].(string); ok {
-		var places catalog.Config
-		if compiler.DecodeJSON([]byte(v), &places) == nil {
-			entries["nodePlaces"] = places
-		}
-	}
-	if v, ok := raw["dns.yaml"].(string); ok {
-		var dns catalog.Config
-		if yaml.Unmarshal([]byte(v), &dns) == nil {
-			entries["dns"] = dns
-		}
-	}
-	// Overlay whole fields before decoding. Decoding twice into non-empty
-	// maps would resurrect deleted DNS and advanced keys after a restore.
-	if nested, ok := raw["managed"]; ok {
-		data, err := json.Marshal(nested)
-		if err != nil {
-			return preferences{}, err
-		}
-		var obj catalog.Config
-		if err := compiler.DecodeJSON(data, &obj); err != nil || obj == nil {
-			return preferences{}, errors.New("managed settings must be an object")
-		}
-		maps.Copy(entries, obj)
-	}
-	data, err := json.Marshal(entries)
 	if err != nil {
-		return preferences{}, err
+		return preferences{}, 0, err
 	}
+	p, err := newPreferences(m)
+	return p, doc.Version, err
+}
+
+// decodeProductSettings reads the managed fields; one left out has its default.
+func decodeProductSettings(data []byte) (productSettings, error) {
+	m := defaultProductSettings()
 	if err := compiler.DecodeJSON(data, &m); err != nil {
-		return preferences{}, fmt.Errorf("decode managed settings: %w", err)
+		return productSettings{}, fmt.Errorf("decode managed settings: %w", err)
 	}
-	// Earlier releases persisted out-of-range values in both settings.json
-	// and flat backups. Keep the rest of the settings usable on upgrade.
+	return m, nil
+}
+
+// newPreferences is the one check of the settings, on every path that reads
+// or changes them.
+func newPreferences(m productSettings) (preferences, error) {
 	if !validTunMTU(m.TunMtu) {
-		m.TunMtu = compiler.DefaultManagedSettings().TunMtu
+		return preferences{}, errors.New("invalid TUN MTU")
 	}
 	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
 		return preferences{}, errors.New("invalid delay test settings")
@@ -219,34 +190,20 @@ func decodePreferences(raw catalog.Config) (preferences, error) {
 	default:
 		return preferences{}, errors.New("unsupported own node rules")
 	}
-	maps.DeleteFunc(m.NodePlaces, func(id ID, p nodePlace) bool { return id <= 0 || !p.valid() })
-	if m.LastProfileID != nil && *m.LastProfileID <= 0 {
-		return preferences{}, errors.New("invalid lastProfileId")
-	}
-	// Earlier versions only previewed LAN sharing and separate HTTP/SOCKS
-	// ports. Upgrading must not enable network sharing or activate those
-	// unvalidated preview listeners, while keeping the standard 7890 mixed port.
-	if raw["net.inboundsV1"] != true {
-		m.AllowLan = false
-		delete(m.Advanced, "port")
-		delete(m.Advanced, "socks-port")
-	}
-	// Earlier betas auto-zeroed mixedPort to 0 (random port per start) and then
-	// persisted 0 on unrelated settings writes. Migrate unpinned 0 once to the
-	// standard fixed 7890 port; explicit user saves with 0 remain respected.
-	if raw["net.fixedMixedPortV1"] != true && m.MixedPort == 0 {
-		m.MixedPort = compiler.DefaultManagedSettings().MixedPort
-	}
-	in, err := inboundSettings(m)
-	if err != nil {
-		return preferences{}, err
-	}
 	switch m.Mode {
 	case "rule", "global", "direct":
 	default:
 		return preferences{}, errors.New("unsupported managed mode")
 	}
-	return preferences{raw: raw, managed: m, inbounds: in}, nil
+	if m.LastProfileID != nil && *m.LastProfileID <= 0 {
+		return preferences{}, errors.New("invalid lastProfileId")
+	}
+	maps.DeleteFunc(m.NodePlaces, func(id ID, p nodePlace) bool { return id <= 0 || !p.valid() })
+	in, err := inboundSettings(m)
+	if err != nil {
+		return preferences{}, err
+	}
+	return preferences{managed: m, inbounds: in}, nil
 }
 
 // Offer only private IPv4 addresses. An explicit address also works on
@@ -301,40 +258,6 @@ func inboundSettings(m productSettings) (session.Inbounds, error) {
 		in.Address, in.User, in.Password = m.LANAddress, *m.LanUser, *m.LanPassword
 	}
 	return in, nil
-}
-
-func (p preferences) export() (catalog.Config, error) {
-	// Store a flat SharedPreferences map in ZIP v1 for older Dart readers.
-	raw := maps.Clone(p.raw)
-	delete(raw, "managed")
-	data, err := json.Marshal(p.managed)
-	if err != nil {
-		return nil, err
-	}
-	var entries catalog.Config
-	if err := compiler.DecodeJSON(data, &entries); err != nil {
-		return nil, err
-	}
-	for _, key := range managedPreferenceKeys {
-		if value := entries[key[0]]; value != nil {
-			raw[key[1]] = value
-		} else {
-			delete(raw, key[1])
-		}
-	}
-	for _, key := range [][2]string{{"advanced", "adv.json"}, {"dns", "dns.yaml"}, {"nodePlaces", "ui.nodePlaces"}} {
-		// JSON maps are also valid YAML and preserve opaque settings.
-		if value := entries[key[0]]; value != nil {
-			encoded, err := json.Marshal(value)
-			if err != nil {
-				return nil, err
-			}
-			raw[key[1]] = string(encoded)
-		} else {
-			delete(raw, key[1])
-		}
-	}
-	return raw, nil
 }
 
 func (s *Settings) compile(ctx context.Context, store *catalog.Store, profileID int64) (compiler.Result, error) {

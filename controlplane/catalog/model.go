@@ -1,4 +1,4 @@
-// Package catalog reads the legacy SQLite catalog as a frozen, read-only snapshot.
+// Package catalog stores profiles, nodes, rules and overrides in SQLite.
 package catalog
 
 import (
@@ -80,7 +80,7 @@ func (r RuntimeProxyRef) Valid() bool {
 	return cleanLabel(r.Group) && cleanLabel(r.Name) && (r.Provider == "" && r.ProviderKind == "" || cleanLabel(r.Provider) && r.ProviderKind == "proxy")
 }
 
-// UnmarshalJSON reads the discriminators used by schema v6.
+// UnmarshalJSON reads a stored reference.
 func (m *Member) UnmarshalJSON(data []byte) error {
 	var fields memberFields
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -93,7 +93,7 @@ func (m *Member) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MarshalJSON encodes the frozen Dart reference representation.
+// MarshalJSON writes the stored form of a reference.
 func (m Member) MarshalJSON() ([]byte, error) {
 	fields := memberFields(m)
 	if !fields.valid() {

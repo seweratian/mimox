@@ -32,7 +32,7 @@ func TestParseShareLinksReadsOwnNodeSchemesAndReportsBadLines(t *testing.T) {
 	}
 	for i, w := range want {
 		n := nodes[i]
-		if n.Name != w.name || n.Type != w.kind || subscriptionText(n.Spec[w.key]) != w.value {
+		if n.Name != w.name || n.Type != w.kind || YAMLText(n.Spec[w.key]) != w.value {
 			t.Errorf("node %d: %s %s %v", i, n.Name, n.Type, n.Spec)
 		}
 	}

@@ -2,7 +2,6 @@
   "body": "c3M6Ly9ZV1Z6TFRFeU9DMW5ZMjA2YzJWamNtVjBAc3MuaW52YWxpZDo4Mzg4I1NTCnZtZXNzOi8vZXlKd2N5STZJbFpOSWl3aVlXUmtJam9pZG0wdWFXNTJZV3hwWkNJc0luQnZjblFpT2lJME5ETWlMQ0pwWkNJNkluWnRMV1pwZUhSMWNtVWlMQ0p1WlhRaU9pSjNjeUlzSW1odmMzUWlPaUpsWkdkbExtbHVkbUZzYVdRaUxDSndZWFJvSWpvaUwzWWlMQ0owYkhNaU9pSjBiSE1pZlE9PQp2bGVzczovL3ZsLWZpeHR1cmVAdmwuaW52YWxpZDo0NDM_dHlwZT1ncnBjJnNlY3VyaXR5PXJlYWxpdHkmcGJrPWZpeHR1cmUta2V5JnNpZD0wMSZzZXJ2aWNlTmFtZT1mcm9udCNWTAp0cm9qYW46Ly9zZWMlMkJyZXRAdHIuaW52YWxpZDo0NDM_dHlwZT13cyZob3N0PWV4YW1wbGUuaW52YWxpZCZwYXRoPSUyRndzI1RSCmh5c3RlcmlhMjovL2h5LWZpeHR1cmVAaHkuaW52YWxpZDo0NDMsNTAwMDAtNTAwMDI_dXA9NSZvYmZzPXNhbGFtYW5kZXImb2Jmcy1wYXNzd29yZD1maXh0dXJlI0hZCnR1aWM6Ly90dS1pZDp0dS1wYXNzQHR1LmludmFsaWQ6NDQzP2Rpc2FibGVfc25pPTEmYWxwbj1oMyNUVQp2bGVzczovL3hyLWZpeHR1cmVAeHIuaW52YWxpZDo0NDM_dHlwZT1rY3AjWHJheSUyMG9ubHk=",
   "nodes": [
     {
-      "caps": 31,
       "core": "fff13ca71d5b1d44416ead83f09713b57b4d294c3801163985ecf1c5defcbf0a",
       "full": "092d50095bd251f180c393f464bf57a99b5766211a4d6b023ec2ac51e6d5b658",
       "name": "SS",
@@ -31,7 +30,6 @@
       }
     },
     {
-      "caps": 31,
       "core": "4f4259cd09c2093a626feef6bff5435eeb121a78f778ef1b275405c9564cfa76",
       "full": "e18af8e9a796f8e42b7a09c13292da6fc44ba1a59cc6a94be171a54f20e89fcb",
       "name": "VM",
@@ -83,7 +81,6 @@
       }
     },
     {
-      "caps": 31,
       "core": "e1adbe702b8454bddcbda1ecc11621756783dcfcb6a66655e383998af5c3cd1c",
       "full": "680275120b8018365be894ad5461544a64119063120df189d143174965c86a1e",
       "name": "VL",
@@ -137,7 +134,6 @@
       }
     },
     {
-      "caps": 31,
       "core": "59d30be5ab0079298f18e7dd7c2fef017a8646240d00a938ce1b23c752d88732",
       "full": "a317e746c576b00f4523fd8e7b1ec4675b675c4842f264fa3fe1d930c6ef96e0",
       "name": "TR",
@@ -183,7 +179,6 @@
       }
     },
     {
-      "caps": 31,
       "core": "b4023100f3161e7e9bba28fb38e5293bfd2745eeed7fc3fe8162f5c1f7a8c83c",
       "full": "09932ba1d312633921d8d6690312ec4554f9889fc6c1a6f56a5f5dd3ae6522ab",
       "name": "HY",
@@ -239,7 +234,6 @@
       }
     },
     {
-      "caps": 23,
       "core": "5bfe860264ee9363b030596bbc595e4610ec47ba747f99304ae02846696bc92f",
       "full": "d49cb161ce8ba8a86dd51a27a3e907cb88314f5a8db123249f09ea8d2279f5c8",
       "name": "TU",
@@ -260,7 +254,6 @@
       "xray": null
     },
     {
-      "caps": 9,
       "core": "984e53f45c648e8fc5bf0f83c64dce818eccc4f45974154d9d8c3b6c2d764a64",
       "full": "2df4021909703c22352b66ac2b17c5ff2fd6d378caacad76f04d4b9ccdbffb4b",
       "name": "Xray only",

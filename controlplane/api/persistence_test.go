@@ -121,15 +121,7 @@ func TestLastProfilePersistsAcrossDeploySwitchSettingsAndDelete(t *testing.T) {
 	}
 
 	// Backup export + decode preserves lastProfileId.
-	exported, err := reopened.snapshot().export()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored, err := decodePreferences(exported)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := restored.managed.LastProfileID; got == nil || *got != subB {
+	if got := reread(t, reopened.snapshot()).managed.LastProfileID; got == nil || *got != subB {
 		t.Fatalf("after backup round-trip, lastProfileId = %v, want %d", got, subB)
 	}
 

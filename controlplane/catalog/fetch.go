@@ -25,7 +25,7 @@ type FetchRequest struct {
 // FetchResult carries the original response and portable subscription metadata.
 type FetchResult struct {
 	Body                            []byte
-	FileName, WebPageURL            *string
+	FileName                        *string
 	IntervalMinutes                 *int64
 	Upload, Download, Total, Expire *int64
 }
@@ -111,9 +111,6 @@ func (f HTTPFetcher) Fetch(ctx context.Context, r FetchRequest) (FetchResult, er
 		if name != "" {
 			out.FileName = &name
 		}
-	}
-	if values, ok := response.Header[http.CanonicalHeaderKey("profile-web-page-url")]; ok && len(values) > 0 {
-		out.WebPageURL = &values[0]
 	}
 	if hours, err := strconv.ParseInt(strings.TrimSpace(response.Header.Get("Profile-Update-Interval")), 10, 64); err == nil && hours > 0 && hours <= (1<<63-1)/60 {
 		v := hours * 60

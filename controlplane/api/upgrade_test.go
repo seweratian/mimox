@@ -1,0 +1,195 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// The data directory, archive and plans of a real 3.0.0 (generate.go.txt
+// beside them wrote them at that tag).
+var upgradeFixture = filepath.Join("..", "..", "testdata", "upgrade", "v3.0.0")
+
+// upgradedAPI opens dir as a daemon start does.
+func upgradedAPI(t *testing.T, dir string) (*Server, *catalog.Store) {
+	t.Helper()
+	store, err := catalog.OpenStore(t.Context(), filepath.Join(dir, "catalog.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	settings, err := OpenSettings(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RecoverRestore(t.Context(), store, settings); err != nil {
+		t.Fatal(err)
+	}
+	return New(store, nil, settings, "test-token"), store
+}
+
+func oldDataDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(upgradeFixture)); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// checkUpgraded compares srv with what 3.0.0 compiled and showed.
+func checkUpgraded(t *testing.T, srv *Server, store *catalog.Store) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(upgradeFixture, "expected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected struct {
+		Plans map[ID]string
+		Views map[string]any
+	}
+	if err := json.Unmarshal(data, &expected); err != nil {
+		t.Fatal(err)
+	}
+	if len(expected.Plans) != 3 {
+		t.Fatalf("%d recorded plans", len(expected.Plans))
+	}
+	for id, plan := range expected.Plans {
+		res, err := srv.settings.compile(t.Context(), store, int64(id))
+		if err != nil || res.PlanID == nil || *res.PlanID != plan {
+			t.Errorf("profile %d: plan %v, 3.0.0 had %s (%v %v)", id, res.PlanID, plan, res.Error, err)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(expected.Views)) {
+		var got any
+		call(t, srv, "GET", path, nil, 200, &got)
+		sameWhereRecorded(t, path, got, expected.Views[path])
+	}
+	m := srv.settings.snapshot().managed
+	if m.MixedPort != 17890 || !m.AllowLan || *m.LanUser != "u" || *m.LanPassword != "synthetic" || m.LANAddress != "192.168.1.2" ||
+		m.TunMtu != 1400 || m.DelayTimeoutMS != 4000 || m.Sniffer || m.Advanced["unified-delay"] != true || len(m.NodePlaces) != 1 {
+		t.Errorf("settings: %+v", m)
+	}
+	if in := srv.settings.snapshot().inbounds; in != (session.Inbounds{Mixed: 17890, SOCKS: 17891, User: "u", Password: "synthetic", Address: "192.168.1.2"}) {
+		t.Errorf("inbounds: %+v", in)
+	}
+	rules, err := store.ProcessRules(t.Context())
+	if err != nil || len(rules) != 3 {
+		t.Fatal(rules, err)
+	}
+	for i, want := range []catalog.ProcessRule{
+		{Name: "forced", Action: "follow_rules"}, {Name: "tcp only", Action: "direct"}, {Name: "plain", Action: "follow_rules", Enabled: true, Children: true},
+	} {
+		if r := rules[i]; r.Name != want.Name || r.Action != want.Action || r.Enabled != want.Enabled || r.Children != want.Children {
+			t.Errorf("process rule %+v, want %+v", r, want)
+		}
+	}
+}
+
+// sameWhereRecorded lets a view have gained fields since 3.0.0, and nothing else.
+func sameWhereRecorded(t *testing.T, at string, got, want any) {
+	t.Helper()
+	switch want := want.(type) {
+	case map[string]any:
+		object, _ := got.(map[string]any)
+		for key, value := range want {
+			if _, ok := object[key]; !ok {
+				t.Errorf("%s.%s is gone", at, key)
+				continue
+			}
+			sameWhereRecorded(t, at+"."+key, object[key], value)
+		}
+	case []any:
+		list, _ := got.([]any)
+		if len(list) != len(want) {
+			t.Errorf("%s has %d items, had %d", at, len(list), len(want))
+			return
+		}
+		for i := range want {
+			sameWhereRecorded(t, at, list[i], want[i])
+		}
+	default:
+		if got != want {
+			t.Errorf("%s = %v, was %v", at, got, want)
+		}
+	}
+}
+
+func schemaVersionOf(t *testing.T, path string) (version, retired int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='applied_configs'").Scan(&retired); err != nil {
+		t.Fatal(err)
+	}
+	return version, retired
+}
+
+func TestUpgradeFromV300(t *testing.T) {
+	dir := oldDataDir(t)
+	for range 2 { // the second start finds nothing to migrate
+		srv, store := upgradedAPI(t, dir)
+		checkUpgraded(t, srv, store)
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version, retired := schemaVersionOf(t, filepath.Join(dir, "catalog.db")); version != 7 || retired != 0 {
+		t.Errorf("catalog is at schema %d with %d retired tables", version, retired)
+	}
+	if version, retired := schemaVersionOf(t, filepath.Join(dir, "catalog.v6.db")); version != 6 || retired != 1 {
+		t.Errorf("the copy for 3.0.0 is at schema %d with %d retired tables", version, retired)
+	}
+}
+
+func TestRestoreArchiveOfV300(t *testing.T) {
+	backup, err := os.ReadFile(filepath.Join(upgradeFixture, "backup.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, store := testAPI(t)
+	setCoordinator(t, srv, store, &testDriver{}, session.State{})
+	call(t, srv, "POST", "/v1/backup/import", BackupImportRequest{Data: backup}, 200, nil)
+	checkUpgraded(t, srv, store)
+
+	// An archive written now holds the same.
+	again := call(t, srv, "POST", "/v1/backup/export", BackupExportRequest{}, 200, nil)
+	next, nextStore := testAPI(t)
+	setCoordinator(t, next, nextStore, &testDriver{}, session.State{})
+	call(t, next, "POST", "/v1/backup/import", BackupImportRequest{Data: again}, 200, nil)
+	checkUpgraded(t, next, nextStore)
+}
+
+// 3.0.0 was killed in a restore and the next start is this version: its
+// journal, with settings of the old form, settles either way.
+func TestUpgradeFinishesARestoreOfV300(t *testing.T) {
+	const journal = `{"version":1,"beforeEpoch":%EPOCH%,"beforeSettings":{"managed":{"mixedPort":17001},"net.inboundsV1":true,"net.fixedMixedPortV1":true},"targetSettings":{"net.mixedPort":17002,"adv.json":"{}"}}`
+	for epoch, port := range map[string]int{"0": 17001, "-1": 17002} { // the catalog is at epoch 0
+		dir := oldDataDir(t)
+		data := []byte(strings.Replace(journal, "%EPOCH%", epoch, 1))
+		if err := os.WriteFile(filepath.Join(dir, restoreJournalName), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		srv, _ := upgradedAPI(t, dir)
+		if got := srv.settings.snapshot().managed.MixedPort; got != port {
+			t.Errorf("epoch %s: port %d, want %d", epoch, got, port)
+		}
+		if _, err := os.Stat(filepath.Join(dir, restoreJournalName)); !os.IsNotExist(err) {
+			t.Errorf("the journal is still there: %v", err)
+		}
+	}
+}

@@ -4,33 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 )
-
-//go:embed schema_v6.sql
-var schemaV6 string
-
-const controlSchema = `
-CREATE TABLE IF NOT EXISTS mimox_control_meta (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    catalog_epoch INTEGER NOT NULL CHECK (catalog_epoch >= 0)
-);
-INSERT OR IGNORE INTO mimox_control_meta VALUES (1, 0);
-CREATE TABLE IF NOT EXISTS mimox_source_refresh (
-    profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
-    refresh_seq INTEGER NOT NULL CHECK (refresh_seq > 0)
-);
-CREATE TABLE IF NOT EXISTS mimox_refresh_status (
-    profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
-    last_attempt_at INTEGER NOT NULL,
-    pending_deployment TEXT
-);
-DROP TABLE IF EXISTS mimox_selection_versions;`
 
 // Store owns Go catalog transactions and the root of immutable source files.
 type Store struct {
@@ -39,7 +18,7 @@ type Store struct {
 	requestKey     [32]byte
 }
 
-// OpenStore opens a v6 catalog or initializes a new, empty database.
+// OpenStore opens a catalog, migrating one of 3.0.x, or creates a new one.
 func OpenStore(ctx context.Context, dbPath, dataDir string) (_ *Store, err error) {
 	if dbPath == "" || dataDir == "" {
 		return nil, fmt.Errorf("database path and data directory are required")
@@ -69,34 +48,7 @@ func OpenStore(ctx context.Context, dbPath, dataDir string) (_ *Store, err error
 	if _, err := rand.Read(s.requestKey[:]); err != nil {
 		return nil, fmt.Errorf("make refresh request key: %w", err)
 	}
-	if err := s.Write(ctx, func(tx *sql.Tx) error {
-		var version int
-		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-			return err
-		}
-		if version == 0 {
-			var existing int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").Scan(&existing); err != nil {
-				return err
-			}
-			if existing != 0 {
-				return fmt.Errorf("schema version 0 is not an empty database")
-			}
-			if _, err := tx.ExecContext(ctx, schemaV6+"\nPRAGMA user_version = 6;"); err != nil {
-				return fmt.Errorf("initialize v6 schema: %w", err)
-			}
-		} else if version != 6 {
-			return fmt.Errorf("catalog schema %d: expected 6", version)
-		}
-		_, err := tx.ExecContext(ctx, controlSchema)
-		if err != nil {
-			return fmt.Errorf("initialize catalog metadata: %w", err)
-		}
-		if err := RetireProcessRules(ctx, tx); err != nil {
-			return err
-		}
-		return upgradeChainDNS(ctx, tx)
-	}); err != nil {
+	if err := prepareSchema(ctx, db, path); err != nil {
 		return nil, err
 	}
 	if err := s.recoverSources(ctx); err != nil {
@@ -168,7 +120,7 @@ func transaction(ctx context.Context, db *sql.DB, opts *sql.TxOptions, fn func(*
 	return nil
 }
 
-// Snapshot returns the frozen v6 input for the V3-A1 compiler.
+// Snapshot returns the compiler's input, frozen in one transaction.
 func (s *Store) Snapshot(ctx context.Context, profileID int64) (Snapshot, error) {
 	var snap Snapshot
 	err := s.Read(ctx, func(tx *sql.Tx) error {

@@ -56,18 +56,6 @@ func (s *Store) ProcessRules(ctx context.Context) ([]ProcessRule, error) {
 	return out, err
 }
 
-// RetireProcessRules turns off the rules of older versions that forced a
-// policy group or one protocol, which nothing can run: the user sees them
-// disabled and may enable them as what is left of them.
-func RetireProcessRules(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `UPDATE proxifier_rules SET enabled=0,protocols='tcp,udp',target_profile_id=NULL,target_group=NULL,
- action=CASE action WHEN 'force_group' THEN 'follow_rules' ELSE action END WHERE action='force_group' OR protocols<>'tcp,udp'`)
-	if err != nil {
-		return fmt.Errorf("retire process rules: %w", err)
-	}
-	return nil
-}
-
 func (s *Store) SaveProcessRule(ctx context.Context, p ProcessRule) (ProcessRule, error) {
 	if len(p.Name) > 512 || !singleLine(p.Name) {
 		return ProcessRule{}, fmt.Errorf("%w: invalid process rule name", ErrInvalidEdit)

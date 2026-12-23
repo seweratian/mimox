@@ -10,8 +10,9 @@ import (
 	"github.com/seweratian/mimox/controlplane/catalog"
 )
 
-// rebuildOutbound preserves the stored-path compatibility of Dart's conversion
-// from an edited native map to Xray. It takes only decoded configuration objects.
+// rebuildOutbound converts an edited native spec to the Xray outbound that runs
+// the same node, nil when Xray has none. It takes only decoded configuration
+// objects.
 func rebuildOutbound(p catalog.Config) catalog.Config {
 	switch p["type"] {
 	case "wireguard":

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -32,21 +31,9 @@ func TestProbePreferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flat, err := loaded.snapshot().export()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored, err := decodePreferences(flat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := restored.managed
+	p := reread(t, loaded.snapshot()).managed
 	if p.DelayTimeoutMS != 600 || p.DelayConcurrency != 1 || p.DelayTestURL != "https://fixture.invalid/ping" || p.Mode != "global" {
 		t.Fatalf("not restored %+v", p)
-	}
-	legacy, err := decodePreferences(catalog.Config{"test.timeout": 30000, "test.url": "invalid"})
-	if err != nil || legacy.managed.DelayTimeoutMS != 15000 || legacy.managed.DelayTestURL != defaultProductSettings().DelayTestURL {
-		t.Fatalf("legacy %v", err)
 	}
 }
 

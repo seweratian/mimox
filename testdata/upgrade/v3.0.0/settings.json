@@ -1,0 +1,35 @@
+{
+  "managed": {
+    "advanced": {
+      "socks-port": 17891,
+      "unified-delay": true
+    },
+    "allowLan": true,
+    "delayConcurrency": 8,
+    "delayTestUrl": "https://www.gstatic.com/generate_204",
+    "delayTimeoutMs": 4000,
+    "dns": null,
+    "dnsForce": false,
+    "ipv6": true,
+    "lanAddress": "192.168.1.2",
+    "lanPassword": "synthetic",
+    "lanUser": "u",
+    "lastProfileId": null,
+    "mixedPort": 17890,
+    "mode": "rule",
+    "nodePlaces": {
+      "5": {
+        "country": "JP",
+        "city": "Osaka",
+        "lat": 34.7,
+        "lon": 135.5
+      }
+    },
+    "ownNodeRules": "template:bypass_cn",
+    "sniffer": false,
+    "tunMtu": 1400,
+    "tunStack": "gvisor"
+  },
+  "net.fixedMixedPortV1": true,
+  "net.inboundsV1": true
+}

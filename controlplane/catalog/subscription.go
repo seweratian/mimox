@@ -35,8 +35,6 @@ type SubscriptionNode struct {
 	Spec, XrayOutbound, Summary Config
 	UpstreamID                  *string
 	Name, Type                  string
-	SourceRaw                   *string
-	Caps                        int64
 	// NeedsReview stores the node flagged: it lacks what it needs to run
 	// until the user edits it.
 	NeedsReview bool
@@ -59,10 +57,11 @@ func ParseSubscription(data []byte) (Subscription, error) {
 	}
 
 	if strings.ContainsAny(text, "\r\n") || strings.HasPrefix(text, "proxies:") || strings.HasPrefix(text, "proxy-providers:") || strings.HasPrefix(text, "{") {
-		doc, err := decodeSubscriptionYAML(text)
+		read, err := DecodeYAML(text)
 		if err == nil {
-			_, hasProxies := doc.values["proxies"].([]any)
-			_, hasProviders := doc.values["proxy-providers"].(subscriptionMap)
+			doc, _ := read.(YAMLMap)
+			_, hasProxies := doc.Get("proxies").([]any)
+			_, hasProviders := doc.Get("proxy-providers").(YAMLMap)
 			if hasProxies || hasProviders {
 				return parseClashSubscription(doc)
 			}
@@ -109,14 +108,6 @@ func subscriptionBase64(raw string) (string, bool) {
 	return string(data), err == nil && utf8.Valid(data)
 }
 
-const (
-	capabilityImported int64 = 1 << iota
-	capabilityEditable
-	capabilityMihomo
-	capabilityXray
-	capabilityExport
-)
-
 // NativeNode is a node from a native spec and the Xray outbound, if any,
 // that runs the same node.
 func NativeNode(spec, xray Config) SubscriptionNode { return nativeSubscriptionNode(spec, xray) }
@@ -126,24 +117,16 @@ func nativeSubscriptionNode(spec, xray Config) SubscriptionNode {
 	proto, _ := spec["type"].(string)
 	node := SubscriptionNode{
 		Name: name, Type: proto, Spec: spec, XrayOutbound: xray,
-		Caps: capabilityImported | capabilityEditable | capabilityMihomo,
-	}
-	switch proto {
-	case "vless", "vmess", "trojan", "ss", "hysteria2", "tuic", "wireguard", "anytls", "socks5", "http":
-		node.Caps |= capabilityExport
-	}
-	if xray != nil {
-		node.Caps |= capabilityXray
 	}
 	if id, ok := spec["x-id"].(string); ok && strings.TrimSpace(id) != "" {
-		// The legacy identity model's explicit upstream key. Preserve the
-		// original value in the native spec as an opaque extension as well.
+		// The upstream's own key for the node. The spec keeps it too, as an
+		// extension like any other.
 		node.UpstreamID = &id
 	}
 	return node
 }
 
-func parseClashSubscription(doc subscriptionMap) (Subscription, error) {
+func parseClashSubscription(doc YAMLMap) (Subscription, error) {
 	sub := Subscription{Format: FormatClashYAML, BaseExtra: Config{}}
 	names := map[string]Config{}
 	proxies, err := subscriptionYAMLList(doc, "proxies")
@@ -151,11 +134,11 @@ func parseClashSubscription(doc subscriptionMap) (Subscription, error) {
 		return Subscription{}, err
 	}
 	for i, raw := range proxies {
-		obj, ok := raw.(subscriptionMap)
+		obj, ok := raw.(YAMLMap)
 		if !ok {
 			return Subscription{}, fmt.Errorf("proxies[%d] is not a mapping", i)
 		}
-		spec := obj.plain()
+		spec := obj.Plain()
 		name, validName := spec["name"].(string)
 		_, validType := spec["type"].(string)
 		if !validName || name == "" || !validType {
@@ -173,11 +156,11 @@ func parseClashSubscription(doc subscriptionMap) (Subscription, error) {
 		return Subscription{}, err
 	}
 	for i, raw := range groups {
-		obj, ok := raw.(subscriptionMap)
+		obj, ok := raw.(YAMLMap)
 		if !ok {
 			return Subscription{}, fmt.Errorf("proxy-groups[%d] is not a mapping", i)
 		}
-		name, ok := obj.values["name"].(string)
+		name, ok := obj.Get("name").(string)
 		if !ok {
 			return Subscription{}, fmt.Errorf("proxy-groups[%d] has no name", i)
 		}
@@ -185,9 +168,9 @@ func parseClashSubscription(doc subscriptionMap) (Subscription, error) {
 		if err != nil {
 			return Subscription{}, fmt.Errorf("proxy-groups[%d]: %w", i, err)
 		}
-		group := SubscriptionGroup{Name: name, Spec: obj.plain(), Members: []string{}}
+		group := SubscriptionGroup{Name: name, Spec: obj.Plain(), Members: []string{}}
 		for _, v := range rawMembers {
-			group.Members = append(group.Members, subscriptionText(v))
+			group.Members = append(group.Members, YAMLText(v))
 		}
 		delete(group.Spec, "name")
 		delete(group.Spec, "proxies")
@@ -199,7 +182,7 @@ func parseClashSubscription(doc subscriptionMap) (Subscription, error) {
 		return Subscription{}, err
 	}
 	for _, v := range rules {
-		sub.Rules = append(sub.Rules, subscriptionText(v))
+		sub.Rules = append(sub.Rules, YAMLText(v))
 	}
 	sub.ProxyProviders, sub.ProxyProviderOrder, err = subscriptionProviders(doc, "proxy-providers")
 	if err != nil {
@@ -209,18 +192,18 @@ func parseClashSubscription(doc subscriptionMap) (Subscription, error) {
 	if err != nil {
 		return Subscription{}, err
 	}
-	for key, value := range doc.values {
-		switch key {
+	for _, field := range doc {
+		switch field.Key {
 		case "proxies", "proxy-groups", "rules", "proxy-providers", "rule-providers":
 		default:
-			sub.BaseExtra[key] = plainSubscriptionValue(value)
+			sub.BaseExtra[field.Key] = PlainYAML(field.Value)
 		}
 	}
 	return sub, nil
 }
 
-func subscriptionYAMLList(m subscriptionMap, key string) ([]any, error) {
-	raw := m.values[key]
+func subscriptionYAMLList(m YAMLMap, key string) ([]any, error) {
+	raw := m.Get(key)
 	if raw == nil {
 		return nil, nil
 	}
@@ -230,24 +213,25 @@ func subscriptionYAMLList(m subscriptionMap, key string) ([]any, error) {
 	return nil, fmt.Errorf("%s is not a list", key)
 }
 
-func subscriptionProviders(doc subscriptionMap, key string) (map[string]Config, []string, error) {
+func subscriptionProviders(doc YAMLMap, key string) (map[string]Config, []string, error) {
 	providers := map[string]Config{}
-	if doc.values[key] == nil {
+	if doc.Get(key) == nil {
 		return providers, nil, nil
 	}
-	raw, ok := doc.values[key].(subscriptionMap)
+	raw, ok := doc.Get(key).(YAMLMap)
 	if !ok {
 		return nil, nil, fmt.Errorf("%s is not a mapping", key)
 	}
-	order := make([]string, 0, len(raw.keys))
+	order := make([]string, 0, len(raw))
 	// mihomo decodes every entry as a mapping and refuses the whole file
 	// when one is not, so an entry is not dropped here either.
-	for _, name := range raw.keys {
-		obj, ok := raw.values[name].(subscriptionMap)
+	for _, field := range raw {
+		name := field.Key
+		obj, ok := field.Value.(YAMLMap)
 		if !ok {
 			return nil, nil, fmt.Errorf("%s.%s is not a mapping", key, name)
 		}
-		providers[name] = obj.plain()
+		providers[name] = obj.Plain()
 		order = append(order, name)
 	}
 	return providers, order, nil

@@ -102,16 +102,8 @@ func TestNodePlaceByHand(t *testing.T) {
 	srv.runtime = &fakeExitRuntime{country: "KR", exitIP: "203.0.113.7", city: "Seoul", lat: 37.57, lon: 126.98}
 	call(t, srv, "POST", "/v1/nodes/location", map[string]any{"nodeId": node.NodeID, "mode": "exit", "profileId": node.LibraryID}, 200, nil)
 	known("JP", "大阪") // the user's word counts more than the probe
-	exported, err := srv.settings.snapshot().export()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, flat := exported["ui.nodePlaces"].(string); !flat {
-		t.Fatalf("the archive holds flat values only: %T", exported["ui.nodePlaces"])
-	}
-	restored, err := decodePreferences(exported)
-	if err != nil || restored.managed.NodePlaces[node.NodeID].City != "大阪" {
-		t.Fatal(restored.managed.NodePlaces, err)
+	if places := reread(t, srv.settings.snapshot()).managed.NodePlaces; places[node.NodeID].City != "大阪" {
+		t.Fatal(places)
 	}
 	// 0 is a latitude and a longitude like any other.
 	set(map[string]any{"country": "EC", "city": "Quito", "lat": 0, "lon": -78.5}, 200)

@@ -60,7 +60,6 @@ type nodeEditorView struct {
 	MihomoSpec     catalog.Config `json:"mihomoSpec"`
 	XrayOutbound   catalog.Config `json:"xrayOutbound"`
 	UserPatch      catalog.Config `json:"userPatch"`
-	Caps           ID             `json:"caps"`
 	UsableEngines  []string       `json:"usableEngines"`
 }
 
@@ -81,7 +80,7 @@ func (s *Server) nodeDetail(w http.ResponseWriter, r *http.Request) {
 		ID:       ID(n.ID), OwnerProfileID: ID(n.OwnerProfile), Name: n.UpstreamName, Type: n.Type, Source: n.Source,
 		Engine: n.Engine, Remark: n.Remark, Favorite: n.Favorite, Hidden: n.Hidden, Stale: n.Stale,
 		NeedsReview: n.NeedsReview, InLibrary: n.InLibrary, MihomoSpec: n.MihomoSpec, XrayOutbound: n.XrayOutbound,
-		UserPatch: n.UserPatch, Caps: ID(n.Caps), UsableEngines: policy.UsableEngines(n.Node),
+		UserPatch: n.UserPatch, UsableEngines: policy.UsableEngines(n.Node),
 	})
 }
 

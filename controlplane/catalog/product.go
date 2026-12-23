@@ -401,10 +401,9 @@ func (s *Store) PatchNode(ctx context.Context, id int64, edit NodePatch) error {
             user_patch=CASE WHEN ? THEN ? ELSE user_patch END, remark=CASE WHEN ? THEN ? ELSE remark END,
             engine=COALESCE(?,engine),favorite=COALESCE(?,favorite),hidden=COALESCE(?,hidden),
             needs_review=COALESCE(?,needs_review),
-            xray_outbound=CASE WHEN ? THEN ? ELSE xray_outbound END,
-            caps=CASE WHEN NOT ? THEN caps WHEN ? IS NULL THEN caps&~? ELSE caps|? END
+            xray_outbound=CASE WHEN ? THEN ? ELSE xray_outbound END
             WHERE id=?`, edit.UserPatch != nil, patch, edit.Remark != nil, remark, engine, edit.Favorite, edit.Hidden,
-			edit.NeedsReview, resynced, xray, resynced, xray, capabilityXray, capabilityXray, id)
+			edit.NeedsReview, resynced, xray, id)
 	})
 }
 

@@ -198,9 +198,9 @@ func TestEditsStoreTheSetting(t *testing.T) {
 	}
 }
 
-// D03 (store): OpenStore gives chains built before the setting existed
-// {enabled: true}, and only those; it is idempotent.
-func TestOpenStoreUpgradesUserChains(t *testing.T) {
+// D03 (store): chains built before the setting existed get {enabled: true},
+// and only those; settling them again changes nothing.
+func TestSettleChainDNS(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "catalog.db")
 	s, err := OpenStore(t.Context(), path, root)
@@ -224,10 +224,7 @@ func TestOpenStoreUpgradesUserChains(t *testing.T) {
 		insertRaw(t, s, sub, "subscription", false, "off", spec("off", nil), Config{"dialer-proxy": "x", ChainDNSKey: Config{"enabled": false}}): Config{"enabled": false},
 	}
 	for round := 0; round < 2; round++ {
-		if err := s.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if s, err = OpenStore(t.Context(), path, root); err != nil {
+		if err := s.Write(t.Context(), func(tx *sql.Tx) error { return SettleChainDNS(t.Context(), tx) }); err != nil {
 			t.Fatal(err)
 		}
 		for id, setting := range want {
