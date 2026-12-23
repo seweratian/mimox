@@ -59,9 +59,6 @@ func readUpstreamManifest(t *testing.T) upstreamManifest {
 	return m
 }
 
-// The manifest is the one record of which upstream engines MimoX ships;
-// CI builds them from the same repository, tag, commit and flags, so the
-// two cannot drift apart.
 // Android's Xray and embedded mihomo are built through Go modules, not from
 // the manifest's sources; they are the same releases.
 func TestAndroidEnginesMatchTheManifest(t *testing.T) {
@@ -80,6 +77,9 @@ func TestAndroidEnginesMatchTheManifest(t *testing.T) {
 	}
 }
 
+// The manifest is the one record of which upstream engines MimoX ships;
+// CI builds them from the same repository, tag, commit and flags, so the
+// two cannot drift apart.
 func TestUpstreamManifestMatchesCI(t *testing.T) {
 	m := readUpstreamManifest(t)
 
