@@ -17,8 +17,6 @@ import 'v3_home_model.dart';
 import 'v3_node_draft.dart' show engineLabel;
 import 'v3_ui_prefs.dart';
 
-const _builtin = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'};
-
 class V3ProxiesPage extends StatefulWidget {
   const V3ProxiesPage(this.c, {super.key, this.onOpenProfiles, this.prefs});
 
@@ -111,10 +109,11 @@ class _ProxiesPageState extends State<V3ProxiesPage> {
               members: _members(c, g, q, nodes),
               typeOf: (m) => groupNames.contains(m)
                   ? tr('策略组')
-                  : _builtin.contains(m)
+                  : builtinProxies.contains(m)
                   ? tr('内置')
                   : nodes[m]?.type ?? '',
-              familyOf: (m) => groupNames.contains(m) || _builtin.contains(m)
+              familyOf: (m) =>
+                  groupNames.contains(m) || builtinProxies.contains(m)
                   ? ''
                   : nodes[m]?.ipFamily ?? '',
               engineOf: (m) => switch (nodes[m]?.engine) {
@@ -243,7 +242,7 @@ class _Toolbar extends StatelessWidget {
     final names = {
       for (final g in c.proxyGroups)
         for (final m in g.options)
-          if (!_builtin.contains(m)) m,
+          if (!builtinProxies.contains(m)) m,
     }..removeAll(c.proxyGroups.map((g) => g.name));
     final testing = c.testing.isNotEmpty;
     return Row(

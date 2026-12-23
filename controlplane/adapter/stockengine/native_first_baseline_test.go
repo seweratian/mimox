@@ -533,12 +533,12 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 			t.Fatalf("stockengine.New: %v", err)
 		}
 		cand := session.Candidate{
-			PrimaryGroup: "♻️ 手动切换",
-			PlanID:       *compiled.PlanID,
-			Plan:         compiled.Plan,
-			Bindings:     compiled.Bindings,
-			Unbound:      compiled.Unbound,
-			Selections:   map[string]session.SelectionIntent{},
+			AutoGroup:  "♻️ 手动切换",
+			PlanID:     *compiled.PlanID,
+			Plan:       compiled.Plan,
+			Bindings:   compiled.Bindings,
+			Unbound:    compiled.Unbound,
+			Selections: map[string]session.SelectionIntent{},
 		}
 		dep, err := adapter.Prepare(t.Context(), cand)
 		if err != nil {

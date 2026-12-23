@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,10 +14,14 @@ import (
 )
 
 type probeStub struct {
-	delay func(context.Context, string, string, string, time.Duration) (int, error)
+	groups []session.ProxyGroup
+	delay  func(context.Context, string, string, string, time.Duration) (int, error)
 }
 
 func (p probeStub) ProxyGroups(_ context.Context, _ string) ([]session.ProxyGroup, error) {
+	if p.groups != nil {
+		return p.groups, nil
+	}
 	return []session.ProxyGroup{{Name: "Main", Type: "Selector", Current: "DIRECT", Options: []string{"DIRECT", "Fixture"}}}, nil
 }
 func (p probeStub) Delay(ctx context.Context, id, name, target string, max time.Duration) (int, error) {
@@ -55,13 +60,31 @@ func TestRuntimeRoutesValidateAndFenceDeployment(t *testing.T) {
 	if ready.Status != session.Succeeded || ready.Active == nil {
 		t.Fatalf("test session did not start: %+v", ready)
 	}
+	groups := []session.ProxyGroup{{Name: "Auto", Type: "URLTest"}, {Name: "First", Type: "Selector"}, {Name: "GLOBAL", Type: "Selector"}, {Name: "Main", Type: "Selector"}}
+	for _, tc := range []struct {
+		bound any
+		mode  string
+		want  string
+	}{{nil, "rule", "Main"}, {"First", "rule", "First"}, {"Auto", "rule", ""}, {"Gone", "direct", ""}, {"First", "global", "GLOBAL"}} {
+		if err := store.Write(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE profiles SET primary_group=? WHERE id=?`, tc.bound, int64(profile.ID))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		call(t, srv, http.MethodPut, "/v1/settings", map[string]string{"mode": tc.mode}, http.StatusOK, nil)
+		srv.runtime = probeStub{groups: groups}
+		var live struct{ Primary string }
+		if call(t, srv, http.MethodGet, "/v1/session/proxies", nil, http.StatusOK, &live); live.Primary != tc.want {
+			t.Errorf("bound to %v in %s mode: primary %q, want %q", tc.bound, tc.mode, live.Primary, tc.want)
+		}
+	}
 	srv.runtime = probeStub{delay: func(_ context.Context, id, name, target string, max time.Duration) (int, error) {
 		if id != ready.Active.ID || name != "Fixture" || target != "https://test.invalid/fixture" || max != 5*time.Second {
 			t.Errorf("runtime request binding changed: %s %s %s %s", id, name, target, max)
 		}
 		return 0, errors.New("secret at http://127.0.0.1:27659")
 	}}
-	call(t, srv, http.MethodGet, "/v1/session/proxies", nil, http.StatusOK, nil)
 	v := DelayRequest{Name: "Fixture", URL: "https://test.invalid/fixture"}
 	body := call(t, srv, http.MethodPost, "/v1/session/delay", v, http.StatusBadGateway, &reject)
 	if reject.Code != "RuntimeQueryFailed" || strings.Contains(string(body), "27659") || strings.Contains(string(body), "secret") {

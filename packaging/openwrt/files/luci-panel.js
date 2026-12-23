@@ -44,7 +44,6 @@ mx.strings({
 	'连接后由内核自动选择': 'Chosen by the core once connected',
 	'负载均衡 · 多个出口': 'Load balance · several exits',
 	'直连 · 不经过节点': 'Direct · no node in use',
-	'暂时读不到主组，稍后重试': 'The primary group cannot be read right now; trying again later',
 	'主组「{0}」已失效': 'The primary group “{0}” is no longer valid',
 	'当前：{0}': 'Current: {0}',
 	'停止（{0}/{1}）': 'Stop ({0}/{1})',
@@ -80,7 +79,7 @@ mx.strings({
 });
 // End of the language table.
 
-var builtin = [ 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE' ];
+var builtin = [ 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'PASS-RULE', 'COMPATIBLE' ];
 var groupTypes = { Selector: '手选', URLTest: '自动', Fallback: '故障转移', LoadBalance: '负载均衡', Relay: '链式' };
 var delayColors = { good: '#22C55E', fair: '#F59E0B', bad: '#F43F5E' };
 // Tiles drawn at once, and nodes tested or probed per press: each is a call.
@@ -165,13 +164,14 @@ function model(s) {
 			plan = view.plan;
 			m.view = view;
 			m.error = null;
-			return Promise.all([ findPrimary(view), view.running ? compiled(view) : view ]).then(function(read) {
+			return (view.running ? compiled(view) : Promise.resolve(view)).then(function(read) {
 				if (mine !== revision) return;
-				var name = read[0];
-				places = (read[1] || {}).places || new Map();
-				ids = (read[1] || {}).ids || new Map();
-				m.primary = name || '';
-				m.unread = name === null;
+				var bound = (s.profiles.filter(function(p) { return p.id === view.profile; })[0] || {}).primaryGroup;
+				m.primary = !view.running && view.groups && s.settings && s.settings.mode === 'global' ? 'GLOBAL' : view.primary || '';
+				// An update can remove or retype the bound group.
+				m.lost = !m.primary && view.groups && bound || '';
+				places = (read || {}).places || new Map();
+				ids = (read || {}).ids || new Map();
 				tell('view');
 				checkExit(view);
 			});
@@ -188,22 +188,6 @@ function model(s) {
 		return s.running() && Date.now() - loaded > 30000 ? m.load() : Promise.resolve();
 	};
 
-	// The primary group as in the app: GLOBAL in global mode, the bound one,
-	// else the target of the first MATCH rule; null when that cannot be read.
-	function findPrimary(view) {
-		var bound = (s.profiles.filter(function(p) { return p.id === view.profile; })[0] || {}).primaryGroup;
-		m.lost = '';
-		if (!view.groups) return Promise.resolve('');
-		if (s.settings && s.settings.mode === 'global') return Promise.resolve('GLOBAL');
-		if (bound) {
-			// An update can remove or retype the bound group; only a Selector counts.
-			if (view.groups.some(function(g) { return g.name === bound && g.type === 'Selector'; })) return Promise.resolve(bound);
-			m.lost = bound;
-			return Promise.resolve('');
-		}
-		if (!view.running) return Promise.resolve(view.primary || '');
-		return s.settings ? compiled(view).then(function(p) { return p && p.primary; }) : Promise.resolve('');
-	}
 	// compiled reads the compiled preview of the running profile once per
 	// deployment; null is a failed read, which the next load tries again.
 	function compiled(view) {
@@ -353,7 +337,7 @@ function home(s, m, pick, openProfiles) {
 		var unbound = m.view && m.view.groups && m.view.groups.length && !m.group(m.primary);
 		var end = m.group(chain[chain.length - 1] || m.primary);
 		node.textContent = m.direct() ? tr('直连 · 不经过节点') : exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
-			: unbound && m.unread ? tr('暂时读不到主组，稍后重试') : unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '未绑定首页主组' : '连接后显示'));
+			: unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '未绑定首页主组' : '连接后显示'));
 		path.textContent = m.direct() ? '' : end || exit ? [ m.primary ].concat(exit ? chain.slice(0, -1) : chain).join(' → ') : unbound ? tr('在「代理」页查看各个策略组') : '';
 	}
 	m.listen(update);

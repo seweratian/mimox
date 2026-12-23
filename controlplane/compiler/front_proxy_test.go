@@ -391,14 +391,8 @@ func TestChainedDNSRespectsWildcardPolicyAndReportsConflictWithoutProxyServerNam
 	if !reflect.DeepEqual(r2.Config["dns"], noPSN) {
 		t.Fatalf("dns without proxy-server-nameserver must stay untouched (no silent system injection)!\ngot:  %#v\nwant: %#v", r2.Config["dns"], noPSN)
 	}
-	foundConflict := false
-	for _, w := range r2.Warnings {
-		if strings.Contains(w.Message, "proxy-server-nameserver") && strings.Contains(w.Message, "edge.uncovered.invalid") {
-			foundConflict = true
-		}
-	}
-	if !foundConflict || entryOf(t, r2, "edge.uncovered.invalid").Status != ChainDNSNoProxyServer {
-		t.Fatalf("expected a warning mentioning edge.uncovered.invalid, got %+v", r2.Warnings)
+	if e := entryOf(t, r2, "edge.uncovered.invalid"); e.Status != ChainDNSNoProxyServer || !strings.Contains(e.Reason, "proxy-server-nameserver") {
+		t.Fatalf("the missing proxy-server-nameserver is not reported: %+v", e)
 	}
 }
 
@@ -488,15 +482,8 @@ func TestChainedDNSConservativeConflictOnOpaquePolicyKeys(t *testing.T) {
 	if !reflect.DeepEqual(r.Config["dns"], opaqueDNS) {
 		t.Fatalf("opaque policy keys must preserve original dns untouched!\ngot:  %#v\nwant: %#v", r.Config["dns"], opaqueDNS)
 	}
-	foundWarn := false
-	for _, w := range r.Warnings {
-		if strings.Contains(w.Message, "geosite:geolocation-!cn") &&
-			strings.Contains(w.Message, "edge.opaque.invalid") {
-			foundWarn = true
-		}
-	}
-	if !foundWarn || entryOf(t, r, "edge.opaque.invalid").Status != ChainDNSOpaquePolicy {
-		t.Fatalf("expected a warning listing opaque policy key and host, got %+v", r.Warnings)
+	if e := entryOf(t, r, "edge.opaque.invalid"); e.Status != ChainDNSOpaquePolicy || !strings.Contains(e.Reason, "geosite:geolocation-!cn") {
+		t.Fatalf("the opaque policy key is not reported: %+v", e)
 	}
 }
 

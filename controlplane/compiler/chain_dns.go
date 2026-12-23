@@ -28,13 +28,6 @@ const (
 	ChainDNSFrontNotProxy = "front_not_proxy"
 )
 
-var chainDNSLabels = map[string]string{
-	ChainDNSInvalid: "设置不合格", ChainDNSCovered: "已有策略覆盖", ChainDNSConflict: "冲突", ChainDNSCycle: "死锁或成环",
-	ChainDNSFrontUnlisted: "前置无法列全", ChainDNSUnanalyzable: "依赖无法静态分析", ChainDNSDisabled: "DNS 关闭",
-	ChainDNSNoProxyServer: "缺 proxy-server-nameserver", ChainDNSOpaquePolicy: "无法判断已有策略",
-	ChainDNSFrontNotProxy: "前置不是代理",
-}
-
 // ChainDNSEntry is what the compiler did with one landing domain, or with
 // one node whose setting produced no domain. Affected lists the other
 // proxies whose servers the policy also resolves, Providers the proxy
@@ -526,13 +519,6 @@ func (g *generation) chainDNS() {
 			}
 		}
 		entries = append(entries, e)
-		if label, ok := chainDNSLabels[e.Status]; ok {
-			subject := e.Domain
-			if subject == "" {
-				subject = "节点 " + strings.Join(e.Nodes, "、")
-			}
-			g.warn(managedLayerName, "链式 DNS：%s 未生成（%s）：%s", subject, label, e.Reason)
-		}
 	}
 	defer func() { g.out.ChainDNS = entries }()
 

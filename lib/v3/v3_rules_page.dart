@@ -670,16 +670,7 @@ class _EditorState extends State<_RuleEditor> {
                   hint: tr('例如 example.com'),
                 ),
               drop(tr('走哪个策略组'), target, {
-                for (final g in [
-                  ...groups,
-                  'DIRECT',
-                  'REJECT',
-                  'REJECT-DROP',
-                  'PASS',
-                  'COMPATIBLE',
-                  target,
-                ])
-                  g: g,
+                for (final g in [...groups, ...builtinProxies, target]) g: g,
               }, (v) => target = v),
               if (const [
                 'IP-CIDR',

@@ -659,10 +659,10 @@ function session(d, offline) {
 	s.readSettings = function() {
 		return s.settings ? callSettings().then(result).then(function(now) { s.settings = now; }).catch(function() {}) : Promise.resolve();
 	};
-	// planOf: what only the compiled preview of a profile says: its primary
-	// group, and the IDs and places of its nodes.
+	// planOf: what only the compiled preview of a profile says: the IDs and
+	// places of its nodes.
 	s.planOf = function(profile) {
-		return callGroups(profile).then(result).then(function(r) { return Object.assign(known(r), { primary: r.primary || '' }); });
+		return callGroups(profile).then(result).then(known);
 	};
 
 	epoch = s.snap && s.snap.catalogEpoch || '';

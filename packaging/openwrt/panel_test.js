@@ -44,8 +44,8 @@ function session(members) {
 	const s = {
 		chosen: '1', snap: { deploymentId: 'd1' }, settings: { mode: 'rule' }, profiles: [], probes: {}, places: [],
 		active: () => s.snap, running: () => true, listen() {},
-		groups: () => Promise.resolve({ profile: s.chosen, running: true, groups: [ { name: 'Main', type: 'Selector', options: members, current: members[0] } ] }),
-		readSettings: () => Promise.resolve(), planOf: () => Promise.resolve({ primary: 'Main', places: new Map(s.places) }),
+		groups: () => Promise.resolve({ profile: s.chosen, running: true, primary: 'Main', groups: [ { name: 'Main', type: 'Selector', options: members, current: members[0] } ] }),
+		readSettings: () => Promise.resolve(), planOf: () => Promise.resolve({ places: new Map(s.places) }),
 		measure: (view, name) => new Promise(resolve => { s.probes[name] = resolve; })
 	};
 	return s;
@@ -94,7 +94,7 @@ async function updatedProfile() {
 // Every member of a load balancing group can be the exit; none is the one.
 async function balanced() {
 	const s = session([ 'Auto', 'US' ]);
-	s.groups = () => Promise.resolve({ profile: '1', running: true, groups: [
+	s.groups = () => Promise.resolve({ profile: '1', running: true, primary: 'Main', groups: [
 		{ name: 'Main', type: 'LoadBalance', options: [ 'Auto', 'US' ], current: 'US' },
 		{ name: 'Auto', type: 'LoadBalance', options: [ 'JP', 'US' ] }
 	] });
@@ -108,7 +108,7 @@ async function balanced() {
 // group is called.
 async function nestedBalance() {
 	const s = session([ 'HK-LB' ]);
-	s.groups = () => Promise.resolve({ profile: '1', running: true, groups: [
+	s.groups = () => Promise.resolve({ profile: '1', running: true, primary: 'Main', groups: [
 		{ name: 'Main', type: 'Selector', options: [ 'HK-LB', 'US' ], current: 'HK-LB' },
 		{ name: 'HK-LB', type: 'LoadBalance', options: [ 'HK 1', 'JP 1' ], current: 'HK 1' }
 	] });
@@ -144,7 +144,7 @@ async function runModes() {
 	let mode = 'rule';
 	s.settings = { mode };
 	s.readSettings = async () => { s.settings = { mode }; };
-	s.groups = () => Promise.resolve({ profile: '1', running: true, groups: [
+	s.groups = () => Promise.resolve({ profile: '1', running: true, primary: mode === 'global' ? 'GLOBAL' : 'Main', groups: [
 		{ name: 'GLOBAL', type: 'Selector', options: [ 'US' ], current: 'US' },
 		{ name: 'Main', type: 'Selector', options: [ 'JP' ], current: 'JP' }
 	] });
@@ -161,28 +161,22 @@ async function runModes() {
 	}
 }
 
-// A failed read of the primary group is tried again; one that found none is
-// not.
-async function primaryRetry() {
+// The IDs and places of the nodes are read once per deployment, and again
+// after a failed read. The primary group does not wait for them.
+async function planRetry() {
 	const s = session([ 'JP' ]);
 	let reads = 0, answer = () => Promise.reject(new Error('busy'));
-	s.planOf = () => { reads++; return answer().then(primary => ({ primary, places: new Map() })); };
+	s.planOf = () => { reads++; return answer(); };
 	const m = model(s);
-	shown = [];
-	home(s, m, () => {}, () => {});
 	await settle();
-	assert.deepStrictEqual([ m.primary, shown[0].textContent ], [ '', '暂时读不到主组，稍后重试' ]);
-	answer = () => Promise.resolve('Main');
+	assert.deepStrictEqual([ m.primary, m.idOf('JP') ], [ 'Main', undefined ]);
+	answer = () => Promise.resolve({ ids: new Map([ [ 'JP', '7' ] ]) });
 	await m.load();
-	assert.deepStrictEqual([ m.primary, shown[0].textContent, reads ], [ 'Main', 'JP', 2 ]);
 	await m.load();
-	assert.strictEqual(reads, 2);
-
+	assert.deepStrictEqual([ m.primary, m.idOf('JP'), reads ], [ 'Main', '7', 2 ]);
 	s.snap = { deploymentId: 'd2' };
-	answer = () => Promise.resolve('');
 	await m.load();
-	await m.load();
-	assert.deepStrictEqual([ m.primary, shown[0].textContent, reads ], [ '', '未绑定首页主组', 3 ]);
+	assert.strictEqual(reads, 3);
 }
 
 async function bestDelay() {
@@ -244,7 +238,7 @@ async function onXray() {
 		s.running = () => running;
 		s.working = () => false;
 		s.groups = () => read().then(v => Object.assign(v, { running, primary: 'Main', plan, ids }));
-		s.planOf = () => Promise.resolve({ primary: 'Main', ids });
+		s.planOf = () => Promise.resolve({ ids });
 		s.tryXray = async (profile, id) => { tried.push([ profile, id ]); return answer; };
 		s.reconnect = () => { restarts++; };
 		const m = model(s);
@@ -268,7 +262,7 @@ async function onXray() {
 async function checkedExit() {
 	const s = session([ 'JP' ]), asked = [];
 	s.admin = true;
-	s.planOf = () => Promise.resolve({ primary: 'Main', ids: new Map([ [ 'JP', '7' ] ]) });
+	s.planOf = () => Promise.resolve({ ids: new Map([ [ 'JP', '7' ] ]) });
 	s.measure = async (view, name) => { asked.push(name); return 35; };
 	const m = model(s);
 	await settle();
@@ -303,4 +297,4 @@ async function replacedCatalog() {
 	assert.strictEqual(calls.find(c => c[0] === 'solo')[1].epoch, '4', 'an old ID was sent as one of the new catalog');
 }
 
-lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(onXray).then(checkedExit).then(() => console.log('panel ok'));
+lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(() => console.log('panel ok'));

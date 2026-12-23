@@ -515,6 +515,17 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
 }
 
 void main() {
+  test('a preview keeps what the compiler left out', () {
+    final p = V3Preview.fromJson({
+      'profileId': '1',
+      'catalogEpoch': '1',
+      'planId': 'p',
+      'warnings': [
+        {'layer': '覆写', 'message': '策略组「X」不存在'},
+      ],
+    });
+    expect(p.warnings, ['覆写：策略组「X」不存在']);
+  });
   test('desktop preflight timeout has an actionable message', () {
     expect(
       v3ErrorText(

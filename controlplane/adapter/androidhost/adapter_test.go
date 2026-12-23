@@ -1231,7 +1231,6 @@ func TestStandaloneProbeStartsXray(t *testing.T) {
 func TestPrepareNeverAutoWritesGlobalSelection(t *testing.T) {
 	a, _ := testAdapter(t, newFakeHost())
 	cand := testCandidate(t)
-	cand.PrimaryGroup = "Main"
 	d, err := a.Prepare(t.Context(), cand)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)

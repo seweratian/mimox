@@ -97,6 +97,15 @@ type OverrideSummary struct {
 	Enabled, HasContent bool
 }
 
+// PrimaryGroup is the group the user bound to profile id; nil for none.
+func (s *Store) PrimaryGroup(ctx context.Context, id int64) (*string, error) {
+	var name *string
+	err := s.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT primary_group FROM profiles WHERE id=?`, id).Scan(&name)
+	})
+	return name, err
+}
+
 func readProfileMetadata(ctx context.Context, tx *sql.Tx, id int64) (ProfileMetadata, error) {
 	var p ProfileMetadata
 	e := tx.QueryRowContext(ctx, `SELECT id,kind,name,url,user_agent,rule_source,primary_group,auto_update,use_proxy_update,source_format,

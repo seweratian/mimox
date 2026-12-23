@@ -1157,14 +1157,7 @@ class V3Controller extends ChangeNotifier {
           : plan.groups.contains(member)
           ? 'group'
           : 'builtin';
-      if (key == 'builtin' &&
-          !const {
-            'DIRECT',
-            'REJECT',
-            'REJECT-DROP',
-            'PASS',
-            'COMPATIBLE',
-          }.contains(member)) {
+      if (key == 'builtin' && !builtinProxies.contains(member)) {
         continue;
       }
       await (api as V3PolicyApi).remember(plan.profileId, group, {

@@ -240,9 +240,6 @@ func TestChainDNSNeedsTheDNSSection(t *testing.T) {
 		if !reflect.DeepEqual(r.Config["dns"], c.dns) {
 			t.Fatalf("%s: dns must stay as it was: %v", name, r.Config["dns"])
 		}
-		if !slices.ContainsFunc(r.Warnings, func(w catalog.Issue) bool { return strings.Contains(w.Message, land) }) {
-			t.Fatalf("%s: the warning names the domain: %+v", name, r.Warnings)
-		}
 	}
 	r := compileFinal(t, nil, proxies)
 	if e := entryOf(t, r, land); e.Status != ChainDNSDisabled {

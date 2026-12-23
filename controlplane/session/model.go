@@ -138,7 +138,8 @@ func ProviderKey(kind, name string) string { return kind + ":" + name }
 // Candidate is a compiled plan and its input bindings, before host adaptation.
 type Candidate struct {
 	ProfileID      int64
-	PrimaryGroup   string
+	AutoGroup      string // the control group while the profile binds none
+	HonorsBinding  bool   // whether the group bound to the profile counts
 	GroupOrder     []string
 	Inbounds       Inbounds
 	PlanID         string
@@ -187,6 +188,8 @@ type Deployment struct {
 	SelectionWarnings []SelectionWarning `json:"selectionWarnings,omitempty"`
 	CompileWarnings   []SelectionWarning `json:"compileWarnings,omitempty"`
 	GroupOrder        []string           `json:"groupOrder,omitempty"`
+	AutoGroup         string             `json:"autoGroup,omitempty"`
+	HonorsBinding     bool               `json:"honorsBinding,omitempty"`
 	Identity          DeploymentIdentity `json:"identity"`
 }
 
@@ -196,6 +199,8 @@ type DeploymentView struct {
 	ID                string             `json:"deploymentId"`
 	PlanID            string             `json:"planId"`
 	ProfileID         Counter            `json:"profileId"`
+	AutoGroup         string             `json:"-"`
+	HonorsBinding     bool               `json:"-"`
 	MixedPort         int                `json:"mixedPort"`
 	Selections        map[string]string  `json:"selections"` // group -> member
 	SelectionWarnings []SelectionWarning `json:"selectionWarnings,omitempty"`

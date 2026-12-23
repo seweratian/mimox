@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -112,10 +113,38 @@ func (s *Server) proxies(w http.ResponseWriter, r *http.Request) {
 	if groups == nil {
 		groups = []session.ProxyGroup{}
 	}
+	primary, err := s.livePrimary(r.Context(), active.Active, groups)
+	if err != nil {
+		transportError(w, err)
+		return
+	}
 	respond(w, http.StatusOK, struct {
 		DeploymentID string               `json:"deploymentId"`
+		Primary      string               `json:"primary"`
 		Groups       []session.ProxyGroup `json:"groups"`
-	}{active.Active.ID, groups})
+	}{active.Active.ID, primary, groups})
+}
+
+// livePrimary is the group the home page controls: GLOBAL in global mode,
+// else the one bound to the profile now, else the automatic one of the plan.
+// Only a running Selector counts; a lost group is not replaced.
+func (s *Server) livePrimary(ctx context.Context, active *session.DeploymentView, groups []session.ProxyGroup) (string, error) {
+	name := active.AutoGroup
+	if s.settings.snapshot().managed.Mode == "global" {
+		name = "GLOBAL"
+	} else if active.HonorsBinding {
+		bound, err := s.store.PrimaryGroup(ctx, int64(active.ProfileID))
+		if err != nil {
+			return "", err
+		}
+		if bound != nil {
+			name = *bound
+		}
+	}
+	if slices.ContainsFunc(groups, func(g session.ProxyGroup) bool { return g.Name == name && g.Type == "Selector" }) {
+		return name, nil
+	}
+	return "", nil
 }
 
 func validProbeURL(raw string) bool {

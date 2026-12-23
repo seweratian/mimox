@@ -81,6 +81,7 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	dep.ProfileID = int64(req.Payload.ProfileID)
 	dep.Selections = maps.Clone(candidate.Selections)
 	dep.GroupOrder = slices.Clone(candidate.GroupOrder)
+	dep.AutoGroup, dep.HonorsBinding = candidate.AutoGroup, candidate.HonorsBinding
 	dep.CompileWarnings = cloneWarnings(candidate.Warnings)
 	dep.Identity = candidate.Identity
 	if err := c.recordDesired(op, dep); err != nil {

@@ -1097,6 +1097,11 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   ]),
                 ),
                 if (preview.xrayRequired) Text(tr('需要 Xray 引擎')),
+                for (final w in preview.warnings)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(w, style: TextStyle(color: cs.error)),
+                  ),
                 if (preview.chainDns.isNotEmpty)
                   V3ChainDnsPreview(preview.chainDns),
               ],

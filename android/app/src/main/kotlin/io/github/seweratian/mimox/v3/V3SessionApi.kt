@@ -54,17 +54,13 @@ class V3SessionApi(
         )
     }
 
-    /** The first selector group with nodes, as the home page shows it; null when there is none. */
+    /** The group the home page controls; null when there is none. */
     fun primaryGroup(): V3NodeGroup? {
-        val groups = call("GET", "/v1/session/proxies", null).list("groups").orEmpty().filterIsInstance<V3JsonObject>()
-        return groups.firstNotNullOfOrNull { g ->
-            val options = g.list("options").orEmpty().filterIsInstance<String>()
-            if (g.string("type")?.equals("selector", ignoreCase = true) != true || options.isEmpty()) {
-                null
-            } else {
-                V3NodeGroup(g.string("name") ?: return@firstNotNullOfOrNull null, g.string("current") ?: "", options)
-            }
-        }
+        val o = call("GET", "/v1/session/proxies", null)
+        val name = o.string("primary")
+        val g = o.list("groups").orEmpty().filterIsInstance<V3JsonObject>().firstOrNull { it.string("name") == name } ?: return null
+        val options = g.list("options").orEmpty().filterIsInstance<String>()
+        return if (name == null || options.isEmpty()) null else V3NodeGroup(name, g.string("current") ?: "", options)
     }
 
     /** Bytes per second up and down of the live deployment. */

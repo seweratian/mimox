@@ -376,7 +376,7 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 		p.inbounds.Address = ips[0]
 	}
 	return session.Candidate{
-		PrimaryGroup: compiled.ControlGroup(), GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
+		AutoGroup: compiled.AutoGroup, HonorsBinding: compiled.HonorsBinding, GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
 		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: intents(compiled.Selections),
 		ProfileID: profileID, Identity: identity(compiled), Warnings: staleWarnings(compiled.StaleSelections),
 	}, nil
