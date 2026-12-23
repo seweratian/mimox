@@ -127,6 +127,9 @@ func TestAPIPrivilegedCommandsAndCredentialIsolation(t *testing.T) {
 		}, NewSelectionPersister(store),
 		nil,
 		priv,
+		func(ctx context.Context, mode string) (session.PrivilegedIntent, error) {
+			return settings.PlanPrivileged(ctx, store, mode)
+		},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +167,7 @@ func TestAPIPrivilegedCommandsAndCredentialIsolation(t *testing.T) {
 		Command: "start",
 		Payload: session.Payload{
 			ProfileID:  imported.ID,
-			Privileged: &session.PrivilegedIntent{Mode: session.PrivilegedTun},
+			Privileged: &session.PrivilegedChoice{Mode: session.PrivilegedTun},
 		},
 	}
 	rec = doPrivRequest(t, srv, http.MethodPost, "/v1/session/submit", startReq)
@@ -199,7 +202,7 @@ func TestAPIPrivilegedCommandsAndCredentialIsolation(t *testing.T) {
 	badReq := session.Request{
 		ClientID: "cli", RequestID: "r2", CatalogEpoch: snap.CatalogEpoch, ExpectedGeneration: snap.Generation,
 		Command: "set_privileged",
-		Payload: session.Payload{Privileged: &session.PrivilegedIntent{Mode: "invalid"}},
+		Payload: session.Payload{Privileged: &session.PrivilegedChoice{Mode: "invalid"}},
 	}
 	bad := doPrivRequest(t, srv, http.MethodPost, "/v1/session/submit", badReq)
 	if bad.Code != http.StatusBadRequest {

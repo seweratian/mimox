@@ -407,3 +407,33 @@ func identity(compiled compiler.Result) session.DeploymentIdentity {
 	}
 	return id
 }
+
+// PlanPrivileged is the capture mode with the saved TUN settings and the
+// enabled process rules, in their order.
+func (s *Settings) PlanPrivileged(ctx context.Context, store *catalog.Store, mode string) (session.PrivilegedIntent, error) {
+	rules, err := store.ProcessRules(ctx)
+	if err != nil {
+		return session.PrivilegedIntent{}, fmt.Errorf("read process rules: %w", err)
+	}
+	intent := session.PrivilegedIntent{Mode: mode}
+	if mode != session.PrivilegedProxify {
+		m := s.snapshot().managed
+		intent.Stack, intent.MTU, intent.IPv6 = m.TunStack, m.TunMtu, m.IPv6
+	}
+	for _, r := range rules {
+		if r.Enabled {
+			intent.Rules = append(intent.Rules, captureRule(r))
+		}
+	}
+	return intent, nil
+}
+
+// captureRule is a stored rule in the capture service's terms.
+func captureRule(r catalog.ProcessRule) session.PrivilegedRule {
+	action := r.Action
+	if action == "follow_rules" {
+		action = "core"
+	}
+	kind := map[string]string{"exe_name": "name", "exe_path": "path", "name_glob": "name-wildcard", "path_glob": "path-wildcard"}[r.MatchKind]
+	return session.PrivilegedRule{Kind: kind, Pattern: r.Pattern, Action: action, Children: r.Children}
+}

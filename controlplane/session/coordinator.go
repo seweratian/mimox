@@ -51,14 +51,15 @@ type operation struct {
 // Coordinator serializes durable decisions while a single worker owns the
 // engine. The gate orders disk commits, and mu protects only published memory.
 type Coordinator struct {
-	storage    Storage
-	driver     EngineAdapter
-	capture    CaptureAdapter
-	privileged PrivilegedAdapter
-	epoch      func(context.Context) (int64, error)
-	planner    Planner
-	persister  SelectionPersister
-	instance   string
+	storage           Storage
+	driver            EngineAdapter
+	capture           CaptureAdapter
+	privileged        PrivilegedAdapter
+	epoch             func(context.Context) (int64, error)
+	planner           Planner
+	privilegedPlanner PrivilegedPlanner
+	persister         SelectionPersister
+	instance          string
 
 	gate              chan struct{}
 	running, stopNext *operation
@@ -101,14 +102,14 @@ func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func
 	if len(captures) > 0 {
 		captureAdapter = captures[0]
 	}
-	return OpenWithPrivileged(ctx, storage, driver, epoch, planner, persister, captureAdapter, nil)
+	return OpenWithPrivileged(ctx, storage, driver, epoch, planner, persister, captureAdapter, nil, nil)
 }
 
 // OpenWithPrivileged is like Open, adding an optional privileged capture
 // adapter (such as Windows mimox-svc). Passing nil keeps all privileged fields
-// omitted from snapshots and capabilities.
-func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, persister SelectionPersister, captureAdapter CaptureAdapter, privilegedAdapter PrivilegedAdapter) (*Coordinator, error) {
-	if storage == nil || driver == nil || epoch == nil || planner == nil || persister == nil {
+// omitted from snapshots and capabilities; otherwise plan is required.
+func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, persister SelectionPersister, captureAdapter CaptureAdapter, privilegedAdapter PrivilegedAdapter, plan PrivilegedPlanner) (*Coordinator, error) {
+	if storage == nil || driver == nil || epoch == nil || planner == nil || persister == nil || privilegedAdapter != nil && plan == nil {
 		return nil, errors.New("session dependencies are required")
 	}
 	state, err := storage.Load(ctx)
@@ -119,7 +120,7 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, epoch: epoch, planner: planner, persister: persister, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
+	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, privilegedPlanner: plan, epoch: epoch, planner: planner, persister: persister, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
 	resanitize(&state)
 	// Journals written before V3-D1a carry no resource facts.
 	if state.Resources.Core.Observed == "" {
@@ -488,7 +489,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if r.Command == "setSystemProxy" && !*r.Payload.SystemProxy && c.captureCoupled() {
 		return Receipt{}, reject("UnsupportedOperation", "this capture cannot be turned off apart from the engine; stop the session instead")
 	}
-	if r.Command == "set_privileged" && s.Active == nil && privilegedWanted(r.Payload.Privileged) {
+	if r.Command == "set_privileged" && s.Active == nil && r.Payload.Privileged.Mode != PrivilegedOff {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
 	if r.Command == "start" && s.Active != nil {
@@ -609,7 +610,7 @@ func validateRequest(r Request) error {
 		if p.ProfileID <= 0 || p.Group != "" || p.Member != "" || p.Action != "" {
 			return reject("InvalidRequest", "this command requires a profile ID")
 		}
-		if err := validatePrivilegedIntent(p.Privileged); err != nil {
+		if err := validatePrivilegedChoice(p.Privileged); err != nil {
 			return err
 		}
 	case "select":
@@ -628,7 +629,7 @@ func validateRequest(r Request) error {
 		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || p.Action != "" || p.Privileged == nil {
 			return reject("InvalidRequest", "set_privileged requires a privileged payload")
 		}
-		if err := validatePrivilegedIntent(p.Privileged); err != nil {
+		if err := validatePrivilegedChoice(p.Privileged); err != nil {
 			return err
 		}
 	case "repairSystemProxy":

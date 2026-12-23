@@ -398,10 +398,10 @@ func (c cli) execute(ctx context.Context, group, action string, args []string) e
 	}
 }
 
-func parsePrivilegedMode(mode string) (*session.PrivilegedIntent, error) {
+func parsePrivilegedMode(mode string) (*session.PrivilegedChoice, error) {
 	switch mode {
 	case session.PrivilegedOff, session.PrivilegedTun, session.PrivilegedTunOnly, session.PrivilegedProxify:
-		return &session.PrivilegedIntent{Mode: mode}, nil
+		return &session.PrivilegedChoice{Mode: mode}, nil
 	default:
 		return nil, fmt.Errorf("invalid privileged mode %q (expected off, tun, tun_only or proxify)", mode)
 	}
@@ -438,10 +438,10 @@ func (c cli) connect(ctx context.Context, args []string) error {
 	return c.submit(ctx, cmd, session.Payload{ProfileID: id, SystemProxy: sysproxy, Privileged: priv})
 }
 
-func sessionDeployArgs(args []string) (wire.ID, *bool, *session.PrivilegedIntent, error) {
+func sessionDeployArgs(args []string) (wire.ID, *bool, *session.PrivilegedChoice, error) {
 	var raw string
 	requested := false
-	var priv *session.PrivilegedIntent
+	var priv *session.PrivilegedChoice
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--sysproxy" {

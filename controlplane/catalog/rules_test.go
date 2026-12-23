@@ -9,7 +9,7 @@ import (
 
 func TestProcessRuleEdits(t *testing.T) {
 	ctx, s := t.Context(), openTestStore(t)
-	profile, _ := seedRefresh(t, s, "https://a.invalid")
+	seedRefresh(t, s, "https://a.invalid")
 	revision := func() string {
 		var v string
 		if err := s.Read(ctx, func(tx *sql.Tx) error { var err error; v, err = Revision(ctx, tx); return err }); err != nil {
@@ -19,15 +19,12 @@ func TestProcessRuleEdits(t *testing.T) {
 	}
 	before := revision()
 	epoch, _ := s.Epoch(ctx)
-	p := ProcessRule{Pattern: " app.exe ", MatchKind: "exe_name", Protocols: "tcp,udp", Action: "direct", Enabled: true}
+	p := ProcessRule{Pattern: " app.exe ", MatchKind: "exe_name", Action: "direct", Enabled: true}
 	a, err := s.SaveProcessRule(ctx, p)
 	if err != nil || a.Pattern != "app.exe" {
 		t.Fatal(a, err)
 	}
-	group := "Main"
-	p.Action = "force_group"
-	p.TargetProfileID = &profile
-	p.TargetGroup = &group
+	p.Action = "follow_rules"
 	b, err := s.SaveProcessRule(ctx, p)
 	if err != nil || b.SortOrder != a.SortOrder+1 {
 		t.Fatal(b, err)
@@ -44,9 +41,9 @@ func TestProcessRuleEdits(t *testing.T) {
 	if updated, err := s.SaveProcessRule(ctx, a); err != nil || updated.SortOrder != 1 {
 		t.Fatal(updated, err)
 	}
-	after, err := s.Snapshot(ctx, profile)
-	if err != nil || len(after.ProcessRules) != 2 || after.ProcessRules[0].ID != b.ID || after.ProcessRules[1].Enabled || before == revision() {
-		t.Fatal(after.ProcessRules, err)
+	after, err := s.ProcessRules(ctx)
+	if err != nil || len(after) != 2 || after[0].ID != b.ID || after[1].Enabled || before == revision() {
+		t.Fatal(after, err)
 	}
 	if now, err := s.Epoch(ctx); err != nil || now != epoch {
 		t.Fatal(now, err)
@@ -65,7 +62,7 @@ func TestProcessRuleEdits(t *testing.T) {
 	}
 	p.Pattern = "ok"
 	for _, mutate := range []func(*ProcessRule){
-		func(r *ProcessRule) { r.MatchKind = "any" }, func(r *ProcessRule) { r.Action = "core" }, func(r *ProcessRule) { r.Protocols = "icmp" }, func(r *ProcessRule) { r.TargetGroup = nil }, func(r *ProcessRule) { r.TargetProfileID = nil },
+		func(r *ProcessRule) { r.MatchKind = "any" }, func(r *ProcessRule) { r.Action = "core" }, func(r *ProcessRule) { r.Action = "force_group" },
 	} {
 		bad := p
 		mutate(&bad)
@@ -74,7 +71,7 @@ func TestProcessRuleEdits(t *testing.T) {
 		}
 	}
 	if err := s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<507)
+		_, err := tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<511)
  INSERT INTO proxifier_rules(match_kind,pattern,action) SELECT 'exe_name','x','direct' FROM n`)
 		return err
 	}); err != nil {
@@ -189,7 +186,7 @@ func TestCrossProfileAddition(t *testing.T) {
 
 func TestReorderRollbackOnSecondUpdate(t *testing.T) {
 	ctx, s := t.Context(), openTestStore(t)
-	p := ProcessRule{Pattern: "app.exe", MatchKind: "exe_name", Protocols: "tcp", Action: "direct"}
+	p := ProcessRule{Pattern: "app.exe", MatchKind: "exe_name", Action: "direct"}
 	a, err := s.SaveProcessRule(ctx, p)
 	if err != nil {
 		t.Fatal(err)
@@ -214,11 +211,9 @@ func TestReorderRollbackOnSecondUpdate(t *testing.T) {
 	}
 }
 
-func TestProcessRuleNameAndTarget(t *testing.T) {
+func TestProcessRuleName(t *testing.T) {
 	ctx, s := t.Context(), openTestStore(t)
-	profile, _ := seedRefresh(t, s, "https://a.invalid")
-	group := "Main"
-	p := ProcessRule{Pattern: "app.exe", MatchKind: "exe_name", Protocols: "tcp", Action: "force_group", TargetProfileID: &profile, TargetGroup: &group}
+	p := ProcessRule{Pattern: "app.exe", MatchKind: "exe_name", Action: "direct"}
 	for _, name := range []string{"a\n", "a\x00", "a\u0085", "a\u2028", "a\u2029", strings.Repeat("a", 513)} {
 		p.Name = name
 		if _, err := s.SaveProcessRule(ctx, p); !errors.Is(err, ErrInvalidEdit) {
@@ -226,20 +221,36 @@ func TestProcessRuleNameAndTarget(t *testing.T) {
 		}
 	}
 	p.Name = strings.Repeat("a", 512)
-	saved, err := s.SaveProcessRule(ctx, p)
-	if err != nil || saved.TargetProfileID == nil || saved.TargetGroup == nil {
-		t.Fatal(saved, err)
+	if _, err := s.SaveProcessRule(ctx, p); err != nil {
+		t.Fatal(err)
 	}
-	p.ID, p.Name = saved.ID, ""
-	for _, action := range []string{"direct", "reject", "follow_rules"} {
-		p.Action = action
-		updated, err := s.SaveProcessRule(ctx, p)
-		if err != nil || updated.TargetProfileID != nil || updated.TargetGroup != nil {
-			t.Fatal(action, updated, err)
+}
+
+func TestRetireProcessRules(t *testing.T) {
+	ctx, s := t.Context(), openTestStore(t)
+	if err := s.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO proxifier_rules(match_kind,pattern,protocols,action,target_group,sort_order) VALUES
+ ('exe_name','keep','tcp,udp','reject',NULL,0),('exe_name','group','tcp,udp','force_group','Main',1),('exe_name','udp','udp','direct',NULL,2)`); err != nil {
+			return err
 		}
-		rows, err := s.ProcessRules(ctx)
-		if err != nil || len(rows) != 1 || rows[0].TargetProfileID != nil || rows[0].TargetGroup != nil {
-			t.Fatal(action, rows, err)
-		}
+		return RetireProcessRules(ctx, tx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ProcessRules(ctx)
+	if err != nil || len(rows) != 3 || !rows[0].Enabled || rows[0].Action != "reject" ||
+		rows[1].Enabled || rows[1].Action != "follow_rules" || rows[2].Enabled || rows[2].Action != "direct" {
+		t.Fatal(rows, err)
+	}
+	// Enabled again, a retired rule is an ordinary one: later opens keep it.
+	rows[1].Enabled = true
+	if _, err := s.SaveProcessRule(ctx, rows[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *sql.Tx) error { return RetireProcessRules(ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err = s.ProcessRules(ctx); err != nil || !rows[1].Enabled {
+		t.Fatal(rows, err)
 	}
 }

@@ -86,7 +86,7 @@ class _PrivFakeApi implements V3Api {
     final json = payload.toJson();
     submitted.add((command, json));
     if (command == 'set_privileged' && payload.privileged != null) {
-      final mode = payload.privileged!.mode;
+      final mode = payload.privileged!;
       final res = (snapshot['resources'] as Map<String, dynamic>);
       res['privileged'] = mode == 'off'
           ? {

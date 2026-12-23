@@ -81,7 +81,7 @@ func TestSetPrivilegedOffWithoutDeploymentKeepsHeldResourcesDegraded(t *testing.
 		capture.mu.Unlock()
 	})
 	off := Request{ClientID: "u", RequestID: "off", ExpectedGeneration: status(t, c).Generation, Command: "set_privileged",
-		Payload: Payload{Privileged: &PrivilegedIntent{Mode: PrivilegedOff}}}
+		Payload: Payload{Privileged: &PrivilegedChoice{Mode: PrivilegedOff}}}
 	got := execute(t, c, off)
 	if s := status(t, c); s.Status != Degraded || got.Failure == nil || s.Resources.SystemProxy.Owner != OwnerMixed {
 		t.Fatalf("set_privileged(off) with the system proxy held = %s, %+v", s.Status, got)

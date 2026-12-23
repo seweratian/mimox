@@ -378,10 +378,7 @@ class _RulesState extends State<RulesPage> {
                           process
                               ? [
                                   if (r.name.isNotEmpty) r.pattern,
-                                  r.protocols,
-                                  r.targetGroup ??
-                                      _actions[r.action] ??
-                                      r.action,
+                                  _actions[r.action]!,
                                   if (r.children) tr('包含子进程'),
                                 ].join(' · ')
                               : _positions[r.position]!,
@@ -557,8 +554,7 @@ class _EditorState extends State<_RuleEditor> {
               utf8.encode(name).length > 512 ||
               RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
                   .hasMatch(name + pattern) ||
-              RegExp(r'''[,"'\x00-\x1f\x7f]''').hasMatch(pattern) ||
-              !_actions.containsKey(action))
+              RegExp(r'''[,"'\x00-\x1f\x7f]''').hasMatch(pattern))
         : (!global && widget.profile == null || !validRuleText(text));
     if (bad) {
       setState(() => error = true);
@@ -610,12 +606,7 @@ class _EditorState extends State<_RuleEditor> {
               value: children,
               onChanged: (v) => setState(() => children = v),
             ),
-            drop(
-              tr('动作'),
-              _actions.containsKey(action) ? action : null,
-              _actions,
-              (v) => action = v,
-            ),
+            drop(tr('动作'), action, _actions, (v) => action = v),
           ] else ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

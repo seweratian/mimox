@@ -68,7 +68,18 @@ type PrivilegedRule struct {
 	Children bool   `json:"children,omitempty"`
 }
 
-// PrivilegedIntent describes the desired privileged capture configuration.
+// PrivilegedChoice is what a client asks for: the mode, and nothing of how
+// it is carried out.
+type PrivilegedChoice struct {
+	Mode string `json:"mode"`
+}
+
+// PrivilegedPlanner turns a capture mode into the full intent, from the
+// saved settings and process rules.
+type PrivilegedPlanner func(ctx context.Context, mode string) (PrivilegedIntent, error)
+
+// PrivilegedIntent is a privileged capture as it is applied and, on a
+// rollback, restored.
 type PrivilegedIntent struct {
 	Mode  string           `json:"mode"`
 	Stack string           `json:"stack,omitempty"`

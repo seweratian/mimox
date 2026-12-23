@@ -80,7 +80,6 @@ const en = <String, String>{
   '无法下载订阅，请检查网址和网络。':
       'Could not download the subscription. Check the URL and network.',
   '配置检查超时，请检查地理数据库和远程规则集能否下载。': 'Configuration check timed out. Check access to geographic databases and remote rule sets.',
-  '请先修改或停用指定策略组、单协议的进程规则。': 'Edit or disable process rules targeting a group or a single protocol first.',
   '配置校验失败，请检查节点和规则。': 'Configuration validation failed. Check nodes and rules.',
   '启动失败，请检查配置和 VPN 权限。':
       'Could not start. Check configuration and VPN permission.',

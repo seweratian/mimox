@@ -118,8 +118,7 @@ void main() {
             pattern: 'editor.exe',
             children: true,
             profileId: profile.id,
-            action: 'force_group',
-            targetGroup: 'Main',
+            action: 'follow_rules',
           ),
         );
         expect(

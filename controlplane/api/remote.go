@@ -299,7 +299,7 @@ func remoteOperation(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var input struct {
 		Command string `json:"command"`
 		Payload struct {
-			Privileged *session.PrivilegedIntent `json:"privileged"`
+			Privileged *session.PrivilegedChoice `json:"privileged"`
 		} `json:"payload"`
 	}
 	if json.Unmarshal(body, &input) == nil {

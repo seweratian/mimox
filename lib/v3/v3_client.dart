@@ -1020,52 +1020,6 @@ class V3TrafficSnapshot {
   int get downBytes => int.tryParse(down) ?? 0;
 }
 
-class V3PrivilegedRule {
-  const V3PrivilegedRule({
-    required this.kind,
-    required this.pattern,
-    required this.action,
-    this.children = false,
-  });
-
-  final String kind;
-  final String pattern;
-  final String action;
-  final bool children;
-
-  Map<String, dynamic> toJson() => {
-    'kind': kind,
-    'pattern': pattern,
-    'action': action,
-    if (children) 'children': true,
-  };
-}
-
-class V3PrivilegedIntent {
-  const V3PrivilegedIntent({
-    required this.mode,
-    this.stack,
-    this.mtu,
-    this.ipv6,
-    this.rules,
-  });
-
-  final String mode;
-  final String? stack;
-  final int? mtu;
-  final bool? ipv6;
-  final List<V3PrivilegedRule>? rules;
-
-  Map<String, dynamic> toJson() => {
-    'mode': mode,
-    'stack': ?stack,
-    'mtu': ?mtu,
-    'ipv6': ?ipv6,
-    if (rules != null && rules!.isNotEmpty)
-      'rules': [for (final r in rules!) r.toJson()],
-  };
-}
-
 /// Session command payload. [profileId] is a decimal string.
 class V3Payload {
   const V3Payload({
@@ -1085,7 +1039,10 @@ class V3Payload {
 
   /// `restoreOriginal` or `keepCurrent` for repairSystemProxy.
   final String? action;
-  final V3PrivilegedIntent? privileged;
+
+  /// The privileged takeover: off, tun, tun_only or proxify. The daemon adds
+  /// the TUN settings and process rules it has saved.
+  final String? privileged;
 
   /// select only: [member] may sit in a nested group of [group]; the daemon
   /// switches every group on the shortest path down to it.
@@ -1097,7 +1054,7 @@ class V3Payload {
     'member': ?member,
     'systemProxy': ?systemProxy,
     'action': ?action,
-    if (privileged != null) 'privileged': privileged!.toJson(),
+    if (privileged != null) 'privileged': {'mode': privileged},
     'path': ?path,
   };
 }
