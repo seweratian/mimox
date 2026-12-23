@@ -65,6 +65,11 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if input.Payload.ProfileID == 0 {
+		// Such as stop, which must work from any client: the command names
+		// nothing in the catalog, and the generation guards the session.
+		ctx = context.WithValue(ctx, catalogEpochKey{}, nil)
+	}
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)
 		return

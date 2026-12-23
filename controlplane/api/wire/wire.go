@@ -112,3 +112,9 @@ type RemoteTokenResponse struct {
 	Listen     string `json:"listen"`
 	DeviceName string `json:"deviceName"`
 }
+
+// CatalogEpochHeader states the catalog a client's IDs come from. A restore
+// starts a new epoch and can give an ID to something else, so the daemon
+// refuses a request that states another epoch (StaleEpoch) before it changes
+// anything. Clients that do not send it are served as before.
+const CatalogEpochHeader = "X-Mimox-Catalog-Epoch"
