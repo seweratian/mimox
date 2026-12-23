@@ -23,6 +23,7 @@ func (s *Server) addToolRoutes() {
 	s.routes["/v1/geodata/status"] = route{"GET", s.geoStatus}
 	s.routes["/v1/geodata/update"] = route{"POST", s.geoUpdate}
 	s.routes["/v1/system/versions"] = route{"GET", s.versions}
+	s.routes["/v1/settings/dns"] = route{"GET", s.dnsSettings}
 	s.routes["/v1/dns_guard/status"] = route{"GET", s.dnsGuard}
 	s.routes["/v1/nodes/location"] = route{"", s.nodeLocation}
 }

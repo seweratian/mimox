@@ -18,7 +18,47 @@ func defaultSniffer() catalog.Config {
 	}
 }
 
-func defaultDNS(ipv6 bool) catalog.Config {
+// DNSPreset is a ready-made dns section.
+type DNSPreset struct {
+	ID     string         `json:"id"`
+	Config catalog.Config `json:"config"`
+}
+
+// DNSPresets lists the ready-made dns sections; the first is the default,
+// which runs when the user has set none.
+func DNSPresets(ipv6 bool) []DNSPreset {
+	china := []any{"https://223.5.5.5/dns-query", "https://doh.pub/dns-query"}
+	overseas := []any{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"}
+
+	// The system resolves the proxy servers, so a flipped router or a network
+	// abroad never depends on mainland DoH; domestic names keep it, which
+	// keeps their CDNs near.
+	system := fakeIPDNS(ipv6)
+	system["default-nameserver"] = []any{"223.5.5.5", "119.29.29.29", "system"}
+	system["proxy-server-nameserver"] = []any{"system"}
+	system["direct-nameserver"], system["nameserver"] = china, china
+	system["fallback"], system["fallback-filter"] = overseas, fallbackFilter()
+
+	// For providers that hijack plain DNS.
+	cn := fakeIPDNS(ipv6)
+	cn["default-nameserver"] = []any{"223.5.5.5", "119.29.29.29"}
+	cn["proxy-server-nameserver"], cn["direct-nameserver"], cn["nameserver"] = china, china, china
+	cn["fallback"], cn["fallback-filter"] = overseas, fallbackFilter()
+
+	// For networks that reach these servers directly.
+	abroad := fakeIPDNS(ipv6)
+	abroad["default-nameserver"] = []any{"1.1.1.1", "8.8.8.8"}
+	abroad["proxy-server-nameserver"], abroad["direct-nameserver"], abroad["nameserver"] = overseas, overseas, overseas
+
+	return []DNSPreset{{"system", system}, {"cnDoh", cn}, {"overseasDoh", abroad}}
+}
+
+func defaultDNS(ipv6 bool) catalog.Config { return DNSPresets(ipv6)[0].Config }
+
+// fakeIPDNS keeps Google and overseas names on fake IPs, clear of poisoned
+// answers, and gives real IPs to LAN and mainland names, so domestic apps
+// never cache a fake one.
+func fakeIPDNS(ipv6 bool) catalog.Config {
 	return catalog.Config{
 		"enable": true, "ipv6": ipv6, "enhanced-mode": "fake-ip", "fake-ip-range": "198.18.0.1/16",
 		"fake-ip-filter-mode": "rule", "respect-rules": true,
@@ -32,15 +72,13 @@ func defaultDNS(ipv6 bool) catalog.Config {
 			"DOMAIN-WILDCARD,*.stun.*.*,real-ip", "DOMAIN-WILDCARD,*.stun.*.*.*,real-ip",
 			"DOMAIN,localhost.ptlogin2.qq.com,real-ip", "MATCH,fake-ip",
 		},
-		"default-nameserver":      []any{"223.5.5.5", "119.29.29.29", "system"},
-		"proxy-server-nameserver": []any{"system"},
-		"direct-nameserver":       []any{"https://223.5.5.5/dns-query", "https://doh.pub/dns-query"},
-		"nameserver":              []any{"https://223.5.5.5/dns-query", "https://doh.pub/dns-query"},
-		"fallback":                []any{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"},
-		"fallback-filter": catalog.Config{
-			"geoip": true, "geoip-code": "CN", "ipcidr": []any{"240.0.0.0/4", "0.0.0.0/32", "203.208.32.0/19"},
-			"domain": []any{"+.google.com", "+.google.cn", "+.g.cn", "+.googleapis.com", "+.googleapis.cn", "+.xn--ngstr-lra8j.com", "+.gvt1.com"},
-		},
+	}
+}
+
+func fallbackFilter() catalog.Config {
+	return catalog.Config{
+		"geoip": true, "geoip-code": "CN", "ipcidr": []any{"240.0.0.0/4", "0.0.0.0/32", "203.208.32.0/19"},
+		"domain": []any{"+.google.com", "+.google.cn", "+.g.cn", "+.googleapis.com", "+.googleapis.cn", "+.xn--ngstr-lra8j.com", "+.gvt1.com"},
 	}
 }
 

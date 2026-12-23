@@ -96,6 +96,7 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"GET", "/v1/profiles", "", remote.Readonly},
 		{"GET", "/v1/profiles/detail?profileId=1", "", remote.Readonly},
 		{"GET", "/v1/settings", "", remote.Readonly},
+		{"GET", "/v1/settings/dns", "", remote.Readonly},
 		{"GET", "/v1/session/inspect", "", remote.Readonly},
 		{"GET", "/v1/session/watch", "", remote.Readonly},
 		{"POST", "/v1/session/result", `{}`, remote.Readonly},

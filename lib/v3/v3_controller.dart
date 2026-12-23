@@ -86,6 +86,7 @@ String v3ErrorText(String error) {
     'StaleEpoch' ||
     'Conflict' => tr('连接状态已变化，请刷新后重试。'),
     'SessionBusy' || 'Busy' => tr('正在切换连接，请稍后重试。'),
+    'InvalidDNS' => tr('请检查 DNS 格式，必须为键值对且不能禁用 DNS'),
     'InvalidRequest' || 'invalidEdit' => tr('输入参数有误，请检查后重试。'),
     'InvalidResponse' => tr('后台返回的数据异常，请刷新重试。'),
     'FetchFailed' => tr('无法下载订阅，请检查网址和网络。'),

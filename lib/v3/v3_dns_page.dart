@@ -8,12 +8,10 @@ import '../ui/mimo_dropdown.dart';
 import '../l10n/l10n.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
-import 'v3_dns_text.dart';
 
 class _DnsSettings {
   _DnsSettings(this.c);
   final V3Controller c;
-  bool get ipv6 => c.managedSettings['ipv6'] != false;
   bool get dnsForce => c.managedSettings['dnsForce'] == true;
   bool get sniffer => c.managedSettings['sniffer'] != false;
   String get tunStack => c.managedSettings['tunStack'] ?? 'gvisor';
@@ -21,135 +19,6 @@ class _DnsSettings {
 }
 
 String _format(Object? v) => const JsonEncoder.withIndent('  ').convert(v);
-
-enum DnsPreset {
-  /// Follow OS / router DNS (Windows adapters, Android LinkProperties via
-  /// UpdateSystemDNS) with overseas DoH fallback routed via proxy. Avoids
-  /// hardcoding mainland DoH servers that can poison endpoints behind a
-  /// flipped router or on overseas networks.
-  system,
-
-  /// Mainland China encrypted DoH (AliDNS / DNSPod) for ISPs that hijack
-  /// plaintext UDP/53 DNS, with overseas DoH fallback routed via proxy.
-  cnDoh,
-
-  /// Pure overseas encrypted DoH (Cloudflare / Google) for overseas networks
-  /// or routers where 1.1.1.1 / 8.8.8.8 are directly reachable.
-  overseasDoh,
-}
-
-/// Rule-based fake-ip filter: keeps Google/overseas domains on fake-ip (zero
-/// CN DNS pollution) while returning real IPs for private/LAN and `geosite:cn`
-/// (WeChat, Xiaohongshu, Weibo, QQ, Alipay, etc.) so domestic apps never cache
-/// `198.18.x.x` fake-IPs that blackhole into `GEOIP,private,DIRECT`.
-const _defaultFakeIpFilter = [
-  'DOMAIN-SUFFIX,google.cn,fake-ip',
-  'DOMAIN-SUFFIX,g.cn,fake-ip',
-  'DOMAIN-SUFFIX,googleapis.cn,fake-ip',
-  'DOMAIN-SUFFIX,xn--ngstr-lra8j.com,fake-ip',
-  'GEOSITE,google,fake-ip',
-  'GEOSITE,private,real-ip',
-  'GEOSITE,cn,real-ip',
-  'DOMAIN-SUFFIX,lan,real-ip',
-  'DOMAIN-SUFFIX,local,real-ip',
-  'DOMAIN-SUFFIX,localdomain,real-ip',
-  'DOMAIN-SUFFIX,msftconnecttest.com,real-ip',
-  'DOMAIN-SUFFIX,msftncsi.com,real-ip',
-  'DOMAIN-WILDCARD,time.*.com,real-ip',
-  'DOMAIN-WILDCARD,ntp.*.com,real-ip',
-  'DOMAIN-SUFFIX,pool.ntp.org,real-ip',
-  'DOMAIN-WILDCARD,*.stun.*.*,real-ip',
-  'DOMAIN-WILDCARD,*.stun.*.*.*,real-ip',
-  'DOMAIN,localhost.ptlogin2.qq.com,real-ip',
-  'MATCH,fake-ip',
-];
-
-const _defaultFallbackFilter = {
-  'geoip': true,
-  'geoip-code': 'CN',
-  'ipcidr': ['240.0.0.0/4', '0.0.0.0/32', '203.208.32.0/19'],
-  'domain': [
-    '+.google.com',
-    '+.google.cn',
-    '+.g.cn',
-    '+.googleapis.com',
-    '+.googleapis.cn',
-    '+.xn--ngstr-lra8j.com',
-    '+.gvt1.com',
-  ],
-};
-
-/// Builds a mihomo `dns:` map for [preset].
-Map<String, Object?> dnsPresetConfig(DnsPreset preset, {bool ipv6 = true}) {
-  final base = <String, Object?>{
-    'enable': true,
-    'ipv6': ipv6,
-    'enhanced-mode': 'fake-ip',
-    'fake-ip-range': '198.18.0.1/16',
-    'fake-ip-filter-mode': 'rule',
-    'fake-ip-filter': List<String>.from(_defaultFakeIpFilter),
-    'respect-rules': true,
-  };
-  switch (preset) {
-    case DnsPreset.system:
-      // Proxy server endpoints follow OS / router DNS (`system`) so flipped
-      // routers and overseas networks never race against mainland DoH, while
-      // domestic `direct-nameserver` / `nameserver` keep battle-tested mainland
-      // DoH so WeChat / Xiaohongshu / Weibo CDNs stay fast and immune to
-      // Android carrier UDP/53 glitches or roaming-SIM overseas CDN routing.
-      return {
-        ...base,
-        'default-nameserver': ['223.5.5.5', '119.29.29.29', 'system'],
-        'proxy-server-nameserver': ['system'],
-        'direct-nameserver': [
-          'https://223.5.5.5/dns-query',
-          'https://doh.pub/dns-query',
-        ],
-        'nameserver': [
-          'https://223.5.5.5/dns-query',
-          'https://doh.pub/dns-query',
-        ],
-        'fallback': ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
-        'fallback-filter': _defaultFallbackFilter,
-      };
-    case DnsPreset.cnDoh:
-      return {
-        ...base,
-        'default-nameserver': ['223.5.5.5', '119.29.29.29'],
-        'proxy-server-nameserver': [
-          'https://223.5.5.5/dns-query',
-          'https://doh.pub/dns-query',
-        ],
-        'direct-nameserver': [
-          'https://223.5.5.5/dns-query',
-          'https://doh.pub/dns-query',
-        ],
-        'nameserver': [
-          'https://223.5.5.5/dns-query',
-          'https://doh.pub/dns-query',
-        ],
-        'fallback': ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
-        'fallback-filter': _defaultFallbackFilter,
-      };
-    case DnsPreset.overseasDoh:
-      return {
-        ...base,
-        'default-nameserver': ['1.1.1.1', '8.8.8.8'],
-        'proxy-server-nameserver': [
-          'https://1.1.1.1/dns-query',
-          'https://8.8.8.8/dns-query',
-        ],
-        'direct-nameserver': [
-          'https://1.1.1.1/dns-query',
-          'https://8.8.8.8/dns-query',
-        ],
-        'nameserver': [
-          'https://1.1.1.1/dns-query',
-          'https://8.8.8.8/dns-query',
-        ],
-      };
-  }
-}
 
 class DnsPage extends StatefulWidget {
   const DnsPage(this.c, {super.key});
@@ -159,36 +28,47 @@ class DnsPage extends StatefulWidget {
 }
 
 class _DnsPageState extends State<DnsPage> {
-  late final _dns = TextEditingController(
-    text: _format(
-      widget.c.managedSettings['dns'] ??
-          dnsPresetConfig(DnsPreset.system, ipv6: _DnsSettings(widget.c).ipv6),
-    ),
-  )..addListener(_onDnsEdited);
+  final _dns = TextEditingController();
+  Map<String, Map<String, dynamic>> _presets = const {};
+
+  /// The preset the text holds, until the user edits it.
+  String _preset = '';
   String? _dnsError;
 
-  void _onDnsEdited() {
-    if (mounted) setState(() {});
+  @override
+  void initState() {
+    super.initState();
+    _load();
   }
 
-  DnsPreset? _matchedPreset(bool ipv6) {
-    final text = _dns.text.trim();
-    for (final p in DnsPreset.values) {
-      if (text == _format(dnsPresetConfig(p, ipv6: ipv6)).trim()) return p;
+  /// An older daemon has no presets: only what is saved is shown.
+  Future<void> _load() async {
+    final c = widget.c;
+    if (!c.supports('settings.dns')) {
+      if (c.managedSettings['dns'] case final dns?) _dns.text = _format(dns);
+      return;
     }
-    return null;
+    try {
+      final dns = await c.api.dnsSettings();
+      if (!mounted) return;
+      setState(() {
+        _presets = dns.presets;
+        _preset = dns.current;
+        _dns.text = _format(dns.config);
+      });
+    } on V3ApiException catch (e) {
+      if (mounted) setState(() => _dnsError = v3ErrorText('$e'));
+    }
   }
 
-  void _applyPreset(DnsPreset preset, bool ipv6) {
-    setState(() {
-      _dnsError = null;
-      _dns.text = _format(dnsPresetConfig(preset, ipv6: ipv6));
-    });
-  }
+  void _applyPreset(String id) => setState(() {
+    _dnsError = null;
+    _preset = id;
+    _dns.text = _format(_presets[id]);
+  });
 
   @override
   void dispose() {
-    _dns.removeListener(_onDnsEdited);
     _dns.dispose();
     super.dispose();
   }
@@ -205,36 +85,41 @@ class _DnsPageState extends State<DnsPage> {
   }
 
   Future<void> _saveDns() async {
+    final c = widget.c;
+    if (c.busy) return;
+    Object dns = _dns.text;
     try {
-      final dns = parseDnsText(_dns.text);
-      if (dns['enable'] == false) {
-        throw FormatException(tr('enable: false 会导致无法解析域名'));
-      }
-      setState(() => _dnsError = null);
-      await _save({
-        'dns': _matchedPreset(_DnsSettings(widget.c).ipv6) == DnsPreset.system
-            ? null
-            : dns,
-      });
-    } on FormatException {
-      setState(() => _dnsError = tr('请检查 DNS 格式，必须为键值对且不能禁用 DNS'));
+      dns = jsonDecode(_dns.text) as Object;
+    } catch (_) {
+      // Not JSON: the daemon reads it as YAML.
+    }
+    setState(() => _dnsError = null);
+    await _save({'dns': dns});
+    if (!mounted) return;
+    if (c.lastErrorCode == 'InvalidDNS') {
+      setState(() => _dnsError = c.displayError);
+    } else if (c.displayError == null) {
+      await _load();
     }
   }
 
   void _repair() {
+    final Object? values;
     try {
-      final values = parseDnsText(_dns.text);
-      values['proxy-server-nameserver'] = dnsPresetConfig(
-        DnsPreset.cnDoh,
-      )['proxy-server-nameserver'];
-      setState(() {
-        _dns.text = _format(values);
-        _dnsError = null;
-      });
-      snack(context, tr('已填入国内 DoH，请确认后保存 DNS'));
+      values = jsonDecode(_dns.text);
     } on FormatException {
       setState(() => _dnsError = tr('请检查 DNS 格式，必须为键值对且不能禁用 DNS'));
+      return;
     }
+    if (values is! Map<String, dynamic>) return;
+    const key = 'proxy-server-nameserver';
+    values[key] = _presets['cnDoh']![key];
+    setState(() {
+      _dns.text = _format(values);
+      _preset = '';
+      _dnsError = null;
+    });
+    snack(context, tr('已填入国内 DoH，请确认后保存 DNS'));
   }
 
   @override
@@ -253,7 +138,10 @@ class _DnsPageState extends State<DnsPage> {
           children: [
             const SectionTitle('DNS'),
             if (widget.c.supports('dns_guard.status'))
-              _Guard(widget.c, onRepair: _repair),
+              _Guard(
+                widget.c,
+                onRepair: _presets.containsKey('cnDoh') ? _repair : null,
+              ),
             if (widget.c.api case final V3DiagnosticsApi api
                 when widget.c.serving &&
                     widget.c.supports('session.dnsQuery') &&
@@ -271,41 +159,44 @@ class _DnsPageState extends State<DnsPage> {
                 await _save({'dnsForce': v});
               },
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tr('快速预设（点选后点「保存 DNS」生效）'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+            if (_presets.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr('快速预设（点选后点「保存 DNS」生效）'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final entry in [
-                        (DnsPreset.system, tr('跟随系统 / 路由器（默认）')),
-                        (DnsPreset.cnDoh, tr('国内防劫持 DoH')),
-                        (DnsPreset.overseasDoh, tr('海外 DoH')),
-                      ])
-                        ChoiceChip(
-                          label: Text(entry.$2),
-                          selected: _matchedPreset(st.ipv6) == entry.$1,
-                          onSelected: (_) => _applyPreset(entry.$1, st.ipv6),
-                        ),
-                    ],
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final entry in [
+                          ('system', tr('跟随系统 / 路由器（默认）')),
+                          ('cnDoh', tr('国内防劫持 DoH')),
+                          ('overseasDoh', tr('海外 DoH')),
+                        ])
+                          if (_presets.containsKey(entry.$1))
+                            ChoiceChip(
+                              label: Text(entry.$2),
+                              selected: _preset == entry.$1,
+                              onSelected: (_) => _applyPreset(entry.$1),
+                            ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: TextField(
                 controller: _dns,
+                onChanged: (_) => setState(() => _preset = ''),
                 maxLines: 15,
                 minLines: 10,
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
@@ -322,14 +213,11 @@ class _DnsPageState extends State<DnsPage> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: Row(
                 children: [
-                  TextButton(
-                    onPressed: () => setState(
-                      () => _dns.text = _format(
-                        dnsPresetConfig(DnsPreset.system, ipv6: st.ipv6),
-                      ),
+                  if (_presets.isNotEmpty)
+                    TextButton(
+                      onPressed: () => _applyPreset(_presets.keys.first),
+                      child: Text(tr('恢复默认')),
                     ),
-                    child: Text(tr('恢复默认')),
-                  ),
                   const Spacer(),
                   FilledButton(onPressed: _saveDns, child: Text(tr('保存 DNS'))),
                 ],
@@ -512,7 +400,7 @@ class _DnsQueryState extends State<_DnsQuery> {
 class _Guard extends StatefulWidget {
   const _Guard(this.c, {required this.onRepair});
   final V3Controller c;
-  final VoidCallback onRepair;
+  final VoidCallback? onRepair;
   @override
   State<_Guard> createState() => _GuardState();
 }
@@ -608,7 +496,8 @@ class _GuardState extends State<_Guard> {
             child: Text(tr('检测')),
           ),
         ),
-        if (['system_failed', 'suspected_hijack'].contains(status))
+        if (widget.onRepair != null &&
+            ['system_failed', 'suspected_hijack'].contains(status))
           TextButton.icon(
             onPressed: widget.onRepair,
             icon: const Icon(Icons.healing),

@@ -7,6 +7,7 @@ abstract interface class ToolApi {
   Future<ToolVersions> versions();
   Future<GeoStatus> geoStatus();
   Future<GeoStatus> updateGeo({String? name});
+  Future<V3DnsSettings> dnsSettings();
   Future<String> dnsStatus({String? nodeId});
   Future<Map<String, V3NodeLocation>> nodeLocations();
   Future<V3NodeLocation> locateNode(
@@ -19,6 +20,22 @@ abstract interface class ToolApi {
 
   /// Puts node [id] on the map by hand; null leaves it to what is found out.
   Future<void> setNodePlace(String id, V3NodePlace? place);
+}
+
+/// The dns section in use and the ready-made ones, the default first.
+class V3DnsSettings {
+  V3DnsSettings.fromJson(Map<String, dynamic> j)
+    : current = _string(j['current']),
+      config = _object(j['config'], 'dns'),
+      presets = {
+        for (final p in j['presets'] as List)
+          _string(p['id']): _object(p['config'], 'dns'),
+      };
+
+  /// The preset [config] equals; empty for the user's own.
+  final String current;
+  final Map<String, dynamic> config;
+  final Map<String, Map<String, dynamic>> presets;
 }
 
 /// Where the user put a node: a city, or without one the country's centre.

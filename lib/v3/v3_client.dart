@@ -1367,6 +1367,10 @@ class V3Client
         ),
       );
   @override
+  Future<V3DnsSettings> dnsSettings() async => V3DnsSettings.fromJson(
+    _object(await _json('GET', '/v1/settings/dns'), 'dns'),
+  );
+  @override
   Future<String> dnsStatus({String? nodeId}) async => _string(
     _object(
       await _json(

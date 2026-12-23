@@ -1343,7 +1343,6 @@ const en = <String, String>{
       'Service uninstall requested. Confirm in the administrator prompt.',
   '服务卸载未启动，请检查授权和安装文件。': 'Could not start service uninstall. Check permissions and installed files.',
   '跟随「DNS」': 'Follow "DNS"',
-  'enable: false 会导致无法解析域名': 'enable: false prevents domain resolution',
   '配置会先保存，安装 mimox-svc 服务并开启 TUN 后生效': 'Settings are saved now and take effect after installing mimox-svc and enabling TUN',
   'VPN 接管': 'VPN takeover',
   'VPN 权限被其他应用接管或已撤销，请选择如何处理：':

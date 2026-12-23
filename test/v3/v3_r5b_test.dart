@@ -7,7 +7,6 @@ import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:mimox/v3/v3_advanced_settings_page.dart';
 import 'package:mimox/v3/v3_dns_page.dart';
-import 'package:mimox/v3/v3_dns_text.dart';
 import 'package:mimox/v3/v3_tools_page.dart';
 import 'package:mimox/v3/v3_logs_page.dart';
 
@@ -21,7 +20,8 @@ class _Api implements V3Api {
     'advanced': <String, dynamic>{'unknown': 1},
   };
   int running = 0, peak = 0;
-  bool retry = true;
+  bool retry = true, refuseDns = false;
+  Object? lastDns;
   @override
   Future<int> delay(String name, {String url = '', int timeoutMs = 0}) async {
     running++;
@@ -41,6 +41,8 @@ class _Api implements V3Api {
     Map<String, Object?> patch,
   ) async {
     calls.add(patch.keys.join(','));
+    if (patch.containsKey('dns')) lastDns = patch['dns'];
+    if (refuseDns) throw V3ApiException(400, 'InvalidDNS', '');
     settingsMap.addAll(patch);
     return {...settingsMap};
   }
@@ -54,6 +56,26 @@ class _Api implements V3Api {
       {'name': 'opaque', 'id': '9007199254740993'},
     ],
   });
+  @override
+  Future<V3DnsSettings> dnsSettings() async {
+    const system = {
+      'proxy-server-nameserver': ['system'],
+    };
+    return V3DnsSettings.fromJson({
+      'current': settingsMap['dns'] == null ? 'system' : '',
+      'config': settingsMap['dns'] ?? system,
+      'presets': [
+        {'id': 'system', 'config': system},
+        {
+          'id': 'cnDoh',
+          'config': {
+            'proxy-server-nameserver': ['https://doh.pub/dns-query'],
+          },
+        },
+      ],
+    });
+  }
+
   @override
   Future<String> dnsStatus({String? nodeId}) async {
     calls.add('dns $nodeId');
@@ -137,6 +159,7 @@ void main() {
           'compile.preview',
           'session.logs',
           'dns_guard.status',
+          'settings.dns',
           'session.delay',
           'system.versions',
           'geodata.status',
@@ -161,28 +184,6 @@ void main() {
     );
     expect(c.delays.length, 4);
     expect(c.testing, isEmpty);
-  });
-  test('DNS objects accept presets and block YAML, reject malformed input', () {
-    for (final preset in DnsPreset.values) {
-      expect(dnsPresetConfig(preset)['enable'], true);
-    }
-    expect(
-      parseDnsText(
-        'enable: true\nnameserver:\n  - https://dns.example/dns-query\nfallback-filter:\n  geoip: true',
-      )['nameserver'],
-      ['https://dns.example/dns-query'],
-    );
-    for (final text in [
-      '{}',
-      '[]',
-      'enable: false',
-      '{"nameserver":null}',
-      'key: &ref',
-      'broken',
-      'a: 1\na: 2',
-    ]) {
-      expect(() => parseDnsText(text), throwsFormatException);
-    }
   });
   test('clipboard masks credentials, tokens and share URIs', () {
     for (final text in [
@@ -238,6 +239,36 @@ void main() {
       c.managedSettings['dns']['proxy-server-nameserver'],
       contains('https://doh.pub/dns-query'),
     );
+  });
+  testWidgets('DNS presets come from the daemon, YAML goes to it', (t) async {
+    bool chosen(String label) =>
+        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label)).selected;
+    await t.pumpWidget(app(DnsPage(c)));
+    await t.pumpAndSettle();
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(chosen('跟随系统 / 路由器（默认）'), isTrue);
+    await t.tap(find.text('国内防劫持 DoH'));
+    await t.pumpAndSettle();
+    expect(chosen('国内防劫持 DoH'), isTrue);
+    expect(find.textContaining('doh.pub'), findsOneWidget);
+
+    api.refuseDns = true;
+    final text = find.byWidgetPredicate(
+      (w) => w is TextField && w.maxLines == 15,
+    );
+    await t.enterText(text, 'enable: false');
+    await t.pumpAndSettle();
+    expect(chosen('国内防劫持 DoH'), isFalse);
+    await t.scrollUntilVisible(
+      find.text('保存 DNS'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.tap(find.text('保存 DNS'));
+    await t.pumpAndSettle();
+    expect(api.lastDns, 'enable: false');
+    expect(find.text('请检查 DNS 格式，必须为键值对且不能禁用 DNS'), findsWidgets);
+    expect(find.text('enable: false'), findsOneWidget);
   });
   testWidgets('logs stop in tray and resume at the saved cursor', (t) async {
     addTearDown(() => desktopWindowHidden.value = false);
