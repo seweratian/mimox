@@ -483,6 +483,212 @@ func TestInterruptedLoadIsReconciled(t *testing.T) {
 	}
 }
 
+// Points at which dyingNft ends the process during an apply.
+const (
+	dieBeforeLoad    = "receipt saved, not loaded"
+	dieAfterLoad     = "loaded, not read back"
+	dieBeforeConfirm = "read back, not confirmed"
+)
+
+// dyingNft panics at one point of an apply, so that nothing the adapter would
+// do afterwards happens, as when the process is killed there.
+type dyingNft struct {
+	*fakeNft
+	at     string
+	loaded bool
+}
+
+func (d *dyingNft) Run(ctx context.Context, name string, args []string, stdin []byte) ([]byte, error) {
+	load := slices.Equal(args, []string{"-f", "-"})
+	if load && d.at == dieBeforeLoad {
+		panic(d.at)
+	}
+	out, err := d.fakeNft.Run(ctx, name, args, stdin)
+	if load && d.at == dieAfterLoad || d.loaded && slices.Contains(args, "table") && d.at == dieBeforeConfirm {
+		panic(d.at)
+	}
+	d.loaded = d.loaded || load
+	return out, err
+}
+
+func adapterFor(t *testing.T, dir string, runner CommandRunner, redirectPort int) *Adapter {
+	t.Helper()
+	spec := testSpec()
+	spec.RedirectPort = redirectPort
+	adapter, err := New(dir, spec, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return adapter
+}
+
+func applyAndDie(t *testing.T, dir string, nft *fakeNft, redirectPort int, at string) {
+	t.Helper()
+	adapter := adapterFor(t, dir, &dyingNft{fakeNft: nft, at: at}, redirectPort)
+	defer func() {
+		if got := recover(); got != at {
+			t.Fatalf("apply ended with %v, want death at %q", got, at)
+		}
+	}()
+	_, err := adapter.Apply(t.Context(), deployment)
+	t.Errorf("apply survived: %v", err)
+}
+
+// interruptedSwitch confirms port 7892, then dies while moving to next.
+func interruptedSwitch(t *testing.T, next int, at string) (*fakeNft, string) {
+	t.Helper()
+	nft, dir := &fakeNft{}, t.TempDir()
+	t.Cleanup(func() { nft.neverTouchedOthers(t) })
+	if _, err := adapterFor(t, dir, nft, 7892).Apply(t.Context(), deployment); err != nil {
+		t.Fatal(err)
+	}
+	applyAndDie(t, dir, nft, next, at)
+	return nft, dir
+}
+
+func requireApplied(t *testing.T, dir string, adapter *Adapter, fact session.ResourceFact, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerMimoX, "")
+	data, err := os.ReadFile(filepath.Join(dir, "session", "openwrt-gateway-receipt.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"stage":"applied","spec":"`+adapter.comment) || strings.Contains(string(data), `"previous"`) {
+		t.Fatalf("confirmed receipt = %s", data)
+	}
+}
+
+func TestInterruptedSwitchKeepsOwnership(t *testing.T) {
+	for _, at := range []string{dieBeforeLoad, dieAfterLoad, dieBeforeConfirm} {
+		t.Run(at, func(t *testing.T) {
+			t.Run("release", func(t *testing.T) {
+				nft, dir := interruptedSwitch(t, 7894, at)
+				fact, err := ReleaseOwned(t.Context(), dir, nft)
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
+				if nft.present {
+					t.Fatal("the MimoX table is still loaded")
+				}
+			})
+			t.Run("observe", func(t *testing.T) {
+				nft, dir := interruptedSwitch(t, 7894, at)
+				adapter := adapterFor(t, dir, nft, 7894)
+				fact, err := adapter.Observe(t.Context(), nil, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireFact(t, fact, session.ResourceOn, session.OwnerUnknown, "OwnershipUnresolved")
+				fact, err = adapter.Observe(t.Context(), &deployment, true)
+				requireApplied(t, dir, adapter, fact, err)
+			})
+			for name, port := range map[string]int{"back": 7892, "again": 7894, "elsewhere": 7896} {
+				t.Run("apply "+name, func(t *testing.T) {
+					nft, dir := interruptedSwitch(t, 7894, at)
+					adapter := adapterFor(t, dir, nft, port)
+					fact, err := adapter.Apply(t.Context(), deployment)
+					requireApplied(t, dir, adapter, fact, err)
+				})
+			}
+			t.Run("interrupted again", func(t *testing.T) {
+				nft, dir := interruptedSwitch(t, 7894, at)
+				applyAndDie(t, dir, nft, 7896, dieBeforeLoad)
+				if fact, err := ReleaseOwned(t.Context(), dir, nft); err != nil || nft.present {
+					t.Fatalf("release = %+v, %v", fact, err)
+				}
+			})
+		})
+	}
+}
+
+func TestInterruptedSwitchLeavesOthersAlone(t *testing.T) {
+	// Moving to 7892 reloads the same rules, so the comment alone cannot
+	// tell an edited table from ours.
+	for name, next := range map[string]int{"new rules": 7894, "same rules": 7892} {
+		t.Run("edited, "+name, func(t *testing.T) {
+			nft, dir := interruptedSwitch(t, next, dieBeforeLoad)
+			nft.rules = append(nft.rules, "ip saddr 192.168.1.9 accept")
+			loads := nft.count("-f", "-")
+			adapter := adapterFor(t, dir, nft, next)
+			fact, err := adapter.Observe(t.Context(), &deployment, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireFact(t, fact, session.ResourceOn, session.OwnerMixed, "ExternalConflict")
+			if _, err := adapter.Apply(t.Context(), deployment); !errors.Is(err, ErrConflict) {
+				t.Fatalf("apply over an edited table: %v", err)
+			}
+			if _, err := adapter.Release(t.Context()); !errors.Is(err, ErrConflict) {
+				t.Fatalf("release of an edited table: %v", err)
+			}
+			if !nft.present || nft.count("-f", "-") != loads {
+				t.Fatal("an edited table was changed without an explicit repair")
+			}
+			if fact, err = adapter.Repair(t.Context(), "restoreOriginal"); err != nil {
+				t.Fatal(err)
+			}
+			requireFact(t, fact, session.ResourceOff, session.OwnerNone, "")
+		})
+	}
+	t.Run("foreign", func(t *testing.T) {
+		nft, dir := interruptedSwitch(t, 7894, dieBeforeLoad)
+		nft.comment = "someone else"
+		if _, err := adapterFor(t, dir, nft, 7894).Apply(t.Context(), deployment); !errors.Is(err, ErrConflict) {
+			t.Fatalf("apply over a foreign table: %v", err)
+		}
+		fact, err := ReleaseOwned(t.Context(), dir, nft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireFact(t, fact, session.ResourceOn, session.OwnerExternal, "")
+	})
+}
+
+func TestFailedSwitchKeepsTheOldTableOwned(t *testing.T) {
+	nft, dir := &fakeNft{}, t.TempDir()
+	if _, err := adapterFor(t, dir, nft, 7892).Apply(t.Context(), deployment); err != nil {
+		t.Fatal(err)
+	}
+	nft.failLoad = errors.New("Error: Could not process rule: Device or resource busy")
+	fact, err := adapterFor(t, dir, nft, 7894).Apply(t.Context(), deployment)
+	if !errors.Is(err, nft.failLoad) {
+		t.Fatalf("failed switch: %v", err)
+	}
+	requireFact(t, fact, session.ResourceOn, session.OwnerUnknown, "OwnershipUnresolved")
+	if fact, err := ReleaseOwned(t.Context(), dir, nft); err != nil || nft.present {
+		t.Fatalf("release = %+v, %v", fact, err)
+	}
+}
+
+// Receipts written before the previous table was recorded.
+func TestOldReceiptsAreStillRead(t *testing.T) {
+	for _, stage := range []string{stagePending, stageApplied} {
+		nft := &fakeNft{}
+		adapter, receiptPath := newAdapter(t, nft)
+		if _, err := adapter.Apply(t.Context(), deployment); err != nil {
+			t.Fatal(err)
+		}
+		state, err := adapter.inspect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := `{"v":1,"stage":"` + stage + `","spec":"` + adapter.comment + `","ruleset":"x"`
+		if stage == stageApplied {
+			old += `,"observed":"` + state.digest + `"`
+		}
+		if err := os.WriteFile(receiptPath, []byte(old+"}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if fact, err := adapter.Release(t.Context()); err != nil || nft.present {
+			t.Fatalf("%s: release = %+v, %v", stage, fact, err)
+		}
+	}
+}
+
 func TestChangedSpecIsReportedAndReplaced(t *testing.T) {
 	nft := &fakeNft{}
 	dir := t.TempDir()

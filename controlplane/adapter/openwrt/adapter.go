@@ -39,6 +39,38 @@ type receipt struct {
 	Ruleset string `json:"ruleset"`
 	// Observed is the digest of the table read back after the load.
 	Observed string `json:"observed,omitempty"`
+	// Previous is MimoX's table this load replaces. Until the load is
+	// confirmed, the kernel may still hold it.
+	Previous *ownedTable `json:"previous,omitempty"`
+}
+
+// ownedTable identifies a loaded table by its comment and read-back digest.
+type ownedTable struct {
+	Spec     string `json:"spec"`
+	Observed string `json:"observed"`
+}
+
+type ownership int
+
+const (
+	foreign ownership = iota // no table, or one MimoX did not load
+	edited                   // MimoX's table, changed by someone else
+	owned
+)
+
+// attribute decides whose table the live one is.
+func (r *receipt) attribute(state tableState) ownership {
+	want := ownedTable{Spec: r.Spec, Observed: r.Observed}
+	if r.Previous != nil && state.ours(r.Previous.Spec) {
+		want = *r.Previous
+	}
+	switch {
+	case !state.ours(want.Spec):
+		return foreign
+	case want.Observed != "" && state.digest != want.Observed:
+		return edited
+	}
+	return owned
 }
 
 // Adapter implements session.CaptureAdapter for the router gateway. The
@@ -143,7 +175,7 @@ func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, r
 	// table, and a crash can leave a pending load. The intent and the
 	// receipt are unchanged, so load the same transaction again.
 	if requested && deployment != nil && r != nil && r.Spec == a.comment &&
-		(!state.present || r.Stage == stagePending && state.ours(a.comment)) {
+		(!state.present || r.Stage == stagePending && r.attribute(state) == owned) {
 		return a.applyLocked(ctx, r, state)
 	}
 	return a.fact(requested, r, state), nil
@@ -165,10 +197,10 @@ func (a *Adapter) Apply(ctx context.Context, deployment session.Deployment) (ses
 	}
 	if state.present {
 		switch {
-		case r == nil || !state.ours(r.Spec):
+		case r == nil || r.attribute(state) == foreign:
 			fact := a.fact(true, r, state)
 			return fact, fmt.Errorf("%w: table %s %s is not owned by MimoX", ErrConflict, TableFamily, TableName)
-		case r.Stage == stageApplied && state.digest != r.Observed:
+		case r.attribute(state) == edited:
 			fact := a.fact(true, r, state)
 			return fact, fmt.Errorf("%w: rules were changed outside MimoX", ErrConflict)
 		}
@@ -176,8 +208,8 @@ func (a *Adapter) Apply(ctx context.Context, deployment session.Deployment) (ses
 	return a.applyLocked(ctx, r, state)
 }
 
-// applyLocked checks, records, loads and reads back the ruleset. previous is
-// the receipt of the table currently loaded, if any.
+// applyLocked checks, records, loads and reads back the ruleset. before is
+// the live table, absent or owned according to its receipt previous.
 func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tableState) (session.ResourceFact, error) {
 	script := []byte(a.ruleset)
 	if _, err := a.runner.Run(ctx, a.nft, []string{"-c", "-f", "-"}, script); err != nil {
@@ -187,6 +219,9 @@ func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tab
 		return fact, err
 	}
 	next := &receipt{Version: receiptVersion, Stage: stagePending, Spec: a.comment, Ruleset: a.ruleset}
+	if before.present {
+		next.Previous = &ownedTable{Spec: before.comment, Observed: before.digest}
+	}
 	if err := saveReceipt(a.receiptPath, next); err != nil {
 		return unknown(true, "ReceiptWriteFailed", "could not record the gateway takeover before loading it"), err
 	}
@@ -206,7 +241,7 @@ func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tab
 		}
 		return a.fact(true, next, after), errors.Join(loadErr, errors.New("gateway table could not be confirmed after load"))
 	}
-	next.Stage, next.Observed = stageApplied, after.digest
+	next.Stage, next.Observed, next.Previous = stageApplied, after.digest, nil
 	if err := saveReceipt(a.receiptPath, next); err != nil {
 		return unknown(true, "ReceiptConfirmFailed", "the gateway was loaded but its receipt could not be confirmed"), err
 	}
@@ -230,14 +265,14 @@ func (a *Adapter) Release(ctx context.Context) (session.ResourceFact, error) {
 	if r == nil {
 		return a.fact(false, nil, state), nil
 	}
-	switch {
-	case !state.present || !state.ours(r.Spec):
+	switch r.attribute(state) {
+	case foreign:
 		// Already gone, or replaced by someone else: nothing of ours to remove.
 		if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 			return unknown(false, "ReceiptRemoveFailed", "could not clear the gateway receipt"), err
 		}
 		return a.fact(false, nil, state), nil
-	case r.Stage == stageApplied && state.digest != r.Observed:
+	case edited:
 		return a.fact(false, r, state), fmt.Errorf("%w: rules were changed outside MimoX; nothing was removed", ErrConflict)
 	}
 	return a.removeLocked(ctx, r)
@@ -264,7 +299,7 @@ func (a *Adapter) Repair(ctx context.Context, action string) (session.ResourceFa
 	if err != nil {
 		return unknown(false, "ReadbackFailed", "could not read the nftables ruleset"), err
 	}
-	if action == "restoreOriginal" && r != nil && state.ours(r.Spec) {
+	if action == "restoreOriginal" && r != nil && r.attribute(state) != foreign {
 		return a.removeLocked(ctx, r)
 	}
 	if err := localhost.RemovePrivate(a.receiptPath); err != nil {
@@ -291,23 +326,23 @@ func (a *Adapter) removeLocked(ctx context.Context, r *receipt) (session.Resourc
 	return off(false), nil
 }
 
-// fact classifies the live table against the receipt. Only a table carrying
-// this spec's comment whose read-back digest matches the receipt is MimoX's.
+// fact classifies the live table against the receipt. Only a confirmed table
+// whose comment and read-back digest match the receipt is reported as MimoX's.
 func (a *Adapter) fact(requested bool, r *receipt, state tableState) session.ResourceFact {
 	switch {
 	case !state.present:
 		return off(requested)
 	case r == nil:
 		return session.ResourceFact{Requested: requested, Observed: session.ResourceOn, Owner: session.OwnerExternal}
-	case !state.ours(r.Spec):
+	case r.attribute(state) == foreign:
 		return reason(on(requested, session.OwnerMixed), "ExternalConflict", "observe",
 			"another program replaced the MimoX gateway table")
+	case r.attribute(state) == edited:
+		return reason(on(requested, session.OwnerMixed), "ExternalConflict", "observe",
+			"the MimoX gateway rules were changed outside MimoX")
 	case r.Stage != stageApplied:
 		return reason(on(requested, session.OwnerUnknown), "OwnershipUnresolved", "observe",
 			"a gateway load was interrupted and its result is not confirmed")
-	case state.digest != r.Observed:
-		return reason(on(requested, session.OwnerMixed), "ExternalConflict", "observe",
-			"the MimoX gateway rules were changed outside MimoX")
 	case r.Spec != a.comment:
 		fact := on(requested, session.OwnerMimoX)
 		return reason(fact, "TargetMismatch", "observe", "the loaded gateway uses different settings than this service")
@@ -451,7 +486,8 @@ func loadReceipt(path string) (*receipt, error) {
 		return nil, fmt.Errorf("%w: trailing data", ErrInvalid)
 	}
 	if r.Version != receiptVersion || r.Stage != stagePending && r.Stage != stageApplied ||
-		r.Spec == "" || r.Ruleset == "" || r.Stage == stageApplied && r.Observed == "" {
+		r.Spec == "" || r.Ruleset == "" || r.Stage == stageApplied && r.Observed == "" ||
+		r.Previous != nil && (r.Previous.Spec == "" || r.Previous.Observed == "") {
 		return nil, fmt.Errorf("%w: fields", ErrInvalid)
 	}
 	return &r, nil
