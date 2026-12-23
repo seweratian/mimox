@@ -20,10 +20,9 @@ enum class V3PerAppMode(val wire: String, val appMode: AppMode) {
 }
 
 /**
- * The V3 VPN options the user chose on Android, apart from the legacy
- * `core_last_start` ones. Read by `:core` each time it builds a TUN, so a
- * change applies on the next connect. [ipv6] only narrows: the TUN gets IPv6
- * when this and the rendered config both ask for it.
+ * The V3 VPN options the user chose on Android. Read by `:core` each time it
+ * builds a TUN, so a change applies on the next connect. [ipv6] only narrows:
+ * the TUN gets IPv6 when this and the rendered config both ask for it.
  */
 data class V3AndroidVpnPrefs(
     val perAppMode: V3PerAppMode = V3PerAppMode.ALL,

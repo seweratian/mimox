@@ -6,10 +6,7 @@ import java.io.File
 /** Shared constants between the UI process and the `:core` process. */
 object CoreProtocol {
     // Intent actions (UI -> service)
-    const val ACTION_START = "io.github.seweratian.mimox.core.START"
     const val ACTION_STOP = "io.github.seweratian.mimox.core.STOP"
-    // Quick settings tile / boot: start again with the last config and options.
-    const val ACTION_START_LAST = "io.github.seweratian.mimox.core.START_LAST"
     // Notification ◀ ▶: the card's group to the previous / next node.
     const val ACTION_NODE_PREV = "io.github.seweratian.mimox.core.NODE_PREV"
     const val ACTION_NODE_NEXT = "io.github.seweratian.mimox.core.NODE_NEXT"
@@ -17,9 +14,7 @@ object CoreProtocol {
     const val ACTION_HIDE_CARD = "io.github.seweratian.mimox.core.HIDE_CARD"
     // UI / NodeTile -> service: rebuild notification and refresh tiles immediately.
     const val ACTION_REFRESH_NOTIFICATION = "io.github.seweratian.mimox.core.REFRESH_NOTIFICATION"
-    // Backup restore: invalidate cached config/options so tile/boot never start a pre-restore snapshot.
-    const val ACTION_CLEAR_SNAPSHOT = "io.github.seweratian.mimox.core.CLEAR_SNAPSHOT"
-    // Bind action for the state Messenger (distinct from VpnService.SERVICE_INTERFACE)
+    // Bind action for the request Messenger (distinct from VpnService.SERVICE_INTERFACE)
     const val ACTION_BIND_STATE = "io.github.seweratian.mimox.core.BIND_STATE"
     // V3 control plane actions (opt-in; never triggered by default builds)
     const val ACTION_V3_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.V3_START_CONTROL_PLANE"
@@ -28,50 +23,14 @@ object CoreProtocol {
     // Tile / card / boot -> service: connect V3 with the profile its last session ran (V3-R2).
     const val ACTION_V3_CONNECT = "io.github.seweratian.mimox.core.V3_CONNECT"
 
-    const val EXTRA_APP_MODE = "app_mode"   // AppMode.name
-    const val EXTRA_APPS = "apps"           // ArrayList<String> package names
-    const val EXTRA_MTU = "mtu"             // Int, TUN MTU (F-SET-3)
-    const val EXTRA_IPV6 = "ipv6"           // Boolean: assign IPv6 address & routes on TUN
-    const val EXTRA_ALLOW_BYPASS = "allow_bypass" // Boolean: apps may bind around the VPN
-    const val EXTRA_BYPASS_LAN = "bypass_lan"     // Boolean: private ranges stay outside the TUN
-    const val EXTRA_HTTP_PORT = "http_port"       // Int: append an HTTP proxy to the VPN (0 = off)
-
-    // Messenger messages
-    const val MSG_REGISTER = 1     // client -> service, replyTo = client messenger
-    const val MSG_UNREGISTER = 2
-    const val MSG_STATE = 10       // service -> client, data = state bundle
-    // Request/reply (SPEC §3.9 ⑧ ⑨): data = {req_id}; reply what+100 with {req_id, error?}
-    const val MSG_VALIDATE = 20    // validate run/candidate.yaml with mihomo (= mihomo -t)
-    const val MSG_RELOAD = 21      // hot-reload run/candidate.yaml; on success it becomes config.yaml
-    // Tools call (script override, backup seal/open): data = {req_id, in, out}; files in run/
-    const val MSG_CALL = 22
-    // V3 control plane lifecycle & consent (UI -> :core over ACTION_BIND_STATE): reply what+100 with {req_id, error?}
+    // Messenger requests: V3 control plane lifecycle & consent (UI -> :core over ACTION_BIND_STATE): reply what+100 with {req_id, error?}
     const val MSG_V3_ENSURE_CONTROL_PLANE = 30
     const val MSG_V3_VPN_GRANTED = 31
-    const val KEY_IN = "in"
-    const val KEY_OUT = "out"
     const val REPLY_OFFSET = 100
     const val KEY_REQ_ID = "req_id"
-
-    // State bundle keys
-    const val KEY_STATE = "state"           // State.name
     const val KEY_ERROR = "error"
-    const val KEY_SECRET = "secret"
-    const val KEY_VERSION = "version"
 
-    // Session facts (M4-AND-01), read only: what a UI that attaches again
-    // inspects. Pushed with every state.
-    const val KEY_INSTANCE = "instance"     // String: this service object, new each time the service is created
-    const val KEY_GENERATION = "generation" // Int: bumped by every start and stop
-    const val KEY_AUTH = "auth"             // "granted" (its core runs) | "revoked" (since the last start); absent: unknown
-    const val KEY_CORE_RUN = "core_run"     // Int: the generation whose core runs; -1 when none
-
-    // Resource stop read-back (M4-AND-02): "stopped" | "running" | "unknown"; absent: unknown.
-    const val KEY_VPN_STATE = "vpn_state"
-    const val KEY_FG_STATE = "fg_state"
-    const val KEY_CORE_STATE = "core_state"
-
-    enum class State { IDLE, STARTING, RUNNING, STOPPING, ERROR }
+    enum class State { IDLE, STARTING, RUNNING }
 
     /** Per-app routing (SPEC §6.1). Allowed/disallowed must never be mixed. */
     enum class AppMode { ALL, DENY, ALLOW }
@@ -79,12 +38,6 @@ object CoreProtocol {
     // Files: the app-private files dir is only readable by our uid, which is what
     // protects the unix controller socket (mihomo ignores the secret there).
     fun runDir(ctx: Context) = File(ctx.filesDir, "run").apply { mkdirs() }
-    fun homeDir(ctx: Context) = File(ctx.filesDir, "mihomo").apply { mkdirs() }
-    fun configFile(ctx: Context) = File(runDir(ctx), "config.yaml")
-    fun candidateFile(ctx: Context) = File(runDir(ctx), "candidate.yaml")
-    fun controllerSocket(ctx: Context) = File(runDir(ctx), "ctl.sock")
-
-    /** Present when the user wants the VPN started at boot (written by the UI). */
 
     /** Notification channel IDs (shared with MainActivity for channel settings deep-link). */
     const val CHANNEL_CARD = "card"
@@ -125,7 +78,4 @@ object CoreProtocol {
         runCatching { cardModeFile(ctx).writeText(normalized) }
         runCatching { plainCardFlag(ctx).delete() }
     }
-
-    /** The last start's options, for the tile and boot (read and written in :core). */
-    fun lastStart(ctx: Context) = ctx.getSharedPreferences("core_last_start", Context.MODE_PRIVATE)
 }

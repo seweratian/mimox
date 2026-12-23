@@ -48,7 +48,6 @@ class CoreTileService : TileService() {
             stoppable() -> runCatching {
                 startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_STOP))
             }.onFailure { Log.w(TAG, "stop from tile: $it") }
-            CoreVpnService.current == State.STOPPING -> Unit
             else -> if (isLocked) unlockAndRun { connect() } else connect()
         }
         update()

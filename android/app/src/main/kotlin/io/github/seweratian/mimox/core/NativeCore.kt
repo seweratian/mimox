@@ -23,8 +23,6 @@ object NativeCore {
         xrayBin: String,
     ): String?
 
-    external fun nativeReload(configPath: String): String?
-
     external fun nativeSetMode(mode: String): String?
 
     external fun nativeStop()
@@ -39,9 +37,4 @@ object NativeCore {
 
     /** Tools request file -> response file (core/tools/call.go). */
     external fun nativeCall(inPath: String, outPath: String): String?
-
-    /** [up/s, down/s, upTotal, downTotal] in bytes. */
-    external fun nativeTraffic(): LongArray
-
-    external fun nativeVersion(): String
 }

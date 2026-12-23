@@ -77,15 +77,6 @@ func mimoxStart(homeDir, configPath *C.char, tunFd C.int, controllerUnix, secret
 	}, buf))
 }
 
-//export mimoxReload
-func mimoxReload(configPath *C.char) *C.char {
-	buf, err := os.ReadFile(C.GoString(configPath))
-	if err != nil {
-		return errOrNil(err)
-	}
-	return errOrNil(engine.Reload(buf))
-}
-
 //export mimoxSetMode
 func mimoxSetMode(mode *C.char) *C.char {
 	return errOrNil(engine.SetMode(C.GoString(mode)))
@@ -105,13 +96,6 @@ func mimoxValidate(homeDir, configPath, xrayBin *C.char) *C.char {
 	return errOrNil(engine.ValidateWithXray(C.GoString(homeDir), C.GoString(xrayBin), buf))
 }
 
-//export mimoxTraffic
-func mimoxTraffic(out *C.int64_t) {
-	up, down, upTotal, downTotal := engine.Traffic()
-	arr := (*[4]C.int64_t)(unsafe.Pointer(out))
-	arr[0], arr[1], arr[2], arr[3] = C.int64_t(up), C.int64_t(down), C.int64_t(upTotal), C.int64_t(downTotal)
-}
-
 //export mimoxCloseConnections
 func mimoxCloseConnections() {
 	engine.CloseConnections()
@@ -122,12 +106,7 @@ func mimoxUpdateSystemDns(servers *C.char) {
 	engine.UpdateSystemDNS(C.GoString(servers))
 }
 
-//export mimoxVersion
-func mimoxVersion() *C.char {
-	return C.CString(engine.Version())
-}
-
-// mimoxCall runs a tools request (script override, backup seal/open) read
+// mimoxCall runs a tools request (delay and exit probes) read
 // from inPath; the response is written to outPath (see core/tools/call.go).
 //
 //export mimoxCall

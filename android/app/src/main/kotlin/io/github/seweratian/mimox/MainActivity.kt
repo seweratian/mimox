@@ -24,7 +24,6 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import io.github.seweratian.mimox.core.CardNodes
 import io.github.seweratian.mimox.core.CoreProtocol
 import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
@@ -39,17 +38,7 @@ import io.github.seweratian.mimox.v3.updateCacheStats
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Flutter <-> core bridge for the UI process (SPEC §6.1).
- *
- * MethodChannel "mimox/core": start / stop / controller / listApps
- * EventChannel  "mimox/core/state": {state, error, secret, link, session facts}
- *
- * Every frame says how it was got through the binding ("link"): "bound" (a
- * push of the service), "disconnected" (the `:core` process died) or
- * "unbound" (nothing pushed yet). A bound frame without the session facts
- * is a service that does not send them, not a disconnection (M4-AND-01).
- */
+/** Flutter <-> `:core` bridge for the UI process (SPEC §6.1). */
 class MainActivity : FlutterActivity() {
 
     private var powerReceiver: BroadcastReceiver? = null
@@ -58,9 +47,6 @@ class MainActivity : FlutterActivity() {
         powerReceiver?.let { unregisterReceiver(it) }
         powerReceiver = null
     }
-
-    private var stateSink: EventChannel.EventSink? = null
-    private var lastState: Map<String, Any?> = mapOf("state" to CoreProtocol.State.IDLE.name, "link" to "unbound")
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
@@ -76,24 +62,6 @@ class MainActivity : FlutterActivity() {
         if (msg.what >= CoreProtocol.REPLY_OFFSET) {
             val id = msg.data.getInt(CoreProtocol.KEY_REQ_ID)
             pending.remove(id)?.success(msg.data.getString(CoreProtocol.KEY_ERROR))
-            return@Handler true
-        }
-        if (msg.what == CoreProtocol.MSG_STATE) {
-            val d = msg.data
-            lastState = mapOf(
-                "state" to d.getString(CoreProtocol.KEY_STATE),
-                "error" to d.getString(CoreProtocol.KEY_ERROR),
-                "secret" to d.getString(CoreProtocol.KEY_SECRET),
-                "link" to "bound",
-                "instance" to d.getString(CoreProtocol.KEY_INSTANCE),
-                "generation" to d.getInt(CoreProtocol.KEY_GENERATION, -1).takeIf { it >= 0 },
-                "auth" to d.getString(CoreProtocol.KEY_AUTH),
-                "coreRun" to d.getInt(CoreProtocol.KEY_CORE_RUN, -2).takeIf { it >= -1 },
-                "vpnState" to d.getString(CoreProtocol.KEY_VPN_STATE),
-                "fgState" to d.getString(CoreProtocol.KEY_FG_STATE),
-                "coreState" to d.getString(CoreProtocol.KEY_CORE_STATE),
-            )
-            sendState("push")
         }
         true
     })
@@ -111,9 +79,6 @@ class MainActivity : FlutterActivity() {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val svc = Messenger(binder)
             service = svc
-            runCatching {
-                svc.send(Message.obtain(null, CoreProtocol.MSG_REGISTER).apply { replyTo = incoming })
-            }
             val waiters = waitingBind.toList()
             waitingBind.clear()
             for (w in waiters) {
@@ -125,7 +90,7 @@ class MainActivity : FlutterActivity() {
         override fun onServiceDisconnected(name: ComponentName?) {
             // The :core process died; fail in-flight requests, release the dead
             // binding so Android does not pin a START_NOT_STICKY ServiceRecord
-            // with app=null, and truthfully report disconnected.
+            // with app=null.
             handleCoreBindingLost("core process exited")
         }
 
@@ -144,28 +109,6 @@ class MainActivity : FlutterActivity() {
         releaseBinding()
         failPending(reason)
         failWaitingBind(reason)
-        lastState = mapOf(
-            "state" to CoreProtocol.State.IDLE.name,
-            "error" to reason,
-            "link" to "disconnected",
-        )
-        sendState("disconnected")
-    }
-
-    /**
-     * Sends [lastState] to Dart. Its session facts (never the secret) go to
-     * logcat under [SESSION_TAG], so a device check can follow a UI that
-     * re-attaches (M4-AND-01).
-     */
-    private fun sendState(why: String) {
-        val f = lastState
-        Log.i(
-            SESSION_TAG,
-            "$why link=${f["link"]} state=${f["state"]} instance=${f["instance"]} " +
-                "generation=${f["generation"]} auth=${f["auth"]} coreRun=${f["coreRun"]} " +
-                "vpn=${f["vpnState"]} fg=${f["fgState"]} core=${f["coreState"]}",
-        )
-        stateSink?.success(f)
     }
 
     private fun failPending(reason: String) {
@@ -176,7 +119,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private var pendingStart: Intent? = null
     private var appChannel: MethodChannel? = null
     private var dartLinkReady = false
     private var dartImportReady = false
@@ -256,7 +198,6 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
-    private var pendingResult: MethodChannel.Result? = null
     private var pendingV3VpnResult: MethodChannel.Result? = null
     private var pendingQrResult: MethodChannel.Result? = null
     private var pendingFolderResult: MethodChannel.Result? = null
@@ -264,7 +205,6 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        MethodChannel(messenger, "mimox/core").setMethodCallHandler(::onMethodCall)
         MethodChannel(messenger, "mimox/v3").setMethodCallHandler(::onV3MethodCall)
         appChannel = MethodChannel(messenger, "mimox/app").apply {
             setMethodCallHandler { call, result ->
@@ -301,16 +241,6 @@ class MainActivity : FlutterActivity() {
 
             override fun onCancel(arguments: Any?) = stopPowerEvents()
         })
-        EventChannel(messenger, "mimox/core/state").setStreamHandler(object : EventChannel.StreamHandler {
-            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                stateSink = events
-                sendState("listen")
-            }
-
-            override fun onCancel(arguments: Any?) {
-                stateSink = null
-            }
-        })
         bindCore()
     }
 
@@ -329,9 +259,6 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun unbindCore() {
-        runCatching {
-            service?.send(Message.obtain(null, CoreProtocol.MSG_UNREGISTER).apply { replyTo = incoming })
-        }
         service = null
         releaseBinding()
     }
@@ -347,7 +274,7 @@ class MainActivity : FlutterActivity() {
 
     /**
      * Delivers the bound `:core` Messenger, rebinding on demand if `:core`
-     * exited earlier (reusing [bindCore] and [CoreProtocol.MSG_REGISTER]).
+     * exited earlier (reusing [bindCore]).
      */
     private fun withCoreService(onReady: (Messenger) -> Unit, onFailed: (String) -> Unit) {
         val svc = service
@@ -371,24 +298,6 @@ class MainActivity : FlutterActivity() {
         main.postDelayed(timeout, BIND_TIMEOUT_MS)
     }
 
-    /**
-     * Lightweight background mode: cleanly closes the Flutter UI process while
-     * leaving CoreVpnService running in `:core`. Aborts safely if the user
-     * returned to the foreground, VPN consent is pending, or VPN is not active.
-     */
-    private fun exitUiKeepCore(): Boolean {
-        if (inForeground || pendingStart != null) return false
-        if (lastState["state"] != CoreProtocol.State.RUNNING.name) return false
-        unbindCore()
-        runCatching { finishAndRemoveTask() }.onFailure { finish() }
-        main.postDelayed({
-            if (!inForeground) {
-                android.os.Process.killProcess(android.os.Process.myPid())
-            }
-        }, 250)
-        return true
-    }
-
     override fun onDestroy() {
         stopPowerEvents()
         appChannel = null
@@ -397,9 +306,6 @@ class MainActivity : FlutterActivity() {
         pendingIncomingImport = null
         failPending("activity destroyed")
         failWaitingBind("activity destroyed")
-        pendingResult?.let { runCatching { it.success(false) } }
-        pendingResult = null
-        pendingStart = null
         pendingV3VpnResult?.let { runCatching { it.success(false) } }
         pendingV3VpnResult = null
         pendingQrResult?.let { runCatching { it.success(null) } }
@@ -410,166 +316,6 @@ class MainActivity : FlutterActivity() {
         io.shutdown()
         icons.shutdownNow()
         super.onDestroy()
-    }
-
-    private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        when (call.method) {
-            "start" -> start(call, result)
-            // M4-AND-01: the last frame of the current binding, read only.
-            "inspect" -> result.success(lastState)
-            "stop" -> {
-                startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_STOP))
-                result.success(null)
-            }
-            "controller" -> result.success(
-                mapOf(
-                    "unixSocket" to CoreProtocol.controllerSocket(this).absolutePath,
-                    "secret" to lastState["secret"],
-                )
-            )
-            // Both write the YAML to run/candidate.yaml and return the core's error, or null.
-            "validate" -> coreRequest(CoreProtocol.MSG_VALIDATE, call, result)
-            "reload" -> coreRequest(CoreProtocol.MSG_RELOAD, call, result)
-            "call" -> toolsCall(call, result)
-            "abi" -> result.success(android.os.Build.SUPPORTED_ABIS.firstOrNull())
-            "scanQr" -> {
-                pendingQrResult?.let { runCatching { it.success(null) } }
-                pendingQrResult = result
-                val ok = runCatching {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(Intent(this, QrScanActivity::class.java), REQ_QR_SCAN)
-                }.isSuccess
-                if (!ok) {
-                    pendingQrResult = null
-                    result.error("qr_scan", "cannot open qr scanner", null)
-                }
-            }
-            "pickFolderFiles" -> {
-                pendingFolderResult?.let { runCatching { it.success(null) } }
-                pendingFolderResult = result
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val ok = runCatching {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, REQ_PICK_FOLDER)
-                }.isSuccess
-                if (!ok) {
-                    pendingFolderResult = null
-                    result.error("folder_pick", "cannot open folder picker", null)
-                }
-            }
-            "requestTile" -> requestTileService(
-                CoreTileService::class.java,
-                R.string.tile_label,
-                R.drawable.ic_tile,
-                CoreProtocol.tileFlag(this),
-                result,
-            )
-            "requestNodeTile" -> requestTileService(
-                NodeTileService::class.java,
-                R.string.node_tile_label,
-                R.drawable.ic_tile_node,
-                CoreProtocol.nodeTileFlag(this),
-                result,
-            )
-            "cardMode" -> result.success(CoreProtocol.readCardMode(this))
-            "setCardMode" -> {
-                val mode = call.argument<String>("mode") ?: CoreProtocol.CARD_MODE_NATIVE
-                CoreProtocol.writeCardMode(this, mode)
-                runCatching {
-                    startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_REFRESH_NOTIFICATION))
-                }
-                result.success(null)
-            }
-            "mediaCard" -> result.success(CoreProtocol.readCardMode(this) == CoreProtocol.CARD_MODE_MEDIA)
-            "setMediaCard" -> {
-                val on = call.argument<Boolean>("on") == true
-                CoreProtocol.writeCardMode(this, if (on) CoreProtocol.CARD_MODE_MEDIA else CoreProtocol.CARD_MODE_PLAIN)
-                runCatching {
-                    startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_REFRESH_NOTIFICATION))
-                }
-                result.success(null)
-            }
-            "openNotificationSettings" -> result.success(openNotificationSettings())
-            "exitUiKeepCore" -> result.success(exitUiKeepCore())
-            "clearSnapshot" -> {
-                runCatching { CoreProtocol.configFile(this).delete() }
-                runCatching { CardNodes.file(this).delete() }
-                runCatching { CardNodes.pickFile(this).delete() }
-                runCatching { CoreProtocol.lastStart(this).edit().clear().commit() }
-                runCatching {
-                    startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_CLEAR_SNAPSHOT))
-                }
-                result.success(null)
-            }
-            "peekCardPick" -> {
-                val pick = CardNodes.peekPick(this)
-                result.success(
-                    pick?.let {
-                        mapOf(
-                            "profileId" to it.profileId,
-                            "version" to it.version,
-                            "group" to it.group,
-                            "node" to it.node,
-                            "nodeId" to it.nodeId,
-                            "seq" to it.seq,
-                        )
-                    }
-                )
-            }
-            "ackCardPick" -> {
-                val seq = call.argument<Number>("seq")?.toLong()
-                CardNodes.ackPick(this, seq)
-                result.success(null)
-            }
-            "takeCardPick" -> {
-                val pick = CardNodes.peekPick(this)
-                if (pick != null) CardNodes.ackPick(this, pick.seq)
-                result.success(pick?.let { mapOf("group" to it.group, "node" to it.node) })
-            }
-            "setCard" -> {
-                val profileId = call.argument<Int>("profileId") ?: -1
-                val version = call.argument<Int>("version") ?: 0
-                val group = call.argument<String>("group")
-                val nodes = call.argument<List<String>>("nodes") ?: emptyList()
-                val nodeIds = call.argument<List<Int>>("nodeIds") ?: emptyList()
-                runCatching {
-                    if (group == null) {
-                        CardNodes.file(this).delete()
-                    } else {
-                        CardNodes.save(this, profileId, version, group, nodes, nodeIds)
-                    }
-                }
-                CoreVpnService.refreshTiles(this)
-                result.success(null)
-            }
-            "tileInfo" -> result.success(
-                mapOf(
-                    "added" to CoreProtocol.tileFlag(this).exists(),
-                    "nodeAdded" to CoreProtocol.nodeTileFlag(this).exists(),
-                    "brand" to vendor(),
-                    "sdk" to Build.VERSION.SDK_INT,
-                )
-            )
-            "openAutostart" -> result.success(openAutostart())
-            "vpnSettings" -> {
-                startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
-                result.success(null)
-            }
-            "appIcon" -> {
-                val pkg = call.argument<String>("package")
-                io.execute {
-                    val png = pkg?.let { appIcon(it) }
-                    main.post { result.success(png) }
-                }
-            }
-            "listApps" -> io.execute {
-                val apps = listApps()
-                main.post { result.success(apps) }
-            }
-            else -> result.notImplemented()
-        }
     }
 
     private fun archivePackageName(apkPath: String): String? = runCatching {
@@ -808,115 +554,6 @@ class MainActivity : FlutterActivity() {
         out.toByteArray()
     }.getOrNull()
 
-    private fun coreRequest(what: Int, call: MethodCall, result: MethodChannel.Result) {
-        val config = call.argument<String>("config")
-        if (config == null) {
-            result.success("config is empty")
-            return
-        }
-        withCoreService(
-            onReady = { svc ->
-                val id = nextReqId++
-                val reqFile = java.io.File(CoreProtocol.runDir(this), "req-$id.yaml")
-                reqFile.writeText(config)
-                pending[id] = result
-                val msg = Message.obtain(null, what).apply {
-                    data = android.os.Bundle().apply {
-                        putInt(CoreProtocol.KEY_REQ_ID, id)
-                        putString(CoreProtocol.KEY_IN, reqFile.absolutePath)
-                    }
-                    replyTo = incoming
-                }
-                try {
-                    svc.send(msg)
-                } catch (e: android.os.RemoteException) {
-                    reqFile.delete()
-                    pending.remove(id)?.success("core process is not reachable")
-                }
-            },
-            onFailed = { reason -> result.success(reason) },
-        )
-    }
-
-    /**
-     * Tools request (JSON string) -> response (JSON string). Payloads go
-     * through files because they can exceed the binder transaction limit.
-     */
-    private fun toolsCall(call: MethodCall, result: MethodChannel.Result) {
-        val request = call.argument<String>("request")
-        if (request == null) {
-            result.error("core", "request is empty", null)
-            return
-        }
-        withCoreService(
-            onReady = { svc ->
-                val id = nextReqId++
-                val inFile = java.io.File(CoreProtocol.runDir(this), "call-$id.in.json")
-                val outFile = java.io.File(CoreProtocol.runDir(this), "call-$id.out.json")
-                inFile.writeText(request)
-                pending[id] = object : MethodChannel.Result {
-                    override fun success(error: Any?) {
-                        val text = if (error == null) runCatching { outFile.readText() }.getOrNull() else null
-                        inFile.delete()
-                        outFile.delete()
-                        if (text != null) result.success(text) else result.error("core", (error as? String) ?: "no response", null)
-                    }
-                    override fun error(code: String, message: String?, details: Any?) = result.error(code, message, details)
-                    override fun notImplemented() = result.notImplemented()
-                }
-                val msg = Message.obtain(null, CoreProtocol.MSG_CALL).apply {
-                    data = android.os.Bundle().apply {
-                        putInt(CoreProtocol.KEY_REQ_ID, id)
-                        putString(CoreProtocol.KEY_IN, inFile.absolutePath)
-                        putString(CoreProtocol.KEY_OUT, outFile.absolutePath)
-                    }
-                    replyTo = incoming
-                }
-                try {
-                    svc.send(msg)
-                } catch (e: android.os.RemoteException) {
-                    pending.remove(id)?.success("core process is not reachable")
-                }
-            },
-            onFailed = { reason -> result.error("core", reason, null) },
-        )
-    }
-
-    /** args: config (YAML string), appMode (ALL|DENY|ALLOW), apps (List<String>) */
-    private fun start(call: MethodCall, result: MethodChannel.Result) {
-        val config = call.argument<String>("config")
-        if (config.isNullOrBlank()) {
-            result.error("bad_args", "config is empty", null)
-            return
-        }
-        // The UI process writes the config; the :core process reads it.
-        CoreProtocol.configFile(this).writeText(config)
-
-        val intent = Intent(this, CoreVpnService::class.java)
-            .setAction(CoreProtocol.ACTION_START)
-            .putExtra(CoreProtocol.EXTRA_APP_MODE, call.argument<String>("appMode") ?: "ALL")
-            .putStringArrayListExtra(CoreProtocol.EXTRA_APPS, ArrayList(call.argument<List<String>>("apps") ?: emptyList()))
-            .putExtra(CoreProtocol.EXTRA_MTU, call.argument<Int>("mtu") ?: 1500)
-            .putExtra(CoreProtocol.EXTRA_IPV6, call.argument<Boolean>("ipv6") ?: true)
-            .putExtra(CoreProtocol.EXTRA_ALLOW_BYPASS, call.argument<Boolean>("allowBypass") ?: false)
-            .putExtra(CoreProtocol.EXTRA_BYPASS_LAN, call.argument<Boolean>("bypassLan") ?: false)
-            .putExtra(CoreProtocol.EXTRA_HTTP_PORT, call.argument<Int>("httpPort") ?: 0)
-
-        requestNotificationPermission()
-        val consent = VpnService.prepare(this)
-        if (consent == null) {
-            bindCore()
-            val ok = runCatching { startForegroundService(intent) }.isSuccess
-            result.success(ok)
-        } else {
-            pendingResult?.let { runCatching { it.success(false) } }
-            pendingStart = intent
-            pendingResult = result
-            @Suppress("DEPRECATION")
-            startActivityForResult(consent, REQ_VPN)
-        }
-    }
-
     /**
      * An activity this one opened for a result (a file picker, a save
      * dialog, the VPN consent) is still open: MimoX is in the background
@@ -964,19 +601,6 @@ class MainActivity : FlutterActivity() {
             } else {
                 result.success(false)
             }
-            return
-        }
-        if (requestCode != REQ_VPN) return
-        val intent = pendingStart
-        val result = pendingResult
-        pendingStart = null
-        pendingResult = null
-        if (resultCode == RESULT_OK && intent != null) {
-            bindCore()
-            val ok = runCatching { startForegroundService(intent) }.isSuccess
-            result?.success(ok)
-        } else {
-            result?.success(false) // user declined
         }
     }
 
@@ -1285,7 +909,6 @@ class MainActivity : FlutterActivity() {
         private val cleanupStarted = AtomicBoolean()
         private const val SESSION_TAG = "MimoXSession"
         private const val BIND_TIMEOUT_MS = 5_000L
-        private const val REQ_VPN = 1001
         private const val REQ_NOTIFY = 1002
         private const val REQ_V3_VPN = 1003
         private const val REQ_QR_SCAN = 1004
