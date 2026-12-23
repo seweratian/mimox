@@ -160,6 +160,18 @@ class V3Controller extends ChangeNotifier {
   /// The node library's members and own nodes, while there is a library.
   V3ProfileDetail? libraryDetail;
 
+  /// The catalog the profiles and nodes shown come from: what [api] states
+  /// with every request. Taken before they are read, so it is never newer
+  /// than they are.
+  String? _catalogEpoch;
+
+  /// The catalog changed and has not been read completely since.
+  bool _catalogStale = false;
+
+  /// How often another client's restore replaced the catalog. Whatever is
+  /// open over the old one holds IDs that may name something else now.
+  int catalogReplacements = 0;
+
   /// Nodes of the profiles whose cards are open, by profile ID.
   final Map<String, V3ProfileDetail> nodeLists = {};
 
@@ -509,6 +521,8 @@ class V3Controller extends ChangeNotifier {
     _refreshing = true;
     try {
       await _loadSnapshot();
+      // A command begun meanwhile keeps the catalog it was given for.
+      if (!busy) await _followCatalog();
       if (lastError != null && lastError == _transportError) lastError = null;
     } on V3ApiException catch (e) {
       lastError = _transportError = e.toString();
@@ -524,6 +538,45 @@ class V3Controller extends ChangeNotifier {
   /// deployment in use, so it must not depend on which answer comes first.
   Future<void> _loadAll() async {
     await Future.wait([_loadSnapshot(), _loadSettings()]);
+    _adoptCatalog();
+    await _loadProfiles();
+  }
+
+  /// Makes the session's catalog the one shown, dropping what came from
+  /// another. True when it dropped something.
+  bool _adoptCatalog() {
+    final epoch = sessionSnapshot?.catalogEpoch;
+    if (epoch == null || epoch == _catalogEpoch) return false;
+    final replaced = _catalogEpoch != null;
+    if (replaced) {
+      profiles = const [];
+      selectedProfileId = null;
+      selectedProfileDetail = null;
+      libraryDetail = null;
+      nodeLists.clear();
+      preview = null;
+      _policy = null;
+      _cancelProbes();
+      delays.clear();
+      resetLocations();
+    }
+    _catalogEpoch = epoch;
+    _catalogStale = true;
+    if (api case final V3CatalogEpochApi stating) stating.catalogEpoch = epoch;
+    return replaced;
+  }
+
+  /// Re-reads everything once a restore elsewhere replaced the catalog; a
+  /// read that fails is repeated by the next refresh.
+  Future<void> _followCatalog() async {
+    if (_catalogEpoch == null) return;
+    if (_adoptCatalog()) {
+      catalogReplacements++;
+      _notices.add(tr('配置资料已在别处恢复，已重新载入。'));
+      _notify();
+    }
+    if (!_catalogStale) return;
+    await _loadSettings();
     await _loadProfiles();
   }
 
@@ -548,6 +601,7 @@ class V3Controller extends ChangeNotifier {
     for (final id in nodeLists.keys.toList()) {
       nodeLists[id] = await api.profileDetail(id);
     }
+    _catalogStale = false;
     await _loadPolicy();
   }
 
@@ -2212,6 +2266,7 @@ class V3Controller extends ChangeNotifier {
         // Someone else changed the session; show what it is now.
         try {
           await _loadSnapshot();
+          await _followCatalog();
         } on V3ApiException {
           // Keep the original error.
         }

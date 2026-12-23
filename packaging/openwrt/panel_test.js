@@ -280,4 +280,27 @@ async function checkedExit() {
 	assert.deepStrictEqual(asked, [ 'JP' ]);
 }
 
-lateDelay().then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(onXray).then(checkedExit).then(() => console.log('panel ok'));
+// Calls about an ID state the page's catalog; a restore elsewhere reloads it.
+async function replacedCatalog() {
+	const calls = [], answers = { inspect: { catalogEpoch: '4', status: 'Idle' } };
+	let reloads = 0;
+	const rpc = { declare: d => (...args) => {
+		calls.push([ d.method, Object.fromEntries((d.params || []).map((p, i) => [ p, args[i] ])) ]);
+		return Promise.resolve({ result: answers[d.method] || {} });
+	} };
+	const start = new Function('baseclass', 'rpc', 'ui', 'window', 'E', 'document',
+		file('luci-common.js').replace('return baseclass.extend(', 'return session; baseclass.extend('))(
+		baseclass, rpc, {}, { location: { reload() { reloads++; } }, localStorage: { getItem() {} } }, node, {});
+	const s = start([ answers.inspect, [ { id: '1', name: 'Old' } ] ], null);
+	await s.locate('1', '7');
+	assert.deepStrictEqual(calls.pop(), [ 'locate', { profile: '1', node: '7', refresh: undefined, epoch: '4' } ]);
+	await s.refresh();
+	assert.strictEqual(reloads, 0);
+	answers.inspect = { catalogEpoch: '5', status: 'Idle' };
+	await s.refresh();
+	assert.strictEqual(reloads, 1);
+	await s.solo('1', '7').catch(() => {});
+	assert.strictEqual(calls.find(c => c[0] === 'solo')[1].epoch, '4', 'an old ID was sent as one of the new catalog');
+}
+
+lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(primaryRetry).then(bestDelay).then(onXray).then(checkedExit).then(() => console.log('panel ok'));

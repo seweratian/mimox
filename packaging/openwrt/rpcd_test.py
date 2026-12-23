@@ -76,6 +76,10 @@ CASES = [
     ("try_xray", NODE, "node try-xray 3 12"),
     ("try_xray", {**NODE, "node": "12 13"}, None),
     ("solo_all", NODE, None),
+    ("solo", {**NODE, "epoch": "0"}, "--epoch 0 profile solo 3 12"),
+    ("refresh", {"profile": "3", "epoch": "7"}, "--epoch 7 profile refresh 3"),
+    ("refresh", {"profile": "3", "epoch": ""}, "profile refresh 3"),
+    ("refresh", {"profile": "3", "epoch": "7 --help"}, None),
 ]
 
 with tempfile.TemporaryDirectory() as tmp:

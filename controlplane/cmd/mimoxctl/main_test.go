@@ -45,6 +45,9 @@ func TestCLIWaitsForReceiptAndKeepsWireCountersExact(t *testing.T) {
 		case "GET /v1/session/inspect":
 			respond(session.Snapshot{CatalogEpoch: wide, Generation: wide + 1})
 		case "POST /v1/compile/preview":
+			if r.Header.Get(wire.CatalogEpochHeader) != "4" {
+				t.Errorf("--epoch was not stated: %q", r.Header.Get(wire.CatalogEpochHeader))
+			}
 			respond(map[string]any{"planId": "p1", "primary": "Main", "policyGroups": []any{}, "nodes": []any{}})
 		case "POST /v1/session/submit":
 			if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil {
@@ -98,7 +101,7 @@ func TestCLIWaitsForReceiptAndKeepsWireCountersExact(t *testing.T) {
 	}
 	// The panel needs the primary group and the plan of a profile.
 	output.Reset()
-	if err := run(t.Context(), []string{"--data-dir", dir, "profile", "groups", "1"}, &output, &bytes.Buffer{}); err != nil {
+	if err := run(t.Context(), []string{"--data-dir", dir, "--epoch", "4", "profile", "groups", "1"}, &output, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	var groups map[string]any

@@ -147,6 +147,9 @@ type Client struct {
 	http    *http.Client
 	baseURL string
 	token   string
+
+	// Header is sent with every request.
+	Header http.Header
 }
 
 // Connect reads the daemon endpoint from the selected data root.
@@ -209,6 +212,9 @@ func (c *Client) Do(ctx context.Context, method, path string, payload any) (*htt
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return nil, fmt.Errorf("prepare daemon request: %w", err)
+	}
+	if c.Header != nil {
+		req.Header = c.Header.Clone()
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

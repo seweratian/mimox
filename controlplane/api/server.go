@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -142,18 +143,25 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		recoveryRequired(w, *reason)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	if value := r.Header.Get(wire.CatalogEpochHeader); value != "" {
+		epoch, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || epoch < 0 {
+			fail(w, http.StatusBadRequest, "InvalidRequest", wire.CatalogEpochHeader+" must be a nonnegative decimal")
+			return
+		}
+		ctx = context.WithValue(ctx, catalogEpochKey{}, epoch)
+	}
+	r = r.WithContext(ctx)
 	route, ok := s.routes[r.URL.Path]
 	if !ok {
 		if rawID, match := strings.CutPrefix(r.URL.EscapedPath(), "/v1/session/connections/"); match {
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-			defer cancel()
-			s.closeConnectionByID(w, r.WithContext(ctx), rawID)
+			s.closeConnectionByID(w, r, rawID)
 			return
 		}
 		if id, match := strings.CutPrefix(r.URL.Path, libraryPicksPath); match {
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-			defer cancel()
-			s.removeLibraryPick(w, r.WithContext(ctx), id)
+			s.removeLibraryPick(w, r, id)
 			return
 		}
 		if id, match := strings.CutPrefix(r.URL.Path, "/v1/remote/tokens/"); match && s.remoteTokens != nil && callerRole(r.Context()) == "" {
@@ -175,13 +183,31 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-	defer cancel()
-	route.serve(w, r.WithContext(ctx))
+	route.serve(w, r)
+}
+
+// catalogEpochKey holds what a request stated in wire.CatalogEpochHeader.
+type catalogEpochKey struct{}
+
+// errStaleCatalog is both what the store and what the API call it.
+var errStaleCatalog = errors.Join(catalog.ErrStaleEpoch,
+	&session.ProtocolError{Code: "StaleEpoch", Message: "the profiles were replaced by a restore; reload them first"})
+
+func (s *Server) checkCatalogEpoch(ctx context.Context) error {
+	expected, ok := ctx.Value(catalogEpochKey{}).(int64)
+	if !ok {
+		return nil
+	}
+	epoch, err := s.store.Epoch(ctx)
+	if err == nil && epoch != expected {
+		return errStaleCatalog
+	}
+	return err
 }
 
 // acquire takes the gate. A request that waited for it while a restore
-// quarantined the server is refused once it gets it.
+// quarantined the server, or replaced the catalog the request is about, is
+// refused once it gets it.
 func (s *Server) acquire(ctx context.Context) error {
 	if err := s.takeGate(ctx); err != nil {
 		return err
@@ -189,6 +215,10 @@ func (s *Server) acquire(ctx context.Context) error {
 	if reason := s.recovery.Load(); reason != nil {
 		s.release()
 		return &recoveryError{*reason}
+	}
+	if err := s.checkCatalogEpoch(ctx); err != nil {
+		s.release()
+		return err
 	}
 	return nil
 }

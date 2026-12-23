@@ -31,7 +31,7 @@ fail() {
 run_ctl() {
 	local user
 	user="$(uci -q get mimox.main.run_user)"
-	"$MIMOXCTL" --rpc-user "${user:-mimox}" --data-dir "$(data_dir)" "$@"
+	"$MIMOXCTL" --rpc-user "${user:-mimox}" --data-dir "$(data_dir)" ${epoch:+--epoch "$epoch"} "$@"
 }
 
 # ctl runs mimoxctl and wraps its JSON output, or reports its error text.
@@ -90,6 +90,10 @@ is_id() {
 	one_line "$1" && echo "$1" | grep -Eqx '[1-9][0-9]{0,18}'
 }
 
+is_epoch() {
+	[ "$1" = 0 ] || is_id "$1"
+}
+
 is_name() {
 	one_line "$1" && [ -n "$1" ] && [ "${#1}" -le 256 ] && ! printf '%s' "$1" | grep -q '[[:cntrl:]]'
 }
@@ -136,21 +140,21 @@ list)
 		"proxies": {},
 		"traffic": {},
 		"import": { "url": "str" },
-		"refresh": { "profile": "str" },
-		"start": { "profile": "str", "gateway": false },
-		"switch": { "profile": "str" },
+		"refresh": { "profile": "str", "epoch": "str" },
+		"start": { "profile": "str", "gateway": false, "epoch": "str" },
+		"switch": { "profile": "str", "epoch": "str" },
 		"stop": {},
-		"select": { "profile": "str", "group": "str", "member": "str" },
-		"groups": { "profile": "str" },
-		"delay": { "profile": "str", "member": "str" },
+		"select": { "profile": "str", "group": "str", "member": "str", "epoch": "str" },
+		"groups": { "profile": "str", "epoch": "str" },
+		"delay": { "profile": "str", "member": "str", "epoch": "str" },
 		"gateway": { "enabled": false },
 		"gateway_repair": { "action": "str" },
-		"detail": { "profile": "str" },
-		"archive": { "node": "str" },
-		"solo": { "profile": "str", "node": "str" },
-		"place": { "node": "str", "country": "str", "city": "str", "lat": "str", "lon": "str" },
-		"locate": { "profile": "str", "node": "str", "refresh": false },
-		"try_xray": { "profile": "str", "node": "str" },
+		"detail": { "profile": "str", "epoch": "str" },
+		"archive": { "node": "str", "epoch": "str" },
+		"solo": { "profile": "str", "node": "str", "epoch": "str" },
+		"place": { "node": "str", "country": "str", "city": "str", "lat": "str", "lon": "str", "epoch": "str" },
+		"locate": { "profile": "str", "node": "str", "refresh": false, "epoch": "str" },
+		"try_xray": { "profile": "str", "node": "str", "epoch": "str" },
 		"settings": {},
 		"settings_set": { "patch": "str" },
 		"backup_prepare": {},
@@ -167,6 +171,10 @@ call)
 	read -r input
 	[ -n "$input" ] || input='{}'
 	json_load "$input" 2>/dev/null || fail "invalid arguments"
+	# The catalog the page's IDs come from: after a restore replaced it the
+	# daemon refuses them, for they may name something else.
+	json_get_var epoch epoch
+	[ -z "$epoch" ] || is_epoch "$epoch" || fail "invalid catalog epoch"
 	case "$2" in
 	inspect) ctl session inspect --json ;;
 	profiles) ctl profile list ;;

@@ -90,6 +90,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "data directory of the local daemon")
 	rpcUser := flags.String("rpc-user", "", "OpenWrt rpcd: switch to the service user before connecting; backups use fd 3")
+	epoch := flags.String("epoch", "", "catalog epoch the IDs come from; refused if a restore replaced that catalog")
 	flags.Usage = func() { fmt.Fprint(stderr, commands) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -137,6 +138,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer ctl.Close()
+	if *epoch != "" {
+		ctl.Header = http.Header{}
+		ctl.Header.Set(wire.CatalogEpochHeader, *epoch)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	c := cli{client: ctl, out: stdout, archive: archive}

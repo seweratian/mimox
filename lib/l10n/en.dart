@@ -72,6 +72,8 @@ const en = <String, String>{
   '当前账号没有此操作权限。': 'Your account does not have permission.',
   '节点库已空，请添加节点或断开连接。': 'The library is empty. Add a node or disconnect.',
   '连接状态已变化，请刷新后重试。': 'Connection state changed. Refresh and retry.',
+  '配置资料已在别处恢复，已重新载入。':
+      'The profiles were restored elsewhere and have been reloaded.',
   '正在切换连接，请稍后重试。': 'Switching connections. Try again shortly.',
   '输入参数有误，请检查后重试。': 'Check your input and try again.',
   '后台返回的数据异常，请刷新重试。': 'Invalid service response. Refresh and retry.',

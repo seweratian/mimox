@@ -94,6 +94,21 @@ class _V3WorkbenchState extends State<V3Workbench> {
     super.initState();
     _syncTelemetry();
     _listenNotices();
+    _followCatalog();
+  }
+
+  late int _catalog;
+  void _followCatalog() {
+    _catalog = widget.controller.catalogReplacements;
+    widget.controller.addListener(_closeReplaced);
+  }
+
+  /// Closes what is open over a catalog another client replaced: it would
+  /// act on IDs that may name something else now.
+  void _closeReplaced() {
+    if (_catalog == widget.controller.catalogReplacements) return;
+    _catalog = widget.controller.catalogReplacements;
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   StreamSubscription<String>? _notices;
@@ -109,14 +124,17 @@ class _V3WorkbenchState extends State<V3Workbench> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.setLiveTelemetry(traffic: false, connections: false);
+      oldWidget.controller.removeListener(_closeReplaced);
       _syncTelemetry();
       _listenNotices();
+      _followCatalog();
     }
   }
 
   @override
   void dispose() {
     widget.controller.setLiveTelemetry(traffic: false, connections: false);
+    widget.controller.removeListener(_closeReplaced);
     unawaited(_notices?.cancel());
     _ownPrefs.dispose();
     super.dispose();
@@ -299,9 +317,10 @@ class _V3WorkbenchState extends State<V3Workbench> {
                   // Beside a vertical navigation the pages move up and down
                   // with it; under a bottom tab bar, sideways.
                   vertical: wide || rail,
-                  // A new controller (another router), layout or set of
-                  // pages starts the kept pages afresh.
-                  generation: '${identityHashCode(c)}/$wide/${dests.length}',
+                  // A new controller (another router), catalog, layout or
+                  // set of pages starts the kept pages afresh.
+                  generation:
+                      '${identityHashCode(c)}/${c.catalogReplacements}/$wide/${dests.length}',
                   count: dests.length,
                   build: pageFor,
                 ),

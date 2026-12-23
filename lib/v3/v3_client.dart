@@ -1278,9 +1278,21 @@ abstract interface class V3PolicyApi {
   Future<int> offlineDelay(String profileId, String name);
 }
 
+/// A client that tells the daemon which catalog its IDs come from. After a
+/// restore replaced that catalog the daemon refuses its requests
+/// (`StaleEpoch`) instead of applying them to whatever has the ID now.
+abstract interface class V3CatalogEpochApi {
+  set catalogEpoch(String? value);
+}
+
 /// HTTP client for one discovered daemon.
 class V3Client
-    implements V3Api, V3PolicyApi, V3DiagnosticsApi, V3RelayMigrationApi {
+    implements
+        V3Api,
+        V3PolicyApi,
+        V3DiagnosticsApi,
+        V3RelayMigrationApi,
+        V3CatalogEpochApi {
   V3Client(
     this.endpoint, {
     Duration pollInterval = const Duration(milliseconds: 100),
@@ -1319,6 +1331,9 @@ class V3Client
   final Duration _poll;
   final String _clientId;
   final HttpClient _http;
+
+  @override
+  String? catalogEpoch;
 
   @override
   Future<LogPage> logs(String after) async => LogPage.fromJson(
@@ -1496,6 +1511,8 @@ class V3Client
         'Bearer ${endpoint.token}',
       );
     }
+    final epoch = catalogEpoch;
+    if (epoch != null) request.headers.set('X-Mimox-Catalog-Epoch', epoch);
     if (body != null) {
       request.headers.contentType = ContentType.json;
       request.add(utf8.encode(jsonEncode(body)));

@@ -11,26 +11,36 @@
 function method(name, params, nobatch) {
 	return rpc.declare({ object: 'mimox', method: name, params: params || [], nobatch: nobatch });
 }
+// epoch is the catalog this page's IDs come from. A restore replaces the
+// catalog and can give an ID to something else, so calls about an ID state it.
+var epoch = '';
+function about(name, params, nobatch) {
+	var call = method(name, params.concat('epoch'), nobatch);
+	return function() {
+		var args = params.map(function(p, i) { return this[i]; }, arguments);
+		return call.apply(null, args.concat(epoch));
+	};
+}
 var callInspect = method('inspect');
 var callProfiles = method('profiles');
 var callProxies = method('proxies');
 var callImport = method('import', [ 'url' ]);
-var callRefresh = method('refresh', [ 'profile' ]);
-var callStart = method('start', [ 'profile', 'gateway' ]);
-var callSwitch = method('switch', [ 'profile' ]);
+var callRefresh = about('refresh', [ 'profile' ]);
+var callStart = about('start', [ 'profile', 'gateway' ]);
+var callSwitch = about('switch', [ 'profile' ]);
 var callStop = method('stop');
-var callSelect = method('select', [ 'profile', 'group', 'member' ]);
-var callGroups = method('groups', [ 'profile' ]);
-var callDelay = method('delay', [ 'profile', 'member' ], true);
+var callSelect = about('select', [ 'profile', 'group', 'member' ]);
+var callGroups = about('groups', [ 'profile' ]);
+var callDelay = about('delay', [ 'profile', 'member' ], true);
 var callTraffic = method('traffic', [], true);
 var callGateway = method('gateway', [ 'enabled' ]);
 var callRepair = method('gateway_repair', [ 'action' ]);
-var callDetail = method('detail', [ 'profile' ]);
-var callArchive = method('archive', [ 'node' ]);
-var callSolo = method('solo', [ 'profile', 'node' ]);
-var callPlace = method('place', [ 'node', 'country', 'city', 'lat', 'lon' ]);
-var callLocate = method('locate', [ 'profile', 'node', 'refresh' ], true);
-var callTryXray = method('try_xray', [ 'profile', 'node' ], true);
+var callDetail = about('detail', [ 'profile' ]);
+var callArchive = about('archive', [ 'node' ]);
+var callSolo = about('solo', [ 'profile', 'node' ]);
+var callPlace = about('place', [ 'node', 'country', 'city', 'lat', 'lon' ]);
+var callLocate = about('locate', [ 'profile', 'node', 'refresh' ], true);
+var callTryXray = about('try_xray', [ 'profile', 'node' ], true);
 var callSettings = method('settings');
 var callSettingsSet = method('settings_set', [ 'patch' ]);
 var callPrepare = method('backup_prepare');
@@ -535,8 +545,9 @@ function session(d, offline) {
 		var mine = ++ticket;
 		return callInspect().then(result).then(function(snap) {
 			if (mine !== ticket || !snap) return;
-			// Opened while the service was down: which sections exist is only known now.
-			if (!s.snap) return window.location.reload();
+			// Opened while the service was down: which sections exist is only
+			// known now. After a restore elsewhere every ID here is old.
+			if (!s.snap || snap.catalogEpoch !== s.snap.catalogEpoch) return window.location.reload();
 			var old = s.snap.active, now = snap.active, back = s.offline;
 			s.snap = snap;
 			s.offline = null;
@@ -654,6 +665,7 @@ function session(d, offline) {
 		return callGroups(profile).then(result).then(function(r) { return Object.assign(known(r), { primary: r.primary || '' }); });
 	};
 
+	epoch = s.snap && s.snap.catalogEpoch || '';
 	setProfiles(d[1]);
 	return s;
 }

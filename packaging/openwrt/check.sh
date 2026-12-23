@@ -37,7 +37,7 @@ listed = set(re.findall(r'^\t\t"(\w+)":', bridge, re.M))
 if granted != listed:
     sys.exit("ACL and bridge methods differ: %s" % sorted(granted ^ listed))
 view = open(sys.argv[3], encoding="utf-8").read()
-missing = listed - set(re.findall(r"(?:method: |method\()'(\w+)'", view))
+missing = listed - set(re.findall(r"(?:method: |method\(|about\()'(\w+)'", view))
 if missing:
     sys.exit("missing LuCI bindings: %s" % sorted(missing))
 print("acl ok: %d methods" % len(granted))

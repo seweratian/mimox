@@ -554,6 +554,32 @@ void main() {
     expect((await unix.hello()).version, 'v1');
   }, skip: Platform.isWindows ? 'mimoxd uses loopback TCP on Windows' : false);
 
+  test('the client states its catalog with every request', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final stated = <String?>[];
+    server.listen((r) async {
+      stated.add(r.headers.value('x-mimox-catalog-epoch'));
+      r.response.headers.contentType = ContentType.json;
+      r.response.write('{}');
+      await r.response.close();
+    });
+    final client = V3Client(
+      V3Endpoint.parse(
+        jsonEncode({
+          'network': 'tcp',
+          'address': '127.0.0.1:${server.port}',
+          'token': token,
+        }),
+      ),
+    );
+    addTearDown(client.close);
+    await client.settings();
+    client.catalogEpoch = '9007199254740993';
+    await client.deleteProfile('1');
+    expect(stated, [null, '9007199254740993']);
+  });
+
   test('the node editor routes send and read exact 64-bit IDs and pass '
       'refusals through', () async {
     const big = '9223372036854775801';
