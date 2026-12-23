@@ -10,7 +10,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,7 +60,6 @@ type Server struct {
 	nodeLocs          nodeLocationCache
 	dnsBusy           atomic.Int32
 	geoFetch          func(context.Context, string, int64) ([]byte, error)
-	remoteTokens      *remote.Tokens
 	scanPrograms      func(context.Context, apps.ScanOptions) (apps.Result, error)
 	// onGateWait, set only by tests, runs when acquire finds the gate
 	// taken, just before it waits for it.
@@ -72,11 +70,6 @@ type Server struct {
 	recovery atomic.Pointer[string]
 }
 
-type route struct {
-	method string
-	serve  http.HandlerFunc
-}
-
 // New builds a local v1 server. A non-empty token is mandatory on every
 // request when supplied. An empty token is intended for a private Unix socket.
 func New(store *catalog.Store, coordinator *session.Coordinator, settings *Settings, token string, runtime ...RuntimeReader) *Server {
@@ -85,36 +78,7 @@ func New(store *catalog.Store, coordinator *session.Coordinator, settings *Setti
 	if len(runtime) > 0 {
 		s.runtime = runtime[0]
 	}
-	s.routes = map[string]route{
-		"/v1/hello":                          {http.MethodGet, s.hello},
-		"/v1/profiles":                       {http.MethodGet, s.profiles},
-		"/v1/profiles/import":                {http.MethodPost, s.importProfile},
-		"/v1/profiles/refresh":               {http.MethodPost, s.refreshProfile},
-		"/v1/profiles/migrate-relay/preview": {http.MethodPost, s.previewRelayMigration},
-		"/v1/profiles/migrate-relay/save":    {http.MethodPost, s.saveRelayMigration},
-		"/v1/compile/preview":                {http.MethodPost, s.preview},
-		"/v1/session/inspect":                {http.MethodGet, s.inspect},
-		"/v1/session/submit":                 {http.MethodPost, s.submit},
-		"/v1/session/result":                 {http.MethodPost, s.result},
-		"/v1/session/watch":                  {http.MethodGet, s.watch},
-		"/v1/session/proxies":                {http.MethodGet, s.proxies},
-		"/v1/session/delay":                  {http.MethodPost, s.delay},
-		"/v1/session/connections":            {"", s.connections},
-		"/v1/session/traffic":                {http.MethodGet, s.traffic},
-		"/v1/session/mode":                   {http.MethodPost, s.sessionMode},
-		"/v1/session/rules":                  {http.MethodGet, s.sessionRules},
-		"/v1/session/dns/query":              {http.MethodPost, s.sessionDNSQuery},
-		"/v1/webdav/test":                    {http.MethodPost, s.webdavTest},
-		"/v1/webdav/list":                    {http.MethodPost, s.webdavList},
-		"/v1/webdav/upload":                  {http.MethodPost, s.webdavUpload},
-		"/v1/webdav/restore":                 {http.MethodPost, s.webdavRestore},
-		"/v1/update/check":                   {http.MethodPost, s.updateCheck},
-		"/v1/update/download":                {http.MethodPost, s.updateDownload},
-		"/v1/backup/export":                  {http.MethodPost, s.exportBackup},
-		"/v1/backup/import":                  {http.MethodPost, s.importBackup},
-	}
-	s.addCatalogRoutes()
-	s.addToolRoutes()
+	s.routes = s.routeTable()
 	if coordinator != nil {
 		coordinator.SetOnDeploy(s.persistLastProfile)
 	}
@@ -154,26 +118,14 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		ctx = context.WithValue(ctx, catalogEpochKey{}, epoch)
 	}
 	r = r.WithContext(ctx)
-	route, ok := s.routes[r.URL.Path]
+	route, ok := s.find(r)
 	if !ok {
-		if rawID, match := strings.CutPrefix(r.URL.EscapedPath(), "/v1/session/connections/"); match {
-			s.closeConnectionByID(w, r, rawID)
-			return
-		}
-		if id, match := strings.CutPrefix(r.URL.Path, libraryPicksPath); match {
-			s.removeLibraryPick(w, r, id)
-			return
-		}
-		if id, match := strings.CutPrefix(r.URL.Path, "/v1/remote/tokens/"); match && s.remoteTokens != nil && callerRole(r.Context()) == "" {
-			s.revokeRemoteToken(w, r, id)
+		if methods := s.methodsOf(r); len(methods) > 0 {
+			w.Header().Set("Allow", strings.Join(methods, ", "))
+			fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
 			return
 		}
 		fail(w, http.StatusNotFound, "NotFound", "unknown API route or version")
-		return
-	}
-	if route.method != "" && r.Method != route.method {
-		w.Header().Set("Allow", route.method)
-		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
 		return
 	}
 	if (r.Method == http.MethodPost || r.Method == http.MethodPut) && r.Header.Get("Content-Type") != "" {
@@ -246,57 +198,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if s.coordinator != nil {
 		capabilities = s.coordinator.CapabilitiesWithContext(r.Context())
 	}
-	operations := []string{"profile.import", "profile.list", "profile.refresh", "compile.preview", "session.submit",
-		"session.inspect", "session.watch", "session.result", "session.proxies", "session.delay", "session.connections", "session.closeConnection", "session.traffic", "session.mode",
-		"session.rules", "session.dnsQuery",
-		"webdav.test",
-		"webdav.list",
-		"webdav.upload",
-		"webdav.restore",
-		"update.check",
-		"update.download",
-		"backup.export", "backup.import",
-		"settings.get", "settings.set", "settings.dns", "profile.detail", "profile.source", "profile.update", "profile.delete", "profile.migrateRelay", "node.update", "node.tryXray", "node.place", "selection.set", "selection.exit", "override.upsert", "override.delete", "borrow.set",
-		"library.ensure", "library.import", "library.pick", "library.unpick", "library.reorder", "library.node",
-		"rule.list",
-		"rule.upsert",
-		"rule.delete",
-		"rule.reorder",
-		"addition.list",
-		"addition.add",
-		"addition.delete",
-		"compile.raw", "diagnostics.export", "geodata.status", "geodata.update", "system.versions", "session.logs", "dns_guard.status", "node.location",
-		"node.detail", "node.archive", "node.delete", "node.export"}
-	if s.coordinator == nil || capabilities.SystemProxySupported {
-		operations = append(operations, "session.repairSystemProxy")
-		if s.coordinator == nil || !s.coordinator.CaptureCoupled() {
-			operations = append(operations, "session.setSystemProxy")
-		}
-	}
-	if s.coordinator == nil || capabilities.Privileged != nil {
-		operations = append(operations, "session.set_privileged",
-			"proxifierRule.list", "proxifierRule.upsert", "proxifierRule.delete", "proxifierRule.reorder")
-	}
-	if runtime.GOOS == "linux" {
-		operations = append(operations, "settings.routingMark")
-	}
-	// Where process rules can run: not on a router.
-	if runtime.GOOS == "windows" || capabilities.Privileged != nil {
-		operations = append(operations, "apps.scan")
-	}
-	if _, ok := s.runtime.(offlineProber); ok {
-		operations = append(operations, "session.offlineDelay")
-	}
-	if s.coordinator != nil {
-		operations = append(operations, "session.unpin")
-	}
-	if _, ok := s.routes[shutdownPath]; ok {
-		operations = append(operations, "daemon.shutdown")
-	}
 	role := callerRole(r.Context())
-	if role != "" {
-		operations = remoteOperations(operations, role)
-	}
 	respond(w, http.StatusOK, struct {
 		Version         string               `json:"version"`
 		Operations      []string             `json:"operations"`
@@ -308,7 +210,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		// RecoveryRequired names why every other operation is refused
 		// until the daemon restarts.
 		RecoveryRequired string `json:"recoveryRequired,omitempty"`
-	}{Version, operations, MaxSourceBytes, MaxArchiveBytes, capabilities, role != "", role, s.recoveryReason()})
+	}{Version, s.operations(capabilities, role), MaxSourceBytes, MaxArchiveBytes, capabilities, role != "", role, s.recoveryReason()})
 }
 
 const shutdownPath = "/v1/daemon/shutdown"
@@ -319,7 +221,7 @@ const shutdownPath = "/v1/daemon/shutdown"
 // for a console-less child, so this is how the desktop app asks it to exit.
 // Call before serving.
 func (s *Server) AllowShutdown(stop func()) {
-	s.routes[shutdownPath] = route{http.MethodPost, func(w http.ResponseWriter, _ *http.Request) {
+	s.routes["POST "+shutdownPath] = route{shutdownOperation, "", func(w http.ResponseWriter, _ *http.Request) {
 		respond(w, http.StatusAccepted, wire.ShutdownResponse{Accepted: true})
 		stop()
 	}}

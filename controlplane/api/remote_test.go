@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -66,7 +67,7 @@ func (f remoteFixture) do(method, path, body, token, peer string, header ...stri
 // tables it checks. "" means never remotely, whatever the role.
 func TestRemoteRolesGateEveryRoute(t *testing.T) {
 	f := newRemoteFixture(t)
-	f.srv.routes["/v1/apps/scan"] = route{"GET", func(http.ResponseWriter, *http.Request) { t.Fatal("remote scan reached handler") }}
+	f.srv.routes["GET /v1/apps/scan"] = route{serve: func(http.ResponseWriter, *http.Request) { t.Fatal("remote scan reached handler") }}
 	cases := []struct {
 		method, path, body string
 		least              remote.Role
@@ -103,6 +104,8 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"GET", "/v1/session/proxies", "", remote.Readonly},
 		{"GET", "/v1/session/connections", "", remote.Readonly},
 		{"GET", "/v1/session/traffic", "", remote.Readonly},
+		{"GET", "/v1/session/rules", "", remote.Readonly},
+		{"POST", "/v1/session/dns/query", `{}`, remote.Operator},
 
 		{"POST", "/v1/session/submit", `{"command":"start"}`, remote.Operator},
 		{"POST", "/v1/session/submit", `{"command":"switch"}`, remote.Operator},
@@ -127,6 +130,8 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/profiles/update", `{}`, remote.Admin},
 		{"POST", "/v1/profiles/delete", `{}`, remote.Admin},
 		{"POST", "/v1/compile/preview", `{}`, remote.Admin},
+		{"POST", "/v1/profiles/migrate-relay/preview", `{}`, remote.Admin},
+		{"POST", "/v1/profiles/migrate-relay/save", `{}`, remote.Admin},
 		{"PUT", "/v1/settings", `{}`, remote.Admin},
 		{"POST", "/v1/nodes/update", `{}`, remote.Admin},
 		{"POST", "/v1/nodes/try-xray", `{}`, remote.Admin},
@@ -163,6 +168,15 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/remote/tokens", `{"name":"x","role":"admin"}`, ""},
 		{"DELETE", "/v1/remote/tokens/0000000000000000", "", ""},
 		{"GET", "/v1/unknown", "", ""},
+	}
+	unlisted := maps.Clone(f.srv.routes)
+	for _, c := range cases {
+		path, _, _ := strings.Cut(c.path, "?")
+		delete(unlisted, c.method+" "+path)
+		delete(unlisted, c.method+" "+path[:strings.LastIndex(path, "/")+1])
+	}
+	for route := range unlisted {
+		t.Errorf("%s is not in the matrix", route)
 	}
 	for _, c := range cases {
 		for _, role := range []remote.Role{remote.Readonly, remote.Operator, remote.Admin} {

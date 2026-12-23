@@ -8,15 +8,6 @@ import (
 	"github.com/seweratian/mimox/controlplane/catalog"
 )
 
-const libraryPicksPath = "/v1/library/picks/"
-
-func (s *Server) addLibraryRoutes() {
-	s.routes["/v1/library/ensure"] = route{http.MethodPost, s.ensureLibrary}
-	s.routes["/v1/library/import"] = route{http.MethodPost, s.importOwnNodes}
-	s.routes["/v1/library/picks"] = route{http.MethodPost, s.addLibraryPick}
-	s.routes["/v1/library/picks/order"] = route{http.MethodPut, s.reorderLibraryPicks}
-}
-
 type libraryView struct {
 	LibraryID ID `json:"libraryId"`
 }
@@ -89,14 +80,9 @@ func (s *Server) addLibraryPick(w http.ResponseWriter, r *http.Request) {
 }
 
 // removeLibraryPick serves DELETE /v1/library/picks/{nodeId}.
-func (s *Server) removeLibraryPick(w http.ResponseWriter, r *http.Request, raw string) {
-	if r.Method != http.MethodDelete {
-		w.Header().Set("Allow", http.MethodDelete)
-		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
-		return
-	}
+func (s *Server) removeLibraryPick(w http.ResponseWriter, r *http.Request) {
 	var id ID
-	if id.UnmarshalJSON([]byte(strconv.Quote(raw))) != nil || id <= 0 {
+	if id.UnmarshalJSON([]byte(strconv.Quote(lastSegment(r)))) != nil || id <= 0 {
 		invalidEdit(w, "nodeId must be a positive decimal string")
 		return
 	}

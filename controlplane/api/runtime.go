@@ -256,58 +256,45 @@ func validConnectionID(id string) bool {
 }
 
 func (s *Server) connections(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		active, inspector, ok := s.runtimeInspector(w, r)
-		if !ok {
-			return
-		}
-		snap, err := inspector.Connections(r.Context(), active.Active.ID)
-		if !s.runtimeResult(w, active, err) {
-			return
-		}
-		snap.DeploymentID = active.Active.ID
-		if snap.Connections == nil {
-			snap.Connections = []session.ConnectionInfo{}
-		}
-		if s.privConns != nil && active.Resources.Privileged != nil && active.Resources.Privileged.Observed == session.ResourceOn {
-			svcCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			svcConns, svcErr := s.privConns.Connections(svcCtx)
-			cancel()
-			if svcErr == nil && len(svcConns) > 0 {
-				snap.Connections = mergePrivilegedConnections(snap.Connections, svcConns)
-			}
-		}
-		respond(w, http.StatusOK, snap)
-	case http.MethodDelete:
-		active, inspector, ok := s.runtimeInspector(w, r)
-		if !ok {
-			return
-		}
-		err := inspector.CloseAllConnections(r.Context(), active.Active.ID)
-		if !s.runtimeResult(w, active, err) {
-			return
-		}
-		respond(w, http.StatusOK, struct {
-			OK bool `json:"ok"`
-		}{true})
-	default:
-		w.Header().Set("Allow", "GET, DELETE")
-		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
+	active, inspector, ok := s.runtimeInspector(w, r)
+	if !ok {
+		return
 	}
+	snap, err := inspector.Connections(r.Context(), active.Active.ID)
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
+	snap.DeploymentID = active.Active.ID
+	if snap.Connections == nil {
+		snap.Connections = []session.ConnectionInfo{}
+	}
+	if s.privConns != nil && active.Resources.Privileged != nil && active.Resources.Privileged.Observed == session.ResourceOn {
+		svcCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		svcConns, svcErr := s.privConns.Connections(svcCtx)
+		cancel()
+		if svcErr == nil && len(svcConns) > 0 {
+			snap.Connections = mergePrivilegedConnections(snap.Connections, svcConns)
+		}
+	}
+	respond(w, http.StatusOK, snap)
 }
 
-func (s *Server) closeConnectionByID(w http.ResponseWriter, r *http.Request, rawEscapedID string) {
-	if r.Method != http.MethodDelete {
-		w.Header().Set("Allow", http.MethodDelete)
-		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
+func (s *Server) closeConnections(w http.ResponseWriter, r *http.Request) {
+	active, inspector, ok := s.runtimeInspector(w, r)
+	if !ok {
 		return
 	}
-	if rawEscapedID == "" || strings.Contains(rawEscapedID, "/") {
-		fail(w, http.StatusBadRequest, "InvalidRequest", "invalid connection ID")
+	err := inspector.CloseAllConnections(r.Context(), active.Active.ID)
+	if !s.runtimeResult(w, active, err) {
 		return
 	}
-	id, err := url.PathUnescape(rawEscapedID)
+	respond(w, http.StatusOK, struct {
+		OK bool `json:"ok"`
+	}{true})
+}
+
+func (s *Server) closeConnectionByID(w http.ResponseWriter, r *http.Request) {
+	id, err := url.PathUnescape(lastSegment(r))
 	if err != nil || !validConnectionID(id) {
 		fail(w, http.StatusBadRequest, "InvalidRequest", "invalid connection ID")
 		return

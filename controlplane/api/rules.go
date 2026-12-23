@@ -10,21 +10,6 @@ import (
 	"github.com/seweratian/mimox/controlplane/policy"
 )
 
-func (s *Server) addRuleRoutes() {
-	s.routes["/v1/proxifier-rules"] = route{"GET", s.processRules}
-	s.routes["/v1/proxifier-rules/upsert"] = route{"POST", s.saveProcessRule}
-	s.routes["/v1/proxifier-rules/delete"] = route{"POST", s.deleteItem(s.store.DeleteProcessRule)}
-	s.routes["/v1/proxifier-rules/order"] = route{"PUT", s.orderProcessRules}
-	s.routes["/v1/rules"] = route{"GET", s.userRules}
-	s.routes["/v1/rules/upsert"] = route{"POST", s.saveUserRule}
-	s.routes["/v1/rules/delete"] = route{"POST", s.deleteItem(s.store.DeleteUserRule)}
-	s.routes["/v1/rules/order"] = route{"PUT", s.orderUserRules}
-	s.routes["/v1/additions"] = route{"GET", s.additions}
-	s.routes["/v1/additions/add"] = route{"POST", s.addAddition}
-	s.routes["/v1/additions/delete"] = route{"POST", s.deleteItem(s.store.DeleteGroupAddition)}
-	s.routes["/v1/apps/scan"] = route{"GET", s.scanApps}
-}
-
 func (s *Server) deleteItem(del func(context.Context, int64) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

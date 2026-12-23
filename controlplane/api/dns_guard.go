@@ -191,17 +191,8 @@ func (s *Server) beginLookup(w http.ResponseWriter) bool {
 	}
 	return true
 }
-func (s *Server) nodeLocation(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		s.nodeLocationsList(w, r)
-		return
-	case http.MethodPost:
-	default:
-		w.Header().Set("Allow", "GET, POST")
-		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "HTTP method is not supported by this route")
-		return
-	}
+
+func (s *Server) locateNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		NodeID    ID     `json:"nodeId"`
 		AllowDoH  bool   `json:"allowDoh"`
