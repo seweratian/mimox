@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -139,6 +140,10 @@ type receipt struct {
 	Stage    string   `json:"stage"`
 	Original Snapshot `json:"original"`
 	Desired  Snapshot `json:"desired"`
+	// Previous is what the settings held when MimoX, already owning them,
+	// began to move them to Desired: until the move is confirmed a field
+	// may still hold it, and is MimoX's then too.
+	Previous Snapshot `json:"previous,omitempty"`
 	Reason   string   `json:"reason,omitempty"`
 }
 
@@ -150,10 +155,15 @@ const (
 )
 
 // trusted reports whether every field can be attributed by comparing it with
-// the original and desired values. A pending receipt is the provable
+// the original, desired and previous values. A pending receipt is the provable
 // intermediate state of an interrupted apply; only an unresolved one is not.
 func (r *receipt) trusted() bool {
 	return r.Stage != stageUnresolved
+}
+
+// wrote reports whether value is one MimoX put, or was about to put, in field.
+func (r *receipt) wrote(field string, value Value) bool {
+	return value.Equal(r.Desired[field]) || r.Previous != nil && value.Equal(r.Previous[field])
 }
 
 type ownership struct {
@@ -314,6 +324,7 @@ func (a *Adapter) applyLocked(store Store, deployment session.Deployment) (sessi
 		}
 	}
 	original := cloneSnapshot(current)
+	var held Snapshot
 	previous, err := loadReceipt(a.receiptPath, a.schema)
 	if err != nil {
 		return a.schema.factFrom(current, nil, true, "InvalidReceipt", "the saved system proxy receipt cannot be trusted", nil), err
@@ -337,11 +348,11 @@ func (a *Adapter) applyLocked(store Store, deployment session.Deployment) (sessi
 				}
 				return a.schema.factFrom(current, nil, true, "ExternalTakeover", "another program has taken over the system proxy", &owners), ErrConflict
 			}
-			original = cloneSnapshot(previous.Original)
+			original, held = cloneSnapshot(previous.Original), cloneSnapshot(current)
 		}
 	}
 
-	next := &receipt{Version: receiptVersion, Stage: stagePending, Original: original, Desired: a.schema.Desired(deployment.MixedPort)}
+	next := &receipt{Version: receiptVersion, Stage: stagePending, Original: original, Desired: a.schema.Desired(deployment.MixedPort), Previous: held}
 	if err := saveReceipt(a.receiptPath, a.schema, next); err != nil {
 		return unknown(true, "ReceiptWriteFailed", "could not persist the original system proxy settings"), err
 	}
@@ -375,6 +386,7 @@ func (a *Adapter) applyLocked(store Store, deployment session.Deployment) (sessi
 		return a.abortApply(store, next, written, foreign, fmt.Errorf("%w: readback differs for %s", ErrConflict, strings.Join(changed, ", ")))
 	}
 	next.Stage = stageApplied
+	next.Previous = nil
 	next.Reason = ""
 	if err := saveReceipt(a.receiptPath, a.schema, next); err != nil {
 		return unknown(true, "ReceiptConfirmFailed", "the system proxy was written but its ownership receipt could not be confirmed"), err
@@ -383,12 +395,22 @@ func (a *Adapter) applyLocked(store Store, deployment session.Deployment) (sessi
 }
 
 func (a *Adapter) abortApply(store Store, r *receipt, written []string, foreign Snapshot, cause error) (session.ResourceFact, error) {
+	// Fields this move has not reached still hold what MimoX put there before.
+	ours, restore := cloneSnapshot(r.Desired), slices.Clone(written)
+	for _, field := range a.schema.Fields {
+		if r.Previous != nil && !slices.Contains(written, field) && !r.Previous[field].Equal(r.Original[field]) {
+			ours[field] = r.Previous[field]
+			restore = append(restore, field)
+		}
+	}
 	for field, value := range foreign {
-		r.Original[field] = value
+		if !r.wrote(field, value) {
+			r.Original[field] = value
+		}
 	}
 	r.Stage, r.Reason = stageUnresolved, cause.Error()
 	saveErr := saveReceipt(a.receiptPath, a.schema, r)
-	restoreErr := a.schema.writeBack(store, r.Original, r.Desired, written)
+	restoreErr := a.schema.writeBack(store, r.Original, ours, restore)
 	back, readErr := store.Read()
 	errs := []error{cause, restoreErr, readErr}
 	if readErr == nil {
@@ -450,7 +472,7 @@ func (a *Adapter) releaseLocked(store Store) (session.ResourceFact, error) {
 	if err := saveReceipt(a.receiptPath, a.schema, r); err != nil {
 		return unknown(false, "ReceiptWriteFailed", "could not persist system proxy release progress"), err
 	}
-	if err := a.schema.writeBack(store, r.Original, r.Desired, owners.ours); err != nil {
+	if err := a.schema.writeBack(store, r.Original, current, owners.ours); err != nil {
 		return a.schema.factFrom(current, r, false, "RestoreFailed", "could not restore all MimoX-owned system proxy values", &owners), err
 	}
 	back, err := store.Read()
@@ -567,6 +589,11 @@ func loadReceipt(path string, sc Schema) (*receipt, error) {
 	if err := sc.validSnapshot(r.Desired); err != nil {
 		return nil, fmt.Errorf("%w: desired snapshot: %v", ErrInvalidReceipt, err)
 	}
+	if r.Previous != nil {
+		if err := sc.validSnapshot(r.Previous); err != nil {
+			return nil, fmt.Errorf("%w: previous snapshot: %v", ErrInvalidReceipt, err)
+		}
+	}
 	if len(r.Reason) > 4096 {
 		return nil, fmt.Errorf("%w: reason is too large", ErrInvalidReceipt)
 	}
@@ -600,9 +627,10 @@ func (sc Schema) classify(current Snapshot, r *receipt) ownership {
 			continue
 		}
 		switch {
-		case now.Equal(r.Desired[field]) && !now.Equal(original):
+		case now.Equal(original):
+		case r.wrote(field, now):
 			result.ours = append(result.ours, field)
-		case !now.Equal(original) && !now.Equal(r.Desired[field]):
+		default:
 			result.external = append(result.external, field)
 		}
 	}

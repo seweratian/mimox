@@ -488,3 +488,146 @@ func TestReasonsArePlatformNeutral(t *testing.T) {
 	fact, _ = a.Apply(t.Context(), testDeployment(7891))
 	neutral(t, fact, "ExternalConflict")
 }
+
+// crashStore ends the process, as a panic, at its nth read or write.
+type crashStore struct {
+	*memoryStore
+	left int
+}
+
+var errCrash = errors.New("crash")
+
+func (s *crashStore) step() {
+	if s.left--; s.left < 0 {
+		panic(errCrash)
+	}
+}
+func (s *crashStore) Read() (Snapshot, error) { s.step(); return s.memoryStore.Read() }
+func (s *crashStore) Write(field string, value Value) error {
+	s.step()
+	return s.memoryStore.Write(field, value)
+}
+
+// crashAfter runs action over store until its nth store call and reports
+// whether it was cut off there.
+func crashAfter(t *testing.T, a *Adapter, store *memoryStore, n int, action func(*Adapter) error) (crashed bool) {
+	t.Helper()
+	cut := *a
+	cut.store = &crashStore{store, n}
+	defer func() {
+		if e := recover(); e != nil {
+			if e != errCrash {
+				panic(e)
+			}
+			crashed = true
+		}
+	}()
+	if err := action(&cut); err != nil {
+		t.Fatal(err)
+	}
+	return false
+}
+
+func apply(port int) func(t *testing.T, a *Adapter) error {
+	return func(t *testing.T, a *Adapter) error {
+		_, err := a.Apply(t.Context(), testDeployment(port))
+		return err
+	}
+}
+
+// A process that ends anywhere in a port change leaves settings that hold
+// the old port, the new one or both. All of them are MimoX's: the next
+// start releases them, or takes them over, and the original comes back.
+func TestPortChangeInterruptedAnywhereIsRecovered(t *testing.T) {
+	for _, platform := range []struct {
+		name     string
+		schema   Schema
+		original Snapshot
+	}{
+		{"windows", WindowsSchema, newMemoryStore().values},
+		{"kde", KDESchema, Snapshot{"NoProxyFor": Text("custom"), "Proxy Config Script": Text("https://pac.example/p.pac"),
+			"httpProxy": {}, "httpsProxy": {}, "socksProxy": {}, "ProxyType": Text("2")}},
+	} {
+		release := func(a *Adapter) error { _, err := a.Release(t.Context()); return err }
+		next := map[string]func(*Adapter) error{
+			"release": release,
+			"move on": func(a *Adapter) error { return errors.Join(apply(7892)(t, a), release(a)) },
+			"interrupted release": func(a *Adapter) error {
+				for n := 0; crashAfter(t, a, a.store.(*memoryStore), n, release); n++ {
+				}
+				return nil
+			},
+		}
+		for name, recovery := range next {
+			for n, crashed := 0, true; crashed; n++ {
+				store := &memoryStore{values: cloneSnapshot(platform.original)}
+				a, err := NewWithSchema(t.TempDir(), store, platform.schema)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := apply(7890)(t, a); err != nil {
+					t.Fatal(err)
+				}
+				crashed = crashAfter(t, a, store, n, func(a *Adapter) error { return apply(7891)(t, a) })
+				if err := recovery(a); err != nil {
+					t.Errorf("%s, crash at call %d, %s: %v", platform.name, n, name, err)
+				}
+				if !platform.schema.snapshotsEqual(store.snapshot(), platform.original) || receiptExists(a.receiptPath) {
+					t.Errorf("%s, crash at call %d, %s: left %v", platform.name, n, name, store.snapshot())
+				}
+			}
+		}
+	}
+}
+
+// What another program set during the interruption is never written over.
+func TestInterruptedPortChangeLeavesExternalValues(t *testing.T) {
+	for n, crashed := 0, true; crashed; n++ {
+		store := newMemoryStore()
+		a := testAdapter(t, store)
+		if err := apply(7890)(t, a); err != nil {
+			t.Fatal(err)
+		}
+		crashed = crashAfter(t, a, store, n, func(a *Adapter) error { return apply(7891)(t, a) })
+		store.set("ProxyServer", SZ("other.example:8080"))
+		before := store.snapshot()
+		if fact, err := a.Release(t.Context()); !errors.Is(err, ErrConflict) || fact.Owner != session.OwnerMixed {
+			t.Errorf("crash at call %d: release = %+v, %v", n, fact, err)
+		}
+		if !WindowsSchema.snapshotsEqual(store.snapshot(), before) {
+			t.Errorf("crash at call %d: external settings were changed", n)
+		}
+	}
+}
+
+// failOnce fails the first write of field.
+type failOnce struct {
+	*memoryStore
+	field string
+}
+
+func (s *failOnce) Write(field string, value Value) error {
+	if s.field == field {
+		s.field = ""
+		return errors.New("injected write failure")
+	}
+	return s.memoryStore.Write(field, value)
+}
+
+// A port change that fails without a crash does not leave the fields it
+// had not reached with the old port's values.
+func TestFailedPortChangeRestoresTheOriginal(t *testing.T) {
+	store := newMemoryStore()
+	original := store.snapshot()
+	a := testAdapter(t, store)
+	if err := apply(7890)(t, a); err != nil {
+		t.Fatal(err)
+	}
+	a.store = &failOnce{store, "ProxyServer"}
+	if err := apply(7891)(t, a); err == nil {
+		t.Fatal("expected the injected failure")
+	}
+	if !WindowsSchema.snapshotsEqual(store.snapshot(), original) || receiptExists(a.receiptPath) {
+		t.Errorf("left %v", store.snapshot())
+	}
+}
