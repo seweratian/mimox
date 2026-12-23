@@ -155,3 +155,16 @@ func TestParseSubscriptionRefusesAProviderThatIsNotAMapping(t *testing.T) {
 		}
 	}
 }
+
+// mihomo's Trojan always runs over TLS, so a link without it is Xray's alone.
+func TestTrojanLinkWithoutTLSIsXrayOnly(t *testing.T) {
+	for query, native := range map[string]bool{"": true, "?security=tls": true, "?security=none": false, "?security=none&type=ws&path=%2Fw": false} {
+		got, err := ParseSubscription([]byte("trojan://synthetic@tr.invalid:443" + query + "#TR"))
+		if err != nil || len(got.Nodes) != 1 {
+			t.Fatalf("%q: %#v, %v", query, got, err)
+		}
+		if n := got.Nodes[0]; (n.Spec != nil) != native || n.Type != "trojan" || n.XrayOutbound == nil {
+			t.Errorf("%q: %#v", query, n)
+		}
+	}
+}

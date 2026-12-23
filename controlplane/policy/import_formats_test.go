@@ -126,6 +126,15 @@ func TestImportXrayConfig(t *testing.T) {
 	}
 }
 
+func TestImportXrayTrojanWithoutTLS(t *testing.T) {
+	for _, stream := range []string{"", `,"streamSettings":{"network":"tcp"}`, `,"streamSettings":{"network":"tcp","security":"none"}`} {
+		nodes, _ := importNodes(t, `{"outbounds":[{"protocol":"trojan","tag":"T","settings":{"servers":[{"address":"t.invalid","port":443,"password":"synthetic"}]}`+stream+`}]}`)
+		if len(nodes) != 1 || nodes[0].Spec != nil || nodes[0].XrayOutbound == nil {
+			t.Errorf("%s: %+v", stream, nodes)
+		}
+	}
+}
+
 func TestImportWireGuardConf(t *testing.T) {
 	conf := "[Interface]\nPrivateKey = " + testWGPrivate + "\nAddress = 10.8.0.2/32\nDNS = 1.1.1.1\nJc = 4\nJmin = 40\nJmax = 70\nS1 = 0\nH1 = 1\n\n" +
 		"[Peer]\nPublicKey = " + testWGPublic + "\nAllowedIPs = 0.0.0.0/0\nEndpoint = wg.invalid:51820 # comment\nPersistentKeepalive = 25\n"

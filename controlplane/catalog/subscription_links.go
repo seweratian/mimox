@@ -226,6 +226,9 @@ func parseNativeURL(proto string, u subscriptionURL) (Config, error) {
 		if err := applySubscriptionTLS(p, q, "sni", fallbackString(q["security"], "tls")); err != nil {
 			return nil, err
 		}
+		if p["tls"] == nil { // mihomo's Trojan always uses TLS
+			return nil, errors.New("unsupported native Trojan without TLS")
+		}
 		delete(p, "tls")
 		switch strings.ToLower(q["type"]) {
 		case "", "tcp":
