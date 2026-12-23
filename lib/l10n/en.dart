@@ -1508,6 +1508,21 @@ const en = <String, String>{
   '连接后可用': 'Available once connected',
   '请先连接 Wi-Fi 或有线网络': 'Connect to Wi-Fi or a wired network first',
   '本机地址：{0}': 'This device: {0}',
+  '怎么填写': 'How to enter it',
+  '先让对方连上同一个 Wi-Fi 或本机热点，再填写：':
+      "Join the same Wi-Fi or this device's hotspot first, then enter:",
+  '安卓': 'Android',
+  '设置 → WLAN → 当前网络的详情 → 代理 → 手动\n主机名 {0}，端口 {1}': 'Settings → Wi-Fi → current network details → Proxy → Manual\nHost name {0}, port {1}',
+  'iPhone / iPad': 'iPhone / iPad',
+  '设置 → 无线局域网 → 当前网络旁的 ⓘ → 配置代理 → 手动\n服务器 {0}，端口 {1}': 'Settings → Wi-Fi → ⓘ next to the current network → Configure Proxy → Manual\nServer {0}, port {1}',
+  '电视、游戏机、电脑': 'TVs, consoles and computers',
+  '在网络设置里找到“代理”，填写同样的地址和端口':
+      'Find Proxy in the network settings and enter the same address and port',
+  '注意': 'Note',
+  '需要登录时，填写“更多设置”里的用户名和密码。':
+      'If asked to sign in, use the user name and password from More settings.',
+  '游戏和语音通话可能不走代理。': 'Games and voice calls may bypass the proxy.',
+  '不用时请把代理改回“无”或“关闭”，否则可能无法上网。': 'Set the proxy back to None or Off when done, or the device may lose internet access.',
   '在其他设备的 Wi-Fi 代理里填写这个地址和端口':
       'Enter this address and port as the Wi-Fi proxy on the other device',
   '连不上时，请在 Windows 防火墙中允许 MimoX':

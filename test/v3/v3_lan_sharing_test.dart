@@ -210,6 +210,26 @@ void main() {
     expect(api.connectionReads, 2);
   });
 
+  testWidgets('the question mark says where to enter the address', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _show(tester, _Api(_settings(on: true), listening: '192.168.1.5'));
+    final help = find.byKey(const Key('v3-lan-help'));
+    expect(help, findsNothing);
+    await tester.tap(find.byTooltip('怎么填写'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('主机名 192.168.1.5，端口 7890'), findsOneWidget);
+    expect(find.textContaining('服务器 192.168.1.5，端口 7890'), findsOneWidget);
+    expect(find.textContaining('用户名和密码'), findsNothing);
+    expect(find.byType(SnackBar), findsNothing, reason: 'it must not copy');
+    await tester.tapAt(const Offset(5, 715));
+    await tester.pumpAndSettle();
+    expect(help, findsNothing);
+  });
+
   testWidgets('an address this machine lost is not offered for copying', (
     tester,
   ) async {

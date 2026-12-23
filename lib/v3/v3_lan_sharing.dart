@@ -174,7 +174,16 @@ class _LanSharingTileState extends State<LanSharingTile> {
     return ListTile(
       key: const Key('v3-lan-address'),
       leading: const SizedBox(width: 32),
-      title: Text(address),
+      title: Row(
+        children: [
+          Flexible(child: Text(address)),
+          _LanHelp(
+            host: listening,
+            port: active.mixedPort,
+            password: c.managedSettings['hasLanPassword'] == true,
+          ),
+        ],
+      ),
       subtitle: Text(
         [
           tr('在其他设备的 Wi-Fi 代理里填写这个地址和端口'),
@@ -206,6 +215,88 @@ class _LanSharingTileState extends State<LanSharingTile> {
                   '${d.ip} · ${tr('{0} 个连接', [d.connections])} · ${v3FormatBytes(d.bytes)}',
               ].join('\n'),
             ),
+    );
+  }
+}
+
+/// A question mark that opens where to enter the address on other devices.
+class _LanHelp extends StatelessWidget {
+  const _LanHelp({
+    required this.host,
+    required this.port,
+    required this.password,
+  });
+  final String host;
+  final int port;
+  final bool password;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    Widget step(String title, String body) => Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: text.titleSmall),
+          Text(body, style: text.bodySmall),
+        ],
+      ),
+    );
+    return MenuAnchor(
+      // The menu may touch the screen's edge; the card's margin keeps the
+      // visible part off it.
+      style: const MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(Colors.transparent),
+        elevation: WidgetStatePropertyAll(0),
+        side: WidgetStatePropertyAll(BorderSide.none),
+        padding: WidgetStatePropertyAll(EdgeInsets.zero),
+      ),
+      menuChildren: [
+        Card(
+          key: const Key('v3-lan-help'),
+          margin: const EdgeInsets.all(8),
+          elevation: 3,
+          child: Container(
+            width: 300,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr('先让对方连上同一个 Wi-Fi 或本机热点，再填写：'), style: text.bodySmall),
+                step(
+                  tr('安卓'),
+                  tr('设置 → WLAN → 当前网络的详情 → 代理 → 手动\n主机名 {0}，端口 {1}', [
+                    host,
+                    port,
+                  ]),
+                ),
+                step(
+                  tr('iPhone / iPad'),
+                  tr('设置 → 无线局域网 → 当前网络旁的 ⓘ → 配置代理 → 手动\n服务器 {0}，端口 {1}', [
+                    host,
+                    port,
+                  ]),
+                ),
+                step(tr('电视、游戏机、电脑'), tr('在网络设置里找到“代理”，填写同样的地址和端口')),
+                step(
+                  tr('注意'),
+                  [
+                    if (password) tr('需要登录时，填写“更多设置”里的用户名和密码。'),
+                    tr('游戏和语音通话可能不走代理。'),
+                    tr('不用时请把代理改回“无”或“关闭”，否则可能无法上网。'),
+                  ].join('\n'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+      builder: (_, menu, _) => IconButton(
+        icon: const Icon(Icons.help_outline_rounded, size: 18),
+        tooltip: tr('怎么填写'),
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+      ),
     );
   }
 }
