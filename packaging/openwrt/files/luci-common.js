@@ -312,16 +312,17 @@ var errorCodes = {
 	'网关规则没有移除成功。': 'ReleaseFailed',
 	'这台路由器无法使用网关接管。': 'Unsupported SystemProxyUnsupported'
 };
-// What a failed start says about its cause.
-var deployErrors = [
-	[ /check: port-in-use:/, '监听端口已占用，请修改端口或退出其他代理。' ],
-	[ /check: dns-config:/, 'DNS 配置无效，请检查订阅或覆写中的 dns 设置。' ],
-	[ /check: geodata:/, '地理数据库异常，请更新地理数据。' ],
-	[ /check: rule-provider:/, '规则集加载失败，请检查规则来源及网络。' ],
-	[ /configuration check:/, '内核校验失败，请检查节点、策略组和规则。' ],
-	[ /stock (mihomo|Xray) unavailable/, '找不到可用的内核文件，请检查安装是否完整。' ],
-	[ /readiness|exited before/, '内核未能启动，请检查端口占用。' ]
-];
+// What the reason of a failure says (session.ReasonOf); a position such as
+// proxy[2] is a rejected configuration.
+var reasons = {
+	'监听端口已占用，请修改端口或退出其他代理。': 'port-in-use',
+	'DNS 配置无效，请检查订阅或覆写中的 dns 设置。': 'dns-config',
+	'地理数据库异常，请更新地理数据。': 'geodata',
+	'规则集加载失败，请检查规则来源及网络。': 'rule-provider',
+	'内核校验失败，请检查节点、策略组和规则。': 'rejected relay-unsupported group proxy rule',
+	'找不到可用的内核文件，请检查安装是否完整。': 'engine-missing',
+	'内核未能启动，请检查端口占用。': 'engine-not-ready'
+};
 // Errors without a code, from the bridge, mimoxctl or LuCI.
 var plainErrors = [
 	[ /^url must be/, '请输入有效的 http(s) 订阅链接' ],
@@ -332,19 +333,19 @@ var plainErrors = [
 	[ /timed? ?out|deadline exceeded/i, '等待超时，操作可能仍在进行，请稍后查看状态。' ]
 ];
 
-function match(rules, raw) {
-	for (var i = 0; i < rules.length; i++)
-		if (rules[i][0].test(raw)) return rules[i][1];
+// named finds the text of a table that lists word.
+function named(texts, word) {
+	for (var zh in texts)
+		if (texts[zh].split(' ').indexOf(word) >= 0) return zh;
 }
 
 // known returns the Chinese text for an error, or undefined.
 function known(raw) {
 	if (en[raw]) return raw;
-	var code = (/^([A-Z]\w+): /.exec(raw) || [])[1];
-	if (!code) return match(plainErrors, raw);
-	for (var zh in errorCodes)
-		if (errorCodes[zh].split(' ').indexOf(code) >= 0)
-			return code === 'DeployFailed' && match(deployErrors, raw) || zh;
+	var head = /^([A-Z]\w+)(?: \(([\w-]+)(?:\[\d+\])?\))?: /.exec(raw);
+	if (head) return head[2] && named(reasons, head[2]) || named(errorCodes, head[1]);
+	for (var i = 0; i < plainErrors.length; i++)
+		if (plainErrors[i][0].test(raw)) return plainErrors[i][1];
 }
 
 function explain(raw) {
@@ -467,7 +468,7 @@ var roles = {
 };
 
 function faultText(f) {
-	return f.code + ': ' + f.message;
+	return f.code + (f.reason ? ' (' + f.reason + ')' : '') + ': ' + f.message;
 }
 
 // resourceText is the technical line behind Details.

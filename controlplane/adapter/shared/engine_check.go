@@ -43,7 +43,7 @@ func errorLine(output string) string {
 var configIndex = regexp.MustCompile(`(proxy group|proxy-group|proxies|proxy|rules?)(?:\s*\[([0-9]{1,7})\]|\s+([0-9]{1,7}):)`)
 
 // checkCategory names what the engine rejected; an unmatched reason is
-// "unknown", and the sanitized message still says why.
+// "rejected", and the sanitized message still says why.
 func checkCategory(reason string) string {
 	s := strings.ToLower(reason)
 	switch {
@@ -73,5 +73,5 @@ func checkCategory(reason string) string {
 	case strings.Contains(s, "proxygroup"), strings.Contains(s, "proxy group"), strings.Contains(s, "proxy-group"):
 		return "group"
 	}
-	return "unknown"
+	return "rejected"
 }

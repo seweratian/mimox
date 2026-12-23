@@ -107,7 +107,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	}
 	mihomo, err := executable(a.mihomo)
 	if err != nil {
-		return session.Deployment{}, fmt.Errorf("stock mihomo unavailable: %w", err)
+		return session.Deployment{}, session.Because(session.ReasonEngineMissing, fmt.Errorf("stock mihomo unavailable: %w", err))
 	}
 	res, err := shared.Render(ctx, candidate, a.gateway, a.privilegedUpstream)
 	if err != nil {
@@ -147,7 +147,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if len(res.Xray) > 0 {
 		xray, err := executable(a.xray)
 		if err != nil {
-			return session.Deployment{}, fmt.Errorf("stock Xray unavailable: %w", err)
+			return session.Deployment{}, session.Because(session.ReasonEngineMissing, fmt.Errorf("stock Xray unavailable: %w", err))
 		}
 		d.XrayPath = filepath.Join(path, "xray.json")
 		d.XraySHA256 = artifactDigest(res.Xray)
@@ -301,7 +301,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 	}
 	mihomo, err := executable(a.mihomo)
 	if err != nil {
-		return res, fmt.Errorf("stock mihomo unavailable: %w", err)
+		return res, session.Because(session.ReasonEngineMissing, fmt.Errorf("stock mihomo unavailable: %w", err))
 	}
 	r := &run{deploy: d, endpoints: endpoints, gatewayPort: a.gatewayPort()}
 	defer func() {
@@ -315,7 +315,7 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 	if d.XrayPath != "" {
 		xray, err := executable(a.xray)
 		if err != nil {
-			return res, fmt.Errorf("stock Xray unavailable: %w", err)
+			return res, session.Because(session.ReasonEngineMissing, fmt.Errorf("stock Xray unavailable: %w", err))
 		}
 		r.side, err = launch(xray, d.WorkDir, "run", "-c", d.XrayPath)
 		if err != nil {
@@ -375,7 +375,7 @@ func waitReadyWithin(parent context.Context, limit time.Duration, engine string,
 	var detail error
 	for proc.running() {
 		if err := ctx.Err(); err != nil {
-			return errors.Join(fmt.Errorf("%s readiness: %w", engine, err), detail)
+			return session.Because(session.ReasonEngineNotReady, errors.Join(fmt.Errorf("%s readiness: %w", engine, err), detail))
 		}
 		detail = probe(ctx)
 		if detail == nil && proc.running() {
@@ -387,7 +387,7 @@ func waitReadyWithin(parent context.Context, limit time.Duration, engine string,
 		case <-proc.done:
 		}
 	}
-	return errors.Join(fmt.Errorf("%s exited before readiness", engine), proc.waitErr, detail)
+	return session.Because(session.ReasonEngineNotReady, errors.Join(fmt.Errorf("%s exited before readiness", engine), proc.waitErr, detail))
 }
 
 func probeOwnedXray(ctx context.Context, r *run) error {

@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"regexp"
 	"runtime"
-	"strings"
 
 	"github.com/seweratian/mimox/controlplane"
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -109,8 +107,6 @@ func (s *Server) versions(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{"engines": controlplane.EngineVersions(), "source": "upstream-manifest", "installed": installed, "geodata": s.geoFiles(), "protocol": Version})
 }
 
-var checkHint = regexp.MustCompile(`^(mihomo|Xray) configuration check: ((proxy|rule|group)\[[0-9]{1,7}\]|geodata|group|dns-config|relay-unsupported|rule-provider|port-in-use|unknown):`)
-
 func diagnosticFailure(f *session.Fault) map[string]string {
 	out := map[string]string{}
 	switch f.Stage {
@@ -121,18 +117,8 @@ func diagnosticFailure(f *session.Fault) map[string]string {
 	case "DeployFailed", "CompileFailed", "PrepareFailed", "Interrupted", "SystemProxyFailed", "PrivilegedFailed":
 		out["code"] = f.Code
 	}
-	if m := checkHint.FindStringSubmatch(f.Message); m != nil {
-		out["engine"], out["reason"] = m[1], m[2]
-		return out
-	}
-	for _, hint := range []string{"mihomo configuration check", "Xray configuration check", "deadline exceeded", "stock mihomo unavailable", "stock Xray unavailable", "restore captured selection", "selection for group", "mihomo readiness", "Xray readiness", "choose a private IPv4", "profile could not produce a usable plan", "unable to compile profile", "address already in use", "only one usage", "access is denied"} {
-		if strings.Contains(strings.ToLower(f.Message), strings.ToLower(hint)) {
-			out["reason"] = hint
-			break
-		}
-	}
-	if strings.Contains(f.Message, "deadline exceeded") {
-		out["timeout"] = "true"
+	if f.Reason != "" {
+		out["reason"] = f.Reason
 	}
 	return out
 }

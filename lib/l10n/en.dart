@@ -58,10 +58,8 @@ const en = <String, String>{
   '策略组校验失败，请检查组成员和借用映射。':
       'Check policy group members and borrowed group mappings.',
   '监听端口已占用，请修改端口或退出其他代理。': 'Port in use. Change ports or quit other proxies.',
-  'Xray 校验失败，请检查节点的协议与传输参数。':
-      'Xray validation failed. Check protocol and transport settings.',
-  'Mihomo 校验失败，请检查节点、策略组和规则。':
-      'Mihomo validation failed. Check nodes, groups and rules.',
+  '内核校验失败，请检查节点、策略组和规则。':
+      'Engine validation failed. Check nodes, groups and rules.',
   '内核部署失败，请检查内核文件、端口和目录权限。':
       'Engine deployment failed. Check files, ports and directory permissions.',
   '模式已保存，但当前连接未切换。请重新连接。': 'Mode saved but not applied. Reconnect to use it.',

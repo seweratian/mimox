@@ -47,13 +47,13 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []shared.SOC
 		lc := &net.ListenConfig{}
 		listener, err := lc.Listen(ctx, "tcp4", shared.Address(port))
 		if err != nil {
-			return fmt.Errorf("deployment TCP listener %d is occupied: %w", port, err)
+			return session.Because(session.ReasonPortInUse, fmt.Errorf("deployment TCP listener %d is occupied: %w", port, err))
 		}
 		held = append(held, listener)
 		if port != controller && port != deploy.HTTPPort && port != deploy.ReadyProbePort {
 			packet, err := lc.ListenPacket(ctx, "udp4", shared.Address(port))
 			if err != nil {
-				return fmt.Errorf("deployment UDP listener %d is occupied: %w", port, err)
+				return session.Because(session.ReasonPortInUse, fmt.Errorf("deployment UDP listener %d is occupied: %w", port, err))
 			}
 			held = append(held, packet)
 		}
@@ -61,7 +61,7 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []shared.SOC
 	if gateway != 0 {
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf(":%d", gateway))
 		if err != nil {
-			return fmt.Errorf("gateway TCP listener %d is occupied: %w", gateway, err)
+			return session.Because(session.ReasonPortInUse, fmt.Errorf("gateway TCP listener %d is occupied: %w", gateway, err))
 		}
 		held = append(held, listener)
 	}

@@ -226,7 +226,7 @@ func (c *Coordinator) confirmChanged(ctx context.Context, dep *Deployment, chang
 			continue
 		}
 		if changed == nil || slices.Contains(changed, group) {
-			return nil, fmt.Errorf("selection for group %q was not confirmed", group)
+			return nil, Because(ReasonSelectionLost, fmt.Errorf("selection for group %q was not confirmed", group))
 		}
 		actual.SelectionWarnings = append(withoutGroup(actual.SelectionWarnings, group), intent.Warning(group, "SelectionStale", drift(g, intent)))
 	}

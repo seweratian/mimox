@@ -293,6 +293,15 @@ type Fault struct {
 	Code    string `json:"code"`
 	Stage   string `json:"stage"`
 	Message string `json:"message"`
+	Reason  string `json:"reason,omitempty"` // see the Reason constants
+}
+
+// Error implements error, in the form of wire.Error.
+func (f Fault) Error() string {
+	if f.Reason != "" {
+		return f.Code + " (" + f.Reason + "): " + f.Message
+	}
+	return f.Code + ": " + f.Message
 }
 
 // Receipt is the durable, replayable outcome of a submitted request.

@@ -14,64 +14,45 @@ import 'v3_client.dart';
 import 'v3_home_model.dart';
 import 'v3_host_bridge.dart';
 
+/// What a session.Fault reason says; null for none or an unknown one.
+String? _causeText(String reason) {
+  final at = RegExp(r'^(proxy|group|rule)\[(\d+)\]$').firstMatch(reason);
+  if (at != null) {
+    final kind = switch (at[1]) {
+      'proxy' => tr('节点'),
+      'group' => tr('策略组'),
+      _ => tr('规则'),
+    };
+    return tr('Mihomo 校验失败，请检查第 {0} 项{1}。', [int.parse(at[2]!) + 1, kind]);
+  }
+  return switch (reason) {
+    'port-in-use' => tr('监听端口已占用，请修改端口或退出其他代理。'),
+    'engine-missing' => tr('找不到可用的内核文件，请检查安装是否完整。'),
+    'engine-not-ready' => tr('内核未能启动，请检查端口占用和安全软件拦截记录。'),
+    'check-timeout' => tr('配置检查超时，请检查地理数据库和远程规则集能否下载。'),
+    'selection-lost' => tr('无法恢复节点选择，请检查策略组中是否仍有该节点。'),
+    'lan-address' => tr('请在局域网设置中选择本机的 IPv4 地址。'),
+    'plan-rejected' => tr('配置编译失败，请在配置页预览编译结果。'),
+    'relay-unsupported' => tr('配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。'),
+    'dns-config' => tr('DNS 配置无效，请检查订阅或覆写中的 dns 设置。'),
+    'geodata' => tr('地理数据库异常，请在设置中更新地理数据。'),
+    'rule-provider' => tr('规则集加载失败，请检查规则来源及网络。'),
+    'group' => tr('策略组校验失败，请检查组成员和借用映射。'),
+    'rejected' => tr('内核校验失败，请检查节点、策略组和规则。'),
+    _ => null,
+  };
+}
+
 /// Translate at render time so switching language also updates a visible error.
 String v3ErrorText(String error) {
   if (error.contains('reality-opts.public-key')) {
     return tr('Reality 公钥格式无效，请检查 reality-opts.public-key。');
   }
-  if (error.contains('mihomo configuration check') &&
-      error.contains('deadline exceeded')) {
-    return tr('配置检查超时，请检查地理数据库和远程规则集能否下载。');
-  }
-  if (error.startsWith('DeployFailed:')) {
-    if (error.contains('restore captured selection') ||
-        error.contains('selection for group')) {
-      return tr('无法恢复节点选择，请检查策略组中是否仍有该节点。');
-    }
-    if (error.contains('choose a private IPv4')) {
-      return tr('请在局域网设置中选择本机的 IPv4 地址。');
-    }
-    if (error.contains('usable plan') || error.contains('unable to compile')) {
-      return tr('配置编译失败，请在配置页预览编译结果。');
-    }
-    if (error.contains('readiness') || error.contains('exited before')) {
-      return tr('内核未能启动，请检查端口占用和安全软件拦截记录。');
-    }
-  }
-  if (error.contains('stock mihomo unavailable') ||
-      error.contains('stock Xray unavailable')) {
-    return tr('找不到可用的内核文件，请检查安装是否完整。');
-  }
-  if (error.contains('configuration check:')) {
-    final index = RegExp(r'configuration check: (proxy|group|rule)\[(\d+)\]')
-        .firstMatch(error);
-    if (index != null) {
-      final kind = switch (index[1]) {
-        'proxy' => tr('节点'),
-        'group' => tr('策略组'),
-        _ => tr('规则'),
-      };
-      return tr('Mihomo 校验失败，请检查第 {0} 项{1}。', [int.parse(index[2]!) + 1, kind]);
-    }
-    if (error.contains('check: relay-unsupported:')) {
-      return tr('配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。');
-    }
-    if (error.contains('check: dns-config:')) {
-      return tr('DNS 配置无效，请检查订阅或覆写中的 dns 设置。');
-    }
-    if (error.contains('check: geodata:')) return tr('地理数据库异常，请在设置中更新地理数据。');
-    if (error.contains('check: rule-provider:')) {
-      return tr('规则集加载失败，请检查规则来源及网络。');
-    }
-    if (error.contains('check: group:')) return tr('策略组校验失败，请检查组成员和借用映射。');
-    if (error.contains('check: port-in-use:')) {
-      return tr('监听端口已占用，请修改端口或退出其他代理。');
-    }
-    return error.contains('Xray configuration check')
-        ? tr('Xray 校验失败，请检查节点的协议与传输参数。')
-        : tr('Mihomo 校验失败，请检查节点、策略组和规则。');
-  }
-  final code = error.split(':').first;
+  // "Code (reason): message", as V3ApiException writes it.
+  final head = RegExp(r'^(\w+)(?: \(([^)]+)\))?').firstMatch(error);
+  final code = head?[1] ?? '';
+  final cause = _causeText(head?[2] ?? '');
+  if (cause != null) return cause;
   return switch (code) {
     'ModeApplyFailed' || 'ModeApplyTimeout' => tr('模式已保存，但当前连接未切换。请重新连接。'),
     'NothingToMigrate' => tr('这个配置的源文件中没有 relay 策略组。'),
@@ -2144,6 +2125,7 @@ class V3Controller extends ChangeNotifier {
         receipt.changed.isEmpty
             ? message
             : '$message (${tr('部分完成，已切换：{0}', [receipt.changed.join(' → ')])})',
+        reason: failure?.reason ?? '',
       );
     }
   }

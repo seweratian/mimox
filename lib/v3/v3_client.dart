@@ -19,12 +19,21 @@ part 'v3_cloud_wire.dart';
 /// A rejected request: the daemon's `{code, message}` envelope, or a
 /// transport failure ([code] `Transport`).
 class V3ApiException implements Exception {
-  V3ApiException(this.status, this.code, this.message, {this.sessionStatus});
+  V3ApiException(
+    this.status,
+    this.code,
+    this.message, {
+    this.reason = '',
+    this.sessionStatus,
+  });
 
   /// HTTP status; 0 when the request never got an answer.
   final int status;
   final String code;
   final String message;
+
+  /// What made it fail (session.ReasonOf); empty when the daemon names none.
+  final String reason;
 
   /// `SessionInactive` also reports the session status that refused it.
   final String? sessionStatus;
@@ -37,7 +46,8 @@ class V3ApiException implements Exception {
   bool get notExportable => code == 'NotExportable';
 
   @override
-  String toString() => '$code: $message';
+  String toString() =>
+      reason.isEmpty ? '$code: $message' : '$code ($reason): $message';
 }
 
 final _decimal = RegExp(r'^(0|[1-9][0-9]{0,18})$');
@@ -645,11 +655,13 @@ class V3Fault {
   V3Fault.fromJson(Map<String, dynamic> j)
     : code = _string(j['code']),
       stage = _string(j['stage']),
-      message = _string(j['message']);
+      message = _string(j['message']),
+      reason = _string(j['reason']);
 
   final String code;
   final String stage;
   final String message;
+  final String reason;
 
   static V3Fault? maybe(Object? raw) =>
       raw is Map<String, dynamic> ? V3Fault.fromJson(raw) : null;
@@ -1540,6 +1552,7 @@ class V3Client
         status,
         body['code'] as String,
         _string(body['message']),
+        reason: _string(body['reason']),
         sessionStatus: body['status'] as String?,
       );
     }

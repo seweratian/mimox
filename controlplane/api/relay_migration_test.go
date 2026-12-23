@@ -87,7 +87,7 @@ func TestRelayMigrationPreviewAndSave(t *testing.T) {
 	refusal := &session.EngineCheckError{Engine: "mihomo", Stage: "preflight", Category: "group[0]", SanitizedMessage: "proxy group[0]: refused"}
 	srv.runtime = checkStub{checked: &checked, err: errors.Join(errors.New("prepare"), refusal)}
 	body := call(t, srv, "POST", "/v1/profiles/migrate-relay/save", RelayMigrationRequest{ProfileID: original.ID, Name: "Migrated"}, 422, nil)
-	if !strings.Contains(string(body), "EngineCheckFailed") || !strings.Contains(string(body), "group[0]") || len(checked) != 1 || checked[0] == int64(original.ID) {
+	if !strings.Contains(string(body), "EngineCheckFailed") || !strings.Contains(string(body), `"reason":"group[0]"`) || len(checked) != 1 || checked[0] == int64(original.ID) {
 		t.Fatalf("refused save: %s, checked %v", body, checked)
 	}
 	if got := profileList(t, srv); !slices.Equal(got, []int64{int64(original.ID)}) {

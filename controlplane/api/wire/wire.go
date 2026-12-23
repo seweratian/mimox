@@ -19,10 +19,17 @@ type ID = session.Counter
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Reason names the cause where clients word it (session.ReasonOf).
+	Reason string `json:"reason,omitempty"`
 }
 
 // Error implements error.
-func (e Error) Error() string { return e.Code + ": " + e.Message }
+func (e Error) Error() string {
+	if e.Reason != "" {
+		return e.Code + " (" + e.Reason + "): " + e.Message
+	}
+	return e.Code + ": " + e.Message
+}
 
 // ImportRequest supplies exactly one URL or a local file's contents.
 // UserAgent, for a URL only, is sent on the first download and kept for

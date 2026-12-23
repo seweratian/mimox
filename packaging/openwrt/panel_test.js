@@ -274,6 +274,21 @@ async function checkedExit() {
 	assert.deepStrictEqual(asked, [ 'JP' ]);
 }
 
+// A failure is told by its reason, else by its code.
+function failures() {
+	const known = new Function('baseclass', 'rpc', 'ui', 'window', 'E', 'document',
+		file('luci-common.js').replace('return baseclass.extend(', 'return known; baseclass.extend('))(
+		baseclass, { declare: () => () => {} }, {}, { localStorage: { getItem() {} } }, node, {});
+	for (const [ raw, zh ] of [
+		[ 'DeployFailed (port-in-use): listen', '监听端口已占用，请修改端口或退出其他代理。' ],
+		[ 'DeployFailed (proxy[2]): bad', '内核校验失败，请检查节点、策略组和规则。' ],
+		[ 'DeployFailed (new-one): x', known('DeployFailed: x') ],
+		[ 'dial unix /x', '暂时无法连接后台服务，请确认 mimox 已启动。' ],
+		[ 'Nonsense: x', undefined ]
+	]) assert.strictEqual(known(raw), zh, raw);
+	assert(known('DeployFailed: x'));
+}
+
 // Calls about an ID state the page's catalog; a restore elsewhere reloads it.
 async function replacedCatalog() {
 	const calls = [], answers = { inspect: { catalogEpoch: '4', status: 'Idle' } };
@@ -297,4 +312,5 @@ async function replacedCatalog() {
 	assert.strictEqual(calls.find(c => c[0] === 'solo')[1].epoch, '4', 'an old ID was sent as one of the new catalog');
 }
 
+failures();
 lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(() => console.log('panel ok'));

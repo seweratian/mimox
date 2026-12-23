@@ -21,8 +21,8 @@ func TestEngineCheckCategoryAndMessage(t *testing.T) {
 		`level=error msg="rules[0] [GEOSITE,private,DIRECT] error: can't initial GeoSite: EOF"`:           "geodata",
 		`level=error msg="rules[0] [RULE-SET,dw_private,DIRECT] error: parse rule provider"`:              "rule-provider",
 		`level=error msg="start mixed: listen tcp 127.0.0.1:7890: bind: address already in use"`:          "port-in-use",
-		"Failed to start: main: failed to load config files: [xray.json] > infra/conf: invalid user id\n": "unknown",
-		"": "unknown",
+		"Failed to start: main: failed to load config files: [xray.json] > infra/conf: invalid user id\n": "rejected",
+		"": "rejected",
 	} {
 		got := EngineCheck("mihomo", "v1.19.34", "preflight", 1, output, nil)
 		if got.Category != want {

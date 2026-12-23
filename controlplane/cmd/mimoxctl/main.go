@@ -715,7 +715,7 @@ func (c cli) submitSnapshot(ctx context.Context, action string, payload session.
 				return err
 			}
 			if receipt.Failure != nil {
-				return fmt.Errorf("%s: %s", receipt.Failure.Code, receipt.Failure.Message)
+				return receipt.Failure
 			}
 			if receipt.Status == session.Failed {
 				return errors.New("daemon reported a failed session command")
@@ -768,7 +768,7 @@ func (c cli) request(ctx context.Context, method, path string, payload any, limi
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var failure wire.Error
 		if json.Unmarshal(data, &failure) == nil && failure.Code != "" && failure.Message != "" {
-			return nil, fmt.Errorf("%s: %s", failure.Code, failure.Message)
+			return nil, failure
 		}
 		return nil, fmt.Errorf("daemon returned HTTP %d", response.StatusCode)
 	}
