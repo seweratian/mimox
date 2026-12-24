@@ -119,6 +119,15 @@ func (s *Server) routeTable() map[string]route {
 	}
 }
 
+// transferOperations move a file whose time depends on the network. They
+// have no limit as a whole: a connection that stalls ends them (idleConn).
+var transferOperations = map[string]bool{
+	"geodata.update":  true,
+	"update.download": true,
+	"webdav.upload":   true,
+	"webdav.restore":  true,
+}
+
 // routelessRoles is the least remote role of each operation that has no
 // route of its own: a session command, or a part of another route's request.
 var routelessRoles = map[string]remote.Role{

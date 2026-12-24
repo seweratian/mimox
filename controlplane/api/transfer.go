@@ -76,19 +76,49 @@ func checkedDial(lookup lookupIP, dial dialIP) dialIP {
 	}
 }
 
+// transferIdle is how long a transfer may go without moving a byte.
+const transferIdle = time.Minute
+
+// idleConn ends a connection on which nothing moved for idle, in either
+// direction: while a file goes up, the answer to it is still being waited for.
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c idleConn) Read(b []byte) (int, error) {
+	_ = c.SetDeadline(time.Now().Add(c.idle))
+	return c.Conn.Read(b)
+}
+
+func (c idleConn) Write(b []byte) (int, error) {
+	_ = c.SetDeadline(time.Now().Add(c.idle))
+	return c.Conn.Write(b)
+}
+
+func idleDial(dial dialIP) dialIP {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return idleConn{conn, transferIdle}, nil
+	}
+}
+
 func (s *Server) transferClient(github bool) *http.Client {
 	tr := s.transferTransport
 	if tr == nil {
 		d := net.Dialer{Timeout: 6 * time.Second}
 		tr = &http.Transport{
-			DialContext:        checkedDial(net.DefaultResolver.LookupNetIP, d.DialContext),
+			DialContext:        idleDial(checkedDial(net.DefaultResolver.LookupNetIP, d.DialContext)),
 			TLSClientConfig:    &tls.Config{MinVersion: tls.VersionTLS12},
 			DisableCompression: true, DisableKeepAlives: true,
 			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
 			MaxResponseHeaderBytes: 64 << 10,
 		}
 	}
-	return &http.Client{Transport: tr, Timeout: 3 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &http.Client{Transport: tr, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		u := req.URL
 		if github && len(via) <= 3 && u.Scheme == "https" && u.User == nil && (u.Host == "release-assets.githubusercontent.com" || u.Host == "objects.githubusercontent.com") {
 			return nil

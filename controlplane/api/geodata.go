@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 )
@@ -54,6 +53,7 @@ func fetchGeo(ctx context.Context, name string, max int64, proxyURL *url.URL) ([
 		return nil, err
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = idleDial(tr.DialContext)
 	if proxyURL != nil {
 		tr.Proxy = http.ProxyURL(proxyURL)
 	}
@@ -267,8 +267,7 @@ func (s *Server) geoUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.geoBusy.Store(false)
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
+	ctx := r.Context()
 	fetcher := s.geoFetch
 	if fetcher == nil {
 		proxyURL := s.activeLocalProxy(ctx)
