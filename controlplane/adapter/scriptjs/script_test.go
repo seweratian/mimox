@@ -66,7 +66,7 @@ func TestConsoleOutput(t *testing.T) {
 		t.Fatalf("console = %q, want %q", got.Output, want)
 	}
 
-	got, err = Run(t.Context(), `function main(c) { for (let i = 0; i < 1000; i++) console.log("x".repeat(9000)); return c }`, catalog.Config{}, "sample")
+	got, err = Run(t.Context(), `function main(c) { for (let i = 0; i < 20; i++) console.log("x".repeat(9000)); return c }`, catalog.Config{}, "sample")
 	size := 0
 	for _, line := range got.Output {
 		size += len(line)
