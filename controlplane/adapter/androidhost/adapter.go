@@ -39,6 +39,7 @@ type Controller interface {
 	CloseConnection(context.Context, string) error
 	CloseAllConnections(context.Context) error
 	TrafficSample(context.Context) (session.TrafficSnapshot, error)
+	Memory(context.Context) (session.Counter, error)
 }
 
 // releaseTimeout bounds a release that must run even after its caller gave up.
@@ -627,6 +628,20 @@ func (a *Adapter) Traffic(ctx context.Context, id string) (session.TrafficSnapsh
 	}
 	snap.DeploymentID = id
 	return snap, err
+}
+
+// Memory implements the API's RuntimeInspector. mihomo runs in the control
+// plane's own process, so the figure covers both.
+func (a *Adapter) Memory(ctx context.Context, id string) (session.MemorySnapshot, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return session.MemorySnapshot{}, err
+	}
+	inUse, err := a.controller(d.ControllerAddr, d.ControllerSecret).Memory(ctx)
+	if a.active() != d {
+		return session.MemorySnapshot{}, session.ErrDeploymentChanged
+	}
+	return session.MemorySnapshot{DeploymentID: id, InUse: inUse}, err
 }
 
 // SetMode implements the API's ModeSetter.

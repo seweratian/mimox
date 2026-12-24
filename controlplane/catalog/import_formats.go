@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -122,21 +123,63 @@ func checkImported(nodes []SubscriptionNode, warnings []string, toXray XrayConve
 	return kept, warnings, nil
 }
 
-func parseJSONImport(text string, toXray XrayConverter) ([]SubscriptionNode, []string, error) {
+func decodeJSONImport(text string) (Config, error) {
 	if jsonTooDeep(text) {
-		return nil, nil, fmt.Errorf("JSON config nests deeper than %d levels", maxImportDepth)
+		return nil, fmt.Errorf("JSON config nests deeper than %d levels", maxImportDepth)
 	}
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
 	var doc Config
 	if err := dec.Decode(&doc); err != nil {
-		return nil, nil, errors.New("invalid JSON config")
+		return nil, errors.New("invalid JSON config")
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return nil, nil, errors.New("invalid JSON config: trailing data")
+		return nil, errors.New("invalid JSON config: trailing data")
 	}
 	if err := NormalizeNumbers(doc); err != nil {
-		return nil, nil, errors.New("invalid JSON config: number out of range")
+		return nil, errors.New("invalid JSON config: number out of range")
+	}
+	return doc, nil
+}
+
+// IgnoredImport names what an import of a sing-box or Xray config leaves
+// out besides the items ParseNodeImport warns about: its other sections,
+// such as routing and dns, and the outbounds that are no nodes, such as
+// freedom and blackhole. Any other text has none.
+func IgnoredImport(text string) []string {
+	doc, err := decodeJSONImport(text)
+	if err != nil {
+		return nil
+	}
+	var ignored []string
+	for _, section := range slices.Sorted(maps.Keys(doc)) {
+		if section != "outbounds" && section != "endpoints" {
+			ignored = append(ignored, section)
+			continue
+		}
+		items, _ := doc[section].([]any)
+		for _, item := range items {
+			o, _ := item.(Config)
+			kind, nodes := configString(o, "protocol"), xrayNodeProtocols
+			if kind == "" {
+				kind, nodes = strings.ToLower(strings.TrimSpace(configString(o, "type"))), singboxNodeTypes
+			}
+			if kind == "" || slices.Contains(nodes, kind) {
+				continue
+			}
+			if tag := configString(o, "tag"); tag != "" && tag != kind {
+				kind += " (" + tag + ")"
+			}
+			ignored = append(ignored, kind)
+		}
+	}
+	return ignored
+}
+
+func parseJSONImport(text string, toXray XrayConverter) ([]SubscriptionNode, []string, error) {
+	doc, err := decodeJSONImport(text)
+	if err != nil {
+		return nil, nil, err
 	}
 	outbounds, _ := doc["outbounds"].([]any)
 	endpoints, _ := doc["endpoints"].([]any)

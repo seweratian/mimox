@@ -20,6 +20,7 @@ import 'package:mimox/api/client.dart';
 import 'package:mimox/session/controller.dart';
 import 'package:mimox/api/errors.dart';
 import 'package:mimox/session/policy_view.dart';
+import 'package:mimox/platform/android_platform.dart';
 import 'package:mimox/platform/host_bridge.dart';
 import 'package:mimox/importing/profile_importer.dart';
 import 'package:mimox/session/ui_prefs.dart';
@@ -512,6 +513,20 @@ class _PolicyFixture extends _Api {
   }
 }
 
+class _Browser implements AndroidPlatform {
+  final opened = <String>[];
+
+  @override
+  Future<bool> openLink(String url) async {
+    opened.add(url);
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
 void main() {
   test('a preview keeps what the compiler left out', () {
     final p = CompilePreview.fromJson({
@@ -797,6 +812,21 @@ void main() {
     },
   );
 
+  testWidgets('the subscription menu opens the website the provider names', (
+    tester,
+  ) async {
+    final android = _Browser();
+    AndroidPlatform.current = android;
+    addTearDown(() => AndroidPlatform.current = null);
+    final api = _Api(usage: const {'webPage': 'https://panel.invalid'});
+    final c = await _start(api);
+    await _pump(tester, c);
+    await _open(tester, 'profiles');
+    await _tap(tester, find.byKey(const Key('profile-menu-$_sub')));
+    await _tap(tester, find.byKey(const Key('profile-website-$_sub')));
+    expect(android.opened, ['https://panel.invalid']);
+  });
+
   testWidgets('relays migrate from the profile menu: preview, then a new '
       'profile saved only when the engine passes it', (tester) async {
     final api = _MigrationApi()..refuse = true;
@@ -805,6 +835,7 @@ void main() {
     await _open(tester, 'profiles');
     Future<void> migrate() async {
       await _tap(tester, find.byKey(const Key('profile-menu-$_sub')));
+      expect(find.byKey(const Key('profile-website-$_sub')), findsNothing);
       await _tap(tester, find.byKey(const Key('profile-migrate-relay-$_sub')));
       expect(find.byKey(const Key('relay-migration-dialog')), findsOneWidget);
       expect(find.text('Tokyo → Osaka'), findsOneWidget);

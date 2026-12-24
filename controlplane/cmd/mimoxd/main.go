@@ -209,6 +209,9 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 			fmt.Fprintln(stderr, "mimoxd: automatic subscription refresh did not complete")
 		})
 	})
+	tasks.Go(func() {
+		home.CountTraffic(requestCtx, product, func(err error) { fmt.Fprintln(stderr, "mimoxd: daily traffic:", err) })
+	})
 	hangup, stopHangup := hangups()
 	defer stopHangup()
 	tasks.Go(func() { reconcile(requestCtx, coordinator, hangup, o.captureMode == gatewayMode && injected == nil) })

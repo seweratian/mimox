@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/client.dart';
 import '../l10n/l10n.dart';
 import '../session/controller.dart';
 import '../session/policy_view.dart';
 import '../ui/common.dart' show fmtBytes, fmtRate;
+import '../ui/desktop_visibility.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -66,7 +69,6 @@ class ProStats extends StatelessWidget {
       'direct' => tr('直连'),
       _ => tr('规则'),
     };
-    final xray = c.sessionSnapshot?.active?.xrayActive ?? false;
 
     final tiles = <Widget>[
       _Stat(
@@ -110,12 +112,7 @@ class ProStats extends StatelessWidget {
                   : tr('系统代理已开启'))
             : null,
       ),
-      _Stat(
-        Icons.developer_board_rounded,
-        tr('内核'),
-        'mihomo',
-        xray ? tr('Xray 插件运行中') : tr('Xray 插件未使用'),
-      ),
+      _KernelStat(c),
     ];
 
     final groups = c.proxyGroups
@@ -273,6 +270,64 @@ class _Header extends StatelessWidget {
 }
 
 /// One metric tile: label, big value, small detail line.
+/// The engine with the memory mihomo holds, read every ten seconds while the
+/// dashboard shows.
+class _KernelStat extends StatefulWidget {
+  const _KernelStat(this.c);
+  final AppController c;
+
+  @override
+  State<_KernelStat> createState() => _KernelStatState();
+}
+
+class _KernelStatState extends State<_KernelStat> {
+  int? _memory;
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _read());
+    unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    final c = widget.c;
+    if (c.paused ||
+        desktopWindowHidden.value ||
+        !c.supports('session.memory')) {
+      return;
+    }
+    int? memory;
+    try {
+      memory = await c.api.memory();
+    } on ApiException {
+      // Unknown until the next read: the session may just have changed.
+    }
+    if (mounted) setState(() => _memory = memory);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xray = widget.c.sessionSnapshot?.active?.xrayActive ?? false;
+    return _Stat(
+      Icons.developer_board_rounded,
+      tr('内核'),
+      'mihomo',
+      [
+        if (_memory case final memory?) tr('内存 {0}', [fmtBytes(memory)]),
+        xray ? tr('Xray 运行中') : tr('Xray 未使用'),
+      ].join(' · '),
+    );
+  }
+}
+
 class _Stat extends StatelessWidget {
   const _Stat(this.icon, this.label, this.value, this.detail);
   final IconData icon;

@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
+
+var xrayNodeProtocols = []string{"vless", "vmess", "trojan", "shadowsocks", "socks", "http", "wireguard", "hysteria"}
 
 // parseXrayConfig keeps each proxy outbound of a full Xray config as the
 // node's Xray outbound, and adds a mihomo spec only where converting it
@@ -23,9 +26,7 @@ func parseXrayConfig(items []any, toXray XrayConverter) ([]SubscriptionNode, []s
 			continue
 		}
 		proto := configString(o, "protocol")
-		switch proto {
-		case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "wireguard", "hysteria":
-		default:
+		if !slices.Contains(xrayNodeProtocols, proto) {
 			continue
 		}
 		label := fmt.Sprintf("outbound %d (%s)", i+1, proto)

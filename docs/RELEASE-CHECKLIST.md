@@ -163,6 +163,7 @@ mimoxctl remote pair --role operator --name "test phone"
 - [ ] 网络切换（Wi-Fi ↔ 移动数据）后流量恢复
 - [ ] 分应用代理：允许名单与排除名单
 - [ ] 磁贴与通知开关；普通通知显示当前节点和网速
+- [ ] 流量统计：过了零点后记在新的一天，日期与手机时区一致
 - [ ] 开机后自动连接：开启后重启并解锁，不打开应用即已连接；小米、OPPO、vivo、华为等先在系统设置里允许 MimoX「自启动」；关闭后重启不连接
 - [ ] 进程被杀后重新打开，界面只附着、不重复建 VPN
 - [ ] release APK 签名证书为正式 keystore（`apksigner verify --print-certs`）；用同一 keystore 签名的新版覆盖升级后资料保留

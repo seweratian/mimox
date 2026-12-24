@@ -7,6 +7,8 @@ import 'package:mimox/api/client.dart';
 import 'package:mimox/session/controller.dart';
 import 'package:mimox/settings/dns_page.dart';
 import 'package:mimox/settings/rule_sets_page.dart';
+import 'package:mimox/ui/common.dart' show fmtBytes;
+import 'package:mimox/settings/traffic_days_page.dart';
 import 'package:mimox/session/policy_view.dart';
 import 'package:mimox/home/home_widgets.dart';
 import 'package:mimox/profiles/profiles_page.dart';
@@ -323,6 +325,17 @@ class _SelectionApi implements DaemonApi {
   ];
 
   final updatedSets = <String>[];
+
+  @override
+  Future<TrafficDays> trafficDays() async => TrafficDays.fromJson({
+    'today': '2026-03-01',
+    'days': [
+      {'day': '2026-01-01', 'upload': '9', 'download': '9'},
+      {'day': '2026-02-10', 'upload': '1024', 'download': '1024'},
+      {'day': '2026-02-27', 'upload': '1024', 'download': '1024'},
+      {'day': '2026-03-01', 'upload': '1024', 'download': '2048'},
+    ],
+  });
 
   @override
   Future<List<RuleProvider>> ruleProviders() async => [
@@ -1003,6 +1016,25 @@ void main() {
       expect(api.updatedSets, ['gfw', 'gfw', 'dead']);
       expect(find.textContaining('dead：更新失败'), findsOneWidget);
       expect(find.textContaining('gfw：'), findsNothing);
+    });
+
+    testWidgets('the traffic page sums the days and lists those with any', (
+      tester,
+    ) async {
+      final c = AppController(
+        _SelectionApi(),
+        refreshEvery: const Duration(hours: 1),
+      );
+      addTearDown(c.dispose);
+      await c.start();
+      await tester.pumpWidget(_app(TrafficDaysPage(c)));
+      await tester.pumpAndSettle();
+      String sum(int days) =>
+          tester.widget<Text>(find.byKey(Key('traffic-$days'))).data!;
+      expect([sum(1), sum(7), sum(31)], [3072, 5120, 7168].map(fmtBytes));
+      expect(find.text('3-1'), findsOneWidget);
+      expect(find.text('2-27'), findsOneWidget);
+      expect(find.text('2-28'), findsNothing);
     });
 
     testWidgets('the DNS page asks the running core', (tester) async {

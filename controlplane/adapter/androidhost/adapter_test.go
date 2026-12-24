@@ -184,6 +184,8 @@ func (c *fakeHost) SetMode(_ context.Context, _ string, mode string) error {
 	return nil
 }
 
+func (c *fakeController) Memory(context.Context) (session.Counter, error) { return 0, nil }
+
 func (c *fakeController) TrafficSample(context.Context) (session.TrafficSnapshot, error) {
 	return session.TrafficSnapshot{}, nil
 }

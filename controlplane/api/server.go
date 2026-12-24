@@ -57,6 +57,7 @@ type Server struct {
 	geoBusy           atomic.Bool
 	geo               geoCache
 	nodeLocs          nodeLocationCache
+	trafficLog        trafficLog
 	dnsBusy           atomic.Int32
 	geoFetch          func(context.Context, string, int64) ([]byte, error)
 	scanPrograms      func(context.Context, apps.ScanOptions) (apps.Result, error)

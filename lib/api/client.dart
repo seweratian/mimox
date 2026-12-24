@@ -233,6 +233,11 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   Future<void> closeConnection(String id);
   Future<void> closeAllConnections();
   Future<TrafficSnapshot> traffic();
+
+  /// The bytes the running mihomo process holds; answers after about two
+  /// seconds.
+  Future<int> memory();
+  Future<TrafficDays> trafficDays();
   Future<ManagedSettings> settings();
   Future<ManagedSettings> updateSettings(Map<String, Object?> patch);
 
@@ -895,6 +900,17 @@ class DaemonClient implements DaemonApi {
   @override
   Future<TrafficSnapshot> traffic() async => TrafficSnapshot.fromJson(
     _object(await _json('GET', '/v1/session/traffic'), 'traffic'),
+  );
+
+  @override
+  Future<int> memory() async {
+    final j = _object(await _json('GET', '/v1/session/memory'), 'memory');
+    return int.parse(_counter(j['inUse'], 'inUse'));
+  }
+
+  @override
+  Future<TrafficDays> trafficDays() async => TrafficDays.fromJson(
+    _object(await _json('GET', '/v1/traffic/days'), 'traffic days'),
   );
 
   @override

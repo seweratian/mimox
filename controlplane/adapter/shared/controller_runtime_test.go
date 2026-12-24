@@ -100,6 +100,12 @@ func newMockMihomoMux(t *testing.T, secret string) (*http.ServeMux, *sync.Mutex,
 			flusher.Flush()
 		}
 	})
+	mux.HandleFunc("/memory", func(w http.ResponseWriter, r *http.Request) {
+		if !checkAuth(w, r) {
+			return
+		}
+		_, _ = w.Write([]byte("{\"inuse\":0,\"oslimit\":0}\n{\"inuse\":4096,\"oslimit\":0}\n"))
+	})
 	mode := "rule"
 	mux.HandleFunc("/configs", func(w http.ResponseWriter, r *http.Request) {
 		if !checkAuth(w, r) {
@@ -192,6 +198,10 @@ func assertControllerRuntime(t *testing.T, c Controller, mu *sync.Mutex, closedI
 	}
 	if traffic.Up != 420 || traffic.Down != 0 {
 		t.Fatalf("traffic = (%d, %d), want (420, 0)", traffic.Up, traffic.Down)
+	}
+
+	if inUse, err := c.Memory(ctx); err != nil || inUse != 4096 {
+		t.Fatalf("Memory = %d, %v; want the second frame, 4096", inUse, err)
 	}
 }
 

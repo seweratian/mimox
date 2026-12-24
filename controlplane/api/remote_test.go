@@ -118,6 +118,8 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/session/submit", `{"command":"setSystemProxy"}`, remote.Operator},
 		{"POST", "/v1/session/submit", `{"command":"repairSystemProxy"}`, remote.Operator},
 		{"POST", "/v1/session/delay", `{}`, remote.Operator},
+		{"GET", "/v1/session/memory", "", remote.Readonly},
+		{"GET", "/v1/traffic/days", "", remote.Readonly},
 		{"POST", "/v1/session/mode", `{}`, remote.Operator},
 		{"DELETE", "/v1/session/connections", "", remote.Operator},
 		{"DELETE", "/v1/session/connections/abc", "", remote.Operator},

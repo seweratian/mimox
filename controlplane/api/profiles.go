@@ -39,6 +39,7 @@ type profileListView struct {
 	InfoDownload  *ID     `json:"infoDownload"`
 	InfoTotal     *ID     `json:"infoTotal"`
 	InfoExpire    *ID     `json:"infoExpire"`
+	WebPage       *string `json:"webPage,omitempty"`
 	LastUpdatedAt *ID     `json:"lastUpdatedAt"`
 	LastError     string  `json:"lastError,omitempty"`
 	PrimaryGroup  *string `json:"primaryGroup,omitempty"`
@@ -61,7 +62,7 @@ func (s *Server) profiles(w http.ResponseWriter, r *http.Request) {
 		out = append(out, profileListView{
 			Profile: profileView(p.Profile), NodeCount: ID(p.NodeCount),
 			InfoUpload: wireID(p.InfoUpload), InfoDownload: wireID(p.InfoDownload), InfoTotal: wireID(p.InfoTotal),
-			InfoExpire: wireID(p.InfoExpire), LastUpdatedAt: wireID(p.LastUpdatedAt), LastError: p.LastError,
+			InfoExpire: wireID(p.InfoExpire), WebPage: p.WebPage, LastUpdatedAt: wireID(p.LastUpdatedAt), LastError: p.LastError,
 			PrimaryGroup: p.PrimaryGroup, SoloNode: wireID(p.SoloNode),
 		})
 	}

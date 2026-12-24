@@ -526,6 +526,35 @@ class ModeResult {
   final String mode;
 }
 
+/// What went through the engine by day, for the last month.
+class TrafficDays {
+  TrafficDays.fromJson(Map<String, dynamic> j)
+    : today = _day(j['today']),
+      days = {
+        for (final d in _list(j['days']).map((d) => _object(d, 'day')))
+          _day(d['day']): (
+            up: int.parse(_counter(d['upload'], 'upload')),
+            down: int.parse(_counter(d['download'], 'download')),
+          ),
+      };
+
+  static DateTime _day(Object? date) => DateTime.parse('${_string(date)}T00Z');
+
+  /// The current day where the daemon runs. Days are dates in UTC, so that
+  /// no clock change shifts them.
+  final DateTime today;
+
+  /// The days with traffic.
+  final Map<DateTime, ({int up, int down})> days;
+
+  /// The last [count] days up to today, today first.
+  List<({DateTime day, int up, int down})> last(int count) => [
+    for (var i = 0; i < count; i++)
+      if (today.subtract(Duration(days: i)) case final day)
+        (day: day, up: days[day]?.up ?? 0, down: days[day]?.down ?? 0),
+  ];
+}
+
 class TrafficSnapshot {
   const TrafficSnapshot({this.up = '0', this.down = '0'});
 

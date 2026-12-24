@@ -144,9 +144,10 @@ func (s *Server) previewOwnNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := struct {
-		Nodes  []importPreviewNode `json:"nodes"`
-		Failed []string            `json:"failed"`
-	}{make([]importPreviewNode, len(nodes)), append([]string{}, failed...)}
+		Nodes   []importPreviewNode `json:"nodes"`
+		Failed  []string            `json:"failed"`
+		Ignored []string            `json:"ignored,omitempty"`
+	}{make([]importPreviewNode, len(nodes)), append([]string{}, failed...), catalog.IgnoredImport(req.Content)}
 	for i, n := range nodes {
 		out.Nodes[i] = importPreviewNode{n.Name, n.Type, duplicates[i], n.NeedsReview}
 	}

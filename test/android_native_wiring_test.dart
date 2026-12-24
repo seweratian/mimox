@@ -11,6 +11,7 @@ import 'package:mimox/l10n/l10n.dart';
 import 'package:mimox/ui/theme.dart';
 import 'package:mimox/ui/widgets.dart' show ambientMotionEnabled;
 import 'package:mimox/platform/android_platform.dart';
+import 'package:mimox/platform/open_link.dart';
 import 'package:mimox/settings/android_settings.dart';
 import 'package:mimox/platform/android_ui_host.dart';
 import 'package:mimox/settings/android_vpn_page.dart' show looksChinese;
@@ -89,6 +90,12 @@ class _Platform implements AndroidPlatform {
   @override
   Future<bool> openVpnSettings() async {
     calls.add('openVpnSettings');
+    return true;
+  }
+
+  @override
+  Future<bool> openLink(String url) async {
+    calls.add(url);
     return true;
   }
 
@@ -291,6 +298,22 @@ void main() {
       await tester.pump();
       expect(find.text(tr('这个设置在下次连接时生效')), findsOneWidget);
       expect(find.widgetWithText(SnackBarAction, tr('重新连接')), findsOneWidget);
+    });
+
+    test('only web pages are opened', () async {
+      final p = _Platform();
+      AndroidPlatform.current = p;
+      addTearDown(() => AndroidPlatform.current = null);
+      expect(await openLink('https://panel.invalid/user'), isTrue);
+      for (final bad in [
+        'javascript:alert(1)',
+        'file:///x',
+        'intent://x',
+        '',
+      ]) {
+        expect(await openLink(bad), isFalse, reason: bad);
+      }
+      expect(p.calls, ['https://panel.invalid/user']);
     });
 
     testWidgets('connecting at boot is a choice that needs no reconnect', (

@@ -20,6 +20,7 @@ import '../ui/widgets.dart';
 import 'connections_page.dart';
 import 'logs_page.dart';
 import 'rule_sets_page.dart';
+import 'traffic_days_page.dart';
 
 bool hasTools(AppController c) => [
   'system.versions',
@@ -141,7 +142,11 @@ class _ToolsState extends State<ToolsPage> {
       body: AdaptiveListView(
         padding: const EdgeInsets.only(top: 8, bottom: 24),
         children: [
-          if (c.supports('session.connections') || c.supports('session.logs'))
+          if ([
+            'session.connections',
+            'traffic.days',
+            'session.logs',
+          ].any(c.supports))
             SettingsGroup(
               title: tr('监控'),
               children: [
@@ -152,6 +157,14 @@ class _ToolsState extends State<ToolsPage> {
                     tr('连接列表'),
                     tr('每个连接命中的规则和实际出口'),
                     connections,
+                  ),
+                if (c.supports('traffic.days'))
+                  tile(
+                    Icons.bar_chart_rounded,
+                    Mimo.cyan,
+                    tr('流量统计'),
+                    tr('最近一个月每天用了多少流量'),
+                    () => push(context, TrafficDaysPage(c)),
                   ),
                 if (c.supports('session.logs'))
                   tile(

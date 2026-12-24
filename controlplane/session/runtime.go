@@ -144,6 +144,12 @@ type TrafficSnapshot struct {
 	Down         Counter `json:"down"`
 }
 
+// MemorySnapshot is what the mihomo process holds in memory, in bytes.
+type MemorySnapshot struct {
+	DeploymentID string  `json:"deploymentId"`
+	InUse        Counter `json:"inUse"`
+}
+
 // ActiveDeployment returns the last confirmed active view without disk or
 // adapter I/O. It is safe to sample inside a catalog transaction.
 func (c *Coordinator) ActiveDeployment() *DeploymentView {

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -735,6 +736,9 @@ class MainActivity : FlutterActivity() {
             "openAutostart" -> result.success(openAutostart())
             "vpnSettings" -> result.success(
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }.isSuccess,
+            )
+            "openLink" -> result.success(
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String))) }.isSuccess,
             )
             "exitUiKeepCore" -> result.success(exitUiKeepCore())
             "systemAccent" -> result.success(systemAccent())

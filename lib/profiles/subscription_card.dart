@@ -5,8 +5,9 @@ import '../api/errors.dart';
 import '../l10n/l10n.dart';
 import '../nodes/node_actions.dart';
 import '../nodes/node_list.dart';
+import '../platform/open_link.dart';
 import '../session/controller.dart';
-import '../ui/common.dart' show Tag, fmtBytes, fmtTime;
+import '../ui/common.dart' show Tag, fmtBytes, fmtTime, snack;
 import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, menuEntry;
 import 'profile_cards.dart';
@@ -160,6 +161,13 @@ class SubscriptionCard extends StatelessWidget {
                         Icons.code_rounded,
                         tr('编辑源文件'),
                       ),
+                    if (p.webPage case final page?)
+                      menuEntry(
+                        key: Key('profile-website-${p.id}'),
+                        () => _openWebsite(context, page),
+                        Icons.open_in_new_rounded,
+                        tr('打开官网'),
+                      ),
                     if (!local && c.allows('profile.refresh'))
                       menuEntry(onRefresh, Icons.refresh_rounded, tr('立即更新')),
                     menuEntry(
@@ -307,6 +315,11 @@ class SubscriptionCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _openWebsite(BuildContext context, String page) async {
+  if (await openLink(page) || !context.mounted) return;
+  snack(context, tr('打不开浏览器，官网地址：{0}', [page]));
 }
 
 String _date(DateTime d) =>

@@ -98,6 +98,8 @@ func Start(opts Options, configYAML []byte) error {
 	}
 	activeWGs = installWireGuardDualStack(cfg, configYAML)
 	applyManaged(cfg, opts)
+	// Totals are of one run, as in a mihomo process of its own.
+	statistic.DefaultManager.ResetStatistic()
 	current, running = opts, true
 	return applyWithTun(cfg, func() { hub.ApplyConfig(cfg) })
 }

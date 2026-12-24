@@ -71,6 +71,7 @@ func startControlPlane(dataDir string, bridge androidhost.HostBridge, epoch uint
 	var tasks sync.WaitGroup
 	tasks.Go(func() { _ = server.Serve(listener) }) // ends with StopServer below
 	tasks.Go(func() { home.RefreshSubscriptions(requestCtx, product, func(error) {}) })
+	tasks.Go(func() { home.CountTraffic(requestCtx, product, func(error) {}) })
 	return &controlPlane{adapter: adapter, coord: coordinator, stop: func(ctx context.Context) error {
 		// Stop serving and refreshing, then release the VPN through the
 		// coordinator before closing the catalog and the data directory lock.

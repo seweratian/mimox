@@ -16,7 +16,7 @@ var revisionTables = []string{
 }
 
 var volatileColumns = map[string][]string{
-	"profiles": {"last_updated_at", "last_error", "info_upload", "info_download", "info_total", "info_expire", "sort_order"},
+	"profiles": {"last_updated_at", "last_error", "info_upload", "info_download", "info_total", "info_expire", "web_page_url", "sort_order"},
 }
 
 // Revision hashes every row but its volatile columns, and the node ID allocator.

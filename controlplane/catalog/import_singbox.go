@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var singboxNodeTypes = []string{"vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "wireguard", "socks", "http"}
 
 // parseSingboxConfig converts the proxy outbounds (and WireGuard
 // endpoints) of a sing-box config into native nodes. Selectors, direct,
@@ -23,9 +26,7 @@ func parseSingboxConfig(items []any) ([]SubscriptionNode, []string) {
 			continue
 		}
 		kind := strings.ToLower(strings.TrimSpace(configString(o, "type")))
-		switch kind {
-		case "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "wireguard", "socks", "http":
-		default:
+		if !slices.Contains(singboxNodeTypes, kind) {
 			continue
 		}
 		tag := strings.TrimSpace(configString(o, "tag"))
