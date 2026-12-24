@@ -498,18 +498,13 @@ void main() {
       expect(c.primaryGroupStatus, 'missing');
       expect(c.primaryGroup, isNull);
 
-      var proxiesOpened = false;
       await tester.pumpWidget(
         _app(
           Scaffold(
             body: Builder(
               builder: (context) => FilledButton(
                 key: const Key('open-missing'),
-                onPressed: () => showPrimaryGroupPicker(
-                  context,
-                  c,
-                  onOpenProxies: () => proxiesOpened = true,
-                ),
+                onPressed: () => showPrimaryGroupPicker(context, c),
                 child: const Text('open'),
               ),
             ),
@@ -522,7 +517,6 @@ void main() {
 
       expect(find.text('原首页控制组「已删除主组」在当前配置中不存在，请重新选择或恢复自动。'), findsOneWidget);
       expect(find.byKey(const Key('clear-primary-group')), findsOneWidget);
-      expect(find.byKey(const Key('open-proxies-from-picker')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('clear-primary-group')));
       await tester.pumpAndSettle();
@@ -530,7 +524,7 @@ void main() {
       expect(api.updatedPatches.last, {'primaryGroup': null});
       expect(c.primaryGroupStatus, 'unset');
 
-      // Test invalid_type notice and open proxies button.
+      // Test invalid_type notice.
       api
         ..savedPrimaryGroup = '日本自动'
         ..previewPrimaryGroup = '日本自动'
@@ -545,9 +539,6 @@ void main() {
         find.text('原首页控制组「日本自动」已不再是手动选择组（Selector），请重新选择。'),
         findsOneWidget,
       );
-      await tester.tap(find.byKey(const Key('open-proxies-from-picker')));
-      await tester.pumpAndSettle();
-      expect(proxiesOpened, isTrue);
     },
   );
 
@@ -642,7 +633,7 @@ void main() {
           Scaffold(
             body: Builder(
               builder: (context) => FilledButton(
-                key: const Key('open-plan-a'),
+                key: const Key('open-node-picker'),
                 onPressed: () => showNodePicker(context, c),
                 child: const Text('open'),
               ),
@@ -651,7 +642,7 @@ void main() {
         ),
       );
 
-      await tester.tap(find.byKey(const Key('open-plan-a')));
+      await tester.tap(find.byKey(const Key('open-node-picker')));
       await tester.pumpAndSettle();
 
       // Shows live state badge and direct members ONLY (nested 新加坡 01 / 日本 01 not shown at root).
@@ -706,7 +697,7 @@ void main() {
       await tester.tap(find.text('香港 01'));
       await tester.pumpAndSettle();
       expect(api.selectedCalls.last, ('手动切换', '香港 01'));
-      expect(find.byKey(const Key('plan-a-node-picker')), findsNothing);
+      expect(find.byKey(const Key('node-picker')), findsNothing);
     },
   );
 

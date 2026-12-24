@@ -48,21 +48,14 @@ object ControlPlaneBridge {
     fun stop(): BridgeResult = call { nativeStop() }
 
     /**
-     * The system revoked VPN consent (VpnService.onRevoke). Goes ahead of any
-     * command. [epoch] is what VpnGate.revoke returned; Go refuses an older one.
-     */
-    fun notifyVpnRevoked(epoch: Long): BridgeResult = call { nativeNotifyVpnRevoked(epoch) }
-
-    /**
      * Consent changed: [VpnGrant.GRANTED] after VpnService.prepare succeeded, or
-     * REVOKED, under the [epoch] VpnGate.grant or revoke returned.
+     * REVOKED (VpnService.onRevoke), which goes ahead of any command. [epoch] is
+     * what VpnGate.grant or revoke returned; Go refuses an older one.
      */
     fun notifyVpnState(grant: VpnGrant, epoch: Long): BridgeResult = call { nativeNotifyVpnState(grant.wire, epoch) }
 
     /** Submits a clean session stop through the Go coordinator (e.g. Quick Settings tile tap). */
     fun requestStop(): BridgeResult = call { nativeRequestStop() }
-
-    fun version(): String? = if (loadFailure == null) runCatching { nativeVersion() }.getOrNull() else null
 
     private inline fun call(native: () -> String?): BridgeResult {
         loadFailure?.let { return BridgeResult.Unavailable(it) }
@@ -82,8 +75,6 @@ object ControlPlaneBridge {
 
     private external fun nativeStart(dataDir: String, host: Host, epoch: Long): String?
     private external fun nativeStop(): String?
-    private external fun nativeNotifyVpnRevoked(epoch: Long): String?
     private external fun nativeNotifyVpnState(state: String, epoch: Long): String?
     private external fun nativeRequestStop(): String?
-    private external fun nativeVersion(): String?
 }

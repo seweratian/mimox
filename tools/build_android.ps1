@@ -3,7 +3,7 @@
 # loudly.
 #
 # Usage:
-#   pwsh tools/build_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-Version dev] [-SkipApk] [-Release]
+#   pwsh tools/build_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-SkipApk] [-Release]
 #
 # -Release builds app-release.apk and individual ARM APKs for exactly the requested ABIs, signed with
 # the keystore from android/key.properties or the MIMOX_KEYSTORE_* variables
@@ -18,7 +18,6 @@ param(
     [string]$NdkDir = '',
     [ValidateRange(26, 99)]
     [int]$MinSdk = 26,
-    [string]$Version = 'dev',
     [switch]$SkipApk,
     [switch]$Release
 )
@@ -30,7 +29,7 @@ $controlPlaneBuild = Join-Path $root 'controlplane/build_android.ps1'
 $jniLibs = Join-Path $root 'build/daemon/android/jniLibs'
 $mainJniLibs = Join-Path $root 'android/app/src/main/jniLibs'
 
-# 1. Verify legacy native libraries exist for every requested ABI so we never
+# 1. Verify the native libraries exist for every requested ABI so we never
 # silently package an incomplete APK.
 $missing = [System.Collections.Generic.List[string]]::new()
 foreach ($abi in $Abis) {
@@ -52,10 +51,9 @@ if ($missing.Count -gt 0) {
 # 2. Build libmimox_controlplane.so into build/daemon/android/jniLibs/<abi>.
 Write-Host "==> Building libmimox_controlplane.so for: $($Abis -join ', ')"
 $buildArgs = @{
-    Abis    = $Abis
-    MinSdk  = $MinSdk
-    OutDir  = $jniLibs
-    Version = $Version
+    Abis   = $Abis
+    MinSdk = $MinSdk
+    OutDir = $jniLibs
 }
 if ($NdkDir) {
     $buildArgs['NdkDir'] = $NdkDir

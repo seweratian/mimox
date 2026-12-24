@@ -137,10 +137,6 @@ class _Api implements DaemonApi {
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
-  Future<List<SessionSnapshot>> watch(String instanceId, String after) async =>
-      const [];
-
-  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');
 }

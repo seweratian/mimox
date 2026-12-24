@@ -189,7 +189,7 @@ static void *dispatch_host(void *arg) {
     return NULL;
 }
 
-char *mimox_v3_host_call(const char *op, const char *request) {
+char *mimox_host_call(const char *op, const char *request) {
     struct host_call call = {op, request, NULL};
     pthread_t thread;
     if (pthread_create(&thread, NULL, dispatch_host, &call) != 0) return NULL;
@@ -242,10 +242,6 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStop)(JNIEnv *env, jobject thiz) {
     return take_utf8(env, err);
 }
 
-JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnRevoked)(JNIEnv *env, jobject thiz, jlong epoch) {
-    return take_utf8(env, mimoxNotifyVpnRevoked((int64_t)epoch));
-}
-
 JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnState)(JNIEnv *env, jobject thiz, jstring state, jlong epoch) {
     char *s = jstring_to_utf8(env, state);
     if (s == NULL) return utf8_to_jstring(env, "invalid VPN state");
@@ -256,8 +252,4 @@ JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnState)(JNIEnv *env, jobject thiz
 
 JNIEXPORT jstring JNICALL NATIVE(nativeRequestStop)(JNIEnv *env, jobject thiz) {
     return take_utf8(env, mimoxRequestStop());
-}
-
-JNIEXPORT jstring JNICALL NATIVE(nativeVersion)(JNIEnv *env, jobject thiz) {
-    return take_utf8(env, mimoxVersion());
 }

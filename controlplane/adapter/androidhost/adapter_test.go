@@ -263,7 +263,7 @@ func reopenHarness(t *testing.T, host *fakeHost, saved session.State) *harness {
 	candidate := testCandidate(t)
 	coord, err := session.Open(t.Context(), store, a,
 		func(context.Context) (int64, error) { return 1, nil },
-		func(context.Context, int64) (session.Candidate, error) { return candidate, nil }, nopPersister{}, a.Capture())
+		func(context.Context, int64) (session.Candidate, error) { return candidate, nil }, nopPersister{}, a.Capture(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

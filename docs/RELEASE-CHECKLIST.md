@@ -128,7 +128,6 @@ mimoxctl remote pair --role operator --name "test phone"
 ## 3. 升级与回退
 
 - **`mimox-svc` 必须升级到 v6。** MimoX 遇到其他版本一律报 `ProtocolMismatch`，不启动 TUN 或进程代理。安装新版后在概览页确认“服务状态：已连接（协议 v6）”。
-- **升级前的运行。** 旧回执没有 `run_id`；升级时若 TUN 正在运行，MimoX 报 `OwnershipUnverified`，且不会停止它。先在旧版里断开，或在升级后手动停一次服务。
 - **应急回退。** 源码已不含旧 UI，回退只能安装上一版（1.0.x）安装包或 APK。v6 服务拒绝不带 `expected_run_id` 的命令，而旧 UI 不发这个字段：回退后只能用系统代理；需要 TUN 或进程代理时，必须同时重装旧版 `mimox-svc`。
 - **Android 签名切换。** 1.0.x 用 debug 签名，3.0.0 起用正式 keystore，签名不同无法覆盖安装：首次升级须先卸载旧版（应用数据随之清除，先在旧版导出备份）。此后的版本用同一 keystore 覆盖升级。
 - **资料。** MimoX 使用独立的 `<应用数据>/v3`。首次启动不探测旧数据库，用户可主动导入资料或恢复备份。

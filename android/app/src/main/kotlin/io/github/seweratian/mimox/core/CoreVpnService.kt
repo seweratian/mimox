@@ -245,16 +245,6 @@ class CoreVpnService : VpnService() {
         }
     }
 
-    /** Must run on [worker]. */
-    private fun stopControlPlaneOnWorker() {
-        if (!controlPlaneStarted) return
-        controlPlaneStarted = false
-        val res = ControlPlaneBridge.stop()
-        if (res !is BridgeResult.Ok) {
-            Log.w(TAG, "control plane stop: $res")
-        }
-    }
-
     override fun onBind(intent: Intent?): IBinder? =
         if (intent?.action == CoreProtocol.ACTION_BIND_STATE) messenger.binder else super.onBind(intent)
 
@@ -265,16 +255,6 @@ class CoreVpnService : VpnService() {
                     val err = ensureControlPlaneOnWorker()
                     if (err != null) Log.w(TAG, "control plane start: $err")
                 }
-            }
-            CoreProtocol.ACTION_VPN_GRANTED -> {
-                val epoch = getOrCreateHost().onGranted()
-                worker.execute {
-                    val err = notifyVpnGrantedOnWorker(epoch)
-                    if (err != null) Log.w(TAG, "notifyVpnState(GRANTED): $err")
-                }
-            }
-            CoreProtocol.ACTION_STOP_CONTROL_PLANE -> {
-                worker.execute { stopControlPlaneOnWorker() }
             }
             CoreProtocol.ACTION_CONNECT -> connect()
             CoreProtocol.ACTION_STOP -> requestStop()
@@ -305,9 +285,9 @@ class CoreVpnService : VpnService() {
             worker.execute {
                 runCatching { host?.stop() }
                 if (controlPlaneStarted) {
-                    val res = ControlPlaneBridge.notifyVpnRevoked(epoch)
+                    val res = ControlPlaneBridge.notifyVpnState(VpnGrant.REVOKED, epoch)
                     if (res !is BridgeResult.Ok) {
-                        Log.w(TAG, "notifyVpnRevoked: $res")
+                        Log.w(TAG, "notifyVpnState(REVOKED): $res")
                     }
                 }
             }

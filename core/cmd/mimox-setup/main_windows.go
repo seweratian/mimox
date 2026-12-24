@@ -761,8 +761,8 @@ func waitClosed(dir string) error {
 }
 
 // runningFrom lists processes whose image is inside dir: the app and
-// everything it starts from there (mimoxd, mihomo, xray, the old
-// mimox-core), whatever their names.
+// everything it starts from there (mimoxd, mihomo, xray),
+// whatever their names.
 func runningFrom(dir string) []uint32 {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {

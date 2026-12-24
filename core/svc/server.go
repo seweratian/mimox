@@ -67,7 +67,7 @@ type Response struct {
 	// RunID names the running TUN or process proxy: a fresh random value
 	// on every successful start or proxify, empty when nothing runs. A
 	// client proves it still owns the run by comparing it with the one its
-	// own command got back. Older services leave it out.
+	// own command got back.
 	RunID string `json:"run_id,omitempty"`
 	// CorePort is the upstream SOCKS port of the current run (never the
 	// account or password).

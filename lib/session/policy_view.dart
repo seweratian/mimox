@@ -191,7 +191,7 @@ extension PolicyView on AppController {
     return out;
   }
 
-  /// True when tapping the home exit control should open either the Plan A
+  /// True when tapping the home exit control should open either the
   /// direct-member picker or the primary-group binding picker.
   bool get canOpenHomePicker =>
       homeMembers.isNotEmpty ||

@@ -374,7 +374,7 @@ func compose(s catalog.Snapshot, m ManagedSettings, anyEngine bool) input {
 		in.nodes = append(in.nodes, build(n))
 	}
 	for start := 0; start < len(in.nodes); {
-		// Gather a whole frontier before adding any matches, as ProfileRepo does.
+		// Gather a whole frontier before adding any matches.
 		wanted := []string{}
 		seen := map[string]bool{}
 		for _, n := range in.nodes[start:] {

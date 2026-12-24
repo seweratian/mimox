@@ -63,7 +63,7 @@ func (h *Home) Close() error {
 // OpenSession recovers the session the directory records. privileged may be
 // nil.
 func (h *Home) OpenSession(ctx context.Context, engine session.EngineAdapter, capture session.CaptureAdapter, privileged session.PrivilegedAdapter) (*session.Coordinator, error) {
-	return session.OpenWithPrivileged(ctx, statefile.New(filepath.Join(h.Dir(), "session", "state.json")), engine, h.Store.Epoch,
+	return session.Open(ctx, statefile.New(filepath.Join(h.Dir(), "session", "state.json")), engine, h.Store.Epoch,
 		func(ctx context.Context, id int64) (session.Candidate, error) {
 			return h.Settings.Plan(ctx, h.Store, id)
 		},

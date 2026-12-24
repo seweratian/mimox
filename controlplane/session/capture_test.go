@@ -132,7 +132,7 @@ func openWithCapture(t *testing.T, j *memoryJournal, engine EngineAdapter, captu
 		func(ctx context.Context, id int64) (Candidate, error) {
 			name := map[int64]string{1: "A", 2: "B", 3: "C"}[id]
 			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
-		}, &fakePersister{}, capture)
+		}, &fakePersister{}, capture, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestShutdownReleasesSystemProxyBeforeEngine(t *testing.T) {
 	j, inner, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
 	var epoch atomic.Int64
 	c, err := Open(t.Context(), j, &orderedEngine{inner: inner, events: &events}, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
-		func(ctx context.Context, id int64) (Candidate, error) { return Candidate{PlanID: "A"}, ctx.Err() }, &fakePersister{}, capture)
+		func(ctx context.Context, id int64) (Candidate, error) { return Candidate{PlanID: "A"}, ctx.Err() }, &fakePersister{}, capture, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

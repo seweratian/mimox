@@ -28,7 +28,7 @@ func openPersistenceServer(t *testing.T) (*Server, *catalog.Store) {
 	}
 	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{groups: map[string][]string{"Main": {"Alpha", "Beta", "Backup", "DIRECT"}, "Backup": {"Beta", "Alpha"}}}, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
 		return settings.Plan(ctx, store, id)
-	}, NewSelectionPersister(store))
+	}, NewSelectionPersister(store), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

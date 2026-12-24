@@ -96,7 +96,7 @@ func (r *reconnectRig) open() *session.Coordinator {
 	c, err := session.Open(r.t.Context(), statefile.New(filepath.Join(r.dir, "session", "state.json")), r.engine,
 		r.store.Epoch, func(_ context.Context, id int64) (session.Candidate, error) {
 			return session.Candidate{PlanID: "plan", Selections: map[string]session.SelectionIntent{}}, nil
-		}, nopPersister{})
+		}, nopPersister{}, nil, nil, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}

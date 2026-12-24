@@ -148,12 +148,12 @@ class _Api implements DaemonApi {
   @override
   Future<ModeResult> setMode(String m) async {
     mode = m;
-    return ModeResult(mode: m, appliedLive: true);
+    return ModeResult(mode: m);
   }
 
   @override
   Future<TrafficSnapshot> traffic() async =>
-      const TrafficSnapshot(deploymentId: 'd1', up: '1024', down: '2048');
+      const TrafficSnapshot(up: '1024', down: '2048');
 
   @override
   Future<int> delay(String name, {String url = '', int timeoutMs = 0}) async {

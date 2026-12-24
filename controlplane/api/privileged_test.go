@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -117,7 +118,7 @@ func TestAPIPrivilegedCommandsAndCredentialIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	priv := &stubPrivAdapter{}
-	coord, err := session.OpenWithPrivileged(
+	coord, err := session.Open(
 		t.Context(),
 		statefile.New(filepath.Join(dir, "session.json")),
 		&secretPrivEngine{},
@@ -176,7 +177,7 @@ func TestAPIPrivilegedCommandsAndCredentialIsolation(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		res := doPrivRequest(t, srv, http.MethodPost, "/v1/session/result", ResultRequest{
+		res := doPrivRequest(t, srv, http.MethodPost, "/v1/session/result", wire.ResultRequest{
 			ClientID: "cli", RequestID: "r1", CatalogEpoch: session.Counter(epoch),
 		})
 		if strings.Contains(res.Body.String(), `"Succeeded"`) {

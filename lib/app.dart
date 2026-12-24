@@ -60,7 +60,7 @@ class MimoApp extends StatefulWidget {
   /// an app cannot start one as a child process).
   final bool attachOnly;
 
-  /// Optional platform bridge override (defaults to `MethodChannelV3HostBridge`
+  /// Optional platform bridge override (defaults to `MethodChannelHostBridge`
   /// when running in attach-only mode on Android; null on desktop).
   final HostBridge? hostBridge;
 
@@ -172,8 +172,8 @@ class _MimoAppState extends State<MimoApp> {
     widget.args.forEach(_links.add);
     final links =
         widget.linkSource ??
-        (MethodChannelV3LinkSource.supported
-            ? const MethodChannelV3LinkSource()
+        (MethodChannelLinkSource.supported
+            ? const MethodChannelLinkSource()
             : null);
     unawaited(
       links
@@ -304,7 +304,7 @@ class _MimoAppState extends State<MimoApp> {
   HostBridge? get _hostBridge =>
       widget.hostBridge ??
       (widget.attachOnly && Platform.isAndroid
-          ? const MethodChannelV3HostBridge()
+          ? const MethodChannelHostBridge()
           : null);
 
   Future<void> _showDaemonReady() async {

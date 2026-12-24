@@ -204,7 +204,7 @@ func TestDeletingTheRunningSoloNodeIsProfileInUse(t *testing.T) {
 	call(t, s, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": created.LibraryID, "soloNode": created.NodeID}, http.StatusOK, nil)
 	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{}, store.Epoch, func(context.Context, int64) (session.Candidate, error) {
 		return session.Candidate{PlanID: "fixture"}, nil
-	}, NewSelectionPersister(store))
+	}, NewSelectionPersister(store), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

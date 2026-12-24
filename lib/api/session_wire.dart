@@ -157,12 +157,10 @@ class ChainDnsEntry {
 class SessionFault {
   SessionFault.fromJson(Map<String, dynamic> j)
     : code = _string(j['code']),
-      stage = _string(j['stage']),
       message = _string(j['message']),
       reason = _string(j['reason']);
 
   final String code;
-  final String stage;
   final String message;
   final String reason;
 
@@ -234,10 +232,7 @@ class SelectionWarning {
     : group = _string(j['group']),
       member = _string(j['member']),
       code = _string(j['code']),
-      reason = _string(j['reason']),
-      pendingProviders = _list(j['pendingProviders'])
-          .whereType<String>()
-          .toList();
+      reason = _string(j['reason']);
 
   final String group;
   final String member;
@@ -245,9 +240,6 @@ class SelectionWarning {
   /// SelectionStale, ProviderFailed or PreferredNodeUnapplied.
   final String code;
   final String reason;
-
-  /// `kind:name` keys of the providers the choice waits for.
-  final List<String> pendingProviders;
 
   /// A manual provider update may still apply this choice.
   bool get waitsForProvider => code == 'ProviderFailed';
@@ -296,9 +288,7 @@ class DnsAnswer {
 
 class CommandReceipt {
   CommandReceipt.fromJson(Map<String, dynamic> j)
-    : clientId = _string(j['clientId']),
-      requestId = _string(j['requestId']),
-      command = _string(j['command']),
+    : command = _string(j['command']),
       status = _string(j['status']),
       generation = _counter(j['generation'], 'generation'),
       catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
@@ -316,8 +306,6 @@ class CommandReceipt {
           : null,
       changed = _list(j['changed']).whereType<String>().toList();
 
-  final String clientId;
-  final String requestId;
   final String command;
 
   /// Accepted, Succeeded or Failed.
@@ -340,9 +328,7 @@ class CommandReceipt {
 
 class SessionSnapshot {
   SessionSnapshot.fromJson(Map<String, dynamic> j)
-    : instanceId = _string(j['instanceId']),
-      eventSeq = _counter(j['eventSeq'], 'eventSeq'),
-      generation = _counter(j['generation'], 'generation'),
+    : generation = _counter(j['generation'], 'generation'),
       catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
       status = _string(j['status']),
       active = j['active'] is Map<String, dynamic>
@@ -363,8 +349,6 @@ class SessionSnapshot {
           ? ResourceState.fromJson((j['resources'] as Map)['privileged'])
           : null;
 
-  final String instanceId;
-  final String eventSeq;
   final String generation;
   final String catalogEpoch;
 
@@ -513,22 +497,19 @@ class EngineConnection {
 
 class ConnectionsSnapshot {
   const ConnectionsSnapshot({
-    this.deploymentId = '',
     this.uploadTotal = '0',
     this.downloadTotal = '0',
     this.connections = const [],
   });
 
   ConnectionsSnapshot.fromJson(Map<String, dynamic> j)
-    : deploymentId = _string(j['deploymentId']),
-      uploadTotal = _counter(j['uploadTotal'] ?? '0', 'uploadTotal'),
+    : uploadTotal = _counter(j['uploadTotal'] ?? '0', 'uploadTotal'),
       downloadTotal = _counter(j['downloadTotal'] ?? '0', 'downloadTotal'),
       connections = [
         for (final c in _list(j['connections']))
           EngineConnection.fromJson(_object(c, 'connection')),
       ];
 
-  final String deploymentId;
   final String uploadTotal;
   final String downloadTotal;
   final List<EngineConnection> connections;
@@ -537,31 +518,22 @@ class ConnectionsSnapshot {
   int get downloadTotalBytes => int.tryParse(downloadTotal) ?? 0;
 }
 
-/// The saved run mode and whether the running session switched to it.
+/// The saved run mode.
 class ModeResult {
-  const ModeResult({required this.mode, this.appliedLive = false});
+  const ModeResult({required this.mode});
 
-  ModeResult.fromJson(Map<String, dynamic> j)
-    : mode = _string(j['mode']),
-      appliedLive = j['appliedLive'] == true;
+  ModeResult.fromJson(Map<String, dynamic> j) : mode = _string(j['mode']);
 
   final String mode;
-  final bool appliedLive;
 }
 
 class TrafficSnapshot {
-  const TrafficSnapshot({
-    this.deploymentId = '',
-    this.up = '0',
-    this.down = '0',
-  });
+  const TrafficSnapshot({this.up = '0', this.down = '0'});
 
   TrafficSnapshot.fromJson(Map<String, dynamic> j)
-    : deploymentId = _string(j['deploymentId']),
-      up = _counter(j['up'] ?? '0', 'up'),
+    : up = _counter(j['up'] ?? '0', 'up'),
       down = _counter(j['down'] ?? '0', 'down');
 
-  final String deploymentId;
   final String up;
   final String down;
 

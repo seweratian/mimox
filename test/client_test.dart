@@ -341,7 +341,7 @@ void main() {
     await expectLater(
       client.deleteProfile('1'),
       throwsA(
-        isA<ApiException>().having((e) => e.profileInUse, 'in use', isTrue),
+        isA<ApiException>().having((e) => e.code, 'code', 'ProfileInUse'),
       ),
     );
   });
@@ -362,7 +362,6 @@ void main() {
             );
       final result = await client.setMode('global');
       expect(result.mode, 'global');
-      expect(result.appliedLive, isTrue);
       expect(daemon.requests['/v1/session/mode']!.single, {'mode': 'global'});
       await expectLater(
         client.setMode('direct'),
@@ -388,7 +387,7 @@ void main() {
     await expectLater(
       wrong.hello(),
       throwsA(
-        isA<ApiException>().having((e) => e.unauthorized, 'auth', isTrue),
+        isA<ApiException>().having((e) => e.code, 'code', 'Unauthorized'),
       ),
     );
   });
@@ -730,7 +729,7 @@ void main() {
       try {
         await client.deleteNode(big);
       } on ApiException catch (e) {
-        expect(e.profileInUse, isTrue);
+        expect(e.code, 'ProfileInUse');
         rethrow;
       }
     });

@@ -1,5 +1,5 @@
 #version 460 core
-// Earth mode globe (docs/M3.2.md R2): orthographic sphere lit by the real
+// Earth mode globe: orthographic sphere lit by the real
 // sun over NASA imagery — Blue Marble surface, Black Marble city lights —
 // plus a cloud layer, ocean depth tint, sun glint and an atmosphere rim.
 

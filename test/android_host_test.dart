@@ -50,11 +50,11 @@ Map<String, dynamic> _snapshot(String status) => {
   },
 };
 
-class _FakeV3Api implements DaemonApi {
+class _FakeApi implements DaemonApi {
   @override
   set catalogEpoch(String? value) {}
 
-  _FakeV3Api(this.snapshot);
+  _FakeApi(this.snapshot);
 
   Map<String, dynamic> snapshot;
   final submitted = <(String, Map<String, dynamic>)>[];
@@ -151,7 +151,7 @@ void main() {
   });
 
   test(
-    'MethodChannelV3HostBridge maps ensureControlPlane and prepareVpn',
+    'MethodChannelHostBridge maps ensureControlPlane and prepareVpn',
     () async {
       final calls = <String>[];
       var grant = true;
@@ -168,7 +168,7 @@ void main() {
             }
           });
 
-      const bridge = MethodChannelV3HostBridge();
+      const bridge = MethodChannelHostBridge();
       await bridge.ensureControlPlane();
       expect(await bridge.prepareVpn(), isTrue);
       grant = false;
@@ -233,7 +233,7 @@ void main() {
   testWidgets('Android connect checks prepareVpn and pins systemProxy=true', (
     tester,
   ) async {
-    final api = _FakeV3Api(_snapshot('Idle'));
+    final api = _FakeApi(_snapshot('Idle'));
     final bridge = _FakeHostBridge(grantVpn: false);
     final controller = AppController(
       api,
@@ -301,7 +301,7 @@ void main() {
           return null;
         });
 
-    final api = _FakeV3Api(_snapshot('Idle'));
+    final api = _FakeApi(_snapshot('Idle'));
     final controller = AppController(
       api,
       refreshEvery: const Duration(hours: 1),

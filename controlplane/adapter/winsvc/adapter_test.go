@@ -460,11 +460,11 @@ func TestSameModeRestartByAnotherClientIsNotOwned(t *testing.T) {
 	}
 }
 
-func TestSamePortDifferentRunAndOldServicesAreNeverStopped(t *testing.T) {
+func TestARunMimoXCannotProveIsNeverStopped(t *testing.T) {
 	intent := session.PrivilegedIntent{Mode: session.PrivilegedTun}
 	dep := testDeployment("dep-1")
 
-	// A receipt from before run IDs cannot prove which run it started.
+	// A receipt without a run ID proves nothing.
 	svc := newFakeService()
 	a := newTestAdapter(t, svc)
 	if err := a.saveReceipt(ownershipReceipt{runRecord: runRecord{Mode: intent.Mode, Target: targetFor(intent.Mode, dep.ID), DeploymentID: dep.ID}}); err != nil {
@@ -472,10 +472,10 @@ func TestSamePortDifferentRunAndOldServicesAreNeverStopped(t *testing.T) {
 	}
 	svc.running = true
 	svc.restartExternally(dep.PrivilegedSocksPort)
-	if obs, _ := a.Observe(t.Context(), &dep, &intent); obs.Owner != session.OwnerUnknown || obs.Reason.Code != "OwnershipUnverified" {
+	if obs, _ := a.Observe(t.Context(), &dep, &intent); obs.Owner != session.OwnerUnknown || obs.Reason.Code != "InvalidReceipt" {
 		t.Fatalf("observe unverified = %+v", obs)
 	}
-	if fact, err := a.Apply(t.Context(), dep, intent); err == nil || fact.Reason.Code != "OwnershipUnverified" {
+	if fact, err := a.Apply(t.Context(), dep, intent); err == nil || fact.Reason.Code != "InvalidReceipt" {
 		t.Fatalf("apply over unverified = %+v, %v", fact, err)
 	}
 	if rel, err := a.Release(t.Context()); err == nil || rel.Owner != session.OwnerUnknown || stopsSent(svc) != 0 {

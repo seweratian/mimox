@@ -83,7 +83,7 @@ func TestStockEngineCheckErrorRedactsEndToEnd(t *testing.T) {
 				func(ctx context.Context, id int64) (session.Candidate, error) {
 					cand, _ := liveCompile(t, store, id)
 					return cand, nil
-				}, api.NewSelectionPersister(store))
+				}, api.NewSelectionPersister(store), nil, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

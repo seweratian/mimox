@@ -61,10 +61,6 @@ class _QrImportApi implements DaemonApi {
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
-  Future<List<SessionSnapshot>> watch(String instanceId, String after) async =>
-      const [];
-
-  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

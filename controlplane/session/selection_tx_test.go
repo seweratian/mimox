@@ -17,7 +17,7 @@ func openTx(t *testing.T, j *memoryJournal, f *fakeEngine, p *fakePersister) *Co
 	c, err := Open(t.Context(), j, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			return Candidate{ProfileID: id, PlanID: map[int64]string{1: "A", 2: "B"}[id], Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
-		}, p)
+		}, p, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestAPendingRuntimeChoiceKeepsItsIdentityAcrossARestart(t *testing.T) {
 				c, err := Open(t.Context(), j, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
 					func(ctx context.Context, id int64) (Candidate, error) {
 						return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: map[string][]string{"Main": {"a", "c"}}}}, ctx.Err()
-					}, p)
+					}, p, nil, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -551,7 +551,7 @@ func openRuntime(t *testing.T, f *fakeEngine) *Coordinator {
 	c, err := Open(t.Context(), &memoryJournal{}, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: providers}}, ctx.Err()
-		}, &fakePersister{runtime: []string{"JP", "US"}})
+		}, &fakePersister{runtime: []string{"JP", "US"}}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

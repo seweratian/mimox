@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
-	"github.com/seweratian/mimox/controlplane/api"
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -63,7 +62,7 @@ func TestCLIWaitsForReceiptAndKeepsWireCountersExact(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			respond(session.Receipt{Status: "Accepted", ClientID: submitted.ClientID, RequestID: submitted.RequestID})
 		case "POST /v1/session/result":
-			var query api.ResultRequest
+			var query wire.ResultRequest
 			if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadRequest)

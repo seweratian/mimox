@@ -170,7 +170,6 @@ class _D4aFakeApi implements DaemonApi {
   Future<ConnectionsSnapshot> connections() async {
     connectionsCalls++;
     return ConnectionsSnapshot(
-      deploymentId: 'd1',
       uploadTotal: '4096',
       downloadTotal: '16384',
       connections: liveConnections,
@@ -192,7 +191,7 @@ class _D4aFakeApi implements DaemonApi {
   @override
   Future<TrafficSnapshot> traffic() async {
     trafficCalls++;
-    return const TrafficSnapshot(deploymentId: 'd1', up: '1024', down: '20480');
+    return const TrafficSnapshot(up: '1024', down: '20480');
   }
 
   @override

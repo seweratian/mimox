@@ -303,7 +303,7 @@ class _Api implements DaemonApi {
 
   @override
   Future<TrafficSnapshot> traffic() async =>
-      const TrafficSnapshot(deploymentId: 'd1', up: '0', down: '0');
+      const TrafficSnapshot(up: '0', down: '0');
 
   @override
   Future<ConnectionsSnapshot> connections() async =>

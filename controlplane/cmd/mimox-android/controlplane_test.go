@@ -43,7 +43,7 @@ func TestControlPlaneServesThePrivateAPIAndRoutesSystemEvents(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	host := &idleHost{}
-	if err := notifyRevoked(1); err == nil {
+	if err := notifyVpnState(androidhost.GrantRevoked, 1); err == nil {
 		t.Fatal("an event before start was accepted")
 	}
 	if err := startInstance(dir, host, 4); err != nil {
@@ -70,10 +70,10 @@ func TestControlPlaneServesThePrivateAPIAndRoutesSystemEvents(t *testing.T) {
 		t.Fatalf("inspect = %d %+v, %v", res.StatusCode, snap, err)
 	}
 
-	if err := notifyRevoked(3); !errors.Is(err, androidhost.ErrStaleEpoch) {
+	if err := notifyVpnState(androidhost.GrantRevoked, 3); !errors.Is(err, androidhost.ErrStaleEpoch) {
 		t.Fatalf("a revocation older than the start epoch = %v", err)
 	}
-	if err := notifyRevoked(5); err != nil {
+	if err := notifyVpnState(androidhost.GrantRevoked, 5); err != nil {
 		t.Fatal(err)
 	}
 	if err := notifyVpnState(androidhost.GrantGranted, 6); err != nil {

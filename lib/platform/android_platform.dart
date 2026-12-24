@@ -119,7 +119,7 @@ enum CardMode {
 /// side. [current] is null off Android; widget tests put a fake there.
 abstract interface class AndroidPlatform {
   static AndroidPlatform? current = Platform.isAndroid
-      ? const MethodChannelV3AndroidPlatform()
+      ? const MethodChannelAndroidPlatform()
       : null;
 
   Stream<bool> get powerSaveChanges;
@@ -151,8 +151,8 @@ abstract interface class AndroidPlatform {
   Future<({Color light, Color dark})?> systemAccent();
 }
 
-class MethodChannelV3AndroidPlatform implements AndroidPlatform {
-  const MethodChannelV3AndroidPlatform([
+class MethodChannelAndroidPlatform implements AndroidPlatform {
+  const MethodChannelAndroidPlatform([
     this._channel = const MethodChannel('mimox/app'),
   ]);
 

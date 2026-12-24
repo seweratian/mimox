@@ -33,10 +33,9 @@ type ownershipReceipt struct {
 	Pending *runRecord `json:"pending,omitempty"`
 }
 
-// owns says whether resp reports the very run this receipt confirmed. A
-// receipt from before run IDs (RunID empty) owns nothing.
+// owns says whether resp reports the very run this receipt confirmed.
 func (r *ownershipReceipt) owns(resp Response) bool {
-	return r != nil && r.RunID != "" && r.Mode == observedMode(resp) &&
+	return r != nil && r.Mode == observedMode(resp) &&
 		resp.RunID == r.RunID && resp.CorePort == r.CorePort
 }
 
@@ -78,7 +77,7 @@ func (a *Adapter) loadReceipt() (*ownershipReceipt, error) {
 	}
 	var r ownershipReceipt
 	if err := json.Unmarshal(data, &r); err != nil || r.Version != receiptVersion ||
-		(r.Mode == "") != (r.Target == "") || (r.Mode == "" && r.Pending == nil) ||
+		(r.Mode == "") != (r.Target == "") || (r.Mode == "") != (r.RunID == "") || (r.Mode == "" && r.Pending == nil) ||
 		(r.Pending != nil && (r.Pending.Mode == "" || r.Pending.RunID == "")) {
 		return nil, errors.New("privileged capture receipt is invalid")
 	}

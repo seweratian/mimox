@@ -190,10 +190,6 @@ class _LocationTestApi implements DaemonApi {
   });
 
   @override
-  Future<List<SessionSnapshot>> watch(String instanceId, String after) async =>
-      [];
-
-  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

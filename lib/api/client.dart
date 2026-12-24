@@ -1,7 +1,7 @@
 // Thin client for the local mimoxd /v1 protocol.
 //
 // This file only speaks the protocol: it never compiles, stores or decides.
-// Every 64-bit value (IDs, catalogEpoch, generation, eventSeq) stays a
+// Every 64-bit value (IDs, catalogEpoch, generation) stays a
 // decimal String end to end, exactly as the daemon sends it.
 
 import 'dart:async';
@@ -41,11 +41,9 @@ class ApiException implements Exception {
   /// `SessionInactive` also reports the session status that refused it.
   final String? sessionStatus;
 
-  bool get unauthorized => code == 'Unauthorized';
   bool get staleGeneration => code == 'StaleGeneration';
   bool get sessionInactive => code == 'SessionInactive';
   bool get runtimeChanged => code == 'RuntimeChanged';
-  bool get profileInUse => code == 'ProfileInUse';
   bool get notExportable => code == 'NotExportable';
 
   @override
@@ -209,7 +207,6 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   /// Submits a command against the latest generation and waits for its
   /// durable terminal receipt.
   Future<CommandReceipt> submit(String command, [CommandPayload payload]);
-  Future<List<SessionSnapshot>> watch(String instanceId, String after);
   Future<LiveGroups> proxies();
   Future<int> delay(String name, {String url, int timeoutMs});
 
@@ -768,21 +765,6 @@ class DaemonClient implements DaemonApi {
     }
     return receipt;
   }
-
-  @override
-  Future<List<SessionSnapshot>> watch(
-    String instanceId,
-    String after,
-  ) async => [
-    for (final e in _list(
-      await _json(
-        'GET',
-        '/v1/session/watch',
-        query: {'instanceId': instanceId, 'after': _counter(after, 'after')},
-      ),
-    ))
-      SessionSnapshot.fromJson(_object(e, 'event')),
-  ];
 
   @override
   Future<LiveGroups> proxies() async => LiveGroups.fromJson(

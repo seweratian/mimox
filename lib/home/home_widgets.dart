@@ -205,9 +205,8 @@ class ModeSwitch extends StatelessWidget {
 /// The node in use and the groups leading to it; tap to pick another or bind
 /// a primary control group when unset/missing/invalid_type.
 class ExitTile extends StatelessWidget {
-  const ExitTile(this.c, {super.key, this.onOpenProxies});
+  const ExitTile(this.c, {super.key});
   final AppController c;
-  final VoidCallback? onOpenProxies;
 
   @override
   Widget build(BuildContext context) {
@@ -223,9 +222,7 @@ class ExitTile extends StatelessWidget {
         ? '${tr('当前出口')} · ${g.name}'
         : tr('首页控制组');
     return Panel(
-      onTap: c.canOpenHomePicker
-          ? () => showNodePicker(context, c, onOpenProxies: onOpenProxies)
-          : null,
+      onTap: c.canOpenHomePicker ? () => showNodePicker(context, c) : null,
       child: Row(
         children: [
           const IconBadge(Icons.route_rounded, filled: true, size: 42),
