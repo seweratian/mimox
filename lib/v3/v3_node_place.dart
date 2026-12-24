@@ -6,7 +6,7 @@ import '../ui/earth/geo_place.dart';
 import '../ui/earth/geo_region.dart';
 import 'v3_client.dart' show V3NodePlace;
 import 'v3_controller.dart';
-import 'v3_earth_page.dart' show nodeCity;
+import 'earth_regions.dart';
 
 /// Lets the user say where node [name] is, or leave it to MimoX again.
 Future<void> showNodePlaceDialog(

@@ -11,6 +11,7 @@ import 'package:mimox/v3/v3_home_widgets.dart';
 import 'package:mimox/v3/v3_profiles_page.dart';
 import 'package:mimox/v3/v3_proxies_page.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
+import 'package:mimox/v3/node_picker.dart';
 import 'package:mimox/v3/v3_rules_page.dart';
 
 class _Phase2Api implements V3Api {

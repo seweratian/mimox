@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
+import 'theme.dart';
 
 String fmtRate(int bps) => '${fmtBytes(bps)}/s';
 
@@ -165,16 +166,13 @@ class DelayText extends StatelessWidget {
     }
     final v = ms;
     if (v == null) return const SizedBox.shrink();
-    final color = v < 0
-        ? Theme.of(context).colorScheme.error
-        : v < 150
-        ? Colors.green.shade600
-        : v <= 400
-        ? Colors.orange.shade700
-        : Colors.red.shade400;
     return Text(
       v < 0 ? tr('超时') : '$v ms',
-      style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
+      style: TextStyle(
+        color: Mimo.of(context).delay(v),
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
     );
   }
 }

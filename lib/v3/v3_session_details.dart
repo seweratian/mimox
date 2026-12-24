@@ -4,9 +4,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../ui/common.dart' show fmtBytes, fmtRate;
 import 'v3_client.dart';
 import 'v3_controller.dart';
-import 'v3_home_widgets.dart' show v3PrivilegedMode;
+import 'takeover_modes.dart';
 import 'v3_widgets.dart';
 
 class V3SessionDetails extends StatelessWidget {
@@ -54,16 +55,16 @@ class V3SessionDetails extends StatelessWidget {
                     children: [
                       Text(
                         tr('速率：↑ {0}  ↓ {1}', [
-                          v3FormatRate(c.telemetry.traffic?.upBytes ?? 0),
-                          v3FormatRate(c.telemetry.traffic?.downBytes ?? 0),
+                          fmtRate(c.telemetry.traffic?.upBytes ?? 0),
+                          fmtRate(c.telemetry.traffic?.downBytes ?? 0),
                         ]),
                       ),
                       Text(
                         tr('累计流量：↑ {0}  ↓ {1}', [
-                          v3FormatBytes(
+                          fmtBytes(
                             c.telemetry.connections?.uploadTotalBytes ?? 0,
                           ),
-                          v3FormatBytes(
+                          fmtBytes(
                             c.telemetry.connections?.downloadTotalBytes ?? 0,
                           ),
                         ]),

@@ -341,26 +341,13 @@ class _UpdateCacheTileState extends State<UpdateCacheTile> {
       if (!mounted) return;
       setState(() => _status = info.summary);
       if (info.removable == 0 || widget.installing) return;
-      final confirm = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(tr('清理旧安装包')),
-          content: Text(
-            "${info.summary}\n\n${tr('仅清理已安装版本及更早的安装包，保留待更新的安装包。')}",
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('清理旧安装包')),
-            ),
-          ],
-        ),
+      final yes = await confirm(
+        context,
+        tr('清理旧安装包'),
+        "${info.summary}\n\n${tr('仅清理已安装版本及更早的安装包，保留待更新的安装包。')}",
+        ok: tr('清理旧安装包'),
       );
-      if (confirm != true || !mounted || widget.installing) return;
+      if (!yes || !mounted || widget.installing) return;
       final result = await _read('cleanUpdateCache');
       if (mounted) {
         setState(() => _status = result.summary);

@@ -8,6 +8,7 @@ import 'package:mimox/ui/theme.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_earth_page.dart';
+import 'package:mimox/v3/earth_regions.dart';
 import 'package:mimox/v3/v3_home_model.dart';
 
 const _nodes = ['美国 洛杉矶 01', '美国 洛杉矶 02', '美国 纽约 01', '美国 02', '香港 01'];

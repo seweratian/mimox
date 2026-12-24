@@ -21,7 +21,7 @@ import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_errors.dart';
 import 'package:mimox/v3/v3_home_model.dart';
 import 'package:mimox/v3/v3_host_bridge.dart';
-import 'package:mimox/v3/v3_profiles_page.dart';
+import 'package:mimox/v3/profile_importer.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

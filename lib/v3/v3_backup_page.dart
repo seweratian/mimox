@@ -5,7 +5,7 @@ import '../l10n/l10n.dart';
 import '../ui/common.dart';
 import '../ui/adaptive.dart';
 import 'v3_client.dart';
-import 'v3_profiles_page.dart' show readImportFile;
+import 'profile_importer.dart' show readImportFile;
 import 'v3_controller.dart';
 
 bool hasCloud(V3Controller c) => [

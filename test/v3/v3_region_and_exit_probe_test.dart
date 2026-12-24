@@ -11,6 +11,8 @@ import 'package:mimox/v3/v3_node_draft.dart';
 import 'package:mimox/v3/v3_node_form.dart';
 import 'package:mimox/v3/v3_node_place.dart';
 
+import 'package:mimox/v3/earth_regions.dart';
+
 import 'v3_r5b_test.dart' show app;
 
 class _LocationTestApi implements V3Api {
