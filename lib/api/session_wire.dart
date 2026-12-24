@@ -377,15 +377,25 @@ const builtinProxies = {
 
 /// The groups of the running deployment.
 class LiveGroups {
-  const LiveGroups(this.groups, {this.primary});
+  const LiveGroups(this.groups, {this.primary, this.providers = const {}});
   LiveGroups.fromJson(Map<String, dynamic> j)
     : groups = [
         for (final g in _list(j['groups']))
           ProxyGroup.fromJson(_object(g, 'group')),
       ],
-      primary = j['primary'] as String?;
+      primary = j['primary'] as String?,
+      providers = {
+        for (final e in _object(
+          j['providers'] ?? const {},
+          'providers',
+        ).entries)
+          e.key: _string(e.value),
+      };
 
   final List<ProxyGroup> groups;
+
+  /// The proxy provider of each node that the engine loaded from one.
+  final Map<String, String> providers;
 
   /// The group the home page controls, empty when there is none; null from a
   /// 3.0.x daemon, which does not say.

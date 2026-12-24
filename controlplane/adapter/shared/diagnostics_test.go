@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -43,6 +45,30 @@ func TestRuleProvidersAreListedAndUpdated(t *testing.T) {
 		t.Errorf("a failed fetch = %v", err)
 	}
 	if err := UpdateRuleProvider(t.Context(), c, &flights, "dep", "gone"); !errors.Is(err, session.ErrProviderNotFound) {
+		t.Errorf("an unknown provider = %v", err)
+	}
+}
+
+func TestProviderSourceIsWhatTheEngineLoaded(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, "mihomo.yaml")
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(home, "a.yaml"), []byte("loaded"), 0o600),
+		os.WriteFile(config, []byte(`proxy-providers:
+  a: {type: http, path: ./a.yaml, override: {udp: true}}
+  late: {type: http, path: ./late.yaml, payload: [{name: x}]}
+  in: {type: inline, payload: [{name: x}]}
+`), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	d := session.Deployment{ConfigPath: config, WorkDir: home}
+	for name, want := range map[string]string{"a": "loaded", "late": "", "in": ""} {
+		provider, source, err := ProviderSource(d, name)
+		if err != nil || string(source) != want || (source == nil) != (want == "") || provider["type"] == nil {
+			t.Errorf("%s = %v, %q, %v", name, provider, source, err)
+		}
+	}
+	if _, _, err := ProviderSource(d, "gone"); !errors.Is(err, session.ErrProviderNotFound) {
 		t.Errorf("an unknown provider = %v", err)
 	}
 }

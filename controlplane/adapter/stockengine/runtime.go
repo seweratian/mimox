@@ -5,6 +5,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -104,6 +105,15 @@ func (a *Adapter) RuleProviders(ctx context.Context, deploymentID string) ([]ses
 		return nil, session.ErrDeploymentChanged
 	}
 	return providers, err
+}
+
+// ProviderSource implements the API's RuntimeDiagnostics.
+func (a *Adapter) ProviderSource(deploymentID, name string) (catalog.Config, []byte, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return shared.ProviderSource(r.deploy, name)
 }
 
 // UpdateRuleProvider fetches one rule provider of deploymentID now.

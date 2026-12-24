@@ -280,6 +280,12 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   /// Stores share links as own nodes; [pick] also adds them to the library.
   Future<OwnImport> importOwnNodes(String content, ImportTarget target);
 
+  /// Copies node [name] of the running [provider] into the library.
+  Future<({String libraryId, String nodeId})> copyProviderNode(
+    String provider,
+    String name,
+  );
+
   /// What [importOwnNodes] would do with [content]; stores nothing.
   Future<ImportPreview> previewOwnNodes(String content);
   Future<void> addLibraryPick(String nodeId);
@@ -1378,6 +1384,25 @@ class DaemonClient implements DaemonApi {
     _object(await _json('POST', '/v1/library/ensure'), 'library')['libraryId'],
     'libraryId',
   );
+
+  @override
+  Future<({String libraryId, String nodeId})> copyProviderNode(
+    String provider,
+    String name,
+  ) async {
+    final copy = _object(
+      await _json(
+        'POST',
+        '/v1/library/provider-node',
+        body: {'provider': provider, 'name': name},
+      ),
+      'copied node',
+    );
+    return (
+      libraryId: _counter(copy['libraryId'], 'libraryId'),
+      nodeId: _counter(copy['nodeId'], 'nodeId'),
+    );
+  }
 
   @override
   Future<OwnImport> importOwnNodes(String content, ImportTarget target) async =>

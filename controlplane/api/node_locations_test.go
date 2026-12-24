@@ -30,6 +30,10 @@ func (f *fakeExitRuntime) ProxyGroups(context.Context, string) ([]session.ProxyG
 	return nil, nil
 }
 
+func (f *fakeExitRuntime) ProviderMembers(context.Context) (map[string][]string, error) {
+	return nil, nil
+}
+
 func (f *fakeExitRuntime) Delay(context.Context, string, string, string, time.Duration) (int, error) {
 	return 10, nil
 }

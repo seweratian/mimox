@@ -3,15 +3,20 @@ package shared
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
+	"go.yaml.in/yaml/v3"
 )
 
 // ProviderMembers lists the proxy names each proxy provider holds.
@@ -24,9 +29,42 @@ func ProviderMembers(ctx context.Context, c interface {
 	}
 	out := make(map[string][]string, len(loaded))
 	for name, status := range loaded {
-		out[name] = status.Members
+		if status.VehicleType != "compatible" { // the engine's own list of a group
+			out[name] = status.Members
+		}
 	}
 	return out, nil
+}
+
+// ProviderSource is the proxy provider name as d runs it and what it last
+// loaded, nil when its nodes are written into the provider itself.
+func ProviderSource(d session.Deployment, name string) (catalog.Config, []byte, error) {
+	data, err := os.ReadFile(d.ConfigPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	var config struct {
+		Providers map[string]catalog.Config `yaml:"proxy-providers"`
+	}
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, nil, err
+	}
+	provider := config.Providers[name]
+	if provider == nil {
+		return nil, nil, session.ErrProviderNotFound
+	}
+	file, _ := provider["path"].(string)
+	if file == "" {
+		return provider, nil, nil
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(d.WorkDir, file)
+	}
+	source, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return provider, nil, nil // the engine runs its payload
+	}
+	return provider, source, err
 }
 
 // ProviderStatus is one provider as the engine reports it.

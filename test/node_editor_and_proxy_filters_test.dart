@@ -291,7 +291,31 @@ class _Api implements DaemonApi {
         'current': 'Osaka',
         'options': ['Tokyo', 'Osaka', 'Paris', 'Berlin'],
       }),
-  ]);
+  ], providers: providers);
+
+  @override
+  Future<CompilePreview> preview(String profileId) async =>
+      CompilePreview.fromJson({
+        'profileId': profileId,
+        'nodes': [
+          {'id': '1', 'name': 'Tokyo'},
+        ],
+      });
+
+  /// The provider of each live node that came from one.
+  var providers = <String, String>{};
+
+  @override
+  Future<({String libraryId, String nodeId})> copyProviderNode(
+    String provider,
+    String name,
+  ) async {
+    if (name == 'Berlin') {
+      throw ApiException(422, 'ProviderNodeRefused', 'it has a front');
+    }
+    calls.add('copy $provider/$name');
+    return (libraryId: _lib, nodeId: '7');
+  }
 
   @override
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
@@ -1545,6 +1569,35 @@ void main() {
       await tester.tap(find.text(tr('取消')).last);
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('a dynamic node is marked and copied into the library', (
+    tester,
+  ) async {
+    final api =
+        _Api(
+            operations: [
+              ..._allOps,
+              'compile.preview',
+              'library.copyProviderNode',
+            ],
+          )
+          ..active = true
+          ..providers = {'Paris': 'air', 'Berlin': 'air', 'Tokyo': 'air'};
+    final c = await _start(api);
+    await c.selectProfile(_sub);
+    await _pump(tester, c);
+    await _open(tester, 'proxies');
+    expect(find.text('动态'), findsNWidgets(2));
+    // The configuration has a node of that name itself.
+    expect(find.byKey(const Key('proxy-copy-Tokyo')), findsNothing);
+    await tester.tap(find.byKey(const Key('proxy-copy-Paris')));
+    await tester.pumpAndSettle();
+    expect(api.calls, contains('copy air/Paris'));
+    expect(find.text('已把「Paris」复制到节点库'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('proxy-copy-Berlin')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('不能单独复制'), findsOneWidget);
   });
 
   testWidgets('the proxies page sorts by delay or name, hides timed-out '

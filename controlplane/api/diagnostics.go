@@ -10,15 +10,19 @@ import (
 
 	"golang.org/x/net/idna"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-// RuntimeDiagnostics reads the engine's live rules, updates its rule sets
-// and asks its resolver.
+// RuntimeDiagnostics reads the engine's live rules and providers, updates
+// its rule sets and asks its resolver.
 type RuntimeDiagnostics interface {
 	Rules(ctx context.Context, deploymentID string) ([]session.RuleInfo, error)
 	RuleProviders(ctx context.Context, deploymentID string) ([]session.RuleProvider, error)
 	UpdateRuleProvider(ctx context.Context, deploymentID, name string) error
+	// ProviderSource is a proxy provider and what it last loaded, for
+	// catalog.ProviderNode.
+	ProviderSource(deploymentID, name string) (catalog.Config, []byte, error)
 	DNSQuery(ctx context.Context, deploymentID, name, qtype string) (session.DNSResult, error)
 }
 
