@@ -84,14 +84,14 @@ for file in common.js status.js panel.js globe.js earth.js mimox.css panel.css; 
 done
 
 # Backups stage in the root-only /var/run/mimox/backup, never world-writable
-# /tmp, and the LuCI file ACL names that one file only.
+# /tmp, and the LuCI file ACL opens only the transfers the bridge names there.
 python3 - "$here/files/luci-app-mimox.json" "$here/files/mimox.rpcd" "$here/luci-app-mimox/Makefile" <<'PY' || status=1
 import json, sys
 acl = json.load(open(sys.argv[1], encoding="utf-8"))
 files = {path for group in acl.values() for mode in ("read", "write")
          for path in group.get(mode, {}).get("file", {})}
 bridge = open(sys.argv[2], encoding="utf-8").read()
-want = "/var/run/mimox/backup/backup.mimoxbak"
+want = "/var/run/mimox/backup/transfer." + "[A-Za-z0-9]" * 6
 if files != {want}:
     sys.exit("backup file ACL is %s, want only %s" % (sorted(files), want))
 if "/tmp/mimox-backup" in bridge or "BACKUP_DIR=$RUN_DIR/backup" not in bridge or "RUN_DIR=/var/run/mimox" not in bridge:

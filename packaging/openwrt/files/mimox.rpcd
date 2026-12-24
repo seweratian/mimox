@@ -13,7 +13,6 @@ MIMOXCTL=/usr/bin/mimoxctl
 # writer of any file.
 RUN_DIR=/var/run/mimox
 BACKUP_DIR=$RUN_DIR/backup
-BACKUP_FILE=$BACKUP_DIR/backup.mimoxbak
 
 data_dir() {
 	local dir
@@ -44,22 +43,33 @@ ctl() {
 	fi
 }
 
-# Publish only complete archives. A failed writer owns only its temporary
-# file, even when another export has already replaced the download.
+# Each export is a file of its own, named in the answer once complete; a
+# failed one leaves nothing.
 export_backup() (
-	umask 077
-	tmp="$(mktemp "$BACKUP_DIR/.export.XXXXXX")" || fail "cannot stage backup"
-	trap 'rm -f "$tmp"' 0
+	file="$(new_transfer)" || fail "cannot stage backup"
+	trap 'rm -f "$file"' 0
 	trap 'exit 1' HUP INT TERM
-	set -- backup export "$BACKUP_FILE"
+	set -- backup export "$file"
 	if [ -n "$passphrase" ]; then
 		set -- "$@" --passphrase-stdin
 	fi
-	out="$(printf '%s' "$passphrase" | run_ctl "$@" 3>"$tmp" 2>&1)" ||
+	out="$(printf '%s' "$passphrase" | run_ctl "$@" 3>"$file" 2>&1)" ||
 		fail "$(printf '%s' "$out" | tail -c 1024)"
-	[ ! -d "$BACKUP_FILE" ] && mv -f "$tmp" "$BACKUP_FILE" || fail "cannot publish backup"
 	trap - 0
-	printf '{"result":%s}\n' "${out:-null}"
+	printf '{"result":"%s"}\n' "${file##*/}"
+)
+
+# Restores an upload and removes it, whatever came of it.
+import_backup() (
+	file="$BACKUP_DIR/$1"
+	trap 'rm -f "$file"' 0
+	trap 'exit 1' HUP INT TERM
+	[ -s "$file" ] || fail "upload the backup first"
+	set -- backup import "$file"
+	if [ -n "$passphrase" ]; then
+		set -- "$@" --passphrase-stdin
+	fi
+	printf '%s' "$passphrase" | ctl "$@" 3<"$file"
 )
 
 # root_dir DIR MODE creates DIR, or accepts an existing one, only as a real
@@ -76,7 +86,18 @@ root_dir() {
 backup_dir() {
 	root_dir "$RUN_DIR" 0755
 	root_dir "$BACKUP_DIR" 0700
-	[ ! -L "$BACKUP_FILE" ] || fail "$BACKUP_FILE is a symbolic link"
+}
+
+# new_transfer makes the file of one upload or export, so two never share one.
+# The browser does not say when it is done with a file: the newest four stay.
+new_transfer() {
+	ls -t "$BACKUP_DIR" | tail -n +4 | while read -r old; do rm -f "$BACKUP_DIR/$old"; done
+	umask 077
+	mktemp "$BACKUP_DIR/transfer.XXXXXX"
+}
+
+is_transfer() {
+	one_line "$1" && echo "$1" | grep -Eqx 'transfer\.[A-Za-z0-9]{6}'
 }
 
 # one_line refuses a line break: grep, which the checks below use, looks at
@@ -159,7 +180,7 @@ list)
 		"settings_set": { "patch": "str" },
 		"backup_prepare": {},
 		"backup_export": { "passphrase": "str" },
-		"backup_import": { "passphrase": "str" },
+		"backup_import": { "file": "str", "passphrase": "str" },
 		"remote_status": {},
 		"remote_pair": { "role": "str", "name": "str", "addr": "str" },
 		"remote_tokens": {},
@@ -299,7 +320,8 @@ call)
 		;;
 	backup_prepare)
 		backup_dir
-		printf '%s\n' '{"result":true}'
+		file="$(new_transfer)" || fail "cannot stage backup"
+		printf '{"result":"%s"}\n' "${file##*/}"
 		;;
 	backup_export)
 		json_get_var passphrase passphrase
@@ -308,15 +330,12 @@ call)
 		export_backup
 		;;
 	backup_import)
+		json_get_var file file
 		json_get_var passphrase passphrase
+		is_transfer "$file" || fail "invalid backup file"
 		is_passphrase "$passphrase" || fail "invalid passphrase"
 		backup_dir
-		[ -f "$BACKUP_FILE" ] || fail "upload the backup to $BACKUP_FILE first"
-		if [ -n "$passphrase" ]; then
-			printf '%s' "$passphrase" | ctl backup import "$BACKUP_FILE" --passphrase-stdin 3<"$BACKUP_FILE"
-		else
-			ctl backup import "$BACKUP_FILE" 3<"$BACKUP_FILE"
-		fi
+		import_backup "$file"
 		;;
 	remote_status) ctl remote status --json ;;
 	remote_tokens) ctl remote tokens --json ;;

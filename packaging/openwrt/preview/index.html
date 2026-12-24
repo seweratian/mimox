@@ -249,6 +249,7 @@ function handle(method, args) {
 		certSha256: '3f9a1c0b7e44d2a8915c6e0f2b7d3a4c5e6f708192a3b4c5d6e7f8091a2b3c4d' });
 	case 'remote_tokens': return ok({ tokens: tokens });
 	case 'remote_revoke': tokens = tokens.filter(function(t) { return t.id !== args[0]; }); return ok({});
+	case 'backup_prepare': case 'backup_export': return ok('transfer.sample');
 	case 'backup_import': return fail('mimoxctl: BadPassphrase: wrong passphrase or damaged backup');
 	case 'remote_pair':
 		tokens.push({ id: 't' + (tokens.length + 1), name: args[1], role: args[0], createdAt: '2026-12-18T10:00:00Z' });

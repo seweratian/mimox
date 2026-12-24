@@ -45,7 +45,7 @@ var callSettings = method('settings');
 var callSettingsSet = method('settings_set', [ 'patch' ]);
 var callPrepare = method('backup_prepare');
 var callExport = method('backup_export', [ 'passphrase' ]);
-var callRestore = method('backup_import', [ 'passphrase' ]);
+var callRestore = method('backup_import', [ 'file', 'passphrase' ]);
 // Remote control: granted only by the separate luci-app-mimox-remote ACL.
 var callRemoteStatus = method('remote_status');
 var callRemoteTokens = method('remote_tokens');
@@ -889,13 +889,13 @@ function listeners(s) {
 }
 
 function backup() {
-	var path = '/var/run/mimox/backup/backup.mimoxbak';
+	var staged = '/var/run/mimox/backup/';
 	var password = input('password', '备份口令');
 	function download() {
 		if (!password.value) throw new Error('请先输入备份口令');
-		return callExport(password.value).then(result).then(function() {
+		return callExport(password.value).then(result).then(function(name) {
 			var form = E('form', { method: 'post', action: L.env.cgi_base + '/cgi-download' });
-			var args = { sessionid: rpc.getSessionID(), path: path, filename: 'MimoX.mimoxbak' };
+			var args = { sessionid: rpc.getSessionID(), path: staged + name, filename: 'MimoX.mimoxbak' };
 			Object.keys(args).forEach(function(key) {
 				form.appendChild(E('input', { type: 'hidden', name: key, value: args[key] }));
 			});
@@ -906,11 +906,12 @@ function backup() {
 		});
 	}
 	var upload = button('恢复备份', function() {
-		return callPrepare().then(result).then(function() { return ui.uploadFile(path, upload); })
-			.then(function(file) {
+		return callPrepare().then(result).then(function(name) {
+			return ui.uploadFile(staged + name, upload).then(function(file) {
 				if (!file || !confirm(tr('恢复会先断开连接，并替换全部配置和设置。继续？'))) return;
-				return callRestore(password.value).then(result).then(function() { window.location.reload(); });
+				return callRestore(name, password.value).then(result).then(function() { window.location.reload(); });
 			});
+		});
 	});
 	return card('备份', [ text('p', 'mx-hint', '备份里有订阅地址、节点密码和私钥，请妥善保管。'),
 		row([ E('span', { 'class': 'mx-grow' }, [ password ]), button('导出备份', download, 'cbi-button-action'), upload ]) ]);

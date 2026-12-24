@@ -33,6 +33,9 @@ class _Platform implements AndroidPlatform {
   final String brand;
   final bool accent;
   final calls = <String>[];
+
+  /// Holds back saves until it completes.
+  Completer<void>? saving;
   final remembered = <String>[];
   var exits = 0;
 
@@ -49,6 +52,7 @@ class _Platform implements AndroidPlatform {
   @override
   Future<void> setVpnPrefs(AndroidVpnPrefs prefs) async {
     calls.add('setVpnPrefs');
+    await saving?.future;
     vpn = prefs;
   }
 
@@ -260,6 +264,21 @@ void main() {
 
       await tester.tap(find.byKey(const Key('android-vpn-settings')));
       expect(p.calls, contains('openVpnSettings'));
+    });
+
+    testWidgets('switches flipped while one is being saved all stay', (
+      tester,
+    ) async {
+      final p = _Platform()..saving = Completer();
+      final c = _controller();
+      addTearDown(c.dispose);
+      await _pump(tester, c, p);
+      await tester.tap(find.byKey(const Key('android-bypass-lan')));
+      await tester.tap(find.byKey(const Key('android-http-proxy')));
+      await tester.pump();
+      p.saving!.complete();
+      await tester.pumpAndSettle();
+      expect((p.vpn.bypassLan, p.vpn.appendHttpProxy), (true, true));
     });
 
     testWidgets('a VPN change while serving offers a reconnect', (

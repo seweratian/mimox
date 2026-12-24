@@ -296,19 +296,21 @@ Future<void> importSubscription(
   String? url,
   String? name,
 }) async {
+  // Outlives the page the import started on.
+  final navigator = Navigator.of(context, rootNavigator: true);
   final o = await showDialog<SubscriptionImport>(
     context: context,
     builder: (_) => SubscriptionImportDialog(url: url, name: name),
   );
   if (o == null || !context.mounted) return;
   final p = await c.importUrl(o.url, name: o.name, userAgent: o.userAgent);
-  if (p == null || !context.mounted) return;
+  if (p == null) return;
   final patch = importSettingsPatch(o);
   if (patch.isNotEmpty &&
       !await c.editor.saveImported(p.id, patch) &&
-      context.mounted) {
+      navigator.mounted) {
     await showDialog<void>(
-      context: context,
+      context: navigator.context,
       builder: (d) => AlertDialog(
         key: const Key('sub-import-settings-failed'),
         title: Text(tr('订阅已导入')),

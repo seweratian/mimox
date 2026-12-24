@@ -39,14 +39,14 @@ func readIdentities(ctx context.Context, tx *sql.Tx, profileID int64) ([]StoredI
 	var nodes []storedCandidate
 	targets := map[string]bool{}
 	err := each(ctx, tx, "refresh nodes", `SELECT id,owner_profile,source,type,upstream_name,upstream_id,fp_core,fp_full,
-        remark,user_patch,mihomo_spec,xray_outbound,favorite FROM nodes ORDER BY id`, nil, func(r *sql.Rows) error {
+        remark,user_patch,mihomo_spec,xray_outbound,favorite OR hidden OR engine NOT LIKE 'auto%' FROM nodes ORDER BY id`, nil, func(r *sql.Rows) error {
 		var n storedCandidate
-		var favorite bool
+		var chosen bool // a favourite, hidden, or on an engine the user picked
 		if err := r.Scan(&n.ID, &n.owner, &n.source, &n.Type, &n.Name, &n.UpstreamID, &n.Fingerprint.Core, &n.Fingerprint.Full,
-			&n.remark, &n.patch, &n.spec, &n.xray, &favorite); err != nil {
+			&n.remark, &n.patch, &n.spec, &n.xray, &chosen); err != nil {
 			return err
 		}
-		n.HasUserData = n.remark != nil || n.patch != nil || favorite
+		n.HasUserData = n.remark != nil || n.patch != nil || chosen
 		if n.spec != nil {
 			spec, err := decodeConfig(*n.spec)
 			if err != nil {

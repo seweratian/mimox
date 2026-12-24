@@ -1010,9 +1010,6 @@ const en = <String, String>{
   "日志与存储": "Logs & storage",
   "内核日志级别": "Core log level",
   "debug 会产生大量日志": "debug produces a lot of logs",
-  "保存策略组选择": "Store group selections",
-  "内核自己记住选择（App 也会记住）":
-      "The core remembers selections too (the app always does)",
   "保存 Fake-IP 映射": "Store fake-IP mapping",
   "重启后 fake-ip 地址不变": "Fake IPs stay the same across restarts",
   "重新连接后生效": "Takes effect after reconnecting",
@@ -1322,7 +1319,8 @@ const en = <String, String>{
   '匹配条件': 'Match condition',
   '目标策略': 'Target policy',
   '添加到规则': 'Add rule',
-  '已添加规则，重新连接或应用后生效': 'Rule added. Reconnect or apply to take effect.',
+  '已添加到当前配置的规则，重新连接后生效':
+      "Added to this profile's rules. Reconnect to take effect.",
   '保存规则失败': 'Failed to save rule',
   '系统代理被外部程序修改，点此恢复':
       'System proxy was changed by another app. Tap to restore.',

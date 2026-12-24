@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // The subscription import dialog (settings saved after the import, an
 // optional exit probe) and the exit probe after a share-link import.
 
@@ -64,6 +66,9 @@ class _Api implements DaemonApi {
         'borrow': [],
       });
 
+  /// Holds back the import until it completes.
+  Completer<void>? importing;
+
   @override
   Future<Profile> importProfile({
     String? url,
@@ -72,6 +77,7 @@ class _Api implements DaemonApi {
     String? userAgent,
   }) async {
     imports.add((url, name, userAgent));
+    await importing?.future;
     profileIds.add('2');
     return const Profile(id: '2', name: 'P2', kind: 'subscription');
   }
@@ -237,6 +243,55 @@ void main() {
     expect(c.selectedProfileId, '2');
     expect(c.lastError, isNull);
   });
+
+  for (final fails in [false, true]) {
+    testWidgets('settings survive the page the import started on '
+        '(save fails: $fails)', (t) async {
+      final api = _Api()
+        ..failUpdate = fails
+        ..importing = Completer();
+      final c = await _controller(api);
+      addTearDown(c.dispose);
+      final open = ValueNotifier(true);
+      addTearDown(open.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          home: ValueListenableBuilder(
+            valueListenable: open,
+            builder: (_, shown, _) => !shown
+                ? const SizedBox()
+                : Builder(
+                    builder: (context) => TextButton(
+                      onPressed: () => importSubscription(
+                        context,
+                        c,
+                        url: 'https://sub.example/x',
+                      ),
+                      child: const Text('go'),
+                    ),
+                  ),
+          ),
+        ),
+      );
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('sub-import-auto')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('sub-import-ok')));
+      await t.pumpAndSettle();
+      open.value = false;
+      await t.pumpAndSettle();
+      api.importing!.complete();
+      await t.pumpAndSettle();
+      expect(api.updates, [
+        if (!fails) {'autoUpdate': false},
+      ]);
+      expect(
+        find.byKey(const Key('sub-import-settings-failed')),
+        fails ? findsOneWidget : findsNothing,
+      );
+    });
+  }
 
   testWidgets('the probe switch probes the chosen scope of the import', (
     t,

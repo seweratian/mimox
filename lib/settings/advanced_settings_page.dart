@@ -357,13 +357,6 @@ class AdvancedSettingsPage extends StatelessWidget {
           defaultLabel: 'info',
         ),
         _Item(
-          'profile.store-selected',
-          tr('保存策略组选择'),
-          tr('内核自己记住选择（App 也会记住）'),
-          _K.flag,
-          defaultLabel: tr('开'),
-        ),
-        _Item(
           'profile.store-fake-ip',
           tr('保存 Fake-IP 映射'),
           tr('重启后 fake-ip 地址不变'),

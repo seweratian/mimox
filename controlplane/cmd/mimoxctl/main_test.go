@@ -330,3 +330,41 @@ func TestBackupPassphraseStdin(t *testing.T) {
 		}
 	}
 }
+
+// A running profile's choice goes through the session alone, which remembers
+// it: the daemon refuses the catalog write for a profile that runs.
+func TestCLISelectOnTheRunningProfileIsOneSessionCommand(t *testing.T) {
+	dir := t.TempDir()
+	owner, err := localhost.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close() })
+	listener, _, err := owner.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted := make(chan session.Request, 2)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/session/inspect":
+			_ = json.NewEncoder(w).Encode(session.Snapshot{Status: session.Active, Active: &session.DeploymentView{ProfileID: 7}})
+		case "/v1/session/submit":
+			var req session.Request
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			submitted <- req
+			_ = json.NewEncoder(w).Encode(session.Receipt{Status: session.Succeeded, ClientID: req.ClientID, RequestID: req.RequestID})
+		default:
+			http.Error(w, `{"code":"UseSessionSelect"}`, http.StatusConflict)
+		}
+	})}
+	done := make(chan struct{})
+	go func() { _ = server.Serve(listener); close(done) }()
+	t.Cleanup(func() { _ = server.Close(); <-done })
+	if err := run(t.Context(), []string{"--data-dir", dir, "profile", "select", "7", "Main", "Exit"}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if req := <-submitted; req.Command != "select" || req.Payload.Group != "Main" || req.Payload.Member != "Exit" {
+		t.Fatalf("submitted %+v", req)
+	}
+}

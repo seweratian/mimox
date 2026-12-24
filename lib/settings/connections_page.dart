@@ -2,6 +2,8 @@
 // (count, live and total traffic, search, close all) over one card per
 // connection with its target, matched rule, exit chain and traffic.
 
+import 'dart:math' show max;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
@@ -347,20 +349,35 @@ class _ConnCard extends StatelessWidget {
   }
 }
 
+/// The domain a suffix rule made from [host] covers: its last two labels, or
+/// three where a country's own registry sells names one level down
+/// (`example.co.uk`), so the rule never takes in every site of `co.uk`.
+/// Without a list of registries a short name such as `x.qq.cn` keeps its
+/// third label too, which only makes the rule narrower.
+@visibleForTesting
+String ruleSuffix(String host) {
+  final labels = host.split('.');
+  final registry =
+      labels.length > 2 &&
+      labels.last.length == 2 &&
+      labels[labels.length - 2].length <= 3;
+  final keep = registry ? 3 : 2;
+  return labels.skip(max(0, labels.length - keep)).join('.');
+}
+
+/// Saves the rule for the running profile, whose policy groups it offers:
+/// another profile may have no such group and would not start.
 Future<void> _createRuleFromConn(
   BuildContext context,
   AppController c,
   EngineConnection conn,
 ) async {
+  final profileId = c.shownProfileId;
   final options = <(String, String)>[];
   final host = conn.host.trim();
   if (host.isNotEmpty) {
     options.add((tr('精确域名'), 'DOMAIN,$host'));
-    final parts = host.split('.');
-    if (parts.length >= 2) {
-      final root = parts.sublist(parts.length - 2).join('.');
-      options.add((tr('域名后缀'), 'DOMAIN-SUFFIX,$root'));
-    }
+    options.add((tr('域名后缀'), 'DOMAIN-SUFFIX,${ruleSuffix(host)}'));
   }
   final ip = conn.destinationIP.trim();
   if (ip.isNotEmpty) {
@@ -453,8 +470,8 @@ Future<void> _createRuleFromConn(
   );
   if (confirmed == null || !context.mounted) return;
   final saved = await c.editor.saveRules(RuleSet.user, [
-    CatalogRule(position: 'prepend', raw: confirmed, enabled: true),
+    CatalogRule(profileId: profileId, position: 'prepend', raw: confirmed),
   ]);
   if (!context.mounted) return;
-  snack(context, saved > 0 ? tr('已添加规则，重新连接或应用后生效') : tr('保存规则失败'));
+  snack(context, saved > 0 ? tr('已添加到当前配置的规则，重新连接后生效') : tr('保存规则失败'));
 }
