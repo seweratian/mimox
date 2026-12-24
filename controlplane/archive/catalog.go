@@ -59,6 +59,9 @@ func unlockArchive() { <-archiveGate }
 // Export captures portable rows and referenced source files under one read
 // transaction. The result is a ZIP, or MIMOXBK1 when Passphrase is provided.
 func Export(ctx context.Context, store *catalog.Store, opts Options) ([]byte, error) {
+	if len(opts.Settings) == 0 {
+		return nil, errors.New("export needs the settings document")
+	}
 	if err := lockArchive(ctx); err != nil {
 		return nil, err
 	}

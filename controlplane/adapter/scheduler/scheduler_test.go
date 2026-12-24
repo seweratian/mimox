@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -331,7 +332,7 @@ func TestAutomaticResponseCannotOverwriteRestoredCatalog(t *testing.T) {
 	defer closeOnFailure(t, release)()
 	store := newStore(t)
 	id := seed(t, store, feed.URL, true)
-	backup, err := archive.Export(t.Context(), store, archive.Options{})
+	backup, err := archive.Export(t.Context(), store, archive.Options{Settings: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
