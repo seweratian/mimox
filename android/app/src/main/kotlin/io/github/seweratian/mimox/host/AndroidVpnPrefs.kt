@@ -31,6 +31,8 @@ data class AndroidVpnPrefs(
     val bypassLan: Boolean = false,
     val appendHttpProxy: Boolean = false,
     val ipv6: Boolean = true,
+    /** Connect once the phone has started; see BootReceiver. */
+    val startOnBoot: Boolean = false,
 ) {
     /** The port of the HTTP proxy to append to the VPN, or 0 for none. */
     fun httpProxyPort(mixedPort: Int?): Int =
@@ -45,6 +47,7 @@ data class AndroidVpnPrefs(
         "bypassLan" to bypassLan,
         "appendHttpProxy" to appendHttpProxy,
         "ipv6" to ipv6,
+        "startOnBoot" to startOnBoot,
     )
 
     fun toJson(): String = buildString {
@@ -58,6 +61,7 @@ data class AndroidVpnPrefs(
         append(",\"bypassLan\":").append(bypassLan)
         append(",\"appendHttpProxy\":").append(appendHttpProxy)
         append(",\"ipv6\":").append(ipv6)
+        append(",\"startOnBoot\":").append(startOnBoot)
         append('}')
     }
 
@@ -90,6 +94,7 @@ data class AndroidVpnPrefs(
                 bypassLan = o.bool("bypassLan") ?: d.bypassLan,
                 appendHttpProxy = o.bool("appendHttpProxy") ?: d.appendHttpProxy,
                 ipv6 = o.bool("ipv6") ?: d.ipv6,
+                startOnBoot = o.bool("startOnBoot") ?: d.startOnBoot,
             )
         }
 
@@ -116,6 +121,7 @@ data class AndroidVpnPrefs(
                 bypassLan = flag("bypassLan"),
                 appendHttpProxy = flag("appendHttpProxy"),
                 ipv6 = flag("ipv6"),
+                startOnBoot = flag("startOnBoot"),
             )
         }
     }

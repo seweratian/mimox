@@ -25,6 +25,7 @@ class AndroidVpnPrefsTest {
             bypassLan = true,
             appendHttpProxy = true,
             ipv6 = false,
+            startOnBoot = true,
         )
         val dir = tmp.root
         HostFiles.writeVpnPrefs(dir, prefs)

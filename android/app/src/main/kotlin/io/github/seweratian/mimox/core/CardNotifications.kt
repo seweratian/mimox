@@ -91,12 +91,12 @@ internal class CardNotifications(
     fun connected(node: String?, rates: String?, steps: Boolean): Notification {
         val style = style
         val hint = context.getString(R.string.core_native_connected_text)
-        if (style == CoreProtocol.CARD_MODE_PLAIN) return plain(rates ?: hint)
-        val text = if (style == CoreProtocol.CARD_MODE_MEDIA) {
-            listOfNotNull(node, rates).joinToString(" · ").ifEmpty { hint }
-        } else {
+        val text = if (style == CoreProtocol.CARD_MODE_NATIVE) {
             node ?: hint
+        } else {
+            listOfNotNull(node, rates).joinToString(" · ").ifEmpty { hint }
         }
+        if (style == CoreProtocol.CARD_MODE_PLAIN) return plain(text)
         return card(Link.CONNECTED, context.getString(R.string.core_on_title), text, steps)
     }
 
@@ -180,7 +180,7 @@ internal class CardNotifications(
         )
     }
 
-    /** MimoX and the speed; Disconnect when expanded. */
+    /** MimoX, the node and the speed; Disconnect when expanded. */
     private fun plain(text: String): Notification {
         deactivateSession()
         return Notification.Builder(context, CoreProtocol.CHANNEL_PLAIN)

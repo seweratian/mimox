@@ -339,8 +339,9 @@ const en = <String, String>{
   '通知与快捷开关': 'Notification and tiles',
   '通知栏控制卡片': 'Notification control card',
   '固定在通知栏媒体区，⏮ ⏭ 切换节点、中间按钮连接 / 断开（会与音乐播放器共用位置）': 'Pinned in the media player slot with ⏮ ⏭ node buttons and connect / disconnect (shares space with music players)',
-  '仅显示实时网速的精简通知，断开即消失':
-      'Minimal speed-only notification that disappears on disconnect',
+  '显示当前节点和实时网速的精简通知，断开即消失': 'A minimal notification with the current node and live speed; gone when disconnected',
+  '开机后自动连接': 'Connect after the phone starts',
+  '手机重启并解锁后，自动连上次的配置。小米、OPPO、vivo、华为等手机默认会拦截，还要在系统的应用设置里允许 MimoX「自启动」': 'Connects the last profile once the phone has restarted and is unlocked. Xiaomi, OPPO, vivo, Huawei and others block this by default: also allow MimoX to auto-start in the system app settings',
   '标准系统通知按钮（不抢占音乐播放器、不每秒刷新防折叠），支持断开和切换节点': 'Standard system notification actions (does not hijack media player or spam 1s updates to avoid folding); supports disconnect and node switching',
   '原生卡片': 'Native card',
   '媒体卡片': 'Media card',

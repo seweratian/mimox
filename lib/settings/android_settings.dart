@@ -80,7 +80,7 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
   void _setVpn(AndroidVpnPrefs Function(AndroidVpnPrefs now) change) =>
       _saved = _saved.then((_) => _saveVpn(change));
 
-  /// A live VPN takes the option when rebuilt, so offer that.
+  /// A live VPN takes an option of its tunnel when rebuilt, so offer that.
   Future<void> _saveVpn(
     AndroidVpnPrefs Function(AndroidVpnPrefs now) change,
   ) async {
@@ -93,9 +93,10 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
       return;
     }
     if (!mounted) return;
+    final tunnel = next.startOnBoot == _vpn!.startOnBoot;
     setState(() => _vpn = next);
     final c = widget.controller;
-    if (!c.serving) return;
+    if (!c.serving || !tunnel) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -207,6 +208,20 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
               ? null
               : (v) => _setVpn((now) => now.copyWith(ipv6: v)),
         ),
+        SwitchListTile(
+          key: const Key('android-boot'),
+          secondary: icon(Icons.power_settings_new_rounded),
+          title: Text(tr('开机后自动连接')),
+          subtitle: Text(
+            tr(
+              '手机重启并解锁后，自动连上次的配置。小米、OPPO、vivo、华为等手机默认会拦截，还要在系统的应用设置里允许 MimoX「自启动」',
+            ),
+          ),
+          value: vpn?.startOnBoot ?? false,
+          onChanged: vpn == null
+              ? null
+              : (v) => _setVpn((now) => now.copyWith(startOnBoot: v)),
+        ),
         ListTile(
           key: const Key('android-vpn-settings'),
           leading: icon(Icons.vpn_lock_outlined),
@@ -246,7 +261,7 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
                             CardMode.media => tr(
                               '固定在通知栏媒体区，⏮ ⏭ 切换节点、中间按钮连接 / 断开（会与音乐播放器共用位置）',
                             ),
-                            CardMode.plain => tr('仅显示实时网速的精简通知，断开即消失'),
+                            CardMode.plain => tr('显示当前节点和实时网速的精简通知，断开即消失'),
                             CardMode.card => tr(
                               '标准系统通知按钮（不抢占音乐播放器、不每秒刷新防折叠），支持断开和切换节点',
                             ),
