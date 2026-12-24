@@ -34,7 +34,7 @@ class RegionNodes {
 }
 
 Region? _nodeRegion(V3Controller? c, String n) =>
-    c?.resolvedRegionOf(n) ?? regionOf(n);
+    c?.locations.regionOfNode(n) ?? regionOf(n);
 
 /// The city node [n] of [region] is in, and what that rests on: set by the
 /// user, else where a database puts its exit IP, else named by the node, else
@@ -45,7 +45,7 @@ Region? _nodeRegion(V3Controller? c, String n) =>
   String n,
   Region region,
 ) {
-  final set = c.placeSetOf(n);
+  final set = c.locations.placeOf(n);
   if (set != null && set.country == region.code) {
     return set.city.isEmpty
         ? null
@@ -56,7 +56,7 @@ Region? _nodeRegion(V3Controller? c, String n) =>
             basis: tr('手动设置'),
           );
   }
-  final loc = switch (c.locationOf(n)) {
+  final loc = switch (c.locations.of(n)) {
     final l? when l.isExit && l.country == region.code => l,
     _ => null,
   };
@@ -863,8 +863,10 @@ class _CurrentNode extends StatelessWidget {
                         alignment: Alignment.centerLeft,
                         child: DelayPill(
                           c.delayOf(leaf!),
-                          testing: c.testing.contains(leaf),
-                          onTap: c.canProbe ? () => c.testDelay(leaf!) : null,
+                          testing: c.probes.testing.contains(leaf),
+                          onTap: c.probes.available
+                              ? () => c.probes.test(leaf!)
+                              : null,
                         ),
                       ),
               ),
@@ -1128,7 +1130,7 @@ class _SidePanel extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (regions.isNotEmpty && c.canProbe)
+              if (regions.isNotEmpty && c.probes.available)
                 TextButton.icon(
                   onPressed: () =>
                       c.testMany([for (final r in regions) ...r.nodes]),
@@ -1180,8 +1182,10 @@ class _SidePanel extends StatelessWidget {
                     DelayPill(
                       best(r.nodes),
                       key: Key('v3-earth-region-probe-${r.id}'),
-                      testing: r.nodes.any(c.testing.contains),
-                      onTap: c.canProbe ? () => c.testMany(r.nodes) : null,
+                      testing: r.nodes.any(c.probes.testing.contains),
+                      onTap: c.probes.available
+                          ? () => c.testMany(r.nodes)
+                          : null,
                     ),
                   ],
                 ),
@@ -1247,7 +1251,7 @@ class _RegionSheet extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (c.canProbe)
+                  if (c.probes.available)
                     TextButton.icon(
                       onPressed: () => c.testMany(r.nodes),
                       icon: const Icon(Icons.bolt_rounded, size: 18),
@@ -1299,8 +1303,10 @@ class _RegionSheet extends StatelessWidget {
                           ),
                           DelayPill(
                             c.delayOf(n),
-                            testing: c.testing.contains(n),
-                            onTap: c.canProbe ? () => c.testDelay(n) : null,
+                            testing: c.probes.testing.contains(n),
+                            onTap: c.probes.available
+                                ? () => c.probes.test(n)
+                                : null,
                           ),
                         ],
                       ),
@@ -1323,7 +1329,7 @@ class _StatsStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final conns = c.connectionsSnapshot;
+    final conns = c.telemetry.connections;
     Widget chip(IconData icon, Color color, String v, String label) => Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -1375,14 +1381,14 @@ class _StatsStrip extends StatelessWidget {
         chip(
           Icons.arrow_upward_rounded,
           Mimo.cyan,
-          fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+          fmtRate(c.telemetry.traffic?.upBytes ?? 0),
           tr('上传'),
         ),
         const SizedBox(width: 8),
         chip(
           Icons.arrow_downward_rounded,
           Mimo.violet,
-          fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+          fmtRate(c.telemetry.traffic?.downBytes ?? 0),
           tr('下载'),
         ),
         const SizedBox(width: 8),
@@ -1414,7 +1420,7 @@ class _StatsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
-    final conns = c.connectionsSnapshot;
+    final conns = c.telemetry.connections;
     Widget metric(String label, String v, Color color) => Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1463,18 +1469,18 @@ class _StatsCard extends StatelessWidget {
             children: [
               metric(
                 tr('上传'),
-                fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+                fmtRate(c.telemetry.traffic?.upBytes ?? 0),
                 Mimo.cyan,
               ),
               metric(
                 tr('下载'),
-                fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+                fmtRate(c.telemetry.traffic?.downBytes ?? 0),
                 Mimo.violet,
               ),
             ],
           ),
           const SizedBox(height: 10),
-          RateChart(c.trafficHistory, height: 64, showGrid: false),
+          RateChart(c.telemetry.history, height: 64, showGrid: false),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -1628,13 +1634,13 @@ class _MiniHome extends StatelessWidget {
                         rate(
                           Icons.arrow_upward_rounded,
                           Mimo.cyan,
-                          s.trafficSnapshot?.upBytes ?? 0,
+                          s.telemetry.traffic?.upBytes ?? 0,
                         ),
                         const SizedBox(width: 8),
                         rate(
                           Icons.arrow_downward_rounded,
                           Mimo.violet,
-                          s.trafficSnapshot?.downBytes ?? 0,
+                          s.telemetry.traffic?.downBytes ?? 0,
                         ),
                       ],
                     ),
@@ -1676,11 +1682,11 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
   final Map<String, String> _rowError = {};
 
   Future<void> _probeOne(String name) async {
-    if (widget.c.isLocating(name)) return;
+    if (widget.c.locations.isProbing(name)) return;
     setState(() => _rowError.remove(name));
     V3NodeLocation? loc;
     try {
-      loc = await widget.c.probeExitLocation(name, refresh: true);
+      loc = await widget.c.locations.probeExit(name, refresh: true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _rowError[name] = tr('落地探测失败，请检查节点连通性'));
@@ -1704,7 +1710,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
   /// Asks what to probe, then probes it; the header shows the progress.
   Future<void> _probeBatch() async {
     final c = widget.c;
-    if (c.exitBatch != null) return;
+    if (c.locations.batch != null) return;
     var scope = ExitProbeScope.unrecognized;
     var refresh = false;
     List<String> targets() => exitProbeTargets(
@@ -1712,8 +1718,8 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
       scope,
       refresh: refresh,
       regionOf: (n) => _nodeRegion(c, n),
-      locationOf: c.locationOf,
-      isPlaced: (n) => c.placeSetOf(n) != null,
+      locationOf: c.locations.of,
+      isPlaced: (n) => c.locations.placeOf(n) != null,
     );
     final go = await showDialog<bool>(
       context: context,
@@ -1765,7 +1771,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
     if (go != true || !mounted) return;
     final names = targets();
     setState(() => names.forEach(_rowError.remove));
-    final done = await c.probeExitLocations(
+    final done = await c.locations.probeExits(
       names,
       // A missing colo is never in a cached result.
       refresh: refresh || scope == ExitProbeScope.missingCity,
@@ -1845,7 +1851,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
                           ],
                         ),
                       ),
-                      if (c.exitBatch case final batch?) ...[
+                      if (c.locations.batch case final batch?) ...[
                         const SizedBox.square(
                           dimension: 14,
                           child: CircularProgressIndicator(strokeWidth: 2),
@@ -1859,7 +1865,9 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
                         TextButton(
                           key: const Key('v3-exit-probe-cancel'),
                           // Probes already running finish; no new one starts.
-                          onPressed: batch.stopped ? null : c.stopExitBatch,
+                          onPressed: batch.stopped
+                              ? null
+                              : c.locations.stopBatch,
                           child: Text(tr('停止')),
                         ),
                       ] else if (leaves.isNotEmpty)
@@ -1920,8 +1928,8 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
   Widget _tile(String name, Mimo m) {
     final c = widget.c;
     final region = _nodeRegion(c, name);
-    final loc = c.locationOf(name);
-    final busy = c.isLocating(name);
+    final loc = c.locations.of(name);
+    final busy = c.locations.isProbing(name);
     final err = _rowError[name];
     final flag = region == null ? '' : flagOf(region.code);
     final regionText = region == null
@@ -1946,7 +1954,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
             loc.city.isNotEmpty &&
             loc.colo.isNotEmpty)
           tr('Cloudflare 机房 {0}', [loc.colo]),
-      ] else if (c.placeSetOf(name) != null)
+      ] else if (c.locations.placeOf(name) != null)
         tr('手动设置'),
     ];
     return Padding(

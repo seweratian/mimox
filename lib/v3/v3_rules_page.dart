@@ -34,7 +34,7 @@ Map<String, String> get _positions => {
 /// profile and the user's rules became. Read-only.
 class _RuntimeRules extends StatelessWidget {
   const _RuntimeRules(this.api);
-  final V3DiagnosticsApi api;
+  final V3Api api;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -189,13 +189,16 @@ class _RulesState extends State<RulesPage> {
       global = result.profileId == null;
       position = result.position;
     }
-    await write(() => c.saveRules(widget.set, [result]));
+    await write(() => c.editor.saveRules(widget.set, [result]));
   }
 
   Future<void> pick(BuildContext from) async {
     final batch = await pickPrograms(from, c, rows);
     if (mounted && batch.isNotEmpty) {
-      await write(() => c.saveRules(widget.set, batch), expected: batch.length);
+      await write(
+        () => c.editor.saveRules(widget.set, batch),
+        expected: batch.length,
+      );
     }
   }
 
@@ -205,7 +208,7 @@ class _RulesState extends State<RulesPage> {
     final ready = !loading && !writing && !failed;
     final drag = ready && can('reorder') && shown.length > 1;
     final add = ready && can('upsert');
-    final scan = process && c.canScanPrograms;
+    final scan = process && c.editor.canScanPrograms;
     return Scaffold(
       appBar: AppBar(
         title: Text(process ? tr('选择程序') : tr('我的规则')),
@@ -218,18 +221,14 @@ class _RulesState extends State<RulesPage> {
               icon: const Icon(Icons.edit_outlined),
               onPressed: add ? () => edit() : null,
             ),
-          if (c.api case final V3DiagnosticsApi api
-              when !process &&
-                  c.serving &&
-                  c.supports('session.rules') &&
-                  c.allows('session.rules'))
+          if (!process && c.serving && c.supports('session.rules'))
             IconButton(
               key: const Key('v3-runtime-rules'),
               tooltip: tr('运行中的规则'),
               icon: const Icon(Icons.playlist_play_rounded),
               onPressed: () => showDialog<void>(
                 context: context,
-                builder: (_) => _RuntimeRules(api),
+                builder: (_) => _RuntimeRules(c.api),
               ),
             ),
           IconButton(
@@ -355,7 +354,7 @@ class _RulesState extends State<RulesPage> {
                       if (!drag || from == to) return;
                       final order = [...shown];
                       order.insert(to, order.removeAt(from));
-                      write(() => c.reorderRules(widget.set, order));
+                      write(() => c.editor.reorderRules(widget.set, order));
                     },
                     itemBuilder: (context, i) {
                       final r = shown[i];
@@ -393,7 +392,7 @@ class _RulesState extends State<RulesPage> {
                               value: r.enabled,
                               onChanged: add
                                   ? (v) => write(
-                                      () => c.saveRules(widget.set, [
+                                      () => c.editor.saveRules(widget.set, [
                                         r,
                                       ], active: v),
                                     )
@@ -414,8 +413,10 @@ class _RulesState extends State<RulesPage> {
                                         );
                                         if (mounted && yes) {
                                           await write(
-                                            () =>
-                                                c.deleteRule(widget.set, r.id!),
+                                            () => c.editor.deleteRule(
+                                              widget.set,
+                                              r.id!,
+                                            ),
                                           );
                                         }
                                       }

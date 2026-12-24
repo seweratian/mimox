@@ -71,7 +71,7 @@ class _ProgramPickerPageState extends State<ProgramPickerPage> {
     if (!_loading.add(running)) return;
     setState(() => _errors.remove(running));
     try {
-      final rows = await widget.c.scanPrograms(
+      final rows = await widget.c.editor.scanPrograms(
         running ? 'running' : 'installed',
       );
       if (!mounted) return;

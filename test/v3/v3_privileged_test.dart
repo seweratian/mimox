@@ -45,6 +45,9 @@ Map<String, dynamic> _privSnapshot({
 };
 
 class _PrivFakeApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _PrivFakeApi(this.snapshot);
 
   Map<String, dynamic> snapshot;
@@ -116,7 +119,7 @@ class _PrivFakeApi implements V3Api {
   Future<List<V3ProxyGroup>> proxies() async => const [];
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

@@ -12,7 +12,7 @@ import 'package:mimox/v3/v3_home_shell.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 
 /// A daemon whose profile 1 is another one after a restore.
-class _Api implements V3Api, V3CatalogEpochApi {
+class _Api implements V3Api {
   var epoch = 1;
   var failReads = false;
   Completer<void>? deleting;
@@ -56,7 +56,7 @@ class _Api implements V3Api, V3CatalogEpochApi {
   });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<List<V3Profile>> profiles() async {
@@ -98,7 +98,7 @@ void main() {
   test('a restore elsewhere reloads what is shown', () async {
     final (c, api) = await _started();
     expect((c.profiles.single.name, c.lastError), ('Before', null));
-    c.delays['Tokyo'] = 40;
+    c.probes.delays['Tokyo'] = 40;
     await c.toggleNodeList('1');
     await c.refreshSession();
     expect((c.profiles.single.name, c.catalogReplacements), ('Before', 0));
@@ -108,7 +108,7 @@ void main() {
     expect(c.profiles.single.name, 'Restored');
     expect(c.selectedProfileDetail?.profile.name, isNot('Before'));
     expect(c.nodeLists, isEmpty);
-    expect(c.delays, isEmpty);
+    expect(c.probes.delays, isEmpty);
     expect((c.catalogReplacements, api.catalogEpoch), (1, '2'));
   });
 

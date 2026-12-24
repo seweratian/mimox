@@ -30,6 +30,9 @@ auth-user-pass auth.txt
 ''';
 
 class _FolderImportApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final importedTexts = <String>[];
 
   @override
@@ -65,7 +68,7 @@ class _FolderImportApi implements V3Api {
   });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<V3OwnImport> importOwnNodes(

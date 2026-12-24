@@ -319,8 +319,8 @@ class _NodeButton extends StatelessWidget {
                 const SizedBox(width: 6),
                 DelayPill(
                   c.delayOf(leaf),
-                  testing: c.testing.contains(leaf),
-                  onTap: c.canProbe ? () => c.testDelay(leaf) : null,
+                  testing: c.probes.testing.contains(leaf),
+                  onTap: c.probes.available ? () => c.probes.test(leaf) : null,
                 ),
               ],
               Icon(Icons.unfold_more_rounded, size: 16, color: m.muted),
@@ -373,17 +373,17 @@ class _SpeedStrip extends StatelessWidget {
           rate(
             Icons.arrow_upward_rounded,
             Mimo.cyan,
-            fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+            fmtRate(c.telemetry.traffic?.upBytes ?? 0),
           ),
           rate(
             Icons.arrow_downward_rounded,
             Mimo.violet,
-            fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+            fmtRate(c.telemetry.traffic?.downBytes ?? 0),
           ),
           rate(
             Icons.swap_vert_rounded,
             m.good,
-            '${c.connectionsSnapshot?.connections.length ?? 0}',
+            '${c.telemetry.connections?.connections.length ?? 0}',
           ),
         ],
       ),
@@ -523,14 +523,14 @@ class _HeroCard extends StatelessWidget {
                       children: [
                         _Rate(
                           Icons.arrow_upward_rounded,
-                          fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+                          fmtRate(c.telemetry.traffic?.upBytes ?? 0),
                           tr('上传'),
                           on,
                         ),
                         const SizedBox(width: 22),
                         _Rate(
                           Icons.arrow_downward_rounded,
-                          fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+                          fmtRate(c.telemetry.traffic?.downBytes ?? 0),
                           tr('下载'),
                           on,
                         ),
@@ -545,7 +545,7 @@ class _HeroCard extends StatelessWidget {
           if (on) ...[
             const SizedBox(height: 12),
             RateChart(
-              c.trafficHistory,
+              c.telemetry.history,
               height: 56,
               showGrid: false,
               onAccent: true,
@@ -802,8 +802,7 @@ class _DesktopHero extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
     final on = c.running;
-    final port =
-        c.sessionSnapshot?.active?.mixedPort ?? c.managedSettings['mixedPort'];
+    final port = c.sessionSnapshot?.active?.mixedPort ?? c.settings.mixedPort;
     return Panel(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -845,13 +844,11 @@ class _DesktopHero extends StatelessWidget {
               ),
             ],
           ),
-          if (port != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              tr('本地端口 {0}', [port]),
-              style: TextStyle(color: m.muted, fontSize: 12),
-            ),
-          ],
+          const SizedBox(height: 4),
+          Text(
+            tr('本地端口 {0}', [port]),
+            style: TextStyle(color: m.muted, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -919,19 +916,19 @@ class _RatePanel extends StatelessWidget {
             children: [
               big(
                 tr('上传'),
-                fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+                fmtRate(c.telemetry.traffic?.upBytes ?? 0),
                 Mimo.cyan,
               ),
               const SizedBox(width: 40),
               big(
                 tr('下载'),
-                fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+                fmtRate(c.telemetry.traffic?.downBytes ?? 0),
                 Mimo.violet,
               ),
             ],
           ),
           const SizedBox(height: 16),
-          RateChart(c.trafficHistory, height: 150),
+          RateChart(c.telemetry.history, height: 150),
         ],
       ),
     );
@@ -1054,15 +1051,15 @@ class V3ProStats extends StatelessWidget {
       );
     }
     final since = c.servingSince;
-    final hist = c.trafficHistory;
+    final hist = c.telemetry.history;
     final peakUp = hist.isEmpty ? 0 : hist.map((t) => t.up).reduce(math.max);
     final peakDown = hist.isEmpty
         ? 0
         : hist.map((t) => t.down).reduce(math.max);
-    final conns = c.connectionsSnapshot?.connections ?? const [];
+    final conns = c.telemetry.connections?.connections ?? const [];
     final tcp = conns.where((x) => x.network.toLowerCase() == 'tcp').length;
-    final up = c.connectionsSnapshot?.uploadTotalBytes ?? 0;
-    final down = c.connectionsSnapshot?.downloadTotalBytes ?? 0;
+    final up = c.telemetry.connections?.uploadTotalBytes ?? 0;
+    final down = c.telemetry.connections?.downloadTotalBytes ?? 0;
     final modeLabel = switch (c.runMode) {
       'global' => tr('全局'),
       'direct' => tr('直连'),
@@ -1177,9 +1174,9 @@ class V3ProStats extends StatelessWidget {
                             ? null
                             : DelayPill(
                                 c.delayOf(leaf),
-                                testing: c.testing.contains(leaf),
-                                onTap: c.canProbe
-                                    ? () => c.testDelay(leaf)
+                                testing: c.probes.testing.contains(leaf),
+                                onTap: c.probes.available
+                                    ? () => c.probes.test(leaf)
                                     : null,
                               ),
                       );

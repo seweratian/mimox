@@ -12,7 +12,10 @@ const _lib = '900';
 const _subA = '41';
 const _subB = '42';
 
-class _Daemon implements V3Api, V3PolicyApi {
+class _Daemon implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   String? solo = '7';
   String? lastProfileId;
   bool active = false;
@@ -110,15 +113,11 @@ class _Daemon implements V3Api, V3PolicyApi {
   }
 
   @override
-  Future<Map<String, dynamic>> settings() async => {
-    'mode': 'rule',
-    'lastProfileId': lastProfileId,
-  };
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings({'mode': 'rule', 'lastProfileId': lastProfileId});
 
   @override
-  Future<Map<String, dynamic>> updateSettings(
-    Map<String, Object?> patch,
-  ) async {
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async {
     if (patch.containsKey('lastProfileId')) {
       lastProfileId = patch['lastProfileId'] as String?;
     }

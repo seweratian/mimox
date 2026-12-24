@@ -51,6 +51,9 @@ Map<String, dynamic> _snapshot(String status) => {
 };
 
 class _FakeV3Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _FakeV3Api(this.snapshot);
 
   Map<String, dynamic> snapshot;
@@ -109,7 +112,7 @@ class _FakeV3Api implements V3Api {
   Future<List<V3ProxyGroup>> proxies() async => const [];
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

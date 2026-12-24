@@ -45,6 +45,9 @@ const _allOps = [
 /// A daemon with one subscription (1 Tokyo, 2 Osaka) and the library with
 /// own nodes 7 (Home VPS) and 9 (an .ovpn imported without credentials).
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _Api({this.operations = _allOps});
 
   final List<String> operations;
@@ -296,7 +299,7 @@ class _Api implements V3Api {
   ];
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<V3TrafficSnapshot> traffic() async =>
@@ -1055,7 +1058,7 @@ void main() {
       final api = _Api();
       final c = await _start(api);
       api.failProfileDetail = _lib;
-      expect(await c.updateNode('1', remark: 'Saved'), isTrue);
+      expect(await c.editor.updateNode('1', remark: 'Saved'), isTrue);
       expect(api.updates.single['remark'], 'Saved');
       expect(c.lastErrorCode, 'RefreshFailed');
     },
@@ -1068,12 +1071,12 @@ void main() {
       final c = await _start(api);
       await c.toggleNodeList(_sub);
       await c.selectProfile(_sub);
-      expect(await c.updateNode('7', remark: 'Mine'), isTrue);
+      expect(await c.editor.updateNode('7', remark: 'Mine'), isTrue);
       expect(
         c.libraryDetail!.ownNodes.firstWhere((n) => n.id == '7').remark,
         'Mine',
       );
-      expect(await c.updateNode('1', remark: 'Sub'), isTrue);
+      expect(await c.editor.updateNode('1', remark: 'Sub'), isTrue);
       expect(c.nodeLists[_sub]!.nodes.first.remark, 'Sub');
       expect(c.selectedProfileDetail!.nodes.first.remark, 'Sub');
     },
@@ -1125,16 +1128,19 @@ void main() {
         final api = _Api(operations: operations);
         final c = await _start(api, remote: true);
         await expectLater(
-          c.nodeDetail('1'),
+          c.editor.nodeDetail('1'),
           throwsA(
             isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
           ),
         );
-        expect(await c.updateNode('1', needsReview: false), isFalse);
-        expect(await c.createNode(const {'type': 'ss'}, pick: false), isNull);
-        expect(await c.deleteNode('7'), isFalse);
+        expect(await c.editor.updateNode('1', needsReview: false), isFalse);
+        expect(
+          await c.editor.createNode(const {'type': 'ss'}, pick: false),
+          isNull,
+        );
+        expect(await c.editor.deleteNode('7'), isFalse);
         await expectLater(
-          c.exportNode('7'),
+          c.editor.exportNode('7'),
           throwsA(
             isA<V3ApiException>().having((e) => e.code, 'code', 'Forbidden'),
           ),
@@ -1155,18 +1161,18 @@ void main() {
 
     test('every node entry follows what hello offers', () async {
       final c = await _start(_Api());
-      expect(c.canEditNodes, isTrue);
-      expect(c.canCreateNodes, isTrue);
-      expect(c.canDeleteNodes, isTrue);
-      expect(c.canExportNodes, isTrue);
+      expect(c.editor.canEditNodes, isTrue);
+      expect(c.editor.canCreateNodes, isTrue);
+      expect(c.editor.canDeleteNodes, isTrue);
+      expect(c.editor.canExportNodes, isTrue);
       final r = await _start(
         _Api(operations: const ['profile.import', 'node.update']),
         remote: true,
       );
-      expect(r.canEditNodes, isFalse);
-      expect(r.canCreateNodes, isFalse);
-      expect(r.canDeleteNodes, isFalse);
-      expect(r.canExportNodes, isFalse);
+      expect(r.editor.canEditNodes, isFalse);
+      expect(r.editor.canCreateNodes, isFalse);
+      expect(r.editor.canDeleteNodes, isFalse);
+      expect(r.editor.canExportNodes, isFalse);
     });
 
     testWidgets('a remote operator sees no builder, detail or delete entry '
@@ -1531,7 +1537,7 @@ void main() {
     final api = _Api()..active = true;
     final c = await _start(api);
     await c.selectProfile(_sub);
-    c.delays
+    c.probes.delays
       ..['Tokyo'] = 300
       ..['Osaka'] =
           null // timed out
@@ -1583,7 +1589,7 @@ void main() {
     expect(order(), ['Berlin', 'Osaka', 'Paris', 'Tokyo']);
 
     // Berlin and Osaka timed out; Osaka is the current choice and stays.
-    c.delays['Berlin'] = null;
+    c.probes.delays['Berlin'] = null;
     await menu('v3-proxy-hide-timeout');
     expect(order(), ['Osaka', 'Paris', 'Tokyo']);
 

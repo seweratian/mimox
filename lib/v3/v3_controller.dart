@@ -2,94 +2,22 @@
 // commands. Every write goes through the daemon; nothing is decided here.
 
 import 'dart:async';
-import 'dart:collection';
-import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/desktop_visibility.dart';
-import '../ui/earth/geo_region.dart';
+import 'catalog_editor.dart';
+import 'node_locations.dart';
+import 'node_probes.dart';
+import 'session_telemetry.dart';
 import 'v3_client.dart';
-import 'v3_home_model.dart';
+import 'v3_errors.dart';
 import 'v3_host_bridge.dart';
 
-/// What a session.Fault reason says; null for none or an unknown one.
-String? _causeText(String reason) {
-  final at = RegExp(r'^(proxy|group|rule)\[(\d+)\]$').firstMatch(reason);
-  if (at != null) {
-    final kind = switch (at[1]) {
-      'proxy' => tr('节点'),
-      'group' => tr('策略组'),
-      _ => tr('规则'),
-    };
-    return tr('Mihomo 校验失败，请检查第 {0} 项{1}。', [int.parse(at[2]!) + 1, kind]);
-  }
-  return switch (reason) {
-    'port-in-use' => tr('监听端口已占用，请修改端口或退出其他代理。'),
-    'engine-missing' => tr('找不到可用的内核文件，请检查安装是否完整。'),
-    'engine-not-ready' => tr('内核未能启动，请检查端口占用和安全软件拦截记录。'),
-    'check-timeout' => tr('配置检查超时，请检查地理数据库和远程规则集能否下载。'),
-    'selection-lost' => tr('无法恢复节点选择，请检查策略组中是否仍有该节点。'),
-    'lan-address' => tr('请在局域网设置中选择本机的 IPv4 地址。'),
-    'plan-rejected' => tr('配置编译失败，请在配置页预览编译结果。'),
-    'relay-unsupported' => tr('配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。'),
-    'dns-config' => tr('DNS 配置无效，请检查订阅或覆写中的 dns 设置。'),
-    'geodata' => tr('地理数据库异常，请在设置中更新地理数据。'),
-    'rule-provider' => tr('规则集加载失败，请检查规则来源及网络。'),
-    'group' => tr('策略组校验失败，请检查组成员和借用映射。'),
-    'rejected' => tr('内核校验失败，请检查节点、策略组和规则。'),
-    _ => null,
-  };
-}
-
-/// Translate at render time so switching language also updates a visible error.
-String v3ErrorText(String error) {
-  if (error.contains('reality-opts.public-key')) {
-    return tr('Reality 公钥格式无效，请检查 reality-opts.public-key。');
-  }
-  // "Code (reason): message", as V3ApiException writes it.
-  final head = RegExp(r'^(\w+)(?: \(([^)]+)\))?').firstMatch(error);
-  final code = head?[1] ?? '';
-  final cause = _causeText(head?[2] ?? '');
-  if (cause != null) return cause;
-  return switch (code) {
-    'ModeApplyFailed' || 'ModeApplyTimeout' => tr('模式已保存，但当前连接未切换。请重新连接。'),
-    'NothingToMigrate' => tr('这个配置的源文件中没有 relay 策略组。'),
-    'RelayNotMigratable' => tr('有 relay 策略组无法等价迁移，请查看预览中的原因。'),
-    'ProfileInUse' => tr('连接仍在运行或切换中，请先断开再删除。'),
-    'Transport' || 'RefreshFailed' => tr('暂时无法连接后台服务，请稍后重试。'),
-    'PermissionDenied' => tr('未获得 VPN 授权，请允许后重试。'),
-    'Forbidden' || 'Unauthorized' => tr('当前账号没有此操作权限。'),
-    'LibraryEmpty' => tr('节点库已空，请添加节点或断开连接。'),
-    'RuntimeChanged' ||
-    'StaleGeneration' ||
-    'StaleEpoch' ||
-    'Conflict' => tr('连接状态已变化，请刷新后重试。'),
-    'SessionBusy' || 'Busy' => tr('正在切换连接，请稍后重试。'),
-    'InvalidDNS' => tr('请检查 DNS 格式，必须为键值对且不能禁用 DNS'),
-    'InvalidRequest' || 'invalidEdit' => tr('输入参数有误，请检查后重试。'),
-    'InvalidResponse' => tr('后台返回的数据异常，请刷新重试。'),
-    'FetchFailed' => tr('无法下载订阅，请检查网址和网络。'),
-    'DeployFailed' => tr('内核部署失败，请检查内核文件、端口和目录权限。'),
-    'CompileFailed' || 'PrepareFailed' => tr('配置校验失败，请检查节点和规则。'),
-    'StartFailed' || 'ActivateFailed' => tr('启动失败，请检查配置和 VPN 权限。'),
-    'StopFailed' ||
-    'StartupCleanupFailed' ||
-    'CleanupFailed' ||
-    'CleanupRequired' => tr('上次连接尚未完全释放。请再点一次开关尝试断开，仍失败请重启设备。'),
-    'NotFound' => tr('找不到指定的项目，请刷新后重试。'),
-    _ =>
-      L10n.english
-          ? error
-          : RegExp(r'[一-龥]').hasMatch(error)
-          ? error.split(': ').last
-          : tr('操作失败，请重试（{0}）', [
-              RegExp(r'^[A-Za-z0-9_]{1,48}$').hasMatch(code) ? code : '—',
-            ]),
-  };
-}
-
+/// The session of one daemon and the catalog shown with it. The state that
+/// changes on its own terms lives in [probes], [locations] and [telemetry];
+/// [editor] changes the catalog.
 class V3Controller extends ChangeNotifier {
   V3Controller(
     this.api, {
@@ -104,6 +32,11 @@ class V3Controller extends ChangeNotifier {
        );
 
   final V3Api api;
+
+  late final probes = NodeProbes(this);
+  late final locations = NodeLocations(this);
+  late final editor = CatalogEditor(this);
+  late final telemetry = SessionTelemetry(this, telemetryEvery);
 
   /// Optional Android V3 host bridge (`mimox/v3`). Null on desktop.
   final V3HostBridge? hostBridge;
@@ -130,7 +63,7 @@ class V3Controller extends ChangeNotifier {
   /// external program changing the system proxy.
   final Duration refreshEvery;
 
-  /// How often live traffic / connections are polled while active & visible.
+  /// How often live traffic and connections are read while on screen.
   final Duration telemetryEvery;
 
   V3Hello? hello;
@@ -185,10 +118,7 @@ class V3Controller extends ChangeNotifier {
   List<V3ProxyGroup> _liveGroups = const [];
   V3Preview? _policy;
   V3Preview? get policy =>
-      _policy?.profileId ==
-          (sessionSnapshot?.active?.profileId ?? selectedProfileId)
-      ? _policy
-      : null;
+      _policy?.profileId == shownProfileId ? _policy : null;
 
   /// True when [proxyGroups] comes from a live Mihomo runtime query, rather
   /// than the offline static compilation preview.
@@ -200,29 +130,25 @@ class V3Controller extends ChangeNotifier {
   List<V3ProxyGroup> get proxyGroups =>
       isLiveGroups ? _liveGroups : previewProxyGroups;
   set proxyGroups(List<V3ProxyGroup> value) => _liveGroups = value;
-  bool get canProbe =>
-      allows('session.delay') &&
-      (serving ||
-          (!live && policy != null && supports('session.offlineDelay')));
 
-  Future<void> _loadPolicy() async {
-    if (api is! V3PolicyApi || !supports('compile.preview')) return;
-    final id = sessionSnapshot?.active?.profileId ?? selectedProfileId;
+  /// The profile whose policy is shown: the one running, else the selected.
+  String? get shownProfileId =>
+      sessionSnapshot?.active?.profileId ?? selectedProfileId;
+
+  Future<void> loadPolicy() async {
+    if (!supports('compile.preview')) return;
+    final id = shownProfileId;
     if (_policy?.profileId != id) {
-      _cancelProbes();
-      delays.clear();
+      probes.clear();
       _policy = null;
     }
     if (id == null) return;
     try {
       final next = await api.preview(id);
-      if (id == (sessionSnapshot?.active?.profileId ?? selectedProfileId)) {
-        if (_policy?.planId != next.planId && !live) {
-          _cancelProbes();
-          delays.clear();
-        }
+      if (id == shownProfileId) {
+        if (_policy?.planId != next.planId && !live) probes.clear();
         _policy = next;
-        unawaited(_hydrateAndAutoLocate());
+        unawaited(locations.locate());
       }
     } on V3ApiException {
       // An incomplete profile still has a usable catalog and can be edited.
@@ -230,12 +156,19 @@ class V3Controller extends ChangeNotifier {
     }
   }
 
-  V3ConnectionsSnapshot? connectionsSnapshot;
-  V3TrafficSnapshot? trafficSnapshot;
-
-  /// The last minute of [trafficSnapshot]s, oldest first, for rate charts.
-  /// Only what this client sampled; cleared with the deployment.
-  List<({int up, int down})> trafficHistory = const [];
+  /// [policy], compiled now when there is none yet; null when it cannot be.
+  Future<V3Preview?> ensurePolicy() async {
+    final id = shownProfileId;
+    if (id == null || !supports('compile.preview')) return null;
+    if (policy case final shown?) return shown;
+    try {
+      final compiled = await api.preview(id);
+      if (!disposed && id == shownProfileId) _policy = compiled;
+      return compiled;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// When this client first saw the current deployment serving.
   DateTime? servingSince;
@@ -246,10 +179,7 @@ class V3Controller extends ChangeNotifier {
   /// Desktop preference: hide to tray on window close button instead of exit.
   bool closeToTray = true;
 
-  /// Last delay per proxy name in ms; null means the probe failed.
-  final Map<String, int?> delays = {};
-  final Set<String> testing = {};
-  Map<String, dynamic> managedSettings = const {};
+  ManagedSettings settings = ManagedSettings();
 
   /// The last failure, ready to show; cleared by the next success.
   String? lastError;
@@ -259,18 +189,15 @@ class V3Controller extends ChangeNotifier {
   void dismissError() {
     lastError = null;
     lastErrorCode = null;
-    _notify();
+    changed();
   }
 
   /// A command is running; the UI disables other commands meanwhile.
   bool busy = false;
 
   Timer? _timer;
-  Timer? _telemetryTimer;
-  bool _pollTraffic = false;
-  bool _pollConnections = false;
-  bool _telemetryInFlight = false;
   bool _disposed = false;
+  bool get disposed => _disposed;
   bool _refreshing = false;
 
   V3Capabilities get capabilities =>
@@ -338,7 +265,7 @@ class V3Controller extends ChangeNotifier {
     if (live) return;
     _preSystemProxy = on;
     _onSystemProxyPref?.call(on);
-    _notify();
+    changed();
   }
 
   /// Chooses the privileged takeover for the next start.
@@ -346,12 +273,10 @@ class V3Controller extends ChangeNotifier {
     if (live) return;
     _prePrivileged = mode;
     _onPrivilegedPref?.call(mode);
-    _notify();
+    changed();
   }
 
-  String get runMode => managedSettings['mode'] is String
-      ? managedSettings['mode'] as String
-      : 'rule';
+  String get runMode => settings.mode;
 
   String get activeProfileName {
     final activeId = sessionSnapshot?.active?.profileId;
@@ -362,36 +287,10 @@ class V3Controller extends ChangeNotifier {
     return activeId;
   }
 
-  @visibleForTesting
-  bool get hasActiveTelemetryTimer => _telemetryTimer != null;
-
-  bool get _supportsTraffic =>
-      hello?.operations.contains('session.traffic') ?? false;
-
-  bool get _supportsConnections =>
-      hello?.operations.contains('session.connections') ?? false;
-
   void setCloseToTray(bool value) {
     if (closeToTray == value) return;
     closeToTray = value;
-    _notify();
-  }
-
-  /// Controls throttled live polling for traffic and/or connections.
-  /// Polling only runs while the session is actively serving and stops
-  /// immediately when leaving the view, disconnecting, or disposing.
-  void setLiveTelemetry({bool? traffic, bool? connections}) {
-    final nextTraffic = traffic ?? _pollTraffic;
-    final nextConnections = connections ?? _pollConnections;
-    final turnedOn =
-        (nextTraffic && !_pollTraffic) ||
-        (nextConnections && !_pollConnections);
-    _pollTraffic = nextTraffic;
-    _pollConnections = nextConnections;
-    _syncTelemetryTimer();
-    if (turnedOn && serving) {
-      unawaited(_tickTelemetry());
-    }
+    changed();
   }
 
   /// The app is in the background (Android): no periodic refresh or live
@@ -406,10 +305,11 @@ class V3Controller extends ChangeNotifier {
       _timer = Timer.periodic(refreshEvery, (_) => refreshSession());
       unawaited(refreshSession());
     }
-    _syncTelemetryTimer();
+    telemetry.sync();
   }
 
   bool _paused = false;
+  bool get paused => _paused || _disposed;
 
   /// [start] has loaded once; the periodic refresh runs whenever not [_paused].
   bool _started = false;
@@ -421,65 +321,18 @@ class V3Controller extends ChangeNotifier {
   // Only display samples can be discarded when the window disappears.
   void _visibilityChanged() {
     if (_disposed) return;
-    _syncTelemetryTimer();
+    telemetry.sync();
     if (desktopWindowHidden.value) {
-      _connectionRead++;
-      _trafficRead++;
-      connectionsSnapshot = null;
+      telemetry.hide();
     } else if (!_paused && _started) {
       unawaited(refreshSession());
-      unawaited(_tickTelemetry());
-    }
-  }
-
-  void _syncTelemetryTimer() {
-    final want =
-        !_disposed &&
-        !_paused &&
-        !desktopWindowHidden.value &&
-        serving &&
-        ((_pollTraffic && _supportsTraffic) ||
-            (_pollConnections && _supportsConnections));
-    if (want) {
-      _telemetryTimer ??= Timer.periodic(
-        telemetryEvery,
-        (_) => unawaited(_tickTelemetry()),
-      );
-    } else {
-      _telemetryTimer?.cancel();
-      _telemetryTimer = null;
-    }
-  }
-
-  Future<void> _tickTelemetry() async {
-    if (_disposed ||
-        _paused ||
-        desktopWindowHidden.value ||
-        _telemetryInFlight ||
-        busy ||
-        !serving) {
-      return;
-    }
-    final wantTraffic = _pollTraffic && _supportsTraffic;
-    final wantConnections = _pollConnections && _supportsConnections;
-    if (!wantTraffic && !wantConnections) return;
-    _telemetryInFlight = true;
-    try {
-      if (wantTraffic) await refreshTraffic();
-      if (wantConnections &&
-          _pollConnections &&
-          !_paused &&
-          !desktopWindowHidden.value) {
-        await refreshConnections(silent: true);
-      }
-    } finally {
-      _telemetryInFlight = false;
+      unawaited(telemetry.tick());
     }
   }
 
   /// Loads everything once and starts the periodic session refresh.
   Future<void> start() async {
-    await _guard(() async {
+    await run(() async {
       hello = await api.hello();
       await _loadAll();
     });
@@ -506,7 +359,7 @@ class V3Controller extends ChangeNotifier {
       lastError = _transportError = e.toString();
     } finally {
       _refreshing = false;
-      _notify();
+      changed();
     }
   }
 
@@ -515,9 +368,9 @@ class V3Controller extends ChangeNotifier {
   /// The session before the profiles: the default selection looks at the
   /// deployment in use, so it must not depend on which answer comes first.
   Future<void> _loadAll() async {
-    await Future.wait([_loadSnapshot(), _loadSettings()]);
+    await Future.wait([_loadSnapshot(), loadSettings()]);
     _adoptCatalog();
-    await _loadProfiles();
+    await loadProfiles();
   }
 
   /// Makes the session's catalog the one shown, dropping what came from
@@ -534,13 +387,12 @@ class V3Controller extends ChangeNotifier {
       nodeLists.clear();
       preview = null;
       _policy = null;
-      _cancelProbes();
-      delays.clear();
-      resetLocations();
+      probes.clear();
+      locations.clear();
     }
     _catalogEpoch = epoch;
     _catalogStale = true;
-    if (api case final V3CatalogEpochApi stating) stating.catalogEpoch = epoch;
+    api.catalogEpoch = epoch;
     return replaced;
   }
 
@@ -550,15 +402,15 @@ class V3Controller extends ChangeNotifier {
     if (_catalogEpoch == null) return;
     if (_adoptCatalog()) {
       catalogReplacements++;
-      _notices.add(tr('配置资料已在别处恢复，已重新载入。'));
-      _notify();
+      announce(tr('配置资料已在别处恢复，已重新载入。'));
+      changed();
     }
     if (!_catalogStale) return;
-    await _loadSettings();
-    await _loadProfiles();
+    await loadSettings();
+    await loadProfiles();
   }
 
-  Future<void> _loadProfiles() async {
+  Future<void> loadProfiles() async {
     // The detail shown may be the library's without it being selected.
     final shown = selectedProfileDetail?.profile.id;
     profiles = await api.profiles();
@@ -580,7 +432,7 @@ class V3Controller extends ChangeNotifier {
       nodeLists[id] = await api.profileDetail(id);
     }
     _catalogStale = false;
-    await _loadPolicy();
+    await loadPolicy();
   }
 
   /// What the power button starts with nothing chosen: the profile in use,
@@ -589,7 +441,7 @@ class V3Controller extends ChangeNotifier {
   /// library that can run.
   V3Profile? _defaultProfile() {
     final active = sessionSnapshot?.active?.profileId;
-    final last = managedSettings['lastProfileId'] as String?;
+    final last = settings.lastProfileId;
     return profiles.where((p) => p.id == active).firstOrNull ??
         profiles.where((p) => p.id == last && isRunnable(p)).firstOrNull ??
         profiles.where((p) => p.isLibrary && p.soloNode != null).firstOrNull ??
@@ -598,13 +450,14 @@ class V3Controller extends ChangeNotifier {
   }
 
   Future<void> _rememberLastProfile(String profileId) async {
-    if (managedSettings['lastProfileId'] == profileId) return;
-    managedSettings = {...managedSettings, 'lastProfileId': profileId};
-    if (!supports('settings.set') || !allows('settings.set')) return;
+    if (settings.lastProfileId == profileId) return;
+    final patch = {'lastProfileId': profileId};
+    settings = settings.patched(patch);
+    if (!supports('settings.set')) return;
     try {
-      managedSettings = await api.updateSettings({'lastProfileId': profileId});
+      settings = await api.updateSettings(patch);
     } on V3ApiException {
-      // Keep local selection when talking to an older daemon without lastProfileId.
+      // An older daemon has no lastProfileId: only this client remembers it.
     }
   }
 
@@ -622,15 +475,10 @@ class V3Controller extends ChangeNotifier {
     final wasServing = serving;
     final moved = snapshot.active?.id != sessionSnapshot?.active?.id;
     if (moved) {
-      _lookups++;
-      _locations.clear();
-      _autoGeoTried.clear();
-      _autoExitTried.clear();
-      _cancelProbes();
-      delays.clear();
-      connectionsSnapshot = null;
-      _setTraffic(null);
+      locations.clear();
+      probes.clear();
     }
+    if (moved || !snapshot.serving) telemetry.clear();
     if (!snapshot.serving) {
       servingSince = null;
     } else if (moved || servingSince == null) {
@@ -643,18 +491,12 @@ class V3Controller extends ChangeNotifier {
       if (profiles.isEmpty || profiles.any((p) => p.id == activeId)) {
         selectedProfileId = activeId;
       }
-      if (managedSettings['lastProfileId'] != activeId) {
-        managedSettings = {...managedSettings, 'lastProfileId': activeId};
-      }
+      settings = settings.patched({'lastProfileId': activeId});
     }
-    if (!snapshot.serving) {
-      connectionsSnapshot = null;
-      _setTraffic(null);
-    }
-    _syncTelemetryTimer();
-    if (moved && profiles.isNotEmpty && policy == null) await _loadPolicy();
+    telemetry.sync();
+    if (moved && profiles.isNotEmpty && policy == null) await loadPolicy();
     if (moved || (!wasServing && snapshot.serving)) {
-      unawaited(_hydrateAndAutoLocate());
+      unawaited(locations.locate());
     }
   }
 
@@ -669,11 +511,11 @@ class V3Controller extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadSettings() async {
-    managedSettings = await api.settings();
+  Future<void> loadSettings() async {
+    settings = await api.settings();
   }
 
-  Future<void> selectProfile(String id) => _guard(() async {
+  Future<void> selectProfile(String id) => run(() async {
     selectedProfileId = id;
     preview = null;
     final p = profiles.where((x) => x.id == id).firstOrNull;
@@ -681,8 +523,20 @@ class V3Controller extends ChangeNotifier {
       await _rememberLastProfile(id);
     }
     selectedProfileDetail = await api.profileDetail(id);
-    await _loadPolicy();
+    await loadPolicy();
   });
+
+  Future<void> _adoptImport(String id) async {
+    if (!live) await _rememberLastProfile(id);
+    await showNewProfile(id);
+  }
+
+  /// Reads the profiles again and selects the new profile [id].
+  Future<void> showNewProfile(String id) async {
+    selectedProfileId = id;
+    selectedProfileDetail = null;
+    await loadProfiles();
+  }
 
   /// Imports the subscription at [url]; null when it failed ([lastError]
   /// says why).
@@ -692,70 +546,30 @@ class V3Controller extends ChangeNotifier {
     String? userAgent,
   }) async {
     V3Profile? out;
-    await _guard(() async {
+    await run(() async {
       final p = await api.importProfile(
         url: url,
         name: name,
         userAgent: userAgent,
       );
-      selectedProfileId = p.id;
-      selectedProfileDetail = null;
-      if (!live) await _rememberLastProfile(p.id);
-      await _loadProfiles();
+      await _adoptImport(p.id);
       out = p;
     });
     return out;
   }
 
-  Future<void> importFile(List<int> content, {String? name}) =>
-      _guard(() async {
-        final p = await api.importProfile(content: content, name: name);
-        selectedProfileId = p.id;
-        selectedProfileDetail = null;
-        if (!live) await _rememberLastProfile(p.id);
-        await _loadProfiles();
-      });
-
-  /// Whether this daemon and client can migrate a profile's relay groups.
-  bool get canMigrateRelay =>
-      api is V3RelayMigrationApi &&
-      supports('profile.migrateRelay') &&
-      allows('profile.migrateRelay');
-
-  /// What migrating [id]'s relay groups would do; null when the preview
-  /// failed ([lastError] says why).
-  Future<V3RelayMigration?> previewRelayMigration(String id) async {
-    V3RelayMigration? result;
-    await _guard(() async {
-      result = await (api as V3RelayMigrationApi).previewRelayMigration(id);
-    });
-    return result;
-  }
-
-  /// Saves [id]'s migrated relay groups as a new profile named [name] and
-  /// selects it; [id] itself is not changed. Null when the daemon refused
-  /// it, the engine's check included ([lastError] says why).
-  Future<V3Profile?> saveRelayMigration(String id, String name) async {
-    V3Profile? saved;
-    await _guard(() async {
-      saved = await (api as V3RelayMigrationApi).saveRelayMigration(
-        id,
-        name: name,
-      );
-      selectedProfileId = saved!.id;
-      selectedProfileDetail = null;
-      await _loadProfiles();
-    });
-    return saved;
-  }
+  Future<void> importFile(List<int> content, {String? name}) => run(() async {
+    final p = await api.importProfile(content: content, name: name);
+    await _adoptImport(p.id);
+  });
 
   /// Null when the refresh failed ([lastError] says why).
   Future<V3RefreshResult?> refreshProfile(String id) async {
     V3RefreshResult? result;
-    await _guard(() async {
+    await run(() async {
       result = await api.refreshProfile(id);
       selectedProfileDetail = null;
-      await _loadProfiles();
+      await loadProfiles();
       await _loadSnapshot();
     });
     return result;
@@ -770,93 +584,15 @@ class V3Controller extends ChangeNotifier {
     ];
   }
 
-  /// Available policy groups and nodes that can serve as a `dialer-proxy`
-  /// front hop. Excludes [excludeNodeId], hidden/stale/review nodes, and
-  /// HTTP-only nodes when [requireUdp] is true (matching 1.0.15).
-  Future<
-    ({
-      List<String> groups,
-      List<({String name, String type, String source})> nodes,
-    })
-  >
-  availableDialerTargets({
-    String? excludeNodeId,
-    String? ownerProfileId,
-    bool requireUdp = false,
-  }) async {
-    final groups = <String>[];
-    final seenGroups = <String>{};
-    void addGroup(String name) {
-      final t = name.trim();
-      if (t.isEmpty || t == 'GLOBAL' || !seenGroups.add(t)) return;
-      groups.add(t);
-    }
-
-    for (final g in proxyGroups) {
-      addGroup(g.name);
-    }
-
-    // Order profiles: owner profile first, then library, then selected, then rest.
-    final ordered = <V3Profile>[];
-    final seenProfile = <String>{};
-    void addProfile(String? id) {
-      if (id == null || !seenProfile.add(id)) return;
-      final p = profiles.where((x) => x.id == id).firstOrNull;
-      if (p != null) ordered.add(p);
-    }
-
-    addProfile(ownerProfileId);
-    addProfile(library?.id);
-    addProfile(selectedProfileId);
-    for (final p in profiles) {
-      addProfile(p.id);
-    }
-
-    final nodes = <({String name, String type, String source})>[];
-    final seenNodes = <String>{};
-    for (final p in ordered) {
-      V3ProfileDetail? detail;
-      if (selectedProfileDetail?.profile.id == p.id) {
-        detail = selectedProfileDetail;
-      } else if (libraryDetail?.profile.id == p.id) {
-        detail = libraryDetail;
-      } else if (nodeLists.containsKey(p.id)) {
-        detail = nodeLists[p.id];
-      } else if (allows('profile.detail')) {
-        try {
-          detail = await api.profileDetail(p.id);
-        } catch (_) {
-          detail = null;
-        }
-      }
-      if (detail == null) continue;
-      if (p.id == ownerProfileId ||
-          (ownerProfileId == null && p.id == selectedProfileId)) {
-        for (final g in detail.groups) {
-          addGroup(g);
-        }
-      }
-      for (final n in [...detail.ownNodes, ...detail.nodes]) {
-        if (excludeNodeId != null && n.id == excludeNodeId) continue;
-        if (n.hidden || n.stale || n.needsReview) continue;
-        if (requireUdp && n.type.toLowerCase() == 'http') continue;
-        final label = n.label.trim();
-        if (label.isEmpty || !seenNodes.add(label)) continue;
-        nodes.add((name: label, type: n.type, source: p.name));
-      }
-    }
-    return (groups: groups, nodes: nodes);
-  }
-
-  Future<void> deleteProfile(String id) => _guard(() async {
+  Future<void> deleteProfile(String id) => run(() async {
     await api.deleteProfile(id);
-    if (managedSettings['lastProfileId'] == id) {
-      managedSettings = {...managedSettings, 'lastProfileId': null};
+    if (settings.lastProfileId == id) {
+      settings = settings.patched({'lastProfileId': null});
     }
-    await _loadProfiles();
+    await loadProfiles();
   });
 
-  Future<void> previewSelected([String? profileId]) => _guard(() async {
+  Future<void> previewSelected([String? profileId]) => run(() async {
     final id = profileId ?? selectedProfileId;
     if (id != null) preview = await api.preview(id);
   });
@@ -869,14 +605,14 @@ class V3Controller extends ChangeNotifier {
     String profileId, {
     bool? systemProxy,
     String? privileged,
-  }) => _guard(() async {
-    await _connect(profileId, systemProxy: systemProxy, privileged: privileged);
-    _checkExit();
+  }) => run(() async {
+    await activate(profileId, systemProxy: systemProxy, privileged: privileged);
+    probes.checkExit();
   });
 
   /// A start carries the takeover chosen beforehand unless the caller
   /// names one; a switch keeps the running takeover.
-  Future<void> _connect(
+  Future<void> activate(
     String profileId, {
     bool? systemProxy,
     String? privileged,
@@ -909,7 +645,7 @@ class V3Controller extends ChangeNotifier {
   /// (also while it is being repaired); otherwise it becomes what the power
   /// button starts. With [soloNode] the library runs that own node alone.
   Future<void> useProfile(String profileId, {String? soloNode}) =>
-      _guard(() async {
+      run(() async {
         final p = profiles.where((x) => x.id == profileId).firstOrNull;
         if (p != null && !canActivateProfile(p, soloNode: soloNode)) {
           throw V3ApiException(
@@ -920,54 +656,50 @@ class V3Controller extends ChangeNotifier {
         }
         if (p != null && p.isLibrary && p.soloNode != soloNode) {
           await api.updateProfile(profileId, {'soloNode': soloNode});
-          await _loadProfiles();
+          await loadProfiles();
         }
         if (live) {
-          await _connect(profileId);
+          await activate(profileId);
         } else {
           await _rememberLastProfile(profileId);
         }
         selectedProfileId = profileId;
         preview = null;
         selectedProfileDetail = await api.profileDetail(profileId);
-        await _loadPolicy();
-        _checkExit();
+        await loadPolicy();
+        probes.checkExit();
       });
 
   /// Makes library node [nodeId] the exit of the whole library, on the
   /// library's rules. Where the library is what runs, its groups change on
   /// the engine only: the caller selects the node once this returns.
-  Future<void> useLibraryNode(String nodeId) => _guard(() async {
+  Future<void> useLibraryNode(String nodeId) => run(() async {
     final lib = library;
     if (lib == null) return;
     final running = sessionSnapshot?.active?.profileId == lib.id;
     final alone = lib.soloNode != null;
-    if (!running) await (api as V3PolicyApi).rememberExit(lib.id, nodeId);
+    if (!running) await api.rememberExit(lib.id, nodeId);
     if (alone) {
       await api.updateProfile(lib.id, {'soloNode': null});
-      await _loadProfiles();
+      await loadProfiles();
     }
     if (!live) {
       await _rememberLastProfile(lib.id);
     } else if (!running || alone) {
-      await _connect(lib.id);
+      await activate(lib.id);
     }
     selectedProfileId = lib.id;
     preview = null;
     selectedProfileDetail = await api.profileDetail(lib.id);
-    await _loadPolicy();
+    await loadPolicy();
   });
 
-  /// The rules an own node run alone uses: a built-in template, or `library`
-  /// for the library's. Null when the daemon has no such setting.
-  String? get ownNodeRules => managedSettings['ownNodeRules'] as String?;
-
-  Future<void> setOwnNodeRules(String rules) => _guard(() async {
-    managedSettings = await api.updateSettings({'ownNodeRules': rules});
+  Future<void> setOwnNodeRules(String rules) => run(() async {
+    settings = await api.updateSettings({'ownNodeRules': rules});
     final lib = library;
     if (lib?.soloNode == null) return;
-    if (sessionSnapshot?.active?.profileId == lib!.id) await _connect(lib.id);
-    await _loadPolicy();
+    if (sessionSnapshot?.active?.profileId == lib!.id) await activate(lib.id);
+    await loadPolicy();
   });
 
   /// Makes the node library if there is none yet and shows it, so its
@@ -975,78 +707,78 @@ class V3Controller extends ChangeNotifier {
   /// empty library is not something to start. Only on the user's request:
   /// a fresh install keeps an empty catalog until then (the first pick or
   /// own-node import makes the library on the daemon's side).
-  Future<void> ensureLibrary() => _guard(() async {
+  Future<void> ensureLibrary() => run(() async {
     final id = await api.ensureLibrary();
     preview = null;
     selectedProfileDetail = await api.profileDetail(id);
-    await _loadProfiles();
+    await loadProfiles();
   });
 
   /// Shows the nodes of [profileId]'s card, or hides them.
   Future<void> toggleNodeList(String profileId) async {
     if (nodeLists.remove(profileId) != null) {
-      _notify();
+      changed();
       return;
     }
-    await _guard(() async {
+    await run(() async {
       nodeLists[profileId] = await api.profileDetail(profileId);
     });
   }
 
   Future<void> addToLibrary(String nodeId) =>
-      _libraryEdit(() => api.addLibraryPick(nodeId));
+      editCatalog(library: true, () => api.addLibraryPick(nodeId));
 
   Future<void> removeFromLibrary(String nodeId) =>
-      _libraryEdit(() => api.removeLibraryPick(nodeId));
+      editCatalog(library: true, () => api.removeLibraryPick(nodeId));
 
   Future<void> reorderLibrary(List<String> nodeIds) =>
-      _libraryEdit(() => api.reorderLibraryPicks(nodeIds));
+      editCatalog(library: true, () => api.reorderLibraryPicks(nodeIds));
 
   /// Stores share links as own nodes ([pick]: also in the library). Null
   /// when the daemon refused them all.
   Future<V3OwnImport?> importLinks(String text, {required bool pick}) async {
     V3OwnImport? result;
-    Future<void> edit() async {
+    await editCatalog(library: pick, () async {
       result = await api.importOwnNodes(text, pick: pick);
-    }
-
-    await (pick ? _libraryEdit(edit) : _catalogEdit(edit));
+    });
     return result;
   }
 
-  /// A catalog change, then every list the profiles page shows.
-  Future<void> _catalogEdit(Future<void> Function() edit) => _guard(() async {
+  /// Changes the catalog, then reads every list the profiles page shows.
+  /// With [library] the change is to the library's members: when the whole
+  /// library is what runs, the deployment follows with a switch; a library
+  /// left empty is not compiled, and the user is told to add a node or
+  /// disconnect.
+  Future<void> editCatalog(
+    Future<void> Function() edit, {
+    bool library = false,
+  }) => run(() async {
     await edit();
-    await _loadProfiles();
+    await loadProfiles();
+    if (library) await _followLibrary();
   });
 
-  /// A change to the library's members. When the whole library is what
-  /// runs, the running deployment follows it with a switch; a library left
-  /// empty is not compiled, and the user is told to add a node or
-  /// disconnect.
-  Future<void> _libraryEdit(Future<void> Function() edit) => _guard(() async {
-    await edit();
-    await _loadProfiles();
+  Future<void> _followLibrary() async {
     final lib = library;
     if (lib == null || !live || sessionSnapshot?.active?.profileId != lib.id) {
       return;
     }
-    if ((lib.nodeCount ?? 0) == 0 && lib.soloNode == null) {
+    if (!isRunnable(lib)) {
       throw V3ApiException(
         0,
         'LibraryEmpty',
         'the node library is now empty; add a node or disconnect',
       );
     }
-    if (allows('session.submit')) await _connect(lib.id);
-  });
+    if (allows('session.submit')) await activate(lib.id);
+  }
 
   /// Applies a finished subscription refresh to the live deployment.
   Future<void> applyPending() {
     final profile = sessionSnapshot?.active?.profileId;
     if (profile == null) return Future.value();
     final effectiveProxy = forceSystemProxy ? true : null;
-    return _guard(() async {
+    return run(() async {
       await _ensureVpnConsent();
       await _submitCommand(
         'switch',
@@ -1070,13 +802,13 @@ class V3Controller extends ChangeNotifier {
 
   Future<void> disconnect() => _command('stop');
 
-  Future<void> setSystemProxy(bool enabled) => _guard(() async {
+  Future<void> setSystemProxy(bool enabled) => run(() async {
     await _submitCommand('setSystemProxy', V3Payload(systemProxy: enabled));
     _preSystemProxy = enabled;
     _onSystemProxyPref?.call(enabled);
   });
 
-  Future<void> setPrivilegedMode(String mode) => _guard(() async {
+  Future<void> setPrivilegedMode(String mode) => run(() async {
     await _submitCommand('set_privileged', V3Payload(privileged: mode));
     _prePrivileged = mode;
     _onPrivilegedPref?.call(mode);
@@ -1084,15 +816,15 @@ class V3Controller extends ChangeNotifier {
 
   /// Restores automatic selection on a fixed URLTest / Fallback group. The
   /// daemon unpins, confirms and clears the saved pin in one command.
-  Future<void> unpinProxy(String group) => _guard(() async {
+  Future<void> unpinProxy(String group) => run(() async {
     await _submitCommand('unpin', V3Payload(group: group));
-    await _loadPolicy();
+    await loadPolicy();
   });
 
   /// Fetch the providers that saved choices wait for, then apply them.
-  Future<void> reconcileProviders() => _guard(() async {
+  Future<void> reconcileProviders() => run(() async {
     await _submitCommand('reconcile_providers');
-    await _loadPolicy();
+    await loadPolicy();
   });
 
   /// [restore]: write back the saved original values; otherwise keep the
@@ -1108,7 +840,7 @@ class V3Controller extends ChangeNotifier {
   /// Makes [member], which may sit in a nested group of [group], the exit of
   /// [group] on the running engine: the daemon switches every group on the
   /// shortest path down to it, as the 1.0.15 globe did.
-  Future<void> selectThrough(String group, String member) => _guard(() async {
+  Future<void> selectThrough(String group, String member) => run(() async {
     if (!serving) return;
     await _submitCommand(
       'select',
@@ -1116,11 +848,11 @@ class V3Controller extends ChangeNotifier {
     );
   });
 
-  Future<void> selectPath(List<(String, String)> steps) => _guard(() async {
+  Future<void> selectPath(List<(String, String)> steps) => run(() async {
     final deployment = sessionSnapshot?.active?.id;
     var plan = policy;
-    if (plan == null && api is V3PolicyApi && supports('compile.preview')) {
-      await _loadPolicy();
+    if (plan == null) {
+      await loadPolicy();
       plan = policy;
     }
     for (final (group, member) in steps) {
@@ -1141,551 +873,38 @@ class V3Controller extends ChangeNotifier {
       if (key == 'builtin' && !builtinProxies.contains(member)) {
         continue;
       }
-      await (api as V3PolicyApi).remember(plan.profileId, group, {
-        key: node ?? member,
-      });
+      await api.remember(plan.profileId, group, {key: node ?? member});
     }
-    if (plan != null) await _loadPolicy();
+    if (plan != null) await loadPolicy();
   });
-
-  int get _probeLimit =>
-      ((managedSettings['delayConcurrency'] as int?) ?? 8).clamp(1, 64);
-  String? get _probeTarget =>
-      sessionSnapshot?.active?.id ??
-      (policy == null ? null : 'idle:${policy!.profileId}:${policy!.planId}');
-  final _pendingProbes =
-      Queue<({String name, String? deployment, Completer<void> done})>();
-  int _inFlight = 0;
-  bool get paused => _paused || _disposed;
-
-  Future<void> testDelay(String name) {
-    if (_disposed || !allows('session.delay') || !testing.add(name)) {
-      return Future.value();
-    }
-    final done = Completer<void>();
-    _pendingProbes.add((name: name, deployment: _probeTarget, done: done));
-    _notify();
-    _pumpProbes();
-    return done.future;
-  }
-
-  void _cancelProbes() {
-    testing.clear();
-    _failed.clear();
-    while (_pendingProbes.isNotEmpty) {
-      _pendingProbes.removeFirst().done.complete();
-    }
-  }
-
-  void _pumpProbes() {
-    while (_pendingProbes.isNotEmpty && _inFlight < _probeLimit) {
-      final job = _pendingProbes.removeFirst();
-      if (_disposed || job.deployment != _probeTarget) {
-        job.done.complete();
-        continue;
-      }
-      _inFlight++;
-      unawaited(
-        _probe(job.name, job.deployment).whenComplete(() {
-          if (job.deployment == _probeTarget) {
-            testing.remove(job.name);
-          }
-          _inFlight--;
-          job.done.complete();
-          _pumpProbes();
-          _notify();
-          if (_inFlight == 0) unawaited(_tryFailedOnXray());
-        }),
-      );
-    }
-  }
-
-  Future<void> _probe(String name, String? deployment) async {
-    for (var i = 0; i < 3 && !_disposed && deployment == _probeTarget; i++) {
-      try {
-        final ms = !live && policy != null && canProbe
-            ? await (api as V3PolicyApi).offlineDelay(policy!.profileId, name)
-            : await api.delay(
-                name,
-                url:
-                    managedSettings['delayTestUrl'] as String? ??
-                    V3Client.delayUrl,
-                timeoutMs: managedSettings['delayTimeoutMs'] as int? ?? 5000,
-              );
-        if (!_disposed && deployment == _probeTarget) {
-          delays[name] = ms;
-        }
-        return;
-      } on V3ApiException catch (e) {
-        if (e.code == 'ProbeBusy' && i < 2) {
-          await Future<void>.delayed(Duration(milliseconds: 150 * (i + 1)));
-          continue;
-        }
-        if (_disposed || deployment != _probeTarget) return;
-        delays[name] = null;
-        _failed.add(name);
-        if (!e.code.startsWith('Probe') && e.code != 'RuntimeQueryFailed') {
-          lastError = _describe(e);
-        }
-        return;
-      } on FormatException {
-        if (!_disposed && deployment == _probeTarget) {
-          delays[name] = null;
-        }
-        return;
-      }
-    }
-  }
 
   /// Things MimoX did on its own that the user should hear about.
   Stream<String> get notices => _notices.stream;
+  void announce(String notice) {
+    if (!_disposed) _notices.add(notice);
+  }
+
   final _notices = StreamController<String>.broadcast();
 
-  /// Tests the node in use right after a connect, so that one mihomo cannot
-  /// reach is noticed, and tried on Xray, without the user testing it.
-  void _checkExit() {
-    final name = serving && supports('node.tryXray') ? exitNode : null;
-    if (name != null && (policy?.nodeIds.containsKey(name) ?? false)) {
-      unawaited(testDelay(name));
-    }
-  }
-
-  /// Nodes that failed since the last trial.
-  final _failed = <String>{};
-  bool _tryingXray = false;
-
-  /// Has the daemon try the nodes that just failed on Xray. Where the node
-  /// in use moved, the session restarts on it: nothing works through it
-  /// anyway. Any other waits for the next connect.
-  Future<void> _tryFailedOnXray() async {
-    final plan = policy;
-    if (_tryingXray || _failed.isEmpty || plan == null) return;
-    final target = _probeTarget;
-    final left = Queue.of([
-      for (final name in _failed)
-        if (plan.nodeIds[name] case final id?) (name, id),
-    ]);
-    _failed.clear();
-    if (!supports('node.tryXray') || left.isEmpty) return;
-    final moved = <String, int>{};
-    Future<void> worker() async {
-      while (left.isNotEmpty && target == _probeTarget && !_disposed) {
-        final (name, id) = left.removeFirst();
-        try {
-          final ms = await (api as V3PolicyApi).tryXray(plan.profileId, id);
-          if (ms != null) moved[name] = ms;
-        } on V3ApiException {
-          // Not tried: the next failed test asks again.
-        }
-      }
-    }
-
-    _tryingXray = true;
-    try {
-      await Future.wait([
-        for (var i = 0; i < min(4, _probeLimit); i++) worker(),
-      ]);
-    } finally {
-      _tryingXray = false;
-    }
-    if (moved.isEmpty || _disposed) return;
-    if (live) {
-      final exit = exitNode;
-      final restart =
-          target == _probeTarget && !busy && moved.containsKey(exit);
-      if (restart) {
-        await _guard(() async {
-          await _connect(plan.profileId);
-          await _loadPolicy();
-        });
-        unawaited(testDelay(exit!));
-      }
-      for (final name in moved.keys) {
-        _notices.add(
-          restart && name == exit
-              ? tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', [name])
-              : tr('「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', [name]),
-        );
-      }
-      return;
-    }
-    for (final name in moved.keys) {
-      _notices.add(tr('「{0}」用 mihomo 连不上，已自动改由 Xray 内核运行', [name]));
-    }
-    if (target != _probeTarget) return;
-    // The plan is new only in who runs these nodes: the other results hold.
-    final results = {...delays, ...moved};
-    await _loadPolicy();
-    if (policy?.profileId == plan.profileId) delays.addAll(results);
-    _notify();
-  }
-
-  Future<void> testBatch(Iterable<String> names) =>
-      Future.wait(names.toSet().map(testDelay));
-  Future<void> testGroup(V3ProxyGroup group) {
-    if (live || policy == null) return testBatch(group.options);
-    final groups = {for (final g in proxyGroups) g.name: g};
-    final names = <String>{};
-    final seen = <String>{};
-    void visit(String name) {
-      if (!seen.add(name)) return;
-      if (policy!.nodeIds.containsKey(name)) names.add(name);
-      groups[name]?.options.forEach(visit);
-    }
-
-    visit(group.name);
-    return testBatch(names);
-  }
-
-  /// By node ID: two profiles can use one name for different nodes.
-  final _locations = <String, V3NodeLocation>{};
-  final _locating = <String>{};
-  final _autoGeoTried = <String>{};
-  final _autoExitTried = <String>{};
-  bool _autoLocating = false, _autoLocateAgain = false;
-
-  String? countryOf(String name) => locationOf(name)?.country;
-  V3NodeLocation? locationOf(String name) => _locations[policy?.nodeIds[name]];
-
-  /// Whether an exit probe of [name] is running.
-  bool isLocating(String name) => _locating.contains(policy?.nodeIds[name]);
-
-  /// Where the user put [name] on the map; null leaves it to MimoX.
-  V3NodePlace? placeSetOf(String name) {
-    final places = managedSettings['nodePlaces'];
-    final place = places is Map ? places[policy?.nodeIds[name]] : null;
-    return place is Map<String, dynamic> ? V3NodePlace.fromJson(place) : null;
-  }
-
-  Future<void> setNodePlace(String name, V3NodePlace? place) =>
-      _guard(() async {
-        final id = policy?.nodeIds[name];
-        if (id == null) return;
-        await api.setNodePlace(id, place);
-        await _loadSettings();
-      });
-
-  /// Resolved region code for [name]: the user's word wins over a verified
-  /// real-exit probe, that over the node name, which in turn wins over an
-  /// offline entry-IP GeoIP fallback.
-  Region? resolvedRegionOf(String name) {
-    final set = regionByCode[placeSetOf(name)?.country];
-    if (set != null) return set;
-    final loc = locationOf(name);
-    if (loc != null && loc.isExit) {
-      final exitRegion = regionByCode[loc.country];
-      if (exitRegion != null) return exitRegion;
-    }
-    final byName = regionOf(name);
-    if (byName != null) return byName;
-    if (loc != null) return regionByCode[loc.country];
-    return null;
-  }
-
-  int _lookups = 0;
-  void resetLocations() {
-    _lookups++;
-    _locations.clear();
-    _autoGeoTried.clear();
-    _autoExitTried.clear();
-    _notify();
-  }
-
-  Future<V3Preview?> _ensurePlanForLocations() async {
-    final profileId = sessionSnapshot?.active?.profileId ?? selectedProfileId;
-    if (profileId == null || !supports('compile.preview')) return null;
-    final currentPlan = policy;
-    if (currentPlan != null && currentPlan.profileId == profileId) {
-      return currentPlan;
-    }
-    try {
-      final plan = await api.preview(profileId);
-      if (!_disposed &&
-          profileId ==
-              (sessionSnapshot?.active?.profileId ?? selectedProfileId)) {
-        _policy = plan;
-      }
-      return plan;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Two-stage automatic region recognition for unrecognized nodes:
-  /// 1. Hydrates cached locations from the daemon and runs offline local MMDB
-  ///    lookup (no DNS/network) for unrecognized nodes with no cached country.
-  /// 2. Once connected (`serving == true`), automatically calibrates
-  ///    unrecognized nodes via real exit-location probes (bounded batch) so
-  ///    self-hosted relays and airport transits resolve to their true exit.
-  Future<void> _hydrateAndAutoLocate() async {
-    if (_disposed || !supports('node.location')) return;
-    if (_autoLocating) {
-      // The running pass may be for another profile: look again after it.
-      _autoLocateAgain = true;
-      return;
-    }
-    _autoLocating = true;
-    try {
-      final plan = await _ensurePlanForLocations();
-      if (_disposed || plan == null || plan.nodeIds.isEmpty) return;
-      final seq = _lookups;
-      final profileId = plan.profileId;
-      bool valid() =>
-          !_disposed &&
-          seq == _lookups &&
-          (sessionSnapshot?.active?.profileId ?? selectedProfileId) ==
-              profileId;
-      // 0. Hydrate persisted backend cache for this profile's nodes.
-      try {
-        final before = Map.of(_locations);
-        final cached = await api.nodeLocations();
-        if (valid()) {
-          var changed = false;
-          for (final id in plan.nodeIds.values) {
-            final loc = cached[id];
-            if (loc != null && loc.country.isNotEmpty) {
-              final prev = _locations[id];
-              if (prev == null ||
-                  (!prev.isExit && loc.isExit) ||
-                  prev.country != loc.country ||
-                  prev.exitIp != loc.exitIp ||
-                  prev.checkedAt != loc.checkedAt ||
-                  prev.stale != loc.stale) {
-                _locations[id] = loc;
-                changed = true;
-              }
-            } else if (before[id] != null &&
-                identical(before[id], _locations[id])) {
-              // The daemon dropped it: the node is another server by now.
-              _locations.remove(id);
-              _autoGeoTried.remove(id);
-              _autoExitTried.remove(id);
-              changed = true;
-            }
-          }
-          if (changed) _notify();
-        }
-      } catch (_) {
-        // Older daemon or test stub without GET /v1/nodes/location.
-      }
-      if (!valid()) return;
-
-      // Only auto-locate nodes whose name does not specify a region.
-      final unrecognized = [
-        for (final name in plan.nodeIds.keys)
-          if (regionOf(name) == null && placeSetOf(name) == null) name,
-      ];
-      if (unrecognized.isEmpty) return;
-
-      // Stage 1: Offline local MMDB lookup for unrecognized nodes with no
-      // location yet, or an old GeoIP one (pure local IP lookup, zero
-      // DNS/network).
-      bool needsGeo(String id) {
-        final loc = _locations[id];
-        return loc == null || (!loc.isExit && loc.stale);
-      }
-
-      final stage1 = [
-        for (final name in unrecognized)
-          if (needsGeo(plan.nodeIds[name]!) &&
-              !_autoGeoTried.contains(plan.nodeIds[name]!))
-            plan.nodeIds[name]!,
-      ];
-      if (stage1.isNotEmpty) {
-        final q1 = stage1.iterator;
-        Future<void> geoWorker() async {
-          while (valid() && q1.moveNext()) {
-            final id = q1.current;
-            _autoGeoTried.add(id);
-            try {
-              final loc = await api.locateNode(id);
-              if (valid() && loc.country.isNotEmpty && needsGeo(id)) {
-                _locations[id] = loc;
-                _notify();
-              }
-            } catch (_) {
-              // GeoIP unavailable or stubbed: skip quietly.
-            }
-          }
-        }
-
-        await Future.wait([geoWorker(), geoWorker()]);
-      }
-      if (!valid() || !serving) return;
-
-      // Stage 2: Once connected, calibrate unrecognized nodes via real exit
-      // probes (capped at 12 automatically; the rest remain one tap away in
-      // the secondary sheet).
-      final stage2 = [
-        for (final name in unrecognized)
-          if ((_locations[plan.nodeIds[name]]?.isExit != true ||
-                  _locations[plan.nodeIds[name]]!.stale) &&
-              _autoExitTried.add(plan.nodeIds[name]!))
-            name,
-      ].take(12).toList();
-      if (stage2.isEmpty) return;
-
-      final q2 = stage2.iterator;
-      Future<void> exitWorker() async {
-        while (valid() && serving && q2.moveNext()) {
-          final n = q2.current;
-          final id = plan.nodeIds[n];
-          if (id == null) continue;
-          try {
-            final loc = await api.locateNode(
-              id,
-              exitProbe: true,
-              profileId: profileId,
-              proxyName: n,
-            );
-            if (valid() && loc.country.isNotEmpty) {
-              _locations[id] = loc;
-              _notify();
-            }
-          } catch (_) {
-            // Unreachable node or unsupported host: keep Stage 1 fallback.
-          }
-        }
-      }
-
-      await Future.wait([exitWorker(), exitWorker()]);
-    } finally {
-      _autoLocating = false;
-      if (_autoLocateAgain) {
-        _autoLocateAgain = false;
-        unawaited(_hydrateAndAutoLocate());
-      }
-    }
-  }
-
-  /// Explicitly probes the real exit country & IP through [name].
-  Future<V3NodeLocation?> probeExitLocation(
-    String name, {
-    bool refresh = true,
-  }) async {
-    if (_disposed ||
-        !supports('node.location') ||
-        !supports('compile.preview')) {
-      return null;
-    }
-    final plan = await _ensurePlanForLocations();
-    final nodeId = plan?.nodeIds[name];
-    if (_disposed || plan == null || nodeId == null) return null;
-    if (!_locating.add(nodeId)) return null;
-    _notify();
-    try {
-      final loc = await api.locateNode(
-        nodeId,
-        exitProbe: true,
-        profileId: plan.profileId,
-        proxyName: name,
-        refresh: refresh,
-      );
-      if (!_disposed && loc.country.isNotEmpty) {
-        _locations[nodeId] = loc;
-      }
-      return loc;
-    } finally {
-      _locating.remove(nodeId);
-      _notify();
-    }
-  }
-
-  /// The running batch exit probe; one at a time.
-  V3ExitBatch? exitBatch;
-
-  /// Probes the real exit of nodes [names] of the shown profile, two at a
-  /// time; see [probeExitOf].
-  Future<V3ExitBatch?> probeExitLocations(
-    Iterable<String> names, {
-    bool refresh = true,
-  }) async {
-    if (exitBatch != null) return null;
-    final plan = await _ensurePlanForLocations();
-    if (plan == null) return null;
-    return probeExitOf(plan.profileId, [
-      for (final n in names.toSet()) ?plan.nodeIds[n],
-    ], refresh: refresh);
-  }
-
-  /// Probes the real exit of nodes [nodeIds] through profile [profileId],
-  /// two at a time; [stopExitBatch] starts no new probe (running ones
-  /// finish). Results update the nodes' locations as they arrive. Null when another batch runs or probing is unavailable.
-  Future<V3ExitBatch?> probeExitOf(
-    String profileId,
-    List<String> nodeIds, {
-    bool refresh = false,
-  }) async {
-    if (_disposed ||
-        exitBatch != null ||
-        !supports('node.location') ||
-        !supports('compile.preview')) {
-      return null;
-    }
-    final batch = exitBatch = V3ExitBatch(nodeIds.length);
-    _notify();
-    final queue = nodeIds.iterator;
-    Future<void> worker() async {
-      while (!_disposed && !batch.stopped && queue.moveNext()) {
-        final id = queue.current;
-        if (_locating.add(id)) _notify();
-        try {
-          final loc = await api.locateNode(
-            id,
-            exitProbe: true,
-            profileId: profileId,
-            refresh: refresh,
-          );
-          if (loc.country.isNotEmpty) {
-            batch.found++;
-            if (!_disposed) _locations[id] = loc;
-          }
-        } catch (_) {
-          // A node that cannot be probed keeps what it had.
-        } finally {
-          _locating.remove(id);
-        }
-        batch.done++;
-        _notify();
-      }
-    }
-
-    try {
-      await Future.wait([worker(), worker()]);
-      return batch;
-    } finally {
-      exitBatch = null;
-      _notify();
-    }
-  }
-
-  /// Stops the running batch probe after the probes already started.
-  void stopExitBatch() {
-    final batch = exitBatch;
-    if (batch == null || batch.stopped) return;
-    batch.stopped = true;
-    _notify();
-  }
-
-  Future<void> saveSettings(Map<String, Object?> patch) => _guard(() async {
-    managedSettings = await api.updateSettings(patch);
+  Future<void> saveSettings(Map<String, Object?> patch) => run(() async {
+    settings = await api.updateSettings(patch);
   });
 
   /// Switches rule / global / direct. A daemon with `session.mode` applies it
   /// to the running core at once; an older one only saves it for the next
   /// connect.
-  Future<void> setRunMode(String mode) => _guard(() async {
-    if (!(hello?.operations.contains('session.mode') ?? false)) {
-      managedSettings = await api.updateSettings({'mode': mode});
+  Future<void> setRunMode(String mode) => run(() async {
+    if (!supports('session.mode')) {
+      settings = await api.updateSettings({'mode': mode});
       return;
     }
     try {
       final result = await api.setMode(mode);
-      managedSettings = {...managedSettings, 'mode': result.mode};
+      settings = settings.patched({'mode': result.mode});
     } on V3ApiException {
       // A failed live switch still saved the mode: show what is saved.
       try {
-        managedSettings = await api.settings();
+        settings = await api.settings();
       } on V3ApiException {
         // Keep the original error.
       }
@@ -1695,7 +914,7 @@ class V3Controller extends ChangeNotifier {
 
   Future<Uint8List?> exportBackup({String passphrase = ''}) async {
     Uint8List? data;
-    await _guard(() async {
+    await run(() async {
       data = await api.exportBackup(passphrase: passphrase);
     });
     return data;
@@ -1714,9 +933,9 @@ class V3Controller extends ChangeNotifier {
 
   Future<bool> _restore(Future<void> Function() restore) async {
     var ok = false;
-    await _guard(() async {
+    await run(() async {
       await restore();
-      resetLocations();
+      locations.clear();
       selectedProfileId = null;
       await _loadAll();
       ok = true;
@@ -1724,375 +943,8 @@ class V3Controller extends ChangeNotifier {
     return ok;
   }
 
-  int _connectionRead = 0, _trafficRead = 0;
-  Future<void> refreshConnections({bool silent = false}) async {
-    final read = ++_connectionRead;
-    final deployment = sessionSnapshot?.active?.id;
-    bool current() =>
-        !_disposed &&
-        serving &&
-        read == _connectionRead &&
-        deployment == sessionSnapshot?.active?.id;
-    if (_disposed || !serving) return;
-    try {
-      final sample = await api.connections();
-      if (!current()) return;
-      connectionsSnapshot = sample;
-      if (!silent) lastError = null;
-    } on V3ApiException catch (e) {
-      if (!current()) return;
-      if (e.sessionInactive || e.runtimeChanged) {
-        connectionsSnapshot = null;
-      } else if (!silent) {
-        lastError = _describe(e);
-      }
-    }
-    _notify();
-  }
-
-  Future<void> refreshTraffic() async {
-    if (_disposed || !serving) return;
-    final read = ++_trafficRead;
-    final deployment = sessionSnapshot?.active?.id;
-    bool current() =>
-        !_disposed &&
-        serving &&
-        read == _trafficRead &&
-        deployment == sessionSnapshot?.active?.id;
-    try {
-      final sample = await api.traffic();
-      if (!current()) return;
-      _setTraffic(sample);
-    } on V3ApiException catch (e) {
-      if (!current()) return;
-      if (e.sessionInactive || e.runtimeChanged) {
-        _setTraffic(null);
-      }
-    }
-    _notify();
-  }
-
-  /// A new sample joins [trafficHistory]; null clears both.
-  void _setTraffic(V3TrafficSnapshot? sample) {
-    trafficSnapshot = sample;
-    trafficHistory = sample == null
-        ? const []
-        : [
-            ...trafficHistory.skip(trafficHistory.length >= 60 ? 1 : 0),
-            (up: sample.upBytes, down: sample.downBytes),
-          ];
-  }
-
-  Future<void> closeConnection(String id) => _guard(() async {
-    await api.closeConnection(id);
-    if (serving) {
-      connectionsSnapshot = await api.connections();
-    }
-  });
-
-  Future<void> closeAllConnections() => _guard(() async {
-    await api.closeAllConnections();
-    if (serving) {
-      connectionsSnapshot = await api.connections();
-    }
-  });
-
-  Future<bool> upsertOverride({
-    String? id,
-    String? profileId,
-    required String name,
-    required String kind,
-    String? content,
-    bool enabled = true,
-    int priority = 0,
-  }) async {
-    var ok = false;
-    await _guard(() async {
-      await api.upsertOverride(
-        id: id,
-        profileId: profileId,
-        name: name,
-        kind: kind,
-        content: content,
-        enabled: enabled,
-        priority: priority,
-      );
-      await _reloadShown();
-      ok = true;
-    });
-    return ok;
-  }
-
-  Future<bool> deleteOverride(String id) async {
-    var ok = false;
-    await _guard(() async {
-      await api.deleteOverride(id);
-      await _reloadShown();
-      ok = true;
-    });
-    return ok;
-  }
-
-  bool get canScanPrograms => !remote && supports('apps.scan');
-  Future<List<V3Program>> scanPrograms(String kind) {
-    if (!canScanPrograms) throw V3ApiException(403, 'Forbidden', 'Local only');
-    return api.scanApps(kind, icons: true);
-  }
-
-  // A batch consists of individual daemon transactions. Return the committed
-  // count so the UI can reload and report partial success without retrying.
-  Future<int> _ruleWrites(
-    String operation,
-    Iterable<Future<void> Function()> changes,
-  ) async {
-    if (!supports(operation)) {
-      _refuseOperation(operation);
-      return 0;
-    }
-    var count = 0;
-    await _guard(() async {
-      for (final change in changes) {
-        if (_disposed) break;
-        await change();
-        count++;
-        preview = null;
-      }
-    });
-    return count;
-  }
-
-  Future<int> saveRules(RuleSet set, List<V3Rule> rows, {bool? active}) =>
-      _ruleWrites(
-        '${set.operation}.upsert',
-        rows.map(
-          (r) => () async {
-            await api.saveRule(set, r, active: active);
-          },
-        ),
-      );
-  Future<int> deleteRule(RuleSet set, String id) =>
-      _ruleWrites('${set.operation}.delete', [() => api.deleteRule(set, id)]);
-  Future<int> reorderRules(RuleSet set, List<V3Rule> rows) =>
-      _ruleWrites('${set.operation}.reorder', [
-        () => api.orderRules(
-          set,
-          rows.map((r) => r.id!).toList(),
-          profileId: rows.first.profileId,
-          position: rows.first.position,
-        ),
-      ]);
-  Future<int> addMembers(
-    String profile,
-    String group,
-    String kind,
-    List<String> values,
-    String position,
-  ) => _ruleWrites(
-    'addition.add',
-    values.map(
-      (value) => () async {
-        await api.addMember(profile, group, kind, value, position);
-      },
-    ),
-  );
-  Future<int> removeMember(String id) =>
-      _ruleWrites('addition.delete', [() => api.removeMember(id)]);
-
-  /// Saves [fields] of a profile just imported; false when that failed,
-  /// which leaves the profile as imported and shows no error.
-  Future<bool> saveImportedSettings(
-    String profileId,
-    Map<String, Object?> fields,
-  ) async {
-    try {
-      await api.updateProfile(profileId, fields);
-    } catch (_) {
-      return false;
-    }
-    await _guard(_reloadShown);
-    return true;
-  }
-
-  Future<bool> updateProfileSettings(
-    String profileId,
-    Map<String, Object?> fields,
-  ) async {
-    var ok = false;
-    await _guard(() async {
-      await api.updateProfile(profileId, fields);
-      await _reloadShown();
-      await _loadPolicy();
-      ok = true;
-    });
-    return ok;
-  }
-
-  /// Persists the user-chosen home primary selector group (or null to clear)
-  /// without disrupting an active engine deployment.
-  Future<bool> setPrimaryGroup(String profileId, String? groupName) =>
-      updateProfileSettings(profileId, {'primaryGroup': groupName});
-
-  Future<bool> setProfileRuleSource(
-    String profileId,
-    String? ruleSource,
-  ) async {
-    var ok = false;
-    await _guard(() async {
-      await api.updateProfile(profileId, {'ruleSource': ruleSource});
-      await _reloadShown();
-      if (sessionSnapshot?.active?.profileId == profileId &&
-          allows('session.submit')) {
-        await _connect(profileId);
-      }
-      ok = true;
-    });
-    return ok;
-  }
-
-  Future<bool> setBorrow({
-    required String profileId,
-    String? sourceProfileId,
-    required String group,
-    String? mode,
-    List<String>? nodeIds,
-    bool? userSet,
-    bool remove = false,
-  }) async {
-    var ok = false;
-    await _guard(() async {
-      await api.setBorrow(
-        profileId: profileId,
-        sourceProfileId: sourceProfileId,
-        group: group,
-        mode: mode,
-        nodeIds: nodeIds,
-        userSet: userSet,
-        remove: remove,
-      );
-      await _reloadShown();
-      if (sessionSnapshot?.active?.profileId == profileId &&
-          allows('session.submit')) {
-        await _connect(profileId);
-      }
-      ok = true;
-    });
-    return ok;
-  }
-
-  Future<bool> updateNode(
-    String nodeId, {
-    String? remark,
-    bool clearRemark = false,
-    bool? favorite,
-    bool? hidden,
-    ({Map<String, Object?>? value})? userPatch,
-    String? engine,
-    bool? needsReview,
-  }) async {
-    if (!canEditNodes) {
-      _refuseOperation('node.update');
-      return false;
-    }
-    var ok = false;
-    Object? reloadError;
-    await _guard(() async {
-      await api.updateNode(
-        nodeId,
-        remark: remark,
-        clearRemark: clearRemark,
-        favorite: favorite,
-        hidden: hidden,
-        userPatch: userPatch,
-        engine: engine,
-        needsReview: needsReview,
-      );
-      ok = true;
-      // A failed cache read must not report a committed write as failed:
-      // the caller must not retry an update that the daemon already saved.
-      try {
-        await _loadProfiles();
-      } catch (e) {
-        reloadError = e;
-      }
-    });
-    if (ok && reloadError != null && !_disposed) {
-      lastError = reloadError.toString();
-      lastErrorCode = 'RefreshFailed';
-      _notify();
-    }
-    return ok;
-  }
-
-  /// Whether this client may open, edit, create, delete or export nodes:
-  /// a remote viewer or operator is not offered what it would be refused.
-  bool get canEditNodes => supports('node.detail') && supports('node.update');
-  bool get canCreateNodes => supports('library.node');
-  bool get canDeleteNodes => supports('node.delete');
-  bool get canExportNodes => supports('node.export');
-
-  void _refuseOperation(String operation) {
-    lastError = 'Forbidden: $operation';
-    lastErrorCode = 'Forbidden';
-    _notify();
-  }
-
-  /// A read for the node editor; failures reach the caller.
-  Future<V3NodeDetail> nodeDetail(String nodeId) async {
-    if (!canEditNodes) {
-      _refuseOperation('node.detail');
-      throw V3ApiException(403, 'Forbidden', 'node.detail is not permitted');
-    }
-    return api.nodeDetail(nodeId);
-  }
-
-  /// A read; `409 NotExportable` reaches the caller for an Xray-only node.
-  Future<V3NodeExport> exportNode(String nodeId) async {
-    if (!canExportNodes) {
-      _refuseOperation('node.export');
-      throw V3ApiException(403, 'Forbidden', 'node.export is not permitted');
-    }
-    return api.exportNode(nodeId);
-  }
-
-  /// Stores a node filled in by hand; null on failure.
-  Future<V3CreatedNode?> createNode(
-    Map<String, Object?> spec, {
-    String? engine,
-    required bool pick,
-  }) async {
-    if (!canCreateNodes) {
-      _refuseOperation('library.node');
-      return null;
-    }
-    V3CreatedNode? created;
-    Future<void> edit() async {
-      created = await api.createLibraryNode(spec, engine: engine, pick: pick);
-    }
-
-    await (pick ? _libraryEdit(edit) : _catalogEdit(edit));
-    return created;
-  }
-
-  Future<void> archiveNode(String nodeId) =>
-      _libraryEdit(() => api.archiveNode(nodeId));
-
-  /// Deletes an own or stale node; false on failure (`ProfileInUse` while a session
-  /// holds it).
-  Future<bool> deleteNode(String nodeId) async {
-    if (!canDeleteNodes) {
-      _refuseOperation('node.delete');
-      return false;
-    }
-    var ok = false;
-    await _catalogEdit(() async {
-      await api.deleteNode(nodeId);
-      ok = true;
-    });
-    return ok;
-  }
-
   /// Re-reads the profile the details show.
-  Future<void> _reloadShown() async {
+  Future<void> reloadShown() async {
     final id = selectedProfileDetail?.profile.id ?? selectedProfileId;
     preview = null;
     selectedProfileDetail = id == null ? null : await api.profileDetail(id);
@@ -2102,13 +954,13 @@ class V3Controller extends ChangeNotifier {
           ? selectedProfileDetail
           : await api.profileDetail(lib.id);
     }
-    await _loadPolicy();
+    await loadPolicy();
   }
 
   Future<void> _command(
     String command, [
     V3Payload payload = const V3Payload(),
-  ]) => _guard(() => _submitCommand(command, payload));
+  ]) => run(() => _submitCommand(command, payload));
 
   Future<void> _submitCommand(
     String command, [
@@ -2132,17 +984,17 @@ class V3Controller extends ChangeNotifier {
 
   /// Runs one user command at a time: a command while another runs is
   /// dropped, never sent alongside it. Nothing inside an action calls
-  /// [_guard] again.
-  Future<void> _guard(Future<void> Function() action) async {
+  /// [run] again.
+  Future<void> run(Future<void> Function() action) async {
     if (_disposed || busy) return;
     busy = true;
-    _notify();
+    changed();
     try {
       await action();
       lastError = null;
       lastErrorCode = null;
     } on V3ApiException catch (e) {
-      lastError = _describe(e);
+      report(e);
       lastErrorCode = e.code;
       if (e.staleGeneration || e.code == 'StaleEpoch') {
         // Someone else changed the session; show what it is now.
@@ -2158,17 +1010,30 @@ class V3Controller extends ChangeNotifier {
       lastErrorCode = null;
     } finally {
       busy = false;
-      _notify();
+      changed();
     }
   }
 
-  static String _describe(V3ApiException e) => switch (e.code) {
+  /// Shows [e] as the last failure.
+  void report(V3ApiException e) => lastError = switch (e.code) {
     'StaleGeneration' ||
     'StaleEpoch' => 'StaleGeneration: the session changed elsewhere; refreshed',
     _ => e.toString(),
   };
 
-  void _notify() {
+  /// A failure outside [run].
+  void fail(String code, String message) {
+    lastError = message;
+    lastErrorCode = code;
+    changed();
+  }
+
+  /// This client may not do [operation].
+  void refuse(String operation) => fail('Forbidden', 'Forbidden: $operation');
+
+  /// Tells the listeners; [probes], [locations], [telemetry] and [editor]
+  /// have none of their own.
+  void changed() {
     if (!_disposed) notifyListeners();
   }
 
@@ -2177,20 +1042,9 @@ class V3Controller extends ChangeNotifier {
     _disposed = true;
     desktopWindowHidden.removeListener(_visibilityChanged);
     unawaited(_notices.close());
-    _cancelProbes();
+    probes.clear();
+    telemetry.dispose();
     _timer?.cancel();
-    _telemetryTimer?.cancel();
     super.dispose();
   }
-}
-
-/// A batch exit probe: how many nodes, how many finished and found a
-/// country, and whether it was stopped.
-class V3ExitBatch {
-  V3ExitBatch(this.total);
-
-  final int total;
-  int done = 0;
-  int found = 0;
-  bool stopped = false;
 }

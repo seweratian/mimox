@@ -39,8 +39,8 @@ class _NodePlaceDialog extends StatefulWidget {
 }
 
 class _NodePlaceDialogState extends State<_NodePlaceDialog> {
-  late final bool _wasSet = widget.c.placeSetOf(widget.name) != null;
-  late String? _country = widget.c.resolvedRegionOf(widget.name)?.code;
+  late final bool _wasSet = widget.c.locations.placeOf(widget.name) != null;
+  late String? _country = widget.c.locations.regionOfNode(widget.name)?.code;
 
   /// Index in [places], [_centre] or [_other].
   int _city = _centre;
@@ -102,7 +102,7 @@ class _NodePlaceDialogState extends State<_NodePlaceDialog> {
   }
 
   Future<void> _save(V3NodePlace? place) async {
-    await widget.c.setNodePlace(widget.name, place);
+    await widget.c.locations.setPlace(widget.name, place);
     if (mounted) Navigator.pop(context, true);
   }
 

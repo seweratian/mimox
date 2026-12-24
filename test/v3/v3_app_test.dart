@@ -50,6 +50,9 @@ Map<String, dynamic> _snapshot(
 };
 
 class FakeV3Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   FakeV3Api(this.snapshot, {this.withProfile = true});
 
   Map<String, dynamic> snapshot;
@@ -124,13 +127,13 @@ class FakeV3Api implements V3Api {
   }
 
   @override
-  Future<Map<String, dynamic>> settings() async => {
+  Future<ManagedSettings> settings() async => ManagedSettings({
     'mixedPort': 7891,
     'mode': 'rule',
     'allowLan': false,
     'ipv6': false,
     'sniffer': false,
-  };
+  });
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

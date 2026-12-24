@@ -8,15 +8,7 @@ import '../ui/mimo_dropdown.dart';
 import '../l10n/l10n.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
-
-class _DnsSettings {
-  _DnsSettings(this.c);
-  final V3Controller c;
-  bool get dnsForce => c.managedSettings['dnsForce'] == true;
-  bool get sniffer => c.managedSettings['sniffer'] != false;
-  String get tunStack => c.managedSettings['tunStack'] ?? 'gvisor';
-  int get tunMtu => c.managedSettings['tunMtu'] ?? 1500;
-}
+import 'v3_errors.dart';
 
 String _format(Object? v) => const JsonEncoder.withIndent('  ').convert(v);
 
@@ -45,7 +37,7 @@ class _DnsPageState extends State<DnsPage> {
   Future<void> _load() async {
     final c = widget.c;
     if (!c.supports('settings.dns')) {
-      if (c.managedSettings['dns'] case final dns?) _dns.text = _format(dns);
+      if (c.settings.dns case final dns?) _dns.text = _format(dns);
       return;
     }
     try {
@@ -126,7 +118,7 @@ class _DnsPageState extends State<DnsPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.c,
     builder: (context, _) {
-      final st = _DnsSettings(widget.c);
+      final st = widget.c.settings;
       return Scaffold(
         appBar: AppBar(
           title: Text(
@@ -142,11 +134,8 @@ class _DnsPageState extends State<DnsPage> {
                 widget.c,
                 onRepair: _presets.containsKey('cnDoh') ? _repair : null,
               ),
-            if (widget.c.api case final V3DiagnosticsApi api
-                when widget.c.serving &&
-                    widget.c.supports('session.dnsQuery') &&
-                    widget.c.allows('session.dnsQuery'))
-              _DnsQuery(api),
+            if (widget.c.serving && widget.c.supports('session.dnsQuery'))
+              _DnsQuery(widget.c.api),
             SwitchListTile(
               title: Text(tr('总是使用下面的 DNS')),
               subtitle: Text(
@@ -294,7 +283,7 @@ class _DnsPageState extends State<DnsPage> {
 /// policy, so the answer is the one connections get.
 class _DnsQuery extends StatefulWidget {
   const _DnsQuery(this.api);
-  final V3DiagnosticsApi api;
+  final V3Api api;
   @override
   State<_DnsQuery> createState() => _DnsQueryState();
 }

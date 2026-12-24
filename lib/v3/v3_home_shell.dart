@@ -123,7 +123,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
   void didUpdateWidget(covariant V3Workbench oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.setLiveTelemetry(traffic: false, connections: false);
+      oldWidget.controller.telemetry.watch(traffic: false, connections: false);
       oldWidget.controller.removeListener(_closeReplaced);
       _syncTelemetry();
       _listenNotices();
@@ -133,7 +133,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
 
   @override
   void dispose() {
-    widget.controller.setLiveTelemetry(traffic: false, connections: false);
+    widget.controller.telemetry.watch(traffic: false, connections: false);
     widget.controller.removeListener(_closeReplaced);
     unawaited(_notices?.cancel());
     _ownPrefs.dispose();
@@ -141,7 +141,7 @@ class _V3WorkbenchState extends State<V3Workbench> {
   }
 
   void _syncTelemetry() {
-    widget.controller.setLiveTelemetry(
+    widget.controller.telemetry.watch(
       traffic: _page == _Tab.home || _page == _Tab.connections,
       connections: _page == _Tab.home || _page == _Tab.connections,
     );
@@ -936,7 +936,7 @@ class _StatusCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          RateChart(c.trafficHistory, height: 34, showGrid: false),
+          RateChart(c.telemetry.history, height: 34, showGrid: false),
           const SizedBox(height: 6),
           Row(
             children: [
@@ -944,7 +944,7 @@ class _StatusCard extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  fmtRate(c.trafficSnapshot?.upBytes ?? 0),
+                  fmtRate(c.telemetry.traffic?.upBytes ?? 0),
                   style: num,
                 ),
               ),
@@ -952,7 +952,7 @@ class _StatusCard extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  fmtRate(c.trafficSnapshot?.downBytes ?? 0),
+                  fmtRate(c.telemetry.traffic?.downBytes ?? 0),
                   style: num,
                 ),
               ),

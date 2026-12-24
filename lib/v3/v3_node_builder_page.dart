@@ -45,7 +45,8 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
 
   V3Controller get c => widget.c;
 
-  bool get _canSave => _edit == null ? c.canCreateNodes : c.canEditNodes;
+  bool get _canSave =>
+      _edit == null ? c.editor.canCreateNodes : c.editor.canEditNodes;
 
   String? get _problem => switch (_edit) {
     final e? => e.problem,
@@ -91,14 +92,14 @@ class _V3NodeBuilderPageState extends State<V3NodeBuilderPage> {
     final edit = _edit;
     final bool ok;
     if (edit == null) {
-      final created = await c.createNode(
+      final created = await c.editor.createNode(
         d.toSpec(),
         engine: _engine == 'auto' ? null : _engine,
         pick: _pick,
       );
       ok = created != null;
     } else {
-      ok = await c.updateNode(
+      ok = await c.editor.updateNode(
         edit.detail.node.id,
         userPatch: (value: edit.patch()),
         needsReview: _confirm ? false : null,
@@ -324,7 +325,7 @@ Future<String?> showV3ChainTargetPicker(
   String? excludeNodeId,
   String? ownerProfileId,
 }) async {
-  final targets = await controller.availableDialerTargets(
+  final targets = await controller.editor.dialerTargets(
     excludeNodeId: excludeNodeId,
     ownerProfileId: ownerProfileId,
     requireUdp: requireUdp,

@@ -100,6 +100,9 @@ class _FakeTrayBackend implements V3DesktopTrayBackend {
 }
 
 class _TrayFakeApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   bool active = false;
 
   /// Active, but its core is down: live, not serving.
@@ -183,15 +186,13 @@ class _TrayFakeApi implements V3Api {
   Future<List<V3ProxyGroup>> proxies() async => const [];
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': mode};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': mode});
 
   @override
-  Future<Map<String, dynamic>> updateSettings(
-    Map<String, Object?> patch,
-  ) async {
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async {
     settingsPatches.add(patch);
     if (patch['mode'] is String) mode = patch['mode'] as String;
-    return {'mode': mode};
+    return ManagedSettings({'mode': mode});
   }
 
   @override

@@ -14,6 +14,9 @@ import 'package:mimox/v3/v3_login_start.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final seen = <String>[];
   @override
   Future<List<V3Rule>> rules(RuleSet set, {String? profileId}) async => [
@@ -147,10 +150,10 @@ void main() {
     final remote = V3Controller(api, remote: true)..hello = c.hello;
     addTearDown(remote.dispose);
     expect(
-      () => remote.scanPrograms('running'),
+      () => remote.editor.scanPrograms('running'),
       throwsA(isA<V3ApiException>()),
     );
-    expect(await remote.deleteRule(RuleSet.user, '1'), 0);
+    expect(await remote.editor.deleteRule(RuleSet.user, '1'), 0);
     expect(api.seen, isEmpty);
   });
   test('startup is quoted, per-user and verified', () async {
@@ -237,7 +240,7 @@ void main() {
       'catalogEpoch': '1',
       'active': {'profileId': '1'},
     });
-    c.connectionsSnapshot = const V3ConnectionsSnapshot(
+    c.telemetry.connections = const V3ConnectionsSnapshot(
       connections: [
         V3Connection(id: '1', host: 'alpha', processPath: r'C:\app.exe'),
         V3Connection(id: '2', host: 'beta', processPath: r'C:\app.exe'),

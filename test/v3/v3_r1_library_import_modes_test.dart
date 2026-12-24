@@ -18,6 +18,7 @@ import 'package:mimox/ui/theme.dart';
 import 'package:mimox/v3/v3_app.dart';
 import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
+import 'package:mimox/v3/v3_errors.dart';
 import 'package:mimox/v3/v3_home_model.dart';
 import 'package:mimox/v3/v3_host_bridge.dart';
 import 'package:mimox/v3/v3_profiles_page.dart';
@@ -31,6 +32,9 @@ const _lib = '900';
 /// with one own node (7); [fresh], no library yet: the first pick or
 /// own-node import makes it, as mimoxd does.
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   @override
   Future<Uint8List> diagnostics() async =>
       throw V3ApiException(0, 'Transport', 'sensitive endpoint');
@@ -275,7 +279,7 @@ class _Api implements V3Api {
   Future<List<V3ProxyGroup>> proxies() async => const [];
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<V3TrafficSnapshot> traffic() async =>
@@ -292,7 +296,7 @@ class _Api implements V3Api {
 
 /// [_Api] whose daemon migrates the subscription's relay groups; [refuse]
 /// makes the engine's check of the saved profile fail.
-class _MigrationApi extends _Api implements V3RelayMigrationApi {
+class _MigrationApi extends _Api {
   _MigrationApi()
     : super(operations: const ['library.ensure', 'profile.migrateRelay']);
 
@@ -398,7 +402,7 @@ final class _File extends PlatformFile {
       throw UnimplementedError('${invocation.memberName}');
 }
 
-class _PolicyFixture extends _Api implements V3PolicyApi {
+class _PolicyFixture extends _Api {
   _PolicyFixture()
     : super(
         operations: [
@@ -445,13 +449,12 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
       dead.contains(name) ? throw V3ApiException(502, 'ProbeFailed', '') : 33;
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'ownNodeRules': ownRules};
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings({'ownNodeRules': ownRules});
   String ownRules = 'template:bypass_cn';
 
   @override
-  Future<Map<String, dynamic>> updateSettings(
-    Map<String, Object?> patch,
-  ) async {
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async {
     ownRules = patch['ownNodeRules'] as String? ?? ownRules;
     return settings();
   }
@@ -548,10 +551,10 @@ void main() {
         addTearDown(c.dispose);
         await c.start();
         expect(c.primaryGroup?.name, 'Main');
-        expect(c.canProbe, isTrue);
+        expect(c.probes.available, isTrue);
         expect(await c.selectLeaf('Osaka'), isTrue);
         expect(api.choices[_sub], '2');
-        await c.testDelay('Osaka');
+        await c.probes.test('Osaka');
         expect(c.delayOf('Osaka'), 42);
         await c.useProfile(_lib);
         expect(c.delayOf('Osaka'), isNull);
@@ -644,7 +647,7 @@ void main() {
     final heard = <String>[];
     final sub = c.notices.listen(heard.add);
     addTearDown(sub.cancel);
-    await c.testBatch(['Tokyo', 'Osaka']);
+    await c.probes.testAll(['Tokyo', 'Osaka']);
     await pumpEventQueue();
     expect(api.calls.toSet(), {'xray 1', 'xray 2'});
     expect(c.delayOf('Tokyo'), 33);
@@ -667,7 +670,7 @@ void main() {
     expect(c.delayOf('Tokyo'), 33);
     api.payloads.clear();
     api.onXray.add('2');
-    await c.testDelay('Osaka');
+    await c.probes.test('Osaka');
     await pumpEventQueue();
     expect(api.payloads, isEmpty);
     expect(heard.last, tr('「{0}」用 mihomo 连不上，下次连接时改由 Xray 内核运行', ['Osaka']));
@@ -717,7 +720,7 @@ void main() {
   test('library summary follows the saved borrowed source', () async {
     final c = await _start(_Api()..picks.add('7'));
     await c.useProfile(_lib);
-    await c.setProfileRuleSource(_lib, 'borrow:$_sub');
+    await c.editor.setRuleSource(_lib, 'borrow:$_sub');
     expect(c.libraryDetail?.ruleSource, 'borrow:$_sub');
   });
 

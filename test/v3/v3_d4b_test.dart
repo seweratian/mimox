@@ -8,6 +8,9 @@ import 'package:mimox/v3/v3_controller.dart';
 import 'package:mimox/v3/v3_deep_link.dart';
 
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final imports = <(String?, String?)>[];
 
   @override
@@ -64,7 +67,7 @@ class _Api implements V3Api {
   });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

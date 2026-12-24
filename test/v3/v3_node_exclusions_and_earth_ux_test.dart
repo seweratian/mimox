@@ -9,6 +9,9 @@ import 'package:mimox/v3/v3_node_builder_page.dart';
 import 'package:mimox/v3/v3_node_draft.dart';
 
 class _EarthApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final probed = <String>[];
 
   @override
@@ -76,7 +79,8 @@ class _EarthApi implements V3Api {
       });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mixedPort': 7890};
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings({'mixedPort': 7890});
 
   @override
   Future<List<V3ProxyGroup>> proxies() async => [
@@ -318,7 +322,7 @@ void main() {
     addTearDown(c.dispose);
     await c.start();
 
-    final all = await c.availableDialerTargets(excludeNodeId: '1');
+    final all = await c.editor.dialerTargets(excludeNodeId: '1');
     expect(all.groups, ['Proxy']);
     expect(all.nodes.map((n) => (n.name, n.type)).toList(), [
       ('Transit-VLESS', 'vless'),
@@ -326,7 +330,7 @@ void main() {
       ('Exit-S5', 'socks5'),
     ]);
 
-    final udpOnly = await c.availableDialerTargets(
+    final udpOnly = await c.editor.dialerTargets(
       excludeNodeId: '1',
       requireUdp: true,
     );

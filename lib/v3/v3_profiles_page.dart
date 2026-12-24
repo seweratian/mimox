@@ -20,6 +20,7 @@ import '../ui/widgets.dart' show IconBadge, Panel;
 import 'v3_chain_dns_preview.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_errors.dart';
 import 'v3_home_model.dart';
 import 'v3_incoming_import.dart';
 import 'v3_rules_page.dart';
@@ -133,13 +134,13 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   }
 
   Future<void> _openBuilder() async {
-    if (!c.canCreateNodes) return;
+    if (!c.editor.canCreateNodes) return;
     await Navigator.of(context)
         .push<bool>(MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c)));
   }
 
   /// Opens a node's detail page (remote viewers and operators cannot).
-  ValueChanged<V3Node>? get _openNode => c.canEditNodes
+  ValueChanged<V3Node>? get _openNode => c.editor.canEditNodes
       ? (n) => Navigator.of(context).push<bool>(
           MaterialPageRoute(builder: (_) => V3NodeDetailPage(c, n.id)),
         )
@@ -156,7 +157,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     if (!mounted || r == null || r.reviewNodeIds.isEmpty) {
       return (0, const <V3Node>[]);
     }
-    if (!c.canEditNodes) return (r.reviewNodeIds.length, const <V3Node>[]);
+    if (!c.editor.canEditNodes) {
+      return (r.reviewNodeIds.length, const <V3Node>[]);
+    }
     try {
       final nodes = await c.nodesOf(p.id, r.reviewNodeIds);
       return (nodes.length, nodes);
@@ -468,7 +471,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       builder: (_) => _ProfileEditDialog(profile: p, detail: detail, url: url),
     );
     if (patch == null || patch.isEmpty || !mounted) return;
-    final ok = await c.updateProfileSettings(p.id, patch);
+    final ok = await c.editor.updateProfile(p.id, patch);
     if (ok && mounted) snack(context, tr('已保存配置信息'));
   }
 
@@ -477,9 +480,9 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     bool yaml = false,
     bool qr = false,
   }) async {
-    if (!c.canExportNodes) return;
+    if (!c.editor.canExportNodes) return;
     try {
-      final exported = await c.exportNode(n.id);
+      final exported = await c.editor.exportNode(n.id);
       if (!mounted) return;
       if (qr && exported.link != null) {
         await showNodeQr(context, n.label, exported);
@@ -505,7 +508,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   }
 
   Future<void> _deleteNode(V3Node n) async {
-    if (!c.canDeleteNodes) return;
+    if (!c.editor.canDeleteNodes) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -524,7 +527,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
       ),
     );
     if (ok != true || !mounted) return;
-    if (await c.deleteNode(n.id)) {
+    if (await c.editor.deleteNode(n.id)) {
       if (mounted) snack(context, tr('已删除节点：{0}', [n.label]));
     } else if (mounted) {
       snack(
@@ -541,7 +544,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   /// changed; the daemon keeps the new profile only once the engine's own
   /// check passes.
   Future<void> _migrateRelay(V3Profile p) async {
-    final preview = await c.previewRelayMigration(p.id);
+    final preview = await c.editor.previewRelayMigration(p.id);
     if (!mounted) return;
     if (preview == null) {
       snack(context, c.displayError ?? tr('无法预览 Relay 迁移'));
@@ -613,7 +616,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
     final chosen = name.text.trim();
     name.dispose();
     if (ok != true || !mounted) return;
-    final saved = await c.saveRelayMigration(p.id, chosen);
+    final saved = await c.editor.saveRelayMigration(p.id, chosen);
     if (!mounted) return;
     snack(
       context,
@@ -650,7 +653,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
   }) async {
     final result = await showV3OverrideEditor(context, existing: existing);
     if (result == null || !mounted || result.name.isEmpty) return;
-    await c.upsertOverride(
+    await c.editor.saveOverride(
       id: existing?.id,
       profileId: existing == null ? profileId : existing.profileId,
       name: result.name,
@@ -700,7 +703,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
         _Section(
           tr('自建节点'),
           hint: tr('点一个节点就单独使用它；节点库里的节点用节点库的规则'),
-          action: c.canCreateNodes
+          action: c.editor.canCreateNodes
               ? TextButton.icon(
                   key: const Key('v3-library-new-node'),
                   onPressed: c.busy ? null : _openBuilder,
@@ -729,19 +732,19 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   onAdd: _canPick ? (n) => _addToLibrary(n) : null,
                   onRemove: _canPick ? _removeFromLibrary : null,
                   onOpen: _openNode,
-                  onCopyLink: c.canExportNodes
+                  onCopyLink: c.editor.canExportNodes
                       ? (n) => _copyNodeExport(n)
                       : null,
-                  onShowQr: c.canExportNodes
+                  onShowQr: c.editor.canExportNodes
                       ? (n) => _copyNodeExport(n, qr: true)
                       : null,
-                  onCopyYaml: c.canExportNodes
+                  onCopyYaml: c.editor.canExportNodes
                       ? (n) => _copyNodeExport(n, yaml: true)
                       : null,
-                  onDelete: c.canDeleteNodes ? _deleteNode : null,
+                  onDelete: c.editor.canDeleteNodes ? _deleteNode : null,
                 ),
               ),
-        if (own.isNotEmpty && c.ownNodeRules != null)
+        if (own.isNotEmpty && c.settings.ownNodeRules != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Row(
@@ -756,7 +759,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                     key: const Key('v3-own-node-rules'),
                     isExpanded: true,
                     underline: const SizedBox.shrink(),
-                    value: c.ownNodeRules,
+                    value: c.settings.ownNodeRules,
                     onChanged: c.busy || !c.allows('settings.set')
                         ? null
                         : (v) => c.setOwnNodeRules(v!),
@@ -812,16 +815,20 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             onInspect: () => c.selectProfile(p.id),
             onDelete: () => _delete(p),
             onRefresh: () => _refresh(p),
-            onMigrateRelay: c.canMigrateRelay ? () => _migrateRelay(p) : null,
+            onMigrateRelay: c.editor.canMigrateRelay
+                ? () => _migrateRelay(p)
+                : null,
             onOpen: _openNode,
-            onCopyLink: c.canExportNodes ? (n) => _copyNodeExport(n) : null,
-            onShowQr: c.canExportNodes
+            onCopyLink: c.editor.canExportNodes
+                ? (n) => _copyNodeExport(n)
+                : null,
+            onShowQr: c.editor.canExportNodes
                 ? (n) => _copyNodeExport(n, qr: true)
                 : null,
-            onCopyYaml: c.canExportNodes
+            onCopyYaml: c.editor.canExportNodes
                 ? (n) => _copyNodeExport(n, yaml: true)
                 : null,
-            onDeleteNode: c.canDeleteNodes ? _deleteNode : null,
+            onDeleteNode: c.editor.canDeleteNodes ? _deleteNode : null,
           ),
         ),
     ];
@@ -900,7 +907,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
               qrImage: _canPickQrImage,
               links: _canImportLinks,
               folder: _canImportFolder,
-              builder: c.canCreateNodes,
+              builder: c.editor.canCreateNodes,
             )
           : null,
     );
@@ -1043,16 +1050,16 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                       onDrag: (x) => setState(() => _dragging = x),
                       onRemove: _canPick ? _removeFromLibrary : null,
                       onOpen: _openNode,
-                      onCopyLink: c.canExportNodes
+                      onCopyLink: c.editor.canExportNodes
                           ? (n) => _copyNodeExport(n)
                           : null,
-                      onShowQr: c.canExportNodes
+                      onShowQr: c.editor.canExportNodes
                           ? (n) => _copyNodeExport(n, qr: true)
                           : null,
-                      onCopyYaml: c.canExportNodes
+                      onCopyYaml: c.editor.canExportNodes
                           ? (n) => _copyNodeExport(n, yaml: true)
                           : null,
-                      onDelete: c.canDeleteNodes ? _deleteNode : null,
+                      onDelete: c.editor.canDeleteNodes ? _deleteNode : null,
                     ),
           ],
         ),
@@ -1159,7 +1166,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
             value: detail.ruleSource,
             onChanged: off('profile.update')
                 ? null
-                : (v) => c.setProfileRuleSource(detail.profile.id, v),
+                : (v) => c.editor.setRuleSource(detail.profile.id, v),
             items: _ruleSourceItems(detail),
           ),
           if (detail.borrow.isNotEmpty) ...[
@@ -1175,7 +1182,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                   icon: const Icon(Icons.undo),
                   onPressed: off('borrow.set')
                       ? null
-                      : () => c.setBorrow(
+                      : () => c.editor.setBorrow(
                           profileId: detail.profile.id,
                           group: b.group,
                           remove: true,
@@ -1213,7 +1220,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                     value: o.enabled,
                     onChanged: off('override.upsert')
                         ? null
-                        : (v) => c.upsertOverride(
+                        : (v) => c.editor.saveOverride(
                             id: o.id,
                             profileId: o.profileId,
                             name: o.name,
@@ -1239,7 +1246,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                     icon: const Icon(Icons.delete_outline),
                     onPressed: off('override.delete')
                         ? null
-                        : () => c.deleteOverride(o.id),
+                        : () => c.editor.deleteOverride(o.id),
                   ),
                 ],
               ),
@@ -1267,7 +1274,7 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                 subtitle: Text(
                   '${n.type}${n.ipFamily.isEmpty ? '' : ' · ${n.ipFamily}'} · ${n.engine}${n.remark != null && n.remark!.isNotEmpty ? ' · ${n.remark}' : ''}',
                 ),
-                trailing: c.remote && !c.canEditNodes
+                trailing: c.remote && !c.editor.canEditNodes
                     ? null
                     : Wrap(
                         children: [
@@ -1282,8 +1289,10 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                             ),
                             onPressed: off('node.update')
                                 ? null
-                                : () =>
-                                      c.updateNode(n.id, favorite: !n.favorite),
+                                : () => c.editor.updateNode(
+                                    n.id,
+                                    favorite: !n.favorite,
+                                  ),
                           ),
                           IconButton(
                             key: Key('v3-node-hide-${n.id}'),
@@ -1295,7 +1304,10 @@ class _ProfilesPageState extends State<V3ProfilesPage> {
                             ),
                             onPressed: off('node.update')
                                 ? null
-                                : () => c.updateNode(n.id, hidden: !n.hidden),
+                                : () => c.editor.updateNode(
+                                    n.id,
+                                    hidden: !n.hidden,
+                                  ),
                           ),
                         ],
                       ),
@@ -3125,7 +3137,7 @@ class V3OverridesPage extends StatelessWidget {
       Future<void> edit({String? profileId, V3Override? existing}) async {
         final draft = await showV3OverrideEditor(context, existing: existing);
         if (draft == null || draft.name.isEmpty) return;
-        await c.upsertOverride(
+        await c.editor.saveOverride(
           id: existing?.id,
           profileId: existing == null ? profileId : existing.profileId,
           name: draft.name,
@@ -3188,7 +3200,7 @@ class V3OverridesPage extends StatelessWidget {
                               Switch(
                                 value: o.enabled,
                                 onChanged: canEdit
-                                    ? (v) => c.upsertOverride(
+                                    ? (v) => c.editor.saveOverride(
                                         id: o.id,
                                         profileId: o.profileId,
                                         name: o.name,
@@ -3212,7 +3224,7 @@ class V3OverridesPage extends StatelessWidget {
                                 tooltip: tr('删除'),
                                 icon: const Icon(Icons.delete_outline),
                                 onPressed: canDelete
-                                    ? () => c.deleteOverride(o.id)
+                                    ? () => c.editor.deleteOverride(o.id)
                                     : null,
                               ),
                             ],

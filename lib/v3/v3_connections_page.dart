@@ -37,7 +37,7 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
     if (!c.serving) {
       return Empty(Icons.link_off_rounded, tr('连接后才能查看实时连接'));
     }
-    final snap = c.connectionsSnapshot;
+    final snap = c.telemetry.connections;
     final all = snap?.connections ?? const <V3Connection>[];
     final q = _query.trim().toLowerCase();
     final filtered = q.isEmpty
@@ -78,8 +78,10 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
               ),
               onChanged: (v) => setState(() => _query = v),
             ),
-            onRefresh: c.busy ? null : c.refreshConnections,
-            onCloseAll: !canClose || all.isEmpty ? null : c.closeAllConnections,
+            onRefresh: c.busy ? null : c.telemetry.refreshConnections,
+            onCloseAll: !canClose || all.isEmpty
+                ? null
+                : c.telemetry.closeAllConnections,
           ),
         ),
         if (showPrograms)
@@ -121,7 +123,7 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                           _ConnCard(
                             conn,
                             onClose: canClose && !conn.id.startsWith('svc-')
-                                ? () => c.closeConnection(conn.id)
+                                ? () => c.telemetry.closeConnection(conn.id)
                                 : null,
                             onCreateRule: c.supports('rule.upsert') && !c.busy
                                 ? () => _createRuleFromConn(context, c, conn)
@@ -141,7 +143,7 @@ class _ConnectionsPageState extends State<V3ConnectionsPage> {
                       child: _ConnCard(
                         conn,
                         onClose: canClose && !conn.id.startsWith('svc-')
-                            ? () => c.closeConnection(conn.id)
+                            ? () => c.telemetry.closeConnection(conn.id)
                             : null,
                         onCreateRule: c.supports('rule.upsert') && !c.busy
                             ? () => _createRuleFromConn(context, c, conn)
@@ -173,8 +175,8 @@ class _Summary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
-    final snap = c.connectionsSnapshot;
-    final rate = c.trafficSnapshot;
+    final snap = c.telemetry.connections;
+    final rate = c.telemetry.traffic;
     const num = TextStyle(
       fontSize: 12.5,
       fontWeight: FontWeight.w600,
@@ -448,7 +450,7 @@ Future<void> _createRuleFromConn(
     ),
   );
   if (confirmed == null || !context.mounted) return;
-  final saved = await c.saveRules(RuleSet.user, [
+  final saved = await c.editor.saveRules(RuleSet.user, [
     V3Rule(position: 'prepend', raw: confirmed, enabled: true),
   ]);
   if (!context.mounted) return;

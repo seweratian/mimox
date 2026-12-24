@@ -348,8 +348,8 @@ extension V3Home on V3Controller {
 
   /// A node's delay as the pills show it: null untested, -1 failed.
   int? delayOf(String name) =>
-      delays.containsKey(name) ? (delays[name] ?? -1) : null;
+      probes.delays.containsKey(name) ? (probes.delays[name] ?? -1) : null;
 
   /// Probes every node in [names].
-  Future<void> testMany(Iterable<String> names) => testBatch(names);
+  Future<void> testMany(Iterable<String> names) => probes.testAll(names);
 }

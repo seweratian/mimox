@@ -107,7 +107,7 @@ class _CompositionState extends State<CompositionPage> {
           );
     if (ids == null || !mounted) return;
     await change(() async {
-      final count = await c.addMembers(
+      final count = await c.editor.addMembers(
         id,
         target,
         old?.kind ?? 'node',
@@ -119,7 +119,7 @@ class _CompositionState extends State<CompositionPage> {
         snack(context, tr('已保存 {0}/{1} 条，请检查输入后重试', [count, ids.length]));
         return true;
       }
-      if (old != null && await c.removeMember(old.id) == 0) {
+      if (old != null && await c.editor.removeMember(old.id) == 0) {
         if (mounted) snack(context, tr('已加入新组，旧组仍保留此成员'));
       } else if (mounted) {
         snack(context, tr('已把 {0} 个节点加入「{1}」', [count, target]));
@@ -175,7 +175,8 @@ class _CompositionState extends State<CompositionPage> {
                               ) &&
                               mounted) {
                             await change(
-                              () async => await c.removeMember(a.id) == 1,
+                              () async =>
+                                  await c.editor.removeMember(a.id) == 1,
                             );
                           }
                         },
@@ -224,7 +225,7 @@ class _CompositionState extends State<CompositionPage> {
       groupValue: d.ruleSource ?? '',
       onChanged: (s) {
         if (s != null && s != (d.ruleSource ?? '')) {
-          change(() => c.setProfileRuleSource(id, s.isEmpty ? null : s));
+          change(() => c.editor.setRuleSource(id, s.isEmpty ? null : s));
         }
       },
       child: ListView(
@@ -307,7 +308,7 @@ class _CompositionState extends State<CompositionPage> {
                                 if (ids == null || !mounted) return;
                               }
                               await change(
-                                () => c.setBorrow(
+                                () => c.editor.setBorrow(
                                   profileId: id,
                                   group: g,
                                   sourceProfileId: lender.profile.id,

@@ -109,6 +109,9 @@ Map<String, dynamic> _idle() => {
 
 /// A router's API as a role sees it.
 class _RemoteApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _RemoteApi(this.role, this.operations);
 
   final String role;
@@ -162,7 +165,7 @@ class _RemoteApi implements V3Api {
   }
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   void close() => closed = true;

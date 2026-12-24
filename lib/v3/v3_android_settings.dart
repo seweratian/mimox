@@ -123,7 +123,7 @@ class _V3AndroidSettingsSectionState extends State<V3AndroidSettingsSection> {
         IconBadge(i, size: 32, color: color);
     final vpn = _vpn;
     final c = widget.controller;
-    final port = c.managedSettings['mixedPort'] ?? '';
+    final port = c.settings.mixedPort;
 
     final vpnGroup = SettingsGroup(
       title: 'VPN',
