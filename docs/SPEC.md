@@ -447,6 +447,7 @@ rules:
   - `profile-web-page-url`。
 - **内容**：
   - Clash YAML：拆成 nodes / groups / rules / providers，剩余顶层字段放进 base_extra；
+  - Clash YAML 与 YAML 覆写按 mihomo 的读法：展开合并键（`<<`，自身的键优先，列表中靠前的优先；加引号的 `"<<"` 是普通键）；没加引号的数字名称按文字处理；
   - Base64：只有节点，套用模板；
   - sing-box：`outbounds` 转成节点，规则用模板。
 - **合并**：见 §3.5，整个更新是一次事务。
