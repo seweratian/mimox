@@ -386,7 +386,7 @@ class LiveGroups {
       primary = j['primary'] as String?,
       providers = {
         for (final e in _object(
-          j['providers'] ?? const {},
+          j['providers'] ?? const <String, dynamic>{},
           'providers',
         ).entries)
           e.key: _string(e.value),
