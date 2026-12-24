@@ -325,11 +325,13 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   Future<String> profileSource(String profileId);
 
   /// The text of a local YAML profile, and the revision an edit of it names.
-  Future<({String text, String revision})> profileYaml(String profileId);
+  Future<({String text, String revision, int unreachableRules})> profileYaml(
+    String profileId,
+  );
 
   /// Replaces the text read at [revision]; `409 SourceChanged` when it is no
-  /// longer the profile's.
-  Future<void> saveProfileYaml(String profileId, String revision, String text);
+  /// longer the profile's. How many of its rules come after MATCH.
+  Future<int> saveProfileYaml(String profileId, String revision, String text);
   void close();
 }
 
@@ -1328,7 +1330,9 @@ class DaemonClient implements DaemonApi {
   );
 
   @override
-  Future<({String text, String revision})> profileYaml(String profileId) async {
+  Future<({String text, String revision, int unreachableRules})> profileYaml(
+    String profileId,
+  ) async {
     final r = _object(
       await _json('POST', '/v1/profiles/yaml', body: _profile(profileId)),
       'source',
@@ -1336,24 +1340,29 @@ class DaemonClient implements DaemonApi {
     return (
       text: utf8.decode(base64Decode(_string(r['content']))),
       revision: _string(r['revision']),
+      unreachableRules: (r['unreachableRules'] as num).toInt(),
     );
   }
 
   @override
-  Future<void> saveProfileYaml(
+  Future<int> saveProfileYaml(
     String profileId,
     String revision,
     String text,
   ) async {
-    await _json(
-      'POST',
-      '/v1/profiles/yaml/save',
-      body: {
-        ..._profile(profileId),
-        'revision': revision,
-        'content': base64Encode(utf8.encode(text)),
-      },
+    final r = _object(
+      await _json(
+        'POST',
+        '/v1/profiles/yaml/save',
+        body: {
+          ..._profile(profileId),
+          'revision': revision,
+          'content': base64Encode(utf8.encode(text)),
+        },
+      ),
+      'saved source',
     );
+    return (r['unreachableRules'] as num).toInt();
   }
 
   @override

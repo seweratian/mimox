@@ -8,6 +8,7 @@ import '../ui/card_panel.dart';
 import '../ui/common.dart';
 import '../ui/mimo_dropdown.dart';
 import '../ui/segments.dart';
+import '../ui/theme.dart';
 import 'program_picker.dart';
 
 Future<void> showProgramRules(BuildContext context, AppController c) =>
@@ -29,6 +30,17 @@ Map<String, String> get _positions => {
   'append': tr('最后一条 MATCH 之前'),
 };
 
+/// Marks a rule after MATCH.
+class _Unreachable extends StatelessWidget {
+  const _Unreachable();
+
+  @override
+  Widget build(BuildContext context) => Text(
+    tr('在 MATCH 之后，永远不会命中'),
+    style: TextStyle(color: Mimo.of(context).fair),
+  );
+}
+
 /// The rules the engine matches with now, in order: what the compiled
 /// profile and the user's rules became. Read-only.
 class _RuntimeRules extends StatelessWidget {
@@ -49,6 +61,7 @@ class _RuntimeRules extends StatelessWidget {
           if (rules == null) {
             return const Center(child: CircularProgressIndicator());
           }
+          final end = rules.indexWhere((r) => r.type == 'Match' && !r.disabled);
           return ListView.builder(
             key: const Key('runtime-rules-list'),
             itemCount: rules.length,
@@ -62,6 +75,7 @@ class _RuntimeRules extends StatelessWidget {
                   r.payload.isEmpty ? r.type : '${r.type},${r.payload}',
                   overflow: TextOverflow.ellipsis,
                 ),
+                subtitle: end >= 0 && i > end ? const _Unreachable() : null,
                 trailing: Text(r.proxy),
               );
             },
@@ -227,6 +241,11 @@ class _RulesState extends State<RulesPage> {
   @override
   Widget build(BuildContext context) {
     final shown = rows.where((r) => process || r.position == position).toList();
+    // The compiler puts the second position before the first MATCH there is,
+    // so a MATCH only ends its own list.
+    final end = shown.indexWhere(
+      (r) => r.enabled && r.raw.toUpperCase().startsWith('MATCH,'),
+    );
     final ready = !loading && !writing && !failed;
     final drag = ready && can('reorder') && shown.length > 1;
     final add = ready && can('upsert');
@@ -395,29 +414,33 @@ class _RulesState extends State<RulesPage> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        subtitle: Text(
-                          process
-                              ? [
-                                  if (r.name.isNotEmpty) r.pattern,
-                                  if (lost(r))
-                                    tr('策略组「{0}」不在当前配置，已停止联网，点此重选', [
-                                      r.targetGroup ?? '',
-                                    ])
-                                  else if (r.action == 'force_group')
-                                    tr('强制走「{0}」', [r.targetGroup])
-                                  else
-                                    _actions[r.action]!,
-                                  if (r.children) tr('包含子进程'),
-                                ].join(' · ')
-                              : _positions[r.position]!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: lost(r)
-                              ? TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                )
-                              : null,
-                        ),
+                        subtitle: !process && end >= 0 && i > end
+                            ? const _Unreachable()
+                            : Text(
+                                process
+                                    ? [
+                                        if (r.name.isNotEmpty) r.pattern,
+                                        if (lost(r))
+                                          tr('策略组「{0}」不在当前配置，已停止联网，点此重选', [
+                                            r.targetGroup ?? '',
+                                          ])
+                                        else if (r.action == 'force_group')
+                                          tr('强制走「{0}」', [r.targetGroup])
+                                        else
+                                          _actions[r.action]!,
+                                        if (r.children) tr('包含子进程'),
+                                      ].join(' · ')
+                                    : _positions[r.position]!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: lost(r)
+                                    ? TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .error,
+                                      )
+                                    : null,
+                              ),
                         onTap: add ? () => edit(r) : null,
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,

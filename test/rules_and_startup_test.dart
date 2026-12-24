@@ -179,6 +179,33 @@ void main() {
     await t.pumpAndSettle();
     expect(api.seen.last, 'DOMAIN-SUFFIX,example.com,DIRECT null');
   });
+  testWidgets('rules after an enabled MATCH are marked', (t) async {
+    CatalogRule rule(String id, String raw, {bool on = true}) =>
+        CatalogRule(id: id, raw: raw, enabled: on);
+    api.stored = [
+      rule('1', 'MATCH,DIRECT', on: false),
+      rule('2', 'DOMAIN,a.example,DIRECT'),
+      rule('3', 'match,DIRECT'),
+      rule('4', 'DOMAIN,b.example,DIRECT'),
+      const CatalogRule(
+        id: '5',
+        raw: 'DOMAIN,c.example,DIRECT',
+        position: 'prepend',
+      ),
+    ];
+    await t.pumpWidget(app(RulesPage(c)));
+    await t.pumpAndSettle();
+    final mark = find.text('在 MATCH 之后，永远不会命中');
+    expect(mark, findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('rule-4')), matching: mark),
+      findsOneWidget,
+    );
+    await t.tap(find.text('所有订阅规则之前'));
+    await t.pumpAndSettle();
+    expect(find.text('DOMAIN,c.example,DIRECT'), findsOneWidget);
+    expect(mark, findsNothing);
+  });
   testWidgets('a refused rule stays in the editor to be corrected', (t) async {
     await t.pumpWidget(app(RulesPage(c)));
     await t.pumpAndSettle();

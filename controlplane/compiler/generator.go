@@ -408,8 +408,8 @@ func dynamicMembers(spec catalog.Config) bool {
 // checkRules warns of rules after MATCH. A rule whose target does not exist
 // is mihomo's to reject.
 func (g *generation) checkRules(rules []string, layer string) {
-	if i := slices.IndexFunc(rules, policy.Terminal); i >= 0 && i < len(rules)-1 {
-		g.warn(layer, "MATCH 之后还有 %d 条规则，它们永远不会命中", len(rules)-i-1)
+	if n := policy.Unreachable(rules); n > 0 {
+		g.warn(layer, "MATCH 之后还有 %d 条规则，它们永远不会命中", n)
 	}
 }
 

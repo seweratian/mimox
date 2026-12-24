@@ -10,6 +10,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
+	"github.com/seweratian/mimox/controlplane/policy"
 )
 
 type (
@@ -129,6 +130,13 @@ type profileYAMLView struct {
 	Revision string `json:"revision"`
 }
 
+// unreachableRules counts the rules of a source text that never match; none
+// when it cannot be read.
+func unreachableRules(content []byte) int {
+	sub, _ := catalog.ParseSubscription(content)
+	return policy.Unreachable(sub.Rules)
+}
+
 // profileYAML serves POST /v1/profiles/yaml: the source text of a local YAML
 // profile, and the revision that saving an edit of it names.
 func (s *Server) profileYAML(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +152,10 @@ func (s *Server) profileYAML(w http.ResponseWriter, r *http.Request) {
 		editError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, profileYAMLView{source.Text, source.Revision})
+	respond(w, http.StatusOK, struct {
+		profileYAMLView
+		UnreachableRules int `json:"unreachableRules"`
+	}{profileYAMLView{source.Text, source.Revision}, unreachableRules(source.Text)})
 }
 
 // saveProfileYAML serves POST /v1/profiles/yaml/save. An edit of a text that
@@ -170,7 +181,9 @@ func (s *Server) saveProfileYAML(w http.ResponseWriter, r *http.Request) {
 	_, err := s.store.ReplaceLocalYAML(r.Context(), int64(req.ProfileID), req.Revision, req.Content, catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	switch {
 	case err == nil:
-		editResult(w, nil)
+		respond(w, http.StatusOK, struct {
+			UnreachableRules int `json:"unreachableRules"`
+		}{unreachableRules(req.Content)})
 	case errors.Is(err, catalog.ErrSourceChanged):
 		fail(w, http.StatusConflict, "SourceChanged", "the source was changed elsewhere")
 	case errors.Is(err, catalog.ErrSourceRejected) && r.Context().Err() == nil:

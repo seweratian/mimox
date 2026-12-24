@@ -315,6 +315,11 @@ class _SelectionApi implements DaemonApi {
       'proxy': '手动切换',
     }),
     RuntimeRule.fromJson({'type': 'Match', 'payload': '', 'proxy': 'DIRECT'}),
+    RuntimeRule.fromJson({
+      'type': 'Domain',
+      'payload': 'late.example',
+      'proxy': 'DIRECT',
+    }),
   ];
 
   final updatedSets = <String>[];
@@ -964,6 +969,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('DomainSuffix,example.com'), findsOneWidget);
       expect(find.text('Match'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'Domain,late.example'),
+          matching: find.text('在 MATCH 之后，永远不会命中'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('在 MATCH 之后，永远不会命中'), findsOneWidget);
     });
 
     testWidgets('rule sets are listed and updated by hand', (tester) async {

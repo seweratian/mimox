@@ -1,16 +1,16 @@
 // English UI strings. Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
+  '在 MATCH 之后，永远不会命中': 'After MATCH, never matches',
+  'MATCH 之后还有 {0} 条规则，它们永远不会命中': '{0} rules come after MATCH and never match',
   '规则集': 'Rule sets',
-  '每个规则集的条数和更新时间，可手动更新':
-      'Rules and last update of each set; update by hand',
+  '每个规则集的条数和更新时间，可手动更新': 'Rules and last update of each set; update by hand',
   '连接后才能查看规则集': 'Connect to see the rule sets',
   '当前配置没有规则集': 'This profile has no rule sets',
   '规则集已更新': 'Rule sets updated',
   '{0}：仍在后台更新，稍后刷新查看':
       '{0}: still updating in the background, look again later',
-  '{0}：更新失败，仍使用原来的规则。请检查网络和规则集地址':
-      '{0}: update failed, the previous rules stay in use. Check the network and the rule set address',
+  '{0}：更新失败，仍使用原来的规则。请检查网络和规则集地址': '{0}: update failed, the previous rules stay in use. Check the network and the rule set address',
   '{0} 条规则': '{0} rules',
   '写在配置里': 'written in the profile',
   '更新于 {0}': 'updated {0}',
