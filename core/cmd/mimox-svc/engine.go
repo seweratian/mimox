@@ -3,10 +3,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"os"
 
 	"github.com/seweratian/mimox/core/engine"
+	"github.com/seweratian/mimox/core/svc"
 )
 
 // realEngine runs the TUN config in this process (core/engine, TUN allowed).
@@ -27,6 +30,9 @@ func (realEngine) Reload(cfg []byte) error {
 	err := engine.Reload(cfg)
 	if err == nil {
 		go started()
+	}
+	if errors.Is(err, engine.ErrTun) {
+		return fmt.Errorf("%w: %w", svc.ErrEngineStopped, err)
 	}
 	return err
 }

@@ -87,8 +87,13 @@ type Proxifier interface {
 // ConnLister: a Proxifier that can list the flows it took over.
 type ConnLister interface{ Conns() []Conn }
 
+// ErrEngineStopped is wrapped by the error of a Reload that stopped the
+// engine, because the new TUN could not be created.
+var ErrEngineStopped = errors.New("the engine stopped")
+
 // Engine runs a config. The real one is core/engine with TUN allowed.
-// After a failed Reload it still runs the config it had.
+// After a failed Reload it still runs the config it had, unless the error
+// is ErrEngineStopped.
 type Engine interface {
 	Start(cfg []byte) error
 	Reload(cfg []byte) error
@@ -267,6 +272,9 @@ func (h *Handler) Handle(r Request) Response {
 			err = h.Engine.Reload(cfg)
 		} else {
 			err = h.Engine.Start(cfg)
+		}
+		if errors.Is(err, ErrEngineStopped) {
+			h.stopLocked(err.Error())
 		}
 		if err != nil {
 			return resp(err)

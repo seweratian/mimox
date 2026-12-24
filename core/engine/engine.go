@@ -14,12 +14,16 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/listener"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -64,6 +68,11 @@ var ErrNotRunning = errors.New("engine is not running")
 // engine takes a new config through Reload, or is stopped first.
 var ErrAlreadyRunning = errors.New("engine is already running")
 
+// ErrTun is returned by Start and Reload when mihomo could not create the
+// TUN the config asks for. The engine has then stopped: without its TUN it
+// takes over no traffic.
+var ErrTun = errors.New("the TUN could not be created")
+
 // Start parses configYAML, applies the managed layer and starts mihomo. It
 // is a cold start only: while running it returns ErrAlreadyRunning before
 // changing anything.
@@ -89,13 +98,13 @@ func Start(opts Options, configYAML []byte) error {
 	}
 	activeWGs = installWireGuardDualStack(cfg, configYAML)
 	applyManaged(cfg, opts)
-	replace(func() { hub.ApplyConfig(cfg) })
 	current, running = opts, true
-	return nil
+	return applyWithTun(cfg, func() { hub.ApplyConfig(cfg) })
 }
 
 // Reload re-applies a new config with the options of the last Start. A
-// config that does not parse leaves the engine as it was. A TUN handed over
+// config that does not parse leaves the engine as it was; one whose TUN
+// cannot be created stops it (ErrTun). A TUN handed over
 // as [Options.TunFd] does not survive it: Android restarts the core.
 func Reload(configYAML []byte) error {
 	mu.Lock()
@@ -112,8 +121,33 @@ func Reload(configYAML []byte) error {
 	applyManaged(cfg, current)
 	// Keep the managed controller servers running instead of tearing down and
 	// recreating them asynchronously on every reload.
-	replace(func() { executor.ApplyConfig(cfg, true) })
-	return nil
+	return applyWithTun(cfg, func() { executor.ApplyConfig(cfg, true) })
+}
+
+// applyWithTun runs apply and makes sure the TUN of cfg came up. Mihomo only
+// logs a TUN it could not create, so the reason is read from its log.
+func applyWithTun(cfg *config.Config, apply func()) error {
+	logs := log.Subscribe()
+	defer log.UnSubscribe(logs)
+	reason := make(chan string, 1)
+	go func() {
+		for event := range logs {
+			if text, ok := strings.CutPrefix(event.Payload, "Start TUN listening error: "); ok {
+				reason <- text
+			}
+		}
+	}()
+	replace(apply)
+	if !cfg.General.Tun.Enable || listener.GetTunConf().Enable {
+		return nil
+	}
+	stop()
+	select {
+	case text := <-reason:
+		return fmt.Errorf("%w: %s", ErrTun, text)
+	case <-time.After(time.Second):
+		return ErrTun
+	}
 }
 
 // replace runs apply, which swaps mihomo's running config, then closes the
@@ -142,9 +176,12 @@ func Stop() {
 	mu.Lock()
 	defer mu.Unlock()
 
-	if !running {
-		return
+	if running {
+		stop()
 	}
+}
+
+func stop() {
 	// An empty config with no controller tears the REST servers down too.
 	empty, err := config.Parse([]byte("mode: direct\n"))
 	if err == nil {
