@@ -23,4 +23,15 @@
     <string name="node_tile_open_app">Open MimoX</string>
     <string name="node_tile_switched">Switched to %1$s</string>
     <string name="node_tile_switch_failed">Failed to switch node</string>
+    <string name="scan_hint">Place a node or subscription QR code in the frame</string>
+    <string name="scan_no_permission">Camera permission denied. Use Gallery to scan an image.</string>
+    <string name="scan_back">Back</string>
+    <string name="scan_title">Scan QR</string>
+    <string name="scan_torch">Torch</string>
+    <string name="scan_gallery">Gallery</string>
+    <string name="scan_no_camera">No camera found. Use Gallery to scan.</string>
+    <string name="scan_camera_failed">Cannot open camera. Use Gallery.</string>
+    <string name="scan_gallery_failed">Cannot open gallery</string>
+    <string name="scan_no_code">No QR code found in the image</string>
+    <string name="scan_torch_on">Torch On</string>
 </resources>

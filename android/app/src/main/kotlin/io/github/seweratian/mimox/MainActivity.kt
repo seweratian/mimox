@@ -27,6 +27,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.github.seweratian.mimox.core.CoreProtocol
 import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
+import io.github.seweratian.mimox.core.ensureNotificationChannels
 import io.github.seweratian.mimox.core.NodeTileService
 import io.github.seweratian.mimox.v3.IncomingShare
 import io.github.seweratian.mimox.v3.QrScanActivity
@@ -453,7 +454,7 @@ class MainActivity : FlutterActivity() {
      * the sub-channel page.
      */
     private fun openNotificationSettings(): Boolean {
-        runCatching { CoreVpnService.ensureNotificationChannels(this) }
+        runCatching { ensureNotificationChannels(this) }
         val openChannel = {
             runCatching {
                 startActivity(
