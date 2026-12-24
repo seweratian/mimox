@@ -8,8 +8,8 @@
   "engines": {
     "mihomo": {
       "repository": "https://github.com/MetaCubeX/mihomo.git",
-      "tag": "v1.19.34",
-      "commit": "0455d0d28c4526937380505153e65a843d8612e8",
+      "tag": "v1.19.35",
+      "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0",
       "license": "GPL-3.0",
       "build": {
         "entry": ".",
@@ -17,10 +17,10 @@
         "flags": ["-mod=readonly", "-trimpath"]
       },
       "artifacts": {
-        "windows/amd64": { "file": "mihomo.exe", "sha256": "4b28ce4e00f07ae9fcb5347d3cfebc4f0a4d07ed1602d02ede3953ef94dfb87c" },
-        "linux/amd64": { "file": "mihomo", "sha256": "45108a11b45db0c4fd0ff23efbc20f001b7e987944720afc5e473e0849d3f808" },
-        "linux/arm64": { "file": "mihomo", "sha256": "0abdd028dc6f962cf6bb966c5c9d72173022bb835c5c0c0205a5350ef9f6bb45" },
-        "darwin/arm64": { "file": "mihomo", "sha256": "d7f0970b56d4ea1ed18a9407aa690a81210a7efb4dbc198abd10d7d282c86e66" }
+        "windows/amd64": { "file": "mihomo.exe", "sha256": "4d591ba214c8ca1aadea23ba0e07936e4bcc248a36e872c9bb915d8232961a8f" },
+        "linux/amd64": { "file": "mihomo", "sha256": "ff36c30e5f783f28878454031615a94fbe1e1fa87ab315dfec55f7ecfab22f20" },
+        "linux/arm64": { "file": "mihomo", "sha256": "814fff0f42d1fc909b03df421541816ed1968629ae7af65c1350e379d428dafc" },
+        "darwin/arm64": { "file": "mihomo", "sha256": "1a3fd321ded4332f341d3f54d55b9dbf0fc0f843ff5fb01f6d6588d8328469b7" }
       }
     },
     "xray": {

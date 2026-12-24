@@ -27,7 +27,7 @@ const maxReadyBudget = 180 * time.Second
 // providers, 5s, and 1s per five other providers. This is a network wait,
 // not a bound on any file size.
 //
-// Waves follow mihomo v1.19.34's hub/executor concurrentCount, chosen by
+// Waves follow mihomo v1.19.35's hub/executor concurrentCount, chosen by
 // the engine's GOARCH: unlimited on 386, amd64, arm64 and arm64be, one at
 // a time on mips and mipsle, five on any other. The engine runs on the
 // control plane's own architecture, and MimoX ships engines for amd64,

@@ -1,4 +1,4 @@
-# Multi-layer nested proxy groups covering all 4 Mihomo v1.19.34 group types:
+# Multi-layer nested proxy groups covering all 4 Mihomo v1.19.35 group types:
 # select (with default-selected), url-test, fallback, load-balance, plus an
 # independent business exit group.
 mixed-port: 7890

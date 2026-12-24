@@ -18,7 +18,7 @@ Android 的 `core/` 通过 Go 库嵌入 mihomo，直接调用配置、执行器�
 
 | 当前行为 | 原版集成的职责与验收 |
 | --- | --- |
-| 配置检查、启动、热载与健康确认 | mihomo 使用锁版 CLI 校验、控制器加载及查询；Xray 使用其 CLI 测试配置与启动。控制面保存配置摘要、部署身份和资源凭据。校验退出码、控制器应答、实际监听归属和本机受控数据探针分别检查，单次 HTTP 成功只证明该调用结果。[mihomo 命令入口](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/main.go) · [控制 API](https://wiki.metacubex.one/en/api/) · [Xray 命令](https://xtls.github.io/en/document/command.html) |
+| 配置检查、启动、热载与健康确认 | mihomo 使用锁版 CLI 校验、控制器加载及查询；Xray 使用其 CLI 测试配置与启动。控制面保存配置摘要、部署身份和资源凭据。校验退出码、控制器应答、实际监听归属和本机受控数据探针分别检查，单次 HTTP 成功只证明该调用结果。[mihomo 命令入口](https://github.com/MetaCubeX/mihomo/blob/v1.19.35/main.go) · [控制 API](https://wiki.metacubex.one/en/api/) · [Xray 命令](https://xtls.github.io/en/document/command.html) |
 | 永久 ID 与策略组 | 编译器保存稳定 ID → 本次名称映射，适配器在内核就绪后通过受支持接口恢复选择并回读。需要第一条流量即选中原节点的操作，在确认前保持外部接管未开放；默认监听的短暂暴露也须纳入验收。进行中会话必须声明切换窗口和允许的中断语义。[选择与回读](../../controlplane/adapter/shared/selections.go) |
 | `x-mimox-xray` 与双内核 | 宿主把逻辑计划物化为两份上游可接受的配置和私有的组合清单。只在需要时准备、验证并启动 Xray 出站，前置探活后放行主引擎，再验证真实链路。替换失败时按部署回执恢复前一组合；主故障及恢复故障分开记录。[Xray 监督](../../controlplane/adapter/stockengine/runtime.go) |
 | WireGuard 双栈、重解析及网络切换 | 当前生产路径会替换已解析的内存代理对象。原版进程适配优先跑原生 WireGuard 并验证域名端点、内外地址族和网络切换；仅可用上游正常配置和已验证的宿主重部署补偿。对无法保持的语义标能力缺口。[现有双栈逻辑](../../core/engine/wg_dualstack.go) |
@@ -31,13 +31,13 @@ Android 的 `core/` 通过 Go 库嵌入 mihomo，直接调用配置、执行器�
 
 ## 3. 受系统管理的数据包入口
 
-- **Android。** Kotlin 的 VpnService 获得用户授权并建立 VPN。锁定的 mihomo 版本在配置与监听实现中读到 `tun.file-descriptor`，描述符只能在实际持有它的进程中使用。选择可执行文件方案时需要在子进程启动边界显式合法继承或传递实际 FD，并验证打包、启动、撤权、重复关闭及沙箱。链接方案需定义 PFD、JNI、Go 转移所有权与失败释放。当前按应用策略让应用自身 UID 处于 VPN 之外；若采用逐套接字保护，则平台适配器须能对真实出站套接字执行保护，分别覆盖主内核、Xray 和 DNS。仅传一个整数或打开 allowBypass 均不能证明不会回流。[Android VPN 指南](https://developer.android.com/develop/connectivity/vpn) · [锁版上游 TUN 配置](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/config/config.go#L319) · [现有服务](../../android/app/src/main/kotlin/io/github/seweratian/mimox/core/CoreVpnService.kt)
+- **Android。** Kotlin 的 VpnService 获得用户授权并建立 VPN。锁定的 mihomo 版本在配置与监听实现中读到 `tun.file-descriptor`，描述符只能在实际持有它的进程中使用。选择可执行文件方案时需要在子进程启动边界显式合法继承或传递实际 FD，并验证打包、启动、撤权、重复关闭及沙箱。链接方案需定义 PFD、JNI、Go 转移所有权与失败释放。当前按应用策略让应用自身 UID 处于 VPN 之外；若采用逐套接字保护，则平台适配器须能对真实出站套接字执行保护，分别覆盖主内核、Xray 和 DNS。仅传一个整数或打开 allowBypass 均不能证明不会回流。[Android VPN 指南](https://developer.android.com/develop/connectivity/vpn) · [锁版上游 TUN 配置](https://github.com/MetaCubeX/mihomo/blob/v1.19.35/config/config.go#L319) · [现有服务](../../android/app/src/main/kotlin/io/github/seweratian/mimox/core/CoreVpnService.kt)
 - **macOS。** 普通用户态代理、选择性透明代理、访问远端网络的 VPN 分别验收。选择性代理采用符合条件的透明代理 provider；远端 VPN 采用系统管理的 Packet Tunnel Provider 并通过公开 packetFlow 收发包。禁止从私有属性推断 FD，也不能假设扩展获准拉起任意内核子进程。依据所选 provider 核对 entitlement、签名、分发方式与系统支持；在签名安装后验证 DNS、UDP、撤权与睡眠唤醒。[Apple 预期使用场景 TN3120](https://developer.apple.com/documentation/technotes/tn3120-expected-use-cases-for-network-extension-packet-tunnel-providers) · [Apple 分发矩阵 TN3134](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment) · [Apple Packet Flow](https://developer.apple.com/documentation/networkextension/nepackettunnelprovider/packetflow)
 - **Windows、桌面 Linux、OpenWrt。** 服务、驱动或防火墙的所有者独立于引擎。由平台选择经过验证的接管方式，并为引擎出站、DNS 和管理通道配置相应边界。平台声明“代理监听正常”“选定进程已接管”“某 LAN 范围已接管”分别取证。Linux 桌面用户、OpenWrt 网关转发和路由器自身流量采用不同验收样例。
 
 ## 4. 构建清单与发布门槛
 
-发行的原版内核（mihomo `v1.19.34`、Xray `v26.12.22`）以 [`controlplane/upstream-manifest.json`](../../controlplane/upstream-manifest.json) 为唯一来源：记录仓库、标签、不可变提交、构建参数、许可证和各目标制品的 SHA-256；CI 按同一来源构建，`TestUpstreamManifestMatchesCI` 检查两者一致，`tools/build_desktop.ps1 -VerifyChecksums` 拒绝未锁定或不符的制品。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
+发行的原版内核（mihomo `v1.19.35`、Xray `v26.12.22`）以 [`controlplane/upstream-manifest.json`](../../controlplane/upstream-manifest.json) 为唯一来源：记录仓库、标签、不可变提交、构建参数、许可证和各目标制品的 SHA-256；CI 按同一来源构建，`TestUpstreamManifestMatchesCI` 检查两者一致，`tools/build_desktop.ps1 -VerifyChecksums` 拒绝未锁定或不符的制品。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
 
 OpenWrt 按受支持的固件系列、目标、架构和 libc 用匹配 SDK 产包。记录启动峰值 RSS、持续内存、必需规则数据、剩余存储及升级回退所需双份空间。资源紧张的型号可以选配 Xray；产品清单要求支持 Xray 的完整版设备必须为双内核及升级保留经过测量的预算。交叉编译成功、QEMU 启动、真实目标完成流量及恢复测试是三个独立结果。[OpenWrt SDK](https://openwrt.org/docs/guide-developer/toolchain/using_the_sdk)
 
@@ -51,21 +51,23 @@ OpenWrt 按受支持的固件系列、目标、架构和 libc 用匹配 SDK 产�
 
 ## 5. mihomo 升级检查清单：链式节点 DNS
 
-[链式节点 DNS](chain-dns-design.md) 的编译器（`controlplane/compiler/chain_dns.go`）只认白名单：知道一个代理要解析哪些域名，才为它的前置生成 `proxy-server-nameserver-policy`，不认识的一律「无法静态分析、不生成」。白名单是按锁定版本的源码写的，升级 mihomo（改 `controlplane/upstream-manifest.json`）时逐项重新核对，有差异就先改编译器和设计书第 4 节，再升级。现行结论以 v1.19.34 为准。
+[链式节点 DNS](chain-dns-design.md) 的编译器（`controlplane/compiler/chain_dns.go`）只认白名单：知道一个代理要解析哪些域名，才为它的前置生成 `proxy-server-nameserver-policy`，不认识的一律「无法静态分析、不生成」。白名单是按锁定版本的源码写的，升级 mihomo（改 `controlplane/upstream-manifest.json`）时逐项重新核对，有差异就先改编译器和设计书第 4 节，再升级。现行结论以 v1.19.35 为准。
 
-| 核对项 | 在新版本源码里怎么查 | v1.19.34 的结论 | 对应的编译器代码 |
+| 核对项 | 在新版本源码里怎么查 | v1.19.35 的结论 | 对应的编译器代码 |
 | --- | --- | --- | --- |
 | 本地解析服务器地址的出站 | 列出所有调用 `resolver.ProxyServerHostResolver` 的位置，以及 `adapter/outbound/util.go` 的 `resolveUDPAddr` 系列的调用者 | `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`） | `chainDNSProtocols`；新增或改变解析方式的出站先不放进白名单 |
 | `ech-opts` 的读取位置 | 搜索 `ECHOptions`／`ech-opts` 在各出站选项结构里的位置，以及 `adapter/outbound/ech.go` 的调用者，记下每处何时生效 | 顶层 `ech-opts`（各 TLS 出站）；`ss` 的 `v2ray-plugin`、`gost-plugin` 的 `plugin-opts.ech-opts`（`plugin-opts.tls` 打开时）；`vless` 的 `xhttp-opts.download-settings.ech-opts`（`network: xhttp` 且下载有效 TLS 为真） | `proxyDependencies` 的 `echAt` 调用与 `used` 路径 |
 | 带独立 `server` 的嵌套配置 | 搜索出站选项结构里除顶层外名为 `Server`、映射到 `server` 的字段，确认何时被拨号 | `wireguard` 的 `peers[].server`；`vless` 的 `xhttp-opts.download-settings.server`（只在 `network: xhttp` 时使用，不填用顶层） | `proxyDependencies` 的 `used` 路径；其余位置的 `server` 或 `ech-opts` 由兜底判为无法分析 |
 | 「已知、未使用」的位置 | 核对上面每个嵌套位置的生效条件是否变化 | `network` 不是 `xhttp` 时 `download-settings` 整块不读；插件 `tls` 关闭时不初始化 ECH | `unused` 与各分支的条件 |
 | 会改变策略组成员的字段 | 读 `adapter/outboundgroup/parser.go` 的组选项 | `use`、`include-all`、`include-all-proxies`、`include-all-providers`、`filter`、`exclude-filter`、`exclude-type` | `dynamicGroupFields`；新增的加入「成员无法列全」 |
-| DNS 上游写法 | 读 `config/config.go` 的 `parseNameServer`，列出所有 scheme 和别名 | 无边：`udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀、`system`、`dhcp://`、`rcode://`；无法静态判断：`easytier://`、`et://`、`tailscale://`、`ts://`（别名在 `config.go:1251-1262`）及其他写法；`#RULES` 无法判断 | `upstreamEdges` 的 scheme 白名单 |
+| DNS 上游写法 | 读 `config/config.go` 的 `parseNameServer`，列出所有 scheme 和别名 | 无边：`udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀、`system`、`dhcp://`、`rcode://`；无法静态判断：`easytier://`、`et://`、`tailscale://`、`ts://`（别名在 `config.go:1253-1264`）及其他写法；`#RULES` 无法判断 | `upstreamEdges` 的 scheme 白名单 |
 | `#` 片段与 `default-nameserver` | 核对片段按 `&`、`=` 拆分的规则，`default-nameserver` 是否仍要求 IP 主机、是否仍允许 `#代理` | 第一个不含 `=` 的段是代理名；`default-nameserver` 主机必须是 IP，可带 `#代理` | `upstreamEdges`、`resolver` |
 | 策略表的匹配 | 核对 `makePolicy`／`matchPolicy` 与 `component/trie/domain.go` 的键形式 | 普通键（精确、`+.`、开头的 `*.`、`.`、逗号列表）进同一棵域名树；`geosite:`、`rule-set:`、中间带通配符的键算不透明 | `classifyDNSPolicy` |
 | DoH 行为 | 核对 `dns/doh.go` 的证书校验参数和查询串处理，`dns/util.go` 的 `batchExchange` | `name-cert-verify` 仍完整校验；查询串被整体替换；多上游并发、NXDOMAIN 被接受、全部失败不回退 | `catalog.CheckChainDNS`、`chainUpstreams` |
 
 核对后运行链式节点 DNS 的编译器测试（设计书 D01–D33）和 CI 的 `Chain DNS stock engine end-to-end (Linux netns)`（E1–E5，原版 mihomo 在网络命名空间里实际运行）。两者都通过才能更新锁定版本。
+
+mihomo 连 REALITY 默认去掉 X25519MLKEM768 密钥，新版 Xray 服务器（v26.12.22）会拒绝这种连接，节点要写 `reality-opts.support-x25519mlkem768: true` 才能连上；Xray 内核没有这个问题，自动选择的节点由 `/v1/nodes/try-xray` 换过去。升级时核对这个默认值是否改变。
 
 ## 6. Xray 升级检查清单
 

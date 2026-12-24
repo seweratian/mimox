@@ -59,7 +59,7 @@ type StatusError int
 // ErrSelectionNotApplied is a select mihomo answered with success while
 // the group, read back, does not show the member. A Fallback does this to
 // a pin on a member that fails its health check: Fallback.Set accepts any
-// member it has and the next read drops the pin (mihomo v1.19.34
+// member it has and the next read drops the pin (mihomo v1.19.35
 // adapter/outboundgroup/fallback.go Set and findAliveProxy).
 var ErrSelectionNotApplied = errors.New("mihomo selection did not match the requested member")
 

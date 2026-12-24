@@ -90,7 +90,7 @@ jobs:
             go version -m "$output"
             sha256sum "$output"
           }
-          stock_build https://github.com/MetaCubeX/mihomo.git v1.19.34 0455d0d28c4526937380505153e65a843d8612e8 . "$MIMOX_MIHOMO_BIN"
+          stock_build https://github.com/MetaCubeX/mihomo.git v1.19.35 af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0 . "$MIMOX_MIHOMO_BIN"
           stock_build https://github.com/XTLS/Xray-core.git v26.12.22 cb0b20ee851d7fd68a903756b0c6ae3cd6486349 ./main "$MIMOX_XRAY_BIN"
       - name: Run the profile tests on stock mihomo
         working-directory: controlplane

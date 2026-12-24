@@ -1,5 +1,5 @@
 # Legacy Clash subscription containing a removed type: relay group.
-# Expected to FAIL locked Mihomo v1.19.34 -t validation with relay removal error.
+# Expected to FAIL locked Mihomo v1.19.35 -t validation with relay removal error.
 mixed-port: 7890
 allow-lan: false
 mode: rule

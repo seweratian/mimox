@@ -9,7 +9,7 @@ import (
 
 func TestEngineCheckCategoryAndMessage(t *testing.T) {
 	for output, want := range map[string]string{
-		// mihomo v1.19.34 -t output, as it prints it.
+		// mihomo v1.19.35 -t output, as it prints it.
 		"time=\"t\" level=info msg=\"Start initial configuration in progress\"\ntime=\"t\" level=error msg=\"proxy group[0]: G: 'Missing' not found\"\nconfiguration file c.yaml test failed": "group[0]",
 		`level=error msg="proxy 3: ss: unsupported cipher: password=hunter2"`:                             "proxy[3]",
 		`level=error msg="rules[7] [DOMAIN,x,Nowhere] error: proxy [Nowhere] not found"`:                  "rule[7]",
@@ -24,7 +24,7 @@ func TestEngineCheckCategoryAndMessage(t *testing.T) {
 		"Failed to start: main: failed to load config files: [xray.json] > infra/conf: invalid user id\n": "rejected",
 		"": "rejected",
 	} {
-		got := EngineCheck("mihomo", "v1.19.34", "preflight", 1, output, nil)
+		got := EngineCheck("mihomo", "v1.19.35", "preflight", 1, output, nil)
 		if got.Category != want {
 			t.Errorf("%q => %q, want %q", output, got.Category, want)
 		}

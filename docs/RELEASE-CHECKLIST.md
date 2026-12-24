@@ -23,7 +23,7 @@
 | 共享界面（Dart） | 随发行平台 | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
 | OpenWrt | 正式发行（x86_64、指定 ARM64 机型） | `packaging/openwrt/check.sh`：脚本语法、ACL JSON 与备份暂存路径校验、linux amd64／arm64 构建；私有网络命名空间内真实 nftables 规则（`openwrt-packaging`，ubuntu-latest） | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
 
-上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.34`（GPL-3.0）、Xray-core `v26.12.22`（MPL-2.0），零补丁。
+上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.35`（GPL-3.0）、Xray-core `v26.12.22`（MPL-2.0），零补丁。
 
 - CI 用同一来源、提交与参数构建，`TestUpstreamManifestMatchesCI` 防止两者漂移。
 - 发行用的 8 个制品（4 个平台 × mihomo、xray）由手动运行的 `Build upstream engines`（`.github/workflows/build-upstream-engines.yml`）构建。它只从清单读取参数，`TestUpstreamEngineWorkflowBuildsFromTheManifest` 防止工作流写死版本。

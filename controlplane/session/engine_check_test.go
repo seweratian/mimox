@@ -74,7 +74,7 @@ func TestSanitizeEngineMessageCoversTheSixCredentialKinds(t *testing.T) {
 // many times, joined or nested, and errors.Is / errors.As still see through.
 func TestFaultRedactsEveryWrappedEngineError(t *testing.T) {
 	for _, c := range credentialCases {
-		check := &EngineCheckError{Engine: "mihomo", EngineVersion: "v1.19.34", ExitCode: 1, Stage: "preflight",
+		check := &EngineCheckError{Engine: "mihomo", EngineVersion: "v1.19.35", ExitCode: 1, Stage: "preflight",
 			Category: "rejected", SanitizedMessage: SanitizeEngineMessage(c.raw), Err: context.DeadlineExceeded}
 		raw := errors.New(c.raw) // a cause some wrapper kept in full
 		wrapped := []error{

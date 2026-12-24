@@ -1,5 +1,5 @@
 # Equivalent migrated config replacing legacy type: relay with dialer-proxy.
-# Expected to PASS locked Mihomo v1.19.34 -t validation.
+# Expected to PASS locked Mihomo v1.19.35 -t validation.
 mixed-port: 7890
 allow-lan: false
 mode: rule
