@@ -1,6 +1,7 @@
 package stockengine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -119,9 +120,10 @@ func (out *checkOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// check runs the engine's own configuration check; a rejection is a
+// check runs the engine's own configuration check, with input as its
+// standard input; a rejection is a
 // *session.EngineCheckError at stage "preflight".
-func check(ctx context.Context, engine, version, command, workDir string, args ...string) error {
+func check(ctx context.Context, engine, version, command, workDir string, input []byte, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -130,6 +132,7 @@ func check(ctx context.Context, engine, version, command, workDir string, args .
 	cmd := exec.Command(command, args...)
 	cmd.Dir = workDir
 	cmd.Env = engineEnvironment()
+	cmd.Stdin = bytes.NewReader(input)
 	var output checkOutput
 	cmd.Stdout, cmd.Stderr = &output, &output
 	c, err := startChild(cmd)
@@ -153,8 +156,8 @@ func check(ctx context.Context, engine, version, command, workDir string, args .
 }
 
 // Stock mihomo accepts controller, configuration and post-start script
-// overrides from CLASH_* variables. The daemon must use the same rendered
-// artifact and bindings for preflight and activation.
+// overrides from CLASH_* variables. The daemon must use the same bindings
+// for preflight and activation.
 func engineEnvironment() []string {
 	env := os.Environ()
 	out := make([]string, 0, len(env))
