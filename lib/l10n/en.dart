@@ -66,6 +66,10 @@ const en = <String, String>{
   '连接仍在运行或切换中，请先断开再删除。':
       'Disconnect before deleting while a session is active or switching.',
   '暂时无法连接后台服务，请稍后重试。': 'Cannot reach the service. Try again shortly.',
+  '内核意外退出，请断开后重新连接。':
+      'The core stopped unexpectedly. Disconnect, then connect again.',
+  '后台服务意外退出，VPN 已断开，请重新连接。':
+      'The service stopped unexpectedly and the VPN is off. Connect again.',
   '未获得 VPN 授权，请允许后重试。': 'Allow VPN access and try again.',
   '当前账号没有此操作权限。': 'Your account does not have permission.',
   '节点库已空，请添加节点或断开连接。': 'The library is empty. Add a node or disconnect.',

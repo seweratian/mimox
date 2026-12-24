@@ -535,6 +535,27 @@ func TestRollbackNeverRestartsARevokedVPN(t *testing.T) {
 	}
 }
 
+// Xray died while mihomo and the VPN stayed: the host reads the core back as
+// unknown. The session says so, and connecting again repairs it.
+func TestEngineLostDuringASessionIsReported(t *testing.T) {
+	h := newHarness(t)
+	h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
+	h.host.mu.Lock()
+	h.host.state.Core = session.ResourceUnknown
+	h.host.mu.Unlock()
+	snap := h.inspect()
+	if snap.Status != session.Degraded || snap.Fault == nil || snap.Active == nil ||
+		snap.Resources.Core.Observed != session.ResourceUnknown || snap.Resources.Capture.Observed != session.ResourceOn {
+		t.Fatalf("session after an engine exited = %+v", snap)
+	}
+	if r := h.submit("switch", session.Payload{ProfileID: 1}); r.Status != session.Succeeded {
+		t.Fatalf("connecting again = %s", receiptDetail(r))
+	}
+	if snap := h.inspect(); snap.Status != session.Active || snap.Fault != nil {
+		t.Fatalf("session after connecting again = %+v", snap)
+	}
+}
+
 func TestPartialStopStaysDegradedUntilAllThreeStop(t *testing.T) {
 	h := newHarness(t)
 	h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})

@@ -390,8 +390,12 @@ func (a *Adapter) Observe(ctx context.Context) (session.Observation, error) {
 	}
 	// Anything not proven off counts as running so that a release must prove it.
 	obs := session.Observation{Running: st.Core != session.ResourceOff, DeploymentID: st.DeploymentID}
+	if obs.Running && st.Core != session.ResourceOn {
+		// Unknown once Xray exits under a running mihomo: not a working session.
+		return obs, fmt.Errorf("the Android core reads back %q: an engine exited or did not settle", st.Core)
+	}
 	d := a.active()
-	if st.Core != session.ResourceOn || d == nil || st.DeploymentID != d.ID {
+	if !obs.Running || d == nil || st.DeploymentID != d.ID {
 		return obs, nil
 	}
 	obs.Groups, err = a.controller(d.ControllerAddr, d.ControllerSecret).Groups(ctx)

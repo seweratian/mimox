@@ -84,8 +84,14 @@ class _FakeApi implements DaemonApi {
         'groups': <Object>[],
       });
 
+  /// The control plane is gone with `:core`.
+  bool dead = false;
+
   @override
-  Future<SessionSnapshot> inspect() async => SessionSnapshot.fromJson(snapshot);
+  Future<SessionSnapshot> inspect() async {
+    if (dead) throw ApiException(0, 'Transport', 'Connection refused');
+    return SessionSnapshot.fromJson(snapshot);
+  }
 
   @override
   Future<CommandReceipt> submit(
@@ -123,6 +129,7 @@ class _FakeHostBridge implements HostBridge {
   _FakeHostBridge({this.ensureError, this.grantVpn = true});
 
   Object? ensureError;
+  void Function()? onEnsure;
   bool grantVpn;
   int ensureCalls = 0;
   int prepareCalls = 0;
@@ -131,6 +138,7 @@ class _FakeHostBridge implements HostBridge {
   Future<void> ensureControlPlane() async {
     ensureCalls++;
     if (ensureError != null) throw ensureError!;
+    onEnsure?.call();
   }
 
   @override
@@ -229,6 +237,78 @@ void main() {
       expect(find.textContaining('not serving yet'), findsOneWidget);
     },
   );
+
+  test(
+    'a lost core process is started again and never shown connected',
+    () async {
+      final api = _FakeApi(_snapshot('Active'));
+      final bridge = _FakeHostBridge();
+      final controller = AppController(
+        api,
+        refreshEvery: const Duration(hours: 1),
+        hostBridge: bridge,
+        captureIsVpn: true,
+      );
+      addTearDown(controller.dispose);
+      final notices = <String>[];
+      controller.notices.listen(notices.add);
+      await controller.start();
+      expect(controller.serving, isTrue);
+
+      // :core died and cannot be bound yet.
+      api.dead = true;
+      bridge.ensureError = LaunchException('core process exited');
+      await controller.refreshSession();
+      expect(controller.live, isFalse);
+      expect(controller.lastError, contains('core process exited'));
+
+      // The next refresh brings the control plane back, with no session.
+      bridge
+        ..ensureError = null
+        ..onEnsure = () {
+          api
+            ..dead = false
+            ..snapshot = _snapshot('Idle');
+        };
+      await controller.refreshSession();
+      expect(controller.sessionSnapshot?.status, 'Idle');
+      expect(controller.lastError, isNull);
+      expect(notices, hasLength(1), reason: 'the loss is told once');
+
+      // It connects again without restarting the app.
+      await controller.connect(_profileId);
+      expect(controller.serving, isTrue);
+      expect(api.submitted.last.$1, 'start');
+      expect(bridge.ensureCalls, 2);
+    },
+  );
+
+  test('an engine that exited during a session is told once', () async {
+    final api = _FakeApi(_snapshot('Active'));
+    final controller = AppController(
+      api,
+      refreshEvery: const Duration(hours: 1),
+      hostBridge: _FakeHostBridge(),
+      captureIsVpn: true,
+    );
+    addTearDown(controller.dispose);
+    final notices = <String>[];
+    controller.notices.listen(notices.add);
+    await controller.start();
+
+    final lost = _snapshot('Degraded');
+    (lost['resources'] as Map<String, dynamic>)['core'] = {
+      'requested': true,
+      'observed': 'unknown',
+      'owner': 'unknown',
+      'target': '',
+    };
+    api.snapshot = lost;
+    await controller.refreshSession();
+    await controller.refreshSession();
+    expect(controller.serving, isFalse);
+    expect(notices, hasLength(1));
+  });
 
   testWidgets('Android connect checks prepareVpn and pins systemProxy=true', (
     tester,
