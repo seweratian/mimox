@@ -277,6 +277,20 @@ func (s *Server) compileProfile(w http.ResponseWriter, r *http.Request, id ID) (
 
 // compileProfileWith is compileProfile with the edit of preferences.compile.
 func (s *Server) compileProfileWith(w http.ResponseWriter, r *http.Request, id ID, edit func(*catalog.Snapshot)) (compiler.Result, int64, bool) {
+	result, epoch, ok := s.runCompile(w, r, id, edit)
+	if ok && (result.Error != nil || result.PlanID == nil) {
+		code := "CompileRejected"
+		if len(result.EngineIssues) > 0 {
+			code = result.EngineIssues[0].Code
+		}
+		fail(w, http.StatusUnprocessableEntity, code, "profile could not produce a usable plan")
+		return compiler.Result{}, 0, false
+	}
+	return result, epoch, ok
+}
+
+// runCompile is compileProfileWith whose result may be a rejection.
+func (s *Server) runCompile(w http.ResponseWriter, r *http.Request, id ID, edit func(*catalog.Snapshot)) (compiler.Result, int64, bool) {
 	ctx := r.Context()
 	if err := s.acquire(ctx); err != nil {
 		transportError(w, err)
@@ -295,14 +309,6 @@ func (s *Server) compileProfileWith(w http.ResponseWriter, r *http.Request, id I
 			return compiler.Result{}, 0, false
 		}
 		transportError(w, err)
-		return compiler.Result{}, 0, false
-	}
-	if result.Error != nil || result.PlanID == nil {
-		code := "CompileRejected"
-		if len(result.EngineIssues) > 0 {
-			code = result.EngineIssues[0].Code
-		}
-		fail(w, http.StatusUnprocessableEntity, code, "profile could not produce a usable plan")
 		return compiler.Result{}, 0, false
 	}
 	return result, epoch, true

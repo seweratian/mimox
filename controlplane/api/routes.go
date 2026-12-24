@@ -68,6 +68,7 @@ func (s *Server) routeTable() map[string]route {
 		"POST /v1/selections/set":   {"selection.set", remote.Operator, s.setSelection},
 		"POST /v1/selections/exit":  {"selection.exit", remote.Operator, s.setExit},
 		"POST /v1/overrides/upsert": {"override.upsert", remote.Admin, s.upsertOverride},
+		"POST /v1/overrides/test":   {"override.test", remote.Admin, s.testOverride},
 		"POST /v1/overrides/delete": {"override.delete", remote.Admin, s.deleteOverride},
 		"POST /v1/borrow/set":       {"borrow.set", remote.Admin, s.setBorrow},
 

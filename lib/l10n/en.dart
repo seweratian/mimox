@@ -1,6 +1,10 @@
 // English UI strings. Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
+  '运行成功，没有输出': 'Ran without output',
+  '运行成功': 'Ran successfully',
+  '用当前配置运行一次，不会保存': 'Runs once on the current profile without saving',
+  '试运行': 'Test run',
   '更新包缓存': 'Update package cache',
   '共 {0}，可清理 {1}': '{0} total, {1} removable',
   '查看更新包占用': 'Check update storage',

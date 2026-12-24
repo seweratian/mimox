@@ -9,6 +9,7 @@ import 'package:mimox/l10n/l10n.dart';
 import 'package:mimox/ui/theme.dart';
 import 'package:mimox/app.dart';
 import 'package:mimox/api/client.dart';
+import 'package:mimox/profiles/overrides.dart';
 import 'package:mimox/session/controller.dart';
 import 'package:mimox/settings/connections_page.dart' show ruleSuffix;
 
@@ -215,6 +216,20 @@ class _D4aFakeApi implements DaemonApi {
     'ipv6': false,
     'sniffer': false,
   });
+
+  ScriptRun scriptRun = (output: const [], error: null);
+  final tested = <(String, String?, String?)>[];
+  @override
+  Future<ScriptRun> testOverride({
+    required String profileId,
+    String? id,
+    required String name,
+    String? content,
+    int priority = 0,
+  }) async {
+    tested.add((profileId, id, content));
+    return scriptRun;
+  }
 
   bool refuseOverride = false;
   @override
@@ -473,6 +488,57 @@ void main() {
     ]) {
       expect(ruleSuffix(host), suffix, reason: host);
     }
+  });
+
+  testWidgets('a script shows its console output before it is saved', (
+    tester,
+  ) async {
+    final api = _D4aFakeApi();
+    final c = AppController(api);
+    addTearDown(c.dispose);
+    await c.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMimoTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => editOverride(context, c, profileId: '1'),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('override-test')), findsNothing);
+    await tester.tap(find.text('YAML 合并'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('脚本').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('override-content-field')),
+      'function main(c) {}',
+    );
+    Future<String> run() async {
+      await tester.ensureVisible(find.byKey(const Key('override-test')));
+      await tester.tap(find.byKey(const Key('override-test')));
+      await tester.pumpAndSettle();
+      return tester
+          .widget<SelectableText>(
+            find.descendant(
+              of: find.byKey(const Key('override-console')),
+              matching: find.byType(SelectableText),
+            ),
+          )
+          .textSpan!
+          .toPlainText();
+    }
+
+    expect(await run(), '运行成功，没有输出');
+    api.scriptRun = (output: ['one', 'two'], error: 'TypeError: x');
+    expect(await run(), 'one\ntwo\nTypeError: x');
+    expect(api.tested.last, ('1', null, 'function main(c) {}'));
+    expect(api.upsertedOverrides, isEmpty);
   });
 
   testWidgets('profile page edits overrides, borrow/rule source, and nodes', (

@@ -42,6 +42,9 @@ class ApiException implements Exception {
       reason.isEmpty ? '$code: $message' : '$code ($reason): $message';
 }
 
+/// What a test run of a script override did.
+typedef ScriptRun = ({List<String> output, String? error});
+
 final _decimal = RegExp(r'^(0|[1-9][0-9]{0,18})$');
 
 /// Reads a 64-bit protocol value; it must be a nonnegative decimal string.
@@ -243,6 +246,17 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
     required String kind,
     String? content,
     bool enabled = true,
+    int priority = 0,
+  });
+
+  /// Compiles a profile with a script as it is being edited, without saving
+  /// it: what it wrote to the console, and why the profile was refused.
+  /// Without [content] the stored text of override [id] runs.
+  Future<ScriptRun> testOverride({
+    required String profileId,
+    String? id,
+    required String name,
+    String? content,
     int priority = 0,
   });
   Future<void> deleteOverride(String id);
@@ -986,6 +1000,34 @@ class DaemonClient implements DaemonApi {
       'restore',
     );
     return _counter(body['catalogEpoch'], 'catalogEpoch');
+  }
+
+  @override
+  Future<ScriptRun> testOverride({
+    required String profileId,
+    String? id,
+    required String name,
+    String? content,
+    int priority = 0,
+  }) async {
+    final r = _object(
+      await _json(
+        'POST',
+        '/v1/overrides/test',
+        body: {
+          ..._profile(profileId),
+          if (id != null) 'id': _counter(id, 'id'),
+          'name': name,
+          'content': ?content,
+          'priority': '$priority',
+        },
+      ),
+      'script run',
+    );
+    return (
+      output: [for (final line in _list(r['output'])) _string(line)],
+      error: r['error'] as String?,
+    );
   }
 
   @override

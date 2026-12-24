@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,8 +36,43 @@ func TestRunCopiesInputAndAcceptsAsyncMain(t *testing.T) {
 	if !reflect.DeepEqual(got.Config, want) {
 		t.Fatalf("unexpected result %+v", got)
 	}
+	if want := []string{`changed {"port":8443}`, "sample-symbol"}; !slices.Equal(got.Output, want) {
+		t.Fatalf("console = %q, want %q", got.Output, want)
+	}
 	if want := (catalog.Config{"nested": []any{catalog.Config{"port": 443}}}); !reflect.DeepEqual(config, want) {
 		t.Fatalf("input changed: %+v", config)
+	}
+}
+
+func TestConsoleOutput(t *testing.T) {
+	got, err := Run(t.Context(), `
+		const loop = {}; loop.self = loop;
+		console.log("a", 1, null, undefined, [1, {b: 2}]);
+		console.error(new TypeError("bad"));
+		console.log(function f() {});
+		console.log();
+		console.log(loop);
+		function main() { console.log("before"); throw "stop"; }
+	`, catalog.Config{}, "sample")
+	if err != nil || got.Error == nil {
+		t.Fatalf("run: %v %+v", err, got)
+	}
+	want := []string{`a 1 null undefined [1,{"b":2}]`, "TypeError: bad", "function f() {}", "", "", "before"}
+	if len(got.Output) != len(want) || !strings.Contains(got.Output[4], "circular") {
+		t.Fatalf("console = %q", got.Output)
+	}
+	got.Output[4] = ""
+	if !slices.Equal(got.Output, want) {
+		t.Fatalf("console = %q, want %q", got.Output, want)
+	}
+
+	got, err = Run(t.Context(), `function main(c) { for (let i = 0; i < 1000; i++) console.log("x".repeat(9000)); return c }`, catalog.Config{}, "sample")
+	size := 0
+	for _, line := range got.Output {
+		size += len(line)
+	}
+	if err != nil || got.Error != nil || size > maxOutputBytes || got.Output[len(got.Output)-1] != "…" {
+		t.Fatalf("%d lines of %d bytes, %v %v", len(got.Output), size, err, got.Error)
 	}
 }
 
@@ -46,6 +82,7 @@ func TestRunInterruptsScriptAndRespectsCallerDeadline(t *testing.T) {
 	}{
 		{"top level", `while (true) {} function main(c) { return c }`},
 		{"main", `function main(c) { while (true) {} }`},
+		{"console", `function main() { try { console.log({toJSON() { while (true) {} }}) } catch (e) {} while (true) {} }`},
 		{"output serialization", `function main(c) { return {toJSON() { while (true) {} }} }`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

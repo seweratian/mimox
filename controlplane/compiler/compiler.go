@@ -119,6 +119,7 @@ type Result struct {
 	NameByNodeID    map[int64]string
 	NodeIDByName    map[string]int64
 	XrayRunIDs      []int64
+	ScriptOutput    map[int64][]string // OverrideResult.Output, also when one failed
 }
 
 type genNode struct {
@@ -175,6 +176,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	}
 	if len(snapshot.Overrides) > 0 {
 		overridden, err := applyOverrides(ctx, g.config, snapshot.Overrides, snapshot.Profile.Name, options.Script)
+		r.ScriptOutput = overridden.Output
 		if err != nil {
 			if ctx.Err() != nil {
 				return Result{}, ctx.Err()
