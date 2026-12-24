@@ -65,7 +65,7 @@ func (s *Store) SaveProcessRule(ctx context.Context, p ProcessRule) (ProcessRule
 	default:
 		return ProcessRule{}, fmt.Errorf("%w: invalid matchKind", ErrInvalidEdit)
 	}
-	if !cleanLabel(p.Pattern) || strings.ContainsAny(p.Pattern, ",\"'") || len(strings.TrimSpace(p.Pattern)) > 512 {
+	if !cleanLabel(p.Pattern) || len(strings.TrimSpace(p.Pattern)) > 512 {
 		return ProcessRule{}, fmt.Errorf("%w: invalid pattern", ErrInvalidEdit)
 	}
 	p.Pattern = strings.TrimSpace(p.Pattern)

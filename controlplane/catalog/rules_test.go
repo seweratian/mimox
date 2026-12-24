@@ -54,11 +54,17 @@ func TestProcessRuleEdits(t *testing.T) {
 	if err := s.DeleteProcessRule(ctx, b.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"", " ", "a,b", "a'b", "a\"b", "a\n", "a\x7f", strings.Repeat("a", 513)} {
+	for _, v := range []string{"", " ", "a\n", "a\x7f", strings.Repeat("a", 513)} {
 		p.Pattern = v
 		if _, err := s.SaveProcessRule(ctx, p); !errors.Is(err, ErrInvalidEdit) {
 			t.Error(v, err)
 		}
+	}
+	p.Pattern = `C:\Kid's Games, Inc\a.exe`
+	if saved, err := s.SaveProcessRule(ctx, p); err != nil || saved.Pattern != p.Pattern {
+		t.Fatal(saved, err)
+	} else if err := s.DeleteProcessRule(ctx, saved.ID); err != nil {
+		t.Fatal(err)
 	}
 	p.Pattern = "ok"
 	for _, mutate := range []func(*ProcessRule){

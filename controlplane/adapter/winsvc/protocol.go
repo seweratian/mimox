@@ -196,7 +196,7 @@ func (c LineClient) Call(ctx context.Context, req Request) (Response, error) {
 
 var (
 	accountRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
-	patternBad = regexp.MustCompile("[,\"'\\x00-\\x1f\\x7f]")
+	controlChar = regexp.MustCompile(`[\x00-\x1f\x7f]`)
 )
 
 // ValidateIntent checks structured privileged capture intent before talking to mimox-svc.
@@ -224,7 +224,7 @@ func ValidateIntent(intent session.PrivilegedIntent) error {
 			return fmt.Errorf("rule %d: unsupported kind %q", i, r.Kind)
 		}
 		p := strings.TrimSpace(r.Pattern)
-		if p == "" || len(p) > 512 || patternBad.MatchString(p) {
+		if p == "" || len(p) > 512 || controlChar.MatchString(p) {
 			return fmt.Errorf("rule %d: invalid pattern", i)
 		}
 		switch r.Action {

@@ -61,14 +61,14 @@ func TestChildTracker(t *testing.T) {
 
 func TestBuildTunConfigKids(t *testing.T) {
 	r := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Rules: []Rule{
-		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true, Kids: []string{`E:\Game\game.exe`, "bad,path"}},
+		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true, Kids: []string{`E:\Game\game.exe`, "bad\npath"}},
 	}}
 	b, err := BuildTunConfig(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	if !strings.Contains(s, `PROCESS-PATH,E:\Game\game.exe,core`) || strings.Contains(s, "bad,path") {
+	if !strings.Contains(s, `PROCESS-PATH,E:\Game\game.exe,core`) || strings.Contains(s, "bad") {
 		t.Fatalf("config:\n%s", s)
 	}
 }

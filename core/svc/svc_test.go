@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/yaml"
+	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
 )
 
@@ -75,6 +76,47 @@ func TestBuildTunConfig(t *testing.T) {
 	// mihomo accepts it (parse only: no TUN is opened).
 	if _, err := executor.ParseWithBytes(b); err != nil {
 		t.Fatalf("mihomo rejects the TUN config: %v", err)
+	}
+}
+
+// A comma in a program's name or folder does not split the rule: mihomo
+// sends the program, and only it, where the rule says.
+func TestBuildTunConfigCommaInPath(t *testing.T) {
+	r := okReq()
+	r.Rules = []Rule{
+		{Kind: "path", Pattern: `C:\Acme, Inc\it's (1)+.exe`, Action: "direct", Kids: []string{`D:\Tools, old\kid.exe`}},
+		{Kind: "path-wildcard", Pattern: `D:\Kid's Games, Inc\*\run?.exe`, Action: "reject"},
+		{Kind: "name", Pattern: "a,b.exe", Action: "direct"},
+		{Kind: "name", Pattern: "q.exe,DIRECT", Action: "direct"},
+	}
+	b, err := BuildTunConfig(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := executor.ParseWithBytes(b)
+	if err != nil {
+		t.Fatalf("mihomo rejects the TUN config: %v", err)
+	}
+	for path, want := range map[string]string{
+		`c:\acme, inc\IT'S (1)+.exe`:          "DIRECT",
+		`C:\Acme; Inc\it's (1)+.exe`:          "core",
+		`C:\Acme, Inc\it's (1)+.exe.bak`:      "core",
+		`D:\Tools, old\kid.exe`:               "DIRECT",
+		`D:\Kid's Games, Inc\x\y\run1.exe`:    "REJECT",
+		`D:\Kid's Games, Inc\x\y\run12.exe`:   "core",
+		`E:\D:\Kid's Games, Inc\x\y\run1.exe`: "core",
+		`E:\any\A,B.exe`:                      "DIRECT",
+		`E:\q.exe`:                            "core",
+	} {
+		meta := &C.Metadata{Process: path[strings.LastIndex(path, `\`)+1:], ProcessPath: path}
+		for _, rule := range cfg.Rules {
+			if ok, target := rule.Match(meta, C.RuleMatchHelper{}); ok {
+				if target != want {
+					t.Errorf("%s goes to %s by %s, want %s", path, target, rule.Payload(), want)
+				}
+				break
+			}
+		}
 	}
 }
 
@@ -163,7 +205,7 @@ func TestValidateRejects(t *testing.T) {
 		func(r *TunRequest) {
 			r.Rules = []Rule{{Kind: "name", Pattern: "a.exe,DIRECT\nMATCH", Action: "direct"}}
 		},
-		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "a.exe,REJECT", Action: "direct"}} },
+		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "a.exe\x7f", Action: "direct"}} },
 		func(r *TunRequest) { r.Rules = []Rule{{Kind: "geoip", Pattern: "cn", Action: "direct"}} },
 		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "a.exe", Action: "listener"}} },
 		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "a.exe", Action: "proxy"}} },
@@ -216,7 +258,7 @@ func TestHandlerCommands(t *testing.T) {
 	if r := do(h, Request{Cmd: "rules", Rules: req.Rules[:1]}); !r.OK || r.Rules != 1 {
 		t.Fatalf("rules %+v", r)
 	}
-	if r := do(h, Request{Cmd: "rules", Rules: []Rule{{Kind: "name", Pattern: "x,y", Action: "direct"}}}); r.OK || r.Rules != 1 {
+	if r := do(h, Request{Cmd: "rules", Rules: []Rule{{Kind: "name", Pattern: "x\ny", Action: "direct"}}}); r.OK || r.Rules != 1 {
 		t.Fatalf("bad rules must keep the old ones: %+v", r)
 	}
 	if r := h.Handle(Request{Cmd: "rm -rf"}); r.OK {
@@ -322,7 +364,7 @@ func TestHandlerProxify(t *testing.T) {
 		t.Fatalf("restart %+v %+v", r, px)
 	}
 	bad := req
-	bad.Rules = []Rule{{Kind: "name", Pattern: "a,b", Action: "direct"}}
+	bad.Rules = []Rule{{Kind: "name", Pattern: "a\nb", Action: "direct"}}
 	if r := do(h, Request{Cmd: "proxify", Tun: &bad}); r.OK {
 		t.Fatal("bad rules accepted")
 	}
