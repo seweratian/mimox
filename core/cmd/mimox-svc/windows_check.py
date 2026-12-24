@@ -28,6 +28,8 @@ class Node(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = f"{MARK}: {self.headers['Host']}".encode()
         self.send_response(200)
+        # Windows PowerShell prints an untyped body as numbers.
+        self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

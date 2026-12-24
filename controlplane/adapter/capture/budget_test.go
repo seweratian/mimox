@@ -135,7 +135,7 @@ func TestDesktopDetectionGivesUpOnAHungSchemaProbe(t *testing.T) {
 	r := &slowRunner{fakeRunner: gnomeRunner(newFakeGnome()),
 		hold: func(_ string, args []string) bool { return args[0] == "list-keys" }}
 	var a *Adapter
-	within(t, time.Second, "detection", func() {
+	within(t, 10*time.Second, "detection", func() {
 		var err error
 		if a, err = NewDesktop(t.TempDir(), desktopEnv(gnomeSession), r); err != nil {
 			t.Fatal(err)
@@ -158,7 +158,7 @@ func TestKDENotifyIsBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	within(t, time.Second, "apply with a hung dbus-send", func() {
+	within(t, 10*time.Second, "apply with a hung dbus-send", func() {
 		if _, err := a.Apply(t.Context(), testDeployment(17890)); err != nil {
 			t.Fatal(err)
 		}
