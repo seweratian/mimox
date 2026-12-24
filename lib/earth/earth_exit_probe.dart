@@ -297,7 +297,7 @@ class _ExitProbeSheetState extends State<_ExitProbeSheet> {
       if (flag.isNotEmpty) '$flag $regionText' else regionText,
       if (loc != null && loc.isExit) ...[
         loc.exitIp.isNotEmpty ? tr('已验证落地 · {0}', [loc.exitIp]) : tr('已验证落地'),
-        fmtTime(loc.checkedAt),
+        if (loc.checkedAt != null) fmtTime(loc.checkedAt),
         if (loc.stale) tr('建议重新检测'),
       ] else if (loc != null)
         tr('本地 GeoIP'),
