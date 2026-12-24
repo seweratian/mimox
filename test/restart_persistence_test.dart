@@ -152,18 +152,18 @@ class _Daemon implements DaemonApi {
   };
 
   @override
-  Future<List<ProxyGroup>> proxies() async {
-    if (!active) return const [];
+  Future<LiveGroups> proxies() async {
+    if (!active) return const LiveGroups([]);
     final nodes = _nodesFor(activeProfile);
     final chosen = choices[activeProfile]?['Main'] ?? nodes.values.first;
-    return [
+    return LiveGroups([
       ProxyGroup.fromJson({
         'name': 'Main',
         'type': 'Selector',
         'current': chosen,
         'options': nodes.values.toList(),
       }),
-    ];
+    ]);
   }
 
   @override

@@ -8,8 +8,20 @@ import '../session/controller.dart';
 import '../ui/common.dart';
 import '../ui/desktop_visibility.dart';
 
+/// What the daemon of a 3.0.x router leaves in a line: share links that are
+/// one Base64 text, and the fields its own redaction does not know.
+final _linkBlob = RegExp(
+  r'((?:vmess|ssr?)://)[A-Za-z0-9+/_=%-]{16,}',
+  caseSensitive: false,
+);
+final _secretField = RegExp(
+  r'(\b(?:pwd|presharedkey|api[-_]?key|cookie)["\s]*[:=]\s*)[^\r\n]+',
+  caseSensitive: false,
+);
+
 /// Live core log with level filter, search, pause and copying. The daemon
-/// takes the credentials out of every line before it sends one.
+/// takes the credentials out of every line before it sends one; a copy leaves
+/// this device, so it also loses what an older daemon misses.
 class LogsPage extends StatefulWidget {
   const LogsPage(this.c, {super.key});
   final AppController c;
@@ -105,8 +117,12 @@ class _LogsPageState extends State<LogsPage> {
 
   String _export(List<LogLine> lines) => [
     for (final l in lines)
-      '${l.time.toIso8601String()} [${l.level}] ${l.payload}',
+      '${l.time.toIso8601String()} [${l.level}] ${_redact(l.payload)}',
   ].join('\n');
+
+  static String _redact(String line) => line
+      .replaceAllMapped(_linkBlob, (m) => '${m[1]}<redacted>')
+      .replaceAllMapped(_secretField, (m) => '${m[1]}<redacted>');
 
   @override
   Widget build(BuildContext context) {

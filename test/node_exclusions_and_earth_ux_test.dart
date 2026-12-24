@@ -83,14 +83,14 @@ class _EarthApi implements DaemonApi {
       ManagedSettings({'mixedPort': 7890});
 
   @override
-  Future<List<ProxyGroup>> proxies() async => [
+  Future<LiveGroups> proxies() async => LiveGroups([
     ProxyGroup.fromJson({
       'name': 'Proxy',
       'type': 'Selector',
       'current': '香港 01',
       'options': ['香港 01', '美国 01'],
     }),
-  ];
+  ]);
 
   @override
   Future<int> delay(

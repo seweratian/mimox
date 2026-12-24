@@ -115,21 +115,20 @@ class AppController extends ChangeNotifier {
 
   CompilePreview? preview;
   SessionSnapshot? sessionSnapshot;
-  List<ProxyGroup> _liveGroups = const [];
+  LiveGroups liveGroups = const LiveGroups([]);
   CompilePreview? _policy;
   CompilePreview? get policy =>
       _policy?.profileId == shownProfileId ? _policy : null;
 
   /// True when [proxyGroups] comes from a live Mihomo runtime query, rather
   /// than the offline static compilation preview.
-  bool get isLiveGroups => serving && _liveGroups.isNotEmpty;
+  bool get isLiveGroups => serving && liveGroups.groups.isNotEmpty;
 
   /// Offline static compiled preview groups only.
   List<ProxyGroup> get previewProxyGroups => policy?.policyGroups ?? const [];
 
   List<ProxyGroup> get proxyGroups =>
-      isLiveGroups ? _liveGroups : previewProxyGroups;
-  set proxyGroups(List<ProxyGroup> value) => _liveGroups = value;
+      isLiveGroups ? liveGroups.groups : previewProxyGroups;
 
   /// The profile whose policy is shown: the one running, else the selected.
   String? get shownProfileId =>
@@ -351,7 +350,15 @@ class AppController extends ChangeNotifier {
     if (busy || _refreshing || _disposed) return;
     _refreshing = true;
     try {
+      final primary = liveGroups.primary;
       await _loadSnapshot();
+      // Bound, or its mode switched, on another device: what is saved
+      // changed too.
+      if (primary != null &&
+          liveGroups.primary != null &&
+          primary != liveGroups.primary) {
+        _catalogStale = true;
+      }
       // A command begun meanwhile keeps the catalog it was given for.
       if (!busy) await _followCatalog();
       if (lastError != null && lastError == _transportError) lastError = null;
@@ -470,7 +477,7 @@ class AppController extends ChangeNotifier {
     final snapshot = await api.inspect();
     final groups = snapshot.serving
         ? await _groupsOrEmpty()
-        : const <ProxyGroup>[];
+        : const LiveGroups([]);
     if (read != _snapshotReads) return;
     final wasServing = serving;
     final moved = snapshot.active?.id != sessionSnapshot?.active?.id;
@@ -485,7 +492,7 @@ class AppController extends ChangeNotifier {
       servingSince = DateTime.now();
     }
     sessionSnapshot = snapshot;
-    proxyGroups = groups;
+    liveGroups = groups;
     if (moved && snapshot.active != null) {
       final activeId = snapshot.active!.profileId;
       if (profiles.isEmpty || profiles.any((p) => p.id == activeId)) {
@@ -500,13 +507,13 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<List<ProxyGroup>> _groupsOrEmpty() async {
+  Future<LiveGroups> _groupsOrEmpty() async {
     try {
       return await api.proxies();
     } on ApiException catch (e) {
       // The deployment moved between inspect and the query; the next
       // refresh reads the new one.
-      if (e.runtimeChanged || e.sessionInactive) return const [];
+      if (e.runtimeChanged || e.sessionInactive) return const LiveGroups([]);
       rethrow;
     }
   }
@@ -949,6 +956,8 @@ class AppController extends ChangeNotifier {
       }
       rethrow;
     }
+    // The mode decides which group the home page controls.
+    if (serving) await _loadSnapshot();
   });
 
   Future<Uint8List?> exportBackup({String passphrase = ''}) async {
@@ -982,7 +991,8 @@ class AppController extends ChangeNotifier {
     return ok;
   }
 
-  /// Re-reads the profile the details show.
+  /// Re-reads the profile the details show, and the live groups with it: an
+  /// edit may have bound another one.
   Future<void> reloadShown() async {
     final id = selectedProfileDetail?.profile.id ?? selectedProfileId;
     preview = null;
@@ -993,6 +1003,7 @@ class AppController extends ChangeNotifier {
           ? selectedProfileDetail
           : await api.profileDetail(lib.id);
     }
+    if (serving) await _loadSnapshot();
     await loadPolicy();
   }
 

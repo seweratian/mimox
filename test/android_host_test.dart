@@ -109,7 +109,7 @@ class _FakeV3Api implements DaemonApi {
   }
 
   @override
-  Future<List<ProxyGroup>> proxies() async => const [];
+  Future<LiveGroups> proxies() async => const LiveGroups([]);
 
   @override
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});

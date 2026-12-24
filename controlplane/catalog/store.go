@@ -49,7 +49,7 @@ func OpenStore(ctx context.Context, dbPath, dataDir string) (_ *Store, err error
 	if _, err := rand.Read(s.requestKey[:]); err != nil {
 		return nil, fmt.Errorf("make refresh request key: %w", err)
 	}
-	if err := prepareSchema(ctx, db, path); err != nil {
+	if err := prepareSchema(ctx, db, path, dir); err != nil {
 		return nil, err
 	}
 	if err := s.recoverSources(ctx); err != nil {

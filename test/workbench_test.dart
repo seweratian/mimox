@@ -111,14 +111,14 @@ class FakeV3Api implements DaemonApi {
   }
 
   @override
-  Future<List<ProxyGroup>> proxies() async => [
+  Future<LiveGroups> proxies() async => LiveGroups([
     ProxyGroup.fromJson({
       'name': 'Main',
       'type': 'Selector',
       'current': current,
       'options': ['A', 'B'],
     }),
-  ];
+  ]);
 
   @override
   Future<int> delay(String name, {String url = '', int timeoutMs = 0}) async {

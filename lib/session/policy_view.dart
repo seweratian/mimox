@@ -70,8 +70,13 @@ extension PolicyView on AppController {
   /// - In `rule`/`direct` mode: the bound Selector group (or built-in library
   ///   template primary group), or the automatic MATCH target. Returns null
   ///   when unset, missing, or invalid_type.
+  /// Of a running deployment the daemon says which it is; a 3.0.x one does
+  /// not, and it is worked out here as for a preview.
   ProxyGroup? get primaryGroup {
     final byName = _groupsByName;
+    if (isLiveGroups) {
+      if (liveGroups.primary case final name?) return byName[name];
+    }
     if (runMode == 'global') {
       return byName['GLOBAL'];
     }

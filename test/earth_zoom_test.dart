@@ -86,14 +86,14 @@ class _Api implements DaemonApi {
       ManagedSettings({'mixedPort': 43001});
 
   @override
-  Future<List<ProxyGroup>> proxies() async => [
+  Future<LiveGroups> proxies() async => LiveGroups([
     ProxyGroup.fromJson({
       'name': 'Proxy',
       'type': 'Selector',
       'current': current,
       'options': _nodes,
     }),
-  ];
+  ]);
 
   @override
   Future<CommandReceipt> submit(
