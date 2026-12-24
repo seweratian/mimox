@@ -64,6 +64,18 @@ func RuleTarget(rule string) *string {
 	return &target
 }
 
+// RenameRuleTarget is rule with its target, when it declares one, renamed.
+func RenameRuleTarget(rule string, rename func(string) string) string {
+	target := RuleTarget(rule)
+	if target == nil {
+		return rule
+	}
+	if name := rename(*target); name != *target {
+		return replaceRuleTarget(rule, name)
+	}
+	return rule
+}
+
 func replaceRuleTarget(rule, target string) string {
 	parts := strings.Split(rule, ",")
 	index := targetIndex(parts)

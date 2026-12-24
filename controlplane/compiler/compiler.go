@@ -125,6 +125,7 @@ type Result struct {
 type genNode struct {
 	id         int64
 	name       string
+	upstream   string // the source's own name, which its rules use
 	stale      bool
 	spec, xray catalog.Config
 	issue      *policy.EngineIssue
@@ -195,6 +196,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 			return r, nil
 		}
 	}
+	g.dropLostRules()
 	g.hideFronts()
 	if len(g.errors) > 0 {
 		layer, message := finalLayer, strings.Join(g.errors, "\n")
@@ -372,7 +374,7 @@ func compose(s catalog.Snapshot, m ManagedSettings, anyEngine bool) input {
 			n.Engine = "auto"
 		}
 		xray, issue := policy.DecideEngine(n)
-		return genNode{id: n.ID, name: name, stale: n.Stale, spec: policy.EffectiveSpec(n), xray: xray, issue: issue}
+		return genNode{id: n.ID, name: name, upstream: n.UpstreamName, stale: n.Stale, spec: policy.EffectiveSpec(n), xray: xray, issue: issue}
 	}
 	for _, n := range included {
 		in.nodes = append(in.nodes, build(n))

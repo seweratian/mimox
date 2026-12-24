@@ -30,6 +30,7 @@ type generation struct {
 	// order. They belong to no group and no rule may target them.
 	fronts    map[string]bool
 	frontList []string
+	userRules []string
 }
 
 func (g *generation) warn(layer, format string, values ...any) {
@@ -53,6 +54,7 @@ func (g *generation) generate(in input) {
 	proxies, inbounds, outbounds, routing := []any{}, []any{}, []any{}, []any{}
 	var chained []chainedNode
 	stale := map[int64]bool{}
+	byUpstream := map[string]string{}
 	for _, node := range in.nodes {
 		if node.stale {
 			stale[node.id] = true
@@ -75,6 +77,9 @@ func (g *generation) generate(in input) {
 			}
 		}
 		taken[name] = true
+		if _, ok := byUpstream[node.upstream]; !ok {
+			byUpstream[node.upstream] = name
+		}
 		g.out.NameByNodeID[node.id] = name
 		g.out.NodeIDByName[name] = node.id
 		if node.issue != nil {
@@ -133,9 +138,20 @@ func (g *generation) generate(in input) {
 	for _, name := range objectNames(proxies) {
 		dialTargets[name] = true
 	}
+	// The source names a node as it does itself; a remark or a name taken
+	// twice renames the node here.
+	finalName := func(name string) string {
+		if now, ok := byUpstream[name]; ok && !dialTargets[name] && !policy.Builtin(name) {
+			return now
+		}
+		return name
+	}
 	for _, p := range proxies {
 		spec := asMap(p)
 		dp := strings.TrimSpace(text(spec["dialer-proxy"]))
+		if now := finalName(dp); now != dp {
+			dp, spec["dialer-proxy"] = now, now
+		}
 		if dp == "" || policy.Builtin(dp) || dialTargets[dp] {
 			continue
 		}
@@ -150,8 +166,17 @@ func (g *generation) generate(in input) {
 		g.plugin = catalog.Config{"log": catalog.Config{"loglevel": "warning"}, "inbounds": inbounds, "outbounds": outbounds, "routing": catalog.Config{"rules": routing}}
 	}
 	resolved := g.groups(groups, in.additions, names, stale)
-	rules := policy.AppendRules(append(append([]string{}, in.layers.PrependRules...), in.layers.Rules...), in.layers.AppendRules)
+	renamed := func(rules []string) []string {
+		out := make([]string, len(rules))
+		for i, rule := range rules {
+			out[i] = policy.RenameRuleTarget(rule, finalName)
+		}
+		return out
+	}
+	prepended, appended := renamed(in.layers.PrependRules), renamed(in.layers.AppendRules)
+	rules := policy.AppendRules(slices.Concat(prepended, renamed(in.layers.Rules)), appended)
 	g.checkRules(rules, staticLayer)
+	g.userRules = slices.Concat(prepended, appended)
 
 	m := in.managed
 	cfg := withoutManaged(in.baseExtra)
@@ -171,6 +196,14 @@ func (g *generation) generate(in input) {
 	if m.Sniffer && in.baseExtra["sniffer"] == nil {
 		cfg["sniffer"] = defaultSniffer()
 	}
+	if subRules := asMap(cfg["sub-rules"]); subRules != nil {
+		cfg["sub-rules"] = copyMap(subRules)
+		for name, list := range subRules {
+			if _, ok := list.([]any); ok {
+				asMap(cfg["sub-rules"])[name] = renamed(stringsOf(list))
+			}
+		}
+	}
 	if len(proxies) > 0 {
 		cfg["proxies"] = proxies
 	}
@@ -181,10 +214,10 @@ func (g *generation) generate(in input) {
 		cfg["rules"] = rules
 	}
 	if len(in.layers.ProxyProviders) > 0 {
-		cfg["proxy-providers"] = providers(in.layers.ProxyProviders)
+		cfg["proxy-providers"] = providers(in.layers.ProxyProviders, finalName)
 	}
 	if len(in.layers.RuleProviders) > 0 {
-		cfg["rule-providers"] = providers(in.layers.RuleProviders)
+		cfg["rule-providers"] = providers(in.layers.RuleProviders, finalName)
 	}
 	g.config = mergeMaps(cfg, withoutManaged(m.Advanced))
 	if m.AllowLan && m.LanUser == nil {
@@ -269,9 +302,13 @@ func (g *generation) hideFronts() {
 	}
 }
 
-func providers(in map[string]catalog.Config) catalog.Config {
+func providers(in map[string]catalog.Config, finalName func(string) string) catalog.Config {
 	out := make(catalog.Config, len(in))
 	for k, v := range in {
+		if via := text(v["proxy"]); finalName(via) != via {
+			v = copyMap(v)
+			v["proxy"] = finalName(via)
+		}
 		out[k] = v
 	}
 	return out
@@ -405,8 +442,42 @@ func dynamicMembers(spec catalog.Config) bool {
 	return len(listOf(spec["use"])) > 0 || spec["include-all"] == true || spec["include-all-proxies"] == true || spec["include-all-providers"] == true
 }
 
-// checkRules warns of rules after MATCH. A rule whose target does not exist
-// is mihomo's to reject.
+// dropLostRules leaves out the user's own rules that name a group, node or
+// rule set the final configuration does not have, with a warning: a rule for
+// all profiles outlives a switch to one without its group, and a refresh can
+// take a group away. The source's own rules are mihomo's to reject.
+func (g *generation) dropLostRules() {
+	if len(g.userRules) == 0 {
+		return
+	}
+	targets := map[string]bool{"GLOBAL": true}
+	for _, name := range slices.Concat(objectNames(g.config["proxies"]), objectNames(g.config["proxy-groups"])) {
+		targets[name] = true
+	}
+	ruleSets := asMap(g.config["rule-providers"])
+	rules := listOf(g.config["rules"])
+	kept := []any{}
+	for _, raw := range rules {
+		if rule := text(raw); slices.Contains(g.userRules, rule) {
+			if target := policy.RuleTarget(rule); target != nil && !targets[*target] && !policy.Builtin(*target) {
+				g.warn(userLayer, "规则「%s」没有生效：这个配置里没有「%s」", rule, *target)
+				continue
+			}
+			kind, rest, _ := strings.Cut(rule, ",")
+			name, _, _ := strings.Cut(rest, ",")
+			if name = strings.TrimSpace(name); strings.EqualFold(strings.TrimSpace(kind), "RULE-SET") && ruleSets[name] == nil {
+				g.warn(userLayer, "规则「%s」没有生效：这个配置里没有规则集「%s」", rule, name)
+				continue
+			}
+		}
+		kept = append(kept, raw)
+	}
+	if len(kept) < len(rules) {
+		g.config["rules"] = kept
+	}
+}
+
+// checkRules warns of rules after MATCH.
 func (g *generation) checkRules(rules []string, layer string) {
 	if n := policy.Unreachable(rules); n > 0 {
 		g.warn(layer, "MATCH 之后还有 %d 条规则，它们永远不会命中", n)

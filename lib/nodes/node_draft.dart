@@ -225,6 +225,8 @@ class NodeDraft {
   String hopPorts = '', hopInterval = '', obfsPassword = '', up = '', down = '';
 
   // tuic
+  /// The node signs in with a TUIC v4 token, which the form keeps as it is.
+  bool tuicToken = false;
   String congestion = 'bbr', udpRelayMode = 'native';
 
   // wireguard (+ AmneziaWG)
@@ -313,6 +315,7 @@ class NodeDraft {
           ..down = _str(s['down']);
       case NodeProto.tuic:
         d
+          ..tuicToken = _str(s['token']).isNotEmpty
           ..congestion = _str(s['congestion-controller'], 'bbr')
           ..udpRelayMode = _str(s['udp-relay-mode'], 'native');
       case NodeProto.wireguard:
@@ -642,6 +645,7 @@ class NodeDraft {
       case NodeProto.vless || NodeProto.vmess:
         if (!_uuid.hasMatch(uuid.trim())) add(tr('UUID 格式不对'));
       case NodeProto.tuic:
+        if (tuicToken) break;
         if (!_uuid.hasMatch(uuid.trim())) add(tr('UUID 格式不对'));
         if (password.isEmpty) add(tr('请填写密码'));
       case NodeProto.shadowsocks:
