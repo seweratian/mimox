@@ -130,10 +130,12 @@ type productSettings struct {
 	// NodePlaces is where the user put nodes on the map. They go by node,
 	// not by its spec: editing a node does not move it.
 	NodePlaces map[ID]nodePlace `json:"nodePlaces,omitempty"`
+	// ProcessSkipLAN leaves the local network out of the process proxy.
+	ProcessSkipLAN bool `json:"processSkipLan"`
 }
 
 func defaultProductSettings() productSettings {
-	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil, "template:bypass_cn", nil}
+	return productSettings{compiler.DefaultManagedSettings(), "", "https://www.gstatic.com/generate_204", 5000, 8, nil, "template:bypass_cn", nil, false}
 }
 
 // Managed settings require an explicit MTU. Zero is reserved for an omitted
@@ -336,9 +338,9 @@ func (s *Settings) PlanPrivileged(ctx context.Context, store *catalog.Store, mod
 	if err != nil {
 		return session.PrivilegedIntent{}, fmt.Errorf("read process rules: %w", err)
 	}
-	intent := session.PrivilegedIntent{Mode: mode}
+	m := s.snapshot().managed
+	intent := session.PrivilegedIntent{Mode: mode, SkipLAN: m.ProcessSkipLAN && mode != session.PrivilegedTun}
 	if mode != session.PrivilegedProxify {
-		m := s.snapshot().managed
 		intent.Stack, intent.MTU, intent.IPv6 = m.TunStack, m.TunMtu, m.IPv6
 	}
 	for _, r := range rules {

@@ -937,7 +937,6 @@ const en = <String, String>{
   "自定义规则": "Custom rules",
   "这个系统不支持扫描程序": "Listing programs is not supported on this system",
   "扫描失败，请重试": "Scan failed. Try again.",
-  "按顺序匹配，第一条命中的规则生效。": "Rules run in order. The first match wins.",
   "重新应用当前配置": "Reapply current profile",
   "已应用": "Applied",
   "应用失败，请检查配置": "Could not apply. Check your profile.",
@@ -1556,5 +1555,9 @@ const en = <String, String>{
   '不看配置规则；换了配置或这个组没了，就停止联网，不会直连': 'Ignores the profile rules. If you switch profiles or the group is gone, the program goes offline; it never connects directly',
   '策略组「{0}」不在当前配置，已停止联网，点此重选': 'Policy group "{0}" is not in this profile, so this cannot go online. Tap to choose again',
   '{0} 条程序规则的策略组不在当前配置，这些程序已停止联网，点此重选': 'Program rules whose policy group is not in this profile: {0}. Those programs are offline. Tap to choose again',
-  '已安装的 mimox-svc 太旧，不能强制策略组，请更新服务': 'The installed mimox-svc is too old to force a policy group; please update the service',
+  '已安装的 mimox-svc 太旧，不支持现在的进程代理设置，请更新服务': 'The installed mimox-svc is too old for the current process proxy settings; please update the service',
+  '进程代理': 'Process proxy',
+  '不代理局域网': 'Leave the local network out',
+  '打印机、NAS 和局域网联机不经过进程代理': 'Printers, NAS and LAN games skip the process proxy',
+  '按顺序匹配，第一条命中的规则生效。UDP（多数游戏在用）要走代理，节点本身得支持 UDP。': 'Matched in order; the first match wins. UDP, which most games use, needs a node that supports UDP.',
 };

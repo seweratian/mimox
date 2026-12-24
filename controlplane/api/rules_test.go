@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"testing"
 
@@ -200,10 +201,12 @@ func TestPlanPrivileged(t *testing.T) {
 		{Kind: "path-wildcard", Pattern: "C:/d/*", Action: "direct"},
 		{Kind: "name", Pattern: "g.exe", Action: "group", ProfileID: profile, Group: group},
 	}
+	call(t, srv, http.MethodPut, "/v1/settings", map[string]any{"processSkipLan": true}, http.StatusOK, nil)
 	m := srv.settings.snapshot().managed
 	for mode, want := range map[string]session.PrivilegedIntent{
 		session.PrivilegedTun:     {Mode: session.PrivilegedTun, Stack: m.TunStack, MTU: m.TunMtu, IPv6: m.IPv6, Rules: rules},
-		session.PrivilegedProxify: {Mode: session.PrivilegedProxify, Rules: rules},
+		session.PrivilegedProxify: {Mode: session.PrivilegedProxify, Rules: rules, SkipLAN: true},
+		session.PrivilegedTunOnly: {Mode: session.PrivilegedTunOnly, Stack: m.TunStack, MTU: m.TunMtu, IPv6: m.IPv6, Rules: rules, SkipLAN: true},
 	} {
 		got, err := srv.settings.PlanPrivileged(t.Context(), store, mode)
 		if err != nil || !reflect.DeepEqual(got, want) {

@@ -67,6 +67,9 @@ type Response struct {
 	// Groups: rules may take the action "group" (status). The version 6
 	// service of 3.0.x answers without it, and refuses such a rule.
 	Groups bool `json:"groups,omitempty"`
+	// SkipLAN: this service knows TunRequest.SkipLAN; an older version 6
+	// one ignores it.
+	SkipLAN bool `json:"skip_lan,omitempty"`
 	// RunID names the running TUN or process proxy: a fresh random value
 	// on every successful start or proxify, empty when nothing runs. A
 	// client proves it still owns the run by comparing it with the one its
@@ -207,7 +210,7 @@ func (h *Handler) Handle(r Request) Response {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	resp := func(err error) Response {
-		out := Response{OK: err == nil, Running: h.req != nil, Stopped: h.stopped, ChildReload: h.childReload, Version: Version, Build: BuildVersion, Proxify: h.preq != nil, Groups: true}
+		out := Response{OK: err == nil, Running: h.req != nil, Stopped: h.stopped, ChildReload: h.childReload, Version: Version, Build: BuildVersion, Proxify: h.preq != nil, Groups: true, SkipLAN: true}
 		if h.req != nil {
 			out.Rules = len(h.req.Rules)
 			out.Only = h.req.Only
@@ -321,7 +324,7 @@ func (h *Handler) Handle(r Request) Response {
 			return resp(err)
 		}
 		t := *r.Tun
-		same := h.preq != nil && h.preq.CorePort == t.CorePort && h.preq.User == t.User && h.preq.Pass == t.Pass
+		same := h.preq != nil && h.preq.CorePort == t.CorePort && h.preq.User == t.User && h.preq.Pass == t.Pass && h.preq.SkipLAN == t.SkipLAN
 		switch {
 		case same:
 			h.Proxy.SetRules(t.Rules)

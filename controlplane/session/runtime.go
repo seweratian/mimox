@@ -125,6 +125,8 @@ type ConnectionInfo struct {
 	Upload          Counter  `json:"upload"`
 	Download        Counter  `json:"download"`
 	Start           string   `json:"start"`
+	// ProcessProxy: one of the user's program rules decided this flow.
+	ProcessProxy bool `json:"processProxy,omitempty"`
 }
 
 // ConnectionsSnapshot is a point-in-time list of active connections and byte totals.

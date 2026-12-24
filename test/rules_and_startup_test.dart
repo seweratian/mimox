@@ -57,6 +57,12 @@ class _Api implements DaemonApi {
   }
 
   @override
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async {
+    seen.add('$patch');
+    return ManagedSettings(patch);
+  }
+
+  @override
   Future<ProfileDetail> profileDetail(String id) async =>
       ProfileDetail.fromJson({
         'profile': {
@@ -294,6 +300,28 @@ void main() {
       expect(api.seen.last, endsWith('force_group 1 Main'));
     });
   });
+  testWidgets('the process proxy says what UDP needs and can skip the LAN', (
+    t,
+  ) async {
+    api.stored = [];
+    c.hello = DaemonHello.fromJson({
+      'operations': ['proxifierRule.list', 'settings.set'],
+    });
+    await t.pumpWidget(app(RulesPage(c, set: RuleSet.process)));
+    await t.pumpAndSettle();
+    expect(find.textContaining('节点本身得支持 UDP'), findsOneWidget);
+    final skip = find.byKey(const Key('process-skip-lan'));
+    expect(skip, findsNothing); // a daemon without the setting
+    c.settings = ManagedSettings({'processSkipLan': false});
+    await t.pumpWidget(
+      app(RulesPage(c, key: UniqueKey(), set: RuleSet.process)),
+    );
+    await t.pumpAndSettle();
+    await t.tap(skip);
+    await t.pumpAndSettle();
+    expect(api.seen, ['{processSkipLan: true}']);
+    expect(t.widget<SwitchListTile>(skip).value, isTrue);
+  });
   testWidgets('operator sees process rules without edit controls', (t) async {
     final operator = AppController(api, remote: true)
       ..hello = DaemonHello.fromJson({
@@ -353,7 +381,12 @@ void main() {
       connections: [
         EngineConnection(id: '1', host: 'alpha', processPath: r'C:\app.exe'),
         EngineConnection(id: '2', host: 'beta', processPath: r'C:\app.exe'),
-        EngineConnection(id: '3', host: 'beta', processPath: r'D:\app.exe'),
+        EngineConnection(
+          id: '3',
+          host: 'beta',
+          processPath: r'D:\app.exe',
+          processProxy: true,
+        ),
       ],
     );
     await t.pumpWidget(app(ConnectionsPage(c)));
@@ -363,6 +396,15 @@ void main() {
     await t.enterText(find.byKey(const Key('conn-search')), 'alpha');
     await t.pumpAndSettle();
     expect(find.text('app.exe (1)'), findsOneWidget);
+    // Only what the process proxy took over, still searched.
+    await t.enterText(find.byKey(const Key('conn-search')), '');
+    await t.tap(find.text('进程代理'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('活跃连接 1 '), findsOneWidget);
+    expect(find.textContaining('beta'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('conn-search')), 'alpha');
+    await t.pumpAndSettle();
+    expect(find.text('暂无匹配连接'), findsOneWidget);
   });
   testWidgets('earth panel measures and changes density with hysteresis', (
     t,

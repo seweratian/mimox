@@ -193,6 +193,13 @@ class _RulesState extends State<RulesPage> {
     }
   }
 
+  Future<void> skipLan(bool on) async {
+    await c.saveSettings({'processSkipLan': on});
+    if (!mounted) return;
+    setState(() {});
+    if (c.displayError case final error?) snack(context, error);
+  }
+
   Future<void> edit([CatalogRule? row]) async {
     final saved = await showDialog<bool>(
       context: context,
@@ -351,9 +358,20 @@ class _RulesState extends State<RulesPage> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               child: Text(
-                tr('按顺序匹配，第一条命中的规则生效。'),
+                tr('按顺序匹配，第一条命中的规则生效。UDP（多数游戏在用）要走代理，节点本身得支持 UDP。'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+            ),
+          if (c.settings.processSkipLan case final skip? when process)
+            SwitchListTile(
+              key: const Key('process-skip-lan'),
+              dense: true,
+              title: Text(tr('不代理局域网')),
+              subtitle: Text(tr('打印机、NAS 和局域网联机不经过进程代理')),
+              value: skip,
+              onChanged: ready && !c.busy && c.supports('settings.set')
+                  ? skipLan
+                  : null,
             ),
           if (c.live && c.allows('session.submit') && can('upsert'))
             TextButton.icon(

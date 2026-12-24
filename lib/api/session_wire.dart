@@ -441,6 +441,7 @@ class EngineConnection {
     this.rulePayload = '',
     this.upload = '0',
     this.download = '0',
+    this.processProxy = false,
   });
 
   EngineConnection.fromJson(Map<String, dynamic> j)
@@ -455,7 +456,8 @@ class EngineConnection {
       rule = _string(j['rule']),
       rulePayload = _string(j['rulePayload']),
       upload = _counter(j['upload'] ?? '0', 'upload'),
-      download = _counter(j['download'] ?? '0', 'download');
+      download = _counter(j['download'] ?? '0', 'download'),
+      processProxy = j['processProxy'] == true;
 
   final String id;
   final String network;
@@ -469,6 +471,9 @@ class EngineConnection {
   final String rulePayload;
   final String upload;
   final String download;
+
+  /// One of the user's program rules decided this connection.
+  final bool processProxy;
 
   int get uploadBytes => int.tryParse(upload) ?? 0;
   int get downloadBytes => int.tryParse(download) ?? 0;

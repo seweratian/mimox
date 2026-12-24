@@ -69,6 +69,7 @@ type TunRequest struct {
 	MTU      int    `json:"mtu,omitempty"`
 	IPv6     bool   `json:"ipv6,omitempty"`
 	Only     bool   `json:"only,omitempty"`
+	SkipLAN  bool   `json:"skip_lan,omitempty"`
 }
 
 // Rule is one per-program routing rule sent to mimox-svc.
@@ -112,6 +113,9 @@ type Response struct {
 	// Groups: rules may name a policy group's listener. A v6 service of
 	// 3.0.x cannot, and refuses such a rule.
 	Groups bool `json:"groups,omitempty"`
+	// SkipLAN: the service knows TunRequest.SkipLAN; an older v6 one
+	// ignores it.
+	SkipLAN bool `json:"skip_lan,omitempty"`
 	// RunID and CorePort name the current run.
 	RunID    string `json:"run_id,omitempty"`
 	CorePort int    `json:"core_port,omitempty"`

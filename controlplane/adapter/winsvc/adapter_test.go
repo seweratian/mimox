@@ -23,6 +23,7 @@ type fakeService struct {
 	version  string
 	ndis     bool
 	groups   bool
+	skipLAN  bool
 	running  bool
 	only     bool
 	proxify  bool
@@ -57,7 +58,7 @@ func (f *fakeService) restartExternally(port int) {
 }
 
 func newFakeService() *fakeService {
-	return &fakeService{version: ProtocolVersion, ndis: true, groups: true}
+	return &fakeService{version: ProtocolVersion, ndis: true, groups: true, skipLAN: true}
 }
 
 func (f *fakeService) handle(req Request) Response {
@@ -80,6 +81,7 @@ func (f *fakeService) handle(req Request) Response {
 			Version: f.version,
 			Ndis:    f.ndis,
 			Groups:  f.groups,
+			SkipLAN: f.skipLAN,
 		}
 		if f.running || f.proxify {
 			out.RunID, out.CorePort = f.runID, f.corePort
@@ -231,6 +233,24 @@ func TestForcedPolicyGroups(t *testing.T) {
 	// It still takes the rules it knows.
 	if fact, err := a.Apply(t.Context(), d, intent(rule(1, "Gone"), plain)); err != nil {
 		t.Fatal(fact, err)
+	}
+}
+
+func TestTheLocalNetworkIsLeftOut(t *testing.T) {
+	svc := newFakeService()
+	a := newTestAdapter(t, svc)
+	intent := session.PrivilegedIntent{Mode: session.PrivilegedProxify, SkipLAN: true}
+	if fact, err := a.Apply(t.Context(), testDeployment("d1"), intent); err != nil {
+		t.Fatal(fact, err)
+	}
+	if !slices.ContainsFunc(svc.requests, func(r Request) bool { return r.Cmd == "proxify" && r.Tun.SkipLAN }) {
+		t.Fatalf("the service was not told: %+v", svc.requests)
+	}
+	// An older service would silently capture it.
+	svc.skipLAN = false
+	fact, err := a.Apply(t.Context(), testDeployment("d1"), intent)
+	if err == nil || fact.Reason == nil || fact.Reason.Code != "ServiceOutdated" || svc.proxify {
+		t.Fatalf("outdated service: %+v, %v, still running %v", fact, err, svc.proxify)
 	}
 }
 

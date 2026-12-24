@@ -370,6 +370,7 @@ func mergePrivilegedConnections(coreConns, svcConns []session.ConnectionInfo) []
 			byKey[k] = list[1:]
 			used[idx] = true
 			out[i].ProcessPath = svcConns[idx].ProcessPath
+			out[i].ProcessProxy = svcConns[idx].ProcessProxy
 			if out[i].Rule == "" { // a forced policy group: the process rule chose it
 				out[i].Rule, out[i].RulePayload = svcConns[idx].Rule, svcConns[idx].RulePayload
 			}

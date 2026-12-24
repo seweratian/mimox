@@ -14,6 +14,7 @@ class ManagedSettings {
       lanAddresses = _setting<List>(_json, 'lanAddresses', const []).cast(),
       tunStack = _setting(_json, 'tunStack', 'gvisor'),
       tunMtu = _setting(_json, 'tunMtu', 1500),
+      processSkipLan = _setting(_json, 'processSkipLan', null),
       dns = _setting(_json, 'dns', null),
       dnsForce = _setting(_json, 'dnsForce', false),
       advanced = _setting(_json, 'advanced', const {}),
@@ -53,6 +54,10 @@ class ManagedSettings {
 
   final String tunStack;
   final int tunMtu;
+
+  /// Whether the process proxy leaves the local network out. Null when the
+  /// daemon has no such setting.
+  final bool? processSkipLan;
 
   /// The user's own dns section; null for the daemon's default.
   final Map<String, dynamic>? dns;

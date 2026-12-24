@@ -43,6 +43,7 @@ func TestAdapterConnectionsMapsSvcConns(t *testing.T) {
 					Down:    96,
 					Start:   start,
 				},
+				{Process: "xray.exe", Host: "9.9.9.9:443", Network: "TCP", Rule: "ProcessName", Target: "DIRECT"},
 			},
 		}, nil
 	}))
@@ -53,13 +54,17 @@ func TestAdapterConnectionsMapsSvcConns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(conns) != 2 {
-		t.Fatalf("got %d conns, want 2", len(conns))
+	if len(conns) != 3 {
+		t.Fatalf("got %d conns, want 3", len(conns))
 	}
 	if conns[0].ProcessPath != `C:\Program Files\Google\Chrome\Application\chrome.exe` || conns[0].Host != "example.com" || conns[0].DestinationPort != "443" || conns[0].Network != "tcp" {
 		t.Fatalf("unexpected conn[0]: %+v", conns[0])
 	}
 	if conns[1].ProcessPath != "game.exe" || conns[1].DestinationIP != "1.1.1.1" || conns[1].Host != "" || conns[1].DestinationPort != "53" {
 		t.Fatalf("unexpected conn[1]: %+v", conns[1])
+	}
+	// Only a program rule of the user makes a flow one of the process proxy.
+	if !conns[0].ProcessProxy || conns[1].ProcessProxy || conns[2].ProcessProxy {
+		t.Fatalf("flows of the process proxy: %+v", conns)
 	}
 }

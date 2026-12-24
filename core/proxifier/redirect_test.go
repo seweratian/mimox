@@ -268,6 +268,22 @@ func TestSelfAndNonRoutableExcluded(t *testing.T) {
 			t.Fatalf("non-routable dst %s got action %v, want Pass", dst, a)
 		}
 	}
+	// The local network only when asked to.
+	for dst, lan := range map[string]bool{"192.168.1.9:443": true, "[fd00::9]:443": true, "[::ffff:10.0.0.9]:443": true, "172.32.0.1:443": false} {
+		k := netip.MustParseAddrPort(dst)
+		src := app
+		if k.Addr().Is6() {
+			src = netip.AddrPortFrom(netip.MustParseAddr("fd00::2"), app.Port())
+		}
+		for _, skip := range []bool{false, true} {
+			r.SkipLAN = skip
+			p, _ := Parse(packet(ProtoTCP, src, k, 0x02, ""))
+			if a := r.Decide(p, true); (a == Pass) != (lan && skip) {
+				t.Errorf("%s with SkipLAN=%v got action %v", dst, skip, a)
+			}
+		}
+	}
+	r.SkipLAN = false
 	// ClearSeen allows rule updates to take effect on active UDP 5-tuples.
 	p, _ := Parse(packet(ProtoUDP, app, remote, 0, "u"))
 	r.Rules = func() []Rule { return nil }

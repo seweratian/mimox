@@ -317,12 +317,19 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 	}
 
 	rules := buildRules(intent.Rules, d)
-	if !status.Groups && slices.ContainsFunc(rules, func(r Rule) bool { return r.Action == "group" }) {
+	lacks := ""
+	switch {
+	case !status.Groups && slices.ContainsFunc(rules, func(r Rule) bool { return r.Action == "group" }):
+		lacks = "force a policy group"
+	case !status.SkipLAN && intent.SkipLAN:
+		lacks = "leave the local network out"
+	}
+	if lacks != "" {
 		// What runs now leads to the previous deployment.
 		if fact, err := a.releaseLocked(ctx); err != nil {
 			return fact, err
 		}
-		msg := "the installed mimox-svc cannot force a policy group; update it"
+		msg := "the installed mimox-svc cannot " + lacks + "; update it"
 		return unavailableResource(true, "ServiceOutdated", msg), errors.New(msg)
 	}
 
@@ -335,6 +342,7 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 		MTU:      intent.MTU,
 		IPv6:     intent.IPv6,
 		Only:     intent.Mode == session.PrivilegedTunOnly,
+		SkipLAN:  intent.SkipLAN,
 	}
 	wantProxify := intent.Mode == session.PrivilegedProxify
 	cmd := "start"
@@ -628,7 +636,19 @@ func (a *Adapter) Connections(ctx context.Context) ([]session.ConnectionInfo, er
 			Upload:          up,
 			Download:        down,
 			Start:           start,
+			ProcessProxy:    byProgramRule(c),
 		})
 	}
 	return out, nil
+}
+
+// ownPrograms are MimoX's: the service sends them out directly by a rule
+// of its own.
+var ownPrograms = []string{"xray", "mimox", "mimox-svc", "mihomo", "mimoxd"}
+
+// byProgramRule reports whether a program rule of the user decided flow c:
+// "PROCESS" of the process proxy, or a process rule of the TUN.
+func byProgramRule(c SvcConn) bool {
+	program := strings.TrimSuffix(strings.ToLower(c.Process), ".exe")
+	return strings.HasPrefix(strings.ToUpper(c.Rule), "PROCESS") && !slices.Contains(ownPrograms, program)
 }

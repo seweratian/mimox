@@ -363,12 +363,17 @@ func TestHandlerProxify(t *testing.T) {
 	if r := do(h, Request{Cmd: "proxify", Tun: &req3}); !r.OK || px.stops != 1 || px.starts != 2 {
 		t.Fatalf("restart %+v %+v", r, px)
 	}
+	req4 := req3
+	req4.SkipLAN = true
+	if r := do(h, Request{Cmd: "proxify", Tun: &req4}); !r.OK || !r.SkipLAN || px.starts != 3 {
+		t.Fatalf("leaving the local network out needs a restart: %+v %+v", r, px)
+	}
 	bad := req
 	bad.Rules = []Rule{{Kind: "name", Pattern: "a\nb", Action: "direct"}}
 	if r := do(h, Request{Cmd: "proxify", Tun: &bad}); r.OK {
 		t.Fatal("bad rules accepted")
 	}
-	if r := do(h, Request{Cmd: "proxify_stop"}); !r.OK || r.Proxify || px.stops != 2 {
+	if r := do(h, Request{Cmd: "proxify_stop"}); !r.OK || r.Proxify || px.stops != 3 {
 		t.Fatalf("stop %+v", r)
 	}
 	if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK {
@@ -401,6 +406,24 @@ func TestBuildTunConfigOnly(t *testing.T) {
 	}
 	if _, err := executor.ParseWithBytes(b); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The local network is left out before any program's rule.
+func TestBuildTunConfigSkipsTheLocalNetwork(t *testing.T) {
+	r := TunRequest{CorePort: 40000, User: "user12345", Pass: "pass12345", Only: true, SkipLAN: true,
+		Rules: []Rule{{Kind: "name", Pattern: "game.exe", Action: "core"}}}
+	b, err := BuildTunConfig(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := executor.ParseWithBytes(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(cfg.Rules)
+	if lan := cfg.Rules[n-3]; lan.RuleType().String() != "GeoIP" || lan.Payload() != "lan" || lan.Adapter() != "DIRECT" || cfg.Rules[n-2].Payload() != "game.exe" {
+		t.Fatalf("rules end with %v", cfg.Rules[n-3:])
 	}
 }
 

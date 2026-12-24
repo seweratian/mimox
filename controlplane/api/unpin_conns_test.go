@@ -35,6 +35,7 @@ func TestMergePrivilegedConnectionsEnrichesAndAppendsDirect(t *testing.T) {
 			Chains:          []string{"core"},
 			Rule:            "PROCESS",
 			RulePayload:     "chrome.exe",
+			ProcessProxy:    true,
 		},
 		{
 			ID:              "svc-2",
@@ -54,6 +55,9 @@ func TestMergePrivilegedConnectionsEnrichesAndAppendsDirect(t *testing.T) {
 	}
 	if merged[0].Rule != "PROCESS" || merged[0].RulePayload != "chrome.exe" { // the engine names no rule for a forced group
 		t.Fatalf("forced flow has no rule: %+v", merged[0])
+	}
+	if !merged[0].ProcessProxy || merged[1].ProcessProxy || merged[2].ProcessProxy {
+		t.Fatalf("flows of the process proxy: %+v", merged)
 	}
 	if merged[1].ProcessPath != `C:\Apps\curl.exe` {
 		t.Fatalf("existing process path should stay intact: %+v", merged[1])
