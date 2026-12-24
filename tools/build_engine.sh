@@ -5,7 +5,7 @@
 #   bash tools/build_engine.sh <mihomo|xray> <os/arch> <output> [prebuilt binary]
 #
 # With a prebuilt binary that one is copied and checked instead. Needs go,
-# git and jq.
+# git, jq and openssl.
 set -euo pipefail
 name=$1 target=$2 out=$3 prebuilt=${4:-}
 manifest=$(cd "$(dirname "$0")/.." && pwd)/controlplane/upstream-manifest.json
@@ -25,7 +25,7 @@ else
 fi
 chmod 755 "$out"
 want=$(pinned "artifacts[\"$target\"].sha256 // empty")
-got=$(shasum -a 256 "$out" | cut -d' ' -f1)
+got=$(openssl dgst -sha256 -r <"$out" | cut -d' ' -f1)
 if [ "$want" != "$got" ]; then
   echo "$name for $target: sha256 $got, the manifest pins '${want:-nothing}'" >&2
   exit 1
