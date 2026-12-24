@@ -67,7 +67,7 @@ func TestWireguardEditCannotSilentlyRunAnUnrepresentableField(t *testing.T) {
 	}
 }
 
-func TestVMessXHTTPRebuildUsesLegacyMode(t *testing.T) {
+func TestVMessXHTTPRebuildKeepsItsMode(t *testing.T) {
 	node := catalog.Node{
 		ID: 7, Engine: "xray",
 		MihomoSpec: catalog.Config{"type": "vmess", "server": "old.invalid", "port": 443,
@@ -78,7 +78,7 @@ func TestVMessXHTTPRebuildUsesLegacyMode(t *testing.T) {
 	}
 	got, issue := DecideEngine(node)
 	settings := mapValue(mapValue(got["streamSettings"])["xhttpSettings"])
-	if issue != nil || settings["mode"] != "none" {
+	if issue != nil || settings["mode"] != "stream-up" {
 		t.Fatalf("edited VMess XHTTP settings = %v, issue = %+v", settings, issue)
 	}
 }

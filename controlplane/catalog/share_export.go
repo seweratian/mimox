@@ -280,6 +280,8 @@ func (e *linkExport) vmess() string {
 	if network == "http" {
 		network = "h2"
 	}
+	// The "type" of a VMess link is the header of TCP and the mode of XHTTP.
+	kind := fallbackString(t["headerType"], t["mode"])
 	path := t["path"]
 	if network == "grpc" {
 		path = t["serviceName"]
@@ -290,7 +292,7 @@ func (e *linkExport) vmess() string {
 	}
 	j := map[string]any{"v": "2", "ps": e.text("name"), "add": e.text("server"), "port": e.text("port"), "id": e.text("uuid"),
 		"aid": fallbackString(e.text("alterId"), "0"), "scy": fallbackString(e.text("cipher"), "auto"), "net": network,
-		"type": fallbackString(t["headerType"], "none"), "host": t["host"], "path": path, "tls": tlsMode,
+		"type": fallbackString(kind, "none"), "host": t["host"], "path": path, "tls": tlsMode,
 		"sni": tls["sni"], "alpn": tls["alpn"], "fp": tls["fp"]}
 	for _, k := range []string{"pcs", "ech", "allowInsecure"} {
 		if tls[k] != "" {
