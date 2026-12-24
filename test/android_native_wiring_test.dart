@@ -93,6 +93,13 @@ class _Platform implements AndroidPlatform {
     return true;
   }
 
+  var pins = true;
+  @override
+  Future<bool> requestWidget() async {
+    calls.add('requestWidget');
+    return pins;
+  }
+
   @override
   Future<bool> openLink(String url) async {
     calls.add(url);
@@ -298,6 +305,25 @@ void main() {
       await tester.pump();
       expect(find.text(tr('这个设置在下次连接时生效')), findsOneWidget);
       expect(find.widgetWithText(SnackBarAction, tr('重新连接')), findsOneWidget);
+    });
+
+    testWidgets('the home screen widget is asked for, or explained', (
+      tester,
+    ) async {
+      final p = _Platform();
+      final c = _controller();
+      addTearDown(c.dispose);
+      await _pump(tester, c, p);
+      final add = find.byKey(const Key('android-widget'));
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await tester.pump();
+      expect(p.calls, contains('requestWidget'));
+      expect(find.textContaining('长按桌面空白处'), findsNothing);
+      p.pins = false;
+      await tester.tap(add);
+      await tester.pump();
+      expect(find.textContaining('长按桌面空白处'), findsOneWidget);
     });
 
     test('only web pages are opened', () async {

@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Icon
@@ -14,7 +13,6 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
-import io.github.seweratian.mimox.MainActivity
 import io.github.seweratian.mimox.R
 
 internal const val DESTROYED = "the VPN service was destroyed"
@@ -120,7 +118,7 @@ internal class CardNotifications(
             .setLargeIcon(art)
             .setContentTitle(title)
             .setContentText(text)
-            .setContentIntent(openApp())
+            .setContentIntent(ControlIntents.openApp(context))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -131,18 +129,18 @@ internal class CardNotifications(
             actions++
         }
         if (steps) {
-            add(R.drawable.ic_prev, if (media) R.string.core_prev else R.string.core_prev_short, command(5, CoreProtocol.ACTION_NODE_PREV))
+            add(R.drawable.ic_prev, if (media) R.string.core_prev else R.string.core_prev_short, ControlIntents.command(context, 5, CoreProtocol.ACTION_NODE_PREV))
         }
         when (link) {
-            Link.CONNECTED -> add(R.drawable.ic_pause, R.string.core_disconnect, command(1, CoreProtocol.ACTION_STOP))
-            Link.OFF -> add(R.drawable.ic_play, R.string.core_connect, connect())
+            Link.CONNECTED -> add(R.drawable.ic_pause, R.string.core_disconnect, ControlIntents.stop(context))
+            Link.OFF -> add(R.drawable.ic_play, R.string.core_connect, ControlIntents.connect(context))
             Link.CONNECTING -> {}
         }
         if (steps) {
-            add(R.drawable.ic_next, if (media) R.string.core_next else R.string.core_next_short, command(6, CoreProtocol.ACTION_NODE_NEXT))
+            add(R.drawable.ic_next, if (media) R.string.core_next else R.string.core_next_short, ControlIntents.command(context, 6, CoreProtocol.ACTION_NODE_NEXT))
         }
         val compact = IntArray(actions) { it }
-        if (link == Link.OFF) add(R.drawable.ic_close, R.string.core_hide, command(4, CoreProtocol.ACTION_HIDE_CARD))
+        if (link == Link.OFF) add(R.drawable.ic_close, R.string.core_hide, ControlIntents.command(context, 4, CoreProtocol.ACTION_HIDE_CARD))
         if (media) {
             val s = session() ?: throw IllegalStateException(DESTROYED)
             describe(s, link, title, text, steps)
@@ -187,27 +185,11 @@ internal class CardNotifications(
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle("MimoX")
             .setContentText(text)
-            .setContentIntent(openApp())
+            .setContentIntent(ControlIntents.openApp(context))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .addAction(Notification.Action.Builder(null, context.getString(R.string.core_disconnect), command(1, CoreProtocol.ACTION_STOP)).build())
+            .addAction(Notification.Action.Builder(null, context.getString(R.string.core_disconnect), ControlIntents.stop(context)).build())
             .build()
     }
-
-    private fun openApp() = PendingIntent.getActivity(
-        context, 0, Intent(context, MainActivity::class.java),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
-
-    private fun connect() = PendingIntent.getActivity(
-        context, 3,
-        Intent(context, TileConnectActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
-
-    private fun command(request: Int, action: String) = PendingIntent.getService(
-        context, request, Intent(context, CoreVpnService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
-    )
 }

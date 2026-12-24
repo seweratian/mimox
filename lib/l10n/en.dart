@@ -1575,4 +1575,7 @@ const en = <String, String>{
   '最近 7 天': 'Last 7 days',
   '最近 31 天': 'Last 31 days',
   '经过 MimoX 内核的流量，直连的也算在内。': 'Traffic through the MimoX engine, direct connections included.',
+  '桌面小组件': 'Home screen widget',
+  '在桌面上看连接状态和当前节点，点一下就能连接或断开': 'See the connection and the current node on the home screen, and connect or disconnect with a tap',
+  '这个桌面不支持直接添加：长按桌面空白处，在小组件里找到 MimoX': 'This launcher cannot add it directly: long-press an empty spot of the home screen and find MimoX among the widgets',
 };

@@ -21,7 +21,7 @@ class CoreTileService : MimoTileService() {
 
     override fun onClick() {
         when {
-            stoppable() -> runCatching {
+            CoreVpnService.stoppable -> runCatching {
                 startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_STOP))
             }.onFailure { Log.w(TAG, "stop from tile: $it") }
             else -> unlocked { connect() }
@@ -29,18 +29,10 @@ class CoreTileService : MimoTileService() {
         update()
     }
 
-    /**
-     * Connected or connecting, or a session a failed stop left holding
-     * the VPN (a resource UNKNOWN): a tap stops, and so retries the stop.
-     */
-    private fun stoppable(): Boolean =
-        CoreVpnService.current == State.RUNNING || CoreVpnService.current == State.STARTING ||
-            CoreVpnService.ownership.holds
-
     override fun update() {
         val t = qsTile ?: return
         val s = CoreVpnService.current
-        t.state = if (stoppable()) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.state = if (CoreVpnService.stoppable) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         t.label = getString(R.string.tile_label)
         // Set every time: some vendor panels show a blank tile otherwise.
         t.icon = Icon.createWithResource(this, R.drawable.ic_tile)
@@ -48,7 +40,7 @@ class CoreTileService : MimoTileService() {
             t.subtitle = when (s) {
                 State.RUNNING -> CoreVpnService.activeNode ?: getString(R.string.tile_on)
                 State.STARTING -> getString(R.string.core_connecting)
-                else -> getString(if (stoppable()) R.string.tile_on else R.string.tile_off)
+                else -> getString(if (CoreVpnService.stoppable) R.string.tile_on else R.string.tile_off)
             }
         }
         runCatching { t.updateTile() }

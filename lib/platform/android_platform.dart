@@ -147,6 +147,10 @@ abstract interface class AndroidPlatform {
   Future<bool> openAutostart();
   Future<bool> openVpnSettings();
 
+  /// Asks to put the widget on the home screen; false when the launcher
+  /// cannot be asked.
+  Future<bool> requestWidget();
+
   /// Opens an http(s) [url] in the browser; false when nothing can.
   Future<bool> openLink(String url);
   Future<CardMode> getCardMode();
@@ -229,6 +233,9 @@ class MethodChannelAndroidPlatform implements AndroidPlatform {
 
   @override
   Future<bool> openVpnSettings() => _bool('vpnSettings');
+
+  @override
+  Future<bool> requestWidget() => _bool('requestWidget');
 
   @override
   Future<bool> openLink(String url) async =>

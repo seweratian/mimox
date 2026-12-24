@@ -44,7 +44,7 @@
 | F-RUN-5 | 防回环 | P0 | §6.1、§6.2 | CMFA、v2rayN |
 | F-RUN-6 | 开机自启、常驻通知（速率 + 默认出口 + 断开按钮） | P1 | `BOOT_COMPLETED` + 前台服务 | CMFA |
 | F-RUN-7 | 快捷设置开关 | P1 | `TileService` | v2rayNG |
-| F-RUN-8 | 桌面小部件 | P2 | Glance | — |
+| F-RUN-8 | 桌面小部件 | P2 | `AppWidgetProvider` | — |
 | F-RUN-9 | 网络切换处理（Wi-Fi ⇄ 蜂窝） | P0 | `ConnectivityManager.NetworkCallback` → `setUnderlyingNetworks` + 关闭旧连接 | CMFA |
 | F-RUN-10 | VPN 授权被撤销或被其他 VPN 抢占 | P0 | 在 `onRevoke()` 里停止 core，把状态同步给 UI | Android 官方 VPN 指南 |
 

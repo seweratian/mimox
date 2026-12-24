@@ -1,6 +1,7 @@
 package io.github.seweratian.mimox
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.os.PowerManager
@@ -29,6 +30,7 @@ import io.github.seweratian.mimox.core.CoreProtocol
 import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
 import io.github.seweratian.mimox.core.ensureNotificationChannels
+import io.github.seweratian.mimox.core.MimoWidget
 import io.github.seweratian.mimox.core.NodeTileService
 import io.github.seweratian.mimox.host.IncomingShare
 import io.github.seweratian.mimox.host.QrScanActivity
@@ -484,6 +486,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Has the launcher ask where to put the widget; false when it cannot. */
+    private fun requestWidget(): Boolean = getSystemService(AppWidgetManager::class.java)
+        ?.requestPinAppWidget(ComponentName(this, MimoWidget::class.java), null, null) == true
+
     /**
      * The vendor's auto-start / background page, where MimoX must be allowed
      * for the tile to wake it; falls back to the app's own settings page.
@@ -737,6 +743,7 @@ class MainActivity : FlutterActivity() {
             "vpnSettings" -> result.success(
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }.isSuccess,
             )
+            "requestWidget" -> result.success(requestWidget())
             "openLink" -> result.success(
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String))) }.isSuccess,
             )

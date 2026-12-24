@@ -112,7 +112,7 @@ internal class SessionCard(
         if (style != CoreProtocol.CARD_MODE_MEDIA) notifications.deactivateSession()
         if (running()) {
             follow()
-            CoreVpnService.refreshTiles(service)
+            CoreVpnService.refreshControls(service)
             return true
         }
         if (!idle()) return true
@@ -199,7 +199,7 @@ internal class SessionCard(
         val line = read.traffic?.let { (up, down) -> "↑ ${formatRate(up)}   ↓ ${formatRate(down)}" }
         if (line != null) rates = line
         if (changed || line != null) update()
-        if (changed) CoreVpnService.refreshTiles(service)
+        if (changed) CoreVpnService.refreshControls(service)
     }
 
     private companion object {
