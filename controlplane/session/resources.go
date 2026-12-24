@@ -39,9 +39,11 @@ type ResourceFact struct {
 }
 
 type Resources struct {
-	Core        ResourceFact  `json:"core"`
-	SystemProxy ResourceFact  `json:"systemProxy"`
-	Privileged  *ResourceFact `json:"privileged,omitempty"`
+	Core ResourceFact `json:"core"`
+	// Capture is how traffic reaches the engine: the system proxy, the Android
+	// VPN or the router's gateway. Clients and routers know it as systemProxy.
+	Capture    ResourceFact  `json:"systemProxy"`
+	Privileged *ResourceFact `json:"privileged,omitempty"`
 }
 
 // PrivilegedCapabilities reports whether a privileged capture service
@@ -56,8 +58,8 @@ type PrivilegedCapabilities struct {
 }
 
 type Capabilities struct {
-	SystemProxySupported bool                    `json:"systemProxySupported"`
-	Privileged           *PrivilegedCapabilities `json:"privileged,omitempty"`
+	CaptureSupported bool                    `json:"systemProxySupported"`
+	Privileged       *PrivilegedCapabilities `json:"privileged,omitempty"`
 }
 
 // PrivilegedRule is one structured per-program rule for TUN / process proxy.
@@ -134,9 +136,9 @@ func cloneResourceFactPtr(f *ResourceFact) *ResourceFact {
 
 func cloneResources(r Resources) Resources {
 	return Resources{
-		Core:        cloneResourceFact(r.Core),
-		SystemProxy: cloneResourceFact(r.SystemProxy),
-		Privileged:  cloneResourceFactPtr(r.Privileged),
+		Core:       cloneResourceFact(r.Core),
+		Capture:    cloneResourceFact(r.Capture),
+		Privileged: cloneResourceFactPtr(r.Privileged),
 	}
 }
 

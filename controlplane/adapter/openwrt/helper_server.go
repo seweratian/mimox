@@ -106,7 +106,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 	var fact session.ResourceFact
 	switch req.Op {
 	case opCapabilities:
-		return helperResponse{Version: HelperProtocol, Supported: adapter.Capabilities().SystemProxySupported}
+		return helperResponse{Version: HelperProtocol, Supported: adapter.Capabilities().CaptureSupported}
 	case opObserve:
 		var deployment *session.Deployment
 		if req.Deployed {

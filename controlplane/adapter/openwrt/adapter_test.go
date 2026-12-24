@@ -259,7 +259,7 @@ func TestRenderIsDeterministicAndScoped(t *testing.T) {
 func TestApplyReadsBackAndReleaseRemovesOnlyOurTable(t *testing.T) {
 	nft := &fakeNft{}
 	adapter, receiptPath := newAdapter(t, nft)
-	if !adapter.Capabilities().SystemProxySupported {
+	if !adapter.Capabilities().CaptureSupported {
 		t.Fatal("nft present but capability is off")
 	}
 	fact, err := adapter.Apply(t.Context(), deployment)
@@ -415,7 +415,7 @@ func TestForeignTableIsNeverReplaced(t *testing.T) {
 func TestMissingNftIsUnavailable(t *testing.T) {
 	nft := &fakeNft{missing: true}
 	adapter, _ := newAdapter(t, nft)
-	if adapter.Capabilities().SystemProxySupported {
+	if adapter.Capabilities().CaptureSupported {
 		t.Fatal("capability on without nft")
 	}
 	fact, err := adapter.Observe(t.Context(), &deployment, true)

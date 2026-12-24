@@ -12,11 +12,11 @@ import android.util.Log
 import android.widget.Toast
 import io.github.seweratian.mimox.R
 import io.github.seweratian.mimox.core.CoreProtocol.State
-import io.github.seweratian.mimox.v3.V3AndroidFiles
-import io.github.seweratian.mimox.v3.V3ControlPlaneBridge
-import io.github.seweratian.mimox.v3.V3LocalSocketTransport
-import io.github.seweratian.mimox.v3.V3NodeGroup
-import io.github.seweratian.mimox.v3.V3SessionApi
+import io.github.seweratian.mimox.host.HostFiles
+import io.github.seweratian.mimox.host.ControlPlaneBridge
+import io.github.seweratian.mimox.host.LocalSocketTransport
+import io.github.seweratian.mimox.host.NodeGroup
+import io.github.seweratian.mimox.host.SessionApi
 import java.util.concurrent.Executors
 
 /**
@@ -33,7 +33,7 @@ class NodeTileService : MimoTileService() {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
 
-    private fun api() = V3SessionApi(V3LocalSocketTransport(V3ControlPlaneBridge.socket(filesDir).absolutePath))
+    private fun api() = SessionApi(LocalSocketTransport(ControlPlaneBridge.socket(filesDir).absolutePath))
 
     override fun onDestroy() {
         worker.shutdownNow()
@@ -46,7 +46,7 @@ class NodeTileService : MimoTileService() {
 
     private fun openPicker() {
         if (CoreVpnService.current != State.RUNNING) {
-            show(connect = V3AndroidFiles.lastProfile(filesDir) != null) {
+            show(connect = HostFiles.lastProfile(filesDir) != null) {
                 setTitle(R.string.node_tile_label)
                 setMessage(R.string.node_tile_not_connected)
                 setPositiveButton(R.string.core_connect) { _, _ -> connect() }
@@ -71,7 +71,7 @@ class NodeTileService : MimoTileService() {
         setPositiveButton(R.string.node_tile_open_app) { _, _ -> openApp(connect = false) }
     }
 
-    private fun showNodeDialog(group: V3NodeGroup) = show {
+    private fun showNodeDialog(group: NodeGroup) = show {
         setTitle(group.name)
         setSingleChoiceItems(group.options.toTypedArray(), group.options.indexOf(group.current)) { dialog, which ->
             val target = group.options.getOrNull(which) ?: return@setSingleChoiceItems

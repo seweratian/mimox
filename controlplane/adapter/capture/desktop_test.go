@@ -183,7 +183,7 @@ func macAdapter(t *testing.T, dir string, n *fakeNetworkSetup) (*Adapter, *fakeR
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Capabilities().SystemProxySupported {
+	if !a.Capabilities().CaptureSupported {
 		t.Fatalf("macOS capture unavailable: %+v", a.unavailable(true).Reason)
 	}
 	return a, runner
@@ -359,7 +359,7 @@ func TestMacUnavailableWithoutToolOrService(t *testing.T) {
 				t.Fatal(err)
 			}
 			fact, err := a.Apply(t.Context(), testDeployment(17890))
-			if a.Capabilities().SystemProxySupported || !errors.Is(err, ErrUnsupported) || fact.Reason.Code != "Unsupported" || fact.Reason.Message == "" {
+			if a.Capabilities().CaptureSupported || !errors.Is(err, ErrUnsupported) || fact.Reason.Code != "Unsupported" || fact.Reason.Message == "" {
 				t.Fatalf("apply = %+v, %v", fact, err)
 			}
 			if runner.writes() != 0 {
@@ -467,7 +467,7 @@ func desktopAdapter(t *testing.T, env map[string]string, runner *fakeRunner) *Ad
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Capabilities().SystemProxySupported {
+	if !a.Capabilities().CaptureSupported {
 		t.Fatalf("desktop capture unavailable: %+v", a.unavailable(true).Reason)
 	}
 	return a
@@ -608,7 +608,7 @@ func TestLinuxDesktopUnavailableCases(t *testing.T) {
 				t.Fatal(err)
 			}
 			fact, err := a.Apply(t.Context(), testDeployment(17890))
-			if a.Capabilities().SystemProxySupported || !errors.Is(err, ErrUnsupported) || !strings.Contains(fact.Reason.Message, c.reason) {
+			if a.Capabilities().CaptureSupported || !errors.Is(err, ErrUnsupported) || !strings.Contains(fact.Reason.Message, c.reason) {
 				t.Fatalf("apply = %+v, %v", fact.Reason, err)
 			}
 			if c.runner.writes() != 0 {

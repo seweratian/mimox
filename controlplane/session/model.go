@@ -45,10 +45,10 @@ type Payload struct {
 	Member    string  `json:"member,omitempty"`
 	// Path selects Member, which may sit in a nested group of Group, by
 	// switching every group on the shortest path from Group down to it.
-	Path        bool              `json:"path,omitempty"`
-	SystemProxy *bool             `json:"systemProxy,omitempty"`
-	Action      string            `json:"action,omitempty"`
-	Privileged  *PrivilegedChoice `json:"privileged,omitempty"`
+	Path       bool              `json:"path,omitempty"`
+	Capture    *bool             `json:"systemProxy,omitempty"`
+	Action     string            `json:"action,omitempty"`
+	Privileged *PrivilegedChoice `json:"privileged,omitempty"`
 }
 
 // Inbounds come only from validated app settings, never from profile YAML.
@@ -388,7 +388,7 @@ type State struct {
 type ReconnectIntent struct {
 	CatalogEpoch Counter `json:"catalogEpoch"`
 	ProfileID    int64   `json:"profileId,string"`
-	SystemProxy  bool    `json:"systemProxy"`
+	Capture      bool    `json:"systemProxy"`
 }
 
 // Storage commits complete journal images atomically. An absent file is a

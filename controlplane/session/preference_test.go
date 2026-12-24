@@ -106,7 +106,7 @@ func TestWritePreferenceBehindAnUnresolvedPendingChoice(t *testing.T) {
 	}
 }
 
-// T16: stop and repairSystemProxy never settle pending choices.
+// T16: stop and repairCapture never settle pending choices.
 func TestStopLeavesPendingChoicesAlone(t *testing.T) {
 	f, p := &fakeEngine{}, &fakePersister{}
 	c := openTx(t, &memoryJournal{}, f, p)

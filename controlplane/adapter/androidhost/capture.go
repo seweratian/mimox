@@ -19,7 +19,7 @@ type Capture struct{ a *Adapter }
 func (a *Adapter) Capture() *Capture { return &Capture{a} }
 
 func (*Capture) Capabilities() session.Capabilities {
-	return session.Capabilities{SystemProxySupported: true}
+	return session.Capabilities{CaptureSupported: true}
 }
 
 // CaptureCoupledWithEngine: the VPN and the core are one host stack, so the

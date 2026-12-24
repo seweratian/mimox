@@ -183,7 +183,7 @@ func (c *Coordinator) setPrivileged(op *operation) outcome {
 			capabilities:     caps,
 			privilegedIntent: current.PrivilegedIntent,
 		}
-		if !c.proxySettled(res.resources.SystemProxy, nil, res.resources.SystemProxy.Requested, actual) ||
+		if !c.proxySettled(res.resources.Capture, nil, res.resources.Capture.Requested, actual) ||
 			!c.privilegedSettled(res.resources.Privileged, nil, current.PrivilegedIntent, actual) {
 			res.status = Degraded
 		}
@@ -210,7 +210,7 @@ func (c *Coordinator) setPrivileged(op *operation) outcome {
 			fact := *privFact
 			fact.Requested = false
 			res.resources.Privileged = &fact
-			proxy := res.resources.SystemProxy
+			proxy := res.resources.Capture
 			if !c.proxySettled(proxy, nil, proxy.Requested, actual) {
 				res.status = Degraded
 				res.recovery = captureFailure(proxy, nil, "systemProxy")
@@ -219,7 +219,7 @@ func (c *Coordinator) setPrivileged(op *operation) outcome {
 			res.status = Degraded
 		}
 	} else {
-		proxy := res.resources.SystemProxy
+		proxy := res.resources.Capture
 		if !c.proxySettled(proxy, nil, proxy.Requested, actual) {
 			res.status = Degraded
 			res.recovery = captureFailure(proxy, nil, "systemProxy")

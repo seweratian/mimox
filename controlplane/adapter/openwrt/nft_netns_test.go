@@ -113,7 +113,7 @@ func TestRealHelperOverUnixSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !client.Capabilities().SystemProxySupported {
+	if !client.Capabilities().CaptureSupported {
 		t.Fatal("helper with nft is not supported")
 	}
 	fact, err := client.Apply(t.Context(), deployment)
@@ -159,7 +159,7 @@ func TestRealHelperOverUnixSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refused.Capabilities().SystemProxySupported {
+	if refused.Capabilities().CaptureSupported {
 		t.Fatal("helper answered a user it does not allow")
 	}
 	// Rejected peers get no protocol reply. Only an authenticated

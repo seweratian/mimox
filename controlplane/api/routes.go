@@ -182,9 +182,9 @@ func (s *Server) operations(capabilities session.Capabilities, role remote.Role)
 func (s *Server) offers(operation string, capabilities session.Capabilities) bool {
 	switch operation {
 	case "session.repairSystemProxy":
-		return s.coordinator == nil || capabilities.SystemProxySupported
+		return s.coordinator == nil || capabilities.CaptureSupported
 	case "session.setSystemProxy":
-		return s.coordinator == nil || capabilities.SystemProxySupported && !s.coordinator.CaptureCoupled()
+		return s.coordinator == nil || capabilities.CaptureSupported && !s.coordinator.CaptureCoupled()
 	case "session.set_privileged", "proxifierRule.list", "proxifierRule.upsert", "proxifierRule.delete", "proxifierRule.reorder":
 		return s.coordinator == nil || capabilities.Privileged != nil
 	case "session.unpin":

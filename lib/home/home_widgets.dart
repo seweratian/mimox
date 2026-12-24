@@ -1,0 +1,274 @@
+// The controls every home view shares, in MimoX's own look: the profile
+// chip, the rule mode capsule, the exit tile, the takeover pills and the
+// node picker. Each acts through the AppController's commands.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api/client.dart';
+import '../l10n/l10n.dart';
+import '../nodes/node_picker.dart';
+import '../session/controller.dart';
+import '../session/policy_view.dart';
+import '../ui/segments.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+
+/// The profile in use (or the one the button starts); tap to pick another.
+/// While connected, picking one switches to it.
+class ProfileChip extends StatelessWidget {
+  const ProfileChip(this.c, {super.key, this.onDark = false});
+  final AppController c;
+
+  /// Over the globe: glassy and white.
+  final bool onDark;
+
+  String get _label {
+    final id = c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
+    if (id == null) return tr('未选择配置');
+    final p = c.profiles.where((p) => p.id == id).firstOrNull;
+    return p == null ? id : c.nameInUse(p);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final fg = onDark ? Colors.white : Theme.of(context).colorScheme.onSurface;
+    return Material(
+      key: const Key('profile-chip'),
+      color: onDark ? Colors.white.withValues(alpha: 0.08) : m.panel,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: onDark ? Colors.white.withValues(alpha: 0.14) : m.border,
+        ),
+      ),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        // Closed while a command runs or when nothing could be picked.
+        onTap: c.busy || !c.profiles.any(_can) ? null : () => _pick(context),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.layers_outlined,
+                size: 16,
+                color: onDark
+                    ? Colors.white70
+                    : Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 150),
+                  child: Text(
+                    _label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.expand_more_rounded,
+                size: 18,
+                color: onDark ? Colors.white54 : m.muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool _can(Profile p) =>
+      c.canActivateProfile(p) ||
+      p.isLibrary && (c.libraryDetail?.ownNodes ?? const []).any(_canAlone);
+
+  bool _canAlone(CatalogNode n) =>
+      c.library != null && c.canActivateProfile(c.library!, soloNode: n.id);
+
+  /// Three choices: the whole node library, one own node alone, or a
+  /// subscription.
+  Future<void> _pick(BuildContext context) async {
+    final current = c.sessionSnapshot?.active?.profileId ?? c.selectedProfileId;
+    final lib = c.library;
+    final own = c.libraryDetail?.ownNodes ?? const <CatalogNode>[];
+    final subs = c.profiles.where((p) => !p.isLibrary).toList();
+    final solo = lib != null && lib.id == current ? lib.soloNode : null;
+    final pick = await showDialog<(String, String?)>(
+      context: context,
+      builder: (context) {
+        Icon radio(bool on) => Icon(
+          on
+              ? Icons.radio_button_checked_rounded
+              : Icons.radio_button_off_rounded,
+          size: 20,
+        );
+        Widget section(
+          String key,
+          IconData icon,
+          String title,
+          bool open,
+          List<Widget> children,
+        ) => ExpansionTile(
+          key: Key('profile-section-$key'),
+          leading: Icon(icon, size: 20),
+          title: Text(title),
+          shape: const Border(),
+          initiallyExpanded: open,
+          childrenPadding: const EdgeInsets.only(left: 16),
+          children: children,
+        );
+        return SimpleDialog(
+          title: Text(tr('选择配置')),
+          children: [
+            if (lib != null)
+              ListTile(
+                key: Key('profile-pick-${lib.id}'),
+                leading: radio(lib.id == current && solo == null),
+                title: Text(tr('节点库')),
+                subtitle: Text(tr('{0} 个节点', [lib.nodeCount ?? 0])),
+                enabled: c.canActivateProfile(lib),
+                onTap: () => Navigator.pop(context, (lib.id, null)),
+              ),
+            if (lib != null && own.isNotEmpty)
+              section('own', Icons.dns_outlined, tr('自建节点'), solo != null, [
+                for (final n in own)
+                  ListTile(
+                    key: Key('profile-own-${n.id}'),
+                    leading: radio(n.id == solo),
+                    title: Text(n.label, overflow: TextOverflow.ellipsis),
+                    enabled: _canAlone(n),
+                    onTap: () => Navigator.pop(context, (lib.id, n.id)),
+                  ),
+              ]),
+            if (subs.isNotEmpty)
+              section('subs', Icons.cloud_outlined, tr('订阅'), solo == null, [
+                for (final p in subs)
+                  ListTile(
+                    key: Key('profile-pick-${p.id}'),
+                    leading: radio(p.id == current),
+                    title: Text(p.name, overflow: TextOverflow.ellipsis),
+                    enabled: c.canActivateProfile(p),
+                    onTap: () => Navigator.pop(context, (p.id, null)),
+                  ),
+              ]),
+          ],
+        );
+      },
+    );
+    if (pick == null || pick == (current, solo)) return;
+    await c.useProfile(pick.$1, soloNode: pick.$2);
+  }
+}
+
+/// Rule / global / direct as one sliding capsule.
+class ModeSwitch extends StatelessWidget {
+  const ModeSwitch(
+    this.c, {
+    super.key,
+    this.height = 52,
+    this.radius = 18,
+    this.fontSize = 14,
+    this.onDark = false,
+  });
+  final AppController c;
+  final double height, radius, fontSize;
+  final bool onDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final cur = c.runMode;
+    return SlidingSegments<String>(
+      key: const Key('mode-switch'),
+      height: height,
+      radius: radius,
+      fontSize: fontSize,
+      onDark: onDark,
+      segments: [
+        Segment('rule', tr('规则'), icon: Icons.alt_route_rounded),
+        Segment('global', tr('全局'), icon: Icons.public_rounded),
+        Segment('direct', tr('直连'), icon: Icons.east_rounded),
+      ],
+      selected: cur,
+      onChanged: c.busy || !c.allows('session.mode')
+          ? null
+          : (id) => id == cur ? null : c.setRunMode(id),
+    );
+  }
+}
+
+/// The node in use and the groups leading to it; tap to pick another or bind
+/// a primary control group when unset/missing/invalid_type.
+class ExitTile extends StatelessWidget {
+  const ExitTile(this.c, {super.key, this.onOpenProxies});
+  final AppController c;
+  final VoidCallback? onOpenProxies;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final g = c.primaryGroup;
+    final chain = g == null ? const <String>[] : c.chainOf(g.name);
+    final leaf = c.exitNode;
+    final heading = c.runMode == 'global'
+        ? tr('全局出口（GLOBAL）')
+        : c.isDirect
+        ? tr('当前出口')
+        : g != null
+        ? '${tr('当前出口')} · ${g.name}'
+        : tr('首页控制组');
+    return Panel(
+      onTap: c.canOpenHomePicker
+          ? () => showNodePicker(context, c, onOpenProxies: onOpenProxies)
+          : null,
+      child: Row(
+        children: [
+          const IconBadge(Icons.route_rounded, filled: true, size: 42),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(heading, style: TextStyle(color: m.muted, fontSize: 12)),
+                const SizedBox(height: 2),
+                Text(
+                  leaf ?? c.homePlaceholder,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (g != null && chain.isNotEmpty && !c.isDirect)
+                  Text(
+                    [
+                      g.name,
+                      ...leaf == null ? chain : chain.take(chain.length - 1),
+                      if (!c.isLiveGroups) tr('离线预览'),
+                    ].join(' → '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: m.muted, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+          if (leaf != null)
+            DelayPill(
+              c.delayOf(leaf),
+              testing: c.probes.testing.contains(leaf),
+              onTap: c.probes.available ? () => c.probes.test(leaf) : null,
+            ),
+          const SizedBox(width: 4),
+          Icon(Icons.chevron_right_rounded, color: m.muted),
+        ],
+      ),
+    );
+  }
+}

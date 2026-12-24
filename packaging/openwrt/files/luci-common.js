@@ -457,7 +457,7 @@ function delayClass(ms) {
 	return ms < 0 ? 'bad' : ms < 150 ? 'good' : ms <= 400 ? 'fair' : 'bad';
 }
 
-// --- Session wording (v3StatusLabel and friends in lib/v3/v3_widgets.dart) ---
+// --- Session wording (sessionStatusLabel and friends in lib/home/status_widgets.dart) ---
 var statusText = { Active: '已连接', Degraded: '部分可用', Recovering: '处理中', Idle: '未连接' };
 var observedText = { on: '开启', off: '关闭', starting: '启动中', stopping: '停止中', unavailable: '不支持' };
 var ownerText = { external: '其他程序', mixed: '混合（冲突）', none: '无' };

@@ -55,10 +55,10 @@ func autoReconnect(ctx context.Context, coordinator *session.Coordinator, store 
 		note("not started: a session is already %s", snapshot.Status)
 		return
 	}
-	systemProxy := intent.SystemProxy
+	requested := intent.Capture
 	request := session.Request{ClientID: reconnectClient, RequestID: rand.Text(), CatalogEpoch: snapshot.CatalogEpoch,
 		ExpectedGeneration: snapshot.Generation, Command: "start",
-		Payload: session.Payload{ProfileID: session.Counter(intent.ProfileID), SystemProxy: &systemProxy}}
+		Payload: session.Payload{ProfileID: session.Counter(intent.ProfileID), Capture: &requested}}
 	receipt, err := coordinator.Run(ctx, request)
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -77,7 +77,7 @@ func autoReconnect(ctx context.Context, coordinator *session.Coordinator, store 
 // up to limit to answer, so a reconnect does not race its socket.
 func waitForHelper(ctx context.Context, capture session.CaptureAdapter, limit time.Duration) {
 	deadline := time.Now().Add(limit)
-	for !capture.Capabilities().SystemProxySupported && time.Now().Before(deadline) {
+	for !capture.Capabilities().CaptureSupported && time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return

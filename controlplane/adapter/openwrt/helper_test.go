@@ -51,7 +51,7 @@ func clientTo(t *testing.T, address string) *HelperClient {
 func TestHelperDrivesTheGatewayThroughTheProtocol(t *testing.T) {
 	nft := &fakeNft{}
 	server, client, _ := startHelper(t, nft, 1000)
-	if !client.Capabilities().SystemProxySupported {
+	if !client.Capabilities().CaptureSupported {
 		t.Fatal("helper with nft is not supported")
 	}
 	fact, err := client.Apply(t.Context(), deployment)
@@ -110,7 +110,7 @@ func TestHelperDrivesTheGatewayThroughTheProtocol(t *testing.T) {
 func TestHelperRefusesOtherUsersBeforeReading(t *testing.T) {
 	nft := &fakeNft{}
 	_, client, _ := startHelper(t, nft, 1001)
-	if client.Capabilities().SystemProxySupported {
+	if client.Capabilities().CaptureSupported {
 		t.Fatal("a refused peer was told the gateway is supported")
 	}
 	fact, err := client.Observe(t.Context(), &deployment, true)
@@ -134,7 +134,7 @@ func TestMissingHelperMakesTheGatewayUnavailable(t *testing.T) {
 	address := listener.Addr().String()
 	_ = listener.Close()
 	client := clientTo(t, address)
-	if client.Capabilities().SystemProxySupported {
+	if client.Capabilities().CaptureSupported {
 		t.Fatal("no helper, yet supported")
 	}
 	fact, err := client.Observe(t.Context(), nil, false)

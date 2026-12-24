@@ -7,10 +7,10 @@ import android.content.pm.ServiceInfo
 import android.media.session.MediaSession
 import android.os.Build
 import android.os.Handler
-import io.github.seweratian.mimox.v3.V3CardPoller
-import io.github.seweratian.mimox.v3.V3ControlPlaneBridge
-import io.github.seweratian.mimox.v3.V3LocalSocketTransport
-import io.github.seweratian.mimox.v3.V3NodeGroup
+import io.github.seweratian.mimox.host.CardPoller
+import io.github.seweratian.mimox.host.ControlPlaneBridge
+import io.github.seweratian.mimox.host.LocalSocketTransport
+import io.github.seweratian.mimox.host.NodeGroup
 import java.util.concurrent.Executors
 
 /**
@@ -45,8 +45,8 @@ internal class SessionCard(
 
     /** The control plane's periodic reads: one round at a time, cut on destroy. */
     private val poller by lazy {
-        val transport = V3LocalSocketTransport(V3ControlPlaneBridge.socket(service.filesDir).absolutePath)
-        V3CardPoller(Executors.newSingleThreadExecutor(), { main.post(it) }, transport, transport::close)
+        val transport = LocalSocketTransport(ControlPlaneBridge.socket(service.filesDir).absolutePath)
+        CardPoller(Executors.newSingleThreadExecutor(), { main.post(it) }, transport, transport::close)
     }
 
     @Volatile private var foreground = false
@@ -184,7 +184,7 @@ internal class SessionCard(
         }
     }
 
-    private class Read(val group: Result<V3NodeGroup?>?, val traffic: Pair<Long, Long>?)
+    private class Read(val group: Result<NodeGroup?>?, val traffic: Pair<Long, Long>?)
 
     private fun show(read: Read) {
         if (!running()) return

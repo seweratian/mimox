@@ -626,7 +626,7 @@ function proxies(s, m) {
 }
 
 // placeDialog lets the user look up where a node exits or say where it is
-// (lib/v3/v3_node_place.dart).
+// (lib/nodes/node_place.dart).
 function placeDialog(m, name, page) {
 	var OTHER = 'other', dialog = E('dialog', { 'class': 'mxp-dialog' });
 	var now = E('p', {}), exit = E('p', { 'class': 'mx-hint' }), hand = m.byHand(name);

@@ -2,7 +2,7 @@ package io.github.seweratian.mimox.core
 
 import java.util.concurrent.atomic.AtomicReference
 
-enum class VpnOwner { NONE, V3_STARTING, V3_RUNNING }
+enum class VpnOwner { NONE, STARTING, RUNNING }
 
 /**
  * Whether the V3 host holds the VPN of `:core`. Claimed before anything
@@ -15,12 +15,12 @@ class VpnOwnership {
 
     val owner: VpnOwner get() = state.get()
 
-    val v3Holds: Boolean get() = owner != VpnOwner.NONE
+    val holds: Boolean get() = owner != VpnOwner.NONE
 
-    fun claimV3() = state.set(VpnOwner.V3_STARTING)
+    fun claim() = state.set(VpnOwner.STARTING)
 
     /** Only a claim still held becomes running. */
-    fun v3Running(): Boolean = state.compareAndSet(VpnOwner.V3_STARTING, VpnOwner.V3_RUNNING)
+    fun coreRunning(): Boolean = state.compareAndSet(VpnOwner.STARTING, VpnOwner.RUNNING)
 
-    fun releaseV3() = state.set(VpnOwner.NONE)
+    fun release() = state.set(VpnOwner.NONE)
 }

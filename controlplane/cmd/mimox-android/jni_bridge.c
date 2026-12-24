@@ -1,6 +1,6 @@
 //go:build android && cgo
 
-// JNI glue for io.github.seweratian.mimox.v3.V3ControlPlaneBridge. All JNI
+// JNI glue for io.github.seweratian.mimox.host.ControlPlaneBridge. All JNI
 // types stay on this side; Go sees only standard UTF-8 C strings.
 //
 // Ownership:
@@ -197,21 +197,21 @@ char *mimox_v3_host_call(const char *op, const char *request) {
     return call.reply;
 }
 
-#define NATIVE(name) Java_io_github_seweratian_mimox_v3_V3ControlPlaneBridge_##name
+#define NATIVE(name) Java_io_github_seweratian_mimox_host_ControlPlaneBridge_##name
 
 JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring dataDir, jobject host, jlong epoch) {
-    if (host == NULL) return utf8_to_jstring(env, "the V3 host callback is required");
+    if (host == NULL) return utf8_to_jstring(env, "the host callback is required");
     jclass cls = (*env)->GetObjectClass(env, host);
     jmethodID call = (*env)->GetMethodID(env, cls, "hostCall", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     (*env)->DeleteLocalRef(env, cls);
     if (call == NULL) {
         (*env)->ExceptionClear(env);
-        return utf8_to_jstring(env, "the V3 host has no hostCall(String, String) method");
+        return utf8_to_jstring(env, "the host has no hostCall(String, String) method");
     }
     JavaVM *vm = NULL;
     if ((*env)->GetJavaVM(env, &vm) != JNI_OK) return utf8_to_jstring(env, "JavaVM unavailable");
     jobject global = (*env)->NewGlobalRef(env, host);
-    if (global == NULL) return utf8_to_jstring(env, "out of memory for the V3 host reference");
+    if (global == NULL) return utf8_to_jstring(env, "out of memory for the host reference");
 
     pthread_mutex_lock(&g_lock);
     if (g_host != NULL) {
@@ -229,7 +229,7 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring
         clear_host(env);
         return utf8_to_jstring(env, "invalid data directory");
     }
-    char *err = mimoxV3Start(dir, (int64_t)epoch);
+    char *err = mimoxStart(dir, (int64_t)epoch);
     free(dir);
     if (err != NULL) clear_host(env);
     return take_utf8(env, err);
@@ -237,27 +237,27 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring
 
 JNIEXPORT jstring JNICALL NATIVE(nativeStop)(JNIEnv *env, jobject thiz) {
     // Go releases the VPN through the host before the reference goes away.
-    char *err = mimoxV3Stop();
+    char *err = mimoxStop();
     clear_host(env);
     return take_utf8(env, err);
 }
 
 JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnRevoked)(JNIEnv *env, jobject thiz, jlong epoch) {
-    return take_utf8(env, mimoxV3NotifyVpnRevoked((int64_t)epoch));
+    return take_utf8(env, mimoxNotifyVpnRevoked((int64_t)epoch));
 }
 
 JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnState)(JNIEnv *env, jobject thiz, jstring state, jlong epoch) {
     char *s = jstring_to_utf8(env, state);
     if (s == NULL) return utf8_to_jstring(env, "invalid VPN state");
-    char *err = mimoxV3NotifyVpnState(s, (int64_t)epoch);
+    char *err = mimoxNotifyVpnState(s, (int64_t)epoch);
     free(s);
     return take_utf8(env, err);
 }
 
 JNIEXPORT jstring JNICALL NATIVE(nativeRequestStop)(JNIEnv *env, jobject thiz) {
-    return take_utf8(env, mimoxV3RequestStop());
+    return take_utf8(env, mimoxRequestStop());
 }
 
 JNIEXPORT jstring JNICALL NATIVE(nativeVersion)(JNIEnv *env, jobject thiz) {
-    return take_utf8(env, mimoxV3Version());
+    return take_utf8(env, mimoxVersion());
 }

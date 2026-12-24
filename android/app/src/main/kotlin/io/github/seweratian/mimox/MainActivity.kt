@@ -29,13 +29,13 @@ import io.github.seweratian.mimox.core.CoreTileService
 import io.github.seweratian.mimox.core.CoreVpnService
 import io.github.seweratian.mimox.core.ensureNotificationChannels
 import io.github.seweratian.mimox.core.NodeTileService
-import io.github.seweratian.mimox.v3.IncomingShare
-import io.github.seweratian.mimox.v3.QrScanActivity
-import io.github.seweratian.mimox.v3.SafFolderReader
-import io.github.seweratian.mimox.v3.V3AndroidFiles
-import io.github.seweratian.mimox.v3.updateApk
-import io.github.seweratian.mimox.v3.V3AndroidVpnPrefs
-import io.github.seweratian.mimox.v3.updateCacheStats
+import io.github.seweratian.mimox.host.IncomingShare
+import io.github.seweratian.mimox.host.QrScanActivity
+import io.github.seweratian.mimox.host.SafFolderReader
+import io.github.seweratian.mimox.host.HostFiles
+import io.github.seweratian.mimox.host.updateApk
+import io.github.seweratian.mimox.host.AndroidVpnPrefs
+import io.github.seweratian.mimox.host.updateCacheStats
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -199,14 +199,14 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
-    private var pendingV3VpnResult: MethodChannel.Result? = null
+    private var pendingVpnResult: MethodChannel.Result? = null
     private var pendingQrResult: MethodChannel.Result? = null
     private var pendingFolderResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        MethodChannel(messenger, "mimox/v3").setMethodCallHandler(::onV3MethodCall)
+        MethodChannel(messenger, "mimox/app").setMethodCallHandler(::onMethodCall)
         appChannel = MethodChannel(messenger, "mimox/app").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -307,8 +307,8 @@ class MainActivity : FlutterActivity() {
         pendingIncomingImport = null
         failPending("activity destroyed")
         failWaitingBind("activity destroyed")
-        pendingV3VpnResult?.let { runCatching { it.success(false) } }
-        pendingV3VpnResult = null
+        pendingVpnResult?.let { runCatching { it.success(false) } }
+        pendingVpnResult = null
         pendingQrResult?.let { runCatching { it.success(null) } }
         pendingQrResult = null
         pendingFolderResult?.let { runCatching { it.success(null) } }
@@ -593,12 +593,12 @@ class MainActivity : FlutterActivity() {
             }
             return
         }
-        if (requestCode == REQ_V3_VPN) {
-            val result = pendingV3VpnResult
-            pendingV3VpnResult = null
+        if (requestCode == REQ_VPN) {
+            val result = pendingVpnResult
+            pendingVpnResult = null
             if (result == null) return
             if (resultCode == RESULT_OK) {
-                notifyV3VpnGranted(result)
+                notifyVpnGranted(result)
             } else {
                 result.success(false)
             }
@@ -606,10 +606,10 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Narrow V3 UI-process channel ("mimox/v3"). Never loads libmimox_controlplane.so
+     * Narrow V3 UI-process channel ("mimox/app"). Never loads libmimox_controlplane.so
      * or NativeCore in the UI process: all control-plane calls are forwarded to `:core`.
      */
-    private fun onV3MethodCall(call: MethodCall, result: MethodChannel.Result) {
+    private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "abi" -> result.success(android.os.Build.SUPPORTED_ABIS.firstOrNull())
             "scanQr" -> {
@@ -662,24 +662,24 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-            "ensureControlPlane" -> ensureV3ControlPlane(result)
-            "prepareVpn" -> prepareV3Vpn(result)
+            "ensureControlPlane" -> ensureControlPlane(result)
+            "prepareVpn" -> prepareVpn(result)
             // V3-R2: the Android settings. Files under <filesDir>/v3/ that :core reads.
-            "getVpnPrefs" -> onIo(result) { V3AndroidFiles.readVpnPrefs(filesDir).toMap() }
+            "getVpnPrefs" -> onIo(result) { HostFiles.readVpnPrefs(filesDir).toMap() }
             "setVpnPrefs" -> {
                 val prefs = try {
-                    V3AndroidVpnPrefs.fromChannel(call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
+                    AndroidVpnPrefs.fromChannel(call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
                 } catch (e: IllegalArgumentException) {
                     return result.error("invalid_vpn_prefs", e.message, null)
                 }
-                onIo(result) { V3AndroidFiles.writeVpnPrefs(filesDir, prefs).let { null } }
+                onIo(result) { HostFiles.writeVpnPrefs(filesDir, prefs).let { null } }
             }
             "rememberProfile" -> {
-                val id = call.argument<String>("profileId")?.takeIf(V3AndroidFiles::isProfileId)
+                val id = call.argument<String>("profileId")?.takeIf(HostFiles::isProfileId)
                     ?: return result.error("bad_args", "invalid profile id", null)
-                val epoch = call.argument<String>("catalogEpoch")?.takeIf(V3AndroidFiles::isProfileId)
+                val epoch = call.argument<String>("catalogEpoch")?.takeIf(HostFiles::isProfileId)
                     ?: return result.error("bad_args", "invalid catalog epoch", null)
-                onIo(result) { V3AndroidFiles.setLastProfile(filesDir, id, epoch).let { null } }
+                onIo(result) { HostFiles.setLastProfile(filesDir, id, epoch).let { null } }
             }
             // The channel says "card" for the native control card.
             "getCardMode" -> result.success(
@@ -704,7 +704,7 @@ class MainActivity : FlutterActivity() {
             }
             "listApps" -> onIo(result) { listApps() }
             "appIcon" -> {
-                val pkg = call.argument<String>("package")?.takeIf(V3AndroidVpnPrefs::isPackageName)
+                val pkg = call.argument<String>("package")?.takeIf(AndroidVpnPrefs::isPackageName)
                     ?: return result.success(null)
                 try {
                     icons.execute {
@@ -743,7 +743,7 @@ class MainActivity : FlutterActivity() {
             "vpnSettings" -> result.success(
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }.isSuccess,
             )
-            "exitUiKeepCore" -> result.success(exitV3UiKeepCore())
+            "exitUiKeepCore" -> result.success(exitUiKeepCore())
             "systemAccent" -> result.success(systemAccent())
             else -> result.notImplemented()
         }
@@ -768,7 +768,7 @@ class MainActivity : FlutterActivity() {
      * in front again or something it opened for a result (a file picker, the
      * VPN consent) is; the UI asks only while its session is serving.
      */
-    private fun exitV3UiKeepCore(): Boolean {
+    private fun exitUiKeepCore(): Boolean {
         if (inForeground || awaitingResult) return false
         unbindCore()
         runCatching { finishAndRemoveTask() }.onFailure { finish() }
@@ -791,7 +791,7 @@ class MainActivity : FlutterActivity() {
         }.getOrNull()
     }
 
-    private fun ensureV3ControlPlane(result: MethodChannel.Result) {
+    private fun ensureControlPlane(result: MethodChannel.Result) {
         withCoreService(
             onReady = { svc ->
                 val id = nextReqId++
@@ -802,12 +802,12 @@ class MainActivity : FlutterActivity() {
                             runCatching {
                                 startService(
                                     Intent(this@MainActivity, CoreVpnService::class.java)
-                                        .setAction(CoreProtocol.ACTION_V3_START_CONTROL_PLANE),
+                                        .setAction(CoreProtocol.ACTION_START_CONTROL_PLANE),
                                 )
                             }
                             result.success(null)
                         } else {
-                            result.error("v3_control_plane", err, null)
+                            result.error("control_plane", err, null)
                         }
                     }
 
@@ -816,7 +816,7 @@ class MainActivity : FlutterActivity() {
 
                     override fun notImplemented() = result.notImplemented()
                 }
-                val msg = Message.obtain(null, CoreProtocol.MSG_V3_ENSURE_CONTROL_PLANE).apply {
+                val msg = Message.obtain(null, CoreProtocol.MSG_ENSURE_CONTROL_PLANE).apply {
                     data = Bundle().apply {
                         putInt(CoreProtocol.KEY_REQ_ID, id)
                     }
@@ -825,27 +825,27 @@ class MainActivity : FlutterActivity() {
                 try {
                     svc.send(msg)
                 } catch (e: android.os.RemoteException) {
-                    pending.remove(id)?.error("v3_control_plane", "core process is not reachable", null)
+                    pending.remove(id)?.error("control_plane", "core process is not reachable", null)
                 }
             },
-            onFailed = { reason -> result.error("v3_control_plane", reason, null) },
+            onFailed = { reason -> result.error("control_plane", reason, null) },
         )
     }
 
-    private fun prepareV3Vpn(result: MethodChannel.Result) {
+    private fun prepareVpn(result: MethodChannel.Result) {
         requestNotificationPermission()
         val consent = VpnService.prepare(this)
         if (consent == null) {
-            notifyV3VpnGranted(result)
+            notifyVpnGranted(result)
         } else {
-            pendingV3VpnResult?.let { runCatching { it.success(false) } }
-            pendingV3VpnResult = result
+            pendingVpnResult?.let { runCatching { it.success(false) } }
+            pendingVpnResult = result
             @Suppress("DEPRECATION")
-            startActivityForResult(consent, REQ_V3_VPN)
+            startActivityForResult(consent, REQ_VPN)
         }
     }
 
-    private fun notifyV3VpnGranted(result: MethodChannel.Result) {
+    private fun notifyVpnGranted(result: MethodChannel.Result) {
         withCoreService(
             onReady = { svc ->
                 val id = nextReqId++
@@ -855,7 +855,7 @@ class MainActivity : FlutterActivity() {
                         if (err == null) {
                             result.success(true)
                         } else {
-                            result.error("v3_vpn_grant", err, null)
+                            result.error("vpn_grant", err, null)
                         }
                     }
 
@@ -864,7 +864,7 @@ class MainActivity : FlutterActivity() {
 
                     override fun notImplemented() = result.notImplemented()
                 }
-                val msg = Message.obtain(null, CoreProtocol.MSG_V3_VPN_GRANTED).apply {
+                val msg = Message.obtain(null, CoreProtocol.MSG_VPN_GRANTED).apply {
                     data = Bundle().apply {
                         putInt(CoreProtocol.KEY_REQ_ID, id)
                     }
@@ -873,10 +873,10 @@ class MainActivity : FlutterActivity() {
                 try {
                     svc.send(msg)
                 } catch (e: android.os.RemoteException) {
-                    pending.remove(id)?.error("v3_vpn_grant", "core process is not reachable", null)
+                    pending.remove(id)?.error("vpn_grant", "core process is not reachable", null)
                 }
             },
-            onFailed = { reason -> result.error("v3_vpn_grant", reason, null) },
+            onFailed = { reason -> result.error("vpn_grant", reason, null) },
         )
     }
 
@@ -911,7 +911,7 @@ class MainActivity : FlutterActivity() {
         private const val SESSION_TAG = "MimoXSession"
         private const val BIND_TIMEOUT_MS = 5_000L
         private const val REQ_NOTIFY = 1002
-        private const val REQ_V3_VPN = 1003
+        private const val REQ_VPN = 1003
         private const val REQ_QR_SCAN = 1004
         private const val REQ_PICK_FOLDER = 1005
         /** At most this many apps are listed for the per-app page. */

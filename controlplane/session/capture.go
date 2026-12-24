@@ -80,7 +80,7 @@ func (c *Coordinator) releaseEngine(ctx context.Context, recorded []Deployment, 
 	return coreOff(), nil
 }
 
-func (c *Coordinator) applySystemProxy(ctx context.Context, deployment *Deployment) (ResourceFact, error) {
+func (c *Coordinator) applyCapture(ctx context.Context, deployment *Deployment) (ResourceFact, error) {
 	if c.capture == nil {
 		return unavailableFact(true), errors.New("system proxy capture is unsupported")
 	}
@@ -95,7 +95,7 @@ func (c *Coordinator) applySystemProxy(ctx context.Context, deployment *Deployme
 	return fact, err
 }
 
-func (c *Coordinator) releaseSystemProxy(ctx context.Context) (ResourceFact, error) {
+func (c *Coordinator) releaseCapture(ctx context.Context) (ResourceFact, error) {
 	if c.capture == nil {
 		return unavailableFact(false), nil
 	}
@@ -107,11 +107,11 @@ func (c *Coordinator) releaseSystemProxy(ctx context.Context) (ResourceFact, err
 	return fact, err
 }
 
-func (c *Coordinator) reconcileSystemProxy(ctx context.Context, deployment *Deployment, requested bool) (ResourceFact, error) {
+func (c *Coordinator) reconcileCapture(ctx context.Context, deployment *Deployment, requested bool) (ResourceFact, error) {
 	if requested {
-		return c.applySystemProxy(ctx, deployment)
+		return c.applyCapture(ctx, deployment)
 	}
-	return c.releaseSystemProxy(ctx)
+	return c.releaseCapture(ctx)
 }
 
 func coreOn() ResourceFact {
@@ -127,11 +127,11 @@ func coreUnknown(stage string, err error) ResourceFact {
 		Reason: &ResourceReason{Code: "EngineUnconfirmed", Stage: stage, Message: Clip(SanitizeEngineMessage(err.Error()), 2048)}}
 }
 
-func systemProxyRequested(payload Payload, before *Deployment, current Resources) bool {
-	if payload.SystemProxy != nil {
-		return *payload.SystemProxy
+func captureRequested(payload Payload, before *Deployment, current Resources) bool {
+	if payload.Capture != nil {
+		return *payload.Capture
 	}
-	return before != nil && current.SystemProxy.Requested
+	return before != nil && current.Capture.Requested
 }
 
 // CoupledCaptureAdapter is implemented by a capture that cannot outlive the
@@ -168,8 +168,8 @@ func settleWithoutDeployment(res *outcome, stage string) {
 		if r.Core.Reason != nil {
 			held.Message = r.Core.Reason.Message
 		}
-	case !resourceReleased(r.SystemProxy) || r.SystemProxy.Observed == ResourceUnknown:
-		held = captureFailure(r.SystemProxy, nil, stage)
+	case !resourceReleased(r.Capture) || r.Capture.Observed == ResourceUnknown:
+		held = captureFailure(r.Capture, nil, stage)
 	case r.Privileged != nil && (!resourceReleased(*r.Privileged) || r.Privileged.Observed == ResourceUnknown):
 		held = privilegedFailure(r.Privileged, nil, stage)
 	default:

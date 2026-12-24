@@ -270,7 +270,7 @@ func (c cli) systemProxy(ctx context.Context, args []string) error {
 	switch strings.Join(args, " ") {
 	case "on", "off":
 		enabled := args[0] == "on"
-		return c.submit(ctx, "setSystemProxy", session.Payload{SystemProxy: &enabled})
+		return c.submit(ctx, "setSystemProxy", session.Payload{Capture: &enabled})
 	case "repair --action restore":
 		return c.submit(ctx, "repairSystemProxy", session.Payload{Action: "restoreOriginal"})
 	case "repair --action keep":
