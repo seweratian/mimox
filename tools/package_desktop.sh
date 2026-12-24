@@ -18,7 +18,6 @@ dist=${1:-build/dist}
 mkdir -p "$dist"
 dist=$(cd "$dist" && pwd)
 version=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)
-manifest=$root/controlplane/upstream-manifest.json
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -50,28 +49,8 @@ export CGO_ENABLED=0
   -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=$(go list -m -f '{{.Version}}' github.com/metacubex/mihomo) -X github.com/seweratian/mimox/core/svc.BuildVersion=$version" \
   -o "$programs/mimox-svc" ./cmd/mimox-svc)
 
-engine() { # name, prebuilt binary or empty
-  local out=$programs/$1 want got
-  if [ -n "$2" ]; then
-    cp "$2" "$out"
-  else
-    local source=$work/$1 entry flags
-    git clone --quiet --depth 1 --branch "$(jq -r ".engines.$1.tag" "$manifest")" "$(jq -r ".engines.$1.repository" "$manifest")" "$source"
-    test "$(git -C "$source" rev-parse HEAD)" = "$(jq -r ".engines.$1.commit" "$manifest")"
-    entry=$(jq -r ".engines.$1.build.entry" "$manifest")
-    read -ra flags <<<"$(jq -r ".engines.$1.build.flags | join(\" \")" "$manifest")"
-    (cd "$source" && GOFLAGS='' GOTOOLCHAIN=go$(jq -r .toolchain.go "$manifest") go build "${flags[@]}" -o "$out" "$entry")
-  fi
-  chmod 755 "$out"
-  want=$(jq -r ".engines.$1.artifacts[\"$goos/$goarch\"].sha256 // empty" "$manifest")
-  got=$(shasum -a 256 "$out" | cut -d' ' -f1)
-  if [ "$want" != "$got" ]; then
-    echo "$1 for $goos/$goarch: sha256 $got, the manifest pins '${want:-nothing}'" >&2
-    exit 1
-  fi
-}
-engine mihomo "${MIMOX_MIHOMO_BIN:-}"
-engine xray "${MIMOX_XRAY_BIN:-}"
+bash tools/build_engine.sh mihomo "$goos/$goarch" "$programs/mihomo" "${MIMOX_MIHOMO_BIN:-}"
+bash tools/build_engine.sh xray "$goos/$goarch" "$programs/xray" "${MIMOX_XRAY_BIN:-}"
 
 if [ "$goos" = darwin ]; then
   # Only the app itself: signing the engines again would change the hashes
