@@ -63,24 +63,6 @@ class AdvancedSettingsPage extends StatelessWidget {
           defaultLabel: tr('关'),
         ),
         _Item(
-          'global-client-fingerprint',
-          tr('全局 TLS 指纹'),
-          tr('没有单独设置指纹的节点使用它（uTLS）'),
-          _K.choice,
-          choices: [
-            'chrome',
-            'firefox',
-            'safari',
-            'ios',
-            'android',
-            'edge',
-            '360',
-            'qq',
-            'random',
-          ],
-          defaultLabel: tr('不伪装'),
-        ),
-        _Item(
           'keep-alive-interval',
           tr('Keep-Alive 间隔（秒）'),
           tr('TCP 保活探测的间隔'),
@@ -689,6 +671,7 @@ class AdvancedSettingsPage extends StatelessWidget {
             it.label,
             initial: v is List ? v.join('\n') : '',
             hint: tr('每行一个，留空 = 默认'),
+            multiline: true,
           );
           if (t == null) return;
           final items = [

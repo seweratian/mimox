@@ -203,6 +203,23 @@ void main() {
     await t.pumpAndSettle();
     expect(c.settings.advanced, {'unknown': 1});
   });
+  testWidgets('a list setting takes one entry per line', (t) async {
+    await t.pumpWidget(app(AdvancedSettingsPage(c)));
+    await t.pumpAndSettle();
+    final servers = find.text('远程 DNS');
+    await t.scrollUntilVisible(
+      servers,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    await t.tap(servers);
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, '1.1.1.1\n8.8.8.8');
+    await t.tap(find.text('保存'));
+    await t.pumpAndSettle();
+    expect(c.settings.advancedAt('dns.nameserver'), ['1.1.1.1', '8.8.8.8']);
+  });
   testWidgets('DNS guard asks before probing, repair stays a draft', (t) async {
     await t.pumpWidget(app(DnsPage(c)));
     await t.pumpAndSettle();

@@ -79,6 +79,8 @@ func migrateSettingsV1(data []byte) (productSettings, error) {
 	if !validTunMTU(m.TunMtu) {
 		m.TunMtu = defaults.TunMtu
 	}
+	// Mihomo dropped this one, and the page no longer offers it.
+	delete(m.Advanced, "global-client-fingerprint")
 	// Without these marks the document is older than LAN sharing, separate
 	// ports and a chosen random port: it must not start any of them.
 	if raw["net.inboundsV1"] != true {

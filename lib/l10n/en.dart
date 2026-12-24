@@ -762,6 +762,8 @@ const en = <String, String>{
       'No importable configuration or QR code found in selected files',
   'ZIP 压缩包中未找到可导入的配置文件': 'No importable configuration found in the ZIP archive',
   'ZIP 压缩包无效或超过大小限制': 'Invalid ZIP archive or exceeds size limit',
+  '文件无法读取，可能正被其他程序占用或没有权限': 'Cannot read the file. Another program may be using it, or access is denied',
+  '正在处理其他操作，请稍后再保存': 'Another operation is running. Save again shortly.',
   '选择配置文件夹': 'Choose configuration folder',
   '无法打开文件夹选择器': 'Could not open folder picker',
   '文件夹中未找到可导入的配置文件': 'No importable configuration found in the folder',
@@ -922,9 +924,6 @@ const en = <String, String>{
   "TCP 并发连接": "Concurrent TCP",
   "域名解析出多个 IP 时同时连接，用最快的那个":
       "Connect to all resolved IPs at once and keep the fastest",
-  "全局 TLS 指纹": "Global TLS fingerprint",
-  "没有单独设置指纹的节点使用它（uTLS）": "Used by nodes without their own fingerprint (uTLS)",
-  "不伪装": "None",
   "Keep-Alive 间隔（秒）": "Keep-alive interval (s)",
   "TCP 保活探测的间隔": "Interval between TCP keep-alive probes",
   "Keep-Alive 空闲（秒）": "Keep-alive idle (s)",

@@ -204,6 +204,7 @@ class _D4aFakeApi implements DaemonApi {
     'sniffer': false,
   });
 
+  bool refuseOverride = false;
   @override
   Future<String> upsertOverride({
     String? id,
@@ -223,6 +224,7 @@ class _D4aFakeApi implements DaemonApi {
       'enabled': enabled,
       'priority': priority,
     });
+    if (refuseOverride) throw ApiException(400, 'InvalidRequest', 'refused');
     if (id == null) {
       overrides = [
         ...overrides,
@@ -473,8 +475,22 @@ void main() {
       find.byKey(const Key('override-content-field')),
       'log-level: debug',
     );
+    // Refused: the dialog stays, with the text and the reason.
+    api.refuseOverride = true;
     await tester.tap(find.byKey(const Key('override-save')));
     await tester.pumpAndSettle();
+    expect(find.text('log-level: debug'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('输入参数有误，请检查后重试。'),
+      ),
+      findsOneWidget,
+    );
+    api.refuseOverride = false;
+    await tester.tap(find.byKey(const Key('override-save')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('override-save')), findsNothing);
     expect(api.upsertedOverrides.last['name'], 'MyYaml');
     expect(api.upsertedOverrides.last['content'], 'log-level: debug');
     expect(find.text('MyYaml'), findsOneWidget);

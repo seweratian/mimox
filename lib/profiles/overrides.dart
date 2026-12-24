@@ -120,20 +120,27 @@ Future<void> editOverride(
   String? profileId,
   ProfileOverride? existing,
 }) async {
-  final draft = await showDialog<_Draft>(
+  await showDialog<void>(
     context: context,
-    builder: (_) => _OverrideEditorDialog(existing: existing),
-  );
-  if (draft == null || draft.name.isEmpty) return;
-  await c.editor.saveOverride(
-    id: existing?.id,
-    profileId: existing == null ? profileId : existing.profileId,
-    name: draft.name,
-    kind: draft.kind,
-    // The daemon does not send the text of an override: empty keeps it.
-    content: existing != null && draft.content.isEmpty ? null : draft.content,
-    enabled: draft.enabled,
-    priority: draft.priority,
+    builder: (_) => _OverrideEditorDialog(
+      existing: existing,
+      save: (draft) async {
+        final saved = await c.editor.saveOverride(
+          id: existing?.id,
+          profileId: existing == null ? profileId : existing.profileId,
+          name: draft.name,
+          kind: draft.kind,
+          // The daemon does not send the text of an override: empty keeps it.
+          content: existing != null && draft.content.isEmpty
+              ? null
+              : draft.content,
+          enabled: draft.enabled,
+          priority: draft.priority,
+        );
+        if (saved) return null;
+        return c.displayError ?? tr('正在处理其他操作，请稍后再保存');
+      },
+    ),
   );
 }
 
@@ -146,9 +153,13 @@ typedef _Draft = ({
 });
 
 class _OverrideEditorDialog extends StatefulWidget {
-  const _OverrideEditorDialog({this.existing});
+  const _OverrideEditorDialog({required this.save, this.existing});
 
   final ProfileOverride? existing;
+
+  /// Saves the draft; answers why it could not. The dialog closes only on
+  /// success, so a refused text is not lost.
+  final Future<String?> Function(_Draft draft) save;
 
   @override
   State<_OverrideEditorDialog> createState() => _OverrideEditorDialogState();
@@ -167,6 +178,8 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
   bool _visualRaw = false;
   late String _kind;
   late bool _enabled;
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -198,6 +211,31 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
     for (final line in c.text.split(RegExp(r'\r?\n')))
       if (line.trim().isNotEmpty) line.trim(),
   ];
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = tr('名称不能为空'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await widget.save((
+      name: name,
+      kind: _kind,
+      content: _kind == 'visual' ? _buildVisualContent() : _content.text,
+      enabled: _enabled,
+      priority: int.tryParse(_priority.text.trim()) ?? 0,
+    ));
+    if (!mounted) return;
+    if (error == null) return Navigator.pop(context);
+    setState(() {
+      _saving = false;
+      _error = error;
+    });
+  }
 
   String _buildVisualContent() {
     if (_visualRaw) return _content.text;
@@ -382,6 +420,16 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
                     alignLabelWithHint: true,
                   ),
                 ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -393,13 +441,7 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
         ),
         FilledButton(
           key: const Key('override-save'),
-          onPressed: () => Navigator.pop(context, (
-            name: _name.text.trim(),
-            kind: _kind,
-            content: isVisual ? _buildVisualContent() : _content.text,
-            enabled: _enabled,
-            priority: int.tryParse(_priority.text.trim()) ?? 0,
-          )),
+          onPressed: _saving ? null : _save,
           child: Text(tr('保存')),
         ),
       ],

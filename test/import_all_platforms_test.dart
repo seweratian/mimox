@@ -452,4 +452,51 @@ void main() {
       expect(find.text(tr('未在图片中识别到有效二维码')), findsOneWidget);
     },
   );
+
+  testWidgets('a dropped file that cannot be read does not block later links', (
+    tester,
+  ) async {
+    final dir = Directory.systemTemp.createTempSync('mimox_link_locked_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final image = File('${dir.path}${Platform.pathSeparator}qr.png')
+      ..writeAsBytesSync([1]);
+    final c = AppController(
+      _ImportApi(),
+      refreshEvery: const Duration(hours: 1),
+    );
+    addTearDown(c.dispose);
+    await c.start();
+    final queue = LinkQueue();
+    addTearDown(queue.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMimoTheme(Brightness.light),
+        home: Scaffold(
+          body: LinkImporter(
+            controller: c,
+            links: queue,
+            qrDecoder: (_) => throw const FileSystemException('locked'),
+            child: const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    queue.addImport(IncomingPaths([image.path]));
+    final failure = find.text(tr('文件无法读取，可能正被其他程序占用或没有权限'));
+    for (var i = 0; i < 50 && failure.evaluate().isEmpty; i++) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    expect(failure, findsOneWidget);
+
+    queue.add(
+      'clash://install-config?url=https%3A%2F%2Fshare.example.invalid%2Fsub&name=S',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sub-import-dialog')), findsOneWidget);
+  });
 }

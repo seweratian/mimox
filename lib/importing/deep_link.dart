@@ -222,7 +222,15 @@ class _LinkImporterState extends State<LinkImporter> {
   Future<void> _confirmNext() async {
     expandCompactRequest.value++;
     if (!mounted) return;
-    final next = widget.links.take();
+    try {
+      await _import(widget.links.take());
+    } finally {
+      _open = false;
+      if (mounted) _schedule();
+    }
+  }
+
+  Future<void> _import(Object? next) async {
     if (next is RemoteDevice) {
       await widget.onPair?.call(context, next);
     } else if (next is LinkImport) {
@@ -256,8 +264,6 @@ class _LinkImporterState extends State<LinkImporter> {
         );
       }
     }
-    _open = false;
-    if (mounted) _schedule();
   }
 
   Future<void> _confirmImport(LinkImport link) => importSubscription(
