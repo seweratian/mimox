@@ -308,9 +308,66 @@ class OwnImport {
       nodeIds = [for (final id in _list(j['nodeIds'])) _counter(id, 'nodeId')],
       warnings = _list(j['warnings']).whereType<String>().toList();
 
+  const OwnImport._(this.libraryId, this.nodeIds, this.warnings);
+
   final String libraryId;
   final List<String> nodeIds;
   final List<String> warnings;
+
+  /// This import and a later one as one.
+  OwnImport and(OwnImport next) => OwnImport._(
+    libraryId,
+    [...nodeIds, ...next.nodeIds],
+    [...warnings, ...next.warnings],
+  );
+}
+
+/// Where imported nodes go besides the user's own nodes: with [pick] the
+/// library's members, and each of [groups] of [profileId].
+class ImportTarget {
+  const ImportTarget({
+    this.pick = false,
+    this.profileId,
+    this.groups = const [],
+  });
+  final bool pick;
+  final String? profileId;
+  final List<String> groups;
+}
+
+/// What an import of some text would do: the [nodes] it holds, and why each
+/// other item cannot be imported.
+class ImportPreview {
+  ImportPreview.fromJson(Map<String, dynamic> j)
+    : nodes = [
+        for (final n in _list(j['nodes']))
+          ImportPreviewNode.fromJson(_object(n, 'node')),
+      ],
+      failed = _list(j['failed']).whereType<String>().toList();
+
+  /// The daemon refused the text as a whole.
+  ImportPreview.refused(String reason) : nodes = const [], failed = [reason];
+
+  final List<ImportPreviewNode> nodes;
+  final List<String> failed;
+}
+
+class ImportPreviewNode {
+  ImportPreviewNode.fromJson(Map<String, dynamic> j)
+    : name = _string(j['name']),
+      type = _string(j['type']),
+      duplicateOf = j['duplicateOf'] is String
+          ? j['duplicateOf'] as String
+          : null,
+      needsReview = j['needsReview'] == true;
+
+  final String name, type;
+
+  /// The node kept instead of this one; null when it is new.
+  final String? duplicateOf;
+
+  /// It lacks what it needs to run until the user edits it.
+  final bool needsReview;
 }
 
 class RefreshResult {

@@ -149,6 +149,7 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/backup/import", `{}`, remote.Admin},
 		{"POST", "/v1/library/ensure", `{}`, remote.Admin},
 		{"POST", "/v1/library/import", `{}`, remote.Admin},
+		{"POST", "/v1/library/preview", `{}`, remote.Admin},
 		{"POST", "/v1/library/picks", `{}`, remote.Admin},
 		{"DELETE", "/v1/library/picks/1", "", remote.Admin},
 		{"PUT", "/v1/library/picks/order", `{}`, remote.Admin},
@@ -159,6 +160,7 @@ func TestRemoteRolesGateEveryRoute(t *testing.T) {
 		{"POST", "/v1/profiles/source", `{"profileId":"1"}`, remote.Admin},
 		{"POST", "/v1/nodes/archive", `{"nodeId":"1"}`, remote.Admin},
 		{"POST", "/v1/nodes/delete", `{"nodeId":"1"}`, remote.Admin},
+		{"POST", "/v1/nodes/cleanup", `{}`, remote.Admin},
 		{"GET", "/v1/nodes/detail?nodeId=1", "", ""},
 		{"GET", "/v1/nodes/export?nodeId=1", "", ""},
 

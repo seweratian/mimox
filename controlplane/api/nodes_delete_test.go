@@ -363,3 +363,44 @@ func TestDeleteBorrowCleanupEdgesAndRollback(t *testing.T) {
 		t.Fatalf("borrow members after delete: %v, want %v", after, want)
 	}
 }
+
+func TestCleanUpDeletesTheRemovedNodesTheSessionDoesNotUse(t *testing.T) {
+	s, store := testAPI(t)
+	setCoordinator(t, s, store, &testDriver{}, session.State{})
+	const yaml = "proxies:\n  - {name: Up, type: ss, server: up.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+		"  - {name: Held, type: ss, server: held.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+		"  - {name: Gone, type: ss, server: gone.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+		"proxy-groups:\n  - {name: G, type: select, proxies: [Up]}\nrules: [\"MATCH,G\"]\n"
+	var sub Profile
+	call(t, s, http.MethodPost, "/v1/profiles/import", map[string]any{"name": "Sub", "content": []byte(yaml)}, http.StatusCreated, &sub)
+	ids := map[string]ID{}
+	for _, n := range detailOf(t, s, sub.ID).Nodes {
+		ids[n.Name] = n.ID
+	}
+	call(t, s, http.MethodPost, "/v1/library/picks", map[string]any{"nodeId": ids["Held"]}, http.StatusOK, nil)
+	if err := store.Write(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE nodes SET stale=1 WHERE upstream_name IN ('Held','Gone')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cleanUp := func() (out struct{ Deleted, InUse int }) {
+		t.Helper()
+		call(t, s, http.MethodPost, "/v1/nodes/cleanup", ProfileRequest{ProfileID: sub.ID}, http.StatusOK, &out)
+		return out
+	}
+
+	// The running library holds the one it picked.
+	var lib libraryView
+	call(t, s, http.MethodPost, "/v1/library/ensure", nil, http.StatusOK, &lib)
+	startAndWait(t, s, store, lib.LibraryID, "start")
+	if got := cleanUp(); got.Deleted != 1 || got.InUse != 1 {
+		t.Fatalf("while running: %+v", got)
+	}
+	left := detailOf(t, s, sub.ID).Nodes
+	if len(left) != 2 || left[0].ID != ids["Up"] || left[1].ID != ids["Held"] {
+		t.Fatalf("the current and the used node stay: %+v", left)
+	}
+
+	call(t, s, http.MethodPost, "/v1/nodes/cleanup", ProfileRequest{ProfileID: 999}, http.StatusNotFound, nil)
+}

@@ -71,7 +71,7 @@ class _FolderImportApi implements DaemonApi {
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
-  Future<OwnImport> importOwnNodes(String content, {required bool pick}) async {
+  Future<OwnImport> importOwnNodes(String content, ImportTarget target) async {
     importedTexts.add(content);
     return OwnImport.fromJson({
       'libraryId': '900',

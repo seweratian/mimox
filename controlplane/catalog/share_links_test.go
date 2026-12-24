@@ -85,11 +85,11 @@ func TestImportOwnNodesDoesNotDuplicateAndPicksOnRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib, first, err := s.ImportOwnNodes(t.Context(), nodes, false)
+	lib, first, err := s.ImportOwnNodes(t.Context(), nodes, ImportTarget{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, second, err := s.ImportOwnNodes(t.Context(), nodes, true)
+	again, second, err := s.ImportOwnNodes(t.Context(), nodes, ImportTarget{Pick: true})
 	if err != nil {
 		t.Fatal(err)
 	}

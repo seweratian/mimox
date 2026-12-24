@@ -119,7 +119,7 @@ class _Api implements DaemonApi {
   }
 
   @override
-  Future<OwnImport> importOwnNodes(String content, {required bool pick}) async {
+  Future<OwnImport> importOwnNodes(String content, ImportTarget target) async {
     ownTexts.add(content);
     return OwnImport.fromJson({
       'libraryId': '900',

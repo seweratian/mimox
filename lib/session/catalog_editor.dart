@@ -15,6 +15,7 @@ class CatalogEditor {
       _c.supports('node.detail') && _c.supports('node.update');
   bool get canCreateNodes => _c.supports('library.node');
   bool get canDeleteNodes => _c.supports('node.delete');
+  bool get canCleanUpNodes => _c.supports('node.cleanup');
   bool get canExportNodes => _c.supports('node.export');
   bool get canMigrateRelay => _c.supports('profile.migrateRelay');
 
@@ -91,10 +92,7 @@ class CatalogEditor {
   /// Shows the change, and applies it where [profileId] is what runs.
   Future<void> _reloadRunning(String profileId) async {
     await _c.reloadShown();
-    if (_c.sessionSnapshot?.active?.profileId == profileId &&
-        _c.allows('session.submit')) {
-      await _c.activate(profileId);
-    }
+    await _c.reapply(profileId);
   }
 
   /// What migrating [id]'s relay groups would do; null when the preview
@@ -285,6 +283,16 @@ class CatalogEditor {
       ok = true;
     });
     return ok;
+  }
+
+  /// Deletes the nodes [profileId]'s source no longer has; null on failure.
+  Future<({int deleted, int inUse})?> cleanUpNodes(String profileId) async {
+    if (_refused(canCleanUpNodes, 'node.cleanup')) return null;
+    ({int deleted, int inUse})? result;
+    await _c.editCatalog(() async {
+      result = await _api.cleanUpNodes(profileId);
+    });
+    return result;
   }
 
   /// Available policy groups and nodes that can serve as a `dialer-proxy`

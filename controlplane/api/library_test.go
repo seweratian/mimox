@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -270,5 +271,85 @@ func TestHelloListsLibraryOperations(t *testing.T) {
 		if !slices.Contains(hello.Operations, op) {
 			t.Errorf("hello lacks %s: %v", op, hello.Operations)
 		}
+	}
+}
+
+type importPreview struct {
+	Nodes  []importPreviewNode `json:"nodes"`
+	Failed []string            `json:"failed"`
+}
+
+func TestImportPreviewNamesNewDuplicateAndFailedItems(t *testing.T) {
+	s, store := testAPI(t)
+	const known = "ss://aes-128-gcm:synthetic@own1.invalid:8388#Known\n"
+	content := known + "vless://not-a-link\nss://aes-128-gcm:synthetic@own2.invalid:8388#New\nss://aes-128-gcm:synthetic@own2.invalid:8388#Again\n"
+	preview := func(content string) (p importPreview) {
+		t.Helper()
+		call(t, s, http.MethodPost, "/v1/library/preview", map[string]any{"content": content}, http.StatusOK, &p)
+		return p
+	}
+
+	// Before the library exists everything is new, and a preview stores nothing.
+	if p := preview(known); len(p.Nodes) != 1 || p.Nodes[0].DuplicateOf != nil {
+		t.Fatalf("a first node is new: %+v", p)
+	}
+	profiles, err := store.Profiles(t.Context())
+	if err != nil || len(profiles) != 0 {
+		t.Fatalf("the preview wrote to the catalog: %+v %v", profiles, err)
+	}
+
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": known}, http.StatusOK, nil)
+	p := preview(content)
+	if len(p.Nodes) != 3 || len(p.Failed) != 1 {
+		t.Fatalf("items: %+v", p)
+	}
+	if d := p.Nodes[0].DuplicateOf; d == nil || *d != "Known" {
+		t.Fatalf("a node already imported: %+v", p.Nodes[0])
+	}
+	if p.Nodes[1].DuplicateOf != nil || p.Nodes[1].Type != "ss" {
+		t.Fatalf("a new node: %+v", p.Nodes[1])
+	}
+	if d := p.Nodes[2].DuplicateOf; d == nil || *d != "New" {
+		t.Fatalf("a node repeated in the text: %+v", p.Nodes[2])
+	}
+	if !strings.Contains(p.Failed[0], "line 2") || strings.Contains(p.Failed[0], "not-a-link") {
+		t.Fatalf("the reason names the line, not the link: %q", p.Failed[0])
+	}
+
+	// With nothing usable, each line still says why.
+	if p := preview("vless://broken\nss://broken\n"); len(p.Nodes) != 0 || len(p.Failed) != 2 {
+		t.Fatalf("only bad lines: %+v", p)
+	}
+	call(t, s, http.MethodPost, "/v1/library/preview", map[string]any{"content": " "}, http.StatusUnprocessableEntity, nil)
+}
+
+func TestImportIntoGroupsIsAllOrNothing(t *testing.T) {
+	s, store := testAPI(t)
+	const yaml = "proxies:\n  - {name: Up, type: ss, server: up.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}\n" +
+		"proxy-groups:\n  - {name: G, type: select, proxies: [Up]}\n  - {name: H, type: select, proxies: [Up]}\nrules: [\"MATCH,G\"]\n"
+	var sub Profile
+	call(t, s, http.MethodPost, "/v1/profiles/import", map[string]any{"name": "Sub", "content": []byte(yaml)}, http.StatusCreated, &sub)
+	const link = "ss://aes-128-gcm:synthetic@own.invalid:8388#Own"
+	request := map[string]any{"content": link, "profileId": sub.ID, "groups": []string{"G", "H"}}
+
+	// The second import finds the node already there and in both groups.
+	for range 2 {
+		call(t, s, http.MethodPost, "/v1/library/import", request, http.StatusOK, nil)
+		additions, err := store.Additions(t.Context(), int64(sub.ID))
+		if err != nil || len(additions) != 2 || additions[0].GroupName != "G" || additions[1].GroupName != "H" {
+			t.Fatalf("additions: %+v %v", additions, err)
+		}
+	}
+	if names := previewNames(t, s, sub.ID); !slices.Contains(names, "Own") {
+		t.Fatalf("the profile does not run the node: %v", names)
+	}
+
+	const other = "ss://aes-128-gcm:synthetic@other.invalid:8388#Other"
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": other, "profileId": "999", "groups": []string{"G"}}, http.StatusNotFound, nil)
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": other, "groups": []string{"G"}}, http.StatusBadRequest, nil)
+	var p importPreview
+	call(t, s, http.MethodPost, "/v1/library/preview", map[string]any{"content": other}, http.StatusOK, &p)
+	if len(p.Nodes) != 1 || p.Nodes[0].DuplicateOf != nil {
+		t.Fatalf("a refused import kept the node: %+v", p)
 	}
 }

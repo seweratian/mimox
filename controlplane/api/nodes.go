@@ -190,62 +190,112 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "NotOwnNode", catalog.ErrNotOwnNode.Error())
 		return
 	}
-	if s.coordinator != nil {
-		inUse, err := s.sessionUsesNode(r.Context(), n)
-		if err != nil {
-			transportError(w, err)
-			return
-		}
-		if inUse {
-			fail(w, http.StatusConflict, "ProfileInUse", "the running session uses this node, or a session change is in progress")
-			return
-		}
+	inUse, err := s.sessionUse(r.Context())
+	if err != nil {
+		transportError(w, err)
+		return
 	}
-	editResult(w, s.store.DeleteNode(r.Context(), id))
+	if inUse(n) {
+		fail(w, http.StatusConflict, "ProfileInUse", "the running session uses this node, or a session change is in progress")
+		return
+	}
+	editResult(w, s.store.DeleteNodes(r.Context(), id))
 }
 
-// sessionUsesNode reports whether the session may hold node n: while a
-// command or recovery is unsettled, when the running profile no longer
-// compiles, or when its plan compiled now is not the deployed one, it
-// always may; otherwise when that plan contains n or a live group
-// selection names it. It runs under the gate that session
-// submits take, so no start can begin until the delete is done.
-func (s *Server) sessionUsesNode(ctx context.Context, n catalog.NodeRecord) (bool, error) {
+// cleanUpNodes deletes a profile's nodes that its source no longer has,
+// all but those the session may hold, and reports how many of each.
+func (s *Server) cleanUpNodes(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProfile(w, r)
+	if !ok {
+		return
+	}
+	if err := s.acquire(r.Context()); err != nil {
+		transportError(w, err)
+		return
+	}
+	defer s.release()
+	detail, err := s.store.Detail(r.Context(), int64(id))
+	if err != nil {
+		editError(w, err)
+		return
+	}
+	inUse, err := s.sessionUse(r.Context())
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	var free []int64
+	held := 0
+	for _, summary := range detail.Nodes {
+		if !summary.Stale || summary.OwnerProfile != int64(id) {
+			continue
+		}
+		n, err := s.store.Node(r.Context(), summary.ID)
+		if err != nil {
+			editError(w, err)
+			return
+		}
+		if inUse(n) {
+			held++
+		} else {
+			free = append(free, n.ID)
+		}
+	}
+	if err := s.store.DeleteNodes(r.Context(), free...); err != nil {
+		editError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		Deleted int `json:"deleted"`
+		InUse   int `json:"inUse"`
+	}{len(free), held})
+}
+
+// sessionUse returns whether the session may hold a node: while a command
+// or recovery is unsettled, when the running profile no longer compiles, or
+// when its plan compiled now is not the deployed one, it may hold any;
+// otherwise it holds those the plan contains or a live group selection
+// names. It runs under the gate that session submits take, so no start can
+// begin until the delete is done.
+func (s *Server) sessionUse(ctx context.Context) (func(catalog.NodeRecord) bool, error) {
+	none := func(catalog.NodeRecord) bool { return false }
+	every := func(catalog.NodeRecord) bool { return true }
+	if s.coordinator == nil {
+		return none, nil
+	}
 	state, err := s.coordinator.Inspect(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if state.Operation != nil || state.Status == session.Recovering || state.Status == session.Degraded {
-		return true, nil
+		return every, nil
 	}
 	if state.Active == nil {
-		return false, nil
+		return none, nil
 	}
 	plan, err := s.settings.compile(ctx, s.store, int64(state.Active.ProfileID))
 	if err != nil {
 		if ctx.Err() != nil {
-			return false, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return true, nil
+		return every, nil
 	}
 	// Only the plan that is deployed shows what the session holds: when the
 	// catalog has moved on since, nothing proves the node unused.
 	if plan.PlanID == nil || *plan.PlanID != state.Active.PlanID {
-		return true, nil
+		return every, nil
 	}
-	if _, ok := plan.NameByNodeID[n.ID]; ok {
-		return true, nil
-	}
-	names := map[string]bool{n.UpstreamName: true}
-	if n.Remark != nil {
-		names[*n.Remark] = true
-	}
-	for _, member := range state.Active.Selections {
-		if names[member] {
-			return true, nil
+	return func(n catalog.NodeRecord) bool {
+		if _, ok := plan.NameByNodeID[n.ID]; ok {
+			return true
 		}
-	}
-	return false, nil
+		for _, member := range state.Active.Selections {
+			if member == n.UpstreamName || n.Remark != nil && member == *n.Remark {
+				return true
+			}
+		}
+		return false
+	}, nil
 }
 
 // exportNode serves POST /v1/nodes/export: the effective node (patch

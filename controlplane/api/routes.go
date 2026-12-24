@@ -50,6 +50,7 @@ func (s *Server) routeTable() map[string]route {
 		"POST /v1/nodes/update":   {"node.update", remote.Admin, s.updateNode},
 		"POST /v1/nodes/archive":  {"node.archive", remote.Admin, s.archiveNode},
 		"POST /v1/nodes/delete":   {"node.delete", remote.Admin, s.deleteNode},
+		"POST /v1/nodes/cleanup":  {"node.cleanup", remote.Admin, s.cleanUpNodes},
 		"POST /v1/nodes/export":   {"node.export", remote.Admin, s.exportNode},
 		"POST /v1/nodes/try-xray": {"node.tryXray", remote.Admin, s.tryXray},
 		"POST /v1/nodes/place":    {"node.place", remote.Admin, s.setNodePlace},
@@ -58,6 +59,7 @@ func (s *Server) routeTable() map[string]route {
 
 		"POST /v1/library/ensure":     {"library.ensure", remote.Admin, s.ensureLibrary},
 		"POST /v1/library/import":     {"library.import", remote.Admin, s.importOwnNodes},
+		"POST /v1/library/preview":    {"library.preview", remote.Admin, s.previewOwnNodes},
 		"POST /v1/library/node":       {"library.node", remote.Admin, s.createOwnNode},
 		"POST /v1/library/picks":      {"library.pick", remote.Admin, s.addLibraryPick},
 		"DELETE /v1/library/picks/":   {"library.unpick", remote.Admin, s.removeLibraryPick},

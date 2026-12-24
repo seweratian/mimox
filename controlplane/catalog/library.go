@@ -104,12 +104,20 @@ func (s *Store) ReorderLibraryPicks(ctx context.Context, nodeIDs []int64) error 
 	})
 }
 
+// ImportTarget is where imported nodes go besides the user's own nodes:
+// with Pick the library's members, and the end of each of Profile's Groups.
+type ImportTarget struct {
+	Pick    bool
+	Profile int64
+	Groups  []string
+}
+
 // ImportOwnNodes stores nodes as the user's own nodes (自建节点), owned by
-// the library. A node identical to an own node already there is not
-// duplicated; its ID is returned instead. With pick, the nodes also join
-// the library's members; without it they only run on their own. It returns
-// the library and the nodes' IDs in input order.
-func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pick bool) (int64, []int64, error) {
+// the library, and puts them where target says, all or nothing. A node
+// identical to an own node already there is not duplicated; its ID is
+// returned instead. It returns the library and the nodes' IDs in input
+// order.
+func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, target ImportTarget) (int64, []int64, error) {
 	prepared, err := prepareNodes(nodes)
 	if err != nil {
 		return 0, nil, err
@@ -139,8 +147,14 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pi
 			if err != nil {
 				return fmt.Errorf("store own node: %w", err)
 			}
-			if pick {
+			if target.Pick {
 				if err := addPick(ctx, tx, id); err != nil {
+					return err
+				}
+			}
+			for _, group := range target.Groups {
+				_, err := addGroupAddition(ctx, tx, target.Profile, group, Member{Node: &id}, "tail")
+				if err != nil && !errors.Is(err, ErrDuplicateAddition) {
 					return err
 				}
 			}
@@ -152,6 +166,39 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, pi
 		return 0, nil, err
 	}
 	return lib, ids, nil
+}
+
+// OwnDuplicates reports, for each of nodes in order, the name of the own
+// or earlier node that ImportOwnNodes would keep in its place, or nil when
+// the node is new.
+func (s *Store) OwnDuplicates(ctx context.Context, nodes []SubscriptionNode) ([]*string, error) {
+	prepared, err := prepareNodes(nodes)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*string, len(prepared))
+	err = s.Read(ctx, func(tx *sql.Tx) error {
+		names := map[string]string{}
+		for i, n := range prepared {
+			full := n.identity.Fingerprint.Full
+			name, seen := names[full]
+			if !seen {
+				err := tx.QueryRowContext(ctx, `SELECT COALESCE(n.remark,n.upstream_name) FROM nodes n
+          JOIN profiles p ON p.id=n.owner_profile WHERE p.kind='library' AND n.fp_full=? ORDER BY n.id LIMIT 1`, full).Scan(&name)
+				if errors.Is(err, sql.ErrNoRows) {
+					names[full] = n.identity.Name
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("find own node: %w", err)
+				}
+				names[full] = name
+			}
+			out[i] = &name
+		}
+		return nil
+	})
+	return out, err
 }
 
 // flagUnrunnable flags an own node for review again when it is imported
@@ -249,25 +296,34 @@ func (s *Store) ArchiveNode(ctx context.Context, id int64) error {
 
 var ErrNotOwnNode = errors.New("only own or stale nodes can be deleted")
 
-// DeleteNode removes an own or stale node and its references atomically.
-func (s *Store) DeleteNode(ctx context.Context, id int64) error {
+// DeleteNodes removes own or stale nodes and their references, all or none.
+func (s *Store) DeleteNodes(ctx context.Context, ids ...int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		var allowed bool
-		if err := tx.QueryRowContext(ctx, `SELECT source='user' OR (source='subscription' AND stale=1) FROM nodes WHERE id=?`, id).Scan(&allowed); err != nil {
-			return err
+		for _, id := range ids {
+			if err := deleteNode(ctx, tx, id); err != nil {
+				return err
+			}
 		}
-		if !allowed {
-			return ErrNotOwnNode
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET solo_node=NULL WHERE solo_node=?`, id); err != nil {
-			return fmt.Errorf("clear solo node: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM library_picks WHERE node_id=?`, id); err != nil {
-			return fmt.Errorf("delete library pick: %w", err)
-		}
-		if err := removeNodeReferences(ctx, tx, "id", id); err != nil {
-			return err
-		}
-		return changeRow(ctx, tx, `DELETE FROM nodes WHERE id=?`, id)
+		return nil
 	})
+}
+
+func deleteNode(ctx context.Context, tx *sql.Tx, id int64) error {
+	var allowed bool
+	if err := tx.QueryRowContext(ctx, `SELECT source='user' OR (source='subscription' AND stale=1) FROM nodes WHERE id=?`, id).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrNotOwnNode
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE profiles SET solo_node=NULL WHERE solo_node=?`, id); err != nil {
+		return fmt.Errorf("clear solo node: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM library_picks WHERE node_id=?`, id); err != nil {
+		return fmt.Errorf("delete library pick: %w", err)
+	}
+	if err := removeNodeReferences(ctx, tx, "id", id); err != nil {
+		return err
+	}
+	return changeRow(ctx, tx, `DELETE FROM nodes WHERE id=?`, id)
 }

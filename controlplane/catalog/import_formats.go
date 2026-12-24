@@ -54,8 +54,9 @@ type XrayConverter func(Config) Config
 // WireGuard or AmneziaWG .conf, an OpenVPN .ovpn, or share links (one per
 // line or base64-wrapped). An unusable item of a list becomes a warning
 // and does not stop the others. toXray gives native nodes their Xray
-// outbound where a format does not carry one. Errors and warnings name
-// items and fields, never keys, passwords or the raw text.
+// outbound where a format does not carry one. The warnings name every item
+// left out, also when none is usable and an error returns. Errors and
+// warnings name items and fields, never keys, passwords or the raw text.
 func ParseNodeImport(text string, toXray XrayConverter) ([]SubscriptionNode, []string, error) {
 	if len(text) > MaxNodeImportBytes {
 		return nil, nil, errors.New("import exceeds size limit")
@@ -76,17 +77,15 @@ func ParseNodeImport(text string, toXray XrayConverter) ([]SubscriptionNode, []s
 		var spec Config
 		if spec, err = parseOVPN(text); err == nil {
 			node := nativeSubscriptionNode(spec, nil)
-			if !OpenVPNHasAuth(spec) {
-				node.NeedsReview = true
-				warnings = []string{".ovpn asks for a username and password: add them in the node editor before running it"}
-			}
+			// It asks for a username and password the user must add.
+			node.NeedsReview = !OpenVPNHasAuth(spec)
 			nodes = []SubscriptionNode{node}
 		}
 	default:
 		nodes, warnings, err = ParseShareLinks(text)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, warnings, err
 	}
 	return checkImported(nodes, warnings, toXray)
 }
@@ -113,10 +112,11 @@ func checkImported(nodes []SubscriptionNode, warnings []string, toXray XrayConve
 			kept = append(kept, n)
 		case n.XrayOutbound != nil:
 			kept = append(kept, xrayOnlySubscriptionNode(n.XrayOutbound, n.Name))
-		case len(nodes) == 1:
-			return nil, nil, err
 		default:
 			warnings = append(warnings, fmt.Sprintf("node %q: %v", n.Name, err))
+			if len(nodes) == 1 {
+				return nil, warnings, err
+			}
 		}
 	}
 	return kept, warnings, nil

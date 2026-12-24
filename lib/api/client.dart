@@ -272,7 +272,10 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   Future<String> ensureLibrary();
 
   /// Stores share links as own nodes; [pick] also adds them to the library.
-  Future<OwnImport> importOwnNodes(String content, {required bool pick});
+  Future<OwnImport> importOwnNodes(String content, ImportTarget target);
+
+  /// What [importOwnNodes] would do with [content]; stores nothing.
+  Future<ImportPreview> previewOwnNodes(String content);
   Future<void> addLibraryPick(String nodeId);
   Future<void> removeLibraryPick(String nodeId);
 
@@ -306,6 +309,10 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   /// Deletes an own or stale node (`409 NotOwnNode` for others, `409 ProfileInUse`
   /// while a session holds it).
   Future<void> deleteNode(String nodeId);
+
+  /// Deletes the nodes [profileId]'s source no longer has, all but those a
+  /// session may hold; how many of each.
+  Future<({int deleted, int inUse})> cleanUpNodes(String profileId);
   Future<NodeExport> exportNode(String nodeId);
 
   /// The whole subscription address of a profile.
@@ -1267,6 +1274,15 @@ class DaemonClient implements DaemonApi {
   }
 
   @override
+  Future<({int deleted, int inUse})> cleanUpNodes(String profileId) async {
+    final r = _object(
+      await _json('POST', '/v1/nodes/cleanup', body: _profile(profileId)),
+      'node cleanup',
+    );
+    return (deleted: r['deleted'] as int, inUse: r['inUse'] as int);
+  }
+
+  @override
   Future<String> profileSource(String profileId) async => _string(
     _object(
       await _json('POST', '/v1/profiles/source', body: _profile(profileId)),
@@ -1289,19 +1305,38 @@ class DaemonClient implements DaemonApi {
   );
 
   @override
-  Future<OwnImport> importOwnNodes(
-    String content, {
-    required bool pick,
-  }) async => OwnImport.fromJson(
-    _object(
-      await _json(
-        'POST',
-        '/v1/library/import',
-        body: {'content': content, 'pick': pick},
-      ),
-      'own node import',
-    ),
-  );
+  Future<OwnImport> importOwnNodes(String content, ImportTarget target) async =>
+      OwnImport.fromJson(
+        _object(
+          await _json(
+            'POST',
+            '/v1/library/import',
+            body: {
+              'content': content,
+              'pick': target.pick,
+              // A daemon without groups refuses the fields.
+              if (target.groups.isNotEmpty) ...{
+                'profileId': target.profileId,
+                'groups': target.groups,
+              },
+            },
+          ),
+          'own node import',
+        ),
+      );
+
+  @override
+  Future<ImportPreview> previewOwnNodes(String content) async =>
+      ImportPreview.fromJson(
+        _object(
+          await _json(
+            'POST',
+            '/v1/library/preview',
+            body: {'content': content},
+          ),
+          'import preview',
+        ),
+      );
 
   @override
   Future<void> addLibraryPick(String nodeId) async {

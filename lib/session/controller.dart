@@ -729,14 +729,59 @@ class AppController extends ChangeNotifier {
   Future<void> reorderLibrary(List<String> nodeIds) =>
       editCatalog(library: true, () => api.reorderLibraryPicks(nodeIds));
 
-  /// Stores share links as own nodes ([pick]: also in the library). Null
-  /// when the daemon refused them all.
-  Future<OwnImport?> importLinks(String text, {required bool pick}) async {
-    OwnImport? result;
-    await editCatalog(library: pick, () async {
-      result = await api.importOwnNodes(text, pick: pick);
+  /// What importing each of [texts] would do; null when that could not be
+  /// read.
+  Future<List<ImportPreview>?> previewLinks(List<String> texts) async {
+    List<ImportPreview>? result;
+    await run(() async {
+      final previews = <ImportPreview>[];
+      for (final text in texts) {
+        try {
+          previews.add(await api.previewOwnNodes(text));
+        } on ApiException catch (e) {
+          if (e.code != 'SourceRejected') rethrow;
+          previews.add(ImportPreview.refused(e.message));
+        }
+      }
+      result = previews;
     });
     return result;
+  }
+
+  /// Stores the nodes of [texts] as own nodes and puts them into [target];
+  /// a session running that follows with a switch. A refused text does not
+  /// stop the others and is reported last; null when all were.
+  Future<OwnImport?> importLinks(
+    List<String> texts,
+    ImportTarget target,
+  ) async {
+    OwnImport? result;
+    await run(() async {
+      ApiException? refused;
+      for (final text in texts) {
+        try {
+          final one = await api.importOwnNodes(text, target);
+          result = result?.and(one) ?? one;
+        } on ApiException catch (e) {
+          refused = e;
+        }
+      }
+      if (result != null) {
+        await loadProfiles();
+        if (target.pick) await _followLibrary();
+        if (target.groups.isNotEmpty) await reapply(target.profileId!);
+      }
+      if (refused != null) throw refused;
+    });
+    return result;
+  }
+
+  /// Applies a change of [profileId] where it is what runs.
+  Future<void> reapply(String profileId) async {
+    if (sessionSnapshot?.active?.profileId == profileId &&
+        allows('session.submit')) {
+      await activate(profileId);
+    }
   }
 
   /// Changes the catalog, then reads every list the profiles page shows.
@@ -765,7 +810,7 @@ class AppController extends ChangeNotifier {
         'the node library is now empty; add a node or disconnect',
       );
     }
-    if (allows('session.submit')) await activate(lib.id);
+    await reapply(lib.id);
   }
 
   /// Applies a finished subscription refresh to the live deployment.

@@ -101,6 +101,29 @@ class NodeActions {
     }
   }
 
+  /// Asks, then deletes the [count] nodes of [p] that left its source.
+  Future<void> cleanUp(Profile p, int count) async {
+    final yes = await confirm(
+      context,
+      tr('清理已移除的节点？'),
+      tr(
+        '删除「{0}」里 {1} 个已从订阅移除的节点，连同它们的备注、修改和在节点库、策略组里的引用。要保留的节点，先在它的详情里转为本地节点。',
+        [p.name, count],
+      ),
+      ok: tr('清理'),
+      danger: true,
+    );
+    if (!yes) return;
+    final done = await c.editor.cleanUpNodes(p.id);
+    if (done == null) return;
+    _say(
+      [
+        if (done.deleted > 0) tr('已清理 {0} 个节点', [done.deleted]),
+        if (done.inUse > 0) tr('{0} 个正被当前连接使用，断开后再清理', [done.inUse]),
+      ].join('；'),
+    );
+  }
+
   Future<void> delete(CatalogNode n) async {
     if (await confirmDeleteNode(context, c, n, onError: _say)) {
       _say(tr('已删除节点：{0}', [n.label]));

@@ -145,7 +145,10 @@ class ProfileImporter {
     if (!_canImportNodes || !_context.mounted) return;
     final answer = await showDialog<(String, bool)>(
       context: _context,
-      builder: (_) => _LinksDialog(initial: initial),
+      builder: (_) => _LinksDialog(
+        initial: initial,
+        previews: _c.supports('library.preview'),
+      ),
     );
     if (answer == null || answer.$1.trim().isEmpty) return;
     await _nodes(answer.$1, pick: answer.$2);
@@ -293,11 +296,13 @@ Future<Uint8List?> readImportFile(PlatformFile file, int limit) async {
   return bytes.length > limit ? null : bytes;
 }
 
-/// Share links, one per line: 仅导入 keeps them as own nodes only;
+/// Share links, one per line. The preview that follows asks where they go;
+/// a daemon without one is told here: 仅导入 keeps them as own nodes only,
 /// 导入并加入节点库 also adds them to the library.
 class _LinksDialog extends StatefulWidget {
-  const _LinksDialog({required this.initial});
+  const _LinksDialog({required this.initial, required this.previews});
   final String initial;
+  final bool previews;
   @override
   State<_LinksDialog> createState() => _LinksDialogState();
 }
@@ -332,16 +337,24 @@ class _LinksDialogState extends State<_LinksDialog> {
         onPressed: () => Navigator.pop(context),
         child: Text(tr('取消')),
       ),
-      OutlinedButton(
-        key: const Key('import-links-only'),
-        onPressed: () => Navigator.pop(context, (_text.text, false)),
-        child: Text(tr('仅导入')),
-      ),
-      FilledButton(
-        key: const Key('import-links-pick'),
-        onPressed: () => Navigator.pop(context, (_text.text, true)),
-        child: Text(tr('导入并加入节点库')),
-      ),
+      if (widget.previews)
+        FilledButton(
+          key: const Key('import-links-next'),
+          onPressed: () => Navigator.pop(context, (_text.text, false)),
+          child: Text(tr('下一步')),
+        )
+      else ...[
+        OutlinedButton(
+          key: const Key('import-links-only'),
+          onPressed: () => Navigator.pop(context, (_text.text, false)),
+          child: Text(tr('仅导入')),
+        ),
+        FilledButton(
+          key: const Key('import-links-pick'),
+          onPressed: () => Navigator.pop(context, (_text.text, true)),
+          child: Text(tr('导入并加入节点库')),
+        ),
+      ],
     ],
   );
 }

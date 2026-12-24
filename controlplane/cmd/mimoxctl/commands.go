@@ -49,6 +49,7 @@ var commands = []command{
 	{"profile refresh", "PROFILE_ID", 1, postProfile("/v1/profiles/refresh")},
 	{"profile solo", "PROFILE_ID NODE_ID|off", 2, cli.solo},
 	{"node archive", "NODE_ID", 1, postNode("/v1/nodes/archive")},
+	{"node cleanup", "PROFILE_ID", 1, postProfile("/v1/nodes/cleanup")},
 	{"node delete", "NODE_ID", 1, postNode("/v1/nodes/delete")},
 	{"node place", "NODE_ID auto|COUNTRY [CITY LATITUDE LONGITUDE]", anyCount, cli.place},
 	{"node locate", "PROFILE_ID NODE_ID [--refresh]", anyCount, cli.locate},

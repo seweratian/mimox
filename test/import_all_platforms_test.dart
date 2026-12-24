@@ -137,8 +137,8 @@ class _ImportApi implements DaemonApi {
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
-  Future<OwnImport> importOwnNodes(String content, {required bool pick}) async {
-    importedOwnTexts.add((content, pick));
+  Future<OwnImport> importOwnNodes(String content, ImportTarget target) async {
+    importedOwnTexts.add((content, target.pick));
     return OwnImport.fromJson({
       'libraryId': '900',
       'nodeIds': ['1'],

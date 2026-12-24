@@ -48,8 +48,8 @@ class _QrImportApi implements DaemonApi {
   }
 
   @override
-  Future<OwnImport> importOwnNodes(String text, {bool pick = false}) async {
-    importedLinks.add((text, pick));
+  Future<OwnImport> importOwnNodes(String text, ImportTarget target) async {
+    importedLinks.add((text, target.pick));
     return OwnImport.fromJson({
       'nodeIds': ['10'],
       'warnings': const [],
