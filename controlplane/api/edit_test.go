@@ -27,6 +27,66 @@ func localProfile(t *testing.T, store *catalog.Store) (int64, map[string]any) {
 	return id, map[string]any{"profileId": strconv.FormatInt(id, 10)}
 }
 
+// An edited source keeps the nodes it still has, with what the user did to
+// them, and is refused when it is broken or was replaced meanwhile.
+func TestProfileYAMLEdit(t *testing.T) {
+	s, store := testAPI(t)
+	id, body := localProfile(t, store)
+	var source profileYAMLView
+	call(t, s, http.MethodPost, "/v1/profiles/yaml", body, http.StatusOK, &source)
+	if string(source.Content) != editedYAML || source.Revision == "" {
+		t.Fatalf("source = %+v", source)
+	}
+	before, err := store.Snapshot(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	us := before.Nodes[1].ID
+	call(t, s, http.MethodPost, "/v1/nodes/update", map[string]any{"nodeId": ID(us), "remark": "mine"}, http.StatusOK, nil)
+	epoch, err := store.Epoch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteSelection(t.Context(), id, "Main", epoch, &catalog.Selection{Member: catalog.Member{Node: &us}}); err != nil {
+		t.Fatal(err)
+	}
+
+	save := func(content string, status int) string {
+		t.Helper()
+		return string(call(t, s, http.MethodPost, "/v1/profiles/yaml/save", map[string]any{
+			"profileId": ID(id), "revision": source.Revision, "content": []byte(content)}, status, nil))
+	}
+	for content, want := range map[string]string{
+		"proxies: [\n":               "line",
+		"trojan://p@h.invalid:443#a": "YAML",
+	} {
+		if got := save(content, http.StatusUnprocessableEntity); !strings.Contains(got, want) {
+			t.Errorf("%q refused with %s, want %q in it", content, got, want)
+		}
+	}
+	edited := strings.Replace(strings.Replace(editedYAML, "- {name: JP", "- {name: SG", 1), "[JP, US]", "[SG, US]", 1)
+	save(edited, http.StatusOK)
+	after, err := store.Snapshot(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range after.Nodes {
+		if n.UpstreamName == "US" && (n.ID != us || n.Remark == nil || *n.Remark != "mine") {
+			t.Errorf("US lost its identity: %+v", n)
+		}
+	}
+	if chosen := after.Selections["Main"].Member.Node; chosen == nil || *chosen != us {
+		t.Errorf("choice = %+v", after.Selections)
+	}
+	if got := save(editedYAML, http.StatusConflict); !strings.Contains(got, "SourceChanged") {
+		t.Errorf("an edit of the replaced text: %s", got)
+	}
+	call(t, s, http.MethodPost, "/v1/profiles/yaml", body, http.StatusOK, &source)
+	if string(source.Content) != edited {
+		t.Errorf("saved source = %s", source.Content)
+	}
+}
+
 // A test run answers with the console and the failure of the script being
 // edited, after the profile's other overrides, and stores nothing.
 func TestOverrideTestRun(t *testing.T) {

@@ -262,7 +262,9 @@ func (s *Store) RefreshSubscription(ctx context.Context, id int64, fetcher Fetch
 	if err != nil {
 		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "FetchFailed", fmt.Errorf("%w: %w", ErrFetchFailed, err))
 	}
-	report, err := s.applyContent(ctx, ticket, body, opts)
+	report, err := s.applyContent(ctx, id, "subscription", body, opts, func(ctx context.Context, tx *sql.Tx) (refreshSource, error) {
+		return s.checkTicket(ctx, tx, ticket, opts, false)
+	})
 	if errors.Is(err, ErrRefreshProxyChanged) {
 		return RefreshReport{}, s.refreshFailure(ctx, ticket, opts, "ProxyChanged", err)
 	}
@@ -297,15 +299,18 @@ func (s *Store) refreshFailure(ctx context.Context, t refreshTicket, opts Refres
 	return errors.Join(cause, err)
 }
 
-// parseContent parses a source body and prepares its nodes. Its errors are
-// ErrSourceRejected.
-func parseContent(body []byte) (Subscription, []preparedNode, error) {
+// parseContent parses the source body of a profile of kind and prepares its
+// nodes. Its errors are ErrSourceRejected.
+func parseContent(kind string, body []byte) (Subscription, []preparedNode, error) {
 	if len(body) > maxSubscriptionBytes {
 		return Subscription{}, nil, rejected(errors.New("subscription content exceeds size limit"))
 	}
 	sub, err := ParseSubscription(body)
 	if err != nil {
 		return Subscription{}, nil, rejected(fmt.Errorf("parse subscription: %w", err))
+	}
+	if kind == "local_yaml" && sub.Format != FormatClashYAML {
+		return Subscription{}, nil, rejected(errors.New("local YAML source requires Clash YAML"))
 	}
 	incoming, err := prepareNodes(sub.Nodes)
 	if err != nil {
@@ -314,15 +319,18 @@ func parseContent(body []byte) (Subscription, []preparedNode, error) {
 	return sub, incoming, nil
 }
 
-func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResult, opts RefreshOptions) (RefreshReport, error) {
-	sub, incoming, err := parseContent(res.Body)
+// applyContent replaces the content of profile id, of kind, in one
+// transaction, in which check reads its source row and may refuse.
+func (s *Store) applyContent(ctx context.Context, id int64, kind string, res FetchResult, opts RefreshOptions,
+	check func(context.Context, *sql.Tx) (refreshSource, error)) (RefreshReport, error) {
+	sub, incoming, err := parseContent(kind, res.Body)
 	if err != nil {
 		return RefreshReport{}, err
 	}
 	var old []StoredIdentity
 	err = s.Read(ctx, func(tx *sql.Tx) error {
 		var err error
-		old, err = readIdentities(ctx, tx, t.sourceID)
+		old, err = readIdentities(ctx, tx, id)
 		return err
 	})
 	if err != nil {
@@ -344,20 +352,23 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 	// Closing the directory handle cannot lose data (stageRaw synced it), and an
 	// error there must not turn a committed import into a failure.
 	defer root.Close()
-	path, err := stageRaw(root, strconv.FormatInt(t.sourceID, 10), res.Body)
+	path, err := stageRaw(root, strconv.FormatInt(id, 10), res.Body)
 	if err != nil {
 		return RefreshReport{}, err
 	}
 	var previous *string
 	report := RefreshReport{IdentityPlan: plan, Inserted: map[int]int64{}, Warnings: append([]string{}, sub.Warnings...), RawRelPath: path}
 	err = s.Write(ctx, func(tx *sql.Tx) error {
-		src, err := s.checkTicket(ctx, tx, t, opts, false)
+		src, err := check(ctx, tx)
 		if err != nil {
 			return err
 		}
 		previous = src.rawPath
-		if err := writeContent(ctx, tx, t.sourceID, src, sub, incoming, plan, res, path, opts, &report); err != nil {
+		if err := writeContent(ctx, tx, id, src, sub, incoming, plan, res, path, opts, &report); err != nil {
 			return err
+		}
+		if kind != "subscription" {
+			return nil
 		}
 		var pending *string
 		if opts.ActiveDeployment != nil {
@@ -365,7 +376,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 				pending = &deployment
 			}
 		}
-		if err := changeRow(ctx, tx, `UPDATE mimox_refresh_status SET pending_deployment=? WHERE profile_id=?`, pending, t.sourceID); err != nil {
+		if err := changeRow(ctx, tx, `UPDATE mimox_refresh_status SET pending_deployment=? WHERE profile_id=?`, pending, id); err != nil {
 			return fmt.Errorf("record refresh application status: %w", err)
 		}
 		return nil

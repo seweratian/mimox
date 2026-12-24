@@ -1,6 +1,15 @@
 // English UI strings. Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
+  '内容无法使用：{0}': 'The content cannot be used: {0}',
+  '内容已在别处修改，请重新打开后再试。':
+      'The content was changed elsewhere. Open it again and retry.',
+  '编辑源文件': 'Edit source',
+  '源文件读取失败': 'Could not read the source',
+  '已保存源文件': 'Source saved',
+  '放弃修改？': 'Discard changes?',
+  '源文件的修改还没有保存。': 'Your changes to the source are not saved.',
+  '放弃': 'Discard',
   '运行成功，没有输出': 'Ran without output',
   '运行成功': 'Ran successfully',
   '用当前配置运行一次，不会保存': 'Runs once on the current profile without saving',

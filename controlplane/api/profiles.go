@@ -124,6 +124,62 @@ func (s *Server) importProfile(w http.ResponseWriter, r *http.Request) {
 	s.respondProfile(ctx, w, id)
 }
 
+type profileYAMLView struct {
+	Content  []byte `json:"content"`
+	Revision string `json:"revision"`
+}
+
+// profileYAML serves POST /v1/profiles/yaml: the source text of a local YAML
+// profile, and the revision that saving an edit of it names.
+func (s *Server) profileYAML(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProfile(w, r)
+	if !ok {
+		return
+	}
+	source, err := s.store.ReadSource(r.Context(), int64(id))
+	if err == nil && source.Kind != "local_yaml" {
+		err = catalog.ErrNotFound
+	}
+	if err != nil {
+		editError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, profileYAMLView{source.Text, source.Revision})
+}
+
+// saveProfileYAML serves POST /v1/profiles/yaml/save. An edit of a text that
+// was replaced meanwhile is refused, and so is one that does not import; its
+// author is told why.
+func (s *Server) saveProfileYAML(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProfileRequest
+		profileYAMLView
+	}
+	if !readJSON(w, r, &req, int64(base64JSONLimit(MaxSourceBytes))) {
+		return
+	}
+	if req.ProfileID <= 0 || req.Revision == "" {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "profileId and revision are required")
+		return
+	}
+	if err := s.acquire(r.Context()); err != nil {
+		transportError(w, err)
+		return
+	}
+	defer s.release()
+	_, err := s.store.ReplaceLocalYAML(r.Context(), int64(req.ProfileID), req.Revision, req.Content, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	switch {
+	case err == nil:
+		editResult(w, nil)
+	case errors.Is(err, catalog.ErrSourceChanged):
+		fail(w, http.StatusConflict, "SourceChanged", "the source was changed elsewhere")
+	case errors.Is(err, catalog.ErrSourceRejected) && r.Context().Err() == nil:
+		fail(w, http.StatusUnprocessableEntity, "InvalidSource", strings.TrimPrefix(err.Error(), catalog.ErrSourceRejected.Error()+": "))
+	default:
+		transportError(w, err)
+	}
+}
+
 // sourceError answers a failed first import: 422 only when the content is
 // at fault, never for storage.
 func sourceError(w http.ResponseWriter, err error, message string) {

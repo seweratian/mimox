@@ -406,7 +406,7 @@ func TestAmbiguousCommitKeepsTheReferencedSource(t *testing.T) {
 	}
 	check := func(what string) {
 		t.Helper()
-		if got, _, err := s.SourceText(t.Context(), ids[0]); err != nil || string(got) != fetched {
+		if got, err := s.ReadSource(t.Context(), ids[0]); err != nil || string(got.Text) != fetched {
 			t.Errorf("%s: source = %q, %v", what, got, err)
 		}
 	}

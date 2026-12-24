@@ -10,6 +10,7 @@ import 'package:mimox/ui/theme.dart';
 import 'package:mimox/app.dart';
 import 'package:mimox/api/client.dart';
 import 'package:mimox/profiles/overrides.dart';
+import 'package:mimox/profiles/yaml_editor.dart';
 import 'package:mimox/session/controller.dart';
 import 'package:mimox/settings/connections_page.dart' show ruleSuffix;
 
@@ -229,6 +230,18 @@ class _D4aFakeApi implements DaemonApi {
   }) async {
     tested.add((profileId, id, content));
     return scriptRun;
+  }
+
+  String yaml = 'rules: []\n';
+  ApiException? refuseYaml;
+  final savedYaml = <(String, String, String)>[];
+  @override
+  Future<({String text, String revision})> profileYaml(String id) async =>
+      (text: yaml, revision: 'r1');
+  @override
+  Future<void> saveProfileYaml(String id, String revision, String text) async {
+    if (refuseYaml != null) throw refuseYaml!;
+    savedYaml.add((id, revision, text));
   }
 
   bool refuseOverride = false;
@@ -539,6 +552,56 @@ void main() {
     expect(await run(), 'one\ntwo\nTypeError: x');
     expect(api.tested.last, ('1', null, 'function main(c) {}'));
     expect(api.upsertedOverrides, isEmpty);
+  });
+
+  testWidgets('a local profile is edited as text', (tester) async {
+    final api = _D4aFakeApi();
+    final c = AppController(api);
+    addTearDown(c.dispose);
+    await c.start();
+    final local = c.profiles.last;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMimoTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => YamlEditorPage(c, local)),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final text = find.byKey(const Key('yaml-text'));
+    expect(find.text('rules: []\n'), findsOneWidget);
+    await tester.enterText(text, 'rules: [');
+    await tester.pump();
+
+    // Leaving asks first.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('rules: ['), findsOneWidget);
+
+    // Refused: the text stays, with the reason.
+    api.refuseYaml = ApiException(422, 'InvalidSource', 'yaml: line 1: x');
+    await tester.tap(find.byKey(const Key('yaml-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('内容无法使用：yaml: line 1: x'), findsOneWidget);
+    expect(find.text('rules: ['), findsOneWidget);
+
+    api.refuseYaml = null;
+    await tester.enterText(text, 'rules: [a]');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('yaml-save')));
+    await tester.pumpAndSettle();
+    expect(api.savedYaml, [('2', 'r1', 'rules: [a]')]);
+    expect(find.byType(YamlEditorPage), findsNothing);
   });
 
   testWidgets('profile page edits overrides, borrow/rule source, and nodes', (

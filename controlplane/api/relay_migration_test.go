@@ -44,7 +44,7 @@ func profileList(t *testing.T, srv *Server) []int64 {
 
 func stateOf(t *testing.T, store *catalog.Store, id int64) ([]byte, catalog.Snapshot) {
 	t.Helper()
-	source, _, err := store.SourceText(t.Context(), id)
+	source, err := store.ReadSource(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func stateOf(t *testing.T, store *catalog.Store, id int64) ([]byte, catalog.Snap
 	if err != nil {
 		t.Fatal(err)
 	}
-	return source, snap
+	return source.Text, snap
 }
 
 // Preview writes nothing; a save the engine refuses leaves nothing; a

@@ -38,6 +38,8 @@ func (s *Server) routeTable() map[string]route {
 		"POST /v1/profiles/import":                {"profile.import", remote.Admin, s.importProfile},
 		"POST /v1/profiles/refresh":               {"profile.refresh", remote.Operator, s.refreshProfile},
 		"POST /v1/profiles/source":                {"profile.source", remote.Admin, s.profileSource},
+		"POST /v1/profiles/yaml":                  {"profile.yaml", remote.Admin, s.profileYAML},
+		"POST /v1/profiles/yaml/save":             {"profile.yaml", remote.Admin, s.saveProfileYAML},
 		"POST /v1/profiles/update":                {"profile.update", remote.Admin, s.updateProfile},
 		"POST /v1/profiles/delete":                {"profile.delete", remote.Admin, s.deleteProfile},
 		"POST /v1/profiles/migrate-relay/preview": {"profile.migrateRelay", remote.Admin, s.previewRelayMigration},

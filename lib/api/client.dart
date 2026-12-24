@@ -319,6 +319,13 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
 
   /// The whole subscription address of a profile.
   Future<String> profileSource(String profileId);
+
+  /// The text of a local YAML profile, and the revision an edit of it names.
+  Future<({String text, String revision})> profileYaml(String profileId);
+
+  /// Replaces the text read at [revision]; `409 SourceChanged` when it is no
+  /// longer the profile's.
+  Future<void> saveProfileYaml(String profileId, String revision, String text);
   void close();
 }
 
@@ -1296,6 +1303,35 @@ class DaemonClient implements DaemonApi {
       'source',
     )['url'],
   );
+
+  @override
+  Future<({String text, String revision})> profileYaml(String profileId) async {
+    final r = _object(
+      await _json('POST', '/v1/profiles/yaml', body: _profile(profileId)),
+      'source',
+    );
+    return (
+      text: utf8.decode(base64Decode(_string(r['content']))),
+      revision: _string(r['revision']),
+    );
+  }
+
+  @override
+  Future<void> saveProfileYaml(
+    String profileId,
+    String revision,
+    String text,
+  ) async {
+    await _json(
+      'POST',
+      '/v1/profiles/yaml/save',
+      body: {
+        ..._profile(profileId),
+        'revision': revision,
+        'content': base64Encode(utf8.encode(text)),
+      },
+    );
+  }
 
   @override
   Future<NodeExport> exportNode(String nodeId) async => NodeExport.fromJson(
