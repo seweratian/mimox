@@ -256,6 +256,24 @@ class RuntimeRule {
   final bool disabled;
 }
 
+/// One rule set (规则集) of the running engine.
+class RuleProvider {
+  RuleProvider.fromJson(Map<String, dynamic> j)
+    : name = _string(j['name']),
+      vehicleType = _string(j['vehicleType']),
+      ruleCount = (j['ruleCount'] as num?)?.toInt() ?? 0,
+      updatedAt = DateTime.tryParse(_string(j['updatedAt']))?.toLocal();
+
+  final String name;
+
+  /// `http`, `file` or `inline`.
+  final String vehicleType;
+  final int ruleCount;
+
+  /// When its rules were last loaded; null when they never were.
+  final DateTime? updatedAt;
+}
+
 /// The engine resolver's answer; [dnsDisabled] when the running profile
 /// has no DNS section.
 class DnsAnswer {

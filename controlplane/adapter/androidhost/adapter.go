@@ -497,6 +497,32 @@ func (a *Adapter) Rules(ctx context.Context, id string) ([]session.RuleInfo, err
 	return rules, err
 }
 
+// RuleProviders implements the API's RuntimeDiagnostics.
+func (a *Adapter) RuleProviders(ctx context.Context, id string) ([]session.RuleProvider, error) {
+	d, err := a.runtime(id)
+	if err != nil {
+		return nil, err
+	}
+	providers, err := shared.RuleProviders(ctx, a.controller(d.ControllerAddr, d.ControllerSecret))
+	if a.active() != d {
+		return nil, session.ErrDeploymentChanged
+	}
+	return providers, err
+}
+
+// UpdateRuleProvider implements the API's RuntimeDiagnostics.
+func (a *Adapter) UpdateRuleProvider(ctx context.Context, id, name string) error {
+	d, err := a.runtime(id)
+	if err != nil {
+		return err
+	}
+	err = shared.UpdateRuleProvider(ctx, a.controller(d.ControllerAddr, d.ControllerSecret), &a.flights, id, name)
+	if a.active() != d {
+		return session.ErrDeploymentChanged
+	}
+	return err
+}
+
 // DNSQuery implements the API's RuntimeDiagnostics.
 func (a *Adapter) DNSQuery(ctx context.Context, id, name, qtype string) (session.DNSResult, error) {
 	d, err := a.runtime(id)

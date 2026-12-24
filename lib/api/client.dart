@@ -224,6 +224,10 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
 
   /// The rules and the resolver of the running engine.
   Future<List<RuntimeRule>> runtimeRules();
+  Future<List<RuleProvider>> ruleProviders();
+
+  /// Has the running core fetch one rule set now.
+  Future<void> updateRuleProvider(String name);
   Future<DnsAnswer> dnsQuery(String name, String type);
   Future<ConnectionsSnapshot> connections();
   Future<void> closeConnection(String id);
@@ -438,6 +442,25 @@ class DaemonClient implements DaemonApi {
     ))
       RuntimeRule.fromJson(_object(r, 'rule')),
   ];
+  @override
+  Future<List<RuleProvider>> ruleProviders() async => [
+    for (final p in _list(
+      _object(
+        await _json('GET', '/v1/session/rule-providers'),
+        'rule providers',
+      )['providers'],
+    ))
+      RuleProvider.fromJson(_object(p, 'rule provider')),
+  ];
+  @override
+  Future<void> updateRuleProvider(String name) async {
+    await _json(
+      'POST',
+      '/v1/session/rule-providers/update',
+      body: {'name': name},
+    );
+  }
+
   @override
   Future<DnsAnswer> dnsQuery(String name, String type) async =>
       DnsAnswer.fromJson(

@@ -66,6 +66,12 @@ type diagnosticsStub struct {
 func (s diagnosticsStub) Rules(ctx context.Context, id string) ([]session.RuleInfo, error) {
 	return s.rules(ctx, id)
 }
+func (s diagnosticsStub) RuleProviders(context.Context, string) ([]session.RuleProvider, error) {
+	return []session.RuleProvider{{Name: "gfw", VehicleType: "http", RuleCount: 3}}, nil
+}
+func (s diagnosticsStub) UpdateRuleProvider(_ context.Context, _, name string) error {
+	return map[string]error{"gone": session.ErrProviderNotFound, "slow": session.ErrUpdateInFlight, "down": errors.New("dial 10.9.8.7")}[name]
+}
 func (s diagnosticsStub) DNSQuery(ctx context.Context, id, name, qtype string) (session.DNSResult, error) {
 	return s.dns(ctx, id, name, qtype)
 }
@@ -107,6 +113,24 @@ func TestSessionRulesAndDNSQueryRoutes(t *testing.T) {
 	call(t, srv, http.MethodGet, "/v1/session/rules", nil, http.StatusOK, &rules)
 	if rules.DeploymentID != ready.Active.ID || len(rules.Rules) != 1 || rules.Rules[0].Proxy != "Main" {
 		t.Fatalf("rules = %+v", rules)
+	}
+
+	var sets struct {
+		Providers []map[string]any `json:"providers"`
+	}
+	call(t, srv, http.MethodGet, "/v1/session/rule-providers", nil, http.StatusOK, &sets)
+	if len(sets.Providers) != 1 || sets.Providers[0]["name"] != "gfw" || sets.Providers[0]["updatedAt"] != nil {
+		t.Fatalf("rule providers = %+v", sets)
+	}
+	for name, want := range map[string]struct {
+		status int
+		code   string
+	}{"gfw": {200, ""}, "": {400, "InvalidRequest"}, "gone": {404, "ProviderNotFound"}, "slow": {409, "ProviderUpdateRunning"}, "down": {502, "RuntimeQueryFailed"}} {
+		var got Error
+		body := call(t, srv, http.MethodPost, "/v1/session/rule-providers/update", map[string]string{"name": name}, want.status, &got)
+		if got.Code != want.code || strings.Contains(string(body), "10.9.8.7") {
+			t.Errorf("update %q = %s", name, body)
+		}
 	}
 
 	var answer map[string]any

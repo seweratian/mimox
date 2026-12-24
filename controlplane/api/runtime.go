@@ -90,6 +90,10 @@ func (s *Server) runtimeResult(w http.ResponseWriter, old session.Snapshot, err 
 		fail(w, http.StatusNotFound, "ProxyNotFound", "named proxy is not present")
 	case errors.Is(err, session.ErrConnectionNotFound):
 		fail(w, http.StatusNotFound, "ConnectionNotFound", "connection is not present")
+	case errors.Is(err, session.ErrProviderNotFound):
+		fail(w, http.StatusNotFound, "ProviderNotFound", "provider is not present")
+	case errors.Is(err, session.ErrUpdateInFlight):
+		fail(w, http.StatusConflict, "ProviderUpdateRunning", "the provider update is still running")
 	case errors.Is(err, context.DeadlineExceeded):
 		fail(w, http.StatusGatewayTimeout, "ProbeTimeout", "runtime probe timed out")
 	case errors.Is(err, context.Canceled):

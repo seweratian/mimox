@@ -34,16 +34,18 @@ type ProviderStatus struct {
 	// VehicleType is lowercase here, and only here: "http", "file",
 	// "inline" or "compatible".
 	VehicleType string
-	Members     []string // proxy names of a proxy provider
-	RuleCount   int      // rules of a rule provider
+	Members     []string  // proxy names of a proxy provider
+	RuleCount   int       // rules of a rule provider
+	UpdatedAt   time.Time // of a rule provider; zero when it never loaded
 }
 
 // Providers reads the proxy or rule providers of the engine.
 func (c Controller) Providers(ctx context.Context, kind string) (map[string]ProviderStatus, error) {
 	var raw struct {
 		Providers map[string]struct {
-			VehicleType string `json:"vehicleType"`
-			RuleCount   int    `json:"ruleCount"`
+			VehicleType string    `json:"vehicleType"`
+			RuleCount   int       `json:"ruleCount"`
+			UpdatedAt   time.Time `json:"updatedAt"`
 			Proxies     []struct {
 				Name string `json:"name"`
 			} `json:"proxies"`
@@ -54,11 +56,27 @@ func (c Controller) Providers(ctx context.Context, kind string) (map[string]Prov
 	}
 	out := make(map[string]ProviderStatus, len(raw.Providers))
 	for name, p := range raw.Providers {
-		status := ProviderStatus{VehicleType: strings.ToLower(p.VehicleType), RuleCount: p.RuleCount}
+		status := ProviderStatus{VehicleType: strings.ToLower(p.VehicleType), RuleCount: p.RuleCount, UpdatedAt: p.UpdatedAt}
 		for _, proxy := range p.Proxies {
 			status.Members = append(status.Members, proxy.Name)
 		}
 		out[name] = status
+	}
+	return out, nil
+}
+
+// RuleProviders lists the rule providers of the engine by name.
+func RuleProviders(ctx context.Context, c interface {
+	Providers(ctx context.Context, kind string) (map[string]ProviderStatus, error)
+}) ([]session.RuleProvider, error) {
+	loaded, err := c.Providers(ctx, "rule")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]session.RuleProvider, 0, len(loaded))
+	for _, name := range slices.Sorted(maps.Keys(loaded)) {
+		p := loaded[name]
+		out = append(out, session.RuleProvider{Name: name, VehicleType: p.VehicleType, RuleCount: p.RuleCount, UpdatedAt: p.UpdatedAt})
 	}
 	return out, nil
 }
@@ -85,9 +103,6 @@ type ProviderController interface {
 
 // providerWait is how long a user waits on a manual provider update.
 const providerWait = 25 * time.Second
-
-// ErrUpdateInFlight is a manual update that has not answered yet.
-var ErrUpdateInFlight = errors.New("the provider update is still running")
 
 type flightKey struct{ deployment, kind, name string }
 
@@ -136,7 +151,16 @@ func (f *Flights) Update(ctx context.Context, c ProviderController, deployment, 
 	case <-wait.C:
 	case <-ctx.Done():
 	}
-	return ErrUpdateInFlight
+	return session.ErrUpdateInFlight
+}
+
+// UpdateRuleProvider fetches one rule provider of deployment now.
+func UpdateRuleProvider(ctx context.Context, c ProviderController, flights *Flights, deployment, name string) error {
+	err := flights.Update(ctx, c, deployment, "rule", name)
+	if status := StatusError(0); errors.As(err, &status) && status == http.StatusNotFound {
+		return session.ErrProviderNotFound
+	}
+	return err
 }
 
 // ReconcileProviders updates the providers a waiting choice needs, where
@@ -177,7 +201,7 @@ func ReconcileProviders(ctx context.Context, c ProviderController, flights *Flig
 			continue // the engine refreshes it, watches its file, or has it inline
 		}
 		switch err := flights.Update(ctx, c, d.ID, meta.Kind, meta.Name); {
-		case errors.Is(err, ErrUpdateInFlight):
+		case errors.Is(err, session.ErrUpdateInFlight):
 			failed[key] = "provider_update_in_flight"
 		case err != nil:
 			failed[key] = "provider_update_failed"

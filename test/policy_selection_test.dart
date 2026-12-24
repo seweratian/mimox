@@ -6,6 +6,7 @@ import 'package:mimox/ui/theme.dart';
 import 'package:mimox/api/client.dart';
 import 'package:mimox/session/controller.dart';
 import 'package:mimox/settings/dns_page.dart';
+import 'package:mimox/settings/rule_sets_page.dart';
 import 'package:mimox/session/policy_view.dart';
 import 'package:mimox/home/home_widgets.dart';
 import 'package:mimox/profiles/profiles_page.dart';
@@ -99,6 +100,8 @@ class _SelectionApi implements DaemonApi {
       'session.unpin',
       'session.delay',
       'session.rules',
+      'session.ruleProviders',
+      'session.updateRuleProvider',
       'session.dnsQuery',
     ],
     'capabilities': {'systemProxySupported': true},
@@ -313,6 +316,29 @@ class _SelectionApi implements DaemonApi {
     }),
     RuntimeRule.fromJson({'type': 'Match', 'payload': '', 'proxy': 'DIRECT'}),
   ];
+
+  final updatedSets = <String>[];
+
+  @override
+  Future<List<RuleProvider>> ruleProviders() async => [
+    for (final (name, kind, count) in [
+      ('gfw', 'http', updatedSets.length + 1),
+      ('lan', 'inline', 2),
+      ('dead', 'http', 0),
+    ])
+      RuleProvider.fromJson({
+        'name': name,
+        'vehicleType': kind,
+        'ruleCount': count,
+        if (count > 0) 'updatedAt': '2026-12-01T08:00:00Z',
+      }),
+  ];
+
+  @override
+  Future<void> updateRuleProvider(String name) async {
+    updatedSets.add(name);
+    if (name == 'dead') throw ApiException(502, 'RuntimeQueryFailed', '');
+  }
 
   @override
   Future<DnsAnswer> dnsQuery(String name, String type) async =>
@@ -938,6 +964,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('DomainSuffix,example.com'), findsOneWidget);
       expect(find.text('Match'), findsOneWidget);
+    });
+
+    testWidgets('rule sets are listed and updated by hand', (tester) async {
+      final api = _SelectionApi();
+      final c = AppController(api, refreshEvery: const Duration(hours: 1));
+      addTearDown(c.dispose);
+      await c.start();
+      await tester.pumpWidget(_app(RuleSetsPage(c)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1 条规则 · 更新于'), findsOneWidget);
+      expect(find.text('0 条规则 · 还没有加载成功'), findsOneWidget);
+      // An inline set has nothing to fetch.
+      expect(find.text('2 条规则 · 写在配置里'), findsOneWidget);
+      expect(find.byKey(const Key('rule-set-update-lan')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('rule-set-update-gfw')));
+      await tester.pumpAndSettle();
+      expect(api.updatedSets, ['gfw']);
+      expect(find.text('规则集已更新'), findsOneWidget);
+      expect(find.textContaining('2 条规则 · 更新于'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('rule-sets-update-all')));
+      await tester.pumpAndSettle();
+      expect(api.updatedSets, ['gfw', 'gfw', 'dead']);
+      expect(find.textContaining('dead：更新失败'), findsOneWidget);
+      expect(find.textContaining('gfw：'), findsNothing);
     });
 
     testWidgets('the DNS page asks the running core', (tester) async {
