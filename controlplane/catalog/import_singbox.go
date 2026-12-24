@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // parseSingboxConfig converts the proxy outbounds (and WireGuard
@@ -120,6 +121,15 @@ func sbSeconds(v any) (int64, bool) {
 	return n, true
 }
 
+func sbMilliseconds(v any) (int64, error) {
+	if n, ok := sbSeconds(v); ok {
+		return n * 1000, nil
+	}
+	s, _ := v.(string)
+	d, err := time.ParseDuration(strings.TrimSpace(s))
+	return d.Milliseconds(), err
+}
+
 func singboxOutbound(o Config, kind string) (Config, error) {
 	udp := !strings.EqualFold(configString(o, "network"), "tcp")
 	m := Config{}
@@ -197,7 +207,12 @@ func singboxOutbound(o Config, kind string) (Config, error) {
 		if o["zero_rtt_handshake"] == true {
 			m["reduce-rtt"] = true
 		}
-		copyNonempty(m, "heartbeat-interval", sbText(o, "heartbeat"))
+		if raw, present := o["heartbeat"]; present {
+			// mihomo's heartbeat-interval is a number of milliseconds.
+			if m["heartbeat-interval"], err = sbMilliseconds(raw); err != nil {
+				return nil, errors.New("invalid heartbeat")
+			}
+		}
 		err = singboxTLS(o, m, "sni", true)
 	case "anytls":
 		if err = endpoint(); err != nil {

@@ -133,10 +133,7 @@ TextGuess classifyImportText(String text) {
       RegExp(r'^remote\s', multiLine: true).hasMatch(text)) {
     return TextGuess.links;
   }
-  if (RegExp(r'^[A-Za-z0-9+/=_-]{16,}$').hasMatch(text)) {
-    return TextGuess.links;
-  }
-  return TextGuess.unknown;
+  return looksLikeBase64Links(text) ? TextGuess.links : TextGuess.unknown;
 }
 
 TextGuess _httpIntent(String line) {

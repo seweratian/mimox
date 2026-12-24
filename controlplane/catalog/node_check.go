@@ -558,14 +558,58 @@ func validPortSpec(s string) bool {
 	return true
 }
 
-// amneziaKeys and amneziaLimits are AmneziaWG's obfuscation fields and
-// their ranges: junk packet count and sizes, init/response padding, and
-// the four 32-bit message-type headers.
-var (
-	amneziaKeys   = []string{"jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"}
-	amneziaLimits = map[string]int64{"jc": 128, "jmin": 1280, "jmax": 1280, "s1": 1280, "s2": 1280,
-		"h1": math.MaxUint32, "h2": math.MaxUint32, "h3": math.MaxUint32, "h4": math.MaxUint32}
-)
+// amneziaFields are the obfuscation fields of AmneziaWG 1 and 2 and their
+// checks: junk packet count and sizes, the padding of each message type,
+// their four 32-bit headers (from version 2 also a range), and the packets
+// sent before (i) and, in 1.5 only, after (j) a handshake.
+var amneziaFields = map[string]amneziaCheck{
+	"jc": amneziaNumber(128), "jmin": amneziaNumber(1280), "jmax": amneziaNumber(1280),
+	"s1": amneziaNumber(1280), "s2": amneziaNumber(1280), "s3": amneziaNumber(1280), "s4": amneziaNumber(1280),
+	"h1": amneziaHeader, "h2": amneziaHeader, "h3": amneziaHeader, "h4": amneziaHeader,
+	"i1": amneziaPacket, "i2": amneziaPacket, "i3": amneziaPacket, "i4": amneziaPacket, "i5": amneziaPacket,
+	"j1": amneziaPacket, "j2": amneziaPacket, "j3": amneziaPacket, "itime": amneziaNumber(math.MaxUint32),
+}
+
+// amnezia3Keys are the .conf fields only AmneziaWG 3 has, in lower case.
+var amnezia3Keys = []string{"headerprotectionkey", "contentpaddingaddition", "rekeyaftertime", "rekeytimeout",
+	"rejectaftertime", "keepalivetimeout", "maxhandshakeattempts", "randomtrailers", "disablecookies"}
+
+// amneziaPackets is a run of tags such as <b 0x0a1b><r 16><t>, on one line.
+var amneziaPackets = regexp.MustCompile(`^(<[^<>[:cntrl:]]+> *)+$`)
+
+// An amneziaCheck returns what the field must be, or "" when v is fine.
+type amneziaCheck func(v any) string
+
+func amneziaNumber(limit int64) amneziaCheck {
+	return func(v any) string {
+		_, isText := v.(string)
+		if n, isInt := configInt(v); isText || !isInt || n < 0 || n > limit {
+			return fmt.Sprintf("a whole number from 0 to %d", limit)
+		}
+		return ""
+	}
+}
+
+func amneziaHeader(v any) string {
+	if text, _ := v.(string); strings.Contains(text, "-") {
+		low, high, _ := strings.Cut(text, "-")
+		from, err1 := strconv.ParseUint(low, 10, 32)
+		to, err2 := strconv.ParseUint(high, 10, 32)
+		if err1 == nil && err2 == nil && from <= to {
+			return ""
+		}
+	} else if amneziaNumber(math.MaxUint32)(v) == "" {
+		return ""
+	}
+	return fmt.Sprintf("a whole number from 0 to %d or a range such as 100-200", uint32(math.MaxUint32))
+}
+
+func amneziaPacket(v any) string {
+	if text, _ := v.(string); !amneziaPackets.MatchString(text) {
+		return "tags such as <b 0x0a1b><r 16>"
+	}
+	return ""
+}
 
 func checkWireGuard(spec Config) error {
 	for _, key := range []string{"private-key", "public-key"} {
@@ -656,13 +700,12 @@ func checkAmnezia(raw any) error {
 		return errors.New("amnezia-wg-option must be a mapping")
 	}
 	for key, v := range opts {
-		limit, known := amneziaLimits[key]
+		check, known := amneziaFields[key]
 		if !known {
 			return errors.New("amnezia-wg-option has an unknown field")
 		}
-		_, isText := v.(string)
-		if n, isInt := configInt(v); isText || !isInt || n < 0 || n > limit {
-			return fmt.Errorf("amnezia-wg-option %s must be a whole number from 0 to %d", key, limit)
+		if want := check(v); want != "" {
+			return fmt.Errorf("amnezia-wg-option %s must be %s", key, want)
 		}
 	}
 	jmin, _ := configInt(opts["jmin"])

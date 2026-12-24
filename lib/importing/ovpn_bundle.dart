@@ -56,7 +56,19 @@ final _wgSectionRe = RegExp(
   multiLine: true,
   caseSensitive: false,
 );
-final _base64BodyRe = RegExp(r'^[A-Za-z0-9+/=_-]{16,}$');
+
+/// True for share links wrapped in Base64, on one line or several, as a
+/// subscription server sends them.
+bool looksLikeBase64Links(String text) {
+  final body = text.replaceAll(RegExp(r'[\s=]'), '');
+  try {
+    return utf8
+        .decode(base64.decode(base64.normalize(body)), allowMalformed: true)
+        .contains('://');
+  } on FormatException {
+    return false;
+  }
+}
 
 /// True when [text] looks like an OpenVPN client profile (inline or external).
 bool looksLikeOvpn(String text) =>
@@ -370,10 +382,7 @@ bool _looksLikeTxtImport(String text) {
       if (l.trim().isNotEmpty && !l.trim().startsWith('#')) l.trim(),
   ];
   if (lines.any((l) => l.contains('://'))) return true;
-  if (lines.length == 1 && _base64BodyRe.hasMatch(lines.first)) {
-    return true;
-  }
-  return false;
+  return looksLikeBase64Links(trimmed);
 }
 
 bool _looksLikeJsonConfig(String text) {

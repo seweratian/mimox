@@ -294,6 +294,27 @@ void main() {
     );
   });
 
+  test('Base64 links are recognised on one line or several', () {
+    final one = base64Encode(
+      utf8.encode('trojan://synthetic@t.invalid:443#A\n' * 6),
+    );
+    final wrapped = one.replaceAllMapped(RegExp('.{76}'), (m) => '${m[0]}\r\n');
+    expect(wrapped, contains('\n'));
+    for (final text in [one, wrapped]) {
+      expect(classifyImportText(text), TextGuess.links);
+      expect(
+        extractImportBundleFromTexts({'nodes.txt': text}).items.single.kind,
+        ImportBundleKind.ownNodes,
+      );
+    }
+    for (final prose in [
+      'justonelongwordofprose',
+      'some words\non two lines',
+    ]) {
+      expect(classifyImportText(prose), TextGuess.unknown);
+    }
+  });
+
   testWidgets(
     'Profiles page supports Android SAF folder import and desktop QR image import',
     (tester) async {

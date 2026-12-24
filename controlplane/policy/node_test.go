@@ -318,7 +318,7 @@ func TestCheckPatchKeepsUpstreamNodesRunnable(t *testing.T) {
 		{"reality public key blank", reality, catalog.Config{"reality-opts": catalog.Config{"public-key": " "}}, false},
 		{"reality public key malformed", reality, catalog.Config{"reality-opts": catalog.Config{"public-key": "short"}}, false},
 	}
-	for _, key := range []string{"jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"} {
+	for _, key := range []string{"jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4", "itime"} {
 		for label, v := range map[string]any{"text": "1", "bool": true, "negative": int64(-1), "too large": int64(1 << 40)} {
 			cases = append(cases, c{"awg " + key + " " + label, wg, catalog.Config{"amnezia-wg-option": catalog.Config{key: v}}, false})
 		}

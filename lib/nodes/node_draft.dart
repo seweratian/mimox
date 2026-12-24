@@ -69,19 +69,36 @@ const ovpnControlKeyTypes = ['', 'tls-auth', 'tls-crypt', 'tls-crypt-v2'];
 /// The WireGuard default: the whole tunnel.
 const wgFullTunnel = '0.0.0.0/0, ::/0';
 
-/// AmneziaWG fields and their largest value, as mimoxd checks them.
+/// AmneziaWG number fields and their largest value, as mimoxd checks them.
 const _awgLimits = {
   'jc': 128,
   'jmin': 1280,
   'jmax': 1280,
   's1': 1280,
   's2': 1280,
-  'h1': 4294967295,
-  'h2': 4294967295,
-  'h3': 4294967295,
-  'h4': 4294967295,
+  's3': 1280,
+  's4': 1280,
+  'itime': _awgHeaderMax,
 };
-final _awgKeys = _awgLimits.keys.toList();
+const _awgHeaderMax = 4294967295;
+
+/// Message headers: a number, or from AmneziaWG 2 a range.
+const _awgHeaders = ['h1', 'h2', 'h3', 'h4'];
+
+/// Packets around a handshake, written as tags.
+const _awgPackets = ['i1', 'i2', 'i3', 'i4', 'i5', 'j1', 'j2', 'j3'];
+final _awgPacketTags = RegExp(r'^(<[^<>\x00-\x1f]+> *)+$');
+final _awgKeys = [..._awgLimits.keys, ..._awgHeaders, ..._awgPackets];
+
+/// Whether AmneziaWG field [key] takes only a number.
+bool awgIsNumber(String key) => _awgLimits.containsKey(key);
+
+bool _awgHeaderOk(String v) {
+  final ends = [for (final end in v.split('-')) int.tryParse(end)];
+  return ends.length <= 2 &&
+      ends.every((n) => n != null && n >= 0 && n <= _awgHeaderMax) &&
+      ends.first! <= ends.last!;
+}
 
 /// The Shadowsocks plugin choice that keeps a plugin the form does not
 /// edit (v2ray-plugin, shadow-tls) as it is.
@@ -681,6 +698,25 @@ class NodeDraft {
             add(tr('AmneziaWG {0} 要填 0–{1} 的整数', [k.toUpperCase(), limit]));
           }
         }
+        for (final k in _awgHeaders) {
+          final v = awg[k]!.trim();
+          if (v.isNotEmpty && !_awgHeaderOk(v)) {
+            add(
+              tr('AmneziaWG {0} 要填 0–{1} 的整数，或 100-200 这样的范围', [
+                k.toUpperCase(),
+                _awgHeaderMax,
+              ]),
+            );
+          }
+        }
+        for (final k in _awgPackets) {
+          final v = awg[k]!.trim();
+          if (v.isNotEmpty && !_awgPacketTags.hasMatch(v)) {
+            add(
+              tr('AmneziaWG {0} 要写成标签，例如 <b 0x0a1b><r 16>', [k.toUpperCase()]),
+            );
+          }
+        }
         final jmin = int.tryParse(awg['jmin']!.trim());
         final jmax = int.tryParse(awg['jmax']!.trim());
         if (jmin != null && jmax != null && jmin > jmax) {
@@ -791,8 +827,10 @@ class NodeDraft {
         integer('mtu', wgMtu);
         integer('persistent-keepalive', wgKeepalive);
         if (reserved case final r?) s['reserved'] = r;
-        final opts = {
-          for (final k in _awgKeys) k: ?int.tryParse(awg[k]!.trim()),
+        final opts = <String, Object>{
+          for (final k in _awgKeys)
+            if (awg[k]!.trim() case final v when v.isNotEmpty)
+              k: int.tryParse(v) ?? v,
         };
         if (opts.isNotEmpty) s['amnezia-wg-option'] = opts;
       case NodeProto.openvpn:

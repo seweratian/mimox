@@ -18,8 +18,12 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- The data holds node passwords and keys. It leaves the phone only in the
+         encrypted backup the user makes, never through the system's. -->
     <application
         android:label="MimoX"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity android:name=".core.TileConnectActivity" android:exported="false"

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -42,6 +43,48 @@ func transferIP(a netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+// lookupTransfer resolves a name for a transfer. Behind TUN the system's DNS
+// answers with the engine's fake addresses, which say nothing about where the
+// name leads, so the running engine is asked for the real ones. checkedDial
+// holds its answers to the same rules.
+func (s *Server) lookupTransfer(system lookupIP) lookupIP {
+	return func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		ips, err := system(ctx, network, host)
+		if err != nil || !slices.ContainsFunc(ips, func(ip netip.Addr) bool { return fakeRange.Contains(ip.Unmap()) }) {
+			return ips, err
+		}
+		return s.engineLookup(ctx, host)
+	}
+}
+
+func (s *Server) engineLookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	diagnostics, ok := s.runtime.(RuntimeDiagnostics)
+	if !ok || s.coordinator == nil {
+		return nil, errTransfer
+	}
+	snap, err := s.coordinator.Inspect(ctx)
+	if err != nil || !runtimeLive(snap) {
+		return nil, errTransfer
+	}
+	for _, qtype := range []string{"A", "AAAA"} {
+		res, err := diagnostics.DNSQuery(ctx, snap.Active.ID, host, qtype)
+		if err != nil {
+			return nil, err
+		}
+		var ips []netip.Addr
+		for _, record := range res.Answer {
+			// The answer may also hold the CNAMEs on the way.
+			if ip, err := netip.ParseAddr(record.Data); err == nil {
+				ips = append(ips, ip)
+			}
+		}
+		if len(ips) > 0 {
+			return ips, nil
+		}
+	}
+	return nil, errTransfer
 }
 
 type lookupIP func(context.Context, string, string) ([]netip.Addr, error)
@@ -111,7 +154,7 @@ func (s *Server) transferClient(github bool) *http.Client {
 	if tr == nil {
 		d := net.Dialer{Timeout: 6 * time.Second}
 		tr = &http.Transport{
-			DialContext:        idleDial(checkedDial(net.DefaultResolver.LookupNetIP, d.DialContext)),
+			DialContext:        idleDial(checkedDial(s.lookupTransfer(net.DefaultResolver.LookupNetIP), d.DialContext)),
 			TLSClientConfig:    &tls.Config{MinVersion: tls.VersionTLS12},
 			DisableCompression: true, DisableKeepAlives: true,
 			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
