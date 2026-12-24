@@ -22,13 +22,7 @@ part 'session_wire.dart';
 /// A rejected request: the daemon's `{code, message}` envelope, or a
 /// transport failure ([code] `Transport`).
 class ApiException implements Exception {
-  ApiException(
-    this.status,
-    this.code,
-    this.message, {
-    this.reason = '',
-    this.sessionStatus,
-  });
+  ApiException(this.status, this.code, this.message, {this.reason = ''});
 
   /// HTTP status; 0 when the request never got an answer.
   final int status;
@@ -37,9 +31,6 @@ class ApiException implements Exception {
 
   /// What made it fail (session.ReasonOf); empty when the daemon names none.
   final String reason;
-
-  /// `SessionInactive` also reports the session status that refused it.
-  final String? sessionStatus;
 
   bool get staleGeneration => code == 'StaleGeneration';
   bool get sessionInactive => code == 'SessionInactive';
@@ -295,7 +286,7 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   Future<NodeDetail> nodeDetail(String nodeId);
 
   /// Stores a node filled in by hand; [pick] also adds it to the library.
-  Future<CreatedNode> createLibraryNode(
+  Future<void> createLibraryNode(
     Map<String, Object?> mihomoSpec, {
     String? engine,
     required bool pick,
@@ -592,7 +583,6 @@ class DaemonClient implements DaemonApi {
         body['code'] as String,
         _string(body['message']),
         reason: _string(body['reason']),
-        sessionStatus: body['status'] as String?,
       );
     }
     return ApiException(status, 'HTTP$status', 'request failed');
@@ -1226,20 +1216,17 @@ class DaemonClient implements DaemonApi {
   );
 
   @override
-  Future<CreatedNode> createLibraryNode(
+  Future<void> createLibraryNode(
     Map<String, Object?> mihomoSpec, {
     String? engine,
     required bool pick,
-  }) async => CreatedNode.fromJson(
-    _object(
-      await _json(
-        'POST',
-        '/v1/library/node',
-        body: {'mihomoSpec': mihomoSpec, 'engine': ?engine, 'pick': pick},
-      ),
-      'created node',
-    ),
-  );
+  }) async {
+    await _json(
+      'POST',
+      '/v1/library/node',
+      body: {'mihomoSpec': mihomoSpec, 'engine': ?engine, 'pick': pick},
+    );
+  }
 
   @override
   Future<void> archiveNode(String nodeId) async {

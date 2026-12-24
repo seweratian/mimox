@@ -43,10 +43,6 @@ data class HostState(
         append(",\"coreResource\":").append(Json.quote(core.wire))
         append('}')
     }
-
-    companion object {
-        val IDLE = HostState(VpnGrant.UNKNOWN, null, ResourceState.OFF, ResourceState.OFF, ResourceState.OFF)
-    }
 }
 
 /** A structured refusal returned to Go, such as PermissionDenied. */

@@ -215,7 +215,7 @@ class _Api implements DaemonApi {
   }
 
   @override
-  Future<CreatedNode> createLibraryNode(
+  Future<void> createLibraryNode(
     Map<String, Object?> mihomoSpec, {
     String? engine,
     required bool pick,
@@ -223,11 +223,6 @@ class _Api implements DaemonApi {
     if (createError case final e?) throw e;
     created.add((mihomoSpec, engine, pick));
     own.add('10');
-    return CreatedNode.fromJson({
-      'libraryId': _lib,
-      'nodeId': '10',
-      'engine': engine ?? 'auto',
-    });
   }
 
   @override
@@ -1140,7 +1135,7 @@ void main() {
         expect(await c.editor.updateNode('1', needsReview: false), isFalse);
         expect(
           await c.editor.createNode(const {'type': 'ss'}, pick: false),
-          isNull,
+          isFalse,
         );
         expect(await c.editor.deleteNode('7'), isFalse);
         await expectLater(

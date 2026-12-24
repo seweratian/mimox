@@ -144,16 +144,6 @@ class NodeExport {
   final List<String> lostFields;
 }
 
-/// `/v1/library/node`: the node the user filled in, as stored.
-class CreatedNode {
-  CreatedNode.fromJson(Map<String, dynamic> j)
-    : libraryId = _counter(j['libraryId'], 'libraryId'),
-      nodeId = _counter(j['nodeId'], 'nodeId'),
-      engine = _string(j['engine']);
-
-  final String libraryId, nodeId, engine;
-}
-
 class ProfileOverride {
   const ProfileOverride({
     required this.id,
@@ -163,7 +153,6 @@ class ProfileOverride {
     required this.kind,
     required this.enabled,
     this.priority = 0,
-    this.hasContent = false,
   });
 
   ProfileOverride.fromJson(Map<String, dynamic> j)
@@ -175,8 +164,7 @@ class ProfileOverride {
       enabled = j['enabled'] == true,
       priority = j['priority'] is int
           ? j['priority'] as int
-          : int.tryParse('${j['priority'] ?? 0}') ?? 0,
-      hasContent = j['hasContent'] == true;
+          : int.tryParse('${j['priority'] ?? 0}') ?? 0;
 
   final String id;
   final String? profileId;
@@ -185,7 +173,6 @@ class ProfileOverride {
   final String kind;
   final bool enabled;
   final int priority;
-  final bool hasContent;
 }
 
 class BorrowEntry {
@@ -233,11 +220,6 @@ class ProfileDetail {
         _object(j['profile'], 'profile')['updateIntervalMin'],
         'updateIntervalMin',
       ),
-      lastUpdatedAt = _optCounter(
-        _object(j['profile'], 'profile')['lastUpdatedAt'],
-        'lastUpdatedAt',
-      ),
-      lastError = _string(_object(j['profile'], 'profile')['lastError']),
       nodes = [
         for (final n in _list(j['nodes']))
           CatalogNode.fromJson(_object(n, 'node')),
@@ -262,10 +244,6 @@ class ProfileDetail {
         for (final o in _list(j['overrides']))
           ProfileOverride.fromJson(_object(o, 'override')),
       ],
-      additions = [
-        for (final a in _list(j['additions']))
-          ImportAddition.fromJson(_object(a, 'addition')),
-      ],
       borrow = [
         for (final b in _list(j['borrow']))
           BorrowEntry.fromJson(_object(b, 'borrow')),
@@ -280,10 +258,6 @@ class ProfileDetail {
   final bool useProxyUpdate;
   final int? updateIntervalMin;
 
-  /// Unix milliseconds as a decimal string.
-  final String? lastUpdatedAt;
-  final String lastError;
-
   /// The profile's nodes; for the library, its members in order.
   final List<CatalogNode> nodes;
 
@@ -293,7 +267,6 @@ class ProfileDetail {
   final List<String> selectorGroups;
   final List<ProfileOverride> overrides;
   final List<BorrowEntry> borrow;
-  final List<ImportAddition> additions;
 }
 
 /// What `/v1/library/import` stored: the nodes in input order, and the
@@ -368,16 +341,9 @@ class ImportPreviewNode {
 
 class RefreshResult {
   RefreshResult.fromJson(Map<String, dynamic> j)
-    : matched = (j['matched'] as num?)?.toInt() ?? 0,
-      inserted = (j['inserted'] as num?)?.toInt() ?? 0,
-      stale = (j['stale'] as num?)?.toInt() ?? 0,
-      deleted = (j['deleted'] as num?)?.toInt() ?? 0,
-      warnings = (j['warningCount'] as num?)?.toInt() ?? 0,
-      reviewNodeIds = [
+    : reviewNodeIds = [
         for (final id in _list(j['reviewNodeIds'])) _counter(id, 'nodeId'),
       ];
-
-  final int matched, inserted, stale, deleted, warnings;
 
   /// Nodes the refresh left for the user to confirm (待确认).
   final List<String> reviewNodeIds;

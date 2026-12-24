@@ -21,6 +21,7 @@ class _D4aFakeApi implements DaemonApi {
   int trafficCalls = 0;
   int connectionsCalls = 0;
   final closedIds = <String>[];
+  final savedRules = <CatalogRule>[];
   bool closedAll = false;
   final upsertedOverrides = <Map<String, Object?>>[];
   final deletedOverrides = <String>[];
@@ -89,6 +90,7 @@ class _D4aFakeApi implements DaemonApi {
       'session.traffic',
       'node.detail',
       'node.update',
+      'rule.upsert',
     ],
     'capabilities': {'systemProxySupported': true},
   });
@@ -180,6 +182,16 @@ class _D4aFakeApi implements DaemonApi {
   Future<void> closeConnection(String id) async {
     closedIds.add(id);
     liveConnections = liveConnections.where((c) => c.id != id).toList();
+  }
+
+  @override
+  Future<CatalogRule> saveRule(
+    RuleSet set,
+    CatalogRule rule, {
+    bool? active,
+  }) async {
+    savedRules.add(rule);
+    return rule;
   }
 
   @override
@@ -430,6 +442,22 @@ void main() {
       expect(controller.telemetry.polling, isFalse);
     },
   );
+
+  testWidgets('a connection becomes a rule for its host', (tester) async {
+    final api = _D4aFakeApi(active: true);
+    await _pumpD4a(tester, api);
+    await tester.tap(find.byKey(const Key('nav-connections')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('conn-rule-conn-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加到规则'));
+    await tester.pumpAndSettle();
+    final rule = api.savedRules.single;
+    expect(
+      (rule.raw, rule.position),
+      ('DOMAIN,api.github.com,DIRECT', 'prepend'),
+    );
+  });
 
   testWidgets('profile page edits overrides, borrow/rule source, and nodes', (
     tester,

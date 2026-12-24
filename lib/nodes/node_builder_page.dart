@@ -92,12 +92,11 @@ class _NodeBuilderPageState extends State<NodeBuilderPage> {
     final edit = _edit;
     final bool ok;
     if (edit == null) {
-      final created = await c.editor.createNode(
+      ok = await c.editor.createNode(
         d.toSpec(),
         engine: _engine == 'auto' ? null : _engine,
         pick: _pick,
       );
-      ok = created != null;
     } else {
       ok = await c.editor.updateNode(
         edit.detail.node.id,

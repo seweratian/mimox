@@ -396,6 +396,54 @@ jobs:
           fi
           if pgrep -x mimox-svc; then exit 1; fi
 
+  # What no test sees: code nothing uses, files nobody has read, and
+  # features without code or a test (tools/audit.py).
+  audit:
+    name: Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: File ledger and feature table
+        run: |
+          set -o pipefail
+          python3 tools/audit.py files | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/audit.py features | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-go@v5
+        if: ${{ !cancelled() }}
+        with:
+          go-version-file: controlplane/go.mod
+          cache-dependency-path: |
+            controlplane/go.sum
+            core/go.sum
+            tools/goaudit/go.sum
+      - name: Unused Go code
+        if: ${{ !cancelled() }}
+        working-directory: tools/goaudit
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet .
+          go build -o "$RUNNER_TEMP/goaudit" .
+          export CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          status=0
+          for module in controlplane core; do
+            "$RUNNER_TEMP/goaudit" -module "../../$module" -keep ../audit_keep.txt || status=1
+          done
+          exit $status
+      - uses: subosito/flutter-action@v2
+        if: ${{ !cancelled() }}
+        with:
+          channel: stable
+          cache: true
+      - name: Unused Dart code
+        if: ${{ !cancelled() }}
+        run: |
+          flutter pub get
+          cd tools/dartaudit
+          dart pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed bin
+          dart analyze --fatal-infos
+          dart run bin/dartaudit.dart ../.. ../audit_keep.txt
+
   android-kotlin:
     name: Android Kotlin Compile
     runs-on: ubuntu-latest
@@ -424,3 +472,5 @@ jobs:
       - name: Android JVM unit tests
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Unused Kotlin code
+        run: python3 tools/kotlin_audit.py build/app/tmp/kotlin-classes/debug tools/audit_keep.txt

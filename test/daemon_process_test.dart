@@ -97,7 +97,7 @@ void main() {
     'a failed stop still asks the daemon to shut down and waits for it',
     () async {
       final client = (await DaemonClient.discover(dir.path))!;
-      final daemon = DaemonProcess.owning(dir.path, client, process);
+      final daemon = DaemonProcess.owning(client, process);
       await daemon.shutdown();
 
       expect(calls, contains('/v1/session/submit'));
@@ -118,7 +118,7 @@ void main() {
     DaemonProcess.exitGrace = const Duration(milliseconds: 200);
     addTearDown(() => DaemonProcess.exitGrace = grace);
     final client = (await DaemonClient.discover(dir.path))!;
-    final daemon = DaemonProcess.owning(dir.path, client, process);
+    final daemon = DaemonProcess.owning(client, process);
     await daemon.shutdown();
     expect(calls.last, '/v1/daemon/shutdown');
     expect(process.signals.last, ProcessSignal.sigkill);

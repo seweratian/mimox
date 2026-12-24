@@ -64,7 +64,6 @@ class NodeLocation {
     this.lat = 0,
     this.lon = 0,
     this.source = 'geoip',
-    this.cached = false,
     this.checkedAt,
     this.stale = false,
   });
@@ -76,7 +75,6 @@ class NodeLocation {
     lat: (j['lat'] as num?)?.toDouble() ?? 0,
     lon: (j['lon'] as num?)?.toDouble() ?? 0,
     source: j['source'] == null ? 'geoip' : _string(j['source']),
-    cached: j['cached'] == true,
     checkedAt: _optInt(j['checkedAt'], 'checkedAt'),
     stale: j['stale'] == true,
   );
@@ -92,7 +90,6 @@ class NodeLocation {
   final String city;
   final double lat, lon;
   final String source;
-  final bool cached;
 
   /// When it was looked up, unix ms; null in the reply to a new GeoIP lookup.
   final int? checkedAt;

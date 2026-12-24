@@ -1,0 +1,23 @@
+# Declarations the audits report as unused and why they stay. One per line:
+# <name as the audit prints it> <reason>. An entry that no longer applies
+# fails the audit too.
+
+controlplane/adapter/androidhost.GrantUnknown the host's first answer; named so the three states read together
+controlplane/adapter/capture.TypeNone Windows registry type 0; named beside the types it is told apart from
+controlplane/adapter/openwrt.peerUID stub: the helper only runs on Linux, but the package builds everywhere
+controlplane/session.ResourceStarting state the Android host reports; the coordinator treats it as not settled
+controlplane/session.ResourceStopping state the Android host reports; the coordinator treats it as not settled
+core/engine.UpdateSystemDNS stub: only the Android build changes the system resolver
+
+android#host.ControlPlaneBridge.Host.hostCall called from C (jni_bridge.c)
+android#host.ApiException.code the refusal's stable name; SessionApiTest checks it
+android#core.NetworkCallbackSlot.getRegistered lets NetworkCallbackSlotTest see a leaked callback
+android#host.FdRelease.epoch evidence of who closed a TUN descriptor, for the host tests
+android#host.FdRelease.error evidence of who closed a TUN descriptor, for the host tests
+android#host.FdRelease.fd evidence of who closed a TUN descriptor, for the host tests
+android#host.FdRelease.instance evidence of who closed a TUN descriptor, for the host tests
+android#host.FdRelease.path evidence of who closed a TUN descriptor, for the host tests
+android#host.TunLease.getClosed evidence of who closed a TUN descriptor, for the host tests
+android#host.TunLease.getOwnedByNative evidence of who closed a TUN descriptor, for the host tests
+android#host.VpnGate.getPendingLeases evidence of who closed a TUN descriptor, for the host tests
+android#host.VpnGate.getReleases evidence of who closed a TUN descriptor, for the host tests

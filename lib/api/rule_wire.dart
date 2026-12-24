@@ -68,7 +68,6 @@ class CatalogRule {
 class ImportAddition {
   ImportAddition.fromJson(Map<String, dynamic> j)
     : id = _ruleId(j['id']),
-      profileId = _ruleId(j['profileId']),
       group = _string(j['groupName']),
       position = _string(j['position']),
       orphaned = j['orphaned'] == true {
@@ -76,7 +75,7 @@ class ImportAddition {
     kind = ref.key;
     value = kind == 'node' ? _ruleId(ref.value) : _string(ref.value);
   }
-  final String id, profileId, group, position;
+  final String id, group, position;
   final bool orphaned;
   late final String kind, value;
 }

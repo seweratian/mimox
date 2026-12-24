@@ -133,11 +133,11 @@ class HostContractTest {
 
     @Test
     fun idleOnlyWhenAllThreeResourcesAreConfirmedOff() {
-        assertTrue(HostState.IDLE.allStopped)
+        assertTrue(IDLE_HOST.allStopped)
         val partial = listOf(
-            HostState.IDLE.copy(vpnInterface = ResourceState.ON),
-            HostState.IDLE.copy(foregroundService = ResourceState.STOPPING),
-            HostState.IDLE.copy(core = ResourceState.UNKNOWN),
+            IDLE_HOST.copy(vpnInterface = ResourceState.ON),
+            IDLE_HOST.copy(foregroundService = ResourceState.STOPPING),
+            IDLE_HOST.copy(core = ResourceState.UNKNOWN),
         )
         partial.forEach { assertFalse(it.toString(), it.allStopped) }
     }
@@ -155,7 +155,7 @@ class HostContractTest {
 
     @Test
     fun hostCallsMapRefusalsAndFailuresToStructuredErrors() {
-        assertEquals("{\"state\":${HostState.IDLE.toJson()}}", HostCalls.dispatch(RefusingHost, "observe", "{}"))
+        assertEquals("{\"state\":${IDLE_HOST.toJson()}}", HostCalls.dispatch(RefusingHost, "observe", "{}"))
         assertEquals("{}", HostCalls.dispatch(RefusingHost, "stop", "{}"))
         assertTrue(HostCalls.dispatch(RefusingHost, "start", "{}").contains("\"code\":\"NotWired\""))
         assertTrue(HostCalls.dispatch(RefusingHost, "reboot", "{}").contains("\"code\":\"UnknownOperation\""))
@@ -177,6 +177,9 @@ class HostContractTest {
     }
 }
 
+internal val IDLE_HOST =
+    HostState(VpnGrant.UNKNOWN, null, ResourceState.OFF, ResourceState.OFF, ResourceState.OFF)
+
 internal val HostState.allStopped: Boolean
     get() = vpnInterface == ResourceState.OFF &&
         foregroundService == ResourceState.OFF &&
@@ -192,5 +195,5 @@ private object RefusingHost : HostDelegate {
     override fun validate(request: String) = refuse()
     override fun start(request: String) = refuse()
     override fun stop() = Unit
-    override fun observe() = HostState.IDLE
+    override fun observe() = IDLE_HOST
 }

@@ -139,11 +139,8 @@ void main() {
         'DIRECT',
         'tail',
       );
-      expect((await api.additions(profile.id)).single.value, 'DIRECT');
-      expect(
-        (await api.profileDetail(profile.id)).additions.single.id,
-        member.id,
-      );
+      final added = (await api.additions(profile.id)).single;
+      expect((added.id, added.value), (member.id, 'DIRECT'));
       await api.removeMember(member.id);
       expect(await api.additions(profile.id), isEmpty);
 
