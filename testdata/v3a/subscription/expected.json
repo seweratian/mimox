@@ -378,6 +378,7 @@
       ],
       "selections": {
         "Fallback": "DIRECT",
+        "GLOBAL": "Main",
         "Main": "duplicate ②"
       },
       "unbound": [],

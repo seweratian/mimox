@@ -339,7 +339,9 @@
         "RULE-SET,borrowed,Follow",
         "MATCH,Main"
       ],
-      "selections": {},
+      "selections": {
+        "GLOBAL": "Main"
+      },
       "unbound": [],
       "warnings": [
         {

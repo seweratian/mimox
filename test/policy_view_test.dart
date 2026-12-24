@@ -145,12 +145,23 @@ void main() {
       expect(c.homeMembers, ['us', 'vir jp']);
       expect(c.homeLeaves, ['us', 'vir jp']);
 
-      // Global mode operates Mihomo's real GLOBAL group directly.
+      // Global mode operates Mihomo's real GLOBAL group directly, and says
+      // so when its exit is DIRECT.
       c.settings = ManagedSettings({'mode': 'global'});
       expect(c.primaryGroup?.name, 'GLOBAL');
       expect(c.homeMembers, ['DIRECT', 'us', 'vir jp', 'Main', 'Domestic']);
       expect(c.homeLeaves, ['us', 'vir jp']);
       expect(c.exitNode, 'vir jp');
+      expect(c.isDirect, isFalse);
+      c.liveGroups = LiveGroups([
+        group('GLOBAL', 'DIRECT', ['DIRECT', 'Main']),
+        group('Main', 'vir jp', ['us', 'vir jp']),
+      ]);
+      expect(c.exitNode, isNull);
+      expect(c.homePlaceholder, tr('直连 · 不经过节点'));
+      // In rule mode a group on DIRECT is only one of several exits.
+      c.settings = ManagedSettings({'mode': 'rule'});
+      expect(c.isDirect, isFalse);
     },
   );
   test('load balancing members are on the globe but not selectable', () {

@@ -24,8 +24,9 @@ func readJSON(t *testing.T, path string, into any) {
 	}
 }
 
-// The goldens are the Dart compiler's output, but for one: a library that runs
-// one own node alone also names that node as the exit.
+// The goldens are the Dart compiler's output, but for the exits: a library
+// that runs one own node alone names that node, and GLOBAL leads to the
+// primary group until the user chooses.
 func TestRecordedCompiles(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata", "v3a")
 	dirs, err := os.ReadDir(root)

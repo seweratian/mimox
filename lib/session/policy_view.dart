@@ -283,8 +283,10 @@ extension PolicyView on AppController {
     if (name != null && chosenNode != name) await selectLeaf(name);
   }
 
-  /// Direct mode: the groups keep their choices but carry no traffic.
-  bool get isDirect => runMode == 'direct';
+  /// No traffic takes a node: direct mode, where the groups keep their
+  /// choices but carry nothing, or global mode with DIRECT as its exit.
+  bool get isDirect =>
+      runMode == 'direct' || runMode == 'global' && chosenNode == 'DIRECT';
 
   /// The node in use: [chosenNode], or null in direct mode.
   String? get exitNode => isDirect ? null : chosenNode;

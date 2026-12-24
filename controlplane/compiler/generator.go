@@ -458,6 +458,23 @@ func (r Result) globalMembers() []string {
 	return append(members, r.Groups...)
 }
 
+// defaultGlobal makes the GLOBAL mihomo adds lead where the rules' own
+// traffic goes while the user has chosen nothing there: to the primary
+// group, or without one to the target of MATCH. Mihomo's default is its first
+// member, DIRECT, so global mode would connect and proxy nothing.
+func (r Result) defaultGlobal() {
+	if _, chosen := r.Selections["GLOBAL"]; chosen || slices.Contains(r.Groups, "GLOBAL") {
+		return
+	}
+	exit := r.ControlGroup()
+	if exit == "" {
+		exit = matchTarget(r.Rules)
+	}
+	if slices.Contains(r.Groups, exit) || slices.Contains(r.Nodes, exit) {
+		r.Selections["GLOBAL"] = SelectionIntent{Member: exit}
+	}
+}
+
 // PolicyGroups projects the compiled groups, including templates and borrowed
 // groups. Dynamic providers may add members once the engine starts.
 func (r Result) PolicyGroups() []PolicyGroup {

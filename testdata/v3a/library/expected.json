@@ -296,7 +296,9 @@
       "rules": [
         "MATCH,节点选择"
       ],
-      "selections": {},
+      "selections": {
+        "GLOBAL": "节点选择"
+      },
       "unbound": [],
       "warnings": []
     },
