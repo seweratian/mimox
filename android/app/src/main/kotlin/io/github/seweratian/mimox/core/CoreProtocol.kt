@@ -20,7 +20,7 @@ object CoreProtocol {
     const val ACTION_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.START_CONTROL_PLANE"
     const val ACTION_VPN_GRANTED = "io.github.seweratian.mimox.core.VPN_GRANTED"
     const val ACTION_STOP_CONTROL_PLANE = "io.github.seweratian.mimox.core.STOP_CONTROL_PLANE"
-    // Tile / card / boot -> service: connect with the profile the last session ran.
+    // Tile / card -> service: connect with the profile the last session ran.
     const val ACTION_CONNECT = "io.github.seweratian.mimox.core.CONNECT"
 
     // Messenger requests: control plane lifecycle & consent (UI -> :core over ACTION_BIND_STATE): reply what+100 with {req_id, error?}

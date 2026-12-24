@@ -18,6 +18,7 @@ class _Api implements DaemonApi {
   set catalogEpoch(String? value) {}
 
   final seen = <String>[];
+  bool refuse = false;
   @override
   Future<List<CatalogRule>> rules(RuleSet set, {String? profileId}) async => [
     const CatalogRule(id: '1', raw: 'MATCH,DIRECT'),
@@ -28,6 +29,7 @@ class _Api implements DaemonApi {
     CatalogRule rule, {
     bool? active,
   }) async {
+    if (refuse) throw ApiException(400, 'InvalidRequest', 'bad rule');
     seen.add('${rule.raw} $active');
     return rule;
   }
@@ -117,29 +119,7 @@ void main() {
       });
   });
   tearDown(() => c.dispose());
-  test('rule boundaries and folder patterns', () {
-    // The form only, as the daemon checks it; meaning is the engine's.
-    for (final raw in [
-      '',
-      'NETWORK',
-      'MATCH,',
-      'MATCH,a,b',
-      'DOMAIN,,DIRECT',
-      'DOMAIN,x',
-      'A\nB,x,DIRECT',
-    ]) {
-      expect(validRuleText(raw), isFalse, reason: raw);
-    }
-    for (final raw in [
-      'MATCH,DIRECT',
-      'NETWORK,udp,DIRECT',
-      'DST-PORT,65536,DIRECT',
-      'NEW-TYPE,x,DIRECT',
-      'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
-      'AND,((NETWORK,tcp),(DOMAIN,test)),DIRECT',
-    ]) {
-      expect(validRuleText(raw), isTrue, reason: raw);
-    }
+  test('folder patterns and rule ids', () {
     expect(folderPattern(r'C:\Games\'), r'C:\Games\*');
     expect(
       () => CatalogRule.read(RuleSet.user, {'id': '-1'}),
@@ -188,6 +168,24 @@ void main() {
     await t.tap(find.byKey(const Key('save-rule')));
     await t.pumpAndSettle();
     expect(api.seen.last, 'DOMAIN-SUFFIX,example.com,DIRECT null');
+  });
+  testWidgets('a refused rule stays in the editor to be corrected', (t) async {
+    await t.pumpWidget(app(RulesPage(c)));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('add-rule')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextFormField), 'a,b');
+    api.refuse = true;
+    await t.tap(find.byKey(const Key('save-rule')));
+    await t.pumpAndSettle();
+    expect(find.text('输入参数有误，请检查后重试。'), findsOneWidget);
+    expect(find.text('a,b'), findsOneWidget);
+    api.refuse = false;
+    await t.enterText(find.byType(TextFormField), 'example.com');
+    await t.tap(find.byKey(const Key('save-rule')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('save-rule')), findsNothing);
+    expect(api.seen.single, 'DOMAIN-SUFFIX,example.com,DIRECT null');
   });
   testWidgets('operator sees process rules without edit controls', (t) async {
     final operator = AppController(api, remote: true)

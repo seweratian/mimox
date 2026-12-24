@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -558,14 +559,11 @@ func uninstall() error {
 // install folder (relative paths); uninstalling removes exactly those.
 const manifestName = ".mimox-files"
 
-// legacyFiles: what a MimoX install contained before the list existed, plus
-// the executables (mimoxd, mimoxctl and the stock mihomo) by name, so no
-// folder without a list keeps them behind.
-var legacyFiles = []string{
-	"mimox.exe", "mimox-core.exe", "mimox-svc.exe", "xray.exe", "uninstall.exe", "native_assets.json",
-	"mimoxd.exe", "mimoxctl.exe", "mihomo.exe",
-	"flutter_windows.dll", "sqlite3.dll", "cnativeapi.dll", "dartjni.dll",
-	"dynamic_color_plugin.dll", "file_selector_windows_plugin.dll",
+// programFiles are MimoX's own programs and libraries by name, for an
+// install folder that lost its list.
+var programFiles = []string{
+	"mimox.exe", "mimoxd.exe", "mimoxctl.exe", "mimox-svc.exe", "mihomo.exe", "xray.exe", "uninstall.exe",
+	"flutter_windows.dll", "cnativeapi.dll", "dartjni.dll",
 }
 
 // installedFiles returns the files to remove (relative to dir), or false
@@ -585,7 +583,7 @@ func installedFiles(dir string) ([]string, bool) {
 		return nil, false
 	}
 	// No manifest can identify the owner of arbitrary data files or DLLs.
-	return append([]string(nil), legacyFiles...), true
+	return slices.Clone(programFiles), true
 }
 
 func safeRel(p string) bool {

@@ -37,7 +37,7 @@ const redacted = "<redacted>"
 
 // The credential keys a proxy, provider or controller definition can carry,
 // in mihomo, Xray and sing-box spelling.
-const secretKeys = `password|passwd|passphrase|private-key-passphrase|pass|psk|pre-shared-key|private-key|privatekey|secret|token|auth|auth-str|auth_str|obfs-password|uuid`
+const secretKeys = `password|passwd|pwd|passphrase|private-key-passphrase|pass|psk|pre-shared-key|presharedkey|private-key|privatekey|secret|token|api-key|cookie|auth|auth-str|auth_str|obfs-password|uuid`
 
 var (
 	privateKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)`)
@@ -50,23 +50,28 @@ var (
 	linkPath = regexp.MustCompile(`(?i)\b(https?://[^/?#\s"'<>]+)[/?#][^\s"'<>]+`)
 	// scheme://userinfo@ — user:pass, or a share link's UUID or password.
 	userinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/?#@\s"'<>]+@`)
+	// A share link that is one base64 blob (vmess://, ss://) holds the whole
+	// node; a blob before an @ is userinfo, above.
+	linkBlob = regexp.MustCompile(`(?i)\b((?:vmess|ssr?)://)[A-Za-z0-9+/_=-]{16,}`)
 	// A subscription or provider URL's auth query parameter.
-	queryAuth = regexp.MustCompile(`(?i)([?&](?:token|access_token|auth|key|apikey|api_key|secret|password|passwd|pass|sig|signature|uuid|sid|code)=)[^&#\s"'<>]+`)
+	queryAuth = regexp.MustCompile(`(?i)([?&](?:token|access_token|auth|key|apikey|api_key|secret|password|passwd|pwd|pass|sig|signature|uuid|sid|code)=)[^&#\s"'<>]+`)
 	// key: value, key=value, "key":"value" in YAML, JSON or Go's %v.
 	secretField = regexp.MustCompile(`(?i)((?:^|[\s{,;(\[])["']?(?:` + secretKeys + `)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}\])"'&]+)`)
 )
 
 // SanitizeEngineMessage takes out the six kinds of credential an engine
 // message can echo: UUIDs, password fields, Token/Bearer values, URL
-// credentials (user:pass@), private keys and a subscription link's path and
-// query, where its token sits. Everything else — the stage, the index, the type, the host — is
-// left as the engine wrote it. Running it twice changes nothing.
+// credentials (user:pass@, a base64 share link), private keys and a
+// subscription link's path and query, where its token sits. Everything else
+// — the stage, the index, the type, the host — is left as the engine wrote
+// it. Running it twice changes nothing.
 func SanitizeEngineMessage(raw string) string {
 	s := privateKey.ReplaceAllString(raw, "<private-key>")
 	s = authHeader.ReplaceAllString(s, "${1}"+redacted)
 	s = bearer.ReplaceAllString(s, "${1} "+redacted)
 	s = linkPath.ReplaceAllString(s, "${1}/"+redacted)
 	s = userinfo.ReplaceAllString(s, "${1}"+redacted+"@")
+	s = linkBlob.ReplaceAllString(s, "${1}"+redacted)
 	s = queryAuth.ReplaceAllString(s, "${1}"+redacted)
 	s = secretField.ReplaceAllStringFunc(s, func(m string) string {
 		parts := secretField.FindStringSubmatch(m)

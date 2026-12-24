@@ -115,7 +115,7 @@ func TestWriteSelection(t *testing.T) {
 	if err := setSelection(t, s, profile, "Main", &Selection{Member: Member{Node: &foreign}}); !errors.Is(err, ErrInvalidEdit) {
 		t.Fatalf("foreign node = %v", err)
 	}
-	if err := setSelection(t, s, profile+100, "Main", direct); !errors.Is(err, sql.ErrNoRows) {
+	if err := setSelection(t, s, profile+100, "Main", direct); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing profile = %v", err)
 	}
 	epoch, _ := s.Epoch(ctx)

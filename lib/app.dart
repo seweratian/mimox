@@ -404,12 +404,9 @@ class _MimoAppState extends State<MimoApp> {
     }
   }
 
-  Future<void> _onCloseToTrayChanged(bool value) async {
-    _controller?.setCloseToTray(value);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_closeToTrayPrefKey, value);
-    } catch (_) {}
+  Future<void> _saveCloseToTray(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_closeToTrayPrefKey, value);
   }
 
   Future<void> _release() async {
@@ -523,7 +520,7 @@ class _MimoAppState extends State<MimoApp> {
                 child: HomeShell(
                   controller: _remoteController ?? controller,
                   showCloseToTray: !widget.attachOnly && DesktopShell.supported,
-                  onCloseToTrayChanged: _onCloseToTrayChanged,
+                  onCloseToTrayChanged: _saveCloseToTray,
                   remoteTargets: targets,
                   prefs: prefs,
                 ),

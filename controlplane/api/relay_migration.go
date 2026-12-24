@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -112,7 +111,7 @@ func (s *Server) migrateRelays(w http.ResponseWriter, ctx context.Context, id ID
 	}
 	source, name, err := s.store.SourceText(ctx, int64(id))
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, catalog.ErrNotFound):
 		fail(w, http.StatusNotFound, "NotFound", "no such subscription or local profile")
 		return compiler.RelayMigration{}, "", false
 	case errors.Is(err, catalog.ErrNoSource):

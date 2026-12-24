@@ -4,7 +4,6 @@ package scheduler
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -68,7 +67,7 @@ func (s *Scheduler) pass(ctx context.Context, now time.Time) {
 }
 
 func expected(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrNoRows) ||
+	return errors.Is(err, context.Canceled) || errors.Is(err, catalog.ErrNotFound) ||
 		errors.Is(err, catalog.ErrRefreshNotDue) || errors.Is(err, catalog.ErrSuperseded) ||
 		(errors.Is(err, catalog.ErrSourceChanged) && !errors.Is(err, catalog.ErrRefreshProxyChanged)) ||
 		errors.Is(err, catalog.ErrRevisionConflict)

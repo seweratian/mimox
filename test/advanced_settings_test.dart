@@ -186,18 +186,6 @@ void main() {
     expect(c.probes.delays.length, 4);
     expect(c.probes.testing, isEmpty);
   });
-  test('clipboard masks credentials, tokens and share URIs', () {
-    for (final text in [
-      'https://hidden@host',
-      'ss://hidden',
-      'vmess://hidden',
-      '?token=hidden',
-      'Authorization: Bearer hidden',
-      'password=hidden',
-    ]) {
-      expect(redactLog(text), isNot(contains('hidden')));
-    }
-  });
   testWidgets('advanced flag clears without dropping unrelated keys', (
     t,
   ) async {

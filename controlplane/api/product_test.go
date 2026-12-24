@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -265,7 +266,7 @@ func TestStaleNodeActions(t *testing.T) {
 	post("archive", "41", 200)
 	post("archive", "41", 404)
 	post("delete", "43", 200)
-	if _, err := store.Node(ctx, 43); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := store.Node(ctx, 43); !errors.Is(err, catalog.ErrNotFound) {
 		t.Fatalf("deleted node: %v", err)
 	}
 	if err := store.DeleteProfile(ctx, 40); err != nil {

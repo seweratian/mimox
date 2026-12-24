@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
@@ -172,7 +170,7 @@ class _RulesState extends State<RulesPage> {
   }
 
   Future<void> edit([CatalogRule? row]) async {
-    final result = await showDialog<CatalogRule>(
+    final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _RuleEditor(
         process: process,
@@ -185,14 +183,19 @@ class _RulesState extends State<RulesPage> {
               profileId: global ? null : profile?.id,
               position: position,
             ),
+        save: (rule) async {
+          if (await c.editor.saveRules(widget.set, [rule]) == 0) {
+            return c.displayError ?? tr('保存规则失败');
+          }
+          if (!process) {
+            global = rule.profileId == null;
+            position = rule.position;
+          }
+          return null;
+        },
       ),
     );
-    if (result == null || !mounted) return;
-    if (!process) {
-      global = result.profileId == null;
-      position = result.position;
-    }
-    await write(() => c.editor.saveRules(widget.set, [result]));
+    if (saved == true && mounted) await load();
   }
 
   Future<void> pick(BuildContext from) async {
@@ -459,12 +462,16 @@ class _RuleEditor extends StatefulWidget {
     required this.profile,
     required this.groups,
     required this.rule,
+    required this.save,
   });
   final bool process;
   final bool allowProcessTypes;
   final Profile? profile;
   final List<String> groups;
   final CatalogRule rule;
+
+  /// Saves the rule; the daemon's reason when it was refused, else null.
+  final Future<String?> Function(CatalogRule rule) save;
   @override
   State<_RuleEditor> createState() => _EditorState();
 }
@@ -479,7 +486,8 @@ class _EditorState extends State<_RuleEditor> {
       raw = r.raw;
   late bool children = r.children, global = r.profileId == null;
   List<String> get groups => widget.groups;
-  bool error = false;
+  bool saving = false;
+  String? error;
   static const types = [
     'DOMAIN-SUFFIX',
     'DOMAIN',
@@ -543,7 +551,7 @@ class _EditorState extends State<_RuleEditor> {
     decoration: InputDecoration(labelText: label, hintText: hint),
     onChanged: change,
   );
-  void save() {
+  Future<void> save() async {
     final text = custom
         ? raw.trim()
         : [
@@ -552,28 +560,17 @@ class _EditorState extends State<_RuleEditor> {
             target,
             if (resolve && type != 'MATCH') 'no-resolve',
           ].join(',');
-    final bad = widget.process
-        ? (pattern.trim().isEmpty ||
-              utf8.encode(pattern.trim()).length > 512 ||
-              utf8.encode(name).length > 512 ||
-              RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
-                  .hasMatch(name + pattern) ||
-              RegExp(r'''[,"'\x00-\x1f\x7f]''').hasMatch(pattern))
-        : (!global && widget.profile == null || !validRuleText(text));
-    if (bad) {
-      setState(() => error = true);
-      return;
-    }
-    Navigator.pop(
-      context,
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    final failure = await widget.save(
       CatalogRule(
         id: r.id,
         enabled: r.enabled,
-        profileId: widget.process
+        profileId: widget.process || global
             ? null
-            : global
-            ? null
-            : widget.profile?.id,
+            : widget.profile?.id ?? r.profileId,
         raw: text,
         position: position,
         name: name.trim(),
@@ -583,6 +580,12 @@ class _EditorState extends State<_RuleEditor> {
         children: children,
       ),
     );
+    if (!mounted) return;
+    if (failure == null) return Navigator.pop(context, true);
+    setState(() {
+      saving = false;
+      error = failure;
+    });
   }
 
   @override
@@ -623,7 +626,7 @@ class _EditorState extends State<_RuleEditor> {
                   final option = fields.last == 'no-resolve';
                   if (!types.contains(fields.first) ||
                       fields.length != (match ? 2 : 3) + (option ? 1 : 0)) {
-                    error = true;
+                    error = tr('这条规则只能用原始文本编辑');
                     return;
                   }
                   type = fields.first;
@@ -631,7 +634,7 @@ class _EditorState extends State<_RuleEditor> {
                   target = fields[match ? 1 : 2];
                   resolve = option;
                 }
-                error = false;
+                error = null;
                 custom = v;
                 if (v) {
                   raw = [
@@ -699,11 +702,9 @@ class _EditorState extends State<_RuleEditor> {
                   : (v) => setState(() => global = v),
             ),
           ],
-          if (error)
+          if (error case final reason?)
             Text(
-              widget.process
-                  ? tr('请检查匹配内容、长度和目标策略组')
-                  : tr('请检查规则格式，端口范围为 1–65535'),
+              reason,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
         ],
@@ -716,25 +717,9 @@ class _EditorState extends State<_RuleEditor> {
       ),
       FilledButton(
         key: const Key('save-rule'),
-        onPressed: save,
+        onPressed: saving ? null : save,
         child: Text(tr('保存')),
       ),
     ],
   );
-}
-
-/// The form of a hand-written rule, as the daemon checks it: one line, a
-/// type, a payload unless MATCH, and a target, with trailing `no-resolve` /
-/// `src` options. What the type, payload and target mean is the engine's to
-/// check when the profile is deployed.
-bool validRuleText(String raw) {
-  if (RegExp(r'[\x00-\x1f\x7f\u2028\u2029]').hasMatch(raw)) return false;
-  final parts = raw.trim().split(',');
-  while (parts.length > 2 &&
-      const ['no-resolve', 'src'].contains(parts.last.trim())) {
-    parts.removeLast();
-  }
-  if (parts.any((p) => p.trim().isEmpty)) return false;
-  if (parts.first.trim().toUpperCase() == 'MATCH') return parts.length == 2;
-  return parts.length >= 3;
 }

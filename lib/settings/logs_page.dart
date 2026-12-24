@@ -8,46 +8,8 @@ import '../session/controller.dart';
 import '../ui/common.dart';
 import '../ui/desktop_visibility.dart';
 
-String redactLog(String s) {
-  var out = s;
-  // user-info in URLs
-  out = out.replaceAllMapped(
-    RegExp(r'(://)([^@/?#\s]+)@'),
-    (m) => '${m[1]}***@',
-  );
-  // sensitive query or semicolon-separated plugin parameters
-  out = out.replaceAllMapped(
-    RegExp(
-      r'([?&;](?:token|key|password|pass|pwd|auth|uuid|id|pbk|sid|obfs-password|presharedkey|pre-shared-key|privatekey|private-key|secret|sub|u)=)[^&#;\s]*',
-      caseSensitive: false,
-    ),
-    (m) => '${m[1]}***',
-  );
-  // vmess://<base64 json> (even embedded or multi-line)
-  out = out.replaceAllMapped(
-    RegExp(r'(vmess://)[^\s#]+', caseSensitive: false),
-    (m) => '${m[1]}***',
-  );
-  // legacy ss://<base64> (no @)
-  out = out.replaceAllMapped(
-    RegExp(r'(ss://)([^@/?#\s]+)(?=$|[\s#])', caseSensitive: false),
-    (m) => '${m[1]}***',
-  );
-  out = out.replaceAllMapped(
-    RegExp(r'(?:bearer|basic)\s+\S+', caseSensitive: false),
-    (_) => '***',
-  );
-  return out.replaceAllMapped(
-    RegExp(
-      r'((?:password|passwd|uuid|token|secret|authorization|private-key|api-key|cookie)["\s]*[:=]\s*)[^\r\n]+',
-      caseSensitive: false,
-    ),
-    (m) => '${m[1]}***',
-  );
-}
-
-/// Live core log with level filter, search, pause; copying /
-/// exporting redacts credentials and query secrets.
+/// Live core log with level filter, search, pause and copying. The daemon
+/// takes the credentials out of every line before it sends one.
 class LogsPage extends StatefulWidget {
   const LogsPage(this.c, {super.key});
   final AppController c;
@@ -143,7 +105,7 @@ class _LogsPageState extends State<LogsPage> {
 
   String _export(List<LogLine> lines) => [
     for (final l in lines)
-      '${l.time.toIso8601String()} [${l.level}] ${redactLog(l.payload)}',
+      '${l.time.toIso8601String()} [${l.level}] ${l.payload}',
   ].join('\n');
 
   @override

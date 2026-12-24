@@ -59,7 +59,7 @@ internal class SessionCard(
     @Volatile private var steps = false
     private var ticks = 0
 
-    /** [busy] while a connect from a tile, the card or boot is under way. Throws when refused. */
+    /** [busy] while a connect from a tile or the card is under way. Throws when refused. */
     fun enterForeground(busy: Boolean = false) {
         check(!fence.destroyed) { DESTROYED }
         ensureNotificationChannels(service)

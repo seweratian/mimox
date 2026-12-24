@@ -306,7 +306,7 @@ func TestReceiptDurability(t *testing.T) {
 
 	restart := &memoryJournal{state: State{Records: []Record{
 		{Receipt: Receipt{ClientID: "a", RequestID: "1", Command: "select", Status: Accepted}},
-		{Receipt: Receipt{ClientID: "a", RequestID: "2", Command: "select", Status: Succeeded}},
+		{Receipt: Receipt{ClientID: "a", RequestID: "2", Command: "select", Status: Succeeded, Durability: durable}},
 	}, Status: Recovering}}
 	openTx(t, restart, &fakeEngine{}, &fakePersister{})
 	records := restart.state.Records

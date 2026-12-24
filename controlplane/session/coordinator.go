@@ -122,7 +122,7 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 	}
 	c := &Coordinator{storage: storage, driver: driver, capture: captureAdapter, privileged: privilegedAdapter, privilegedPlanner: plan, epoch: epoch, planner: planner, persister: persister, instance: hex.EncodeToString(id[:]), gate: make(chan struct{}, 1)}
 	resanitize(&state)
-	// An early journal carries no resource facts.
+	// A first start has no journal: nothing runs yet.
 	if state.Resources.Core.Observed == "" {
 		state.Resources.Core = coreOff()
 	}
@@ -163,12 +163,6 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 				r.Receipt.Failure = makeFault("Interrupted", "startup", errors.New("operation did not finish in the previous instance"))
 				r.Receipt.RecoveryFailure = state.Fault
 			}
-		}
-	}
-	// Receipts settled before durability was recorded were read back from disk.
-	for i := range state.Records {
-		if r := &state.Records[i].Receipt; r.Status != Accepted && r.Durability == "" {
-			r.Durability = durable
 		}
 	}
 	// Settle every pending choice the catalog can take now; the rest wait

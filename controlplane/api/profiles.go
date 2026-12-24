@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -177,7 +176,7 @@ func (s *Server) refreshProfile(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusConflict, "SourceChanged", "subscription changed during refresh")
 		case errors.Is(err, catalog.ErrRevisionConflict):
 			fail(w, http.StatusConflict, "RevisionConflict", "catalog changed during refresh")
-		case errors.Is(err, sql.ErrNoRows):
+		case errors.Is(err, catalog.ErrNotFound):
 			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")
 		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 			transportError(w, err)
@@ -291,7 +290,7 @@ func (s *Server) compileProfileWith(w http.ResponseWriter, r *http.Request, id I
 	}
 	result, err := s.settings.snapshot().compile(ctx, s.store, int64(id), edit)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, catalog.ErrNotFound) {
 			fail(w, http.StatusNotFound, "NotFound", "profile does not exist")
 			return compiler.Result{}, 0, false
 		}

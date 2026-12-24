@@ -17,7 +17,7 @@ import '../profiles/rules_page.dart';
 import '../session/controller.dart';
 import '../session/ui_prefs.dart';
 import '../ui/adaptive.dart' show LayoutSwitchFade, twoColumns;
-import '../ui/common.dart' show Tag;
+import '../ui/common.dart' show Tag, snack;
 import '../ui/mimo_dropdown.dart';
 import '../ui/palettes.dart';
 import '../ui/segments.dart';
@@ -43,7 +43,7 @@ class SettingsPage extends StatefulWidget {
 
   final AppController c;
   final bool showCloseToTray;
-  final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
+  final Future<void> Function(bool value)? onCloseToTrayChanged;
 
   /// Saved routers: the remote devices card at the bottom, when given.
   final RemoteTargets? remoteTargets;
@@ -211,10 +211,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: Text(tr('关闭窗口时最小化到托盘')),
                   subtitle: Text(tr('开启后点击窗口关闭按钮会隐藏到系统托盘；可在托盘菜单中选择退出')),
                   value: c.closeToTray,
-                  onChanged: (v) {
+                  onChanged: (v) async {
                     c.setCloseToTray(v);
-                    final cb = widget.onCloseToTrayChanged;
-                    if (cb != null) unawaited(Future.value(cb(v)));
+                    try {
+                      await widget.onCloseToTrayChanged?.call(v);
+                    } catch (_) {
+                      if (context.mounted) {
+                        snack(context, tr('设置没有保存，重新启动后会恢复原样'));
+                      }
+                    }
                   },
                 ),
               if (desktop)
