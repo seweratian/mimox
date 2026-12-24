@@ -33,8 +33,10 @@ type Rule struct {
 	Kind    string // name, path, name-wildcard, path-wildcard
 	Pattern string
 	// Action: "core" → handed to the user core; "direct" → left alone;
-	// "reject" → dropped.
+	// "group" → handed to the user core's listener on Port, which leads to
+	// one policy group; "reject" → dropped.
 	Action string
+	Port   int
 }
 
 // selfPrograms are never captured by the process proxy,
@@ -97,6 +99,7 @@ type natEntry struct {
 	Key      FlowKey
 	Port     uint16
 	Owner    Owner
+	CorePort int // the user core's listener; 0 is its main one
 	started  time.Time
 	seen     atomic.Int64
 	tcpState atomic.Int32
@@ -151,7 +154,7 @@ func NewNAT(lo, hi uint16) *NAT {
 
 var ErrNATFull = errors.New("nat: no free port")
 
-func (n *NAT) Alloc(k FlowKey, o Owner) (*natEntry, error) {
+func (n *NAT) Alloc(k FlowKey, o Owner, corePort int) (*natEntry, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if e := n.byKey[k]; e != nil {
@@ -166,7 +169,7 @@ func (n *NAT) Alloc(k FlowKey, o Owner) (*natEntry, error) {
 			n.next = n.lo
 		}
 		if ports[p] == nil {
-			e := &natEntry{Key: k, Port: p, Owner: o, started: time.Now()}
+			e := &natEntry{Key: k, Port: p, Owner: o, CorePort: corePort, started: time.Now()}
 			e.seen.Store(e.started.UnixNano())
 			ports[p] = e
 			n.byKey[k] = e
@@ -378,7 +381,7 @@ func (r *Redirector) Decide(p *Packet, final bool) Action {
 		}
 		return Drop
 	}
-	e, err := r.NAT.Alloc(k, owner)
+	e, err := r.NAT.Alloc(k, owner, rule.Port)
 	if err != nil {
 		// The flow must go through the proxy: with no NAT port left it is
 		// dropped (the app retries), never sent out directly.
@@ -405,12 +408,12 @@ func (r *Redirector) toListener(p *Packet, e *natEntry) {
 }
 
 // Original returns the flow behind a connection the listener accepted from
-// (remote IP, NAT port).
-func (r *Redirector) Original(proto uint8, peer netip.AddrPort) (FlowKey, Owner, bool) {
+// (remote IP, NAT port), or nil.
+func (r *Redirector) Original(proto uint8, peer netip.AddrPort) *natEntry {
 	e := r.NAT.ByPort(proto, peer.Port())
 	if e == nil || e.Key.Remote.Addr() != peer.Addr() {
-		return FlowKey{}, Owner{}, false
+		return nil
 	}
 	e.seen.Store(time.Now().UnixNano())
-	return e.Key, e.Owner, true
+	return e
 }

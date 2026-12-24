@@ -351,10 +351,16 @@ func (s *Settings) PlanPrivileged(ctx context.Context, store *catalog.Store, mod
 
 // captureRule is a stored rule in the capture service's terms.
 func captureRule(r catalog.ProcessRule) session.PrivilegedRule {
-	action := r.Action
-	if action == "follow_rules" {
-		action = "core"
-	}
 	kind := map[string]string{"exe_name": "name", "exe_path": "path", "name_glob": "name-wildcard", "path_glob": "path-wildcard"}[r.MatchKind]
-	return session.PrivilegedRule{Kind: kind, Pattern: r.Pattern, Action: action, Children: r.Children}
+	rule := session.PrivilegedRule{Kind: kind, Pattern: r.Pattern, Action: r.Action, Children: r.Children}
+	switch r.Action {
+	case "follow_rules":
+		rule.Action = "core"
+	case "force_group":
+		rule.Action = "group"
+		if r.TargetProfileID != nil { // nil once that profile is deleted
+			rule.ProfileID, rule.Group = *r.TargetProfileID, *r.TargetGroup
+		}
+	}
+	return rule
 }

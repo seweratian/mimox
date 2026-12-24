@@ -136,6 +136,9 @@ type Candidate struct {
 	// Warnings are choices the compiler could not apply.
 	Warnings []SelectionWarning
 	Identity DeploymentIdentity
+	// ForcedGroups are the policy groups that need a listener of their own,
+	// for the programs forced through them.
+	ForcedGroups []string
 }
 
 // Planner resolves a profile into a fresh candidate. Rollback never calls it.
@@ -164,10 +167,13 @@ type Deployment struct {
 	ReadyProbePort int `json:"readyProbePort,omitempty"`
 	// ProviderCache is the deployment's provider cache generation,
 	// relative to WorkDir; it is committed once the engine is ready.
-	ProviderCache       string         `json:"providerCache,omitempty"`
-	PrivilegedSocksUser string         `json:"privilegedSocksUser,omitempty"`
-	PrivilegedSocksPass string         `json:"privilegedSocksPass,omitempty"`
-	Bindings            map[string]any `json:"bindings"`
+	ProviderCache       string `json:"providerCache,omitempty"`
+	PrivilegedSocksUser string `json:"privilegedSocksUser,omitempty"`
+	PrivilegedSocksPass string `json:"privilegedSocksPass,omitempty"`
+	// GroupPorts are the private listeners whose traffic goes through one
+	// policy group whatever the rules say; they take the same account.
+	GroupPorts map[string]int `json:"groupPorts,omitempty"`
+	Bindings   map[string]any `json:"bindings"`
 	// Selections are the intents the engine confirmed for this deployment.
 	Selections map[string]SelectionIntent `json:"selections"`
 	// SelectionWarnings are what the last activation or provider reconcile
@@ -323,6 +329,9 @@ type Snapshot struct {
 	Fault        *Fault          `json:"fault,omitempty"`
 	Capabilities Capabilities    `json:"capabilities"`
 	Resources    Resources       `json:"resources"`
+	// BlockedPrograms are the patterns of the process rules in use whose
+	// policy group this deployment does not have.
+	BlockedPrograms []string `json:"blockedPrograms,omitempty"`
 }
 
 // Cursor is valid for one running daemon instance and one retained event window.

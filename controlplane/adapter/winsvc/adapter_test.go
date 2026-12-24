@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ type fakeService struct {
 	dialErr  error
 	version  string
 	ndis     bool
+	groups   bool
 	running  bool
 	only     bool
 	proxify  bool
@@ -55,7 +57,7 @@ func (f *fakeService) restartExternally(port int) {
 }
 
 func newFakeService() *fakeService {
-	return &fakeService{version: ProtocolVersion, ndis: true}
+	return &fakeService{version: ProtocolVersion, ndis: true, groups: true}
 }
 
 func (f *fakeService) handle(req Request) Response {
@@ -77,6 +79,7 @@ func (f *fakeService) handle(req Request) Response {
 			Stopped: f.stopped,
 			Version: f.version,
 			Ndis:    f.ndis,
+			Groups:  f.groups,
 		}
 		if f.running || f.proxify {
 			out.RunID, out.CorePort = f.runID, f.corePort
@@ -188,6 +191,47 @@ func newTestAdapter(t *testing.T, svc *fakeService) *Adapter {
 		t.Fatal(err)
 	}
 	return a
+}
+
+// Each forced policy group goes to its own listener; one the deployment does
+// not have refuses the program, and never sends it another way.
+func TestForcedPolicyGroups(t *testing.T) {
+	svc := newFakeService()
+	a := newTestAdapter(t, svc)
+	d := testDeployment("d1")
+	d.ProfileID, d.GroupPorts = 1, map[string]int{"Game": 17900}
+	rule := func(profile int64, group string) session.PrivilegedRule {
+		return session.PrivilegedRule{Kind: "name", Pattern: "g.exe", Action: "group", ProfileID: profile, Group: group}
+	}
+	plain := session.PrivilegedRule{Kind: "name", Pattern: "p.exe", Action: "core"}
+	intent := func(rules ...session.PrivilegedRule) session.PrivilegedIntent {
+		return session.PrivilegedIntent{Mode: session.PrivilegedProxify, Rules: rules}
+	}
+	if fact, err := a.Apply(t.Context(), d, intent(rule(1, "Game"), rule(1, "Gone"), rule(2, "Game"), plain)); err != nil {
+		t.Fatal(fact, err)
+	}
+	var sent []Rule
+	for _, r := range svc.requests {
+		if r.Cmd == "proxify" {
+			sent = r.Tun.Rules
+		}
+	}
+	reject := Rule{Kind: "name", Pattern: "g.exe", Action: "reject"}
+	want := []Rule{{Kind: "name", Pattern: "g.exe", Action: "group", Port: 17900}, reject, reject, {Kind: "name", Pattern: "p.exe", Action: "core"}}
+	if !slices.Equal(sent, want) {
+		t.Fatalf("rules %+v, want %+v", sent, want)
+	}
+
+	// A 3.0.x service cannot: what it runs stops, and the user is told.
+	svc.groups = false
+	fact, err := a.Apply(t.Context(), d, intent(rule(1, "Game")))
+	if err == nil || fact.Reason == nil || fact.Reason.Code != "ServiceOutdated" || svc.proxify {
+		t.Fatalf("outdated service: %+v, %v, still running %v", fact, err, svc.proxify)
+	}
+	// It still takes the rules it knows.
+	if fact, err := a.Apply(t.Context(), d, intent(rule(1, "Gone"), plain)); err != nil {
+		t.Fatal(fact, err)
+	}
 }
 
 func TestCapabilitiesAndErrorClassification(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"net"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/metacubex/mihomo/tunnel/statistic"
@@ -57,6 +58,9 @@ func MihomoConns() []Conn {
 		}
 		if len(i.Chain) > 0 {
 			c.Target = i.Chain[0]
+			if strings.HasPrefix(c.Target, "group-") {
+				c.Target = "core" // through one of its policy groups
+			}
 		}
 		out = append(out, c)
 		return true

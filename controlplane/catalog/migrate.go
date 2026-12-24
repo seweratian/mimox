@@ -19,8 +19,8 @@ const schemaVersion = 7
 var schemaV7 string
 
 // migrateV6 leaves out what schema 6 stored and nothing reads. The process
-// rules that forced a policy group or one protocol, which nothing can run,
-// stay as disabled plain rules the user may enable.
+// rules for one protocol, which nothing can run, stay as disabled rules for
+// both the user may enable.
 //
 //go:embed migrate_v6.sql
 var migrateV6 string

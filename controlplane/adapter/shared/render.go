@@ -35,7 +35,8 @@ type Rendered struct {
 	PrivPort     int
 	PrivUser     string
 	PrivPass     string
-	Probe        int // ready probe listener, desktop and router only
+	GroupPorts   map[string]int // forced policy group -> its listener
+	Probe        int            // ready probe listener, desktop and router only
 	// ProviderCache is this deployment's provider cache generation,
 	// relative to the engine home.
 	ProviderCache string
@@ -139,6 +140,12 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 				return nil, err
 			}
 			r.PrivPort, r.PrivUser, r.PrivPass = port, user, pass
+			r.GroupPorts = map[string]int{}
+			for _, group := range candidate.ForcedGroups {
+				if r.GroupPorts[group], err = r.reserve(ctx, true); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	if r.Secret, err = RandomToken(32); err != nil {
@@ -237,24 +244,24 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 		return nil, err
 	}
 	if r.PrivPort != 0 {
-		// Dedicated authenticated loopback SOCKS5 listener for the Windows
+		// Dedicated authenticated loopback SOCKS5 listeners for the
 		// privileged service (mimox-svc); the unauthenticated mixed-port stays
-		// untouched for desktop system proxy users.
-		privListener := catalog.Config{
-			"name":   "mimox-privileged-socks",
-			"type":   "socks",
-			"listen": Loopback,
-			"port":   r.PrivPort,
-			"udp":    true,
-			"users": []any{
-				catalog.Config{"username": r.PrivUser, "password": r.PrivPass},
-			},
+		// untouched for desktop system proxy users. The engine sends what
+		// arrives at a group's listener through that group, past the rules
+		// and the mode.
+		listener := func(name string, port int) catalog.Config {
+			return catalog.Config{"name": name, "type": "socks", "listen": Loopback, "port": port, "udp": true,
+				"users": []any{catalog.Config{"username": r.PrivUser, "password": r.PrivPass}}}
 		}
-		if existing, ok := config["listeners"].([]any); ok {
-			config["listeners"] = append(existing, privListener)
-		} else {
-			config["listeners"] = []any{privListener}
+		listeners, _ := config["listeners"].([]any)
+		listeners = append(listeners, listener("mimox-privileged-socks", r.PrivPort))
+		for _, group := range candidate.ForcedGroups {
+			port := r.GroupPorts[group]
+			forced := listener("mimox-group-"+strconv.Itoa(port), port)
+			forced["proxy"] = group
+			listeners = append(listeners, forced)
 		}
+		config["listeners"] = listeners
 	}
 	if r.Probe != 0 {
 		token, err := RandomToken(6)

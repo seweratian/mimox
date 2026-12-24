@@ -31,9 +31,7 @@ func portsFree(ctx context.Context, deploy session.Deployment, xray []shared.SOC
 		}
 	}()
 	ports := append(shared.ProxyPorts(deploy), controller)
-	if deploy.PrivilegedSocksPort != 0 {
-		ports = append(ports, deploy.PrivilegedSocksPort)
-	}
+	ports = append(ports, privilegedPorts(deploy)...)
 	if deploy.ReadyProbePort != 0 {
 		ports = append(ports, deploy.ReadyProbePort)
 	}

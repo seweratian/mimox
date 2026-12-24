@@ -88,7 +88,7 @@ func checkUpgraded(t *testing.T, srv *Server, store *catalog.Store) {
 		t.Fatal(rules, err)
 	}
 	for i, want := range []catalog.ProcessRule{
-		{Name: "forced", Action: "follow_rules"}, {Name: "tcp only", Action: "direct"}, {Name: "plain", Action: "follow_rules", Enabled: true, Children: true},
+		{Name: "forced", Action: "force_group", Enabled: true}, {Name: "tcp only", Action: "direct"}, {Name: "plain", Action: "follow_rules", Enabled: true, Children: true},
 	} {
 		if r := rules[i]; r.Name != want.Name || r.Action != want.Action || r.Enabled != want.Enabled || r.Children != want.Children {
 			t.Errorf("process rule %+v, want %+v", r, want)

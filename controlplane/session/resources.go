@@ -64,10 +64,15 @@ type Capabilities struct {
 
 // PrivilegedRule is one structured per-program rule for TUN / process proxy.
 type PrivilegedRule struct {
-	Kind     string `json:"kind"`
-	Pattern  string `json:"pattern"`
+	Kind    string `json:"kind"`
+	Pattern string `json:"pattern"`
+	// Action is core (the engine's own rules), group, direct or reject.
 	Action   string `json:"action"`
 	Children bool   `json:"children,omitempty"`
+	// ProfileID and Group name the policy group of the action group. A
+	// group of the same name in another profile is not the one chosen.
+	ProfileID int64  `json:"profileId,omitempty"`
+	Group     string `json:"group,omitempty"`
 }
 
 // PrivilegedChoice is what a client asks for: the mode, and nothing of how

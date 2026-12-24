@@ -20,9 +20,15 @@ class _Api implements DaemonApi {
   final seen = <String>[];
   bool refuse = false;
   @override
-  Future<List<CatalogRule>> rules(RuleSet set, {String? profileId}) async => [
-    const CatalogRule(id: '1', raw: 'MATCH,DIRECT'),
-  ];
+  Future<List<CatalogRule>> rules(RuleSet set, {String? profileId}) async =>
+      stored;
+  List<CatalogRule> stored = [const CatalogRule(id: '1', raw: 'MATCH,DIRECT')];
+  @override
+  Future<CompilePreview> preview(String profileId) async =>
+      CompilePreview.fromJson({
+        'profileId': profileId,
+        'groups': ['Main', 'Game'],
+      });
   @override
   Future<CatalogRule> saveRule(
     RuleSet set,
@@ -30,7 +36,11 @@ class _Api implements DaemonApi {
     bool? active,
   }) async {
     if (refuse) throw ApiException(400, 'InvalidRequest', 'bad rule');
-    seen.add('${rule.raw} $active');
+    seen.add(
+      set == RuleSet.user
+          ? '${rule.raw} $active'
+          : '${rule.pattern} ${rule.action} ${rule.targetProfileId} ${rule.targetGroup}',
+    );
     return rule;
   }
 
@@ -186,6 +196,76 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('save-rule')), findsNothing);
     expect(api.seen.single, 'DOMAIN-SUFFIX,example.com,DIRECT null');
+  });
+  group('a forced policy group', () {
+    CatalogRule forced(String id, String? profile, String group) => CatalogRule(
+      id: id,
+      pattern: '$id.exe',
+      action: 'force_group',
+      targetProfileId: profile,
+      targetGroup: group,
+    );
+    setUp(() async {
+      c
+        ..hello = DaemonHello.fromJson({
+          'operations': [
+            'apps.scan',
+            'compile.preview',
+            'proxifierRule.list',
+            'proxifierRule.upsert',
+          ],
+        })
+        ..profiles = [(await api.profileDetail('1')).profile]
+        ..selectedProfileId = '1';
+    });
+    testWidgets('is marked and picked again when this profile lacks it', (
+      t,
+    ) async {
+      api.stored = [
+        forced('2', '1', 'Game'),
+        forced('3', '1', 'Gone'),
+        forced('4', '9', 'Game'), // the same name in another profile
+        forced('5', null, 'Game'), // its profile was deleted
+      ];
+      await t.pumpWidget(app(RulesPage(c, set: RuleSet.process)));
+      await t.pumpAndSettle();
+      expect(find.text('强制走「Game」'), findsOneWidget);
+      expect(find.textContaining('不在当前配置'), findsNWidgets(3));
+      await t.tap(find.text('4.exe'));
+      await t.pumpAndSettle();
+      FilledButton save() => t.widget(find.byKey(const Key('save-rule')));
+      expect(save().onPressed, isNull);
+      await t.tap(find.byKey(const Key('forced-group')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Game').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('save-rule')));
+      await t.pumpAndSettle();
+      expect(api.seen.last, '4.exe force_group 1 Game');
+    });
+    testWidgets('is one choice for the picked programs', (t) async {
+      api.stored = [];
+      await t.pumpWidget(app(RulesPage(c, set: RuleSet.process)));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('add-rule')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Sample').first);
+      await t.pumpAndSettle();
+      await t.tap(find.byType(FilledButton).last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('强制走指定策略组'));
+      await t.pumpAndSettle();
+      FilledButton add() => t.widget(find.byKey(const Key('add-programs')));
+      expect(add().onPressed, isNull);
+      await t.tap(find.byKey(const Key('forced-group')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Main').last);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const Key('add-programs')));
+      await t.tap(find.byKey(const Key('add-programs')));
+      await t.pumpAndSettle();
+      expect(api.seen.last, endsWith('force_group 1 Main'));
+    });
   });
   testWidgets('operator sees process rules without edit controls', (t) async {
     final operator = AppController(api, remote: true)

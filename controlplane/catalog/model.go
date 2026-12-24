@@ -146,6 +146,10 @@ type ProcessRule struct {
 	ID                               int64
 	Name, MatchKind, Pattern, Action string
 	Children, Enabled                bool
+	// The policy group of the action force_group and the profile it is of;
+	// the profile is nil once deleted.
+	TargetProfileID *int64
+	TargetGroup     *string
 }
 
 // Issue is a generation or validation diagnostic.

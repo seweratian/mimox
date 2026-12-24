@@ -307,6 +307,9 @@ class SessionSnapshot {
           : null,
       fault = SessionFault.maybe(j['fault']),
       pendingApply = j['pendingApply'] == true,
+      blockedPrograms = _list(j['blockedPrograms'] ?? const [])
+          .whereType<String>()
+          .toList(),
       capabilities = SessionCapabilities.fromJson(j['capabilities']),
       core = ResourceState.fromJson((j['resources'] as Map?)?['core']),
       capture = ResourceState.fromJson(
@@ -328,6 +331,10 @@ class SessionSnapshot {
 
   /// A subscription refresh is waiting to be applied to the live deployment.
   final bool pendingApply;
+
+  /// Programs that cannot go online: the policy group chosen for them is not
+  /// in the running profile.
+  final List<String> blockedPrograms;
   final SessionCapabilities capabilities;
   final ResourceState core;
   final ResourceState capture;

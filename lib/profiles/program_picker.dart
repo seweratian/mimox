@@ -9,6 +9,7 @@ import '../l10n/l10n.dart';
 import '../session/controller.dart';
 import '../ui/card_panel.dart';
 import '../ui/common.dart';
+import '../ui/mimo_dropdown.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -432,20 +433,57 @@ class _ProgramTile extends StatelessWidget {
   }
 }
 
+/// Chooses the policy group programs always go through.
+class ForcedGroupField extends StatelessWidget {
+  const ForcedGroupField({
+    super.key,
+    required this.groups,
+    required this.value,
+    required this.onChanged,
+  });
+  final List<String> groups;
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) => MimoDropdownField<String>(
+    key: const Key('forced-group'),
+    initialValue: value,
+    decoration: InputDecoration(
+      labelText: tr('走哪个策略组'),
+      helperText: tr('不看配置规则；换了配置或这个组没了，就停止联网，不会直连'),
+      helperMaxLines: 3,
+    ),
+    items: [
+      for (final g in groups)
+        DropdownMenuItem(
+          value: g,
+          child: Text(g, overflow: TextOverflow.ellipsis),
+        ),
+    ],
+    onChanged: onChanged,
+  );
+}
+
+typedef _Choice = ({String action, String? group, bool children});
+
 /// What the picked programs' traffic does (one choice for all).
 class _ActionSheet extends StatefulWidget {
-  const _ActionSheet({required this.count});
+  const _ActionSheet({required this.count, required this.groups});
   final int count;
+  final List<String> groups;
   @override
   State<_ActionSheet> createState() => _ActionSheetState();
 }
 
 class _ActionSheetState extends State<_ActionSheet> {
   String _action = 'follow_rules';
+  String? _group;
   bool _children = false;
 
   @override
   Widget build(BuildContext context) {
+    final forced = _action == 'force_group';
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(
@@ -471,6 +509,21 @@ class _ActionSheetState extends State<_ActionSheet> {
                   title: Text(tr('按配置规则')),
                   subtitle: Text(tr('和浏览器一样按当前配置的规则分流')),
                 ),
+                if (widget.groups.isNotEmpty)
+                  RadioListTile(
+                    value: 'force_group',
+                    title: Text(tr('强制走指定策略组')),
+                    subtitle: Text(tr('例如让游戏固定走游戏节点')),
+                  ),
+                if (forced)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+                    child: ForcedGroupField(
+                      groups: widget.groups,
+                      value: _group,
+                      onChanged: (v) => setState(() => _group = v),
+                    ),
+                  ),
                 SwitchListTile(
                   title: Text(tr('包含子进程')),
                   value: _children,
@@ -485,10 +538,14 @@ class _ActionSheetState extends State<_ActionSheet> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
                   child: FilledButton(
-                    onPressed: () => Navigator.pop(context, (
-                      action: _action,
-                      children: _children,
-                    )),
+                    key: const Key('add-programs'),
+                    onPressed: forced && _group == null
+                        ? null
+                        : () => Navigator.pop<_Choice>(context, (
+                            action: _action,
+                            group: forced ? _group : null,
+                            children: _children,
+                          )),
                     child: Text(tr('添加 {0} 条规则', [widget.count])),
                   ),
                 ),
@@ -504,8 +561,10 @@ class _ActionSheetState extends State<_ActionSheet> {
 Future<List<CatalogRule>> pickPrograms(
   BuildContext context,
   AppController c,
-  List<CatalogRule> rows,
-) async {
+  List<CatalogRule> rows, {
+  required Profile? profile,
+  required List<String> groups,
+}) async {
   final existing = rows.map((r) => r.pattern.toLowerCase()).toSet();
   final picker = ProgramPickerPage(c, existing: existing);
   final picks = MediaQuery.sizeOf(context).width >= 700
@@ -526,11 +585,11 @@ Future<List<CatalogRule>> pickPrograms(
     snack(context, tr('已有规则'));
     return [];
   }
-  final choice = await showModalBottomSheet<({String action, bool children})>(
+  final choice = await showModalBottomSheet<_Choice>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (_) => _ActionSheet(count: fresh.length),
+    builder: (_) => _ActionSheet(count: fresh.length, groups: groups),
   );
   if (choice == null) return [];
   return [
@@ -540,6 +599,8 @@ Future<List<CatalogRule>> pickPrograms(
         matchKind: p.matchKind,
         pattern: p.pattern,
         action: choice.action,
+        targetProfileId: choice.group == null ? null : profile?.id,
+        targetGroup: choice.group,
         children: choice.children,
       ),
   ];

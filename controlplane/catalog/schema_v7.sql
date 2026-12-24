@@ -21,7 +21,7 @@ CREATE TABLE "borrow_group_map" ("profile_id" INTEGER NOT NULL REFERENCES profil
 
 CREATE TABLE "library_picks" ("node_id" INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE, "sort_order" INTEGER NOT NULL DEFAULT 0, PRIMARY KEY ("node_id"));
 
-CREATE TABLE "proxifier_rules" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL DEFAULT '', "match_kind" TEXT NOT NULL, "pattern" TEXT NOT NULL, "children" INTEGER NOT NULL DEFAULT 0 CHECK ("children" IN (0, 1)), "action" TEXT NOT NULL, "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IN (0, 1)), "sort_order" INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE "proxifier_rules" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL DEFAULT '', "match_kind" TEXT NOT NULL, "pattern" TEXT NOT NULL, "children" INTEGER NOT NULL DEFAULT 0 CHECK ("children" IN (0, 1)), "action" TEXT NOT NULL, "target_profile_id" INTEGER NULL REFERENCES profiles (id) ON DELETE SET NULL, "target_group" TEXT NULL, "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IN (0, 1)), "sort_order" INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE mimox_control_meta (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

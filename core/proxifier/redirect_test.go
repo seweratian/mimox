@@ -158,9 +158,8 @@ func TestReflectTCP(t *testing.T) {
 	if syn.Src != remote.Addr() || syn.Dst != app.Addr() || syn.DstPort != 40000 || syn.SrcPort != 61000 || !checksumOK(syn) {
 		t.Fatalf("reflected %+v", syn)
 	}
-	gotKey, own, ok := r.Original(ProtoTCP, netip.AddrPortFrom(remote.Addr(), 61000))
-	if !ok || gotKey != k || own.PID != 42 {
-		t.Fatalf("original %v %v %v", gotKey, own, ok)
+	if e := r.Original(ProtoTCP, netip.AddrPortFrom(remote.Addr(), 61000)); e == nil || e.Key != k || e.Owner.PID != 42 {
+		t.Fatalf("original %v", e)
 	}
 	// The listener's reply goes back as if from the remote.
 	rep, _ := Parse(packet(ProtoTCP, netip.AddrPortFrom(app.Addr(), 40000), netip.AddrPortFrom(remote.Addr(), 61000), FlagSYN|FlagACK, ""))
@@ -198,14 +197,29 @@ func TestReflectUDPManyRemotes(t *testing.T) {
 	}
 }
 
+// A program forced through a policy group keeps that group's listener for
+// the flow, whatever the rules become.
+func TestForcedGroupPort(t *testing.T) {
+	app, remote := netip.MustParseAddrPort("192.168.1.10:50001"), netip.MustParseAddrPort("93.184.216.34:443")
+	r := newRedirector([]Rule{{Kind: "name", Pattern: "game.exe", Action: "group", Port: 17900}},
+		map[uint16]Owner{app.Port(): {PID: 42, Path: `C:\G\game.exe`}})
+	p, _ := Parse(packet(ProtoUDP, app, remote, 0, "x"))
+	if a := r.Decide(p, true); a != Reflect {
+		t.Fatalf("decided %v", a)
+	}
+	if e := r.Original(ProtoUDP, netip.AddrPortFrom(remote.Addr(), p.SrcPort)); e == nil || e.CorePort != 17900 {
+		t.Fatalf("flow %+v", e)
+	}
+}
+
 func TestNATFullAndExpire(t *testing.T) {
 	n := NewNAT(100, 101)
 	for i := 0; i < 2; i++ {
-		if _, err := n.Alloc(FlowKey{ProtoUDP, app, netip.AddrPortFrom(remote.Addr(), uint16(1000+i))}, Owner{}); err != nil {
+		if _, err := n.Alloc(FlowKey{ProtoUDP, app, netip.AddrPortFrom(remote.Addr(), uint16(1000+i))}, Owner{}, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := n.Alloc(FlowKey{ProtoUDP, app, netip.AddrPortFrom(remote.Addr(), 2000)}, Owner{}); err != ErrNATFull {
+	if _, err := n.Alloc(FlowKey{ProtoUDP, app, netip.AddrPortFrom(remote.Addr(), 2000)}, Owner{}, 0); err != ErrNATFull {
 		t.Fatalf("want full, got %v", err)
 	}
 	if d := n.Expire(-1); d != 2 || n.Len() != 0 {
@@ -216,7 +230,7 @@ func TestNATFullAndExpire(t *testing.T) {
 func TestTCPTranslationFollowsStreamLifetime(t *testing.T) {
 	n := NewNAT(50000, 50001)
 	k := FlowKey{Proto: ProtoTCP, Local: netip.MustParseAddrPort("192.0.2.1:2048"), Remote: netip.MustParseAddrPort("192.0.2.2:443")}
-	e, err := n.Alloc(k, Owner{})
+	e, err := n.Alloc(k, Owner{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

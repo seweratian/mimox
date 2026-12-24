@@ -76,6 +76,7 @@ type Rule struct {
 	Kind     string `json:"kind"`
 	Pattern  string `json:"pattern"`
 	Action   string `json:"action"`
+	Port     int    `json:"port,omitempty"` // of the action group
 	Children bool   `json:"children,omitempty"`
 }
 
@@ -108,6 +109,9 @@ type Response struct {
 	Only    bool             `json:"only,omitempty"`
 	Conns   []SvcConn        `json:"conns,omitempty"`
 	Ndis    bool             `json:"ndis,omitempty"`
+	// Groups: rules may name a policy group's listener. A v6 service of
+	// 3.0.x cannot, and refuses such a rule.
+	Groups bool `json:"groups,omitempty"`
 	// RunID and CorePort name the current run.
 	RunID    string `json:"run_id,omitempty"`
 	CorePort int    `json:"core_port,omitempty"`
@@ -224,7 +228,7 @@ func ValidateIntent(intent session.PrivilegedIntent) error {
 			return fmt.Errorf("rule %d: invalid pattern", i)
 		}
 		switch r.Action {
-		case "core", "direct", "reject":
+		case "core", "group", "direct", "reject":
 		default:
 			return fmt.Errorf("rule %d: unsupported action %q", i, r.Action)
 		}
@@ -232,15 +236,19 @@ func ValidateIntent(intent session.PrivilegedIntent) error {
 	return nil
 }
 
-func buildRules(user []session.PrivilegedRule) []Rule {
+// buildRules puts the listeners of d in the place of policy groups. The
+// programs of a group d does not have are refused: they are never sent out
+// another way than the one chosen for them.
+func buildRules(user []session.PrivilegedRule, d session.Deployment) []Rule {
 	out := make([]Rule, 0, len(user))
 	for _, r := range user {
-		out = append(out, Rule{
-			Kind:     r.Kind,
-			Pattern:  strings.TrimSpace(r.Pattern),
-			Action:   r.Action,
-			Children: r.Children,
-		})
+		rule := Rule{Kind: r.Kind, Pattern: strings.TrimSpace(r.Pattern), Action: r.Action, Children: r.Children}
+		if r.Action == "group" {
+			if rule.Port = d.GroupPort(r); rule.Port == 0 {
+				rule.Action = "reject"
+			}
+		}
+		out = append(out, rule)
 	}
 	return out
 }

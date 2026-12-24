@@ -140,6 +140,15 @@ func (r *relay) acceptTCP() {
 	}
 }
 
+// dialCore connects to the user core's listener for the flow.
+func (r *relay) dialCore(e *natEntry) (net.Conn, error) {
+	port := e.CorePort
+	if port == 0 {
+		port = r.cfg.CorePort
+	}
+	return net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 5*time.Second)
+}
+
 func (r *relay) handleTCP(c net.Conn) {
 	defer c.Close()
 	peer := unmap(c.RemoteAddr().(*net.TCPAddr).AddrPort())
@@ -149,7 +158,7 @@ func (r *relay) handleTCP(c net.Conn) {
 	}
 	defer e.tcpState.Store(tcpFinished)
 	k := e.Key
-	up, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(r.cfg.CorePort), 5*time.Second)
+	up, err := r.dialCore(e)
 	if err != nil {
 		return
 	}
@@ -205,25 +214,24 @@ func (r *relay) serveUDP() {
 			return
 		}
 		peer := unmap(from)
-		k, _, ok := r.redir.Original(ProtoUDP, peer)
-		if !ok {
+		e := r.redir.Original(ProtoUDP, peer)
+		if e == nil {
 			continue
 		}
-		s, err := r.session(peer, k)
+		s, err := r.session(peer, e)
 		if err != nil {
 			continue
 		}
-		pkt, err := socks5.EncodeUDPPacket(socks5.ParseAddr(k.Remote.String()), buf[:n])
+		pkt, err := socks5.EncodeUDPPacket(socks5.ParseAddr(e.Key.Remote.String()), buf[:n])
 		if err == nil {
 			s.relay.Write(pkt)
-			if e := r.redir.NAT.ByPort(ProtoUDP, peer.Port()); e != nil {
-				e.up.Add(int64(n))
-			}
+			e.up.Add(int64(n))
 		}
 	}
 }
 
-func (r *relay) session(peer netip.AddrPort, k FlowKey) (*udpSession, error) {
+func (r *relay) session(peer netip.AddrPort, e *natEntry) (*udpSession, error) {
+	k := e.Key
 	r.udpMu.Lock()
 	if s := r.udpSes[peer.Port()]; s != nil {
 		if s.key == k {
@@ -236,7 +244,7 @@ func (r *relay) session(peer netip.AddrPort, k FlowKey) (*udpSession, error) {
 	} else {
 		r.udpMu.Unlock()
 	}
-	ctl, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(r.cfg.CorePort), 5*time.Second)
+	ctl, err := r.dialCore(e)
 	if err != nil {
 		return nil, err
 	}

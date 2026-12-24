@@ -263,7 +263,7 @@ type realProxy struct{ e *proxifier.NdisEngine }
 func pxRules(rs []msvc.Rule) []proxifier.Rule {
 	out := make([]proxifier.Rule, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, proxifier.Rule{Kind: r.Kind, Pattern: r.Pattern, Action: r.Action})
+		out = append(out, proxifier.Rule{Kind: r.Kind, Pattern: r.Pattern, Action: r.Action, Port: r.Port})
 	}
 	return out
 }

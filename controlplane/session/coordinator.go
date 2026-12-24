@@ -231,7 +231,8 @@ func (c *Coordinator) ReconnectIntent() *ReconnectIntent {
 }
 
 func (c *Coordinator) snapshotLocked(epoch Counter) Snapshot {
-	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault), Capabilities: cloneCapabilities(c.state.Capabilities), Resources: cloneResources(c.state.Resources)}
+	s := Snapshot{InstanceID: c.instance, EventSeq: c.seq, Generation: c.state.Generation, CatalogEpoch: epoch, Status: c.state.Status, Active: view(c.state.Active), Fault: cloneFault(c.state.Fault), Capabilities: cloneCapabilities(c.state.Capabilities), Resources: cloneResources(c.state.Resources),
+		BlockedPrograms: blockedPrograms(c.state.PrivilegedIntent, c.state.Active)}
 	if c.journalFault != nil {
 		s.Status, s.Fault = Degraded, cloneFault(c.journalFault)
 	}
@@ -678,6 +679,7 @@ func copyDeployment(d *Deployment) *Deployment {
 	copy.CompileWarnings = cloneWarnings(d.CompileWarnings)
 	copy.Bindings = maps.Clone(d.Bindings)
 	copy.GroupOrder = slices.Clone(d.GroupOrder)
+	copy.GroupPorts = maps.Clone(d.GroupPorts)
 	copy.Identity = DeploymentIdentity{NodeIDByName: maps.Clone(d.Identity.NodeIDByName), Providers: maps.Clone(d.Identity.Providers)}
 	if d.Identity.GroupProviders != nil {
 		copy.Identity.GroupProviders = make(map[string][]string, len(d.Identity.GroupProviders))

@@ -23,6 +23,22 @@ func TestRuleRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	const big = "9007199254740993"
+	forced := map[string]any{"matchKind": "exe_name", "pattern": "g.exe", "action": "force_group", "targetGroup": "Main", "targetProfileId": big}
+	var group processRuleView
+	call(t, srv, "POST", "/v1/proxifier-rules/upsert", forced, 201, &group)
+	if group.TargetProfileID == nil || *group.TargetProfileID != 9007199254740993 || group.TargetGroup == nil || *group.TargetGroup != "Main" {
+		t.Fatal(group)
+	}
+	group.Action = "direct"
+	call(t, srv, "POST", "/v1/proxifier-rules/upsert", group, 200, &group)
+	if group.TargetProfileID != nil || group.TargetGroup != nil {
+		t.Fatal(group)
+	}
+	call(t, srv, "POST", "/v1/proxifier-rules/delete", map[string]ID{"id": group.ID}, 200, nil)
+	forced["targetProfileId"] = nil // the profile was deleted
+	call(t, srv, "POST", "/v1/proxifier-rules/upsert", forced, 400, nil)
+	forced["targetProfileId"] = "5"
+	call(t, srv, "POST", "/v1/proxifier-rules/upsert", forced, 404, nil)
 	p := map[string]any{"matchKind": "path_glob", "pattern": " C:/Games/* ", "action": "follow_rules"}
 	var saved processRuleView
 	call(t, srv, "POST", "/v1/proxifier-rules/upsert", map[string]any{"matchKind": "exe_name", "pattern": "a", "action": "force_group"}, 400, nil)
@@ -158,12 +174,20 @@ func TestRuleInvalidIDs(t *testing.T) {
 
 func TestPlanPrivileged(t *testing.T) {
 	srv, store := testAPI(t)
+	profile, group := int64(9007199254740993), "Main"
+	if err := store.Write(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO profiles(id,kind,name) VALUES(?,'library','L')", profile)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range []catalog.ProcessRule{
 		{MatchKind: "exe_name", Pattern: "a.exe", Action: "follow_rules", Enabled: true},
 		{MatchKind: "exe_path", Pattern: "C:/b.exe", Action: "direct", Children: true, Enabled: true},
 		{MatchKind: "name_glob", Pattern: "c*", Action: "reject", Enabled: true},
 		{MatchKind: "path_glob", Pattern: "C:/d/*", Action: "direct", Enabled: true},
 		{MatchKind: "exe_name", Pattern: "off.exe", Action: "direct"},
+		{MatchKind: "exe_name", Pattern: "g.exe", Action: "force_group", TargetProfileID: &profile, TargetGroup: &group, Enabled: true},
 	} {
 		if _, err := store.SaveProcessRule(t.Context(), r); err != nil {
 			t.Fatal(err)
@@ -174,6 +198,7 @@ func TestPlanPrivileged(t *testing.T) {
 		{Kind: "path", Pattern: "C:/b.exe", Action: "direct", Children: true},
 		{Kind: "name-wildcard", Pattern: "c*", Action: "reject"},
 		{Kind: "path-wildcard", Pattern: "C:/d/*", Action: "direct"},
+		{Kind: "name", Pattern: "g.exe", Action: "group", ProfileID: profile, Group: group},
 	}
 	m := srv.settings.snapshot().managed
 	for mode, want := range map[string]session.PrivilegedIntent{
