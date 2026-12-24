@@ -32,6 +32,9 @@ String v3ErrorText(String error) {
     if (error.contains('usable plan') || error.contains('unable to compile')) {
       return tr('配置编译失败，请在配置页预览编译结果。');
     }
+    if (RegExp(r'listener \d+ (unavailable|is occupied)').hasMatch(error)) {
+      return tr('监听端口已占用，请修改端口或退出其他代理。');
+    }
     if (error.contains('readiness') || error.contains('exited before')) {
       return tr('内核未能启动，请检查端口占用和安全软件拦截记录。');
     }

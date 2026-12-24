@@ -1343,6 +1343,15 @@ void main() {
         v3ErrorText('DeployFailed: restore captured selection: failed'),
         tr('无法恢复节点选择，请检查策略组中是否仍有该节点。'),
       );
+      for (final listener in [
+        'LAN TCP listener 7890 unavailable',
+        'deployment TCP listener 7890 is occupied',
+      ]) {
+        expect(
+          v3ErrorText('DeployFailed: $listener: bind: in use'),
+          tr('监听端口已占用，请修改端口或退出其他代理。'),
+        );
+      }
     },
   );
 
