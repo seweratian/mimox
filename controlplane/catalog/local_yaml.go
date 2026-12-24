@@ -5,15 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"runtime"
 )
-
-// failpoint lets tests fail a named step of a source write: syncparent,
-// create, write, sync, rename, syncdir, or committed, a write transaction
-// that took effect but reports an error. It is never set outside tests.
-var failpoint = func(string) error { return nil }
 
 // CreateLocalYAML makes a local YAML profile from content (createSource).
 func (s *Store) CreateLocalYAML(ctx context.Context, name string, content []byte, opts RefreshOptions) (int64, RefreshReport, error) {
@@ -55,9 +51,9 @@ func (s *Store) createSource(ctx context.Context, p ProfileSettings, res FetchRe
 		return 0, RefreshReport{}, err
 	}
 	defer release()
-	root, err := os.OpenRoot(s.dataDir)
+	root, err := s.openDir(s.dataDir)
 	if err != nil {
-		return 0, RefreshReport{}, fmt.Errorf("open catalog data root: %w", err)
+		return 0, RefreshReport{}, err
 	}
 	// Closing the directory handle cannot lose data (stageRaw synced it), and an
 	// error there must not turn a committed import into a failure.
@@ -84,52 +80,23 @@ func (s *Store) createSource(ctx context.Context, p ProfileSettings, res FetchRe
 	return id, report, nil
 }
 
-// recoverSources finishes what a stopped process left behind, before the
-// store serves anything: a local YAML profile that never got its content
-// (an empty shell of the old two-step import) is deleted, and every
-// generated source file no profile refers to — staged, published but not
-// committed, or replaced but not yet released — is removed. A file a
-// profile refers to, shared or not, and anything under raw/ that MimoX did
-// not name are left alone. It runs again on every start, so a removal that
-// fails now is retried then.
+// recoverSources removes what a stopped process left behind, before the
+// store serves anything: every generated source file no profile refers to,
+// whether staged, published but not committed, or replaced but not yet
+// released. A file a profile refers to, shared or not, and anything under
+// raw/ that MimoX did not name are left alone. It runs again on every
+// start, so a removal that fails now is retried then.
 func (s *Store) recoverSources(ctx context.Context) error {
 	used := map[string]bool{}
-	err := s.Write(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM profiles WHERE kind='local_yaml' AND raw_rel_path IS NULL AND last_updated_at IS NULL`)
-		if err != nil {
-			return err
-		}
-		var shells []int64
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				return errors.Join(err, rows.Close())
-			}
-			shells = append(shells, id)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
-		}
-		for _, id := range shells {
-			if _, err := deleteProfile(ctx, tx, id); err != nil {
-				return fmt.Errorf("delete empty local profile %d: %w", id, err)
-			}
-		}
-		rows, err = tx.QueryContext(ctx, `SELECT raw_rel_path FROM profiles WHERE raw_rel_path IS NOT NULL`)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
+	if err := transaction(ctx, s.writer, nil, func(tx *sql.Tx) error {
+		return each(ctx, tx, "catalog sources", `SELECT raw_rel_path FROM profiles WHERE raw_rel_path IS NOT NULL`, nil, func(r *sql.Rows) error {
 			var path string
-			if err := rows.Scan(&path); err != nil {
-				return errors.Join(err, rows.Close())
-			}
+			err := r.Scan(&path)
 			used[path] = true
-		}
-		return errors.Join(rows.Err(), rows.Close())
-	})
-	if err != nil {
-		return fmt.Errorf("recover catalog sources: %w", err)
+			return err
+		})
+	}); err != nil {
+		return err
 	}
 	root, err := os.OpenRoot(s.dataDir)
 	if err != nil {
@@ -152,19 +119,49 @@ func (s *Store) recoverSources(ctx context.Context) error {
 	return nil
 }
 
-// syncDir makes an entry made in dir (a rename, a new directory) durable.
-// Windows has no directory handle to flush: NTFS journals the change
-// itself, and SQLite, whose commit this follows, does not sync directories
-// there either.
-func syncDir(root *os.Root, dir string) error {
+// sourceDir is the data directory as stageRaw writes to it.
+type sourceDir interface {
+	Stat(name string) (fs.FileInfo, error)
+	Mkdir(name string, perm fs.FileMode) error
+	Create(name string) (sourceFile, error)
+	Rename(from, to string) error
+	Remove(name string) error
+	// Sync makes an entry made in dir (a rename, a new directory) durable.
+	Sync(dir string) error
+	Close() error
+}
+
+type sourceFile interface {
+	io.WriteCloser
+	Sync() error
+}
+
+type diskDir struct{ *os.Root }
+
+func openDiskDir(path string) (sourceDir, error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, fmt.Errorf("open catalog data root: %w", err)
+	}
+	return diskDir{root}, nil
+}
+
+func (d diskDir) Create(name string) (sourceFile, error) {
+	return d.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+}
+
+// Sync does nothing on Windows, which has no directory handle to flush:
+// NTFS journals the change itself, and SQLite, whose commit this follows,
+// does not sync directories there either.
+func (d diskDir) Sync(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	d, err := root.Open(dir)
+	f, err := d.Open(dir)
 	if err != nil {
 		return err
 	}
-	return errors.Join(d.Sync(), d.Close())
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // SourceText returns the source a subscription or local profile was last

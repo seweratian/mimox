@@ -87,10 +87,11 @@ func TestQuarantineRefusesRefreshBeforeAdmission(t *testing.T) {
 			if err := srv.acquire(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			srv.onGateWait = func() {
+			go func() {
+				awaitGateWaiter(t)
 				srv.quarantine(httptest.NewRecorder(), "fixture")
 				srv.release()
-			}
+			}()
 		} else {
 			srv.quarantine(httptest.NewRecorder(), "fixture")
 		}

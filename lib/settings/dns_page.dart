@@ -33,7 +33,7 @@ class _DnsPageState extends State<DnsPage> {
     _load();
   }
 
-  /// An older daemon has no presets: only what is saved is shown.
+  /// A 3.0.x router has no presets: only what is saved is shown.
   Future<void> _load() async {
     final c = widget.c;
     if (!c.supports('settings.dns')) {

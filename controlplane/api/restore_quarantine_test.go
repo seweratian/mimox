@@ -111,13 +111,16 @@ func TestRestoreThatCannotWriteSettingsQuarantinesTheProcess(t *testing.T) {
 	assertRestoreState(t, store, settings, 21212, 1, before+1)
 }
 
-// A restore record left on disk (here by a crash before the commit) is
-// never replaced by a second import in the same process.
+// A restore record left on disk is never replaced by an import.
 func TestImportNeverOverwritesAnUnfinishedRestoreRecord(t *testing.T) {
 	srv, store, backup, before := restoreFixture(t)
-	restoreCrashPoint = func(stage string) bool { return stage == "journaled" }
-	call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusServiceUnavailable, nil)
-	restoreCrashPoint = nil
+	record, err := encodeSettings(srv.settings.snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.settings.writeJournal(restoreJournal{Version: 1, BeforeEpoch: before, BeforeSettings: record, TargetSettings: record}); err != nil {
+		t.Fatal(err)
+	}
 	sum := journalSum(t, srv)
 	var e Error
 	call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusServiceUnavailable, &e)

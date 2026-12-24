@@ -65,7 +65,7 @@ class NodeLocation {
     this.lon = 0,
     this.source = 'geoip',
     this.cached = false,
-    this.checkedAt,
+    this.checkedAt = 0,
     this.stale = false,
   });
   factory NodeLocation.fromJson(Map<String, dynamic> j) => NodeLocation(
@@ -77,7 +77,7 @@ class NodeLocation {
     lon: (j['lon'] as num?)?.toDouble() ?? 0,
     source: j['source'] == null ? 'geoip' : _string(j['source']),
     cached: j['cached'] == true,
-    checkedAt: _optInt(j['checkedAt'], 'checkedAt'),
+    checkedAt: int.parse(_counter(j['checkedAt'], 'checkedAt')),
     stale: j['stale'] == true,
   );
   final String country;
@@ -94,8 +94,8 @@ class NodeLocation {
   final String source;
   final bool cached;
 
-  /// When it was looked up, unix ms; null from an older daemon.
-  final int? checkedAt;
+  /// When it was looked up, unix ms.
+  final int checkedAt;
 
   /// An exit result the daemon no longer serves for a new probe: the
   /// provider may have moved the exit since.

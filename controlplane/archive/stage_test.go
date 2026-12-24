@@ -61,19 +61,26 @@ func TestRollbackCutShortByASecondCrashKeepsTheOriginal(t *testing.T) {
 		{"files/mihomo/c.yaml", "added"},
 	})
 	var st RestoreStage
-	_, err := restore(ctx, s, payload, Options{
-		OnStage:    func(stage RestoreStage) error { st = stage; return nil },
-		CrashPoint: func(point string) bool { return point == "cache:c.yaml:published" },
-	})
-	if !errors.Is(err, ErrSimulatedCrash) {
-		t.Fatalf("restore = %v, want the first crash", err)
+	killed := filepath.Join(t.TempDir(), "killed") // the first crash
+	if _, err := restore(ctx, s, payload, Options{
+		OnStage: func(stage RestoreStage) error { st = stage; return nil },
+		OnStep: func(step string) {
+			if step == "cache:c.yaml:published" {
+				if err := os.CopyFS(killed, os.DirFS(s.DataDir())); err != nil {
+					t.Error(err)
+				}
+			}
+		},
+	}); err != nil {
+		t.Fatal(err)
 	}
+	cache = filepath.Join(killed, "mihomo")
 	// The first rollback moved old/a.yaml back, then the process died.
 	if err := os.Rename(filepath.Join(cache, st.CacheStage, "old", "a.yaml"), filepath.Join(cache, "a.yaml")); err != nil {
 		t.Fatal(err)
 	}
 	for run := 1; run <= 2; run++ {
-		if err := RecoverStage(s.DataDir(), "", st, false); err != nil {
+		if err := RecoverStage(killed, "", st, false); err != nil {
 			t.Fatalf("recovery %d: %v", run, err)
 		}
 		if data, err := os.ReadFile(filepath.Join(cache, "a.yaml")); err != nil || string(data) != "old" {

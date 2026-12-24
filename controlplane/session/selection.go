@@ -323,18 +323,14 @@ func (c *Coordinator) settleGroup(ctx context.Context, profileID int64, group st
 }
 
 // settleEntry writes a pending choice to the catalog. A choice the catalog
-// refuses for good, or an entry with no member to store (one an older
-// draft journal left), is settled by dropping it, with a warning and a log
-// line, since a caller settling at open or before a deployment has no one
-// to show the warning to.
+// refuses for good is settled by dropping it, with a warning and a log line,
+// since a caller settling at open or before a deployment has no one to show
+// the warning to.
 func (c *Coordinator) settleEntry(ctx context.Context, e PendingSelectionEntry) (*SelectionWarning, error) {
 	discard := func(why string) *SelectionWarning {
 		log.Printf("session: dropped the pending choice %q of group %q in profile %d: %s", e.Intent.Member, e.Group, e.ProfileID, why)
 		w := e.Intent.Warning(e.Group, "PendingSelectionDiscarded", "selection_rejected")
 		return &w
-	}
-	if !e.Delete && len(e.MemberJSON) == 0 {
-		return discard("no member to save"), nil
 	}
 	member := e.MemberJSON
 	if e.Delete {

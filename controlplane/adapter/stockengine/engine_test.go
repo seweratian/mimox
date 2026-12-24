@@ -81,7 +81,7 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 	}
 	cfg := catalog.Config{
 		"mixed-port": 7890, "allow-lan": true, "port": 10092, "dns": catalog.Config{"listen": "0.0.0.0:10093"},
-		"proxies": []any{proxy}, "x-mimox-xray": xray, "x-mimox-select": catalog.Config{"GROUP": "via Xray"},
+		"proxies": []any{proxy}, "x-mimox-xray": xray,
 	}
 	plan, err := compiler.ExtractPlan(cfg, []compiler.PlanNode{{ID: 9007199254740993, Name: "via Xray"}})
 	if err != nil {
@@ -100,7 +100,6 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 		Control  string `yaml:"external-controller"`
 		Secret   string `yaml:"secret"`
 		MimoX    any    `yaml:"x-mimox-xray"`
-		Select   any    `yaml:"x-mimox-select"`
 		Proxies  []struct {
 			Port               int
 			Username, Password string
@@ -111,7 +110,7 @@ func TestStockRenderingBindsAndSplitsXray(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := resources.Endpoints[0]
-	if mihomo.Control != resources.Controller || mihomo.Secret == "" || mihomo.Port != 0 || mihomo.MimoX != nil || mihomo.Select != nil || mihomo.AllowLAN || mihomo.Address != "127.0.0.1" || mihomo.DNS.Listen != "" {
+	if mihomo.Control != resources.Controller || mihomo.Secret == "" || mihomo.Port != 0 || mihomo.MimoX != nil || mihomo.AllowLAN || mihomo.Address != "127.0.0.1" || mihomo.DNS.Listen != "" {
 		t.Fatalf("headless renderer exposed unscoped listeners or private keys")
 	}
 	if mihomo.Mixed != resources.Mixed || mihomo.Mixed == 0 || mihomo.Mixed == ep.Port || ep.Port == 20000 || ep.User == "check" || ep.Password == "check" {

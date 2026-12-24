@@ -71,19 +71,6 @@ type SelectionIntent struct {
 	Provider string `json:"provider,omitempty"`
 }
 
-// UnmarshalJSON also reads the bare member string of older journals as a
-// fixed choice: a Selector replays it as its current member, and a URLTest
-// or Fallback keeps the pin it had before the upgrade.
-func (s *SelectionIntent) UnmarshalJSON(data []byte) error {
-	var member string
-	if err := json.Unmarshal(data, &member); err == nil {
-		*s = SelectionIntent{Member: member, Fixed: true}
-		return nil
-	}
-	type plain SelectionIntent
-	return json.Unmarshal(data, (*plain)(s))
-}
-
 // Warning reports s for group with its whole identity.
 func (s SelectionIntent) Warning(group, code, reason string) SelectionWarning {
 	return SelectionWarning{Group: group, Member: s.Member, Fixed: s.Fixed, Runtime: s.Runtime, Provider: s.Provider, Code: code, Reason: reason}

@@ -138,9 +138,6 @@ type RestoreStage struct {
 // until it exists, no file outside the stage was touched.
 const publishingMarker = "publishing"
 
-// ErrSimulatedCrash is what Apply returns when Options.CrashPoint ended it.
-var ErrSimulatedCrash = errors.New("restore ended by a simulated crash")
-
 // ErrStageSettleFailed is wrapped in a restore's error when its staged files
 // could not be settled: the stage, and the record naming it, must be kept.
 var ErrStageSettleFailed = errors.New("restore stage could not be settled")
@@ -178,7 +175,7 @@ func (s RestoreStage) valid() error {
 type restoreFiles struct {
 	raw, cache *os.Root
 	stage      RestoreStage
-	crash      func(point string) bool
+	onStep     func(step string)
 }
 
 // planRestore names the stage for c's files without creating anything.
@@ -284,8 +281,11 @@ func stageFile(root *os.Root, name string, data []byte) error {
 	return errors.Join(err, file.Close())
 }
 
-// crashed reports whether a test ends the restore at point.
-func (f *restoreFiles) crashed(point string) bool { return f.crash != nil && f.crash(point) }
+func (f *restoreFiles) step(name string) {
+	if f.onStep != nil {
+		f.onStep(name)
+	}
+}
 
 // publishCaches moves each cache to old/ and its new copy into place.
 func (f *restoreFiles) publishCaches(ctx context.Context) error {
@@ -323,15 +323,11 @@ func (f *restoreFiles) publishCaches(ctx context.Context) error {
 				return err
 			}
 		}
-		if f.crashed("cache:" + name + ":saved") {
-			return ErrSimulatedCrash
-		}
+		f.step("cache:" + name + ":saved")
 		if err := f.cache.Rename(path.Join(f.stage.CacheStage, "new", name), name); err != nil {
 			return err
 		}
-		if f.crashed("cache:" + name + ":published") {
-			return ErrSimulatedCrash
-		}
+		f.step("cache:" + name + ":published")
 	}
 	return nil
 }

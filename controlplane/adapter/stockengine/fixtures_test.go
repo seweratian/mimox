@@ -478,15 +478,12 @@ func TestFixturesKeepNativeSemantics(t *testing.T) {
 		}
 	})
 
-	t.Run("T19_B7_D6_store_selected_forced_false_and_no_x_mimox_select", func(t *testing.T) {
+	t.Run("T19_B7_D6_store_selected_forced_false", func(t *testing.T) {
 		managed := compiler.DefaultManagedSettings()
 		managed.Advanced = catalog.Config{
 			"profile": catalog.Config{"store-selected": true},
 		}
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml", compiler.Options{Managed: &managed})
-		if _, hasDead := compiled.Config["x-mimox-select"]; hasDead {
-			t.Fatalf("dead key x-mimox-select must not be emitted")
-		}
 		prof, _ := compiled.Config["profile"].(map[string]any)
 		if prof["store-selected"] != false {
 			t.Fatalf("compiler must force profile.store-selected=false even when advanced sets true, got %v", prof["store-selected"])

@@ -60,9 +60,8 @@ type Server struct {
 	dnsBusy           atomic.Int32
 	geoFetch          func(context.Context, string, int64) ([]byte, error)
 	scanPrograms      func(context.Context, apps.ScanOptions) (apps.Result, error)
-	// onGateWait, set only by tests, runs when acquire finds the gate
-	// taken, just before it waits for it.
-	onGateWait func()
+	// onRestoreStep, when set, is told each step a restore completed on disk.
+	onRestoreStep func(step string)
 	// recovery, once set, says why this process serves only hello and
 	// shutdown: a restore left work only RecoverRestore, at the next
 	// start, can finish (see quarantine).
@@ -175,14 +174,6 @@ func (s *Server) acquire(ctx context.Context) error {
 }
 
 func (s *Server) takeGate(ctx context.Context) error {
-	if s.onGateWait != nil {
-		select {
-		case s.gate <- struct{}{}:
-			return nil
-		default:
-			s.onGateWait()
-		}
-	}
 	select {
 	case s.gate <- struct{}{}:
 		return nil
@@ -190,6 +181,7 @@ func (s *Server) takeGate(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
 func (s *Server) release() { <-s.gate }
 
 func (s *Server) hello(w http.ResponseWriter, r *http.Request) {

@@ -138,9 +138,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		fail(w, http.StatusInternalServerError, "RestoreJournalFailed", "could not record the restore")
 		return
 	}
-	if crashed(w, "journaled") {
-		return
-	}
+	s.restoreStep("journaled")
 	committed, applyErr := prepared.Apply(ctx, s.store, archive.Options{
 		MihomoHome: journal.cacheHome(s.store.DataDir()),
 		// The staged names join the journal before any file is created,
@@ -149,12 +147,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 			journal.Stage = &stage
 			return s.settings.writeJournal(journal)
 		},
-		CrashPoint: restoreCrashPoint,
+		OnStep: s.onRestoreStep,
 	})
-	if errors.Is(applyErr, archive.ErrSimulatedCrash) {
-		fail(w, http.StatusServiceUnavailable, "TestCrash", applyErr.Error())
-		return
-	}
 	if applyErr != nil && !committed && errors.Is(applyErr, archive.ErrStageSettleFailed) {
 		// The catalog was not replaced but some files may not be back:
 		// one more go from the journal, which removes it; failing that, the
@@ -175,12 +169,9 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		fail(w, http.StatusUnprocessableEntity, "RestoreFailed", "archive was not restored")
 		return
 	}
-	if crashed(w, "committed") {
-		return
-	}
 	replaceErr := s.settings.replace(settings)
-	if replaceErr == nil && crashed(w, "settings") {
-		return
+	if replaceErr == nil {
+		s.restoreStep("settings")
 	}
 	if replaceErr != nil || s.settings.removeJournal() != nil {
 		// The catalog is committed. One more go from the journal, as the
@@ -204,11 +195,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 	}{ID(epoch)})
 }
 
-// crashed ends a restore at stage when a test simulates a killed process.
-func crashed(w http.ResponseWriter, stage string) bool {
-	if restoreCrashPoint == nil || !restoreCrashPoint(stage) {
-		return false
+func (s *Server) restoreStep(name string) {
+	if s.onRestoreStep != nil {
+		s.onRestoreStep(name)
 	}
-	fail(w, http.StatusServiceUnavailable, "TestCrash", stage)
-	return true
 }
