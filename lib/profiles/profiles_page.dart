@@ -22,6 +22,7 @@ import '../ui/widgets.dart' show IconBadge, Panel;
 import 'profile_cards.dart';
 import 'profile_details.dart';
 import 'profile_edit_dialog.dart';
+import 'rule_templates.dart';
 import 'subscription_card.dart';
 
 class ProfilesPage extends StatefulWidget {
@@ -241,7 +242,8 @@ class _ProfilesPageState extends State<ProfilesPage> {
                         : (v) => c.setOwnNodeRules(v!),
                     items: [
                       for (final (value, label) in [
-                        ...ruleTemplates(),
+                        for (final (value, label, _) in ruleTemplates())
+                          (value, label),
                         ('library', tr('跟随节点库的规则')),
                       ])
                         DropdownMenuItem(

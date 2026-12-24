@@ -207,6 +207,10 @@ rules: ["MATCH,Main"]
 	if preview(); len(plan.Nodes) != 1 || plan.PrimaryGroup != "Main" || plan.Selections["Region"].Member != "Own1" {
 		t.Fatalf("alone on the library's rules: %+v", plan)
 	}
+	call(t, s, http.MethodPut, "/v1/settings", map[string]any{"ownNodeRules": "template:gfw"}, http.StatusOK, nil)
+	if preview(); plan.PrimaryGroup != "节点选择" || plan.Selections["节点选择"].Member != "Own1" {
+		t.Fatalf("alone on the GFW list: %+v", plan)
+	}
 	call(t, s, http.MethodPut, "/v1/settings", map[string]any{"ownNodeRules": "template:none"}, http.StatusBadRequest, nil)
 	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":"`+idText(lib)+`","soloNode":null}`), http.StatusOK, nil)
 	if preview(); len(plan.Nodes) != 2 || plan.Selections["Main"].Member != "Region" || plan.Selections["Region"].Member != "Own2" || !plan.Selections["Region"].Fixed {

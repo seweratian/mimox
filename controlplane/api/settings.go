@@ -185,9 +185,7 @@ func newPreferences(m productSettings) (preferences, error) {
 	if !validProbeURL(m.DelayTestURL) || m.DelayTimeoutMS < 1 || m.DelayTimeoutMS > 15000 || m.DelayConcurrency < 1 || m.DelayConcurrency > 64 {
 		return preferences{}, errors.New("invalid delay test settings")
 	}
-	switch m.OwnNodeRules {
-	case "template:bypass_cn", "template:fine", "template:global", compiler.SoloRulesLibrary:
-	default:
+	if m.OwnNodeRules != compiler.SoloRulesLibrary && !catalog.IsRuleTemplate(m.OwnNodeRules) {
 		return preferences{}, errors.New("unsupported own node rules")
 	}
 	switch m.Mode {

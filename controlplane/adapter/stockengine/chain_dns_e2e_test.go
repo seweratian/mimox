@@ -1028,19 +1028,7 @@ func (e *cdnsEnv) wantPolicy(t *testing.T, r compiler.Result, probes []cdnsProbe
 func (e *cdnsEnv) start(t *testing.T, compiled compiler.Result) session.Deployment {
 	t.Helper()
 	ctx := t.Context()
-	geo := filepath.Join("..", "..", "cmd", "mimoxd", "geo")
-	adapter, err := New(t.TempDir(), e.mihomo, "", Options{SeedGeo: func(dir string) error {
-		for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
-			b, err := os.ReadFile(filepath.Join(geo, name))
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
-				return err
-			}
-		}
-		return nil
-	}})
+	adapter, err := New(t.TempDir(), e.mihomo, "", Options{SeedGeo: seedBundledGeo})
 	if err != nil {
 		t.Fatal(err)
 	}

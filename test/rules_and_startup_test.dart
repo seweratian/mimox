@@ -224,7 +224,7 @@ void main() {
     c.profiles = [d.profile, (await api.profileDetail('2')).profile];
     await t.pumpWidget(app(CompositionPage(c, d, borrow: true)));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Main'));
+    await t.scrollUntilVisible(find.byType(PopupMenuButton<String>), 200);
     await t.pumpAndSettle();
     await t.tap(find.byType(PopupMenuButton<String>));
     await t.pumpAndSettle();

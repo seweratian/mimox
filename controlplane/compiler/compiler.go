@@ -130,13 +130,13 @@ type genNode struct {
 }
 
 type input struct {
-	baseExtra       catalog.Config
-	nodes           []genNode
-	layers          catalog.Layers
-	additions       []catalog.Addition
-	notes           []catalog.Issue
-	managed         ManagedSettings
-	libraryTemplate bool
+	baseExtra catalog.Config
+	nodes     []genNode
+	layers    catalog.Layers
+	additions []catalog.Addition
+	notes     []catalog.Issue
+	managed   ManagedSettings
+	template  bool // runs a built-in rule template
 }
 
 // Compile applies the frozen catalog policy, overrides and managed settings.
@@ -216,9 +216,9 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	r.Nodes = slices.DeleteFunc(objectNames(bound["proxies"]), func(name string) bool { return g.fronts[name] })
 	r.Groups = objectNames(bound["proxy-groups"])
 	r.Rules = stringsOf(bound["rules"])
-	r.AutoGroup, _ = resolvePrimaryGroup(nil, in.libraryTemplate, r.Config)
+	r.AutoGroup, _ = resolvePrimaryGroup(nil, in.template, r.Config)
 	r.HonorsBinding = !ownRules
-	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.libraryTemplate, r.Config)
+	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.template, r.Config)
 	g.resolveSelections(snapshot.Selections)
 	if solo != nil {
 		// The saved choices are the library's: those a lone node cannot
@@ -247,11 +247,12 @@ func (r Result) ControlGroup() string {
 // resolvePrimaryGroup derives the primary control group and its status
 // strictly against the final post-override configuration. A saved group is
 // bound only while it is a Selector, and is never swapped for another: a
-// missing or retyped one stays as the user left it. With none saved, the
+// missing or retyped one stays as the user left it. With none saved, a
+// built-in template is bound to its own entry group; for other rules, the
 // target of the first top-level MATCH rule, the rule mihomo falls through
-// to, is shown as automatic when it is a Selector; nothing deeper is
+// to, is shown as automatic when it is a Selector. Nothing deeper is
 // searched and nothing else is guessed.
-func resolvePrimaryGroup(saved *string, libraryTemplate bool, cfg catalog.Config) (string, string) {
+func resolvePrimaryGroup(saved *string, template bool, cfg catalog.Config) (string, string) {
 	groupTypes := map[string]string{}
 	for _, raw := range listOf(cfg["proxy-groups"]) {
 		group := asMap(raw)
@@ -271,7 +272,7 @@ func resolvePrimaryGroup(saved *string, libraryTemplate bool, cfg catalog.Config
 		}
 		return name, PrimaryGroupBound
 	}
-	if libraryTemplate && groupTypes[policy.TemplatePrimaryGroup] == "select" {
+	if template && groupTypes[policy.TemplatePrimaryGroup] == "select" {
 		return policy.TemplatePrimaryGroup, PrimaryGroupBound
 	}
 	if target := matchTarget(stringsOf(cfg["rules"])); groupTypes[target] == "select" {
@@ -435,7 +436,7 @@ func compose(s catalog.Snapshot, m ManagedSettings, anyEngine bool) input {
 		in.layers.Groups, in.layers.Rules, in.layers.RuleProviders = policy.Template(src, own)
 		in.layers.ProxyProviders = nil
 		in.baseExtra = nil
-		in.libraryTemplate = p.Kind == "library"
+		in.template = true
 	}
 	return in
 }

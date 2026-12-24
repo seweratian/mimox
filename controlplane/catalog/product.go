@@ -319,12 +319,8 @@ func (s *Store) PatchProfile(ctx context.Context, id int64, edit ProfilePatch) e
 			return fmt.Errorf("%w: profile name is required", ErrInvalidEdit)
 		}
 		if edit.RuleSource != nil {
-			if p.RuleSource != nil && !strings.HasPrefix(*p.RuleSource, "borrow:") {
-				switch *p.RuleSource {
-				case "template:bypass_cn", "template:fine", "template:global":
-				default:
-					return fmt.Errorf("%w: unknown rule source", ErrInvalidEdit)
-				}
+			if p.RuleSource != nil && !strings.HasPrefix(*p.RuleSource, "borrow:") && !IsRuleTemplate(*p.RuleSource) {
+				return fmt.Errorf("%w: unknown rule source", ErrInvalidEdit)
 			}
 			if err := validateRuleSource(ctx, tx, id, p.RuleSource); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {

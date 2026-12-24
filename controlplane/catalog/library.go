@@ -10,6 +10,16 @@ import (
 // ErrLibraryProtected refuses to delete the node library.
 var ErrLibraryProtected = errors.New("the node library cannot be deleted")
 
+// IsRuleTemplate reports whether a rule source names a built-in template,
+// which policy.Template expands.
+func IsRuleTemplate(source string) bool {
+	switch source {
+	case "template:bypass_cn", "template:bypass_cn_adblock", "template:gfw", "template:fine", "template:global":
+		return true
+	}
+	return false
+}
+
 // EnsureLibrary returns the node library, creating it on first use. The
 // library owns the user's own nodes and runs its picks; there is one per
 // catalog. Its default rules are the bypass-mainland template.

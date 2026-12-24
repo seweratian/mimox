@@ -244,7 +244,7 @@ controlplane/policy/borrow.go	230977ab02381753d11b1fbcd7abf70b55544ffe	2026-12-2
 controlplane/policy/engine.go	ff54d5afca446f5ecc6b2c199b6a7048c8f5bea0	2026-12-24	read
 controlplane/policy/engine_text.go	4b56722bfab8c75942167ac8401e9baf68938036	2026-12-24	read
 controlplane/policy/node.go	b57dde06c6c011c53f6773afbc339e3c423cbfff	2026-12-24	read
-controlplane/policy/template.go	d43f3a7a4ccdc4844304768a15c60b9435bd1aa1	2026-12-24	read
+controlplane/policy/template.go	af65b8f539ffe1a2fef8209e87f997e4704cd24c	2026-12-24	read
 controlplane/policy/xray.go	c3a619a8d90559bc14c0c7511dec3b137a5fe661	2026-12-24	read
 controlplane/selectpath/selectpath.go	82c8349a1d47931e46212aefe7bc9c04576d01ec	2026-12-24	read
 controlplane/session/actions.go	55451ac6bf17b8ab6a09d61beb9f11dcd1a8aae6	2026-12-24	read
@@ -375,6 +375,7 @@ lib/profiles/profile_edit_dialog.dart	a0afca3957a6d55def515addf169178159434db1	2
 lib/profiles/profiles_page.dart	3450747d599c9ff1ba655aaac5de4e516d46f403	2026-12-24	read
 lib/profiles/program_picker.dart	0f2178b18cc68140ee3907c6b381cda6ee52b7ca	2026-12-24	read
 lib/profiles/relay_migration.dart	0d6dd9d3850dbe30d17c59d4314eb5881453e2ae	2026-12-24	read
+lib/profiles/rule_templates.dart	061ffb6e790754a3f9ffd63c4bf56d1ffd50cad9	2026-12-24	read
 lib/profiles/rules_page.dart	cb15cc36db7b2f869bc619dba9750700c2dd6abd	2026-12-24	read
 lib/profiles/subscription_card.dart	f390f1343d48a49eaae71b79cd2907ddd9fbbc51	2026-12-24	read
 lib/session/catalog_editor.dart	d29c15573bfd4e2e1468b8cce167d2bf847e336e	2026-12-24	read

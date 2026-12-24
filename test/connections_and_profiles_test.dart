@@ -472,7 +472,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('rule-source-dropdown')));
     await tester.tap(find.byKey(const Key('rule-source-dropdown')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('内置模板：绕过中国大陆').last);
+    await tester.tap(find.text('绕过大陆').last);
     await tester.pumpAndSettle();
     expect(api.updatedProfiles.last.$2['ruleSource'], 'template:bypass_cn');
 

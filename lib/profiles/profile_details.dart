@@ -9,20 +9,13 @@ import '../ui/widgets.dart' show IconBadge, Panel;
 import 'composition_page.dart';
 import 'overrides.dart';
 import 'profile_cards.dart';
+import 'rule_templates.dart';
 import 'rules_page.dart';
-
-/// The built-in rule templates a profile or the library can use instead of
-/// its own rules.
-List<(String, String)> ruleTemplates() => [
-  ('template:bypass_cn', tr('内置模板：绕过中国大陆')),
-  ('template:fine', tr('精细分流（DustinWin）')),
-  ('template:global', tr('内置模板：全局代理')),
-];
 
 /// How the rule source [source] reads to the user.
 String ruleSourceLabel(AppController c, String? source) {
   if (source == null) return tr('使用配置自身规则');
-  for (final (value, label) in ruleTemplates()) {
+  for (final (value, label, _) in ruleTemplates()) {
     if (value == source) return label;
   }
   if (source.startsWith('borrow:')) {
@@ -293,7 +286,7 @@ class ProfileDetails extends StatelessWidget {
     final items = <DropdownMenuItem<String?>>[
       if (!detail.profile.isLibrary)
         DropdownMenuItem(value: null, child: Text(tr('使用配置自身规则'))),
-      for (final (value, label) in ruleTemplates())
+      for (final (value, label, _) in ruleTemplates())
         DropdownMenuItem(value: value, child: Text(label)),
       for (final other in c.profiles)
         if (other.id != detail.profile.id && !other.isLibrary)
