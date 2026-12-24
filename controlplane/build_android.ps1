@@ -1,9 +1,9 @@
-# Builds libmimox_controlplane.so, the V3 control plane library for the
+# Builds libmimox_controlplane.so, the control plane library for the
 # Android app's :core process, for each requested ABI.
 #
 # Usage: pwsh controlplane/build_android.ps1 [-Abis arm64-v8a,x86_64] [-NdkDir <path>] [-OutDir <path>]
 #
-# The default output is build/v3/android/jniLibs/<abi>, outside the APK
+# The default output is build/daemon/android/jniLibs/<abi>, outside the APK
 # sources: packaging the library into the app is a separate, explicit step.
 [CmdletBinding()]
 param(
@@ -43,7 +43,7 @@ $targets = @{
 }
 
 $moduleDir = $PSScriptRoot
-$defaultOut = [IO.Path]::GetFullPath((Join-Path $moduleDir '../build/v3/android/jniLibs'))
+$defaultOut = [IO.Path]::GetFullPath((Join-Path $moduleDir '../build/daemon/android/jniLibs'))
 $outRoot = if ($OutDir) { [IO.Path]::GetFullPath($OutDir) } else { $defaultOut }
 $ld = "-s -w -buildid= -X main.version=$Version"
 

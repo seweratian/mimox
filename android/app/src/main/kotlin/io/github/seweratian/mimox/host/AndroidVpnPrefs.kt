@@ -3,7 +3,7 @@ package io.github.seweratian.mimox.host
 import io.github.seweratian.mimox.core.CoreProtocol.AppMode
 import java.io.File
 
-/** Per-app routing of the V3 VPN, as `mimox/app` and the prefs file spell it. */
+/** Per-app routing of the VPN, as `mimox/app` and the prefs file spell it. */
 enum class PerAppMode(val wire: String, val appMode: AppMode) {
     /** Every app but MimoX. */
     ALL("all", AppMode.ALL),
@@ -20,7 +20,7 @@ enum class PerAppMode(val wire: String, val appMode: AppMode) {
 }
 
 /**
- * The V3 VPN options the user chose on Android. Read by `:core` each time it
+ * The VPN options the user chose on Android. Read by `:core` each time it
  * builds a TUN, so a change applies on the next connect. [ipv6] only narrows:
  * the TUN gets IPv6 when this and the rendered config both ask for it.
  */
@@ -155,7 +155,7 @@ object HostFiles {
 
     fun vpnPrefsFile(filesDir: File) = File(dir(filesDir), "android-vpn.json")
 
-    /** The profile the last V3 session ran, for the tiles and the card. */
+    /** The profile the last session ran, for the tiles and the card. */
     fun lastProfileFile(filesDir: File) = File(dir(filesDir), "android-last-profile")
 
     /** Far above what [AndroidVpnPrefs.MAX_PACKAGES] names need; a larger file is not ours. */

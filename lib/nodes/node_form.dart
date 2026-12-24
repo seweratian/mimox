@@ -1,5 +1,4 @@
-// The node parameter form, as 1.0.x laid it out (node_builder_page /
-// node_form): protocol, server and credentials, transport, security, the
+// The node parameter form: protocol, server and credentials, transport, security, the
 // protocol's own section, UDP, and the node's own front proxy. The choices
 // offered follow NodeDraft's rules; the builder and the editor share it.
 

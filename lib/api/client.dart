@@ -1,4 +1,4 @@
-// Thin client for the local mimoxd /v1 protocol (V3-D1b).
+// Thin client for the local mimoxd /v1 protocol.
 //
 // This file only speaks the protocol: it never compiles, stores or decides.
 // Every 64-bit value (IDs, catalogEpoch, generation, eventSeq) stays a

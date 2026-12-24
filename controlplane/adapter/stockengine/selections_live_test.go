@@ -21,30 +21,30 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-// startPhase3 compiles rawYAML and runs it on real stock mihomo.
-func startPhase3(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Deployment, session.ActivateResult) {
+// startLive compiles rawYAML and runs it on real stock mihomo.
+func startLive(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Deployment, session.ActivateResult) {
 	t.Helper()
-	adapter, cand := phase3Candidate(t, rawYAML, saved)
-	dep, res := deployPhase3(t, adapter, cand)
+	adapter, cand := liveCandidate(t, rawYAML, saved)
+	dep, res := deployLive(t, adapter, cand)
 	return adapter, dep, res
 }
 
-// phase3Candidate compiles rawYAML as one profile and makes an adapter.
-func phase3Candidate(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Candidate) {
+// liveCandidate compiles rawYAML as one profile and makes an adapter.
+func liveCandidate(t *testing.T, rawYAML string, saved map[string]session.SelectionIntent) (*Adapter, session.Candidate) {
 	t.Helper()
-	store, profileID := phase3Profile(t, rawYAML)
+	store, profileID := liveProfile(t, rawYAML)
 	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
-	cand, _ := phase3Compile(t, store, profileID)
+	cand, _ := liveCompile(t, store, profileID)
 	cand.Selections = saved
 	return adapter, cand
 }
 
-// phase3Profile stores rawYAML as a local profile in a new catalog.
-func phase3Profile(t *testing.T, rawYAML string) (*catalog.Store, int64) {
+// liveProfile stores rawYAML as a local profile in a new catalog.
+func liveProfile(t *testing.T, rawYAML string) (*catalog.Store, int64) {
 	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
@@ -53,16 +53,16 @@ func phase3Profile(t *testing.T, rawYAML string) (*catalog.Store, int64) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	profileID, _, err := store.CreateLocalYAML(ctx, "phase3-live", []byte(rawYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	profileID, _, err := store.CreateLocalYAML(ctx, "live", []byte(rawYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return store, profileID
 }
 
-// phase3Compile compiles the profile with its saved selections, as the
+// liveCompile compiles the profile with its saved selections, as the
 // planner does.
-func phase3Compile(t *testing.T, store *catalog.Store, profileID int64) (session.Candidate, compiler.Result) {
+func liveCompile(t *testing.T, store *catalog.Store, profileID int64) (session.Candidate, compiler.Result) {
 	t.Helper()
 	snap, err := store.Snapshot(t.Context(), profileID)
 	if err != nil {
@@ -90,8 +90,8 @@ func phase3Compile(t *testing.T, store *catalog.Store, profileID int64) (session
 		Unbound: compiled.Unbound, GroupOrder: compiled.Groups, Selections: selections, Identity: identity}, compiled
 }
 
-// deployPhase3 prepares and activates cand as the Coordinator does.
-func deployPhase3(t *testing.T, adapter *Adapter, cand session.Candidate) (session.Deployment, session.ActivateResult) {
+// deployLive prepares and activates cand as the Coordinator does.
+func deployLive(t *testing.T, adapter *Adapter, cand session.Candidate) (session.Deployment, session.ActivateResult) {
 	t.Helper()
 	dep, err := adapter.Prepare(t.Context(), cand)
 	if err != nil {
@@ -107,9 +107,9 @@ func deployPhase3(t *testing.T, adapter *Adapter, cand session.Candidate) (sessi
 
 // T14/T15 on real mihomo: the live rule list, an answer from the engine's
 // own resolver, and a disabled DNS section told apart from a failure.
-func TestPhase3StockEngineRulesAndDNSQuery(t *testing.T) {
+func TestStockEngineRulesAndDNSQuery(t *testing.T) {
 	nameserver := serveDNS(t, [4]byte{192, 0, 2, 7})
-	adapter, dep, _ := startPhase3(t, `
+	adapter, dep, _ := startLive(t, `
 dns:
   enable: true
   nameserver: [`+nameserver+`]
@@ -130,7 +130,7 @@ rules:
 		t.Fatalf("DNS answer = %+v, %v", res, err)
 	}
 
-	off, offDep, _ := startPhase3(t, `
+	off, offDep, _ := startLive(t, `
 dns:
   enable: false
 proxies: []
@@ -184,7 +184,7 @@ func serveDNS(t *testing.T, addr [4]byte) string {
 // T31 on real mihomo: a choice waiting for an HTTP provider whose first
 // load failed is reported, not dropped; a manual reconcile fetches the
 // provider once and applies the choice.
-func TestPhase3StockEngineProviderReconcile(t *testing.T) {
+func TestStockEngineProviderReconcile(t *testing.T) {
 	var serving atomic.Bool
 	var fetches atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -196,7 +196,7 @@ func TestPhase3StockEngineProviderReconcile(t *testing.T) {
 		w.Write([]byte("proxies:\n  - {name: Remote-01, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n"))
 	}))
 	defer server.Close()
-	adapter, dep, res := startPhase3(t, `
+	adapter, dep, res := startLive(t, `
 proxy-providers:
   remote:
     type: http
@@ -238,7 +238,7 @@ rules:
 
 // T24 ①: while slow proxy and rule providers download, the deployment is
 // not reported ready; once Activate returns, both have loaded.
-func TestPhase3StockEngineWaitsForSlowProviders(t *testing.T) {
+func TestStockEngineWaitsForSlowProviders(t *testing.T) {
 	const delay = 2 * time.Second
 	slow := func(body string) string {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -251,7 +251,7 @@ func TestPhase3StockEngineWaitsForSlowProviders(t *testing.T) {
 	proxies := slow("proxies:\n  - {name: Slow-01, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n")
 	rules := slow("payload:\n  - slow.mimox.test\n")
 	began := time.Now()
-	_, dep, _ := startPhase3(t, `
+	_, dep, _ := startLive(t, `
 proxy-providers:
   slow: {type: http, url: `+proxies+`/p.yaml, interval: 0}
 rule-providers:
@@ -287,14 +287,14 @@ rules:
 // profile through Prepare and Activate. A late write into deployment A's
 // cache generation never reaches B's; offline, the next deployment runs
 // the data B downloaded.
-func TestPhase3StockEngineSameProfileProviderCache(t *testing.T) {
+func TestStockEngineSameProfileProviderCache(t *testing.T) {
 	var body atomic.Value
 	body.Store("proxies:\n  - {name: Remote-A, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(body.Load().(string)))
 	}))
 	defer server.Close()
-	adapter, cand := phase3Candidate(t, `
+	adapter, cand := liveCandidate(t, `
 proxy-providers:
   remote: {type: http, url: `+server.URL+`/sub.yaml, interval: 0}
 proxies: []
@@ -303,7 +303,7 @@ proxy-groups:
 rules:
   - MATCH,Sub
 `, map[string]session.SelectionIntent{})
-	a, _ := deployPhase3(t, adapter, cand)
+	a, _ := deployLive(t, adapter, cand)
 	ctx := t.Context()
 	members := func(d session.Deployment) []string {
 		t.Helper()
@@ -317,7 +317,7 @@ rules:
 		t.Fatal(err)
 	}
 	body.Store("proxies:\n  - {name: Remote-B, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n")
-	b, _ := deployPhase3(t, adapter, cand)
+	b, _ := deployLive(t, adapter, cand)
 	if got := members(b); !slices.Equal(got, []string{"Remote-A"}) {
 		t.Fatalf("B did not start from the profile cache: %v", got)
 	}
@@ -337,22 +337,22 @@ rules:
 		t.Fatal(err)
 	}
 	server.Close()
-	c, _ := deployPhase3(t, adapter, cand)
+	c, _ := deployLive(t, adapter, cand)
 	if got := members(c); !slices.Equal(got, []string{"Remote-B"}) {
 		t.Fatalf("the offline start runs %v, want B's data", got)
 	}
 }
 
-// P2 audit: the GLOBAL that mihomo adds when a profile defines none lists
+// The GLOBAL that mihomo adds when a profile defines none lists
 // DIRECT, REJECT, the profile's own proxies and its groups, never provider
 // proxies, and mihomo refuses to select one there. Its choices are a node
 // or a group of the profile, saved and restored like any other group's.
-func TestPhase3StockEngineSyntheticGlobalSelectionRestores(t *testing.T) {
+func TestStockEngineSyntheticGlobalSelectionRestores(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("proxies:\n  - {name: Remote-A, type: ss, server: 198.51.100.9, port: 443, cipher: aes-128-gcm, password: p}\n"))
 	}))
 	defer server.Close()
-	store, profileID := phase3Profile(t, `
+	store, profileID := liveProfile(t, `
 proxy-providers:
   remote: {type: http, url: `+server.URL+`/sub.yaml, interval: 0}
 proxies:
@@ -368,8 +368,8 @@ rules:
 	}
 	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
 	ctx := t.Context()
-	cand, compiled := phase3Compile(t, store, profileID)
-	dep, _ := deployPhase3(t, adapter, cand)
+	cand, compiled := liveCompile(t, store, profileID)
+	dep, _ := deployLive(t, adapter, cand)
 	c := shared.TCPController(dep)
 	groups, err := c.Groups(ctx)
 	if err != nil {
@@ -397,11 +397,11 @@ rules:
 	if err := adapter.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	cand, compiled = phase3Compile(t, store, profileID)
+	cand, compiled = liveCompile(t, store, profileID)
 	if len(compiled.StaleSelections) != 0 || cand.Selections["GLOBAL"] != (session.SelectionIntent{Member: "Local"}) {
 		t.Fatalf("recompiled GLOBAL = %+v, stale %+v", cand.Selections, compiled.StaleSelections)
 	}
-	dep, res := deployPhase3(t, adapter, cand)
+	dep, res := deployLive(t, adapter, cand)
 	if len(res.Warnings) != 0 {
 		t.Fatalf("restore warnings = %+v", res.Warnings)
 	}
@@ -414,8 +414,8 @@ rules:
 // its health check is accepted by the controller (204), URL-tested and
 // dropped, so Replay reports fixed_unhealthy and runs the group
 // automatically; a pin on a member that cannot be tested is never applied.
-func TestPhase3StockEngineFallbackReplayOfAnUnhealthyPin(t *testing.T) {
-	_, dep, res := startPhase3(t, `
+func TestStockEngineFallbackReplayOfAnUnhealthyPin(t *testing.T) {
+	_, dep, res := startLive(t, `
 proxies:
   - {name: Dead, type: ss, server: 127.0.0.1, port: 9, cipher: aes-128-gcm, password: p}
 proxy-groups:

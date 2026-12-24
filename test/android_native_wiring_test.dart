@@ -1,4 +1,4 @@
-// V3-R2: the Android native features over a fake `mimox/app` platform, so
+// The Android native features over a fake `mimox/app` platform, so
 // they run on every desktop: the per-app page, the settings section, the
 // tile guide per maker, light mode and the background UI sleep.
 

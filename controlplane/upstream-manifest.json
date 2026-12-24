@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "comment": "Unmodified upstream engines MimoX V3 runs. Must match the stock_build lines in .github/workflows/ci.yml (checked by upstream_manifest_test.go). An artifact sha256 left empty is not pinned; tools/build_v3_desktop.ps1 -VerifyChecksums refuses unpinned or mismatching binaries.",
+  "comment": "Unmodified upstream engines MimoX runs. Must match the stock_build lines in .github/workflows/ci.yml (checked by upstream_manifest_test.go). An artifact sha256 left empty is not pinned; tools/build_desktop.ps1 -VerifyChecksums refuses unpinned or mismatching binaries.",
   "toolchain": {
     "go": "1.27.4",
     "source": "controlplane/go.mod"

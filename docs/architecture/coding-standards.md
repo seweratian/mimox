@@ -6,11 +6,11 @@
 - 分离普通控制面、上游制品、平台权限适配器的构建依赖。Go 业务包不得直接引用某个上游引擎包、平台 SDK、UI 或发行版脚本；仅具体适配层可以依赖它们。采用 build tags 时提供显式不可用结果及运行时能力检查，避免空实现返回成功。
 - Swift／Network Extension 代码注明进程或扩展归属，在系统回调中结束异步操作并处理取消与重启；App Group 文件限定访问和原子交接，禁止 UI 与扩展同时写资料。按各自渠道实际签名验证，不由测试 entitlement 推断发布可用。
 - Linux 与 OpenWrt 统一显式配置／数据／缓存／运行目录及所有者。宿主可前台运行，由平台 supervisor 托管；init 和包脚本可重复执行、能回退，卸载只清理本包管理的对象。LuCI 和 CLI 保留端到端角色、作用域和幂等键，不在展示层重写规则组合。
-- 上游源码清洁度、实际 ABI、签名主体、镜像及制品摘要纳入构建证据。Linux VM、签名 macOS 真机、Android 真机和 OpenWrt 目标板分别记录对应验收。第二版命令表是 Windows／Android 的工作入口，不能用来声明新增三端通过。[内核契约](upstream-engines.md) · [宿主矩阵](platform-hosts.md) · [路由器验收](openwrt.md)
+- 上游源码清洁度、实际 ABI、签名主体、镜像及制品摘要纳入构建证据。Linux VM、签名 macOS 真机、Android 真机和 OpenWrt 目标板分别记录对应验收。[内核契约](upstream-engines.md) · [宿主矩阵](platform-hosts.md) · [路由器验收](openwrt.md)
 
 本规范供实现者、审查者和构建维护者使用。适用范围为项目维护的应用、核心、平台桥接、数据库、构建脚本与测试。新增代码遵守以下约定；改动历史代码时，优先保证当前用例、文件格式与平台行为兼容，并将收口范围限制在本次变更涉及的路径。
 
-涉及会话命令或平台资源时使用运行时契约，涉及编译、持久格式或恢复时使用数据契约。实施顺序和阶段验收见迁移交接文档。[架构设计书](../ARCHITECTURE.md) · [运行时契约](runtime-contract.md) · [数据与编译契约](data-contract.md) · [实施与验收](implementation.md)
+涉及会话命令或平台资源时使用运行时契约，涉及编译、持久格式或恢复时使用数据契约。[架构设计书](../ARCHITECTURE.md) · [运行时契约](runtime-contract.md) · [数据与编译契约](data-contract.md)
 
 文中的**必须**表示影响正确性、兼容性或交付真实性的合入要求。**建议**允许实现者按复杂度取舍，并在涉及公共接口时写明理由。第 9 节把现有工具命令与后续需要建设的自动化分开；本文本身不代表仓库已启用相应检查。
 
@@ -73,7 +73,7 @@
 
 ## 4. 数据、兼容性和迁移
 
-- Drift 表定义、迁移逻辑及生成文件视为一项变更。编辑 `lib/data/db.dart` 后在仓库根目录运行 `dart run build_runner build` 并检查 `lib/data/db.g.dart` 差异。提交 schema 提升和所有支持起始版本的迁移测试。不要手工修补生成文件。
+- 表结构（`controlplane/catalog/schema_v*.sql`）与迁移（`migrate.go`、`migrate_v*.sql`）视为一项变更，一并提交 schema 提升和所有支持起始版本的迁移测试。
 - 节点和选择沿用永久 ID；名称变化、同名、孤儿、上游字段缺失或引用目标消失均应明确处理。数据库事务只覆盖需要一致提交的写入，下载、长耗时验证与用户交互安排在事务外；提交前复核所依据的资料修订。
 - 数据库加文件的变更需要跨崩溃恢复协议。先写入私有暂存位置，校验摘要、路径与完整性，再更新指针；提交后回收旧文件。有多个副作用时记录可恢复进度与补偿结果。针对新旧版本和恢复中断分别验证。
 - 持久格式和 IPC 版本分别管理。新增可选字段定义缺省语义，未知可选字段按契约保留或忽略；无法安全解释的必要能力要有明确拒绝原因。禁止复用已发布消息号／枚举值承载新含义。格式删除前验证历史备份和前一可用版本能否读回或获得可用恢复路径。
@@ -108,7 +108,7 @@
 - PR 说明列出用户行为、状态／数据所有者、变更前后结果、测试命令与平台、未覆盖项以及回退方式。截图只用于承载确有差异的交互。跨层调整说明旧路径何时退出；数据库、协议、权限和签名变化逐项列兼容影响。
 - 涉及公共契约、部署权限、数据格式或所有权变化时，在同一 PR 更正文档、样例及契约测试；重要取舍记录触发条件、选项、决定、代价及重开条件。任务交接只引用已提交的文件、测试和提交号。提交描述说明一个可评审的意图。
 - 版本发布核对 `pubspec.yaml`、Git 标签、Go 服务构建版本、Android versionCode／ABI 和更新资产映射。记录用于构建的 Flutter、Go、JDK、NDK、工具链及核心依赖版本。通过候选制品的安装、原位升级、服务版本协商与回退冒烟，记录实际文件名、摘要和签名身份。
-- 仓库的 Android release 配置在本次审计基线显式使用 debug signing。正式发布前先核实线上签名身份及设备原位升级路径，配置受控签名与独立验证。现有用户的签名连续性必须作为迁移设计的一部分。Windows 安装器和外部驱动分别记录验证结果。
+- Android 正式包用受控 keystore 签名，缺少凭据时构建失败，不回退到 debug 签名。发布前核实签名身份和设备原位升级路径。现有用户的签名连续性必须作为迁移设计的一部分。Windows 安装器和外部驱动分别记录验证结果。
 - 上线前准备独立退回 UI、宿主、特权服务及数据格式的方案。功能开关切换期间每项资源保持单个写入者。发生误路由、资料丢失或退出后残留接管时，停止受影响能力的放量，依据脱敏回执复核后再恢复。
 
 ## 9. 验证命令与自动化边界
@@ -119,9 +119,9 @@
 | --- | --- | --- |
 | Flutter，仓库根 | `flutter pub get`、`flutter analyze`、`flutter test --reporter expanded` | 仓库使用 Flutter lint；分析器明确排除 Android 与 Windows 原生源码。展开输出可识别跳过。 |
 | Dart，仓库根 | `dart format --output=none --set-exit-if-changed <changed-file.dart>` | 仅查看人写文件的格式；需要修复时对相同文件运行 `dart format`。 |
-| Go，`core/` | `go vet ./engine ./tools ./svc ./procmatch`；`go test -count=1 ./engine ./tools ./svc ./procmatch` | 这是基线 CI 在 Linux／Windows 使用的包清单，未覆盖全部平台或后来新增的包。 |
+| Go，`core/` | `go vet ./engine ./tools ./svc ./procmatch`；`go test -count=1 ./engine ./tools ./svc ./procmatch` | 这是 CI 在 Linux／Windows 使用的包清单。 |
 | Go，`core/` | `gofmt -l <changed-file.go>`；Windows 加 `go test -count=1 ./proxifier` | 结合变更跑对应包；检查 gofmt 输出应为空。涉及竞态时在支持的 OS／CGO 环境增加 `go test -race` 与具体包名。 |
-| Windows，仓库根 | `pwsh -File tools/build_v3_desktop.ps1`、`flutter build windows --release` | 先准备控制面、受限服务和原版内核；Flutter Windows 构建需要 VS C++ 桌面工具链。安装器在此后执行 `pwsh -File tools/build_installer.ps1`。 |
+| Windows，仓库根 | `pwsh -File tools/build_desktop.ps1`、`flutter build windows --release` | 先准备控制面、受限服务和原版内核；Flutter Windows 构建需要 VS C++ 桌面工具链。安装器在此后执行 `pwsh -File tools/build_installer.ps1`。 |
 | 双内核协议验收，`controlplane/` | `go test -count=1 -v ./adapter/stockengine -run TestStockProtocols` | 设置 `MIMOX_MIHOMO_BIN` 与 `MIMOX_XRAY_BIN`，核对没有跳过。本地回环验收与 OS 接管验收分别记录。 |
 | Android，Windows 构建机，仓库根 | `pwsh -File core/build_android.ps1 -NdkDir <NDK目录>`、`pwsh -File plugins/xray/build.ps1 -NdkDir <NDK目录>`、`flutter build apk --release --split-per-abi` | 当前 PS 脚本使用 Windows NDK 主机工具链。按 Android Gradle 文件的 NDK 版本选择目录，校验 APK 内含目标 ABI 的 core 与 Xray。正式分发另行验证签名。 |
 | Kotlin，`android/` | Linux 入口 `./gradlew :app:compileDebugKotlin --no-daemon`，Windows 有 wrapper 时运行 `.\gradlew.bat :app:compileDebugKotlin --no-daemon` | CI 配置了 Linux 命令。当前基线只跟踪 wrapper properties，启动脚本和 wrapper JAR 需在构建环境实际就绪；应在干净检出验证，缺失时记录构建前置缺口。 |

@@ -23,9 +23,9 @@ import (
 
 func nativeFirstFixtureDir(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join("..", "..", "testdata", "native_first")
+	dir := filepath.Join("..", "..", "testdata", "profiles")
 	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("native_first fixture directory missing: %v", err)
+		t.Fatalf("profiles fixture directory missing: %v", err)
 	}
 	return dir
 }
@@ -182,11 +182,11 @@ func importAndCompileFixture(t *testing.T, name string, opts ...compiler.Options
 	return store, id, snap, res
 }
 
-// TestPhase0FixturesMihomoValidation validates every Phase 0 fixture directly
+// TestFixturesMihomoValidation validates every profile fixture directly
 // against the locked stock Mihomo v1.19.34 binary (-t):
 // - 5 valid fixtures + migrated relay fixture MUST pass `mihomo -t`
 // - Legacy `type: relay` fixture MUST fail `mihomo -t` with relay removal error
-func TestPhase0FixturesMihomoValidation(t *testing.T) {
+func TestFixturesMihomoValidation(t *testing.T) {
 	mihomoBin := resolveStockMihomo(t)
 
 	validFixtures := []string{
@@ -217,7 +217,7 @@ func TestPhase0FixturesMihomoValidation(t *testing.T) {
 		if !strings.Contains(lower, "relay") || !strings.Contains(lower, "dialer-proxy") {
 			t.Fatalf("expected Mihomo relay removal error mentioning dialer-proxy, got:\n%s", out)
 		}
-		// Native-First Phase 1: the check error must classify Mihomo's
+		// The check error must classify Mihomo's
 		// removed-relay error specifically as "relay-unsupported".
 		cat := shared.EngineCheck("mihomo", "", "preflight", 1, out, nil).Category
 		if cat != "relay-unsupported" {
@@ -227,10 +227,10 @@ func TestPhase0FixturesMihomoValidation(t *testing.T) {
 	})
 }
 
-// TestPhase0FixturesCatalogImportCompileAndRender verifies that all valid
+// TestFixturesCatalogImportCompileAndRender verifies that all valid
 // fixtures round-trip through Catalog import, Compiler, and StockEngine render,
 // and that the rendered configs pass real `mihomo -t`.
-func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
+func TestFixturesCatalogImportCompileAndRender(t *testing.T) {
 	mihomoBin := resolveStockMihomo(t)
 	fixtures := []string{
 		"01_yukihasu_sanitized.yaml",
@@ -287,10 +287,10 @@ func TestPhase0FixturesCatalogImportCompileAndRender(t *testing.T) {
 	}
 }
 
-// TestPhase1NativeFirstInvariants verifies that all Phase 0 baseline defects
-// (B1–B7) have been eliminated in Phase 1 under Mihomo Native-First v1.7.1.
-func TestPhase1NativeFirstInvariants(t *testing.T) {
-	t.Run("T11_B1_subscription_dns_preserved_verbatim_no_auto_doh", func(t *testing.T) {
+// TestFixturesKeepNativeSemantics checks that the compiler leaves a profile's
+// own DNS, groups and rules as the source wrote them.
+func TestFixturesKeepNativeSemantics(t *testing.T) {
+	t.Run("subscription_dns_preserved_verbatim_no_auto_doh", func(t *testing.T) {
 		var rawDoc map[string]any
 		if err := yaml.Unmarshal(readFixture(t, "01_yukihasu_sanitized.yaml"), &rawDoc); err != nil {
 			t.Fatal(err)
@@ -319,7 +319,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T12_B2_airport_native_dialer_proxy_does_not_mutate_subscription_dns", func(t *testing.T) {
+	t.Run("airport_native_dialer_proxy_does_not_mutate_subscription_dns", func(t *testing.T) {
 		var rawDoc map[string]any
 		if err := yaml.Unmarshal(readFixture(t, "05_sub_dns_and_chained.yaml"), &rawDoc); err != nil {
 			t.Fatal(err)
@@ -337,7 +337,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 
 	// T12a on real subscriptions: with no primary group saved, the target of
 	// the first MATCH rule is shown as automatic, and nothing else is guessed.
-	t.Run("T21_B3_primary_group_is_the_MATCH_target", func(t *testing.T) {
+	t.Run("primary_group_is_the_MATCH_target", func(t *testing.T) {
 		for fixture, want := range map[string]string{"01_yukihasu_sanitized.yaml": "🐟 漏网之鱼", "02_nested_groups_all_types.yaml": "Main"} {
 			_, _, _, compiled := importAndCompileFixture(t, fixture)
 			if compiled.PrimaryGroup != want || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
@@ -346,7 +346,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T04_independent_exit_selectors_kept_apart", func(t *testing.T) {
+	t.Run("independent_exit_selectors_kept_apart", func(t *testing.T) {
 		var source struct {
 			Groups []struct {
 				Name, Type string
@@ -373,7 +373,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T05_T06_B5_offline_preview_no_synthetic_global_but_keeps_declared_global", func(t *testing.T) {
+	t.Run("T06_B5_offline_preview_no_synthetic_global_but_keeps_declared_global", func(t *testing.T) {
 		_, _, _, compiled := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
 		for _, g := range compiled.PolicyGroups() {
 			if g.Name == "GLOBAL" {
@@ -392,7 +392,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T16_B6a_subscription_import_preserves_relay_and_stock_mihomo_rejects", func(t *testing.T) {
+	t.Run("B6a_subscription_import_preserves_relay_and_stock_mihomo_rejects", func(t *testing.T) {
 		mihomoBin := resolveStockMihomo(t)
 		_, _, _, compiled := importAndCompileFixture(t, "06_legacy_relay.yaml")
 		groups, _ := compiled.Config["proxy-groups"].([]any)
@@ -430,7 +430,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T16_B6b_override_added_relay_preserved_and_stock_mihomo_rejects", func(t *testing.T) {
+	t.Run("B6b_override_added_relay_preserved_and_stock_mihomo_rejects", func(t *testing.T) {
 		mihomoBin := resolveStockMihomo(t)
 		_, _, snap, _ := importAndCompileFixture(t, "01_yukihasu_sanitized.yaml")
 		snap.Overrides = []catalog.Override{{
@@ -478,7 +478,7 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 		}
 	})
 
-	t.Run("T06_T19_B7_D6_store_selected_forced_false_and_no_x_mimox_select", func(t *testing.T) {
+	t.Run("T19_B7_D6_store_selected_forced_false_and_no_x_mimox_select", func(t *testing.T) {
 		managed := compiler.DefaultManagedSettings()
 		managed.Advanced = catalog.Config{
 			"profile": catalog.Config{"store-selected": true},
@@ -550,12 +550,12 @@ func TestPhase1NativeFirstInvariants(t *testing.T) {
 	})
 }
 
-// TestPhase2StockEngineNativeGroupOrderAndTypes exercises a live locked Mihomo
-// v1.19.34 process through stockengine.Adapter to verify Phase 2 runtime
+// TestStockEngineNativeGroupOrderAndTypes exercises a live locked Mihomo
+// v1.19.34 process through stockengine.Adapter to verify the runtime
 // guarantees: YAML GroupOrder preservation, native Selector/URLTest/Fallback/
 // LoadBalance/GLOBAL behavior, DIRECT default preservation, and URLTest
 // Pin/Unpin without mutating unrelated groups.
-func TestPhase2StockEngineNativeGroupOrderAndTypes(t *testing.T) {
+func TestStockEngineNativeGroupOrderAndTypes(t *testing.T) {
 	mihomoBin := resolveStockMihomo(t)
 	const rawYAML = `
 dns:
@@ -582,7 +582,7 @@ rules:
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	profileID, _, err := store.CreateLocalYAML(ctx, "phase2-live", []byte(rawYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	profileID, _, err := store.CreateLocalYAML(ctx, "groups-live", []byte(rawYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +597,7 @@ rules:
 		t.Fatalf("Compile: %v", err)
 	}
 	// No primary group saved: the select group the first MATCH targets is
-	// the automatic one (V2.3 §3.1).
+	// the automatic one.
 	if compiled.PrimaryGroup != "C-外层分流" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
 		t.Fatalf("unsaved primary group = %q (%q), want the MATCH target C-外层分流 (auto)", compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
 	}

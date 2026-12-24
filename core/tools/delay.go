@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Delay tests proxy target without a running core (SPEC F-PRX-3 while
+// Delay tests proxy target without a running core (while
 // disconnected): it is built with its fronts from their mihomo specs and
 // fetches url once. A proxy that cannot be built or does not answer in time
 // gets -1.

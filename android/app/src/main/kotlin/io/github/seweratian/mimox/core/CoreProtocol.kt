@@ -16,14 +16,14 @@ object CoreProtocol {
     const val ACTION_REFRESH_NOTIFICATION = "io.github.seweratian.mimox.core.REFRESH_NOTIFICATION"
     // Bind action for the request Messenger (distinct from VpnService.SERVICE_INTERFACE)
     const val ACTION_BIND_STATE = "io.github.seweratian.mimox.core.BIND_STATE"
-    // V3 control plane actions (opt-in; never triggered by default builds)
+    // Control plane actions
     const val ACTION_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.START_CONTROL_PLANE"
     const val ACTION_VPN_GRANTED = "io.github.seweratian.mimox.core.VPN_GRANTED"
     const val ACTION_STOP_CONTROL_PLANE = "io.github.seweratian.mimox.core.STOP_CONTROL_PLANE"
-    // Tile / card / boot -> service: connect V3 with the profile its last session ran (V3-R2).
+    // Tile / card / boot -> service: connect with the profile the last session ran.
     const val ACTION_CONNECT = "io.github.seweratian.mimox.core.CONNECT"
 
-    // Messenger requests: V3 control plane lifecycle & consent (UI -> :core over ACTION_BIND_STATE): reply what+100 with {req_id, error?}
+    // Messenger requests: control plane lifecycle & consent (UI -> :core over ACTION_BIND_STATE): reply what+100 with {req_id, error?}
     const val MSG_ENSURE_CONTROL_PLANE = 30
     const val MSG_VPN_GRANTED = 31
     const val REPLY_OFFSET = 100
@@ -32,7 +32,7 @@ object CoreProtocol {
 
     enum class State { IDLE, STARTING, RUNNING }
 
-    /** Per-app routing (SPEC §6.1). Allowed/disallowed must never be mixed. */
+    /** Per-app routing. Allowed/disallowed must never be mixed. */
     enum class AppMode { ALL, DENY, ALLOW }
 
     // Files: the app-private files dir is only readable by our uid, which is what
@@ -54,7 +54,7 @@ object CoreProtocol {
     /** Present once the node-switcher quick settings tile was added. */
     fun nodeTileFlag(ctx: Context) = File(runDir(ctx), "node-tile-added")
 
-    /** Present when the user turned the media card off (legacy flag, pre-1.0.1). */
+    /** Present when the user turned the media card off. */
     fun plainCardFlag(ctx: Context) = File(runDir(ctx), "plain-card")
 
     /** Stores the selected notification style: native | media | plain. */

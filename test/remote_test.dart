@@ -1,4 +1,4 @@
-// OpenWrt remote control in the app (V3-F1): the pinned HTTPS endpoint,
+// OpenWrt remote control in the app: the pinned HTTPS endpoint,
 // pairing links, the saved routers, and a router never being driven through
 // this device's VPN, system proxy or daemon lifecycle.
 

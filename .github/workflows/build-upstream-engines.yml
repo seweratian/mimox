@@ -9,7 +9,7 @@
 # fails. With require_pinned, an empty one fails too. The artifact carries
 # the binaries, SHA256SUMS.txt and upstream-manifest.pinned.json: the
 # manifest with every sha256 filled in from this run, to review and commit.
-# See docs/V3-RELEASE-CHECKLIST.md, section 8.
+# See docs/RELEASE-CHECKLIST.md, section 8.
 name: Build upstream engines
 
 on:

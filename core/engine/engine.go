@@ -1,8 +1,8 @@
 // Package engine embeds mihomo as a library and exposes the small lifecycle API
-// MimoX needs on every platform (SPEC §8): Start / Reload / Stop / Validate /
+// MimoX needs on every platform: Start / Reload / Stop / Validate /
 // SetMode / CloseConnections.
 //
-// The engine enforces the "managed layer" (SPEC §3.9 step ⑥) for the parts it
+// The engine enforces the "managed layer" for the parts it
 // owns: whatever the YAML says, the controller endpoints and the TUN file
 // descriptor always come from Options, never from the config itself.
 package engine
@@ -43,7 +43,7 @@ type Options struct {
 	Secret string
 }
 
-// The VPN address MimoX gives the Android interface (SPEC §6.1). mihomo's tun
+// The VPN address MimoX gives the Android interface. mihomo's tun
 // listener must agree with it so DNS hijack and fake-ip routing line up.
 var (
 	androidTunPrefix  = netip.MustParsePrefix("172.19.0.1/30")
@@ -194,7 +194,7 @@ func Validate(homeDir string, configYAML []byte) error {
 
 // CloseConnections closes all active tracked connections and resets cached
 // WireGuard dual-stack endpoints so the next connection re-probes A/AAAA on
-// the new network (e.g. on Android Wi-Fi <-> cellular switch, SPEC F-RUN-9 / §6.1).
+// the new network (e.g. on Android Wi-Fi <-> cellular switch).
 func CloseConnections() {
 	ResetWireGuardEndpoints()
 	statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
@@ -225,7 +225,7 @@ func parse(configYAML []byte) (*config.Config, error) {
 	return cfg, nil
 }
 
-// applyManaged overwrites everything the app owns (SPEC §3.9 ⑥).
+// applyManaged overwrites everything the app owns.
 func applyManaged(cfg *config.Config, opts Options) {
 	if cfg.Controller == nil {
 		cfg.Controller = &config.Controller{}
@@ -242,7 +242,7 @@ func applyManaged(cfg *config.Config, opts Options) {
 	ctl.Secret = opts.Secret
 	ctl.Cors.AllowOrigins = nil
 	ctl.Cors.AllowPrivateNetwork = false
-	// Strip subscription/override tunnels (SPEC §3.9 ⑥: no unmanaged listeners).
+	// Strip subscription/override tunnels (no unmanaged listeners).
 	cfg.Tunnels = nil
 
 	tun := &cfg.General.Tun
@@ -265,7 +265,7 @@ func applyManaged(cfg *config.Config, opts Options) {
 		if len(tun.DNSHijack) == 0 {
 			tun.DNSHijack = []string{"any:53", "tcp://any:53"}
 		}
-		// Android VpnService fd always uses gVisor stack (SPEC #38): system and
+		// Android VpnService fd always uses gVisor stack: system and
 		// mixed stacks require a routable OS interface mihomo owns.
 		tun.Stack = C.TunGvisor
 	case opts.AllowConfigTun:

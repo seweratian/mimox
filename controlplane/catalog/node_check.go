@@ -130,7 +130,7 @@ func configInt(v any) (int64, bool) {
 }
 
 // checkLayers is the protocol × transport × security matrix mihomo and
-// Xray agree on (1.0.x node_builder): VLESS/VMess/Trojan carry transports,
+// Xray agree on: VLESS/VMess/Trojan carry transports,
 // REALITY only over tcp, grpc and xhttp and never for VMess, Trojan always
 // TLS, vision only for VLESS over raw TCP with TLS or REALITY. Protocols
 // with their own transport take none of these fields.

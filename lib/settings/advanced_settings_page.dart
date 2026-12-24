@@ -35,7 +35,7 @@ class _Item {
   final bool reconnect;
 }
 
-/// docs/M3.3.md R7: advanced settings in the spirit of NekoBox, mapped to
+/// Advanced settings, mapped to
 /// the mihomo keys they control. Unset = the subscription's (or mihomo's)
 /// own value; a set value is merged over it before overrides run.
 class AdvancedSettingsPage extends StatelessWidget {

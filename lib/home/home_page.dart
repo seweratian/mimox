@@ -1,4 +1,4 @@
-// The home page in MimoX's own look (restored from 1.0.x): one compact
+// The home page in MimoX's own look: one compact
 // card, the dashboard, or the globe. Every number is read from the
 // AppController; every action is one of its commands.
 

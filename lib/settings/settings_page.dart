@@ -463,7 +463,7 @@ class _Appearance extends StatelessWidget {
       title: tr('外观'),
       margin: _groupMargin,
       children: [
-        // Always the first entry, in every mode, as 1.0.x had it.
+        // Always the first entry, in every mode.
         ListTile(
           leading: icon(Icons.tune_rounded, Mimo.violet),
           title: Text(tr('界面模式')),

@@ -1,9 +1,9 @@
-// Optional end-to-end check of the V3 client against a real mimoxd in a
+// Optional end-to-end check of the client against a real mimoxd in a
 // private temporary data directory. No session is started, so no engine
 // runs and no port or system setting changes.
 //
-// The daemon comes from MIMOX_DAEMON_BIN or build/v3 (see
-// tools/build_v3_desktop.ps1); without one the test is skipped. On Windows a
+// The daemon comes from MIMOX_DAEMON_BIN or build/daemon (see
+// tools/build_desktop.ps1); without one the test is skipped. On Windows a
 // starting mimoxd reads the current user's Internet Settings, so there it
 // also needs MIMOX_LIVE_TEST=1.
 
@@ -25,7 +25,7 @@ rules:
 
 String? _skipReason(DaemonBinaries? bins) {
   if (bins == null) {
-    return 'no mimoxd: set MIMOX_DAEMON_BIN or build build/v3';
+    return 'no mimoxd: set MIMOX_DAEMON_BIN or build build/daemon';
   }
   if (Platform.isWindows && Platform.environment['MIMOX_LIVE_TEST'] != '1') {
     return 'reads Internet Settings on Windows; set MIMOX_LIVE_TEST=1';

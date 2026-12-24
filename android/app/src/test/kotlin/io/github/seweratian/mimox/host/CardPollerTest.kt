@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** V3-R2 audit: the card's reads after destroy (P2-03). */
+/** The card's reads after destroy. */
 class CardPollerTest {
 
     /** A control plane whose answer waits for [release]. */

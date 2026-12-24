@@ -107,17 +107,17 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# V3 runtime, staged in build/v3 by tools/build_v3_desktop.ps1 (-BuildSvc
+# The daemon and engines, staged in build/daemon by tools/build_desktop.ps1 (-BuildSvc
 # for mimox-svc.exe) and shipped next to mimox.exe: the daemon, its CLI, the
 # stock engines and the TUN service (installed elevated into Program Files
 # from here). OPTIONAL so a UI-only build still works;
 # tools/build_installer.ps1 refuses a release folder without them.
 install(FILES
-  "${PROJECT_BUILD_DIR}/v3/mimoxd.exe"
-  "${PROJECT_BUILD_DIR}/v3/mimoxctl.exe"
-  "${PROJECT_BUILD_DIR}/v3/mihomo.exe"
-  "${PROJECT_BUILD_DIR}/v3/xray.exe"
-  "${PROJECT_BUILD_DIR}/v3/mimox-svc.exe"
+  "${PROJECT_BUILD_DIR}/daemon/mimoxd.exe"
+  "${PROJECT_BUILD_DIR}/daemon/mimoxctl.exe"
+  "${PROJECT_BUILD_DIR}/daemon/mihomo.exe"
+  "${PROJECT_BUILD_DIR}/daemon/xray.exe"
+  "${PROJECT_BUILD_DIR}/daemon/mimox-svc.exe"
   DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime
   OPTIONAL)

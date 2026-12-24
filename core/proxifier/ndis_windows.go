@@ -15,9 +15,9 @@ import (
 )
 
 // The process proxy on Windows Packet Filter (WinpkFilter, the NDIS filter
-// driver ProxiFyre uses; SPEC #44). The driver is signed by its vendor and
+// driver ProxiFyre uses). The driver is signed by its vendor and
 // installed by the user from the vendor's own release (MimoX does not ship
-// it, §6.5 licensing note). MimoX talks to it through ndisapi-go (MIT):
+// it: its license forbids that). MimoX talks to it through ndisapi-go (MIT):
 // outbound frames of every Ethernet adapter are tunnelled to this process,
 // decided by the Redirector, and sent on to the adapter (pass), up the stack
 // as received with the MAC addresses swapped (reflect), or dropped.
@@ -58,7 +58,7 @@ type ndisHeld struct {
 }
 
 // holdWait is how long a new flow of an unknown owner is held for its owner
-// to show up (§6.5.2).
+// to show up.
 const holdWait = 50 * time.Millisecond
 
 const (
@@ -93,7 +93,7 @@ func StartNdis(cfg Config) (*NdisEngine, error) {
 	e := &NdisEngine{relay: r, api: api}
 	e.attach(list)
 	// Adapters that come later (a new Wi-Fi, a USB tether, wake from sleep)
-	// are taken over too (review 0.7.5 #6): the driver signals list
+	// are taken over too: the driver signals list
 	// changes, and the list is also read again every few seconds.
 	if ev, err := windows.CreateEvent(nil, 1, 0, nil); err == nil {
 		if api.SetAdapterListChangeEvent(ev) == nil {

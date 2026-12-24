@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// P3-02: one helper message is one JSON value and nothing after it.
+// One helper message is one JSON value and nothing after it.
 func TestHelperMessageRefusesTrailingData(t *testing.T) {
 	const msg = `{"v":1,"op":"observe"}`
 	for _, line := range []string{msg + ` {"extra":1}`, msg + ` 123`, msg + ` junk`, msg + `}`, msg + `]`, msg + `{}`} {

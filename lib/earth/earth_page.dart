@@ -1,4 +1,4 @@
-// Earth home (restored from 1.0.x): the globe, the exit group's nodes as
+// Earth home: the globe, the exit group's nodes as
 // landmarks by region, the connect orb and the rule mode over space. Opening
 // a region zooms the globe into it, with its nodes labelled where they are.
 

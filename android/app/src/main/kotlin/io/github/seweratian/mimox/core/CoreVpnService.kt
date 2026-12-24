@@ -34,7 +34,7 @@ import java.util.concurrent.Future
 
 /**
  * Runs mihomo behind a VpnService, in the separate `:core` process so the
- * tunnel survives the UI process being killed (SPEC §6.1).
+ * tunnel survives the UI process being killed.
  */
 class CoreVpnService : VpnService() {
 
@@ -45,9 +45,9 @@ class CoreVpnService : VpnService() {
         true
     }
     private val messenger = Messenger(main)
-    // Dedicated worker for V3 control-plane bridge calls (never blocks main).
+    // Dedicated worker for control-plane bridge calls (never blocks main).
     private val worker = Executors.newSingleThreadExecutor()
-    // The V3 release of the instance destroyed before this one was made. The
+    // The release of the instance destroyed before this one was made. The
     // Go control plane is one per process, so it must stop before ours starts.
     private val previousRelease = lastRelease
     @Volatile private var controlPlaneStarted = false
@@ -96,7 +96,7 @@ class CoreVpnService : VpnService() {
 
         override fun establishTun(configPath: String): EstablishedTun? {
             val underlying = network.snapshot()
-            // The user's V3 VPN options, read afresh for every TUN; the
+            // The user's VPN options, read afresh for every TUN; the
             // rendered config decides IPv6 and the local port to append.
             val prefs = HostFiles.readVpnPrefs(filesDir)
             val config = runCatching { java.io.File(configPath).useLines { RenderedConfig.read(it) } }
@@ -180,7 +180,7 @@ class CoreVpnService : VpnService() {
             val error: String? = when (what) {
                 CoreProtocol.MSG_ENSURE_CONTROL_PLANE -> ensureControlPlaneOnWorker()
                 CoreProtocol.MSG_VPN_GRANTED -> notifyVpnGrantedOnWorker(grantEpoch!!)
-                else -> "unknown V3 message $what"
+                else -> "unknown message $what"
             }
             if (replyTo != null) {
                 val reply = Message.obtain(null, what + CoreProtocol.REPLY_OFFSET).apply {
@@ -251,7 +251,7 @@ class CoreVpnService : VpnService() {
         controlPlaneStarted = false
         val res = ControlPlaneBridge.stop()
         if (res !is BridgeResult.Ok) {
-            Log.w(TAG, "V3 control plane stop: $res")
+            Log.w(TAG, "control plane stop: $res")
         }
     }
 
@@ -263,14 +263,14 @@ class CoreVpnService : VpnService() {
             CoreProtocol.ACTION_START_CONTROL_PLANE -> {
                 worker.execute {
                     val err = ensureControlPlaneOnWorker()
-                    if (err != null) Log.w(TAG, "V3 control plane start: $err")
+                    if (err != null) Log.w(TAG, "control plane start: $err")
                 }
             }
             CoreProtocol.ACTION_VPN_GRANTED -> {
                 val epoch = getOrCreateHost().onGranted()
                 worker.execute {
                     val err = notifyVpnGrantedOnWorker(epoch)
-                    if (err != null) Log.w(TAG, "V3 notifyVpnState(GRANTED): $err")
+                    if (err != null) Log.w(TAG, "notifyVpnState(GRANTED): $err")
                 }
             }
             CoreProtocol.ACTION_STOP_CONTROL_PLANE -> {
@@ -282,23 +282,23 @@ class CoreVpnService : VpnService() {
             CoreProtocol.ACTION_NODE_NEXT -> stepNode(1)
             CoreProtocol.ACTION_REFRESH_NOTIFICATION -> if (!card.refresh()) stopSelf()
             CoreProtocol.ACTION_HIDE_CARD -> if (card.hide()) stopSelf()
-            // Restarted by the system with a null intent: nothing to resume yet (M0).
+            // Restarted by the system with a null intent: nothing to resume yet.
             else -> if (!controlPlaneStarted) stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    /** SPEC §6.4: libxray.so is an executable, extracted with the other native libraries. */
+    /** libxray.so is an executable, extracted with the other native libraries. */
     private fun xrayBinary(): String {
         val f = java.io.File(applicationInfo.nativeLibraryDir, "libxray.so")
         return if (f.canExecute()) f.absolutePath else ""
     }
 
-    /** SPEC F-RUN-10: the user revoked the VPN or another VPN took over. */
+    /** The user revoked the VPN or another VPN took over. */
     override fun onRevoke() {
-        // R6: an existing V3 host revokes its gate right here on the Binder
-        // thread, even while idle, so no in-flight V3 start can revive the
-        // VPN; if V3 is in use, resources are released and Go is told on
+        // An existing host revokes its gate right here on the Binder
+        // thread, even while idle, so no in-flight start can revive the
+        // VPN; if the host is in use, resources are released and Go is told on
         // worker.
         val host = hostInstance
         val inUse = routeRevoke(host, controlPlaneStarted) { epoch ->
@@ -307,17 +307,17 @@ class CoreVpnService : VpnService() {
                 if (controlPlaneStarted) {
                     val res = ControlPlaneBridge.notifyVpnRevoked(epoch)
                     if (res !is BridgeResult.Ok) {
-                        Log.w(TAG, "V3 notifyVpnRevoked: $res")
+                        Log.w(TAG, "notifyVpnRevoked: $res")
                     }
                 }
             }
         }
-        // Nothing of V3 to release: a connect under way fails on its old epoch.
+        // Nothing to release: a connect under way fails on its old epoch.
         if (!inUse) main.post { if (idleEverywhere()) stopSelf() }
     }
 
     override fun onDestroy() {
-        // Fence first, here and without blocking: a V3 start in flight on a Go
+        // Fence first, here and without blocking: a start in flight on a Go
         // thread can no longer turn the core, the foreground service, the
         // network callback or a media session on, and no later start is
         // admitted. Then, atomically with any session or foreground being
@@ -330,19 +330,19 @@ class CoreVpnService : VpnService() {
         main.removeCallbacksAndMessages(null)
         runCatching { network.unwatch() }.onFailure { Log.w(TAG, "network callback unregister: $it") }
         // Releasing blocks and must never run on the main thread (ANR). It
-        // queues on worker behind any V3 task in flight; shutdown() below
+        // queues on worker behind any task in flight; shutdown() below
         // lets it run to the end. destroy() waits for a start in flight to
         // return before the bridge stops, so the bridge never waits on a Go
         // call that is itself waiting on the host.
         lastRelease = worker.submit {
             host?.let { host ->
-                runCatching { host.destroy() }.onFailure { Log.w(TAG, "V3 host release on destroy: $it") }
+                runCatching { host.destroy() }.onFailure { Log.w(TAG, "host release on destroy: $it") }
             }
             if (controlPlaneStarted) {
                 controlPlaneStarted = false
                 val res = runCatching { ControlPlaneBridge.stop() }.getOrNull()
                 if (res != null && res !is BridgeResult.Ok) {
-                    Log.w(TAG, "V3 control plane stop on destroy: $res")
+                    Log.w(TAG, "control plane stop on destroy: $res")
                 }
             }
             runCatching { xray.stop() }
@@ -354,9 +354,9 @@ class CoreVpnService : VpnService() {
         super.onDestroy()
     }
 
-    // --- V3 entries of the tiles, the card and boot (V3-R2) ---
+    // --- Entries of the tiles, the card and boot ---
 
-    /** A V3 connect from a tile, the card or boot is under way. Main thread. */
+    /** A connect from a tile, the card or boot is under way. Main thread. */
     private var connecting = false
     /** The user's commands (connect, node steps): never queued behind the card's reads. */
     private val apiWorker = Executors.newSingleThreadExecutor()
@@ -382,7 +382,7 @@ class CoreVpnService : VpnService() {
                         if (controlPlaneStarted) {
                             ControlPlaneBridge.requestStop()
                         } else {
-                            BridgeResult.Unavailable("V3 control plane not started")
+                            BridgeResult.Unavailable("control plane not started")
                         }
                     },
                     fallbackLocalStop = { host.stop() },
@@ -392,8 +392,8 @@ class CoreVpnService : VpnService() {
     }
 
     /**
-     * Connects V3 without the UI (tile, card, boot): the control plane
-     * starts the profile the last V3 session ran, through the same `start`
+     * Connects without the UI (tile, card, boot): the control plane
+     * starts the profile the last session ran, through the same `start`
      * command the UI submits. Without VPN consent or a profile, MimoX opens
      * to connect from the foreground instead. Main thread.
      */
@@ -432,7 +432,7 @@ class CoreVpnService : VpnService() {
     private fun finishConnect(error: String?) {
         connecting = false
         if (error == null || hostInstance?.isActive() == true || hostInstance?.gate?.isDestroyed == true) return
-        Log.w(TAG, "V3 connect: $error")
+        Log.w(TAG, "connect: $error")
         current = State.IDLE
         refreshTiles(this)
         card.dropForeground()
@@ -448,7 +448,7 @@ class CoreVpnService : VpnService() {
         }.onFailure { Log.w(TAG, "open MimoX to connect: $it") }
     }
 
-    /** The card's ⏮ ⏭ for V3: the next node of the primary group, through `select`. */
+    /** The card's ⏮ ⏭: the next node of the primary group, through `select`. */
     private fun stepNode(delta: Int) {
         if (!coreRunning()) return
         onApi {
@@ -458,7 +458,7 @@ class CoreVpnService : VpnService() {
                 val target = group.step(delta) ?: return@runCatching null
                 if (target != group.current) api.select(group.name, target)
                 target
-            }.onFailure { Log.w(TAG, "V3 node step: $it") }.getOrNull() ?: return@onApi
+            }.onFailure { Log.w(TAG, "node step: $it") }.getOrNull() ?: return@onApi
             activeNode = picked
             main.post {
                 if (!fence.destroyed && coreRunning()) {
@@ -470,10 +470,10 @@ class CoreVpnService : VpnService() {
     }
 
     companion object {
-        /** Whether V3 holds the VPN; one per `:core` process, outliving a service instance. */
+        /** Whether the host holds the VPN; one per `:core` process, outliving a service instance. */
         val ownership = VpnOwnership()
 
-        /** The V3 release of the last destroyed instance. Main thread only. */
+        /** The release of the last destroyed instance. Main thread only. */
         private var lastRelease: Future<*>? = null
 
         /** Read by the tiles (same :core process). */

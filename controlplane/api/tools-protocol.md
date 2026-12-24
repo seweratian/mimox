@@ -1,4 +1,4 @@
-# V3 tools protocol
+# Tools protocol
 
 Use `GET /v1/hello` for supported operations. All IDs, log cursors, file sizes and Unix millisecond timestamps are decimal strings. Requests with a JSON body use `application/json`. The following remote roles are minimums.
 

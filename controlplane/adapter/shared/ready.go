@@ -32,7 +32,7 @@ const maxReadyBudget = 180 * time.Second
 // a time on mips and mipsle, five on any other. The engine runs on the
 // control plane's own architecture, and MimoX ships engines for amd64,
 // arm64 and 32-bit arm (Android armeabi-v7a) only (upstream-manifest.json,
-// tools/build_v3_android.ps1), so arm is the one limited target. A MIPS
+// tools/build_android.ps1), so arm is the one limited target. A MIPS
 // or other target adds its count here with its engine.
 func ReadyBudget(id session.DeploymentIdentity) (time.Duration, error) {
 	limit := 0

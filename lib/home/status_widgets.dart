@@ -1,4 +1,4 @@
-// Shared cards, banners and formatting of the V3 workbench pages.
+// Shared cards, banners and formatting of the pages.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -62,7 +62,7 @@ String resourceOwnerLabel(String owner) => switch (owner) {
   _ => tr('无法确认'),
 };
 
-/// A titled group of controls, drawn like the 1.0.x setting groups: a
+/// A titled group of controls, drawn as a
 /// small muted caption over a rounded panel.
 class PanelSection extends StatelessWidget {
   const PanelSection({

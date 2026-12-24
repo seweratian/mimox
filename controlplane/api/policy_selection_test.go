@@ -16,7 +16,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 )
 
-func TestPhase2PrimaryGroupAPITriStateFourStatesAndBackup(t *testing.T) {
+func TestPrimaryGroupAPITriStateFourStatesAndBackup(t *testing.T) {
 	const v1YAML = `
 proxies:
   - {name: HK-01, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: p1}
@@ -182,14 +182,14 @@ rules:
 
 	// 5. Re-bind and verify portable ZIP backup preserves primary_group.
 	call(t, s, http.MethodPost, "/v1/profiles/update", json.RawMessage(`{"profileId":`+strconv.Quote(pid)+`,"primaryGroup":"Z-手动切换"}`), http.StatusOK, nil)
-	backupBytes := call(t, s, http.MethodPost, "/v1/backup/export", BackupExportRequest{Passphrase: "phase2-secret"}, http.StatusOK, nil)
+	backupBytes := call(t, s, http.MethodPost, "/v1/backup/export", BackupExportRequest{Passphrase: "backup-secret"}, http.StatusOK, nil)
 	restoredRoot := t.TempDir()
 	restoredStore, err := catalog.OpenStore(t.Context(), filepath.Join(restoredRoot, "restored.db"), filepath.Join(restoredRoot, "data"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = restoredStore.Close() }()
-	prepared, err := archive.PrepareRestore(backupBytes, "phase2-secret")
+	prepared, err := archive.PrepareRestore(backupBytes, "backup-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ rules:
 	}
 }
 
-func TestPhase2CustomGlobalAndBuiltInTemplateAndBorrowLibrary(t *testing.T) {
+func TestCustomGlobalAndBuiltInTemplateAndBorrowLibrary(t *testing.T) {
 	const customGlobalYAML = `
 proxies:
   - {name: HK-01, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: p1}

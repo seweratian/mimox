@@ -111,7 +111,7 @@ func TestParseSubscriptionRejectsUnavailableContent(t *testing.T) {
 	}
 }
 
-// P3-01: YAML integers are int64 in the catalog; one past either end is
+// YAML integers are int64 in the catalog; one past either end is
 // refused, not wrapped or truncated.
 func TestSubscriptionYAMLIntegerRange(t *testing.T) {
 	for raw, want := range map[string]any{

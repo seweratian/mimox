@@ -1,4 +1,4 @@
-// English UI strings (SPEC F-SET-6). Keys are the Chinese source strings
+// English UI strings. Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
   '更新包缓存': 'Update package cache',
@@ -287,7 +287,7 @@ const en = <String, String>{
   '测试连接': 'Test connection',
   '添加并连接': 'Add and connect',
   '本机': 'This device',
-  // V3-R2: Android VPN options, per-app proxy, tiles, card, light mode.
+  // Android VPN options, per-app proxy, tiles, card, light mode.
   '保存失败：{0}': 'Could not save: {0}',
   '这个设置在下次连接时生效': 'This takes effect on the next connect',
   '重新连接': 'Reconnect',
@@ -405,7 +405,7 @@ const en = <String, String>{
   '证书 SHA-256 指纹': 'Certificate SHA-256 fingerprint',
   '令牌': 'Token',
   '下一步': 'Next',
-  // Original shell, home views and appearance (V3-UI1).
+  // Original shell, home views and appearance.
   '未提供': 'Not provided',
   '从未': 'Never',
   '刚刚': 'Just now',
@@ -493,7 +493,7 @@ const en = <String, String>{
   '浅色': 'Light',
   '深色': 'Dark',
   '配色方案': 'Color scheme',
-  // Inner pages (V3-UI2).
+  // Inner pages.
   '实时': 'live',
   '{0}（{1}）': '{0} ({1})',
   '规则：{0}': 'Rule: {0}',
@@ -517,7 +517,7 @@ const en = <String, String>{
   '协议 v{0}': 'Protocol v{0}',
   '语言': 'Language',
   '中文': 'Chinese',
-  // V3-R1: node library, own nodes, import menu, interface mode.
+  // Node library, own nodes, import menu, interface mode.
 
   '上次更新失败（仍在用旧数据）：{0}': 'Last update failed (still using the old data): {0}',
   '不在库中': 'Not in library',

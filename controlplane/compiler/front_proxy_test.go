@@ -396,7 +396,7 @@ func TestChainedDNSRespectsWildcardPolicyAndReportsConflictWithoutProxyServerNam
 	}
 }
 
-// P1-01 regression: real Catalog.AddOwnNode stores dialer-proxy directly in
+// Real Catalog.AddOwnNode stores dialer-proxy directly in
 // MihomoSpec with Source="user" and UserPatch=nil. It MUST receive chained DNS
 // bootstrap, while airport-native dialer-proxy (Source="upstream") MUST NOT.
 func TestAddOwnNodeDirectDialerProxyGetsChainedDNS(t *testing.T) {
@@ -443,7 +443,7 @@ func TestAddOwnNodeDirectDialerProxyGetsChainedDNS(t *testing.T) {
 	}
 }
 
-// P1-02 regression: opaque Mihomo DNS policy matchers (geosite:, rule-set:,
+// Opaque Mihomo DNS policy matchers (geosite:, rule-set:,
 // arbitrary wildcards) cannot be statically proven to cover or not cover a
 // host; preserve original policy untouched and warn.
 func TestChainedDNSConservativeConflictOnOpaquePolicyKeys(t *testing.T) {
@@ -487,7 +487,7 @@ func TestChainedDNSConservativeConflictOnOpaquePolicyKeys(t *testing.T) {
 	}
 }
 
-// P1-03 regression: chainDNS runs once on the final post-override config so
+// chainDNS runs once on the final post-override config so
 // node domain changes, dialer chain changes and front proxy removal stay
 // consistent. Since D+ a DNS override is no special case: its keys are kept
 // and the chain's key is added beside them.

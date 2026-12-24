@@ -34,7 +34,7 @@ val releaseSigning: ReleaseSigning? = run {
     }
 }
 
-val v3JniLibsDir: File = rootProject.file("../build/v3/android/jniLibs")
+val jniLibsDir: File = rootProject.file("../build/daemon/android/jniLibs")
 
 android {
     namespace = "io.github.seweratian.mimox"
@@ -46,7 +46,7 @@ android {
     // Pinned to the NDK core/build_android.ps1 builds the Go core with.
     ndkVersion = "28.2.13676358"
 
-    // SPEC §6.4: libxray.so is an executable the core starts from
+    // libxray.so is an executable the core starts from
     // nativeLibraryDir, so native libraries must be extracted on install.
     packaging {
         jniLibs {
@@ -54,25 +54,25 @@ android {
         }
     }
 
-    // V3 control plane packaging: build/v3/android/jniLibs is packaged
-    // whenever it exists. -PmimoxV3ControlPlane=true makes the libraries
+    // Control plane packaging: build/daemon/android/jniLibs is packaged
+    // whenever it exists. -PmimoxControlPlane=true makes the libraries
     // mandatory, and release packaging always requires them (checked below),
     // so no release ships without libmimox_controlplane.so. Plain builds
     // (CI's compileDebugKotlin / testDebugUnitTest) never require them.
-    val requireV3ControlPlane = providers.gradleProperty("mimoxV3ControlPlane")
+    val requireControlPlane = providers.gradleProperty("mimoxControlPlane")
         .map { it.equals("true", ignoreCase = true) }
         .orElse(false)
         .get()
-    if (requireV3ControlPlane && !v3JniLibsDir.isDirectory) {
+    if (requireControlPlane && !jniLibsDir.isDirectory) {
         throw GradleException(
-            "V3 control plane packaging requires ${v3JniLibsDir.absolutePath}. " +
-                "Run tools/build_v3_android.ps1 or controlplane/build_android.ps1 first.",
+            "Control plane packaging requires ${jniLibsDir.absolutePath}. " +
+                "Run tools/build_android.ps1 or controlplane/build_android.ps1 first.",
         )
     }
-    if (requireV3ControlPlane || v3JniLibsDir.isDirectory) {
+    if (requireControlPlane || jniLibsDir.isDirectory) {
         sourceSets {
             getByName("main") {
-                jniLibs.srcDir(v3JniLibsDir)
+                jniLibs.srcDir(jniLibsDir)
             }
         }
     }
@@ -87,7 +87,7 @@ android {
         applicationId = "io.github.seweratian.mimox"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 26 // SPEC §11: Android 8.0
+        minSdk = 26 // Android 8.0
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -117,7 +117,7 @@ android {
     }
 }
 
-// Release packaging needs the V3 control plane libraries and real signing
+// Release packaging needs the control plane libraries and real signing
 // credentials; it fails before any task runs instead of producing an APK
 // without them. Debug builds and unit tests are never checked.
 gradle.taskGraph.whenReady {
@@ -126,8 +126,8 @@ gradle.taskGraph.whenReady {
     }
     if (!releasing) return@whenReady
     val problems = mutableListOf<String>()
-    if (!v3JniLibsDir.isDirectory) {
-        problems += "${v3JniLibsDir.absolutePath} is missing: run tools/build_v3_android.ps1 first."
+    if (!jniLibsDir.isDirectory) {
+        problems += "${jniLibsDir.absolutePath} is missing: run tools/build_android.ps1 first."
     }
     val signing = releaseSigning
     when {
@@ -157,6 +157,6 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     // Pure-Java QR code decoder for mobile camera & gallery import (offline, no GMS).
     implementation("com.google.zxing:core:3.5.3")
-    // JVM unit tests of plain Kotlin (M4-AND-01 session frames).
+    // JVM unit tests of plain Kotlin.
     testImplementation("junit:junit:4.13.2")
 }

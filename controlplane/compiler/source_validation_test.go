@@ -14,8 +14,8 @@ import (
 )
 
 // A candidate the validator rejects leaves the last good catalog and no
-// staged file. A broken group reference is not the compiler's to reject
-// (§5.3): it is stored as the source has it, for mihomo to refuse.
+// staged file. A broken group reference is not the compiler's to reject:
+// it is stored as the source has it, for mihomo to refuse.
 func TestRejectedSourceKeepsLastGoodCatalog(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()

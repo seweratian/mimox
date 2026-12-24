@@ -1,6 +1,6 @@
 // Package procmatch holds the program-name wildcard shared by the process
 // proxy (core/proxifier) and the child-process tracking (core/svc), so a
-// rule means the same in both (review 0.7.5 #12).
+// rule means the same in both.
 package procmatch
 
 // Wildcard matches s against pat: '*' any run (also across '\'), '?' one

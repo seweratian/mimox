@@ -1,4 +1,4 @@
-// The Android app's native features for V3 over MethodChannel("mimox/app"):
+// The Android app's native features over MethodChannel("mimox/app"):
 // VPN options and the per-app list, the quick settings tiles, the
 // notification card, boot connect, background UI sleep and the system
 // accent colour. The `:core` process reads what is saved here when it next
@@ -22,7 +22,7 @@ enum PerAppMode {
   static PerAppMode parse(Object? v) => values.asNameMap()[v] ?? PerAppMode.all;
 }
 
-/// The V3 VPN options, as `:core` keeps them (`<filesDir>/v3/android-vpn.json`).
+/// The VPN options, as `:core` keeps them (`<filesDir>/v3/android-vpn.json`).
 class AndroidVpnPrefs {
   const AndroidVpnPrefs({
     this.perAppMode = PerAppMode.all,

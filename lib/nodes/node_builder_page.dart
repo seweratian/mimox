@@ -1,4 +1,4 @@
-// 1.0.x's "fill in a node" page (F-PRX-7) on mimoxd: with no node it
+// The "fill in a node" page: with no node it
 // builds an own node (engine choice, library or not) through
 // /v1/library/node; with one it edits that node's parameters, saved as the
 // RFC 7386 userPatch over its upstream spec so an update keeps the edit.

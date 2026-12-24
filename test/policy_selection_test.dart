@@ -14,13 +14,13 @@ import 'package:mimox/session/ui_prefs.dart';
 import 'package:mimox/nodes/node_picker.dart';
 import 'package:mimox/profiles/rules_page.dart';
 
-class _Phase2Api implements DaemonApi {
+class _SelectionApi implements DaemonApi {
   @override
   set catalogEpoch(String? value) {}
 
   bool isServing = true;
 
-  /// Phase 3: what the daemon reports and receives.
+  /// What the daemon reports and receives.
   List<Map<String, dynamic>> selectionWarnings = [];
   Map<String, String> previewSources = {};
   final commands = <String>[];
@@ -356,7 +356,7 @@ void main() {
   testWidgets(
     'an automatic MATCH target is the primary group, shown as automatic and changeable',
     (tester) async {
-      final api = _Phase2Api()
+      final api = _SelectionApi()
         ..previewPrimaryGroup = '手动切换'
         ..previewStatus = 'auto';
       final c = AppController(api, refreshEvery: const Duration(hours: 1));
@@ -397,7 +397,7 @@ void main() {
   testWidgets(
     'unbound subscription never guesses and opens PrimaryGroupPicker with Selectors only',
     (tester) async {
-      final api = _Phase2Api();
+      final api = _SelectionApi();
       final c = AppController(api, refreshEvery: const Duration(hours: 1));
       addTearDown(c.dispose);
       await c.start();
@@ -449,7 +449,7 @@ void main() {
   testWidgets(
     'missing and invalid_type states show explicit notice and support clearing binding',
     (tester) async {
-      final api = _Phase2Api()
+      final api = _SelectionApi()
         ..savedPrimaryGroup = '已删除主组'
         ..previewPrimaryGroup = '已删除主组'
         ..previewStatus = 'missing';
@@ -516,7 +516,7 @@ void main() {
   testWidgets('direct mode shows no node in use and keeps the choice', (
     tester,
   ) async {
-    final api = _Phase2Api()
+    final api = _SelectionApi()
       ..savedPrimaryGroup = '手动切换'
       ..previewPrimaryGroup = '手动切换'
       ..previewStatus = 'bound';
@@ -550,7 +550,7 @@ void main() {
   // down to a leaf, through nested Selector and URLTest groups, and ends at
   // a LoadBalance group, which has no single current exit.
   test('chainOf follows nested choices and stops at LoadBalance', () async {
-    final api = _Phase2Api()
+    final api = _SelectionApi()
       ..savedPrimaryGroup = '手动切换'
       ..previewPrimaryGroup = '手动切换'
       ..previewStatus = 'bound';
@@ -577,7 +577,7 @@ void main() {
   testWidgets(
     'node picker shows direct members, drills into sub-groups, enforces LoadBalance read-only and URLTest unpin',
     (tester) async {
-      final api = _Phase2Api()
+      final api = _SelectionApi()
         ..savedPrimaryGroup = '手动切换'
         ..previewPrimaryGroup = '手动切换'
         ..previewStatus = 'bound';
@@ -675,7 +675,7 @@ void main() {
   testWidgets(
     'GLOBAL mode operates real GLOBAL without confusing primaryGroup, and offline vs live status is distinguished',
     (tester) async {
-      final api = _Phase2Api()
+      final api = _SelectionApi()
         ..isServing = false
         ..savedPrimaryGroup = '手动切换'
         ..previewPrimaryGroup = '手动切换'
@@ -712,7 +712,7 @@ void main() {
   testWidgets(
     'Profile edit dialog exposes Selector-only primaryGroup dropdown and saves patch',
     (tester) async {
-      final api = _Phase2Api()
+      final api = _SelectionApi()
         ..savedPrimaryGroup = '手动切换'
         ..previewPrimaryGroup = '手动切换'
         ..previewStatus = 'bound';
@@ -753,7 +753,7 @@ void main() {
     },
   );
 
-  group('phase 3', () {
+  group('selection results', () {
     test('offline current says where it comes from and never guesses', () {
       ProxyGroup g(String source, [String current = 'HK']) =>
           ProxyGroup.fromJson({
@@ -774,7 +774,7 @@ void main() {
     testWidgets('offline groups show the source of their current choice', (
       tester,
     ) async {
-      final api = _Phase2Api()
+      final api = _SelectionApi()
         ..isServing = false
         ..previewSources = {'手动切换': 'saved', '日本自动': 'auto_unknown'};
       final c = AppController(api, refreshEvery: const Duration(hours: 1));
@@ -790,7 +790,7 @@ void main() {
     testWidgets(
       'unapplied choices are shown and a provider wait is fetched again',
       (tester) async {
-        final api = _Phase2Api()
+        final api = _SelectionApi()
           ..selectionWarnings = [
             {
               'group': '地区组',
@@ -835,7 +835,7 @@ void main() {
     testWidgets('a stale-only warning offers no provider fetch', (
       tester,
     ) async {
-      final api = _Phase2Api()
+      final api = _SelectionApi()
         ..selectionWarnings = [
           {
             'group': '地区组',
@@ -867,7 +867,7 @@ void main() {
       // Opens the page as after a restart, with the saved preferences.
       Future<void> open(List<Map<String, Object>> warnings) async {
         final c = AppController(
-          _Phase2Api()..selectionWarnings = warnings,
+          _SelectionApi()..selectionWarnings = warnings,
           refreshEvery: const Duration(hours: 1),
         );
         addTearDown(c.dispose);
@@ -899,7 +899,7 @@ void main() {
     });
 
     testWidgets('the running rules are listed read-only', (tester) async {
-      final api = _Phase2Api();
+      final api = _SelectionApi();
       final c = AppController(api, refreshEvery: const Duration(hours: 1));
       addTearDown(c.dispose);
       await c.start();
@@ -912,7 +912,7 @@ void main() {
     });
 
     testWidgets('the DNS page asks the running core', (tester) async {
-      final api = _Phase2Api();
+      final api = _SelectionApi();
       final c = AppController(api, refreshEvery: const Duration(hours: 1));
       addTearDown(c.dispose);
       await c.start();
@@ -937,7 +937,7 @@ void main() {
 
       // With no running core there is nothing to ask.
       final idle = AppController(
-        _Phase2Api()..isServing = false,
+        _SelectionApi()..isServing = false,
         refreshEvery: const Duration(hours: 1),
       );
       addTearDown(idle.dispose);

@@ -141,7 +141,7 @@ func TestUserRuleScopeAndSource(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"MATCH,DIRECT", "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve", "AND,((NETWORK,tcp),(DOMAIN,test)),DIRECT",
-		// Well formed; whether they mean anything is mihomo's to say (§5.3 ⑤).
+		// Well formed; whether they mean anything is mihomo's to say.
 		"NEW-TYPE,x,DIRECT", "IP-CIDR,bad,REJECT", "DST-PORT,65536,DIRECT", "AND,((NETWORK,tcp)),DIRECT", "DOMAIN,x,DIRECT,extra"} {
 		if !ValidUserRule(raw) {
 			t.Error(raw)

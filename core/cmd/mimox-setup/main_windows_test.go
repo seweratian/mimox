@@ -69,7 +69,7 @@ func TestExtractBackslashNames(t *testing.T) {
 	w.Close()
 	zr, _ := zip.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
 	dir := t.TempDir()
-	// What the broken 0.7.0 setup left behind: a file named like a folder.
+	// What a broken setup left behind: a file named like a folder.
 	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
 	os.WriteFile(filepath.Join(dir, "data", "flutter_assets"), nil, 0o644)
 	for _, f := range zr.File {
@@ -135,7 +135,7 @@ func TestInstallRoot(t *testing.T) {
 }
 
 // Uninstalling removes only the listed files: anything else the user keeps
-// in (or next to) the install folder stays (review 0.7.5 #1).
+// in (or next to) the install folder stays.
 func TestUninstallKeepsOtherFiles(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "MimoX")
@@ -314,7 +314,7 @@ func TestManifestHandlesUTF8BOMAndUnicode(t *testing.T) {
 	}
 }
 
-// Uninstalling a folder without a list still removes the V3 executables
+// Uninstalling a folder without a list still removes the executables
 // next to the old ones, and nothing else.
 func TestLegacyFilesCoverV3Executables(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "MimoX")

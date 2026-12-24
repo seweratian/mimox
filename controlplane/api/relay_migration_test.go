@@ -60,7 +60,7 @@ func stateOf(t *testing.T, store *catalog.Store, id int64) ([]byte, catalog.Snap
 // touched and nothing converts a relay unasked.
 func TestRelayMigrationPreviewAndSave(t *testing.T) {
 	srv, store := testAPI(t)
-	legacy, err := os.ReadFile(filepath.Join("..", "testdata", "native_first", "06_legacy_relay.yaml"))
+	legacy, err := os.ReadFile(filepath.Join("..", "testdata", "profiles", "06_legacy_relay.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

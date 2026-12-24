@@ -1,6 +1,6 @@
 import 'en.dart';
 
-/// UI language (SPEC F-SET-6). Chinese is the source language: every
+/// UI language. Chinese is the source language: every
 /// user-visible string is written in Chinese and wrapped in [tr], which looks
 /// up the English text when English is on. Placeholders are `{0}`, `{1}`, ...
 ///

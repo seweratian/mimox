@@ -39,7 +39,7 @@ import io.github.seweratian.mimox.host.updateCacheStats
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Flutter <-> `:core` bridge for the UI process (SPEC §6.1). */
+/** Flutter <-> `:core` bridge for the UI process. */
 class MainActivity : FlutterActivity() {
 
     private var powerReceiver: BroadcastReceiver? = null
@@ -606,7 +606,7 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Narrow V3 UI-process channel ("mimox/app"). Never loads libmimox_controlplane.so
+     * Narrow UI-process channel ("mimox/app"). Never loads libmimox_controlplane.so
      * or NativeCore in the UI process: all control-plane calls are forwarded to `:core`.
      */
     private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -664,7 +664,7 @@ class MainActivity : FlutterActivity() {
             }
             "ensureControlPlane" -> ensureControlPlane(result)
             "prepareVpn" -> prepareVpn(result)
-            // V3-R2: the Android settings. Files under <filesDir>/v3/ that :core reads.
+            // The Android settings. Files under <filesDir>/v3/ that :core reads.
             "getVpnPrefs" -> onIo(result) { HostFiles.readVpnPrefs(filesDir).toMap() }
             "setVpnPrefs" -> {
                 val prefs = try {
@@ -763,7 +763,7 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Background UI sleep for V3: closes the Flutter UI process and leaves
+     * Background UI sleep: closes the Flutter UI process and leaves
      * `:core` serving the VPN, the card and the tiles. Refused while MimoX is
      * in front again or something it opened for a result (a file picker, the
      * VPN consent) is; the UI asks only while its session is serving.

@@ -13,7 +13,7 @@ class Shade {
   final Color bg, panel, panelHigh, border, text, muted;
 }
 
-/// A colour scheme the user can pick in 设置 → 配色 (docs/M3.2.md R1).
+/// A colour scheme the user can pick in 设置 → 配色.
 /// Most follow well-known editor / app palettes.
 class Palette {
   const Palette({

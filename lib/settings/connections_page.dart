@@ -1,4 +1,4 @@
-// The live connections page, as 1.0.x drew it: a compact summary bar
+// The live connections page: a compact summary bar
 // (count, live and total traffic, search, close all) over one card per
 // connection with its target, matched rule, exit chain and traffic.
 

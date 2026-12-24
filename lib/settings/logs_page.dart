@@ -46,7 +46,7 @@ String redactLog(String s) {
   );
 }
 
-/// F-MON-3: live core log with level filter, search, pause; copying /
+/// Live core log with level filter, search, pause; copying /
 /// exporting redacts credentials and query secrets.
 class LogsPage extends StatefulWidget {
   const LogsPage(this.c, {super.key});

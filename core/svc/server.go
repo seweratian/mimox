@@ -16,8 +16,8 @@ import (
 )
 
 // Request is one command on the pipe (one JSON line). The command set is a
-// whitelist: status, conns, start, rules, stop (TUN, M5); proxify, proxify_stop
-// (process proxy without TUN, M6a).
+// whitelist: status, conns, start, rules, stop (TUN); proxify, proxify_stop
+// (process proxy without TUN).
 type Request struct {
 	Cmd   string      `json:"cmd"`
 	Tun   *TunRequest `json:"tun,omitempty"`
@@ -51,7 +51,7 @@ type Response struct {
 	Version string `json:"version,omitempty"`
 	// Build is the app version this service binary was built from (set via ldflags).
 	Build string `json:"build,omitempty"`
-	// Process proxy (M6a): running, and its counters (§6.5.9).
+	// Process proxy: running, and its counters.
 	Proxify bool             `json:"proxify,omitempty"`
 	Stats   map[string]int64 `json:"stats,omitempty"`
 	// ChildReload is why the TUN could not take the latest change of
@@ -74,7 +74,7 @@ type Response struct {
 	CorePort int `json:"core_port,omitempty"`
 }
 
-// Proxifier runs the process proxy without TUN (M6a, core/proxifier on
+// Proxifier runs the process proxy without TUN (core/proxifier on
 // Windows). Same parameters as the TUN: the user core's socks listeners and
 // the per-program rules.
 type Proxifier interface {
@@ -247,7 +247,7 @@ func (h *Handler) Handle(r Request) Response {
 		if h.req != nil && h.Conns != nil {
 			out.Conns = h.Conns()
 		}
-		// The process proxy's flows, with their programs (review 0.7.5 #10).
+		// The process proxy's flows, with their programs.
 		if c, ok := h.Proxy.(ConnLister); ok && h.preq != nil {
 			out.Conns = c.Conns()
 		}
@@ -398,8 +398,8 @@ func (h *Handler) stopLocked(why string) {
 	h.childReload = ""
 }
 
-// watchChildren follows the programs that rules with Children start
-// (SPEC §6.5.4): when they change, the TUN config is rebuilt with their
+// watchChildren follows the programs that rules with Children start:
+// when they change, the TUN config is rebuilt with their
 // paths after the rule (a reload keeps the TUN and its connections).
 func (h *Handler) watchChildren() {
 	h.kids.Stop()
@@ -464,7 +464,7 @@ func WithKids(rules []Rule, kids map[int][]string) []Rule {
 
 // watch stops the TUN when the user core has not answered for a while:
 // without the core every program would lose the network, so the machine
-// falls back to its normal routing instead (fail open; SPEC §6.5.5 table).
+// falls back to its normal routing instead (fail open).
 // "Answered" means the core itself: a program that took its port after it
 // died fails the SOCKS5 check like a closed port does.
 func (h *Handler) watch(req TunRequest) {

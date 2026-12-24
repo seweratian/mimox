@@ -1,4 +1,4 @@
-// Widget and controller tests for V3-D4a:
+// Widget and controller tests:
 // - Live connections, search filtering, single/all close, traffic rates & polling lifecycle
 // - Profile overrides CRUD, rule source / borrow switching, node favorite/hide
 

@@ -90,8 +90,8 @@ internal fun configureTun(
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
     // An allow list whose apps are all gone would leave the builder with
-    // none, and a VPN without allowed apps takes every app (review
-    // 0.7.5 #4): refuse instead.
+    // none, and a VPN without allowed apps takes every app:
+    // refuse instead.
     if (applyAppMode(builder, o, self) == 0 && o.mode == AppMode.ALLOW) {
         return "none of the apps in the allow list is installed any more: choose the apps again"
     }
@@ -99,8 +99,8 @@ internal fun configureTun(
 }
 
 /**
- * SPEC §6.1: addAllowedApplication and addDisallowedApplication cannot be
- * mixed on one Builder. In every mode our own uid (core + Xray) ends up
+ * The builder takes addAllowedApplication or addDisallowedApplication, never
+ * both. In every mode our own uid (core + Xray) ends up
  * outside the VPN, so outbound sockets never loop back into the TUN. Returns
  * how many allowed apps were actually added (installed ones).
  */

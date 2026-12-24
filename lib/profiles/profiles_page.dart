@@ -1,4 +1,4 @@
-// The profiles page, as 1.0.x drew it: the node library, the own nodes,
+// The profiles page: the node library, the own nodes,
 // then the subscriptions and files, with the import button and its menu in
 // the bottom right. The selected profile's rule source, overrides and nodes
 // sit beside the list on wide screens, below it on phones. Long-press a

@@ -1,12 +1,12 @@
 // Narrow UI-process bridge to Android's MethodChannel("mimox/app").
-// Only used in Android V3 mode; desktop builds never invoke this channel.
+// Only used on Android; desktop builds never invoke this channel.
 
 import 'package:flutter/services.dart';
 
 import '../api/client.dart';
 import 'daemon_process.dart';
 
-/// Platform hooks that the Android V3 UI needs from its Activity / `:core`
+/// Platform hooks that the Android UI needs from its Activity / `:core`
 /// service before talking to the local control plane over Unix socket.
 abstract interface class HostBridge {
   /// Ensures the Android `:core` process has started `libmimox_controlplane.so`
@@ -31,7 +31,7 @@ class MethodChannelV3HostBridge implements HostBridge {
     try {
       await _channel.invokeMethod<void>('ensureControlPlane');
     } on MissingPluginException {
-      throw LaunchException('Android V3 host channel is not available');
+      throw LaunchException('Android host channel is not available');
     } on PlatformException catch (e) {
       throw LaunchException(
         e.message ?? 'failed to start MimoX control plane',
@@ -48,7 +48,7 @@ class MethodChannelV3HostBridge implements HostBridge {
       throw ApiException(
         0,
         'VpnPrepareFailed',
-        'Android V3 host channel is not available',
+        'Android host channel is not available',
       );
     } on PlatformException catch (e) {
       throw ApiException(

@@ -4,7 +4,7 @@ import io.github.seweratian.mimox.core.CoreProtocol.AppMode
 
 /**
  * Which apps a VpnService.Builder lets in ([allowed]) or keeps out
- * ([disallowed]). SPEC §6.1: the two cannot be mixed on one builder. Our own
+ * ([disallowed]). The two cannot be mixed on one builder. Our own
  * package (core and Xray share its uid) never routes through the VPN, so
  * outbound sockets never loop back into the TUN: it is disallowed in ALL and
  * DENY, and never in an allow list.

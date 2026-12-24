@@ -22,7 +22,7 @@ var linkCommon = []string{"name", "type", "server", "port", "udp"}
 
 // ExportShareLink writes a native spec as a v2rayN-compatible share link
 // (vless, vmess, trojan, ss, hysteria2, tuic, anytls, wireguard, socks5,
-// http/https), as 1.0.x did.
+// http/https).
 func ExportShareLink(p Config) NodeExport {
 	e := linkExport{p: p, used: map[string]bool{}}
 	for _, k := range linkCommon {

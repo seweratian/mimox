@@ -363,7 +363,7 @@ func TestRepairDoesNotEnterIdleUntilRecordedEngineCleanupIsProven(t *testing.T) 
 func (e *orderedEngine) CleanupStartup(context.Context, []Deployment) error { return nil }
 
 func TestOpenUpgradesPreCaptureJournalJSON(t *testing.T) {
-	// A V3-B2 journal: no capabilities, no resources, one finished receipt.
+	// An early journal: no capabilities, no resources, one finished receipt.
 	const legacy = `{"generation":"2","status":"Idle","records":[{"digest":"d","receipt":{"clientId":"c","requestId":"r","command":"stop","status":"Succeeded","generation":"2","catalogEpoch":"0"}}]}`
 	var state State
 	if err := json.Unmarshal([]byte(legacy), &state); err != nil {

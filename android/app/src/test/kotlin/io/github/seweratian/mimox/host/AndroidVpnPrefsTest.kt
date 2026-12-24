@@ -9,7 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** V3-R2: the Android V3 VPN options and the files they live in. */
+/** The Android VPN options and the files they live in. */
 class AndroidVpnPrefsTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -136,7 +136,7 @@ class AndroidVpnPrefsTest {
         }
     }
 
-    // --- V3-R2 audit: bounded files (P2-02) ---
+    // --- bounded files ---
 
     private fun write(name: String, text: String) {
         val f = java.io.File(tmp.root, "v3/$name")

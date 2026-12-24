@@ -13,12 +13,11 @@ sealed class BridgeResult {
 }
 
 /**
- * JNI entry to the V3 Go control plane (controlplane/cmd/mimox-android),
+ * JNI entry to the Go control plane (controlplane/cmd/mimox-android),
  * which runs in this process and serves /v1/ on a private Unix socket:
  * `<filesDir>/v3/mimoxd.sock`, announced in `<filesDir>/v3/daemon.json`.
  *
- * Off by default: nothing calls this until V3-D3b, and the library is not
- * packaged into the APK yet. Without it every call reports [BridgeResult.Unavailable].
+ * Without the library in the APK every call reports [BridgeResult.Unavailable].
  *
  * Threads: every call blocks until Go returns. Call from a worker thread,
  * never from the main thread, and never from inside a [HostDelegate] call.

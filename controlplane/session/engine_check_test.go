@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// The six credential kinds of R8, each as an engine or a wrapper writes it.
+// The six credential kinds redacted from a check error, each as an engine or a wrapper writes it.
 var credentialCases = []struct {
 	kind, raw, secret, keep string
 }{

@@ -2,7 +2,7 @@ package catalog
 
 import "strings"
 
-// ValidUserRule checks only the form of a hand-written rule (§5.3 ⑤): one
+// ValidUserRule checks only the form of a hand-written rule: one
 // line, a type, a payload unless it is MATCH, and a target, with mihomo's
 // trailing no-resolve / src options allowed. Whether the type, payload and
 // target mean anything is the engine's to say when it checks the config;

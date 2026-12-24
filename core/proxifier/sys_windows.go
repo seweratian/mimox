@@ -38,7 +38,7 @@ func table(proc *windows.LazyProc, af uint32, class uint32) []byte {
 }
 
 // ownerPID finds the process owning a local endpoint in the system tables
-// (§6.5.2 fallback when no SOCKET event arrived in time).
+// (fallback when no SOCKET event arrived in time).
 func ownerPID(k FlowKey) (uint32, bool) {
 	local := k.Local.Addr().Unmap()
 	remote := k.Remote.Addr().Unmap()

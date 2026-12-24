@@ -8,7 +8,7 @@ package selectpath
 type Step struct{ Group, Member string }
 
 // Shortest finds the shortest path of groups from root down to leaf, the
-// way the 1.0.15 globe did: breadth first in member order, so of two paths
+// way: breadth first in member order, so of two paths
 // of the same length the one through the earlier member wins. groups lists
 // the groups that may be switched with their members; any other name is a
 // leaf. The steps run innermost first, so an outer group only ever switches

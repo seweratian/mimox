@@ -189,7 +189,7 @@ func (c *Coordinator) runtimeSelection(op *operation) outcome {
 		// already shows this one, so the pending choice cannot outlive it.
 		_, pendingChoice := c.readState().PendingSelectionSync[pendingKey(current.ProfileID, step.Group)]
 		if req.Payload.Path && !pendingChoice && confirmed(g, intent) {
-			continue // already set, as the 1.0.15 globe left it
+			continue // already set
 		}
 		warning, code, err := c.settleGroup(op.ctx, current.ProfileID, step.Group, req.CatalogEpoch)
 		if err != nil {
@@ -271,7 +271,7 @@ func (c *Coordinator) persistStep(ctx context.Context, dep *Deployment, group st
 // as Replay does: a provider still empty, or a read that fails, leaves the
 // source unknown, never unique. Empty always means not loaded: mihomo
 // refuses a provider that yields no proxy (adapter/provider/provider.go,
-// "file doesn't have any proxy"), as TestPhase3TrimStockEngineEmptyProvider
+// "file doesn't have any proxy"), as TestStockEngineEmptyProvider
 // shows.
 func (c *Coordinator) providerSources(ctx context.Context, dep Deployment, step selectpath.Step) []string {
 	providers := dep.Identity.GroupProviders[step.Group]

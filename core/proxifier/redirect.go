@@ -13,7 +13,7 @@ import (
 	"github.com/seweratian/mimox/core/procmatch"
 )
 
-// FlowKey is one flow as the application sees it (SPEC §6.5.2: the full
+// FlowKey is one flow as the application sees it (the full
 // 5-tuple plus the address family, never just the local port).
 type FlowKey struct {
 	Proto  uint8
@@ -28,7 +28,7 @@ type Owner struct {
 	Path    string
 }
 
-// Rule matches a program (same kinds as the TUN rules, M5).
+// Rule matches a program (same kinds as the TUN rules).
 type Rule struct {
 	Kind    string // name, path, name-wildcard, path-wildcard
 	Pattern string
@@ -37,7 +37,7 @@ type Rule struct {
 	Action string
 }
 
-// selfPrograms are never captured by the process proxy (SPEC F-PXF-6 / §6.5.4),
+// selfPrograms are never captured by the process proxy,
 // even if a user adds a broad wildcard rule like "*.exe".
 func isSelfProgram(path string) bool {
 	switch strings.ToLower(filepath.Base(path)) {
@@ -111,7 +111,7 @@ const (
 	tcpFinished
 )
 
-// FlowInfo is one flow taken over, for the connections page (F-PXF-5).
+// FlowInfo is one flow taken over, for the connections page.
 type FlowInfo struct {
 	Key           FlowKey
 	Owner         Owner
@@ -136,7 +136,7 @@ func (n *NAT) Snapshot() []FlowInfo {
 
 // NAT maps reflected flows to ports. Each flow gets its own port, so one
 // UDP socket talking to many remotes (even on the same remote IP) keeps its
-// replies apart (§6.5.2).
+// replies apart.
 type NAT struct {
 	mu     sync.Mutex
 	lo, hi uint16
@@ -226,11 +226,11 @@ type Action int
 const (
 	Pass    Action = iota // reinject unchanged
 	Reflect               // rewritten; reinject as inbound
-	Hold                  // owner not known yet: retry shortly (§6.5.2 ②)
+	Hold                  // owner not known yet: retry shortly
 	Drop
 )
 
-// Stats are the M6a counters (§6.5.9).
+// Stats are the counters.
 type Stats struct {
 	ReflectedTCP, ReflectedUDP atomic.Int64
 	Passed, Dropped            atomic.Int64
@@ -381,7 +381,7 @@ func (r *Redirector) Decide(p *Packet, final bool) Action {
 	e, err := r.NAT.Alloc(k, owner)
 	if err != nil {
 		// The flow must go through the proxy: with no NAT port left it is
-		// dropped (the app retries), never sent out directly (review 0.7.5 #5).
+		// dropped (the app retries), never sent out directly.
 		r.Stats.NATFull.Add(1)
 		r.Stats.Dropped.Add(1)
 		return Drop

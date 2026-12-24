@@ -4,7 +4,7 @@
 // host bridge owns everything Android owns: VPN consent, the TUN descriptor,
 // the foreground service and the stock core linked into the process. This
 // package owns the deployment artifacts, the decision to start or stop, and
-// the R6 rule that a revocation wins over any start still in flight.
+// the rule that a revocation wins over any start still in flight.
 package androidhost
 
 import (

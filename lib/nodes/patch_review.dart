@@ -1,4 +1,4 @@
-// After a subscription update (1.0.x patch_review): the nodes the update
+// After a subscription update: the nodes the update
 // changed while they carried the user's edits wait for review (待确认).
 // Each can be confirmed as it is, or opened in the editor.
 

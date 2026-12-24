@@ -565,7 +565,7 @@ func (a *Adapter) releaseLocked(ctx context.Context) (session.ResourceFact, erro
 }
 
 // Connections queries mimox-svc's "conns" command for per-application flows
-// handled by the TUN or NDIS process proxy (F-PXF-5).
+// handled by the TUN or NDIS process proxy.
 func (a *Adapter) Connections(ctx context.Context) ([]session.ConnectionInfo, error) {
 	resp, err := a.client.Call(ctx, Request{Cmd: "conns"})
 	if err != nil {

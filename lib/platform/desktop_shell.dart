@@ -1,6 +1,4 @@
-// Desktop tray and window lifecycle (Windows, macOS, Linux) for the V3
-// workbench.
-// Standalone V3 shell with no dependency on the legacy app layer.
+// Desktop tray and window lifecycle (Windows, macOS, Linux).
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
@@ -15,7 +13,7 @@ import '../l10n/l10n.dart';
 import '../session/controller.dart';
 import '../ui/desktop_visibility.dart';
 
-/// One item in the V3 tray context menu.
+/// One item in the tray context menu.
 class TrayMenuEntry {
   const TrayMenuEntry({
     this.key,
@@ -222,7 +220,7 @@ class PluginV3DesktopTrayBackend
   }
 }
 
-/// Manages the V3 desktop system tray icon, menu, close-to-tray behavior, and
+/// Manages the desktop system tray icon, menu, close-to-tray behavior, and
 /// clean daemon shutdown on exit.
 class DesktopShell {
   DesktopShell({
@@ -428,7 +426,7 @@ class DesktopShell {
     }
   }
 
-  /// Cleanly stops the V3 session, releases an owned mimoxd process, removes
+  /// Cleanly stops the session, releases an owned mimoxd process, removes
   /// the tray icon, and destroys the desktop window. Idempotent.
   Future<void> quit() => _quitting ??= _quit();
 

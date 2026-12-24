@@ -3,10 +3,9 @@ package io.github.seweratian.mimox.host
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * The Kotlin half of the V3 host contract with the Go adapter
+ * The Kotlin half of the host contract with the Go adapter
  * controlplane/adapter/androidhost. Plain Kotlin without Android types, so
- * the rules here run as JVM unit tests. Nothing in this package is wired
- * into CoreVpnService yet (V3-D3b).
+ * the rules here run as JVM unit tests.
  */
 
 /** One host resource as Go reads it back (session.Resource* values). */
@@ -71,19 +70,6 @@ interface HostDelegate {
     fun start(request: String)
     fun stop()
     fun observe(): HostState
-}
-
-/** Until V3-D3b wires the VPN service, the V3 host runs nothing. */
-object UnwiredHost : HostDelegate {
-    private fun refuse(): Nothing =
-        throw HostException("NotWired", "the V3 Android host is not connected to the VPN service yet")
-
-    override fun probe(request: String) = refuse()
-    override fun setMode(request: String) = refuse()
-    override fun validate(request: String) = refuse()
-    override fun start(request: String) = refuse()
-    override fun stop() = Unit
-    override fun observe() = HostState.IDLE
 }
 
 /** Encodes host replies as the JSON jniHost.call decodes. */
@@ -177,7 +163,7 @@ sealed class StartOutcome {
 }
 
 /**
- * The R6 fence of the Android host: a revocation wins over every start still
+ * The fence of the Android host: a revocation wins over every start still
  * in flight. The gate is the only source of grant epochs: every [grant] and
  * [revoke] names a new one, which the Go adapter adopts through
  * ControlPlaneBridge and puts in each start request. [closeFd] closes a

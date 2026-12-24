@@ -1,19 +1,19 @@
-# Builds mimoxd and mimoxctl for the V3 desktop workbench and checks that
+# Builds mimoxd and mimoxctl for the desktop app and checks that
 # the stock engines sit next to them. The Flutter app finds mimoxd (and its
-# engines) next to mimox.exe or in build\v3 when run from the repository:
+# engines) next to mimox.exe or in build\daemon when run from the repository:
 #
-#   powershell -File tools\build_v3_desktop.ps1 [-Mihomo <mihomo.exe>] [-Xray <xray.exe>]
+#   powershell -File tools\build_desktop.ps1 [-Mihomo <mihomo.exe>] [-Xray <xray.exe>]
 #   flutter run -d windows
 #
 # Release staging, for tools\build_installer.ps1:
 #
 #   flutter build windows --release
-#   powershell -File tools\build_v3_desktop.ps1 -OutDir build\windows\x64\runner\Release -BuildSvc `
+#   powershell -File tools\build_desktop.ps1 -OutDir build\windows\x64\runner\Release -BuildSvc `
 #     -Mihomo <mihomo.exe> -Xray <xray.exe> -VerifyChecksums
 #
 # -Mihomo / -Xray copy unmodified upstream binaries, built as
 #   controlplane\upstream-manifest.json records (the same pins CI builds).
-# -OutDir       target folder (default build\v3).
+# -OutDir       target folder (default build\daemon).
 # -BuildSvc     also builds mimox-svc.exe (pipe protocol v6) from core\.
 # -Manifest     another upstream manifest (default controlplane\upstream-manifest.json).
 # -VerifyChecksums  also refuses engines whose SHA-256 the manifest does not
@@ -28,7 +28,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$out = Join-Path $root 'build\v3'
+$out = Join-Path $root 'build\daemon'
 if ($OutDir) { $out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir } }
 if (-not $Manifest) { $Manifest = Join-Path $root 'controlplane\upstream-manifest.json' }
 New-Item -ItemType Directory -Force -Path $out | Out-Null

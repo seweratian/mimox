@@ -718,7 +718,7 @@ func TestSettledChainCompilesAsBefore(t *testing.T) {
 	}
 }
 
-// Audit P2-01: a server is a name exactly when Mihomo's netip test says it
+// A server is a name exactly when Mihomo's netip test says it
 // is no IP, and a name with an empty label, which Mihomo's domain trie
 // skips, is reported rather than generated.
 func TestChainDNSReadsServersAsMihomoDoes(t *testing.T) {
@@ -741,7 +741,7 @@ func TestChainDNSReadsServersAsMihomoDoes(t *testing.T) {
 	}
 }
 
-// Audit P2-02: a setting that is on with no front, or with a builtin as
+// A setting that is on with no front, or with a builtin as
 // the front, is shown, not dropped.
 func TestChainDNSSaysWhenTheFrontIsNoProxy(t *testing.T) {
 	for front, reason := range map[string]string{"": "没有前置代理", "DIRECT": "前置「DIRECT」是内置出口，不是代理"} {

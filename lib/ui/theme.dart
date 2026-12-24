@@ -31,7 +31,7 @@ class Mimo extends ThemeExtension<Mimo> {
   final Gradient accentSoft;
   final Color panel, panelHigh, border, muted;
 
-  /// Delay colours (F-PRX-2).
+  /// Delay colours.
   final Color good, fair, bad;
   final Color glow;
   final bool dark;
