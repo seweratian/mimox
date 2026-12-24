@@ -105,6 +105,41 @@ func TestImportOwnNodesDoesNotDuplicateAndPicksOnRequest(t *testing.T) {
 	}
 }
 
+// A server that changed its certificate hands out a new link for the same
+// account: the node must follow it, under the name the user knows.
+func TestImportAgainRenewsTheNode(t *testing.T) {
+	s := openTestStore(t)
+	importLink := func(pin, name string) int64 {
+		t.Helper()
+		nodes, _, err := ParseShareLinks("trojan://synthetic@s.invalid:443?security=tls&sni=h.invalid&pcs=" + strings.Repeat(pin, 32) + "#" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ids, err := s.ImportOwnNodes(t.Context(), nodes, ImportTarget{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids[0]
+	}
+	id := importLink("aa", "First")
+	if err := s.PatchNode(t.Context(), id, NodePatch{UserPatch: &Config{"udp": false}}); err != nil {
+		t.Fatal(err)
+	}
+	if again := importLink("bb", "Second"); again != id {
+		t.Fatalf("another node: %d, not %d", again, id)
+	}
+	n, err := s.Node(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.MihomoSpec["fingerprint"] != strings.Repeat("bb", 32) || n.MihomoSpec["name"] != "First" || n.UpstreamName != "First" {
+		t.Errorf("not renewed: %v", n.MihomoSpec)
+	}
+	if n.UserPatch["udp"] != false || !n.NeedsReview {
+		t.Errorf("the user's edit: %v, review %v", n.UserPatch, n.NeedsReview)
+	}
+}
+
 func TestFirstPickMakesTheLibrary(t *testing.T) {
 	s := openTestStore(t)
 	var nodeID int64

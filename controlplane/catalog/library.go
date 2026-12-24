@@ -124,9 +124,9 @@ type ImportTarget struct {
 
 // ImportOwnNodes stores nodes as the user's own nodes (自建节点), owned by
 // the library, and puts them where target says, all or nothing. A node
-// identical to an own node already there is not duplicated; its ID is
-// returned instead. It returns the library and the nodes' IDs in input
-// order.
+// already there is not duplicated: it takes the settings its identity
+// leaves out, such as a new certificate pin, and its ID is returned. It
+// returns the library and the nodes' IDs in input order.
 func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, target ImportTarget) (int64, []int64, error) {
 	prepared, err := prepareNodes(nodes)
 	if err != nil {
@@ -151,8 +151,8 @@ func (s *Store) ImportOwnNodes(ctx context.Context, nodes []SubscriptionNode, ta
 					engine = "auto:xray"
 				}
 				id, err = insertOwnNode(ctx, tx, lib, n, nil, engine)
-			} else if err == nil && n.needsReview {
-				err = flagUnrunnable(ctx, tx, id)
+			} else if err == nil {
+				err = renewOwnNode(ctx, tx, id, n)
 			}
 			if err != nil {
 				return fmt.Errorf("store own node: %w", err)
@@ -209,6 +209,33 @@ func (s *Store) OwnDuplicates(ctx context.Context, nodes []SubscriptionNode) ([]
 		return nil
 	})
 	return out, err
+}
+
+// renewOwnNode gives an own node the settings of the same node imported once
+// more, as a subscription's refresh does. Its name and the user's edits stay.
+func renewOwnNode(ctx context.Context, tx *sql.Tx, id int64, n preparedNode) error {
+	spec := n.spec
+	if n.native != nil {
+		var name string
+		err := tx.QueryRowContext(ctx, `SELECT upstream_name FROM nodes WHERE id=?`, id).Scan(&name)
+		if err != nil {
+			return err
+		}
+		if spec, err = optionalConfig(MergePatch(n.native, Config{"name": name})); err != nil {
+			return err
+		}
+	}
+	review, err := reviewAfterRefresh(ctx, tx, id, spec)
+	if err != nil {
+		return err
+	}
+	if err := changeRow(ctx, tx, `UPDATE nodes SET mihomo_spec=?,xray_outbound=?,needs_review=? WHERE id=?`, spec, n.xray, review, id); err != nil {
+		return err
+	}
+	if n.needsReview {
+		return flagUnrunnable(ctx, tx, id)
+	}
+	return nil
 }
 
 // flagUnrunnable flags an own node for review again when it is imported
