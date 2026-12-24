@@ -8,6 +8,8 @@ import '../l10n/l10n.dart';
 import '../session/controller.dart';
 import '../ui/adaptive.dart';
 import '../ui/common.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
 import '../ui/mimo_dropdown.dart';
 
 String _format(Object? v) => const JsonEncoder.withIndent('  ').convert(v);
@@ -127,139 +129,204 @@ class _DnsPageState extends State<DnsPage> {
         ),
         body: AdaptiveListView(
           // Room to scroll the save button clear of a snack bar.
-          padding: const EdgeInsets.only(bottom: 88),
+          padding: const EdgeInsets.only(top: 8, bottom: 88),
           children: [
-            const SectionTitle('DNS'),
-            if (widget.c.supports('dns_guard.status'))
-              _Guard(
-                widget.c,
-                onRepair: _presets.containsKey('cnDoh') ? _repair : null,
-              ),
-            if (widget.c.serving && widget.c.supports('session.dnsQuery'))
-              _DnsQuery(widget.c.api),
-            SwitchListTile(
-              title: Text(tr('总是使用下面的 DNS')),
-              subtitle: Text(
-                st.dnsForce
-                    ? tr('订阅自带的 DNS 设置会被替换')
-                    : tr('订阅自带 DNS 时用订阅的；没有时（节点库、Base64 订阅、借用规则）用下面的'),
-              ),
-              value: st.dnsForce,
-              onChanged: (v) async {
-                await _save({'dnsForce': v});
-              },
-            ),
-            if (_presets.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tr('快速预设（点选后点「保存 DNS」生效）'),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final entry in [
-                          ('system', tr('跟随系统 / 路由器（默认）')),
-                          ('cnDoh', tr('国内防劫持 DoH')),
-                          ('overseasDoh', tr('海外 DoH')),
-                        ])
-                          if (_presets.containsKey(entry.$1))
-                            ChoiceChip(
-                              label: Text(entry.$2),
-                              selected: _preset == entry.$1,
-                              onSelected: (_) => _applyPreset(entry.$1),
-                            ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(
-                controller: _dns,
-                onChanged: (_) => setState(() => _preset = ''),
-                maxLines: 15,
-                minLines: 10,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-                decoration: InputDecoration(
-                  border: const OutlineInputBorder(),
-                  labelText: tr('dns（JSON / YAML）'),
-                  alignLabelWithHint: true,
-                  errorText: _dnsError,
-                  errorMaxLines: 3,
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
-                children: [
-                  if (_presets.isNotEmpty)
-                    TextButton(
-                      onPressed: () => _applyPreset(_presets.keys.first),
-                      child: Text(tr('恢复默认')),
-                    ),
-                  const Spacer(),
-                  FilledButton(onPressed: _saveDns, child: Text(tr('保存 DNS'))),
-                ],
-              ),
-            ),
-            if (widget.c.localCapture != null) ...[
-              const SectionTitle('TUN'),
-              if (!widget.c.canTun)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Text(
-                    tr('配置会先保存，安装 mimox-svc 服务并开启 TUN 后生效'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+            SettingsGroup(
+              title: tr('解析'),
+              children: [
+                if (widget.c.supports('dns_guard.status'))
+                  _Guard(
+                    widget.c,
+                    onRepair: _presets.containsKey('cnDoh') ? _repair : null,
+                  ),
+                if (widget.c.serving && widget.c.supports('session.dnsQuery'))
+                  _DnsQuery(widget.c.api),
+                SwitchListTile(
+                  secondary: IconBadge(
+                    Icons.push_pin_outlined,
+                    size: 32,
+                    color: Mimo.indigo,
+                  ),
+                  title: SettingTitle(
+                    tr('总是使用下面的 DNS'),
+                    help: tr(
+                      '很多订阅自带 DNS 设置。关闭时优先用订阅的，没有才用你在下面写的；开启后不管订阅怎么写，都用下面的。\n\n订阅的 DNS 导致网页打不开时，可以打开它。DNS 由 mihomo 处理，对两种内核的节点都有效。',
                     ),
                   ),
-                ),
-              ListTile(
-                title: Text(tr('协议栈')),
-                trailing: MimoDropdown<String>(
-                  value: st.tunStack,
-                  items: const [
-                    DropdownMenuItem(value: 'gvisor', child: Text('gVisor')),
-                    DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
-                    DropdownMenuItem(value: 'system', child: Text('System')),
-                  ],
+                  subtitle: Text(
+                    st.dnsForce
+                        ? tr('订阅自带的 DNS 设置会被替换')
+                        : tr('订阅自带 DNS 时用订阅的；没有时（节点库、Base64 订阅、借用规则）用下面的'),
+                  ),
+                  value: st.dnsForce,
                   onChanged: (v) async {
-                    await _save({'tunStack': v!});
+                    await _save({'dnsForce': v});
                   },
                 ),
+              ],
+            ),
+            SettingsGroup(
+              title: tr('DNS 配置'),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_presets.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                tr('快速预设（点选后点「保存 DNS」生效）'),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final entry in [
+                                    ('system', tr('跟随系统 / 路由器（默认）')),
+                                    ('cnDoh', tr('国内防劫持 DoH')),
+                                    ('overseasDoh', tr('海外 DoH')),
+                                  ])
+                                    if (_presets.containsKey(entry.$1))
+                                      ChoiceChip(
+                                        label: Text(entry.$2),
+                                        selected: _preset == entry.$1,
+                                        onSelected: (_) =>
+                                            _applyPreset(entry.$1),
+                                      ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: TextField(
+                          controller: _dns,
+                          onChanged: (_) => setState(() => _preset = ''),
+                          maxLines: 15,
+                          minLines: 10,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12.5,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: tr('dns（JSON / YAML）'),
+                            errorText: _dnsError,
+                            errorMaxLines: 3,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: Row(
+                          children: [
+                            if (_presets.isNotEmpty)
+                              TextButton(
+                                onPressed: () =>
+                                    _applyPreset(_presets.keys.first),
+                                child: Text(tr('恢复默认')),
+                              ),
+                            const Spacer(),
+                            FilledButton(
+                              onPressed: _saveDns,
+                              child: Text(tr('保存 DNS')),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (widget.c.localCapture != null)
+              SettingsGroup(
+                title: 'TUN',
+                children: [
+                  if (!widget.c.canTun)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                      child: Text(
+                        tr('配置会先保存，安装 mimox-svc 服务并开启 TUN 后生效'),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ListTile(
+                    leading: IconBadge(
+                      Icons.layers_outlined,
+                      size: 32,
+                      color: Mimo.cyan,
+                    ),
+                    title: SettingTitle(
+                      tr('协议栈'),
+                      help: tr(
+                        'TUN 处理网络数据的方式，对两种内核的节点都有效。\n\ngVisor：兼容性最好\nSystem：用系统自己的网络功能，通常更快，但可能被防火墙拦截\nMixed：TCP 用 System，UDP 用 gVisor\n\n开启 TUN 后上不了网时，换一个试试。',
+                      ),
+                    ),
+                    trailing: MimoDropdown<String>(
+                      value: st.tunStack,
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'gvisor',
+                          child: Text('gVisor'),
+                        ),
+                        DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
+                        DropdownMenuItem(
+                          value: 'system',
+                          child: Text('System'),
+                        ),
+                      ],
+                      onChanged: (v) async {
+                        await _save({'tunStack': v!});
+                      },
+                    ),
+                  ),
+                  ListTile(
+                    leading: IconBadge(
+                      Icons.straighten_rounded,
+                      size: 32,
+                      color: Mimo.cyan,
+                    ),
+                    title: SettingTitle(
+                      'MTU',
+                      help: tr(
+                        'TUN 虚拟网卡一次能传的最大数据包，对两种内核的节点都有效。\n\n数值大通常更快。开启 TUN 后有些网站打不开或传到一半卡住时，可以改成 1500 或 1400 试试。',
+                      ),
+                    ),
+                    subtitle: Text('${st.tunMtu}'),
+                    onTap: () async {
+                      final v = await promptText(
+                        context,
+                        tr('MTU（1280–9000）'),
+                        initial: '${st.tunMtu}',
+                      );
+                      final n = int.tryParse(v ?? '');
+                      if (n == null) return;
+                      if (n < 1280 || n > 9000) {
+                        if (context.mounted) {
+                          snack(context, tr('MTU 要在 1280 到 9000 之间'));
+                        }
+                        return;
+                      }
+                      await _save({'tunMtu': n});
+                    },
+                  ),
+                ],
               ),
-              ListTile(
-                title: const Text('MTU'),
-                subtitle: Text('${st.tunMtu}'),
-                onTap: () async {
-                  final v = await promptText(
-                    context,
-                    tr('MTU（1280–9000）'),
-                    initial: '${st.tunMtu}',
-                  );
-                  final n = int.tryParse(v ?? '');
-                  if (n == null) return;
-                  if (n < 1280 || n > 9000) {
-                    if (context.mounted) {
-                      snack(context, tr('MTU 要在 1280 到 9000 之间'));
-                    }
-                    return;
-                  }
-                  await _save({'tunMtu': n});
-                },
-              ),
-            ],
           ],
         ),
       );
@@ -320,7 +387,7 @@ class _DnsQueryState extends State<_DnsQuery> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+    padding: const EdgeInsets.all(16),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -466,7 +533,17 @@ class _GuardState extends State<_Guard> {
     return Column(
       children: [
         ListTile(
-          title: Text(tr('DNS 防护')),
+          leading: IconBadge(
+            Icons.shield_outlined,
+            size: 32,
+            color: Mimo.indigo,
+          ),
+          title: SettingTitle(
+            tr('DNS 防护'),
+            help: tr(
+              '比较系统 DNS 和加密 DNS 对节点域名的回答，看你的网络有没有篡改结果。\n\n节点全部超时的时候可以用它判断是不是 DNS 的问题。',
+            ),
+          ),
           subtitle: Text([?node, message].join(' · ')),
           trailing: TextButton(
             onPressed: busy ? null : choose,

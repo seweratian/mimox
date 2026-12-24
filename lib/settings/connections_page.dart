@@ -229,17 +229,24 @@ class _Summary extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              stat(
-                Icons.arrow_upward_rounded,
-                Mimo.cyan,
-                fmtRate(rate?.upBytes ?? 0),
-                tr('实时'),
-              ),
-              stat(
-                Icons.arrow_downward_rounded,
-                Mimo.violet,
-                fmtRate(rate?.downBytes ?? 0),
-                tr('实时'),
+              // Both rates on one line when they do not fit beside the total.
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 14,
+                children: [
+                  stat(
+                    Icons.arrow_upward_rounded,
+                    Mimo.cyan,
+                    fmtRate(rate?.upBytes ?? 0),
+                    tr('实时'),
+                  ),
+                  stat(
+                    Icons.arrow_downward_rounded,
+                    Mimo.violet,
+                    fmtRate(rate?.downBytes ?? 0),
+                    tr('实时'),
+                  ),
+                ],
               ),
             ],
           ),

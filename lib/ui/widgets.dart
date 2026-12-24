@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
+import 'common.dart';
 import 'theme.dart';
 
 /// One second of traffic for [RateChart]: bytes per second each way.
@@ -484,8 +485,16 @@ class _RatePainter extends CustomPainter {
 
 /// The small muted caption over a rounded group.
 class GroupCaption extends StatelessWidget {
-  const GroupCaption(this.title, {super.key, this.trailing});
+  const GroupCaption(
+    this.title, {
+    super.key,
+    this.trailing,
+    this.help,
+    this.mihomoOnly = false,
+  });
   final String title;
+  final String? help;
+  final bool mihomoOnly;
   final Widget? trailing;
 
   @override
@@ -494,8 +503,10 @@ class GroupCaption extends StatelessWidget {
     child: Row(
       children: [
         Expanded(
-          child: Text(
+          child: SettingTitle(
             title.toUpperCase(),
+            help: help,
+            mihomoOnly: mihomoOnly,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
@@ -516,10 +527,13 @@ class SettingsGroup extends StatelessWidget {
   const SettingsGroup({
     super.key,
     this.title,
+    this.help,
+    this.mihomoOnly = false,
     required this.children,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 16),
   });
-  final String? title;
+  final String? title, help;
+  final bool mihomoOnly;
   final List<Widget> children;
   final EdgeInsetsGeometry margin;
 
@@ -536,7 +550,8 @@ class SettingsGroup extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (title != null) GroupCaption(title!),
+          if (title != null)
+            GroupCaption(title!, help: help, mihomoOnly: mihomoOnly),
           Container(
             decoration: BoxDecoration(
               color: m.panel,
@@ -553,6 +568,81 @@ class SettingsGroup extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The name of a setting, marked when it only concerns the mihomo engine, with
+/// a small ? that explains it.
+class SettingTitle extends StatelessWidget {
+  const SettingTitle(
+    this.label, {
+    super.key,
+    this.help,
+    this.mihomoOnly = false,
+    this.style,
+  });
+  final String label;
+  final String? help;
+  final bool mihomoOnly;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Flexible(child: Text(label, style: style)),
+      if (mihomoOnly) ...[
+        const SizedBox(width: 6),
+        Tag('mihomo', color: Mimo.violet),
+      ],
+      if (help case final help?)
+        HelpButton(label, help, mihomoOnly: mihomoOnly),
+    ],
+  );
+}
+
+/// The small ? beside a setting: what it does and where it applies.
+class HelpButton extends StatelessWidget {
+  const HelpButton(this.title, this.text, {super.key, this.mihomoOnly = false});
+  final String title, text;
+  final bool mihomoOnly;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tr('这个设置是什么？'),
+    child: InkResponse(
+      radius: 18,
+      onTap: () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: SettingTitle(title, mihomoOnly: mihomoOnly),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Text(
+              [
+                text,
+                if (mihomoOnly) tr('只对 mihomo 内核有效，用 Xray 内核连接的节点不受影响。'),
+              ].join('\n\n'),
+              style: const TextStyle(height: 1.6),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('知道了')),
+            ),
+          ],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        child: Icon(
+          Icons.help_outline_rounded,
+          size: 17,
+          color: Mimo.of(context).muted,
+        ),
+      ),
+    ),
+  );
 }
 
 /// Large page title with optional subtitle and actions (mobile pages and

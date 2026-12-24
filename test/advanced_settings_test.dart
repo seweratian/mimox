@@ -1,8 +1,12 @@
 import 'package:mimox/ui/desktop_visibility.dart';
+
+import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/ui/theme.dart';
+import 'package:mimox/ui/widgets.dart';
 import 'package:mimox/api/client.dart';
 import 'package:mimox/session/controller.dart';
 import 'package:mimox/session/ui_prefs.dart';
@@ -226,7 +230,7 @@ void main() {
 
     Set<String> texts(Iterable<Widget?> widgets) => {
       for (final w in widgets)
-        if (w is Text) ?w.data,
+        if (w is Text) ?w.data else if (w is SettingTitle) w.label,
     };
 
     final top = texts([
@@ -244,6 +248,73 @@ void main() {
       expect(below, isNotEmpty, reason: '$page');
       expect(below.intersection(top), isEmpty, reason: '$page');
     }
+  });
+  testWidgets('settings Xray nodes ignore are marked mihomo, and ? explains', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(360, 8000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(app(AdvancedSettingsPage(c)));
+    await t.pumpAndSettle();
+    final titles = t.widgetList<SettingTitle>(find.byType(SettingTitle));
+    expect(
+      {
+        for (final title in titles)
+          if (title.mihomoOnly) title.label,
+      },
+      {
+        'TCP 并发连接',
+        '保活间隔（秒）',
+        '保活空闲（秒）',
+        '关闭 TCP 保活',
+        '出口网卡',
+        '节点域名 DNS',
+        '内核日志级别',
+      },
+    );
+    final before = {...c.settings.advanced};
+    await t.tap(
+      find.descendant(
+        of: find.widgetWithText(SettingTitle, 'TCP 并发连接'),
+        matching: find.byType(HelpButton),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('用 Xray 内核连接的节点不受影响'), findsOneWidget);
+    await t.tap(find.text('知道了'));
+    await t.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.settings.advanced, before, reason: 'only the row changes it');
+  });
+  testWidgets('a screen reader still switches a row that has a ?', (t) async {
+    final semantics = t.ensureSemantics();
+    var on = false;
+    await t.pumpWidget(
+      app(
+        Scaffold(
+          body: StatefulBuilder(
+            builder: (context, set) => SwitchListTile(
+              title: const SettingTitle('IPv6', help: 'why'),
+              value: on,
+              onChanged: (v) => set(() => on = v),
+            ),
+          ),
+        ),
+      ),
+    );
+    final node = t.getSemantics(find.byType(SwitchListTile));
+    t.binding.performSemanticsAction(
+      SemanticsActionEvent(
+        type: SemanticsAction.tap,
+        nodeId: node.id,
+        viewId: t.view.viewId,
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(on, isTrue);
+    expect(find.byType(AlertDialog), findsNothing);
+    semantics.dispose();
   });
   testWidgets('a list setting takes one entry per line', (t) async {
     await t.pumpWidget(app(AdvancedSettingsPage(c)));
@@ -309,11 +380,8 @@ void main() {
     await t.enterText(text, 'enable: false');
     await t.pumpAndSettle();
     expect(chosen('国内防劫持 DoH'), isFalse);
-    await t.scrollUntilVisible(
-      find.text('保存 DNS'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await t.ensureVisible(find.text('保存 DNS'));
+    await t.pumpAndSettle();
     await t.tap(find.text('保存 DNS'));
     await t.pumpAndSettle();
     expect(api.lastDns, 'enable: false');
