@@ -8,6 +8,7 @@ import 'package:mimox/session/controller.dart';
 import 'package:mimox/session/ui_prefs.dart';
 import 'package:mimox/settings/advanced_settings_page.dart';
 import 'package:mimox/settings/dns_page.dart';
+import 'package:mimox/settings/settings_page.dart';
 import 'package:mimox/settings/tools_page.dart';
 import 'package:mimox/settings/logs_page.dart';
 
@@ -202,6 +203,47 @@ void main() {
     await t.longPress(flag);
     await t.pumpAndSettle();
     expect(c.settings.advanced, {'unknown': 1});
+  });
+  testWidgets('a setting on the settings page is on no page under it', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1000, 8000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    c.hello = DaemonHello.fromJson({
+      'operations': [
+        ...c.hello!.operations,
+        'rule.list',
+        'override.upsert',
+        'session.ruleProviders',
+      ],
+    });
+    Future<List<ListTile>> tiles(Widget page) async {
+      await t.pumpWidget(app(Scaffold(body: page)));
+      await t.pumpAndSettle();
+      return t.widgetList<ListTile>(find.byType(ListTile)).toList();
+    }
+
+    Set<String> texts(Iterable<Widget?> widgets) => {
+      for (final w in widgets)
+        if (w is Text) ?w.data,
+    };
+
+    final top = texts([
+      for (final tile in await tiles(SettingsPage(c, showCloseToTray: false)))
+        tile.title,
+    ]);
+    expect(
+      top,
+      containsAll(['混合端口', '允许局域网连接', 'IPv6', '域名嗅探', 'DNS', '自定义规则']),
+    );
+    for (final page in [AdvancedSettingsPage(c), DnsPage(c), ToolsPage(c)]) {
+      final below = texts([
+        for (final tile in await tiles(page)) ...[tile.title, tile.subtitle],
+      ]);
+      expect(below, isNotEmpty, reason: '$page');
+      expect(below.intersection(top), isEmpty, reason: '$page');
+    }
   });
   testWidgets('a list setting takes one entry per line', (t) async {
     await t.pumpWidget(app(AdvancedSettingsPage(c)));

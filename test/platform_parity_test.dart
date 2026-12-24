@@ -191,7 +191,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('端点无关 NAT'), findsNothing);
     expect(find.text('UDP 会话超时（秒）'), findsNothing);
-    expect(find.text('DNS 与 TUN'), findsOneWidget);
 
     // DnsPage shows Windows mimox-svc TUN stack/MTU even before service install.
     tester.view.physicalSize = const Size(900, 1600);
@@ -241,7 +240,6 @@ void main() {
       // and hides desktop mimox-svc TUN stack/MTU in DnsPage.
       await tester.pumpWidget(_themed(AdvancedSettingsPage(c)));
       await tester.pumpAndSettle();
-      expect(find.text('DNS 与 TUN'), findsNothing);
       await tester.scrollUntilVisible(find.text('端点无关 NAT'), 300);
       expect(find.text('端点无关 NAT'), findsOneWidget);
 

@@ -95,15 +95,21 @@ class _SettingsPageState extends State<SettingsPage> {
     final note = TextStyle(fontSize: 12, color: m.muted);
     Widget icon(IconData i, [Color? color]) =>
         IconBadge(i, size: 32, color: color);
-    Widget toggle(String key, bool value, String title, IconData i) =>
-        SwitchListTile(
-          secondary: icon(i),
-          title: Text(title),
-          value: value,
-          onChanged: c.busy || !c.allows('settings.set')
-              ? null
-              : (v) => c.saveSettings({key: v}),
-        );
+    Widget toggle(
+      String key,
+      bool value,
+      String title,
+      IconData i, {
+      String? note,
+    }) => SwitchListTile(
+      secondary: icon(i),
+      title: Text(title),
+      subtitle: note == null ? null : Text(note),
+      value: value,
+      onChanged: c.busy || !c.allows('settings.set')
+          ? null
+          : (v) => c.saveSettings({key: v}),
+    );
     final mode = s.mode;
     final caps = c.localCapture;
 
@@ -173,6 +179,7 @@ class _SettingsPageState extends State<SettingsPage> {
             s.sniffer,
             tr('域名嗅探'),
             Icons.travel_explore_rounded,
+            note: tr('让域名规则对直接连 IP 的应用也生效；订阅自带嗅探设置时以订阅为准'),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 8, 16, 12),

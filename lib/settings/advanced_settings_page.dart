@@ -9,7 +9,6 @@ import '../ui/adaptive.dart';
 import '../ui/common.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'dns_page.dart';
 
 enum _K { flag, choice, number, text, list }
 
@@ -200,12 +199,10 @@ class AdvancedSettingsPage extends StatelessWidget {
       [
         _Item(
           'sniffer.enable',
-          tr('域名嗅探'),
-          tr('从 TLS / HTTP / QUIC 里读出真实域名，让域名规则对 IP 连接也生效'),
+          tr('覆盖订阅的嗅探开关'),
+          tr('订阅自带嗅探设置时，也按这里开或关'),
           _K.flag,
-          defaultLabel: c.localCapture != null
-              ? tr('跟随「DNS 与 TUN」')
-              : tr('跟随「DNS」'),
+          defaultLabel: tr('订阅或「域名嗅探」'),
         ),
         _Item(
           'sniffer.override-destination',
@@ -426,53 +423,6 @@ class AdvancedSettingsPage extends StatelessWidget {
                 tr('未设置的项使用订阅或内核自己的值；设置后在覆写之前生效，覆写仍可修改它们。长按一项恢复默认。'),
                 style: TextStyle(color: m.muted, fontSize: 12.5),
               ),
-            ),
-            SettingsGroup(
-              title: tr('网络'),
-              children: [
-                ListTile(
-                  leading: icon(Icons.lan_rounded, Mimo.indigo),
-                  title: Text(tr('本地端口（HTTP + SOCKS）')),
-                  subtitle: Text(
-                    st.mixedPort == 0 ? tr('自动分配') : '${st.mixedPort}',
-                  ),
-                  onTap: () async {
-                    final v = await promptText(
-                      context,
-                      tr('本地端口'),
-                      initial: '${st.mixedPort}',
-                      hint: tr('默认 7890（填 0 自动分配）'),
-                    );
-                    if (v == null || !context.mounted) return;
-                    final n = v.trim().isEmpty ? 7890 : int.tryParse(v.trim());
-                    if (!validProxyPort(context, st, 'mixedPort', n)) {
-                      return;
-                    }
-                    await save({'mixedPort': n});
-                  },
-                ),
-                SwitchListTile(
-                  secondary: icon(Icons.six_k_rounded, Mimo.indigo),
-                  title: const Text('IPv6'),
-                  subtitle: Text(tr('允许通过 IPv6 连接')),
-                  value: st.ipv6,
-                  onChanged: (v) async {
-                    await save({'ipv6': v}, reconnect: true);
-                  },
-                ),
-                LanSharingTile(c),
-                ListTile(
-                  leading: icon(Icons.dns_rounded, Mimo.indigo),
-                  title: Text(
-                    c.localCapture != null ? tr('DNS 与 TUN') : tr('DNS'),
-                  ),
-                  subtitle: c.localCapture != null
-                      ? Text(tr('整段 DNS 配置、域名嗅探模板、TUN 协议栈和 MTU'))
-                      : null,
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => push(context, DnsPage(c)),
-                ),
-              ],
             ),
             for (final (title, ic, items) in _sections)
               SettingsGroup(
