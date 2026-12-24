@@ -18,6 +18,9 @@ type EngineIssue struct {
 	Field   *string // the parameters Xray cannot run, when that is why
 }
 
+// Refused reports a node only Xray could run and Xray no longer accepts.
+func (e EngineIssue) Refused() bool { return e.Code == "no_runnable_backend" && e.Field != nil }
+
 func deref(v *string) string {
 	if v == nil {
 		return ""
@@ -112,9 +115,21 @@ func frontProxyField(spec catalog.Config) string {
 }
 
 // xrayForEdits is the Xray outbound that runs the node as the user edited
-// it, or nil and why there is none. A node from a Clash subscription comes
-// without one; it is derived here.
+// it, or nil and why there is none.
 func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
+	xray, refused := editedOutbound(n)
+	if xray == nil {
+		return nil, refused
+	}
+	if reason := xrayRefusal(xray); reason != "" {
+		return nil, &reason
+	}
+	return xray, nil
+}
+
+// editedOutbound is the outbound of the node as edited. A node from a Clash
+// subscription comes without one; it is derived here.
+func editedOutbound(n catalog.Node) (catalog.Config, *string) {
 	before, xray := n.MihomoSpec, n.XrayOutbound
 	if before == nil {
 		return xray, nil
@@ -170,7 +185,7 @@ func DecideEngine(n catalog.Node) (catalog.Config, *EngineIssue) {
 	xray, refusedField := xrayForEdits(n)
 	mihomo := n.MihomoSpec != nil
 	if !mihomo && xray == nil {
-		return nil, &EngineIssue{Backend: "xray", Code: "no_runnable_backend", NodeID: n.ID}
+		return nil, &EngineIssue{Backend: "xray", Code: "no_runnable_backend", NodeID: n.ID, Field: refusedField}
 	}
 	switch n.Engine {
 	case "mihomo":

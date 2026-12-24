@@ -1407,6 +1407,9 @@ const en = <String, String>{
   '此协议基于 UDP，请选择支持 UDP 的前置节点（已自动过滤 HTTP 节点）；只能由 mihomo 运行': 'This protocol uses UDP; pick a UDP-capable front node (HTTP nodes filtered out); mihomo only',
   'Xray 要求带宽至少 0.5 Mbps': 'Xray requires bandwidth of at least 0.5 Mbps',
   'Xray 已不支持跳过证书验证，可以改填证书指纹': 'Xray no longer supports skipping certificate verification; use a pinned SHA-256 fingerprint instead',
+  'Xray 已不支持不加密的 Shadowsocks，请用 mihomo 运行':
+      'Xray no longer supports Shadowsocks without encryption; run on mihomo',
+  'Xray 不再连接公网上没有加密的 VLESS 服务器，请用 mihomo 运行': 'Xray no longer connects to VLESS servers on the internet without encryption; run on mihomo',
   'Xray 启用 ECH 时需要填写 SNI、ECH 查询域名或静态配置':
       'Xray ECH requires an SNI, ECH query domain, or static config',
   '{0} 节点固定使用 TLS': '{0} nodes always use TLS',

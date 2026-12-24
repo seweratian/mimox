@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -66,8 +69,18 @@ func checkUpgraded(t *testing.T, srv *Server, store *catalog.Store) {
 	}
 	for id, plan := range expected.Plans {
 		res, err := srv.settings.compile(t.Context(), store, int64(id))
-		if err != nil || res.PlanID == nil || *res.PlanID != plan {
-			t.Errorf("profile %d: plan %v, 3.0.0 had %s (%v %v)", id, res.PlanID, plan, res.Error, err)
+		if err != nil || res.PlanID == nil {
+			t.Errorf("profile %d: %v %v", id, res.Error, err)
+			continue
+		}
+		// The ID also names the engines, which have moved on since 3.0.0.
+		encoded, err := compiler.CanonicalJSON(catalog.Config{"format": compiler.PlanFormatVersion, "generator": compiler.GeneratorVersion,
+			"backend": "mihomo/v1.19.34+xray-core/v1.260327.0", "plan": res.Plan})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if now := fmt.Sprintf("%x", sha256.Sum256([]byte(encoded))); now != plan {
+			t.Errorf("profile %d: plan %s, 3.0.0 had %s", id, now, plan)
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(expected.Views)) {

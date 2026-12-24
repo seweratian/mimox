@@ -292,7 +292,7 @@
           "stack": "gvisor"
         }
       },
-      "planId": "4f0652cbab1aaedb743ac5896c2bab5f889f5a1e992157643fb138f0a8ef8d49",
+      "planId": "bee5eea146ad8f2f6e916eefbe843fe7c804c3ca6bdc1975e9d56918279256ea",
       "rules": [
         "MATCH,节点选择"
       ],
@@ -595,7 +595,7 @@
           "stack": "gvisor"
         }
       },
-      "planId": "9e3023ef50e3e80029f1ff1d2d578aeaf5f2c45e2b8ad492a5f9ebfe74da10d5",
+      "planId": "880e49f580a07e4c17b18d5be405f892a4f76019486e0ef016255efde58b8007",
       "rules": [
         "GEOSITE,private,DIRECT",
         "GEOIP,private,DIRECT,no-resolve",

@@ -91,7 +91,7 @@ jobs:
             sha256sum "$output"
           }
           stock_build https://github.com/MetaCubeX/mihomo.git v1.19.34 0455d0d28c4526937380505153e65a843d8612e8 . "$MIMOX_MIHOMO_BIN"
-          stock_build https://github.com/XTLS/Xray-core.git v1.260327.0 d2758a023cd7f4174a5a5fa4ff66e487d4342ba0 ./main "$MIMOX_XRAY_BIN"
+          stock_build https://github.com/XTLS/Xray-core.git v26.12.22 cb0b20ee851d7fd68a903756b0c6ae3cd6486349 ./main "$MIMOX_XRAY_BIN"
       - name: Run the profile tests on stock mihomo
         working-directory: controlplane
         shell: bash
@@ -130,6 +130,8 @@ jobs:
           MIMOX_XRAY_BIN: ${{ runner.temp }}/stock-xray
         run: |
           set -euo pipefail
+          go test -count=1 -v -run '^TestStockXrayAcceptsEveryOutbound$' ./policy | tee "$RUNNER_TEMP/stock-xray-check.txt"
+          grep -q -- '^--- PASS: TestStockXrayAcceptsEveryOutbound' "$RUNNER_TEMP/stock-xray-check.txt"
           go test -count=1 -v -run '^(TestManagedListeners|TestStockProtocols)$' ./adapter/stockengine | tee "$RUNNER_TEMP/stock-protocols.txt"
           grep -q -- '^--- PASS: TestStockProtocols' "$RUNNER_TEMP/stock-protocols.txt"
           go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E)$' ./cmd/mimoxd | tee "$RUNNER_TEMP/stock-engine-e2e.txt"

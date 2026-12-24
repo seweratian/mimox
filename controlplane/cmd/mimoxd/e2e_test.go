@@ -430,7 +430,7 @@ dns: {enable: false}
 	}
 	node := rep.Inserted[0]
 	err = s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE nodes SET mihomo_spec=NULL,xray_outbound='{"protocol":"freedom","settings":{}}',
+		_, err := tx.ExecContext(ctx, `UPDATE nodes SET mihomo_spec=NULL,xray_outbound='{"protocol":"freedom","settings":{"finalRules":[{"action":"allow"}]}}',
              engine='xray' WHERE id=?`, node)
 		return err
 	})

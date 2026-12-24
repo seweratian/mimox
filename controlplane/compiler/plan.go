@@ -17,7 +17,7 @@ import (
 const (
 	PlanFormatVersion    = 3
 	GeneratorVersion     = "mimox-gen-1"
-	BackendCompatVersion = "mihomo/v1.19.34+xray-core/v1.260327.0"
+	BackendCompatVersion = "mihomo/v1.19.34+xray-core/v26.12.22"
 	slotKey              = "x-mimox-slot"
 )
 

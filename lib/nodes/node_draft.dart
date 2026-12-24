@@ -6,6 +6,7 @@
 // missing, before a request.
 
 import 'dart:convert';
+import 'dart:io';
 
 import '../l10n/l10n.dart';
 
@@ -249,6 +250,9 @@ class NodeDraft {
   // Chained front proxy (`dialer-proxy`: name of any existing node or policy group).
   String dialerProxy = '';
 
+  /// VLESS's own encryption, which the form keeps as it is.
+  String vlessEncryption = '';
+
   // Read-only preservation of legacy inline `x-front-proxy` on existing nodes
   // until the user clears it or switches to `dialer-proxy`.
   Map<String, Object?>? legacyFrontProxy;
@@ -284,6 +288,7 @@ class NodeDraft {
       ..username = _str(s['username'])
       ..udp = s['udp'] == true
       ..vision = s['flow'] == 'xtls-rprx-vision'
+      ..vlessEncryption = _str(s['encryption'])
       ..fingerprint = _str(s['client-fingerprint'])
       ..alpn = _list(s['alpn']).join(',')
       ..insecure = s['skip-cert-verify'] == true
@@ -532,7 +537,12 @@ class NodeDraft {
     return null;
   }
 
-  /// Why Xray cannot run this draft, or null (as policy/xray.go).
+  bool get _plainVless =>
+      proto == NodeProto.vless &&
+      sec == NodeSec.none &&
+      (vlessEncryption.isEmpty || vlessEncryption == 'none');
+
+  /// Why Xray cannot run this draft, or null (as policy/node.go).
   String? get xrayBlocker {
     switch (proto) {
       case NodeProto.tuic || NodeProto.anytls || NodeProto.openvpn:
@@ -563,6 +573,12 @@ class NodeDraft {
     }
     if (insecure && pinSha256.trim().isEmpty && usesTls) {
       return tr('Xray 已不支持跳过证书验证，可以改填证书指纹');
+    }
+    if (proto == NodeProto.shadowsocks && ssCipher == 'none') {
+      return tr('Xray 已不支持不加密的 Shadowsocks，请用 mihomo 运行');
+    }
+    if (_plainVless && server.isNotEmpty && !_isPrivateServer(server)) {
+      return tr('Xray 不再连接公网上没有加密的 VLESS 服务器，请用 mihomo 运行');
     }
     if (usesTls && echEnable && !_hasXrayEchSource && mihomoOk) {
       return tr('Xray 启用 ECH 时需要填写 SNI、ECH 查询域名或静态配置');
@@ -1118,6 +1134,31 @@ bool _wireGuardKey(String key) {
   } on FormatException {
     return false;
   }
+}
+
+/// A server Xray still connects to without encryption (as
+/// policy/xray_engine.go).
+bool _isPrivateServer(String server) {
+  final host = server
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'^\[|\]$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
+  final ip = InternetAddress.tryParse(host);
+  if (ip == null) {
+    return RegExp(
+      r'^([a-z]([a-z0-9-]{0,61}[a-z0-9])?|(.*\.)?(lan|localdomain|example|invalid|localhost|test|local|home\.arpa|internal))$',
+    ).hasMatch(host);
+  }
+  final b = ip.rawAddress;
+  if (b.length == 16) {
+    return ip.isLoopback || ip.isLinkLocal || b[0] & 0xfe == 0xfc;
+  }
+  return ip.isLoopback ||
+      ip.isLinkLocal ||
+      b[0] == 10 ||
+      b[0] == 172 && b[1] & 0xf0 == 16 ||
+      b[0] == 192 && b[1] == 168;
 }
 
 bool _isAddress(String s, {required bool v6}) {

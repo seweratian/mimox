@@ -137,7 +137,7 @@ func TestCheckXrayOutboundKeepsIdentityAndSecurity(t *testing.T) {
 	if err := CheckXrayOutbound(spec, derived); err != nil {
 		t.Fatalf("the derived outbound itself: %v", err)
 	}
-	tuned := with(derived, "mux", catalog.Config{"enabled": false})
+	tuned := maps.Clone(derived)
 	stream := maps.Clone(mapValue(tuned["streamSettings"]))
 	reality := maps.Clone(mapValue(stream["realitySettings"]))
 	reality["spiderX"] = "/crawl"

@@ -71,8 +71,11 @@ func TestAndroidEnginesMatchTheManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := mod[1] + " " + m.Engines[name].Tag; !regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(want) + `(\s|$)`).Match(b) {
-			t.Errorf("%s does not require %s", mod[0], want)
+		// A tag that is no Go version of the module (Xray's v26.12.22) stands
+		// in go.mod as its commit's pseudo-version.
+		e := m.Engines[name]
+		if !regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(mod[1]) + ` (` + regexp.QuoteMeta(e.Tag) + `|v\S+-` + e.Commit[:12] + `)(\s|$)`).Match(b) {
+			t.Errorf("%s does not require %s %s (%s)", mod[0], mod[1], e.Tag, e.Commit)
 		}
 	}
 }

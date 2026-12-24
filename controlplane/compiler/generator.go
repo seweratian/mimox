@@ -83,6 +83,13 @@ func (g *generation) generate(in input) {
 		g.out.NameByNodeID[node.id] = name
 		g.out.NodeIDByName[name] = node.id
 		if node.issue != nil {
+			if node.issue.Refused() {
+				// No setting makes it run, and the other nodes still do.
+				g.warn(sourceLayer, "%s", node.issue.Explain(name))
+				delete(g.out.NameByNodeID, node.id)
+				delete(g.out.NodeIDByName, name)
+				continue
+			}
 			g.out.EngineIssues = append(g.out.EngineIssues, *node.issue)
 			g.fail("%s", node.issue.Explain(name))
 			continue
@@ -102,7 +109,7 @@ func (g *generation) generate(in input) {
 			inbounds = append(inbounds, catalog.Config{"tag": inTag, "listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": catalog.Config{
 				"auth": "password", "udp": udp, "ip": "127.0.0.1", "accounts": []any{catalog.Config{"user": user, "pass": pass}},
 			}})
-			outbound := hopping(copyMap(node.xray))
+			outbound := policy.XrayEngineForm(node.xray)
 			outbound["tag"] = outTag
 			outbounds = append(outbounds, outbound)
 			routing = append(routing, catalog.Config{"type": "field", "inboundTag": []any{inTag}, "outboundTag": outTag})
@@ -374,7 +381,7 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 					return "", false
 				}
 				if _, ok := g.out.NameByNodeID[*ref.Node]; !ok {
-					g.warn(sourceLayer, "策略组「%s」引用的节点 #%d 已不存在，已跳过", name, *ref.Node)
+					g.warn(sourceLayer, "策略组「%s」引用的节点 #%d 已不存在或不能运行，已跳过", name, *ref.Node)
 					return "", false
 				}
 			}
@@ -694,17 +701,6 @@ func withoutManaged(cfg catalog.Config) catalog.Config {
 		}
 	}
 	return out
-}
-
-// hopping names how often a Hysteria2 outbound changes port: without it Xray
-// exits on the first connection. 30 seconds is mihomo's default.
-func hopping(outbound catalog.Config) catalog.Config {
-	stream := asMap(outbound["streamSettings"])
-	hop := asMap(asMap(asMap(stream["finalmask"])["quicParams"])["udpHop"])
-	if hop == nil || hop["interval"] != nil {
-		return outbound
-	}
-	return mergeMaps(outbound, catalog.Config{"streamSettings": catalog.Config{"finalmask": catalog.Config{"quicParams": catalog.Config{"udpHop": catalog.Config{"interval": 30}}}}})
 }
 
 func copyMap(cfg catalog.Config) catalog.Config {

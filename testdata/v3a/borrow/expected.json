@@ -333,7 +333,7 @@
           "stack": "gvisor"
         }
       },
-      "planId": "183594dcf5b915cc149db0542d0dfe9c84a9e386f126f752fd40f5be74636269",
+      "planId": "b6803d13ed4643f430abd7f2b7a97d06d664439b778aeaaaaf2ec8a48d11f5e7",
       "rules": [
         "DOMAIN,redirect.invalid,Main",
         "RULE-SET,borrowed,Follow",

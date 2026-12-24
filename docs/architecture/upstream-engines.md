@@ -37,7 +37,7 @@ Android 的 `core/` 通过 Go 库嵌入 mihomo，直接调用配置、执行器�
 
 ## 4. 构建清单与发布门槛
 
-发行的原版内核（mihomo `v1.19.34`、Xray `v1.260327.0`）以 [`controlplane/upstream-manifest.json`](../../controlplane/upstream-manifest.json) 为唯一来源：记录仓库、标签、不可变提交、构建参数、许可证和各目标制品的 SHA-256；CI 按同一来源构建，`TestUpstreamManifestMatchesCI` 检查两者一致，`tools/build_desktop.ps1 -VerifyChecksums` 拒绝未锁定或不符的制品。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
+发行的原版内核（mihomo `v1.19.34`、Xray `v26.12.22`）以 [`controlplane/upstream-manifest.json`](../../controlplane/upstream-manifest.json) 为唯一来源：记录仓库、标签、不可变提交、构建参数、许可证和各目标制品的 SHA-256；CI 按同一来源构建，`TestUpstreamManifestMatchesCI` 检查两者一致，`tools/build_desktop.ps1 -VerifyChecksums` 拒绝未锁定或不符的制品。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
 
 OpenWrt 按受支持的固件系列、目标、架构和 libc 用匹配 SDK 产包。记录启动峰值 RSS、持续内存、必需规则数据、剩余存储及升级回退所需双份空间。资源紧张的型号可以选配 Xray；产品清单要求支持 Xray 的完整版设备必须为双内核及升级保留经过测量的预算。交叉编译成功、QEMU 启动、真实目标完成流量及恢复测试是三个独立结果。[OpenWrt SDK](https://openwrt.org/docs/guide-developer/toolchain/using_the_sdk)
 
@@ -66,3 +66,16 @@ OpenWrt 按受支持的固件系列、目标、架构和 libc 用匹配 SDK 产�
 | DoH 行为 | 核对 `dns/doh.go` 的证书校验参数和查询串处理，`dns/util.go` 的 `batchExchange` | `name-cert-verify` 仍完整校验；查询串被整体替换；多上游并发、NXDOMAIN 被接受、全部失败不回退 | `catalog.CheckChainDNS`、`chainUpstreams` |
 
 核对后运行链式节点 DNS 的编译器测试（设计书 D01–D33）和 CI 的 `Chain DNS stock engine end-to-end (Linux netns)`（E1–E5，原版 mihomo 在网络命名空间里实际运行）。两者都通过才能更新锁定版本。
+
+## 6. Xray 升级检查清单
+
+资料库保存 Xray 出站时用分享配置的旧写法（服务器在 `vnext`／`servers` 里），节点身份和备份都按它计算，升级时不改。锁定版本的写法只在 `controlplane/policy/xray_engine.go` 一处处理：`XrayEngineForm` 翻译写法，`xrayRefusal` 说明哪些节点它拒绝启动。一个被拒绝的出站会让整个 Xray 起不来，所以必须在启动前挑出来。
+
+| 核对项 | 在新版本源码里怎么查 | v26.12.22 的结论 |
+| --- | --- | --- |
+| 出站写法 | `infra/conf` 各协议的客户端配置结构，搜索 `PrintRemovedFeatureError` | `vnext`／`servers`、`proxySettings` 被拒绝，服务器和账号直接写在 `settings` 里 |
+| 悄悄失效的字段 | 对照 `XrayEngineForm` 和 `rebuildOutbound` 写出的每个字段，未知字段 Xray 不报错 | `quicParams.udpHop` 改为 `finalmask.udp` 的 `udphop`（放在第一位）；XHTTP 的 `sessionPlacement`、`sessionKey` 改名为 `sessionIDPlacement`、`sessionIDKey`；WireGuard 的 `domainStrategy` 改由 `targetStrategy` 和 `sockopt.domainStrategy` 表达；`mux` 不再生效 |
+| 拒绝启动的节点 | `infra/conf/xray.go` 的 `validateOutboundTransportSecurity`，`shadowsocks.go` 的加密方式 | 公网上没有加密的 VLESS、Trojan；`none`／`plain` 的 Shadowsocks |
+| Android 构建 | 上游 `release.yml` 的 Android 参数 | 需要 `-checklinkname=0` |
+
+核对后运行 `TestStockXrayAcceptsEveryOutbound`（设置 `MIMOX_XRAY_BIN`）和 `TestStockProtocols`。
