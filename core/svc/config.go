@@ -77,7 +77,7 @@ type TunRequest struct {
 }
 
 var (
-	accountRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	accountRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 	controlChar = regexp.MustCompile(`[\x00-\x1f\x7f]`)
 )
 
