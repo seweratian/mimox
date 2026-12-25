@@ -3,7 +3,7 @@
 // Open With (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`, `ACTION_VIEW`).
 
 import 'dart:convert' show utf8;
-import 'dart:io' show File;
+import 'dart:io' show File, FileSystemException;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -557,6 +557,10 @@ Future<void> handleIncomingImport(
         );
       } on FormatException {
         if (context.mounted) snack(context, tr('ZIP 压缩包无效或超过大小限制'));
+      } on FileSystemException {
+        if (context.mounted) {
+          snack(context, tr('文件无法读取，可能正被其他程序占用或没有权限'));
+        }
       }
     case IncomingFiles(:final files):
       try {

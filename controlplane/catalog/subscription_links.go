@@ -293,7 +293,7 @@ func parseSubscriptionVMess(body string) (native, xray Config, err error) {
 		}
 	}
 	q["type"], q["security"] = net, fallbackString(str("tls"), "none")
-	if kind := str("type"); kind != "" {
+	if kind := str("type"); kind != "" && kind != "none" {
 		switch net {
 		case "grpc", "xhttp":
 			q["mode"] = kind

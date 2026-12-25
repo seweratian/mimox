@@ -206,26 +206,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        MethodChannel(messenger, "mimox/app").setMethodCallHandler(::onMethodCall)
-        appChannel = MethodChannel(messenger, "mimox/app").apply {
-            setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "takeInitialLink" -> {
-                        dartLinkReady = true
-                        val link = pendingDeepLink
-                        pendingDeepLink = null
-                        result.success(link)
-                    }
-                    "takePendingImport" -> {
-                        dartImportReady = true
-                        val payload = pendingIncomingImport
-                        pendingIncomingImport = null
-                        result.success(payload)
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-        }
+        appChannel = MethodChannel(messenger, "mimox/app").apply { setMethodCallHandler(::onMethodCall) }
         EventChannel(messenger, "mimox/power-save").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
                 stopPowerEvents()
@@ -611,6 +592,18 @@ class MainActivity : FlutterActivity() {
      */
     private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "takeInitialLink" -> {
+                dartLinkReady = true
+                val link = pendingDeepLink
+                pendingDeepLink = null
+                result.success(link)
+            }
+            "takePendingImport" -> {
+                dartImportReady = true
+                val payload = pendingIncomingImport
+                pendingIncomingImport = null
+                result.success(payload)
+            }
             "abi" -> result.success(android.os.Build.SUPPORTED_ABIS.firstOrNull())
             "scanQr" -> {
                 pendingQrResult?.let { runCatching { it.success(null) } }

@@ -105,8 +105,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		recoveryRequired(w, *reason)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-	defer cancel()
+	ctx := r.Context()
 	if value := r.Header.Get(wire.CatalogEpochHeader); value != "" {
 		epoch, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || epoch < 0 {
@@ -115,7 +114,6 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx = context.WithValue(ctx, catalogEpochKey{}, epoch)
 	}
-	r = r.WithContext(ctx)
 	route, ok := s.find(r)
 	if !ok {
 		if methods := s.methodsOf(r); len(methods) > 0 {
@@ -133,7 +131,12 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	route.serve(w, r)
+	if !transferOperations[route.operation] {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+	}
+	route.serve(w, r.WithContext(ctx))
 }
 
 // catalogEpochKey holds what a request stated in wire.CatalogEpochHeader.

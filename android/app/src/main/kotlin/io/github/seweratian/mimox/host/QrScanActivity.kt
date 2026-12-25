@@ -6,7 +6,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageFormat
@@ -394,28 +393,10 @@ class QrScanActivity : Activity() {
         }
     }
 
+    /** Not on the camera's thread: that one rests while the gallery is in front. */
     private fun decodeGalleryUri(uri: Uri) {
-        val handler = cameraHandler ?: return
-        handler.post {
-            val decoded = runCatching {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-                var sample = 1
-                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                while (maxDim / sample > 1600) sample *= 2
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                val bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-                    ?: return@runCatching null
-                try {
-                    val pixels = IntArray(bmp.width * bmp.height)
-                    bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-                    QrDecoder.decodeRgb(pixels, bmp.width, bmp.height)
-                } finally {
-                    bmp.recycle()
-                }
-            }.getOrNull()
-
+        Thread {
+            val decoded = runCatching { IncomingShare.decodeQrFromUri(contentResolver, uri) }.getOrNull()
             runOnUiThread {
                 if (decoded != null) {
                     deliverResult(decoded)
@@ -427,7 +408,7 @@ class QrScanActivity : Activity() {
                     ).show()
                 }
             }
-        }
+        }.start()
     }
 
     private fun deliverResult(text: String) {

@@ -218,3 +218,29 @@ func engineHome(t *testing.T) string {
 	}
 	return home
 }
+
+// noTun asks for a TUN that mihomo refuses before it creates any device: a
+// range that is not one. No test makes a real TUN.
+const noTun = "mode: rule\ntun:\n  enable: true\n  exclude-src-port-range: [nonsense]\nrules:\n  - MATCH,DIRECT\n"
+
+func TestStartFailsWithoutItsTun(t *testing.T) {
+	home := engineHome(t)
+	opts := Options{HomeDir: home, AllowConfigTun: true}
+	err := Start(opts, []byte(noTun))
+	defer Stop()
+	if !errors.Is(err, ErrTun) || !strings.Contains(err.Error(), "exclude_src_port_range") {
+		t.Fatalf("got %v, want ErrTun with mihomo's reason", err)
+	}
+	if err := Reload([]byte("mode: rule\n")); err != ErrNotRunning {
+		t.Fatalf("the engine still runs after a failed TUN: %v", err)
+	}
+	if err := Start(opts, []byte("mode: rule\n")); err != nil {
+		t.Fatalf("Start after a failed TUN: %v", err)
+	}
+	if err := Reload([]byte(noTun)); !errors.Is(err, ErrTun) {
+		t.Fatalf("got %v from Reload, want ErrTun", err)
+	}
+	if err := Reload([]byte("mode: rule\n")); err != ErrNotRunning {
+		t.Fatalf("the engine still runs after a reload lost its TUN: %v", err)
+	}
+}

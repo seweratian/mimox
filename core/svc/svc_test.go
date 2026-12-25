@@ -3,6 +3,7 @@ package svc
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"runtime"
 	"strings"
@@ -544,5 +545,21 @@ func TestShutdownRejectsCommandsAfterShutdown(t *testing.T) {
 	}
 	if r := h.Handle(Request{Cmd: "status"}); !r.OK || r.Running || r.Version != Version {
 		t.Fatalf("status after shutdown = %+v", r)
+	}
+}
+
+// A refused reload keeps the run; one that cost the engine its TUN ends it.
+func TestStartOverARunThatLosesItsTun(t *testing.T) {
+	e := &fakeEngine{}
+	h := &Handler{Engine: e, Probe: func(TunRequest) error { return nil }}
+	req := okReq()
+	do(h, Request{Cmd: "start", Tun: &req})
+	e.fail = errors.New("bad config")
+	if r := do(h, Request{Cmd: "start", Tun: &req}); r.OK || !r.Running {
+		t.Fatalf("a refused reload ended the run: %+v", r)
+	}
+	e.fail = fmt.Errorf("%w: no wintun", ErrEngineStopped)
+	if r := do(h, Request{Cmd: "start", Tun: &req}); r.OK || r.Running || !strings.Contains(r.Stopped, "no wintun") {
+		t.Fatalf("still running without a TUN: %+v", r)
 	}
 }

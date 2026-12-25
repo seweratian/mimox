@@ -86,6 +86,7 @@ Future<String?> promptText(
   String? hint,
   String? ok,
   bool obscure = false,
+  bool multiline = false,
 }) => showDialog<String>(
   context: context,
   builder: (_) => _PromptTextDialog(
@@ -94,6 +95,7 @@ Future<String?> promptText(
     hint: hint,
     ok: ok ?? tr('保存'),
     obscure: obscure,
+    multiline: multiline,
   ),
 );
 
@@ -104,6 +106,7 @@ class _PromptTextDialog extends StatefulWidget {
     this.initial,
     this.hint,
     this.obscure = false,
+    this.multiline = false,
   });
 
   final String title;
@@ -111,6 +114,9 @@ class _PromptTextDialog extends StatefulWidget {
   final String? hint;
   final String ok;
   final bool obscure;
+
+  /// A one-line field drops the line breaks of what is typed or pasted.
+  final bool multiline;
 
   @override
   State<_PromptTextDialog> createState() => _PromptTextDialogState();
@@ -132,6 +138,8 @@ class _PromptTextDialogState extends State<_PromptTextDialog> {
       controller: _ctl,
       autofocus: true,
       obscureText: widget.obscure,
+      minLines: widget.multiline ? 3 : 1,
+      maxLines: widget.multiline ? 8 : 1,
       decoration: InputDecoration(hintText: widget.hint),
     ),
     actions: [

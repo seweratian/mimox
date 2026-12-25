@@ -48,8 +48,8 @@ func TestMigrateSettingsV1(t *testing.T) {
 	if len(m.Advanced) != 0 || len(m.DNS) != 1 || m.DNS["enable"] != true {
 		t.Errorf("flat settings leaked into managed: %+v", m)
 	}
-	m = get(catalog.Config{"adv.json": `{"port":8080,"keep":1}`, "dns.yaml": "enable: true", "ui.nodePlaces": `{"5":{"country":"JP","city":"Osaka","lat":34.7,"lon":135.5}}`, "webdav.pass": "secret"})
-	if m.Advanced["port"] != nil || m.Advanced["keep"] != json.Number("1") || m.DNS["enable"] != true || m.NodePlaces[5].City != "Osaka" {
+	m = get(catalog.Config{"adv.json": `{"port":8080,"keep":1,"global-client-fingerprint":"chrome"}`, "dns.yaml": "enable: true", "ui.nodePlaces": `{"5":{"country":"JP","city":"Osaka","lat":34.7,"lon":135.5}}`, "webdav.pass": "secret"})
+	if m.Advanced["port"] != nil || m.Advanced["global-client-fingerprint"] != nil || m.Advanced["keep"] != json.Number("1") || m.DNS["enable"] != true || m.NodePlaces[5].City != "Osaka" {
 		t.Errorf("flat documents: %+v", m)
 	}
 

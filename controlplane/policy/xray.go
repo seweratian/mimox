@@ -103,10 +103,6 @@ func rebuildOutbound(p catalog.Config) catalog.Config {
 		if host := value(x["host"]); host != "" {
 			settings["host"] = host
 		}
-		if proto == "vmess" {
-			// The legacy VMess link carries "none" in its type field by default.
-			settings["mode"] = "none"
-		}
 		transport["network"], transport["xhttpSettings"] = "xhttp", settings
 	}
 

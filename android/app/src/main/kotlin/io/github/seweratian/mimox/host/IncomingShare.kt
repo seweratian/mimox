@@ -164,7 +164,7 @@ internal object IncomingShare {
         }.getOrNull()
     }
 
-    private fun decodeQrFromUri(resolver: ContentResolver, uri: Uri): String? {
+    fun decodeQrFromUri(resolver: ContentResolver, uri: Uri): String? {
         val raw = readBoundedBytes(resolver, uri, MAX_TOTAL_BYTES) ?: return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)

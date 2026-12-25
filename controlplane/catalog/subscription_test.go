@@ -205,3 +205,21 @@ func TestParseSubscriptionRefusesAProviderThatIsNotAMapping(t *testing.T) {
 		}
 	}
 }
+
+// A VMess link carries the XHTTP mode in "type", where "none" is no mode:
+// Xray refuses it as one.
+func TestVMessXHTTPModeSurvivesTheLink(t *testing.T) {
+	for mode, want := range map[string]string{"": "auto", "stream-up": "stream-up"} {
+		spec := Config{"name": "X", "type": "vmess", "server": "x.invalid", "port": int64(443),
+			"uuid": "00000000-0000-4000-8000-000000000001", "network": "xhttp", "xhttp-opts": Config{"path": "/x", "mode": mode}}
+		link := (&linkExport{p: spec, used: map[string]bool{}}).vmess()
+		_, xray, err := parseSubscriptionVMess(strings.TrimPrefix(link, "vmess://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := xray["streamSettings"].(Config)["xhttpSettings"].(Config)
+		if settings["mode"] != want {
+			t.Errorf("mode %q came back as %v, want %s", mode, settings["mode"], want)
+		}
+	}
+}
