@@ -161,19 +161,20 @@ async function groupChoice() {
 // The exit follows the run mode, also when another client changes it.
 async function runModes() {
 	const s = session([]);
-	let mode = 'rule';
+	let mode = 'rule', global = 'US';
 	s.settings = { mode };
 	s.readSettings = async () => { s.settings = { mode }; };
 	s.groups = () => Promise.resolve({ profile: '1', running: true, primary: mode === 'global' ? 'GLOBAL' : 'Main', groups: [
-		{ name: 'GLOBAL', type: 'Selector', options: [ 'US' ], current: 'US' },
+		{ name: 'GLOBAL', type: 'Selector', options: [ 'DIRECT', 'US' ], current: global },
 		{ name: 'Main', type: 'Selector', options: [ 'JP' ], current: 'JP' }
 	] });
 	const m = model(s);
 	shown = [];
 	home(s, m, () => {}, () => {});
 	for (const [ next, exit, text, selected ] of [ [ 'rule', 'JP', 'JP', true ], [ 'direct', undefined, '直连 · 不经过节点', false ],
-		[ 'global', 'US', 'US', true ], [ 'rule', 'JP', 'JP', true ] ]) {
+		[ 'global', 'US', 'US', true ], [ 'rule', 'JP', 'JP', true ], [ 'global', 'DIRECT', '直连 · 未选择节点', false ] ]) {
 		mode = next;
+		if (exit === 'DIRECT') global = exit;
 		await m.load();
 		assert.strictEqual(m.exit(), exit, next);
 		assert.strictEqual(shown[0].textContent, text);

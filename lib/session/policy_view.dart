@@ -3,9 +3,9 @@
 // reach, the current selection chain, and the connect toggle.
 //
 // Rules:
-// - The primary group is the bound one, or with none bound the target of the
-//   first MATCH rule when the daemon reports it as `auto`; never GLOBAL, the
-//   first Selector or the first group.
+// - The primary group is the bound one, or the one the daemon reports as
+//   `auto` because there is nothing to choose; with several and none bound
+//   there is none. Never GLOBAL, the first Selector or the first group.
 // - A reachable node deeper than a direct member is selected by the daemon
 //   along the shortest path (`select` with `path`), live only.
 // - Distinguish offline static preview from live Mihomo runtime state.

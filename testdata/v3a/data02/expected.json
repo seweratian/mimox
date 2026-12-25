@@ -23,23 +23,18 @@
       "planId": "2495f40ea8de83d6c4f8b98e20e110c4a5f55f38fcebfbd6805fe527339c28a6",
       "profileId": "2",
       "selections": {
-        "GLOBAL": "Main",
         "Main": "Fixed display"
       }
     },
     {
       "planId": "1802d520a3bb6e52a4b2d3b1dfe99e677ece605cd758d3a9191f8e1b1ad8f979",
       "profileId": "3",
-      "selections": {
-        "GLOBAL": "Main"
-      }
+      "selections": {}
     },
     {
       "planId": "49d7a89a8f1120a54bc4d06da8766665afadb277f4cd880217f9c319f2a5fa01",
       "profileId": "1",
-      "selections": {
-        "GLOBAL": "Other"
-      }
+      "selections": {}
     }
   ],
   "identity": {

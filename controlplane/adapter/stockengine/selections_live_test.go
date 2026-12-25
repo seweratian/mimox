@@ -380,8 +380,8 @@ rules:
 	if got := groups["GLOBAL"].All; !slices.Equal(got, []string{"DIRECT", "REJECT", "Local", "Sub"}) {
 		t.Fatalf("synthetic GLOBAL = %v", got)
 	}
-	if now := groups["GLOBAL"].Now; now != "Sub" {
-		t.Fatalf("GLOBAL leads to %q before any choice, want the primary group", now)
+	if now := groups["GLOBAL"].Now; now != "DIRECT" {
+		t.Fatalf("GLOBAL leads to %q before any choice, want mihomo's own DIRECT", now)
 	}
 	if err := c.Select(ctx, "GLOBAL", "Remote-A"); err == nil {
 		t.Fatal("mihomo selected a provider proxy in the synthetic GLOBAL")

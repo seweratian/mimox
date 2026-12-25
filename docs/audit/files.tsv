@@ -241,11 +241,11 @@ controlplane/cmd/mimoxd/hangup_windows.go	fced51b039031a3366bb0eddd1dcebdf7eb3d4
 controlplane/cmd/mimoxd/main.go	04aaa9667192e1995ac7f6222a88c3400b0b5f04	2026-12-25	read
 controlplane/cmd/mimoxd/reconnect.go	9ca14f4c75bae2388d22b6d66058e9a99daeda18	2026-12-25	read
 controlplane/compiler/chain_dns.go	4360fd8f6a15300d5fe55056f0cf500cb86802a4	2026-12-24	read
-controlplane/compiler/compiler.go	6a5dc0d1b21ef81bf61fcbc5c247738bf291e7a0	2026-12-25	read
+controlplane/compiler/compiler.go	635f97740f4ad6193f102bfc6d8a457506fe932d	2026-12-25	read
 controlplane/compiler/dns.go	8b31915f10e67432006faa91fe646a0e70cc261b	2026-12-24	read
 controlplane/compiler/exitpath.go	c7b10a2ef303be86d881182af8665e9c7a0866dd	2026-12-24	read
 controlplane/compiler/finalize.go	82f4237ea63e45721c43cb9996a570a690528389	2026-12-24	read
-controlplane/compiler/generator.go	0800b9e21784e98d368c8e2c5448b4c7f49c733b	2026-12-25	read
+controlplane/compiler/generator.go	c756f02dd04f27d8c2c642352cbcc77a71a03b89	2026-12-25	read
 controlplane/compiler/overrides.go	7c27786aba2a595fd68d705f17287518312f39b1	2026-12-25	read
 controlplane/compiler/plan.go	e79e09b95bb615595ceebe881808939182bdda63	2026-12-25	read
 controlplane/compiler/providers.go	16480f43a3e46f5fde1c624e7470869c30fadf74	2026-12-24	read
@@ -403,7 +403,7 @@ lib/session/exit_batch.dart	959b4c2848bd3757483d9bdf4cd4c5bb695f83ad	2026-12-24	
 lib/session/lan_follower.dart	8db9f2beea5bf4eb37d59f2725e59cabe9e28c5e	2026-12-25	read
 lib/session/node_locations.dart	bda3e2b2e989534fec0c8df8533679e1c9ecebd1	2026-12-24	read
 lib/session/node_probes.dart	75484160108fa6957db026f8dc3ccb6cd728c421	2026-12-24	read
-lib/session/policy_view.dart	e7a940d4798f087b6166c3c37b5880284a64a967	2026-12-25	read
+lib/session/policy_view.dart	61c9f5fd737179f8ae03ca993daa1338e8f38c04	2026-12-25	read
 lib/session/remote_devices.dart	54726c3f8057d089a54ab7ca4360e8d13d0c642c	2026-12-24	read
 lib/session/session_telemetry.dart	7c95ab3ea19a386c30b9b0229198cb35df002ac9	2026-12-25	read
 lib/session/ui_prefs.dart	8b4cb0185727d22e2dd209d283701a6bf45b0235	2026-12-24	read
@@ -474,7 +474,7 @@ packaging/openwrt/files/luci-globe.js	4231d88f2d23b407ff826c3d89c0d21a435a3d96	2
 packaging/openwrt/files/luci-menu.json	b98678c92a53ed4d45dbeec56ceef9bfe1344b29	2026-12-24	read
 packaging/openwrt/files/luci-mimox.css	c66a9fe312eb7ab2ae78590dd9f89f69e7eb79aa	2026-12-24	read
 packaging/openwrt/files/luci-panel.css	f5992c8cf68b335df0d2983f3d78987ecc0080e8	2026-12-25	read
-packaging/openwrt/files/luci-panel.js	d0e4384a993d925edfb1c7f4c5505969a149de51	2026-12-25	read
+packaging/openwrt/files/luci-panel.js	6bba2bf07cb38f955d09ae0f35eceb3db25b46f1	2026-12-25	read
 packaging/openwrt/files/luci-status.js	02122f7d22ce2886fc21e98da6a6bb1093868eae	2026-12-24	read
 packaging/openwrt/files/mimox-gateway-cleanup	4bac001384c53062edf3271f164d876c1e8a702b	2026-12-24	read
 packaging/openwrt/files/mimox.config	435f51f77edee88117326409ee9edb4b18bd9c75	2026-12-24	read

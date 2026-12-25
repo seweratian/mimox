@@ -46,6 +46,7 @@ mx.strings({
 	'连接后由内核自动选择': 'Chosen by the core once connected',
 	'负载均衡 · 多个出口': 'Load balance · several exits',
 	'直连 · 不经过节点': 'Direct · no node in use',
+	'直连 · 未选择节点': 'Direct · no node chosen',
 	'主组「{0}」已失效': 'The primary group “{0}” is no longer valid',
 	'当前：{0}': 'Current: {0}',
 	'停止（{0}/{1}）': 'Stop ({0}/{1})',
@@ -347,7 +348,7 @@ function home(s, m, pick, openProfiles) {
 
 		var unbound = m.view && m.view.groups && m.view.groups.length && !m.group(m.primary);
 		var end = m.group(chain[chain.length - 1] || m.primary);
-		node.textContent = m.direct() ? tr('直连 · 不经过节点') : exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
+		node.textContent = m.direct() ? tr('直连 · 不经过节点') : exit === 'DIRECT' ? tr('直连 · 未选择节点') : exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
 			: unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '还没选分组' : '连接后显示'));
 		path.textContent = m.direct() ? '' : end || exit ? [ m.primary ].concat(exit ? chain.slice(0, -1) : chain).join(' → ') : unbound ? tr('选好分组后显示它的节点') : '';
 		mx.show(groupRow, m.choices.length > 0);

@@ -38,7 +38,7 @@
 | ID | 功能 | 优先级 | 实现方式 | 参考 |
 |---|---|---|---|---|
 | F-RUN-1 | 一键连接 / 断开 | P0 | Android：Flutter → MethodChannel → `CoreVpnService`（`:core` 进程）→ JNI → Go `Start`；桌面：管理 core 子进程 | CMFA、FlClash |
-| F-RUN-2 | 运行模式：规则 / 全局 / 直连。全局模式没选过出口时跟随主策略组（没有主组时用 MATCH 的目标），不用 mihomo 默认的 DIRECT；出口是 DIRECT 时首页写明直连 | P0 | `PATCH /configs {"mode"}` | mihomo REST API |
+| F-RUN-2 | 运行模式：规则 / 全局 / 直连。全局模式没选过出口时保持 mihomo 的默认值 DIRECT，不替用户选；出口是 DIRECT 时首页写明“直连 · 未选择节点” | P0 | `PATCH /configs {"mode"}` | mihomo REST API |
 | F-RUN-3 | 代理方式：TUN / 系统代理（桌面）/ 仅本地端口 | P0 | §6 | Clash Verge Rev |
 | F-RUN-4 | 分应用代理：全部 / 黑名单 / 白名单 | P0 | §6.1；名单变化后重建 TUN | v2rayNG、CMFA |
 | F-RUN-5 | 防回环 | P0 | §6.1、§6.2 | CMFA、v2rayN |

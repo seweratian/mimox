@@ -224,7 +224,6 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	r.HonorsBinding = !ownRules
 	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.template, solo != nil, r.Config)
 	g.resolveSelections(snapshot.Selections)
-	r.defaultGlobal()
 	if solo != nil {
 		// The saved choices are the library's: those a lone node cannot
 		// serve are no fault, and the node itself is always the exit.
