@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/l10n.dart';
 import '../ui/earth/geo_region.dart';
 import '../ui/mimo_dropdown.dart';
-import '../ui/widgets.dart' show SettingsGroup;
+import '../ui/widgets.dart' show SettingTitle, SettingsGroup;
 import 'node_draft.dart';
 
 class NodeFields extends StatelessWidget {
@@ -64,21 +64,59 @@ class NodeFields extends StatelessWidget {
           _text('port', tr('端口'), d.port, (v) => d.port = v, number: true),
           ..._credentials(),
         ]),
-        if (nets.isNotEmpty) _group(tr('传输'), _transport(nets)),
+        if (nets.isNotEmpty)
+          _group(
+            tr('传输'),
+            _transport(nets),
+            help: tr(
+              '数据用什么形式传送，必须和服务器上的设置完全一致，否则连不上。\n\n不确定时照服务商给的填；自己搭建时 TCP 最简单。',
+            ),
+          ),
         if (d.proto == NodeProto.shadowsocks) _group(tr('伪装混淆'), _ssObfs()),
         if (nets.isNotEmpty || hasBuiltinTls(d.proto))
-          _group(nets.isNotEmpty ? tr('安全') : 'TLS', _security(context)),
+          _group(
+            nets.isNotEmpty ? tr('安全') : 'TLS',
+            _security(context),
+            help: tr(
+              '连接怎样加密和伪装，各项都要和服务器一致。\n\nTLS：和 HTTPS 网站一样的加密，需要域名和证书\nREALITY：借用别的网站的样子，不需要自己的域名；公钥和 Short ID 由服务器生成\nSNI：对外显示的网站域名\n浏览器指纹：让握手看起来像某个浏览器\n证书指纹：服务器使用自签证书时，用它确认没有连错',
+            ),
+          ),
         if (d.proto == NodeProto.hysteria2) _group('Hysteria2', _hysteria()),
         if (d.proto == NodeProto.tuic) _group('TUIC', _tuic()),
         if (d.proto == NodeProto.wireguard) _group('WireGuard', _wireguard()),
         if (d.proto == NodeProto.openvpn) _group('OpenVPN', _openvpn()),
         if (d.udpConfigurable)
           SettingsGroup(
-            children: [_switch('udp', tr('允许 UDP'), d.udp, (v) => d.udp = v)],
+            children: [
+              _switch(
+                'udp',
+                tr('允许 UDP'),
+                d.udp,
+                (v) => d.udp = v,
+                help: tr(
+                  '游戏、语音通话和部分视频使用 UDP。开启后这些流量也能走这个节点，前提是服务器支持。\n\n关闭后，走到这个节点的 UDP 会失败。',
+                ),
+              ),
+            ],
           ),
-        if (d.mihomoOk) _group(tr('链式代理'), _chain(context)),
+        if (d.mihomoOk)
+          _group(
+            tr('链式代理'),
+            _chain(context),
+            mihomoOnly: true,
+            help: tr(
+              '先连到前置节点，再由它连到这个节点，网站看到的是这个节点的地址。\n\n用在直接连这个节点很慢或连不上的时候；多走一段路，延迟会增加。',
+            ),
+          ),
         if (d.mihomoOk && d.hasFrontProxy)
-          _group(tr('落地域名解析'), _chainDns(context)),
+          _group(
+            tr('落地域名解析'),
+            _chainDns(context),
+            mihomoOnly: true,
+            help: tr(
+              '使用链式代理时，这个节点的域名由谁来查。开启后经过前置节点查询，本地网络看不到也改不了结果。\n\n节点地址直接写 IP 时用不到。',
+            ),
+          ),
       ],
     );
   }
@@ -256,16 +294,24 @@ class NodeFields extends StatelessWidget {
     bool value,
     ValueChanged<bool> on, {
     String? subtitle,
+    String? help,
   }) => SwitchListTile(
     key: Key('node-switch-$key'),
     value: value,
-    title: Text(title),
+    title: SettingTitle(title, help: help),
     subtitle: subtitle == null ? null : Text(subtitle),
     onChanged: (v) => onChange(() => on(v)),
   );
 
-  Widget _group(String title, List<Widget> fields) => SettingsGroup(
+  Widget _group(
+    String title,
+    List<Widget> fields, {
+    String? help,
+    bool mihomoOnly = false,
+  }) => SettingsGroup(
     title: title,
+    help: help,
+    mihomoOnly: mihomoOnly,
     children: [
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -362,6 +408,9 @@ class NodeFields extends StatelessWidget {
           d.vision,
           (v) => d.vision = v,
           subtitle: 'flow: xtls-rprx-vision',
+          help: tr(
+            'VLESS 的一种传输优化，减少重复加密，更快也更不容易被识别。\n\n必须和服务器一致：服务器开了这里也要开，没开就不要开。',
+          ),
         ),
       if (p == NodeProto.socks5 || p == NodeProto.http)
         _switch('proxy-tls', 'TLS', d.proxyTls, (v) => d.proxyTls = v),

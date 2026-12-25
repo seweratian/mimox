@@ -14,7 +14,7 @@ import '../session/ui_prefs.dart';
 import '../ui/common.dart' show push, snack;
 import '../ui/segments.dart';
 import '../ui/theme.dart';
-import '../ui/widgets.dart' show IconBadge, SettingsGroup;
+import '../ui/widgets.dart' show IconBadge, SettingsGroup, SettingTitle;
 import 'android_vpn_page.dart';
 
 class AndroidSettingsSection extends StatefulWidget {
@@ -149,7 +149,12 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
         ListTile(
           key: const Key('android-perapp'),
           leading: icon(Icons.apps_rounded, Mimo.violet),
-          title: Text(tr('分应用代理')),
+          title: SettingTitle(
+            tr('分应用代理'),
+            help: tr(
+              '选择哪些应用走代理，没选中的应用像没开 VPN 一样上网。\n\n国内应用卡顿、银行应用拒绝使用时，把它们排除即可。对两种内核都有效。',
+            ),
+          ),
           subtitle: vpn == null
               ? null
               : Text(switch (vpn.perAppMode) {
@@ -167,7 +172,12 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
         SwitchListTile(
           key: const Key('android-allow-bypass'),
           secondary: icon(Icons.alt_route_rounded),
-          title: Text(tr('允许应用绕过 VPN')),
+          title: SettingTitle(
+            tr('允许应用绕过 VPN'),
+            help: tr(
+              '开启后，应用可以自己申请不经过 VPN。只有应用主动这样做才有区别，大多数应用不会。\n\n不想有流量漏到 VPN 外面，就保持关闭。',
+            ),
+          ),
           subtitle: Text(tr('应用可以自己选择不走 VPN（例如部分银行、游戏加速器）；默认关闭更严格')),
           value: vpn?.allowBypass ?? false,
           onChanged: vpn == null
@@ -177,7 +187,10 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
         SwitchListTile(
           key: const Key('android-bypass-lan'),
           secondary: icon(Icons.lan_outlined),
-          title: Text(tr('绕过局域网')),
+          title: SettingTitle(
+            tr('绕过局域网'),
+            help: tr('访问家里的设备时直接连接，不经过 VPN。\n\n开着 VPN 找不到打印机、NAS 或不能投屏时，请打开它。'),
+          ),
           subtitle: Text(tr('局域网地址（打印机、NAS、投屏）不进入 VPN')),
           value: vpn?.bypassLan ?? false,
           onChanged: vpn == null
@@ -187,7 +200,12 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
         SwitchListTile(
           key: const Key('android-http-proxy'),
           secondary: icon(Icons.http_rounded),
-          title: Text(tr('附加 HTTP 代理')),
+          title: SettingTitle(
+            tr('附加 HTTP 代理'),
+            help: tr(
+              '让支持系统代理的应用（如浏览器）直接把请求交给 MimoX，少走一层转换，可能更快更省电。\n\n个别应用因此联网异常时请关闭。',
+            ),
+          ),
           subtitle: Text(
             tr('给 VPN 附带 127.0.0.1:{0} 的 HTTP 代理，读取系统代理的应用直接走它（Android 10+）', [
               port,
@@ -201,7 +219,12 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
         SwitchListTile(
           key: const Key('android-ipv6'),
           secondary: icon(Icons.six_ft_apart_rounded),
-          title: Text(tr('TUN IPv6')),
+          title: SettingTitle(
+            tr('TUN IPv6'),
+            help: tr(
+              '让 VPN 也接管 IPv6 流量。设置页的 IPv6 也要打开才有用。\n\n关闭后 VPN 只提供 IPv4；网络有 IPv6 时，系统会让应用改用 IPv4。',
+            ),
+          ),
           subtitle: Text(tr('配置也开启 IPv6 时，VPN 才分配 IPv6 地址和路由')),
           value: vpn?.ipv6 ?? true,
           onChanged: vpn == null
@@ -225,7 +248,12 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
         ListTile(
           key: const Key('android-vpn-settings'),
           leading: icon(Icons.vpn_lock_outlined),
-          title: Text(tr('系统 VPN 设置')),
+          title: SettingTitle(
+            tr('系统 VPN 设置'),
+            help: tr(
+              '打开系统页面。「始终开启」让系统自动保持 VPN；「屏蔽未使用 VPN 的连接」在 VPN 断开时禁止一切联网，防止泄露。\n\n开了屏蔽后，断开 MimoX 就会完全没有网络，这是正常现象。',
+            ),
+          ),
           subtitle: Text(tr('「始终开启的 VPN」和「屏蔽未使用 VPN 的连接」在系统里设置')),
           trailing: const Icon(Icons.open_in_new_rounded, size: 18),
           onTap: () => unawaited(p.openVpnSettings()),

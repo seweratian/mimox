@@ -242,6 +242,9 @@ class _NodeBuilderPageState extends State<NodeBuilderPage> {
       onChanged: (v) => setState(() => _engine = v ?? 'auto'),
       child: SettingsGroup(
         title: tr('运行内核'),
+        help: tr(
+          '由哪个内核来连接这个节点。规则和 DNS 始终由 mihomo 处理，不受影响。\n\n一般选自动。连不上或不稳定时可以换另一个试试；有些协议只有其中一个支持。',
+        ),
         children: [
           tile('auto', tr('自动'), tr('由 MimoX 按节点参数选择内核')),
           if (d.mihomoOk)

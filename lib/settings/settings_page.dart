@@ -22,7 +22,8 @@ import '../ui/mimo_dropdown.dart';
 import '../ui/palettes.dart';
 import '../ui/segments.dart';
 import '../ui/theme.dart';
-import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
+import '../ui/widgets.dart'
+    show IconBadge, LogoMark, SettingsGroup, SettingTitle;
 import 'advanced_settings_page.dart';
 import 'android_settings.dart';
 import 'backup_page.dart';
@@ -92,7 +93,6 @@ class _SettingsPageState extends State<SettingsPage> {
       _port.text = '${s.mixedPort}';
     }
     final m = Mimo.of(context);
-    final note = TextStyle(fontSize: 12, color: m.muted);
     Widget icon(IconData i, [Color? color]) =>
         IconBadge(i, size: 32, color: color);
     Widget toggle(
@@ -100,10 +100,11 @@ class _SettingsPageState extends State<SettingsPage> {
       bool value,
       String title,
       IconData i, {
+      required String help,
       String? note,
     }) => SwitchListTile(
       secondary: icon(i),
-      title: Text(title),
+      title: SettingTitle(title, help: help),
       subtitle: note == null ? null : Text(note),
       value: value,
       onChanged: c.busy || !c.allows('settings.set')
@@ -120,9 +121,15 @@ class _SettingsPageState extends State<SettingsPage> {
         if (c.allows('settings.set'))
           ListTile(
             leading: icon(Icons.lan_rounded, Mimo.cyan),
-            title: Text(tr('混合端口')),
+            isThreeLine: true,
+            title: SettingTitle(
+              tr('混合端口'),
+              help: tr(
+                'MimoX 在本机提供代理的端口，同时支持 HTTP 和 SOCKS5。需要手动设置代理的软件，地址填 127.0.0.1，端口填这个数字。\n\n默认 7890；提示端口被占用时换一个，或填 0 自动选择。',
+              ),
+            ),
             subtitle: Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: 8),
               child: Row(
                 children: [
                   Expanded(
@@ -149,9 +156,15 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ListTile(
           leading: icon(Icons.alt_route_rounded, Mimo.violet),
-          title: Text(tr('代理模式')),
+          isThreeLine: true,
+          title: SettingTitle(
+            tr('代理模式'),
+            help: tr(
+              '规则：按配置里的规则决定每个网站走代理还是直连，日常推荐\n全局：所有流量都走你选的节点，适合临时排查规则问题\n直连：所有流量都不走代理，但连接保持开启\n\n切换后立即生效，其他设置在下次连接或切换时生效。',
+            ),
+          ),
           subtitle: Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 4),
+            padding: const EdgeInsets.only(top: 8),
             child: SlidingSegments<String>(
               key: const Key('settings-mode'),
               height: 36,
@@ -173,17 +186,24 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         if (c.allows('settings.set')) ...[
           LanSharingTile(c),
-          toggle('ipv6', s.ipv6, 'IPv6', Icons.six_ft_apart_rounded),
+          toggle(
+            'ipv6',
+            s.ipv6,
+            'IPv6',
+            Icons.six_ft_apart_rounded,
+            help: tr(
+              '是否允许使用 IPv6 地址，对两种内核都有效。\n\n你的网络和节点都支持 IPv6 时才建议开启；否则部分网站可能变慢或打不开。',
+            ),
+          ),
           toggle(
             'sniffer',
             s.sniffer,
             tr('域名嗅探'),
             Icons.travel_explore_rounded,
+            help: tr(
+              '从连接的开头读出应用要访问的域名，这样按域名写的分流规则也能用在直接连 IP 的应用上。\n\n规则对某些应用不起作用时可以打开；只看公开的域名，不会解密内容。对两种内核的节点都有效。',
+            ),
             note: tr('让域名规则对直接连 IP 的应用也生效；订阅自带嗅探设置时以订阅为准'),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 8, 16, 12),
-            child: Text(tr('代理模式立即生效，其他设置在下次连接或切换时生效'), style: note),
           ),
         ],
       ],
@@ -203,7 +223,12 @@ class _SettingsPageState extends State<SettingsPage> {
               if (desktop)
                 ListTile(
                   leading: icon(Icons.admin_panel_settings_outlined),
-                  title: Text(serviceSetupTitle),
+                  title: SettingTitle(
+                    serviceSetupTitle,
+                    help: tr(
+                      'TUN 和进程代理要接管整台电脑的网络，需要系统权限，由一个后台服务代为执行。安装时会弹出授权窗口。\n\n只用系统代理的话不需要安装。',
+                    ),
+                  ),
                   subtitle: Text(
                     Platform.isWindows
                         ? 'mimox-svc · WPF / NDIS'
@@ -232,7 +257,12 @@ class _SettingsPageState extends State<SettingsPage> {
               if (desktop)
                 ListTile(
                   leading: icon(Icons.link_rounded, Mimo.cyan),
-                  title: Text(tr('订阅链接')),
+                  title: SettingTitle(
+                    tr('订阅链接'),
+                    help: tr(
+                      '在浏览器里点击机场的「一键导入」按钮时，由 MimoX 打开。\n\n如果打开的是别的软件，说明它也登记了同样的链接，需要在系统的默认应用里改成 MimoX。',
+                    ),
+                  ),
                   subtitle: Text(
                     tr('mimox:// 与 clash:// 链接由 MimoX 打开，导入前先预览确认'),
                   ),
@@ -291,6 +321,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final left = <Widget>[
       if (widget.prefs case final prefs?) _Appearance(prefs),
       if (c.allows('settings.set') || c.allows('session.mode')) general,
+    ];
+    final right = <Widget>[
       if (c.supports('settings.set') || hasTools(c))
         SettingsGroup(
           title: tr('工具'),
@@ -339,7 +371,13 @@ class _SettingsPageState extends State<SettingsPage> {
             if (c.supports('rule.list'))
               ListTile(
                 leading: icon(Icons.rule),
-                title: Text(tr('自定义规则')),
+                title: SettingTitle(
+                  tr('自定义规则'),
+                  help: tr(
+                    '指定某个网站或 IP 走代理、直连还是拦截，排在订阅自带的规则之前。\n\n对两种内核的节点都有效。',
+                  ),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => RulesPage(c)),
@@ -348,7 +386,13 @@ class _SettingsPageState extends State<SettingsPage> {
             if (processRules)
               ListTile(
                 leading: icon(Icons.apps),
-                title: Text(tr('进程规则')),
+                title: SettingTitle(
+                  tr('进程规则'),
+                  help: tr(
+                    '指定某个程序走代理、直连还是拦截，不管它访问什么网站。\n\n只在特权模式开启「进程」或 TUN 时生效。',
+                  ),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -359,8 +403,6 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
       AndroidSettingsSection(controller: c, prefs: widget.prefs),
-    ];
-    final right = <Widget>[
       if (widget.remoteTargets != null)
         Padding(
           padding: _groupMargin,
@@ -427,9 +469,11 @@ class _PrivilegedTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    SettingTitle(
                       tr('特权模式'),
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      help: tr(
+                        '让哪些流量进入 MimoX，对两种内核都有效。\n\n系统代理：浏览器等遵守系统设置的软件，最省事\nTUN：接管整台电脑的全部流量，包括游戏和命令行\n进程：只接管你选中的程序\n\nTUN 和进程需要先安装后台服务，两者只能选一个。',
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Wrap(
@@ -478,6 +522,7 @@ class _Appearance extends StatelessWidget {
         // Always the first entry, in every mode.
         ListTile(
           leading: icon(Icons.tune_rounded, Mimo.violet),
+          isThreeLine: true,
           title: Text(tr('界面模式')),
           // The selector sits under the title so long translations still fit.
           subtitle: Column(
@@ -502,7 +547,6 @@ class _Appearance extends StatelessWidget {
                 selected: prefs.homeView,
                 onChanged: (v) => prefs.homeView = v,
               ),
-              const SizedBox(height: 4),
             ],
           ),
         ),
@@ -522,9 +566,10 @@ class _Appearance extends StatelessWidget {
         ),
         ListTile(
           leading: icon(Icons.dark_mode_rounded, Mimo.indigo),
+          isThreeLine: true,
           title: Text(tr('主题模式')),
           subtitle: Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 4),
+            padding: const EdgeInsets.only(top: 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -551,9 +596,10 @@ class _Appearance extends StatelessWidget {
         ),
         ListTile(
           leading: icon(Icons.color_lens_rounded, Mimo.violet),
+          isThreeLine: true,
           title: Text(tr('配色方案')),
           subtitle: Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            padding: const EdgeInsets.only(top: 10),
             child: _PaletteSwatches(prefs),
           ),
         ),

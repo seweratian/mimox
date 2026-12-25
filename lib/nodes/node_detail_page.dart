@@ -436,6 +436,9 @@ class _NodeDetailPageState extends State<NodeDetailPage> {
       },
       child: SettingsGroup(
         title: tr('运行内核'),
+        help: tr(
+          '由哪个内核来连接这个节点。规则和 DNS 始终由 mihomo 处理，不受影响。\n\n一般选自动。连不上或不稳定时可以换另一个试试；有些协议只有其中一个支持。',
+        ),
         children: [
           for (final e in choices)
             RadioListTile<String>(

@@ -5,7 +5,7 @@ import '../l10n/l10n.dart';
 import '../nodes/chain_dns_preview.dart';
 import '../session/controller.dart';
 import '../ui/theme.dart';
-import '../ui/widgets.dart' show IconBadge, Panel;
+import '../ui/widgets.dart' show IconBadge, Panel, SettingTitle;
 import 'composition_page.dart';
 import 'overrides.dart';
 import 'profile_cards.dart';
@@ -121,6 +121,9 @@ class ProfileDetails extends StatelessWidget {
         _Group(
           icon: Icons.alt_route_rounded,
           title: tr('规则来源'),
+          help: tr(
+            '分流规则从哪里来：可以用订阅自带的，也可以换成 MimoX 的模板，或借用另一份配置的规则。\n\n订阅没有规则，或者规则不好用时，换一个试试。',
+          ),
           children: [
             DropdownButton<String?>(
               key:
@@ -162,6 +165,9 @@ class ProfileDetails extends StatelessWidget {
         _Group(
           icon: Icons.edit_note_rounded,
           title: tr('覆写（{0}）', [detail.overrides.length]),
+          help: tr(
+            '在订阅内容之上做你自己的修改，比如加一条规则或改一个策略组。订阅更新后，你的修改仍然保留。\n\n按从上到下的顺序执行，适合熟悉 Clash 配置的用户。',
+          ),
           action: FilledButton.tonalIcon(
             key: const Key('override-add'),
             icon: const Icon(Icons.add, size: 18),
@@ -224,8 +230,6 @@ class ProfileDetails extends StatelessWidget {
             children: [
               for (final n in detail.nodes)
                 ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
                   title: Text(
                     n.name,
                     style: n.hidden
@@ -308,11 +312,12 @@ class _Group extends StatelessWidget {
   const _Group({
     required this.icon,
     required this.title,
+    required this.help,
     required this.children,
     this.action,
   });
   final IconData icon;
-  final String title;
+  final String title, help;
   final List<Widget> children;
   final Widget? action;
 
@@ -329,8 +334,9 @@ class _Group extends StatelessWidget {
               IconBadge(icon, size: 30),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
+                child: SettingTitle(
                   title,
+                  help: help,
                   style: const TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,

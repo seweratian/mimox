@@ -271,7 +271,12 @@ ThemeData buildMimoTheme(
       iconColor: muted,
       shape: round,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      subtitleTextStyle: font.copyWith(color: muted, fontSize: 12.5),
+      minVerticalPadding: 12,
+      subtitleTextStyle: font.copyWith(
+        color: muted,
+        fontSize: 12.5,
+        height: 1.45,
+      ),
     ),
     expansionTileTheme: ExpansionTileThemeData(
       shape: round,

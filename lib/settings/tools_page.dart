@@ -223,13 +223,20 @@ class _ToolsState extends State<ToolsPage> {
           if (c.supports('system.versions') || c.supports('geodata.status'))
             SettingsGroup(
               title: tr('内核与 GeoData'),
+              help: tr(
+                'mihomo 是主内核，负责规则、DNS 和大部分协议。Xray 是辅助内核，只负责连接分配给它的节点。\n\n需要哪个内核由每个节点决定，可以在节点详情里更改。',
+              ),
               children: [
                 if (loading || updating) const LinearProgressIndicator(),
                 if (failed) ListTile(title: Text(tr('读取失败，点击重试')), onTap: load),
                 if (versions case final v?)
                   for (final e in v.pins.entries)
                     ListTile(
-                      leading: const Icon(Icons.memory),
+                      leading: IconBadge(
+                        Icons.memory_rounded,
+                        size: 32,
+                        color: Mimo.indigo,
+                      ),
                       title: Text(e.key),
                       subtitle: Text(tr('清单版本 {0}', [e.value])),
                       trailing: Text(switch (v.installed[e.key]) {
@@ -243,9 +250,10 @@ class _ToolsState extends State<ToolsPage> {
                 if (geo case final g?)
                   for (final f in g.files)
                     ExpansionTile(
-                      leading: Icon(
-                        Icons.public,
-                        color: f.valid ? Mimo.cyan : null,
+                      leading: IconBadge(
+                        Icons.public_rounded,
+                        size: 32,
+                        color: f.valid ? Mimo.cyan : Mimo.of(context).muted,
                       ),
                       title: Text(f.name),
                       subtitle: Text(
@@ -264,8 +272,17 @@ class _ToolsState extends State<ToolsPage> {
                     ),
                 if (c.supports('geodata.update'))
                   ListTile(
-                    leading: const Icon(Icons.system_update_alt),
-                    title: Text(tr('更新 GeoData')),
+                    leading: IconBadge(
+                      Icons.system_update_alt_rounded,
+                      size: 32,
+                      color: Mimo.cyan,
+                    ),
+                    title: SettingTitle(
+                      tr('更新 GeoData'),
+                      help: tr(
+                        '下载最新的 IP 归属和网站分类数据，GEOIP 和 GEOSITE 规则靠它们判断。\n\n新网站没有按预期分流时可以更新一次。',
+                      ),
+                    ),
                     onTap: updating || loading || geo?.updating == true
                         ? null
                         : update,
