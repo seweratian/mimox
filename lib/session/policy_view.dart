@@ -3,9 +3,9 @@
 // reach, the current selection chain, and the connect toggle.
 //
 // Rules:
-// - The primary group is the bound one, or with none bound the target of the
-//   first MATCH rule when the daemon reports it as `auto`; never GLOBAL, the
-//   first Selector or the first group.
+// - The primary group is the bound one, or the one the daemon reports as
+//   `auto` because there is nothing to choose; with several and none bound
+//   there is none. Never GLOBAL, the first Selector or the first group.
 // - A reachable node deeper than a direct member is selected by the daemon
 //   along the shortest path (`select` with `path`), live only.
 // - Distinguish offline static preview from live Mihomo runtime state.
@@ -38,8 +38,7 @@ extension PolicyView on AppController {
   }
 
   /// Primary group status for non-GLOBAL modes: `"bound"`, `"auto"` (none
-  /// bound; the target of the first MATCH rule), `"unset"`, `"missing"` or
-  /// `"invalid_type"`.
+  /// bound and nothing to choose), `"unset"`, `"missing"` or `"invalid_type"`.
   String get primaryGroupStatus {
     final byName = _groupsByName;
     if (policy != null) {
@@ -68,8 +67,8 @@ extension PolicyView on AppController {
   /// The group controlled by the home page:
   /// - In `global` mode: the real Mihomo `GLOBAL` group (never confused with primary_group).
   /// - In `rule`/`direct` mode: the bound Selector group (or built-in library
-  ///   template primary group), or the automatic MATCH target. Returns null
-  ///   when unset, missing, or invalid_type.
+  ///   template primary group), or the only one there is. Returns null when
+  ///   unset, missing, or invalid_type: none is shown until the user chooses.
   /// Of a running deployment the daemon says which it is; a 3.0.x one does
   /// not, and it is worked out here as for a preview.
   ProxyGroup? get primaryGroup {
@@ -96,6 +95,26 @@ extension PolicyView on AppController {
       for (final g in proxyGroups)
         if (g.selectable && (g.name != 'GLOBAL' || declaredGlobal)) g,
     ];
+  }
+
+  /// Whether the home page shows which group its nodes belong to: a profile
+  /// with several groups to choose from, in rule mode. A built-in template
+  /// brings its own primary group, bound with nothing saved, which its other
+  /// groups follow: there it would say nothing. Rules the library borrows
+  /// come with the subscription's groups and show it.
+  bool get showsHomeGroup =>
+      runMode == 'rule' &&
+      !(primaryGroupStatus == 'bound' &&
+          (currentProfile?.primaryGroup ?? '').isEmpty) &&
+      selectablePrimaryGroups.length > 1;
+
+  /// How many groups have each group as their current choice.
+  Map<String, int> get groupFollowers {
+    final out = <String, int>{};
+    for (final g in proxyGroups) {
+      if (g.name != 'GLOBAL') out[g.current] = (out[g.current] ?? 0) + 1;
+    }
+    return out;
   }
 
   Map<String, ProxyGroup> get _groupsByName => {
@@ -219,9 +238,7 @@ extension PolicyView on AppController {
           final count = _previewNodes.length;
           return count == 0 ? tr('连接后显示') : tr('{0} 个节点', [count]);
         }
-        return selectablePrimaryGroups.isNotEmpty
-            ? tr('点击绑定首页控制组')
-            : tr('未绑定首页控制组');
+        return selectablePrimaryGroups.isNotEmpty ? tr('还没选分组') : tr('没有可选的分组');
       default:
         if (running) return '-';
         final count = homeMembers.length;
@@ -284,13 +301,12 @@ extension PolicyView on AppController {
     if (name != null && chosenNode != name) await selectLeaf(name);
   }
 
-  /// No traffic takes a node: direct mode, where the groups keep their
-  /// choices but carry nothing, or global mode with DIRECT as its exit.
-  bool get isDirect =>
-      runMode == 'direct' || runMode == 'global' && chosenNode == 'DIRECT';
+  /// Direct mode: the groups keep their choices but carry nothing.
+  bool get isDirect => runMode == 'direct';
 
   /// The node in use: [chosenNode], or null in direct mode and while
-  /// [primaryGroup] is on DIRECT, where many subscriptions start out.
+  /// [primaryGroup] is on DIRECT, where many subscriptions and global mode
+  /// start out.
   String? get exitNode =>
       isDirect || chosenNode == 'DIRECT' ? null : chosenNode;
 

@@ -166,6 +166,7 @@ list)
 		"switch": { "profile": "str", "epoch": "str" },
 		"stop": {},
 		"select": { "profile": "str", "group": "str", "member": "str", "epoch": "str" },
+		"primary": { "profile": "str", "group": "str", "epoch": "str" },
 		"groups": { "profile": "str", "epoch": "str" },
 		"delay": { "profile": "str", "member": "str", "epoch": "str" },
 		"gateway": { "enabled": false },
@@ -245,6 +246,13 @@ call)
 		json_get_var member member
 		is_name "$group" && is_name "$member" || fail "group and member must be names"
 		ctl profile select "$profile" "$group" "$member"
+		;;
+	primary)
+		json_get_var profile profile
+		json_get_var group group
+		is_id "$profile" || fail "invalid profile id"
+		is_name "$group" || fail "group must be a name"
+		ctl profile primary "$profile" "$group"
 		;;
 	gateway)
 		json_get_var enabled enabled

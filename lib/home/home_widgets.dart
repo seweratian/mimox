@@ -202,8 +202,69 @@ class ModeSwitch extends StatelessWidget {
   }
 }
 
-/// The node in use and the groups leading to it; tap to pick another or bind
-/// a primary control group when unset/missing/invalid_type.
+/// The group whose nodes the home page shows, or a call to choose one; tap
+/// to choose.
+/// [dense] is one line.
+class GroupTile extends StatelessWidget {
+  const GroupTile(this.c, {super.key, this.dense = false});
+  final AppController c;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final name = Text(
+      c.primaryGroup?.name ?? tr('请选择分组'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: dense ? 13 : 16,
+        fontWeight: FontWeight.w700,
+        color: c.primaryGroup == null ? m.fair : null,
+      ),
+    );
+    final label = Text(
+      tr('分组'),
+      style: TextStyle(color: m.muted, fontSize: 12),
+    );
+    return Panel(
+      key: const Key('home-group'),
+      color: dense ? m.panelHigh : null,
+      radius: dense ? 12 : kRadius,
+      padding: dense
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+          : const EdgeInsets.all(16),
+      onTap: () => showPrimaryGroupPicker(context, c),
+      child: Row(
+        children: [
+          if (dense) ...[
+            label,
+            const SizedBox(width: 8),
+            Expanded(child: name),
+          ] else ...[
+            const IconBadge(Icons.workspaces_outline, size: 42),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [label, const SizedBox(height: 2), name],
+              ),
+            ),
+          ],
+          Icon(
+            Icons.expand_more_rounded,
+            size: dense ? 18 : null,
+            color: m.muted,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The node in use, under the group it was chosen in where the profile has
+/// several; tap to pick another or bind a primary control group when
+/// unset/missing/invalid_type.
 class ExitTile extends StatelessWidget {
   const ExitTile(this.c, {super.key});
   final AppController c;
@@ -214,14 +275,23 @@ class ExitTile extends StatelessWidget {
     final g = c.primaryGroup;
     final chain = g == null ? const <String>[] : c.chainOf(g.name);
     final leaf = c.exitNode;
+    final path = g == null || chain.isEmpty || c.isDirect
+        ? const <String>[]
+        : [
+            if (!c.showsHomeGroup) g.name,
+            ...c.chosenNode == null ? chain : chain.take(chain.length - 1),
+            if (!c.isLiveGroups) tr('离线预览'),
+          ];
     final heading = c.runMode == 'global'
         ? tr('全局出口（GLOBAL）')
         : c.isDirect
         ? tr('当前出口')
-        : g != null
-        ? '${tr('当前出口')} · ${g.name}'
-        : tr('首页控制组');
-    return Panel(
+        : g == null
+        ? tr('当前节点')
+        : c.showsHomeGroup
+        ? tr('这个分组的节点')
+        : '${tr('当前出口')} · ${g.name}';
+    final node = Panel(
       onTap: c.canOpenHomePicker ? () => showNodePicker(context, c) : null,
       child: Row(
         children: [
@@ -242,13 +312,9 @@ class ExitTile extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (g != null && chain.isNotEmpty && !c.isDirect)
+                if (path.isNotEmpty)
                   Text(
-                    [
-                      g.name,
-                      ...leaf == null ? chain : chain.take(chain.length - 1),
-                      if (!c.isLiveGroups) tr('离线预览'),
-                    ].join(' → '),
+                    path.join(' → '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: m.muted, fontSize: 12),
@@ -266,6 +332,11 @@ class ExitTile extends StatelessWidget {
           Icon(Icons.chevron_right_rounded, color: m.muted),
         ],
       ),
+    );
+    if (!c.showsHomeGroup) return node;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [GroupTile(c), const SizedBox(height: 10), node],
     );
   }
 }

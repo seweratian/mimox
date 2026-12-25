@@ -84,49 +84,20 @@ func TestSoloNodeRunsAloneOnItsOwnRules(t *testing.T) {
 			t.Fatalf("rules = %v", r.Rules)
 		}
 	}
-}
-
-// Global mode must not connect and proxy nothing: with no choice of the
-// user's, GLOBAL leads to the primary group or the target of MATCH.
-func TestGlobalFollowsThePrimaryGroupUntilChosen(t *testing.T) {
-	direct, gone, jp := "DIRECT", int64(77), int64(1)
-	group := func(name, kind string) catalog.Group {
-		return catalog.Group{Name: name, Spec: catalog.Config{"type": kind}, Members: []catalog.Member{{Node: &jp}}}
-	}
-	bound, lost := "Other", "Lost"
-	for name, tc := range map[string]struct {
-		primary *string
-		match   string
-		saved   *catalog.Member
-		custom  bool
-		want    string
-	}{
-		"automatic primary group": {match: "Main", want: "Main"},
-		"bound primary group":     {primary: &bound, match: "Main", want: "Other"},
-		"lost primary group":      {primary: &lost, match: "Main", want: "Main"},
-		"MATCH to an auto group":  {match: "Auto", want: "Auto"},
-		"MATCH to a node":         {match: "JP", want: "JP"},
-		"MATCH to DIRECT":         {match: "DIRECT"},
-		"the user chose DIRECT":   {match: "Main", saved: &catalog.Member{Builtin: &direct}, want: "DIRECT"},
-		"the chosen node is gone": {match: "Main", saved: &catalog.Member{Node: &gone}, want: "Main"},
-		"the profile's own":       {match: "Main", custom: true},
-	} {
-		snap := frontSnapshot(socksNode(1, "JP", false))
-		snap.Profile.Kind, snap.Profile.SoloNode, snap.Profile.PrimaryGroup = "subscription", nil, tc.primary
-		snap.Nodes[0].Source, snap.Nodes[0].UpstreamName = "subscription", "JP"
-		snap.Layers = catalog.Layers{Groups: []catalog.Group{group("Main", "select"), group("Other", "select"), group("Auto", "url-test")}, Rules: []string{"MATCH," + tc.match}}
-		if tc.custom {
-			snap.Layers.Groups = append(snap.Layers.Groups, group("GLOBAL", "select"))
-		}
-		if tc.saved != nil {
-			snap.Selections = map[string]catalog.Selection{"GLOBAL": {Member: *tc.saved}}
-		}
-		r, err := Compile(t.Context(), snap, Options{})
-		if err != nil || r.Error != nil {
-			t.Fatalf("%s: %v %v", name, err, r.Error)
-		}
-		if got := r.Selections["GLOBAL"].Member; got != tc.want {
-			t.Errorf("%s: GLOBAL leads to %q, want %q", name, got, tc.want)
+	// With no group chosen, the node still runs in the one MATCH names, and the
+	// whole library waits for the user.
+	snap.Profile.PrimaryGroup = nil
+	other := snap.LenderLayers.Groups[0]
+	other.Name = "Other"
+	snap.LenderLayers.Groups = append(snap.LenderLayers.Groups, other)
+	for _, tc := range []struct {
+		solo                    *int64
+		primary, status, member string
+	}{{solo, "Main", PrimaryGroupAuto, "JP"}, {nil, "", PrimaryGroupUnset, "DIRECT"}} {
+		snap.Profile.SoloNode = tc.solo
+		r, err := Compile(t.Context(), snap, Options{SoloRules: SoloRulesLibrary})
+		if err != nil || r.Error != nil || r.PrimaryGroup != tc.primary || r.PrimaryGroupStatus != tc.status || r.AutoGroup != tc.primary || r.Selections["Main"].Member != tc.member {
+			t.Fatalf("%+v: %v %v, primary %q (%s), choices %+v", tc, err, r.Error, r.PrimaryGroup, r.PrimaryGroupStatus, r.Selections)
 		}
 	}
 }

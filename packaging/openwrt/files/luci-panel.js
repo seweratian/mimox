@@ -21,8 +21,10 @@ mx.strings({
 	'知道了': 'OK',
 	'当前节点': 'Current node',
 	'连接后显示': 'Shown after connecting',
-	'未绑定首页主组': 'No home primary group is bound',
-	'在「代理」页查看各个策略组': 'See every group on the Proxies page',
+	'分组': 'Group',
+	'还没选分组': 'No group chosen yet',
+	'请选择分组': 'Choose a group',
+	'选好分组后显示它的节点': 'Its nodes show once you choose one',
 	'未识别地区': 'Unknown region',
 	'实时速率': 'Live rate',
 	'最近两分钟': 'Last two minutes',
@@ -44,6 +46,7 @@ mx.strings({
 	'连接后由内核自动选择': 'Chosen by the core once connected',
 	'负载均衡 · 多个出口': 'Load balance · several exits',
 	'直连 · 不经过节点': 'Direct · no node in use',
+	'直连 · 未选择节点': 'Direct · no node chosen',
 	'主组「{0}」已失效': 'The primary group “{0}” is no longer valid',
 	'当前：{0}': 'Current: {0}',
 	'停止（{0}/{1}）': 'Stop ({0}/{1})',
@@ -134,7 +137,7 @@ function ticker(period, job) {
 // model is what home and proxies show of the chosen profile: its groups,
 // the delays measured here, and the exit its primary group leads to.
 function model(s) {
-	var m = { view: null, error: null, delays: new Map(), primary: '' }, revision = 0, loaded = 0, deployment, plan, measured = 0, auto = {}, places = new Map(), ids = new Map(), moved = null, listeners = [];
+	var m = { view: null, error: null, delays: new Map(), primary: '', choices: [] }, revision = 0, loaded = 0, deployment, plan, measured = 0, auto = {}, places = new Map(), ids = new Map(), moved = null, listeners = [];
 	var seen = (s.active() || {}).deploymentId;
 	function tell(what) { listeners.forEach(function(fn) { fn(what); }); }
 	m.listen = function(fn) { listeners.push(fn); };
@@ -168,6 +171,10 @@ function model(s) {
 				if (mine !== revision) return;
 				var bound = (s.profiles.filter(function(p) { return p.id === view.profile; })[0] || {}).primaryGroup;
 				m.primary = !view.running && view.groups && s.settings && s.settings.mode === 'global' ? 'GLOBAL' : view.primary || '';
+				// Several groups and none of them fixed by the rules: the user chooses.
+				var picks = (view.groups || []).filter(function(g) { return g.type === 'Selector' && g.name !== 'GLOBAL'; });
+				var rules = (s.settings || {}).mode !== 'global' && (s.settings || {}).mode !== 'direct';
+				m.choices = rules && picks.length > 1 && (bound || !m.primary) ? picks.map(function(g) { return g.name; }) : [];
 				// An update can remove or retype the bound group.
 				m.lost = !m.primary && view.groups && bound || '';
 				places = (read || {}).places || new Map();
@@ -303,6 +310,11 @@ function home(s, m, pick, openProfiles) {
 	var controls = mx.controls(s, openProfiles);
 	var canvas = E('canvas', { 'aria-hidden': 'true' }), chips = E('div', { 'class': 'mxp-chips' });
 	var node = E('strong', {}), path = E('small', {});
+	var pickGroup = E('select', { 'class': 'cbi-input-select', 'change': function() {
+		pickGroup.disabled = true;
+		s.bind(m.view, pickGroup.value).catch(mx.report).finally(update);
+	} });
+	var groupRow = E('label', { 'class': 'mxp-pick' }, [ text('span', '', '分组'), pickGroup ]);
 	var planet = globe.create(canvas, pick);
 
 	function update() {
@@ -336,15 +348,20 @@ function home(s, m, pick, openProfiles) {
 
 		var unbound = m.view && m.view.groups && m.view.groups.length && !m.group(m.primary);
 		var end = m.group(chain[chain.length - 1] || m.primary);
-		node.textContent = m.direct() ? tr('直连 · 不经过节点') : exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
-			: unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '未绑定首页主组' : '连接后显示'));
-		path.textContent = m.direct() ? '' : end || exit ? [ m.primary ].concat(exit ? chain.slice(0, -1) : chain).join(' → ') : unbound ? tr('在「代理」页查看各个策略组') : '';
+		node.textContent = m.direct() ? tr('直连 · 不经过节点') : exit === 'DIRECT' ? tr('直连 · 未选择节点') : exit || (end ? tr(end.type === 'LoadBalance' ? '负载均衡 · 多个出口' : '连接后由内核自动选择')
+			: unbound && m.lost ? tr('主组「{0}」已失效', [ m.lost ]) : tr(unbound ? '还没选分组' : '连接后显示'));
+		path.textContent = m.direct() ? '' : end || exit ? [ m.primary ].concat(exit ? chain.slice(0, -1) : chain).join(' → ') : unbound ? tr('选好分组后显示它的节点') : '';
+		mx.show(groupRow, m.choices.length > 0);
+		pickGroup.disabled = !s.operate;
+		pickGroup.replaceChildren.apply(pickGroup, (m.choices.indexOf(m.primary) < 0 ? [ E('option', { 'value': '', 'disabled': true, 'selected': true }, [ tr('请选择分组') ]) ] : [])
+			.concat(m.choices.map(function(name) { return E('option', { 'value': name }, [ name ]); })));
+		pickGroup.value = m.choices.indexOf(m.primary) < 0 ? '' : m.primary;
 	}
 	m.listen(update);
 
 	var speed = rate();
 	var page = mx.live(E('div', { 'class': 'mxp-home' }, [
-		E('div', { 'class': 'mxp-earth' }, [ canvas, E('div', { 'class': 'mxp-exit' }, [ text('span', '', '当前节点'), node, path ]), chips ]),
+		E('div', { 'class': 'mxp-earth' }, [ canvas, E('div', { 'class': 'mxp-exit' }, [ text('span', '', '当前节点'), node, path ]), groupRow, chips ]),
 		E('div', {}, [ controls.card, speed.card ])
 	]), update);
 

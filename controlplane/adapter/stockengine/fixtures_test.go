@@ -335,14 +335,13 @@ func TestFixturesKeepNativeSemantics(t *testing.T) {
 		}
 	})
 
-	// T12a on real subscriptions: with no primary group saved, the target of
-	// the first MATCH rule, or the group it shares with every service, is
-	// shown as automatic.
-	t.Run("primary_group_is_the_one_the_rules_lead_to", func(t *testing.T) {
-		for fixture, want := range map[string]string{"01_yukihasu_sanitized.yaml": "♻️ 手动切换", "02_nested_groups_all_types.yaml": "Main"} {
+	// T12a on real subscriptions: with no primary group saved, none of their
+	// groups is shown as chosen.
+	t.Run("primary_group_waits_for_the_user", func(t *testing.T) {
+		for _, fixture := range []string{"01_yukihasu_sanitized.yaml", "02_nested_groups_all_types.yaml"} {
 			_, _, _, compiled := importAndCompileFixture(t, fixture)
-			if compiled.PrimaryGroup != want || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
-				t.Fatalf("%s primary group = %q (%q), want %q (auto)", fixture, compiled.PrimaryGroup, compiled.PrimaryGroupStatus, want)
+			if compiled.PrimaryGroup != "" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
+				t.Fatalf("%s primary group = %q (%q), want unset", fixture, compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
 			}
 		}
 	})
@@ -369,7 +368,7 @@ func TestFixturesKeepNativeSemantics(t *testing.T) {
 				t.Fatalf("selector %q: %v, written as %v", g.Name, options[g.Name], g.Proxies)
 			}
 		}
-		if selectors < 2 || len(options) != selectors || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
+		if selectors < 2 || len(options) != selectors || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
 			t.Fatalf("%d selectors written, %d compiled, primary %q", selectors, len(options), compiled.PrimaryGroupStatus)
 		}
 	})
@@ -594,10 +593,9 @@ rules:
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	// No primary group saved: the select group the first MATCH targets is
-	// the automatic one.
-	if compiled.PrimaryGroup != "C-外层分流" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
-		t.Fatalf("unsaved primary group = %q (%q), want the MATCH target C-外层分流 (auto)", compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
+	// No primary group saved, and several to choose from: none is shown.
+	if compiled.PrimaryGroup != "" || compiled.PrimaryGroupStatus != compiler.PrimaryGroupUnset {
+		t.Fatalf("unsaved primary group = %q (%q), want unset", compiled.PrimaryGroup, compiled.PrimaryGroupStatus)
 	}
 
 	adapter, err := New(t.TempDir(), mihomoBin, "", Options{})

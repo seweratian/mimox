@@ -1064,11 +1064,12 @@ class AppController extends ChangeNotifier {
     return ok;
   }
 
-  /// Re-reads the profile the details show, and the live groups with it: an
-  /// edit may have bound another one.
+  /// Re-reads the profile the details show, its entry in the list, and the
+  /// live groups with it: an edit may have bound another one.
   Future<void> reloadShown() async {
     final id = selectedProfileDetail?.profile.id ?? selectedProfileId;
     preview = null;
+    profiles = await api.profiles();
     selectedProfileDetail = id == null ? null : await api.profileDetail(id);
     final lib = library;
     if (lib != null) {

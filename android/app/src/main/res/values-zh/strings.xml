@@ -19,7 +19,7 @@
     <string name="core_channel_plain">连接网速</string>
     <string name="node_tile_label">切换节点</string>
     <string name="node_tile_not_connected">MimoX 尚未连接，无法切换节点。</string>
-    <string name="node_tile_empty">当前配置没有可切换的节点列表。</string>
+    <string name="node_tile_empty">还没选分组，或没有可切换的节点。请打开 MimoX 查看。</string>
     <string name="node_tile_open_app">打开 MimoX</string>
     <string name="node_tile_switched">已切换至 %1$s</string>
     <string name="node_tile_switch_failed">切换节点失败</string>

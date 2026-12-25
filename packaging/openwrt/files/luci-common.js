@@ -30,6 +30,7 @@ var callStart = about('start', [ 'profile', 'gateway' ]);
 var callSwitch = about('switch', [ 'profile' ]);
 var callStop = method('stop');
 var callSelect = about('select', [ 'profile', 'group', 'member' ]);
+var callPrimary = about('primary', [ 'profile', 'group' ]);
 var callGroups = about('groups', [ 'profile' ]);
 var callDelay = about('delay', [ 'profile', 'member' ], true);
 var callTraffic = method('traffic', [], true);
@@ -626,6 +627,8 @@ function session(d, offline) {
 	s.select = function(view, group, member) {
 		return callSelect(view.profile, group, member).then(result).then(s.groupsChanged);
 	};
+	// bind makes group the one the home page controls.
+	s.bind = function(view, group) { return callPrimary(view.profile, group).then(result).then(s.reloadProfiles); };
 	// measure resolves to milliseconds, or -1 for a node that does not answer.
 	s.measure = function(view, member) {
 		return callDelay(view.running ? 'live' : view.profile, member).then(result)

@@ -78,6 +78,8 @@ body.mxp-open > :not(.mxp):not(#modal_overlay) { display: none !important; }
 .mimox .mxp-exit { position: absolute; top: 18px; left: 20px; right: 20px; display: flex; flex-direction: column; pointer-events: none; }
 .mimox .mxp-exit span, .mimox .mxp-exit small { color: #A3A9C2; font-size: 12.5px; }
 .mimox .mxp-exit strong { font-size: 18px; overflow-wrap: anywhere; }
+.mimox .mxp-pick { display: flex; align-items: center; gap: 10px; padding: 0 16px 12px; color: #E8EBF5; }
+.mimox .mxp-pick select { flex: 1; min-width: 0; }
 .mimox .mxp-chips { display: flex; gap: 8px; padding: 0 16px 16px; overflow-x: auto; scrollbar-width: thin; }
 .mimox .mxp-chips button { flex: none; min-height: 32px; padding: 4px 12px; border: 1px solid #2B3250; border-radius: 999px; background: #12182E; color: #E8EBF5; font-size: 12.5px; }
 .mimox .mxp-chips button[aria-pressed="true"] { border-color: transparent; background: var(--mx-accent); color: #fff; }

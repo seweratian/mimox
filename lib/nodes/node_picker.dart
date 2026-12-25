@@ -8,146 +8,156 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 /// Lets the user explicitly bind, rebind, or clear the profile's home
-/// `primary_group` (Selector groups only).
-Future<void> showPrimaryGroupPicker(
-  BuildContext context,
-  AppController c,
-) => showDialog<void>(
-  context: context,
-  builder: (context) => ListenableBuilder(
-    listenable: c,
-    builder: (context, _) {
-      final m = Mimo.of(context);
-      final profile = c.currentProfile;
-      final status = c.primaryGroupStatus;
-      final saved = c.savedPrimaryGroupName;
-      final candidates = c.selectablePrimaryGroups;
-      final canEdit = profile != null && !c.busy && c.allows('profile.update');
-      final notice = switch (status) {
-        'missing' => tr('原首页控制组「{0}」在当前配置中不存在，请重新选择或恢复自动。', [saved]),
-        'invalid_type' => tr('原首页控制组「{0}」已不再是手动选择组（Selector），请重新选择。', [saved]),
-        'bound' => tr('当前已绑定首页控制组「{0}」，可随时切换为其他手动选择组。', [saved]),
-        'auto' => tr('当前自动使用兜底规则（MATCH）指向的「{0}」，可改成其他手动选择组。', [saved]),
-        _ => tr('尚未指定首页控制组。请选择一个手动选择（Selector）策略组，或在代理页管理全部策略组。'),
-      };
-      return Dialog(
-        key: const Key('primary-group-picker'),
-        insetPadding: const EdgeInsets.all(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 520),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 16, 12, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tr('选择首页控制组'),
-                      style: Theme.of(context).textTheme.titleMedium,
+/// `primary_group` (Selector groups only), with what each group uses now and
+/// how many others follow it.
+Future<void> showPrimaryGroupPicker(BuildContext context, AppController c) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => ListenableBuilder(
+        listenable: c,
+        builder: (context, _) {
+          final m = Mimo.of(context);
+          final profile = c.currentProfile;
+          final status = c.primaryGroupStatus;
+          final saved = c.savedPrimaryGroupName;
+          final candidates = c.selectablePrimaryGroups;
+          final followers = c.groupFollowers;
+          final canEdit =
+              profile != null && !c.busy && c.allows('profile.update');
+          final notice = switch (status) {
+            'missing' => tr('原来的分组「{0}」在当前配置中不存在，请重新选择。', [saved]),
+            'invalid_type' => tr('原来的分组「{0}」已不能手动选择，请重新选择。', [saved]),
+            'bound' => tr('首页显示的是「{0}」。换分组只换显示哪一组，不改动已选的节点。', [saved]),
+            'auto' => tr('现在显示的是兜底规则（MATCH）指向的「{0}」，可以换成别的分组。', [saved]),
+            _ => tr('这份配置有多个分组，请选一个在首页显示。只换显示，不改动已选的节点。'),
+          };
+          return Dialog(
+            key: const Key('primary-group-picker'),
+            insetPadding: const EdgeInsets.all(12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420, maxHeight: 560),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 12, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tr('选择分组'),
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          notice,
+                          style: TextStyle(color: m.muted, fontSize: 12.5),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      notice,
-                      style: TextStyle(color: m.muted, fontSize: 12.5),
-                    ),
-                  ],
-                ),
-              ),
-              if (candidates.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
-                  child: Text(
-                    tr('当前配置没有可绑定的手动选择（Selector）策略组。'),
-                    style: TextStyle(color: m.muted),
                   ),
-                )
-              else
-                Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                    itemCount: candidates.length,
-                    itemBuilder: (context, i) {
-                      final g = candidates[i];
-                      final selected =
-                          (status == 'bound' || status == 'auto') &&
-                          saved == g.name;
-                      return ListTile(
-                        key: Key('bind-primary-${g.name}'),
-                        dense: true,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        selected: selected,
-                        leading: Icon(
-                          selected
-                              ? Icons.radio_button_checked_rounded
-                              : Icons.radio_button_off_rounded,
-                          size: 18,
-                          color: selected ? null : m.muted,
-                        ),
-                        title: Text(
-                          g.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${g.current.isEmpty ? '-' : g.current} · ${tr('{0} 项', [g.options.length])}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: m.muted, fontSize: 12),
-                        ),
-                        onTap: canEdit
-                            ? () async {
-                                final ok = await c.editor.setPrimaryGroup(
-                                  profile.id,
-                                  g.name,
-                                );
-                                if (ok && context.mounted) {
-                                  Navigator.pop(context);
-                                }
-                              }
-                            : null,
-                      );
-                    },
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (canEdit &&
-                        profile.primaryGroup != null &&
-                        profile.primaryGroup!.isNotEmpty)
-                      TextButton(
-                        key: const Key('clear-primary-group'),
-                        onPressed: () async {
-                          final ok = await c.editor.setPrimaryGroup(
-                            profile.id,
-                            null,
-                          );
-                          if (ok && context.mounted) Navigator.pop(context);
-                        },
-                        child: Text(tr('恢复自动')),
+                  if (candidates.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+                      child: Text(
+                        tr('当前配置没有可绑定的手动选择（Selector）策略组。'),
+                        style: TextStyle(color: m.muted),
                       ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text(tr('关闭')),
+                    )
+                  else
+                    Flexible(
+                      child: _GroupList(
+                        count: candidates.length,
+                        builder: (context, i) {
+                          final g = candidates[i];
+                          final selected =
+                              (status == 'bound' || status == 'auto') &&
+                              saved == g.name;
+                          return ListTile(
+                            key: Key('bind-primary-${g.name}'),
+                            dense: true,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            selected: selected,
+                            leading: Icon(
+                              selected
+                                  ? Icons.radio_button_checked_rounded
+                                  : Icons.radio_button_off_rounded,
+                              size: 18,
+                              color: selected ? null : m.muted,
+                            ),
+                            title: Text(
+                              g.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              [
+                                if (followers[g.name] case final n?)
+                                  tr('{0} 个分组跟随它', [n]),
+                                if (c.groupNamed(g.current) != null)
+                                  tr('跟随 {0}', [g.current]),
+                                if (g.current.isEmpty) '-',
+                                tr('{0} 项', [g.options.length]),
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: m.muted, fontSize: 12),
+                            ),
+                            trailing: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 130),
+                              child: _ExitOf(c, g),
+                            ),
+                            onTap: canEdit
+                                ? () async {
+                                    final ok = await c.editor.setPrimaryGroup(
+                                      profile.id,
+                                      g.name,
+                                    );
+                                    if (ok && context.mounted) {
+                                      Navigator.pop(context);
+                                    }
+                                  }
+                                : null,
+                          );
+                        },
+                      ),
                     ),
-                  ],
-                ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (canEdit &&
+                            profile.primaryGroup != null &&
+                            profile.primaryGroup!.isNotEmpty)
+                          TextButton(
+                            key: const Key('clear-primary-group'),
+                            onPressed: () async {
+                              final ok = await c.editor.setPrimaryGroup(
+                                profile.id,
+                                null,
+                              );
+                              if (ok && context.mounted) Navigator.pop(context);
+                            },
+                            child: Text(tr('取消选择')),
+                          ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: Text(tr('关闭')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
-      );
-    },
-  ),
-);
+            ),
+          );
+        },
+      ),
+    );
 
 /// Direct-member picker with sub-group navigation. When no primary group
 /// is bound (and not an idle uncompiled library), opens the explicit binding
@@ -460,4 +470,61 @@ Future<void> showNodePicker(BuildContext context, AppController c) {
       ),
     ),
   );
+}
+
+/// The groups, with a scrollbar that tells there are more.
+class _GroupList extends StatefulWidget {
+  const _GroupList({required this.count, required this.builder});
+  final int count;
+  final IndexedWidgetBuilder builder;
+
+  @override
+  State<_GroupList> createState() => _GroupListState();
+}
+
+class _GroupListState extends State<_GroupList> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+    controller: _scroll,
+    thumbVisibility: true,
+    child: ListView.builder(
+      controller: _scroll,
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      itemCount: widget.count,
+      itemBuilder: widget.builder,
+    ),
+  );
+}
+
+/// Where a group's choices end now: a node, or direct.
+class _ExitOf extends StatelessWidget {
+  const _ExitOf(this.c, this.group);
+  final AppController c;
+  final ProxyGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final end = c.chainOf(group.name).lastOrNull;
+    final direct = end == 'DIRECT';
+    return Text(
+      direct ? tr('直连') : end ?? '',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: direct ? m.fair : m.muted,
+        fontSize: 12,
+        fontWeight: direct ? FontWeight.w700 : null,
+      ),
+    );
+  }
 }

@@ -19,7 +19,7 @@
     <string name="core_channel_plain">Connection speed</string>
     <string name="node_tile_label">Switch node</string>
     <string name="node_tile_not_connected">MimoX is not connected yet.</string>
-    <string name="node_tile_empty">No switchable nodes in the active profile.</string>
+    <string name="node_tile_empty">No group chosen yet, or no nodes to switch. Open MimoX to check.</string>
     <string name="node_tile_open_app">Open MimoX</string>
     <string name="node_tile_switched">Switched to %1$s</string>
     <string name="node_tile_switch_failed">Failed to switch node</string>

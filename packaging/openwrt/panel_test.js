@@ -138,22 +138,43 @@ async function boundGroup() {
 	}
 }
 
+// Between several groups the user chooses, and none is shown until then. The
+// one group of a built-in template, primary with nothing bound, leaves nothing
+// to choose; neither does global mode.
+async function groupChoice() {
+	for (const [ primary, bound, mode, choices ] of [ [ '', undefined, 'rule', [ 'Rest', 'Main' ] ], [ 'Main', 'Main', 'rule', [ 'Rest', 'Main' ] ],
+		[ '', 'Gone', 'rule', [ 'Rest', 'Main' ] ], [ 'Main', undefined, 'rule', [] ], [ 'GLOBAL', undefined, 'global', [] ] ]) {
+		const s = session([]);
+		s.settings = { mode };
+		s.profiles = [ { id: '1', primaryGroup: bound } ];
+		s.groups = () => Promise.resolve({ profile: '1', running: true, primary, groups: [ 'Rest', 'Main', 'GLOBAL' ].map(name =>
+			({ name, type: 'Selector', options: [ 'JP' ], current: 'JP' })).concat({ name: 'Auto', type: 'URLTest', options: [ 'JP' ], current: 'JP' }) });
+		const m = model(s);
+		shown = [];
+		home(s, m, () => {}, () => {});
+		await settle();
+		assert.deepStrictEqual(m.choices, choices);
+		assert.strictEqual(shown[0].textContent, primary ? 'JP' : bound ? '主组「{0}」已失效' : '还没选分组');
+	}
+}
+
 // The exit follows the run mode, also when another client changes it.
 async function runModes() {
 	const s = session([]);
-	let mode = 'rule';
+	let mode = 'rule', global = 'US';
 	s.settings = { mode };
 	s.readSettings = async () => { s.settings = { mode }; };
 	s.groups = () => Promise.resolve({ profile: '1', running: true, primary: mode === 'global' ? 'GLOBAL' : 'Main', groups: [
-		{ name: 'GLOBAL', type: 'Selector', options: [ 'US' ], current: 'US' },
+		{ name: 'GLOBAL', type: 'Selector', options: [ 'DIRECT', 'US' ], current: global },
 		{ name: 'Main', type: 'Selector', options: [ 'JP' ], current: 'JP' }
 	] });
 	const m = model(s);
 	shown = [];
 	home(s, m, () => {}, () => {});
 	for (const [ next, exit, text, selected ] of [ [ 'rule', 'JP', 'JP', true ], [ 'direct', undefined, '直连 · 不经过节点', false ],
-		[ 'global', 'US', 'US', true ], [ 'rule', 'JP', 'JP', true ] ]) {
+		[ 'global', 'US', 'US', true ], [ 'rule', 'JP', 'JP', true ], [ 'global', 'DIRECT', '直连 · 未选择节点', false ] ]) {
 		mode = next;
+		if (exit === 'DIRECT') global = exit;
 		await m.load();
 		assert.strictEqual(m.exit(), exit, next);
 		assert.strictEqual(shown[0].textContent, text);
@@ -332,4 +353,4 @@ async function savedPorts() {
 }
 
 failures();
-lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(savedPorts).then(() => console.log('panel ok'));
+lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(groupChoice).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(savedPorts).then(() => console.log('panel ok'));
