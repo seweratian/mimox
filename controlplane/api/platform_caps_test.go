@@ -50,6 +50,9 @@ func TestHelloOperationsMatchPlatformCapabilities(t *testing.T) {
 			}, NewSelectionPersister(store),
 			cap,
 			priv,
+			func(ctx context.Context, mode string) (session.PrivilegedIntent, error) {
+				return srv.settings.PlanPrivileged(ctx, store, mode)
+			},
 		)
 		if err != nil {
 			t.Fatal(err)

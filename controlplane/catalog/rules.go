@@ -9,8 +9,8 @@ import (
 	"unicode"
 )
 
-// Four self-program bypasses precede the user's rules in winsvc protocol v6.
-const maxProcessRules = 512 - 4
+// maxProcessRules is what the capture service takes.
+const maxProcessRules = 512
 
 var ErrNotUserRule = errors.New("subscription rules cannot be edited")
 
@@ -40,27 +40,32 @@ func checkProfile(ctx context.Context, tx *sql.Tx, id *int64) error {
 	return tx.QueryRowContext(ctx, "SELECT 1 FROM profiles WHERE id=?", *id).Scan(&found)
 }
 
-func loadProcessRules(ctx context.Context, tx *sql.Tx) ([]ProcessRule, error) {
+func (s *Store) ProcessRules(ctx context.Context) ([]ProcessRule, error) {
 	out := []ProcessRule{}
-	err := each(ctx, tx, "proxifier_rules", `SELECT id,name,match_kind,pattern,children,protocols,action,target_profile_id,target_group,enabled,sort_order
+	err := s.Read(ctx, func(tx *sql.Tx) error {
+		return each(ctx, tx, "proxifier_rules", `SELECT id,name,match_kind,pattern,children,action,enabled,sort_order
  FROM proxifier_rules ORDER BY sort_order,id`, nil, func(rows *sql.Rows) error {
-		var p ProcessRule
-		if err := rows.Scan(&p.ID, &p.Name, &p.MatchKind, &p.Pattern, &p.Children, &p.Protocols, &p.Action, &p.TargetProfileID, &p.TargetGroup, &p.Enabled, &p.SortOrder); err != nil {
-			return err
-		}
-		out = append(out, p)
-		return nil
+			var p ProcessRule
+			if err := rows.Scan(&p.ID, &p.Name, &p.MatchKind, &p.Pattern, &p.Children, &p.Action, &p.Enabled, &p.SortOrder); err != nil {
+				return err
+			}
+			out = append(out, p)
+			return nil
+		})
 	})
 	return out, err
 }
 
-func (s *Store) ProcessRules(ctx context.Context) (out []ProcessRule, err error) {
-	err = s.Read(ctx, func(tx *sql.Tx) error {
-		var e error
-		out, e = loadProcessRules(ctx, tx)
-		return e
-	})
-	return
+// RetireProcessRules turns off the rules of older versions that forced a
+// policy group or one protocol, which nothing can run: the user sees them
+// disabled and may enable them as what is left of them.
+func RetireProcessRules(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE proxifier_rules SET enabled=0,protocols='tcp,udp',target_profile_id=NULL,target_group=NULL,
+ action=CASE action WHEN 'force_group' THEN 'follow_rules' ELSE action END WHERE action='force_group' OR protocols<>'tcp,udp'`)
+	if err != nil {
+		return fmt.Errorf("retire process rules: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) SaveProcessRule(ctx context.Context, p ProcessRule) (ProcessRule, error) {
@@ -76,28 +81,15 @@ func (s *Store) SaveProcessRule(ctx context.Context, p ProcessRule) (ProcessRule
 		return ProcessRule{}, fmt.Errorf("%w: invalid pattern", ErrInvalidEdit)
 	}
 	p.Pattern = strings.TrimSpace(p.Pattern)
-	switch p.Protocols {
-	case "tcp", "udp", "tcp,udp":
-	default:
-		return ProcessRule{}, fmt.Errorf("%w: invalid protocols", ErrInvalidEdit)
-	}
 	switch p.Action {
 	case "follow_rules", "direct", "reject":
-		p.TargetProfileID, p.TargetGroup = nil, nil
-	case "force_group":
-		if p.TargetGroup == nil || !cleanLabel(*p.TargetGroup) || p.TargetProfileID == nil {
-			return ProcessRule{}, fmt.Errorf("%w: force_group requires a profile and group", ErrInvalidEdit)
-		}
 	default:
 		return ProcessRule{}, fmt.Errorf("%w: invalid action", ErrInvalidEdit)
 	}
 	err := s.Write(ctx, func(tx *sql.Tx) error {
-		if err := checkProfile(ctx, tx, p.TargetProfileID); err != nil {
-			return err
-		}
-		args := []any{p.Name, p.MatchKind, p.Pattern, p.Children, p.Protocols, p.Action, p.TargetProfileID, p.TargetGroup, p.Enabled}
+		args := []any{p.Name, p.MatchKind, p.Pattern, p.Children, p.Action, p.Enabled}
 		if p.ID != 0 {
-			return tx.QueryRowContext(ctx, `UPDATE proxifier_rules SET name=?,match_kind=?,pattern=?,children=?,protocols=?,action=?,target_profile_id=?,target_group=?,enabled=? WHERE id=? RETURNING sort_order`, append(args, p.ID)...).Scan(&p.SortOrder)
+			return tx.QueryRowContext(ctx, `UPDATE proxifier_rules SET name=?,match_kind=?,pattern=?,children=?,action=?,enabled=? WHERE id=? RETURNING sort_order`, append(args, p.ID)...).Scan(&p.SortOrder)
 		}
 		var count int
 		if err := tx.QueryRowContext(ctx, "SELECT count(*),coalesce(max(sort_order),-1)+1 FROM proxifier_rules").Scan(&count, &p.SortOrder); err != nil {
@@ -106,7 +98,7 @@ func (s *Store) SaveProcessRule(ctx context.Context, p ProcessRule) (ProcessRule
 		if count >= maxProcessRules {
 			return fmt.Errorf("%w: maximum %d process rules", ErrInvalidEdit, maxProcessRules)
 		}
-		return tx.QueryRowContext(ctx, `INSERT INTO proxifier_rules(name,match_kind,pattern,children,protocols,action,target_profile_id,target_group,enabled,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id`, append(args, p.SortOrder)...).Scan(&p.ID)
+		return tx.QueryRowContext(ctx, `INSERT INTO proxifier_rules(name,match_kind,pattern,children,action,enabled,sort_order) VALUES(?,?,?,?,?,?,?) RETURNING id`, append(args, p.SortOrder)...).Scan(&p.ID)
 	})
 	if err != nil {
 		return ProcessRule{}, err

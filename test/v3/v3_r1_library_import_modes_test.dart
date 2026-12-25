@@ -515,27 +515,6 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
 }
 
 void main() {
-  test('desktop process rules preserve matching semantics and reject unsupported features', () {
-    expect(
-      const V3Rule(
-        pattern: '*.exe',
-        matchKind: 'name_glob',
-        children: true,
-      ).toCaptureRule().toJson(),
-      {
-        'pattern': '*.exe',
-        'kind': 'name-wildcard',
-        'action': 'core',
-        'children': true,
-      },
-    );
-    for (final rule in [
-      const V3Rule(protocols: 'udp'),
-      const V3Rule(action: 'force_group'),
-    ]) {
-      expect(rule.toCaptureRule, throwsA(isA<V3ApiException>()));
-    }
-  });
   test('desktop preflight timeout has an actionable message', () {
     expect(
       v3ErrorText(
@@ -1286,19 +1265,12 @@ void main() {
     await _tap(tester, find.byKey(const Key('v3-takeover-proc')).first);
     expect(c.preselectedPrivileged, 'tun_only');
     await _tap(tester, find.byKey(const Key('v3-takeover-tun')).first);
-    c.managedSettings = {
-      ...c.managedSettings,
-      'tunMtu': 1420,
-      'tunStack': 'mixed',
-    };
     await _tap(tester, find.byKey(const Key('v3-power')).first);
     final (command, payload) = api.payloads.single;
     expect(command, 'start');
     expect(payload.profileId, _sub);
     expect(payload.systemProxy, isTrue);
-    expect(payload.privileged?.mode, 'tun');
-    expect(payload.privileged?.mtu, 1420);
-    expect(payload.privileged?.stack, 'mixed');
+    expect(payload.toJson()['privileged'], {'mode': 'tun'});
 
     // Connected, a tap acts on the running session.
     await _tap(tester, find.byKey(const Key('v3-takeover-sys')).first);

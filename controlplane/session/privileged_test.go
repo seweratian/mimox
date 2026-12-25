@@ -20,6 +20,7 @@ type fakePrivilegedAdapter struct {
 	applyFact *ResourceFact
 	events    *[]string
 	applied   []string
+	intents   []PrivilegedIntent
 	// held, when set, is what every Release leaves behind, with releaseErr.
 	held       *ResourceFact
 	releaseErr error
@@ -59,6 +60,7 @@ func (f *fakePrivilegedAdapter) Apply(_ context.Context, d Deployment, intent Pr
 		*f.events = append(*f.events, "privileged.apply:"+intent.Mode+":"+d.ID)
 	}
 	f.applied = append(f.applied, intent.Mode+":"+d.ID)
+	f.intents = append(f.intents, intent)
 	if f.applyErr != nil {
 		if f.applyFact != nil {
 			f.fact = cloneResourceFact(*f.applyFact)
@@ -106,11 +108,18 @@ func (f *fakePrivilegedAdapter) Release(context.Context) (ResourceFact, error) {
 
 func openWithPrivileged(t *testing.T, j *memoryJournal, engine EngineAdapter, capture CaptureAdapter, priv PrivilegedAdapter, epoch *atomic.Int64) *Coordinator {
 	t.Helper()
+	return openWithPlan(t, j, engine, capture, priv, epoch, func(_ context.Context, mode string) (PrivilegedIntent, error) {
+		return PrivilegedIntent{Mode: mode}, nil
+	})
+}
+
+func openWithPlan(t *testing.T, j *memoryJournal, engine EngineAdapter, capture CaptureAdapter, priv PrivilegedAdapter, epoch *atomic.Int64, plan PrivilegedPlanner) *Coordinator {
+	t.Helper()
 	c, err := OpenWithPrivileged(t.Context(), j, engine, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			name := map[int64]string{1: "A", 2: "B"}[id]
 			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
-		}, &fakePersister{}, capture, priv)
+		}, &fakePersister{}, capture, priv, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +145,7 @@ func TestPrivilegedStartOnlineSwitchAndReleaseOrder(t *testing.T) {
 	// Start with privileged TUN mode.
 	got := execute(t, c, captureCommand("start", "start-tun", 0, Payload{
 		ProfileID:  1,
-		Privileged: &PrivilegedIntent{Mode: PrivilegedTun, Stack: "mixed"},
+		Privileged: &PrivilegedChoice{Mode: PrivilegedTun},
 	}))
 	if got.Status != Succeeded || got.Resources.Privileged == nil || got.Resources.Privileged.Target != "tun:A" ||
 		got.Capabilities.Privileged == nil || !got.Capabilities.Privileged.ServiceAvailable {
@@ -146,7 +155,7 @@ func TestPrivilegedStartOnlineSwitchAndReleaseOrder(t *testing.T) {
 	// Online mode transition via set_privileged does not restart the engine.
 	calledBefore := len(inner.called)
 	got = execute(t, c, captureCommand("set_privileged", "to-proxify", 1, Payload{
-		Privileged: &PrivilegedIntent{Mode: PrivilegedProxify},
+		Privileged: &PrivilegedChoice{Mode: PrivilegedProxify},
 	}))
 	if got.Status != Succeeded || got.Resources.Privileged == nil || got.Resources.Privileged.Target != "proxify:A" {
 		t.Fatalf("set_privileged proxify = %+v", got)
@@ -174,7 +183,7 @@ func TestPrivilegedSwitchFailureRestoresPreviousDeploymentCapture(t *testing.T) 
 
 	if got := execute(t, c, captureCommand("start", "start-a", 0, Payload{
 		ProfileID:  1,
-		Privileged: &PrivilegedIntent{Mode: PrivilegedTunOnly},
+		Privileged: &PrivilegedChoice{Mode: PrivilegedTunOnly},
 	})); got.Status != Succeeded {
 		t.Fatalf("start A = %+v", got)
 	}
@@ -231,7 +240,7 @@ func TestPrivilegedDriftDegradesRunningSession(t *testing.T) {
 	c := openWithPrivileged(t, j, eng, cap, priv, &ep)
 	if got := execute(t, c, captureCommand("start", "start", 0, Payload{
 		ProfileID:  1,
-		Privileged: &PrivilegedIntent{Mode: PrivilegedTun},
+		Privileged: &PrivilegedChoice{Mode: PrivilegedTun},
 	})); got.Status != Succeeded {
 		t.Fatalf("start = %+v", got)
 	}
@@ -267,7 +276,7 @@ func TestSetPrivilegedFailureDoesNotPoisonNextSwitch(t *testing.T) {
 		t.Fatalf("start = %+v", got)
 	}
 	failed := execute(t, c, captureCommand("set_privileged", "try-tun", 1, Payload{
-		Privileged: &PrivilegedIntent{Mode: PrivilegedTun},
+		Privileged: &PrivilegedChoice{Mode: PrivilegedTun},
 	}))
 	if failed.Status != Failed || failed.Failure == nil || failed.Failure.Code != "ServiceNotInstalled" {
 		t.Fatalf("expected ServiceNotInstalled failure, got %+v", failed)
@@ -279,5 +288,60 @@ func TestSetPrivilegedFailureDoesNotPoisonNextSwitch(t *testing.T) {
 	switched := execute(t, c, captureCommand("switch", "switch-b", snap.Generation, Payload{ProfileID: 2}))
 	if switched.Status != Succeeded || switched.Active == nil || switched.Active.ID != "B" {
 		t.Fatalf("subsequent switch was poisoned by failed privileged intent: %+v", switched)
+	}
+}
+
+// Every deployment and every mode change takes the settings and rules as they
+// are then; a rollback puts back what was applied before.
+func TestPrivilegedIntentIsPlannedWhenApplied(t *testing.T) {
+	engine, priv := &fakeEngine{}, newFakePrivilegedAdapter()
+	var epoch, mtu atomic.Int64
+	var planErr error
+	c := openWithPlan(t, &memoryJournal{}, engine, newFakeCaptureAdapter(), priv, &epoch,
+		func(_ context.Context, mode string) (PrivilegedIntent, error) {
+			return PrivilegedIntent{Mode: mode, MTU: int(mtu.Load())}, planErr
+		})
+	applied := func() []PrivilegedIntent {
+		priv.mu.Lock()
+		defer priv.mu.Unlock()
+		out := priv.intents
+		priv.intents = nil
+		return out
+	}
+	tun := func(n int) PrivilegedIntent { return PrivilegedIntent{Mode: PrivilegedTun, MTU: n} }
+
+	mtu.Store(1400)
+	got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Privileged: &PrivilegedChoice{Mode: PrivilegedTun}}))
+	if got.Status != Succeeded || !reflect.DeepEqual(applied(), []PrivilegedIntent{tun(1400)}) {
+		t.Fatalf("start = %+v", got)
+	}
+	mtu.Store(1500)
+	got = execute(t, c, captureCommand("switch", "refresh", 1, Payload{ProfileID: 1}))
+	if got.Status != Succeeded || !reflect.DeepEqual(applied(), []PrivilegedIntent{tun(1500)}) {
+		t.Fatalf("switch = %+v", got)
+	}
+
+	mtu.Store(1600)
+	engine.activate = func(_ context.Context, d Deployment) error {
+		if d.ID == "B" {
+			return errors.New("B failed to start")
+		}
+		return nil
+	}
+	got = execute(t, c, captureCommand("switch", "rollback", 2, Payload{ProfileID: 2}))
+	if got.Status != Failed || !reflect.DeepEqual(applied(), []PrivilegedIntent{tun(1500)}) {
+		t.Fatalf("rollback = %+v", got)
+	}
+
+	planErr = errors.New("rules unreadable")
+	got = execute(t, c, captureCommand("set_privileged", "unplanned", 3, Payload{Privileged: &PrivilegedChoice{Mode: PrivilegedTunOnly}}))
+	if got.Status != Failed || got.Failure == nil || got.Failure.Code != "PrivilegedPlanFailed" || len(applied()) != 0 ||
+		got.Resources.Privileged == nil || got.Resources.Privileged.Observed != ResourceOn {
+		t.Fatalf("set_privileged without a plan = %+v", got)
+	}
+	// Turning it off needs no plan.
+	got = execute(t, c, captureCommand("set_privileged", "off", 4, Payload{Privileged: &PrivilegedChoice{Mode: PrivilegedOff}}))
+	if got.Status != Succeeded || got.Resources.Privileged.Observed != ResourceOff {
+		t.Fatalf("set_privileged off = %+v", got)
 	}
 }

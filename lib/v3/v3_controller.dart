@@ -76,7 +76,6 @@ String v3ErrorText(String error) {
     'ModeApplyFailed' || 'ModeApplyTimeout' => tr('模式已保存，但当前连接未切换。请重新连接。'),
     'NothingToMigrate' => tr('这个配置的源文件中没有 relay 策略组。'),
     'RelayNotMigratable' => tr('有 relay 策略组无法等价迁移，请查看预览中的原因。'),
-    'UnsupportedProcessRule' => tr('请先修改或停用指定策略组、单协议的进程规则。'),
     'ProfileInUse' => tr('连接仍在运行或切换中，请先断开再删除。'),
     'Transport' || 'RefreshFailed' => tr('暂时无法连接后台服务，请稍后重试。'),
     'PermissionDenied' => tr('未获得 VPN 授权，请允许后重试。'),
@@ -887,7 +886,7 @@ class V3Controller extends ChangeNotifier {
   Future<void> connect(
     String profileId, {
     bool? systemProxy,
-    V3PrivilegedIntent? privileged,
+    String? privileged,
   }) => _guard(() async {
     await _connect(profileId, systemProxy: systemProxy, privileged: privileged);
     _checkExit();
@@ -898,7 +897,7 @@ class V3Controller extends ChangeNotifier {
   Future<void> _connect(
     String profileId, {
     bool? systemProxy,
-    V3PrivilegedIntent? privileged,
+    String? privileged,
   }) async {
     final start = !live;
     final pre = _prePrivileged;
@@ -919,8 +918,7 @@ class V3Controller extends ChangeNotifier {
                   (start && capabilities.systemProxySupported
                       ? _preSystemProxy
                       : null),
-        privileged:
-            privileged ?? (canUsePrePriv ? await _captureIntent(pre) : null),
+        privileged: privileged ?? (canUsePrePriv ? pre : null),
       ),
     );
   }
@@ -1068,19 +1066,9 @@ class V3Controller extends ChangeNotifier {
     final effectiveProxy = forceSystemProxy ? true : null;
     return _guard(() async {
       await _ensureVpnConsent();
-      final capture = sessionSnapshot?.privileged;
-      final mode = capture?.target.split(':').first;
-      final refreshCapture =
-          canConfigureProcesses &&
-          capture?.requested == true &&
-          const {'tun', 'tun_only', 'proxify'}.contains(mode);
       await _submitCommand(
         'switch',
-        V3Payload(
-          profileId: profile,
-          systemProxy: effectiveProxy,
-          privileged: refreshCapture ? await _captureIntent(mode!) : null,
-        ),
+        V3Payload(profileId: profile, systemProxy: effectiveProxy),
       );
     });
   }
@@ -1106,48 +1094,8 @@ class V3Controller extends ChangeNotifier {
     _onSystemProxyPref?.call(enabled);
   });
 
-  Future<V3PrivilegedIntent> _captureIntent(
-    String mode, {
-    String? stack,
-    int? mtu,
-    bool? ipv6,
-    List<V3PrivilegedRule>? rules,
-  }) async {
-    if (mode != 'off' && rules == null && canConfigureProcesses) {
-      rules = [
-        for (final r in await api.rules(RuleSet.process))
-          if (r.enabled) r.toCaptureRule(),
-      ];
-    }
-    final tun = mode == 'tun' || mode == 'tun_only';
-    return V3PrivilegedIntent(
-      mode: mode,
-      stack: stack ?? (tun ? managedSettings['tunStack'] as String? : null),
-      mtu: mtu ?? (tun ? managedSettings['tunMtu'] as int? : null),
-      ipv6: ipv6 ?? (tun ? managedSettings['ipv6'] as bool? : null),
-      rules: rules,
-    );
-  }
-
-  Future<void> setPrivilegedMode(
-    String mode, {
-    String? stack,
-    int? mtu,
-    bool? ipv6,
-    List<V3PrivilegedRule>? rules,
-  }) => _guard(() async {
-    await _submitCommand(
-      'set_privileged',
-      V3Payload(
-        privileged: await _captureIntent(
-          mode,
-          stack: stack,
-          mtu: mtu,
-          ipv6: ipv6,
-          rules: rules,
-        ),
-      ),
-    );
+  Future<void> setPrivilegedMode(String mode) => _guard(() async {
+    await _submitCommand('set_privileged', V3Payload(privileged: mode));
     _prePrivileged = mode;
     _onPrivilegedPref?.call(mode);
   });

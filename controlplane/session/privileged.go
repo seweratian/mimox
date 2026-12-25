@@ -4,75 +4,51 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"strings"
 )
 
-const (
-	privilegedStage    = "privileged"
-	maxPrivilegedRules = 500
-)
+const privilegedStage = "privileged"
 
-var privilegedPatternBad = regexp.MustCompile("[,\"'\\x00-\\x1f\\x7f]")
-
-func validatePrivilegedIntent(p *PrivilegedIntent) error {
+func validatePrivilegedChoice(p *PrivilegedChoice) error {
 	if p == nil {
 		return nil
 	}
 	switch p.Mode {
 	case PrivilegedOff, PrivilegedTun, PrivilegedTunOnly, PrivilegedProxify:
+		return nil
 	default:
 		return reject("InvalidRequest", fmt.Sprintf("unsupported privileged mode %q", p.Mode))
 	}
-	switch p.Stack {
-	case "", "mixed", "gvisor", "system":
-	default:
-		return reject("InvalidRequest", fmt.Sprintf("unsupported TUN stack %q", p.Stack))
-	}
-	if p.MTU != 0 && (p.MTU < 1280 || p.MTU > 9000) {
-		return reject("InvalidRequest", "privileged MTU must be within 1280..9000")
-	}
-	if len(p.Rules) > maxPrivilegedRules {
-		return reject("InvalidRequest", fmt.Sprintf("too many privileged rules (max %d)", maxPrivilegedRules))
-	}
-	for i, r := range p.Rules {
-		switch r.Kind {
-		case "name", "path", "name-wildcard", "path-wildcard":
-		default:
-			return reject("InvalidRequest", fmt.Sprintf("privileged rule %d has unsupported kind %q", i, r.Kind))
-		}
-		pat := strings.TrimSpace(r.Pattern)
-		if pat == "" || len(pat) > 512 || privilegedPatternBad.MatchString(pat) {
-			return reject("InvalidRequest", fmt.Sprintf("privileged rule %d has invalid pattern", i))
-		}
-		switch r.Action {
-		case "core", "direct", "reject":
-		default:
-			return reject("InvalidRequest", fmt.Sprintf("privileged rule %d has unsupported action %q", i, r.Action))
-		}
-	}
-	return nil
 }
 
 func privilegedWanted(p *PrivilegedIntent) bool {
 	return p != nil && p.Mode != "" && p.Mode != PrivilegedOff
 }
 
-func normalizePrivilegedIntent(p *PrivilegedIntent) *PrivilegedIntent {
-	if !privilegedWanted(p) {
-		return nil
+// planDeployPrivileged is the capture a deployment gets: the mode asked for,
+// or else the one running, with the settings and rules as they are now.
+func (c *Coordinator) planDeployPrivileged(op *operation) (*PrivilegedIntent, error) {
+	if choice := op.request.Payload.Privileged; choice != nil {
+		return c.planPrivileged(op.ctx, choice.Mode)
 	}
-	return clonePrivilegedIntent(p)
+	if running := c.readState().PrivilegedIntent; op.before != nil && privilegedWanted(running) {
+		return c.planPrivileged(op.ctx, running.Mode)
+	}
+	return nil, nil
 }
 
-func privilegedIntentRequested(payload Payload, before *Deployment, current *PrivilegedIntent) *PrivilegedIntent {
-	if payload.Privileged != nil {
-		return normalizePrivilegedIntent(payload.Privileged)
+// planPrivileged returns nil for no capture.
+func (c *Coordinator) planPrivileged(ctx context.Context, mode string) (*PrivilegedIntent, error) {
+	if mode == PrivilegedOff {
+		return nil, nil
 	}
-	if before != nil {
-		return normalizePrivilegedIntent(current)
+	if c.privileged == nil {
+		return &PrivilegedIntent{Mode: mode}, nil // applying it reports Unsupported
 	}
-	return nil
+	intent, err := c.privilegedPlanner(ctx, mode)
+	if err != nil {
+		return nil, err
+	}
+	return &intent, nil
 }
 
 func privilegedActive(f ResourceFact, intent *PrivilegedIntent, deployment *Deployment) bool {
@@ -174,7 +150,6 @@ func (c *Coordinator) reconcilePrivileged(ctx context.Context, deployment *Deplo
 
 func (c *Coordinator) setPrivileged(op *operation) outcome {
 	current := c.readState()
-	intent := normalizePrivilegedIntent(op.request.Payload.Privileged)
 	caps := c.capabilities(op.ctx)
 	if current.Active == nil {
 		res := outcome{status: Idle, resources: current.Resources, capabilities: caps}
@@ -197,6 +172,22 @@ func (c *Coordinator) setPrivileged(op *operation) outcome {
 			capabilities:     caps,
 			privilegedIntent: current.PrivilegedIntent,
 		}
+	}
+	intent, err := c.planPrivileged(op.ctx, op.request.Payload.Privileged.Mode)
+	if err != nil {
+		res := outcome{
+			status:           Active,
+			deployment:       actual,
+			failure:          makeFault("PrivilegedPlanFailed", privilegedStage, err),
+			resources:        current.Resources,
+			capabilities:     caps,
+			privilegedIntent: current.PrivilegedIntent,
+		}
+		if !c.proxySettled(res.resources.SystemProxy, nil, res.resources.SystemProxy.Requested, actual) ||
+			!c.privilegedSettled(res.resources.Privileged, nil, current.PrivilegedIntent, actual) {
+			res.status = Degraded
+		}
+		return res
 	}
 	privFact, privErr := c.reconcilePrivileged(op.ctx, actual, intent)
 	res := outcome{

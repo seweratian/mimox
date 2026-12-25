@@ -92,6 +92,9 @@ func OpenStore(ctx context.Context, dbPath, dataDir string) (_ *Store, err error
 		if err != nil {
 			return fmt.Errorf("initialize catalog metadata: %w", err)
 		}
+		if err := RetireProcessRules(ctx, tx); err != nil {
+			return err
+		}
 		return upgradeChainDNS(ctx, tx)
 	}); err != nil {
 		return nil, err

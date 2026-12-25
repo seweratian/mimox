@@ -28,40 +28,13 @@ class V3Rule {
     this.matchKind = 'exe_name',
     this.action = 'follow_rules',
     this.children = false,
-    this.protocols = 'tcp,udp',
-    this.targetGroup,
   });
-  final String? id, profileId, targetGroup;
-  final String raw, position, name, pattern, matchKind, action, protocols;
+  final String? id, profileId;
+  final String raw, position, name, pattern, matchKind, action;
   final bool enabled, children;
-  V3PrivilegedRule toCaptureRule() {
-    if (action == 'force_group' || protocols != 'tcp,udp') {
-      throw V3ApiException(
-        400,
-        'UnsupportedProcessRule',
-        'Unsupported process rule',
-      );
-    }
-    return V3PrivilegedRule(
-      kind: switch (matchKind) {
-        'exe_name' => 'name',
-        'exe_path' => 'path',
-        'name_glob' => 'name-wildcard',
-        'path_glob' => 'path-wildcard',
-        _ => throw V3ApiException(
-          400,
-          'UnsupportedProcessRule',
-          'Unknown match type',
-        ),
-      },
-      pattern: pattern,
-      children: children,
-      action: action == 'follow_rules' ? 'core' : action,
-    );
-  }
 
   factory V3Rule.read(RuleSet set, Map<String, dynamic> j) {
-    final profile = j[set == RuleSet.user ? 'profileId' : 'targetProfileId'];
+    final profile = j['profileId'];
     return V3Rule(
       id: _ruleId(j['id']),
       profileId: profile == null ? null : _ruleId(profile),
@@ -73,8 +46,6 @@ class V3Rule {
       matchKind: _string(j['matchKind']),
       action: _string(j['action']),
       children: j['children'] == true,
-      protocols: _string(j['protocols']),
-      targetGroup: j['targetGroup'] as String?,
     );
   }
   Map<String, Object?> body(RuleSet set, {bool? active}) => {
@@ -88,13 +59,8 @@ class V3Rule {
       'name': name,
       'pattern': pattern,
       'matchKind': matchKind,
-      'protocols': protocols,
       'children': children,
       'action': action,
-      if (action == 'force_group') ...{
-        'targetProfileId': _ruleId(profileId),
-        'targetGroup': targetGroup,
-      },
     },
   };
 }

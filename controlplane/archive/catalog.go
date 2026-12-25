@@ -143,6 +143,9 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 		if err := restoreRows(ctx, tx, c.tables); err != nil {
 			return err
 		}
+		if err := catalog.RetireProcessRules(ctx, tx); err != nil {
+			return err
+		}
 		if err := catalog.BumpEpoch(ctx, tx); err != nil {
 			return err
 		}

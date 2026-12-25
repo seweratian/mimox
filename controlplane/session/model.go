@@ -48,7 +48,7 @@ type Payload struct {
 	Path        bool              `json:"path,omitempty"`
 	SystemProxy *bool             `json:"systemProxy,omitempty"`
 	Action      string            `json:"action,omitempty"`
-	Privileged  *PrivilegedIntent `json:"privileged,omitempty"`
+	Privileged  *PrivilegedChoice `json:"privileged,omitempty"`
 }
 
 // Inbounds come only from validated app settings, never from profile YAML.

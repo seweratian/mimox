@@ -151,7 +151,10 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	coordinator, err := session.OpenWithPrivileged(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), engine, store.Epoch,
 		func(ctx context.Context, id int64) (session.Candidate, error) {
 			return settings.Plan(ctx, store, id)
-		}, api.NewSelectionPersister(store), captureAdapter, privilegedAdapter)
+		}, api.NewSelectionPersister(store), captureAdapter, privilegedAdapter,
+		func(ctx context.Context, mode string) (session.PrivilegedIntent, error) {
+			return settings.PlanPrivileged(ctx, store, mode)
+		})
 	if err != nil {
 		return err
 	}

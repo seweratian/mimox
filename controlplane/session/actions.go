@@ -60,6 +60,10 @@ func (c *Coordinator) deploy(op *operation) outcome {
 		return c.recover(op, "compile", err, false)
 	}
 	overlayPending(&candidate, unsynced)
+	desiredPriv, err := c.planDeployPrivileged(op)
+	if err != nil {
+		return c.recover(op, "compile", err, false)
+	}
 	epoch, err := c.epoch(op.ctx)
 	if err != nil {
 		return c.recover(op, "catalog", err, false)
@@ -106,7 +110,6 @@ func (c *Coordinator) deploy(op *operation) outcome {
 
 	current := c.readState()
 	requested := systemProxyRequested(req.Payload, op.before, current.Resources)
-	desiredPriv := privilegedIntentRequested(req.Payload, op.before, current.PrivilegedIntent)
 	fact, captureErr := c.reconcileSystemProxy(op.ctx, actual, requested)
 	privFact, privErr := c.reconcilePrivileged(op.ctx, actual, desiredPriv)
 	res := outcome{

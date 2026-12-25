@@ -5,9 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/adapter/apps"
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 func TestRuleRoutes(t *testing.T) {
@@ -20,10 +23,11 @@ func TestRuleRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	const big = "9007199254740993"
-	p := map[string]any{"matchKind": "path_glob", "pattern": " C:/Games/* ", "action": "force_group", "targetGroup": "Main", "targetProfileId": big}
+	p := map[string]any{"matchKind": "path_glob", "pattern": " C:/Games/* ", "action": "follow_rules"}
 	var saved processRuleView
+	call(t, srv, "POST", "/v1/proxifier-rules/upsert", map[string]any{"matchKind": "exe_name", "pattern": "a", "action": "force_group"}, 400, nil)
 	call(t, srv, "POST", "/v1/proxifier-rules/upsert", p, 201, &saved)
-	if saved.ID == 0 || saved.Pattern != "C:/Games/*" || !saved.Enabled || saved.Protocols != "tcp,udp" {
+	if saved.ID == 0 || saved.Pattern != "C:/Games/*" || !saved.Enabled {
 		t.Fatal(saved)
 	}
 	saved.Enabled = false
@@ -31,7 +35,7 @@ func TestRuleRoutes(t *testing.T) {
 	call(t, srv, "PUT", "/v1/proxifier-rules/order", json.RawMessage(`{"ids":[]}`), 400, nil)
 	call(t, srv, "PUT", "/v1/proxifier-rules/order", map[string]any{"ids": []ID{saved.ID}}, 200, nil)
 	data := call(t, srv, "GET", "/v1/proxifier-rules", nil, 200, nil)
-	if !bytes.Contains(data, []byte(`"targetProfileId":"9007199254740993"`)) || !bytes.Contains(data, []byte(`"enabled":false`)) {
+	if !bytes.Contains(data, []byte(`"enabled":false`)) {
 		t.Fatal(string(data))
 	}
 	del := map[string]ID{"id": saved.ID}
@@ -136,9 +140,39 @@ func TestRuleInvalidIDs(t *testing.T) {
 		reject("GET", "/v1/rules?profileId="+id, nil)
 		reject("GET", "/v1/additions?profileId="+id, nil)
 		reject("POST", "/v1/additions/add", map[string]any{"profileId": id, "groupName": "Main", "member": map[string]string{"builtin": "DIRECT"}, "position": "tail"})
-		reject("POST", "/v1/proxifier-rules/upsert", map[string]string{"targetProfileId": id, "pattern": "app.exe", "matchKind": "exe_name", "action": "direct"})
 		reject("POST", "/v1/rules/upsert", map[string]string{"profileId": id, "raw": "MATCH,DIRECT", "position": "append"})
 	}
 	reject("POST", "/v1/proxifier-rules/upsert", map[string]string{"id": "-1", "pattern": "app.exe", "matchKind": "exe_name", "action": "direct"})
 	reject("POST", "/v1/rules/upsert", map[string]string{"id": "-1", "raw": "MATCH,DIRECT", "position": "append"})
+}
+
+func TestPlanPrivileged(t *testing.T) {
+	srv, store := testAPI(t)
+	for _, r := range []catalog.ProcessRule{
+		{MatchKind: "exe_name", Pattern: "a.exe", Action: "follow_rules", Enabled: true},
+		{MatchKind: "exe_path", Pattern: "C:/b.exe", Action: "direct", Children: true, Enabled: true},
+		{MatchKind: "name_glob", Pattern: "c*", Action: "reject", Enabled: true},
+		{MatchKind: "path_glob", Pattern: "C:/d/*", Action: "direct", Enabled: true},
+		{MatchKind: "exe_name", Pattern: "off.exe", Action: "direct"},
+	} {
+		if _, err := store.SaveProcessRule(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rules := []session.PrivilegedRule{
+		{Kind: "name", Pattern: "a.exe", Action: "core"},
+		{Kind: "path", Pattern: "C:/b.exe", Action: "direct", Children: true},
+		{Kind: "name-wildcard", Pattern: "c*", Action: "reject"},
+		{Kind: "path-wildcard", Pattern: "C:/d/*", Action: "direct"},
+	}
+	m := srv.settings.snapshot().managed
+	for mode, want := range map[string]session.PrivilegedIntent{
+		session.PrivilegedTun:     {Mode: session.PrivilegedTun, Stack: m.TunStack, MTU: m.TunMtu, IPv6: m.IPv6, Rules: rules},
+		session.PrivilegedProxify: {Mode: session.PrivilegedProxify, Rules: rules},
+	} {
+		got, err := srv.settings.PlanPrivileged(t.Context(), store, mode)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s = %+v, %v; want %+v", mode, got, err, want)
+		}
+	}
 }

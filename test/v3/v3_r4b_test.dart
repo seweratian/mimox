@@ -135,14 +135,6 @@ void main() {
     }
     expect(folderPattern(r'C:\Games\'), r'C:\Games\*');
     expect(
-      const V3Rule(
-        profileId: '9',
-        targetGroup: 'old',
-        action: 'direct',
-      ).body(RuleSet.process),
-      isNot(contains('targetGroup')),
-    );
-    expect(
       () => V3Rule.read(RuleSet.user, {'id': '-1'}),
       throwsFormatException,
     );

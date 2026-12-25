@@ -142,12 +142,10 @@ type BorrowEntry struct {
 
 // ProcessRule is a stored application routing rule.
 type ProcessRule struct {
-	SortOrder                                   int64
-	ID                                          int64
-	Name, MatchKind, Pattern, Protocols, Action string
-	Children, Enabled                           bool
-	TargetProfileID                             *int64
-	TargetGroup                                 *string
+	SortOrder                        int64
+	ID                               int64
+	Name, MatchKind, Pattern, Action string
+	Children, Enabled                bool
 }
 
 // Issue is a generation or validation diagnostic.
@@ -176,7 +174,6 @@ type Snapshot struct {
 	Overrides    []Override
 	Selections   map[string]Selection
 	BorrowMap    map[string]BorrowEntry
-	ProcessRules []ProcessRule
 }
 
 func decodeConfig(s string) (Config, error) {

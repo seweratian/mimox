@@ -108,8 +108,7 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, id int64) (Snapshot, error) {
 			return s, err
 		}
 	}
-	s.ProcessRules, err = loadProcessRules(ctx, tx)
-	return s, err
+	return s, nil
 }
 
 func loadProfile(ctx context.Context, tx *sql.Tx, id int64, lender bool) (Profile, error) {
