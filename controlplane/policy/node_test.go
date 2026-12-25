@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -397,5 +398,37 @@ func TestXrayForKeepsTheTransportHeaders(t *testing.T) {
 		if settings["host"] != "h.invalid" || !sameJSONValue(settings["headers"], catalog.Config{"X-Token": "synthetic"}) {
 			t.Errorf("upgrade %v: %v %s", upgrade, out, reason)
 		}
+	}
+}
+
+// Links of a Trojan without TLS were once stored with a mihomo spec, which
+// dials TLS.
+func TestAStoredTrojanWithoutTLSRunsOnXray(t *testing.T) {
+	node := func(server, security, engine string) catalog.Node {
+		return catalog.Node{ID: 1, Engine: engine,
+			MihomoSpec: catalog.Config{"type": "trojan", "server": server, "port": 443, "password": "p"},
+			XrayOutbound: catalog.Config{"protocol": "trojan", "streamSettings": catalog.Config{"network": "tcp", "security": security},
+				"settings": catalog.Config{"servers": []any{catalog.Config{"address": server, "port": 443, "password": "p"}}}}}
+	}
+	for _, c := range []struct {
+		server, security, engine string
+		onXray                   bool
+		usable                   []string
+	}{
+		{"192.168.1.2", "none", "auto", true, []string{"xray"}},
+		{"192.168.1.2", "none", "mihomo", false, []string{"xray"}}, // the user's choice stays
+		{"192.168.1.2", "tls", "auto", false, []string{"mihomo", "xray"}},
+		{"8.8.8.8", "none", "auto", false, []string{"mihomo"}}, // Xray refuses it: TLS is worth a try
+	} {
+		n := node(c.server, c.security, c.engine)
+		xray, issue := DecideEngine(n)
+		if issue != nil || (xray != nil) != c.onXray || !slices.Equal(UsableEngines(n), c.usable) {
+			t.Errorf("%+v: on Xray %v, issue %+v, usable %v", c, xray != nil, issue, UsableEngines(n))
+		}
+	}
+	stored := node("192.168.1.2", "none", "auto")
+	edit := NodeEdit{MihomoSpec: stored.MihomoSpec, StoredXray: stored.XrayOutbound, Engine: "mihomo", EngineSet: true}
+	if _, _, err := ResyncNode(edit); !errors.Is(err, ErrNoEngine) {
+		t.Errorf("mihomo was accepted: %v", err)
 	}
 }

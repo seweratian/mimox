@@ -63,6 +63,7 @@ func readBackup(data []byte, passphrase string) (backupContents, error) {
 		return backupContents{}, errors.New("backup exceeds entry count limit")
 	}
 	// Check names and advertised size before opening any entry.
+	// Names that differ only in case are two files where they came from.
 	names := make(map[string]bool, len(zr.File))
 	directories := make(map[string]bool)
 	var claimed uint64
@@ -70,12 +71,11 @@ func readBackup(data []byte, passphrase string) (backupContents, error) {
 		if !safePath(f.Name) || !f.Mode().IsRegular() || !recognizedEntry(f.Name) {
 			return backupContents{}, errors.New("unsafe or unsupported backup entry")
 		}
-		folded := strings.ToLower(f.Name)
-		if names[folded] || directories[folded] {
+		if names[f.Name] || directories[f.Name] {
 			return backupContents{}, errors.New("duplicate or conflicting backup entry")
 		}
-		names[folded] = true
-		for dir := path.Dir(folded); dir != "."; dir = path.Dir(dir) {
+		names[f.Name] = true
+		for dir := path.Dir(f.Name); dir != "."; dir = path.Dir(dir) {
 			if names[dir] {
 				return backupContents{}, errors.New("conflicting backup directory")
 			}

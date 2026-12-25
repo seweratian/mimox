@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -187,6 +188,29 @@ func revision(t *testing.T, s *catalog.Store) (rev string) {
 		t.Fatal(err)
 	}
 	return rev
+}
+
+// Linux keeps two files whose names differ only in case, and so does its
+// backup. Elsewhere they are one file.
+func TestRestoreTakesNamesThatDifferInCase(t *testing.T) {
+	s := archiveStore(t)
+	files := map[string][]byte{"mihomo/A.yaml": []byte("upper"), "mihomo/a.yaml": []byte("lower")}
+	data, err := buildZIP(backupContents{tables: fixtureTables(), settings: json.RawMessage(`{}`), files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restore(t.Context(), s, data, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A.yaml": "upper", "a.yaml": "lower"}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		want["a.yaml"] = "upper"
+	}
+	for name, body := range want {
+		if got, err := os.ReadFile(filepath.Join(s.DataDir(), "mihomo", name)); err != nil || string(got) != body {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, body)
+		}
+	}
 }
 
 func TestRestoreRollsBackEarlierCacheReplacements(t *testing.T) {

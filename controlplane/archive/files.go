@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -186,12 +187,22 @@ func planRestore(c *backupContents) (RestoreStage, error) {
 	}
 	suffix := hex.EncodeToString(nonce[:])
 	var st RestoreStage
+	taken := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(c.files)) {
 		if strings.HasPrefix(name, "raw/") {
 			st.RawPrefix = "raw/restore-" + suffix
 		} else if local, ok := strings.CutPrefix(name, "mihomo/"); ok && !excludedCache(local) {
-			st.CacheStage = ".mimox-restore-" + suffix
-			st.Caches = append(st.Caches, local)
+			// Names that differ only in case are one file on these systems,
+			// for mihomo too: the first stays.
+			key := local
+			if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+				key = strings.ToLower(local)
+			}
+			if !taken[key] {
+				taken[key] = true
+				st.CacheStage = ".mimox-restore-" + suffix
+				st.Caches = append(st.Caches, local)
+			}
 		}
 	}
 	return st, nil
@@ -248,13 +259,17 @@ func stageRestore(ctx context.Context, dataDir, mihomoHome string, c *backupCont
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		body := c.files[name]
 		if local, ok := strings.CutPrefix(name, "raw/"); ok {
-			err = stageFile(f.raw, restoredRaw(st.RawPrefix, local), body)
-		} else if local, ok := strings.CutPrefix(name, "mihomo/"); ok && !excludedCache(local) {
-			err = stageFile(f.cache, path.Join(st.CacheStage, "new", local), body)
+			if err := stageFile(f.raw, restoredRaw(st.RawPrefix, local), c.files[name]); err != nil {
+				return nil, err
+			}
 		}
-		if err != nil {
+	}
+	for _, local := range st.Caches {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := stageFile(f.cache, path.Join(st.CacheStage, "new", local), c.files["mihomo/"+local]); err != nil {
 			return nil, err
 		}
 	}

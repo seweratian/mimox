@@ -66,7 +66,7 @@ func TestWireguardEditCannotSilentlyRunAnUnrepresentableField(t *testing.T) {
 		UserPatch:    catalog.Config{"amnezia-wg-option": catalog.Config{"jc": 4}},
 	}
 	got, issue := DecideEngine(node)
-	if got != nil || issue == nil || issue.Code != "engine_unsupported" || deref(issue.Field) != "amnezia-wg-option" {
+	if got != nil || issue == nil || issue.Code != "engine_unsupported" || issue.Field == nil || *issue.Field != "amnezia-wg-option" {
 		t.Fatalf("locked engine accepted unrepresentable WireGuard fields: %v, %+v", got, issue)
 	}
 }
@@ -123,7 +123,11 @@ func TestRuleTargetIsReadAsMihomoDoes(t *testing.T) {
 		"DOMAIN-REGEX,^a$":           "",
 		"SUB-RULE,(NETWORK,TCP),sub": "",
 	} {
-		if got := deref(RuleTarget(rule)); got != want {
+		got := ""
+		if target := RuleTarget(rule); target != nil {
+			got = *target
+		}
+		if got != want {
 			t.Errorf("RuleTarget(%q) = %q, want %q", rule, got, want)
 		}
 	}
