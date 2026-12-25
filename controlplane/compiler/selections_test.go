@@ -41,7 +41,8 @@ func TestResolveSelectionsKeepsStaleChoices(t *testing.T) {
 	if err != nil || r.Error != nil {
 		t.Fatalf("compile: %v %v", err, r.Error)
 	}
-	wantIntents := map[string]SelectionIntent{"Auto": {Member: "HK", Fixed: true}, "Sub": {Member: "sub-01", Runtime: true}}
+	wantIntents := map[string]SelectionIntent{"Auto": {Member: "HK", Fixed: true}, "Sub": {Member: "sub-01", Runtime: true},
+		"GLOBAL": {Member: "Main"}}
 	if !reflect.DeepEqual(r.Selections, wantIntents) {
 		t.Fatalf("selections = %+v, want %+v", r.Selections, wantIntents)
 	}

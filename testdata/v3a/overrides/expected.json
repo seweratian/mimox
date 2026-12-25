@@ -274,7 +274,9 @@
         "DOMAIN,merged.invalid,Main",
         "MATCH,Main"
       ],
-      "selections": {},
+      "selections": {
+        "GLOBAL": "Main"
+      },
       "unbound": [],
       "warnings": []
     },
@@ -514,7 +516,9 @@
         "DOMAIN,visual.invalid,Main",
         "MATCH,Main"
       ],
-      "selections": {},
+      "selections": {
+        "GLOBAL": "Main"
+      },
       "unbound": [],
       "warnings": []
     }

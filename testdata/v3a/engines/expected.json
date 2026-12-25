@@ -387,7 +387,9 @@
       "rules": [
         "MATCH,Main"
       ],
-      "selections": {},
+      "selections": {
+        "GLOBAL": "Main"
+      },
       "unbound": [],
       "warnings": []
     },
