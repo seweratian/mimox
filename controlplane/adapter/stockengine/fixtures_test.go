@@ -183,7 +183,7 @@ func importAndCompileFixture(t *testing.T, name string, opts ...compiler.Options
 }
 
 // TestFixturesMihomoValidation validates every profile fixture directly
-// against the locked stock Mihomo v1.19.34 binary (-t):
+// against the locked stock Mihomo v1.19.35 binary (-t):
 // - 5 valid fixtures + migrated relay fixture MUST pass `mihomo -t`
 // - Legacy `type: relay` fixture MUST fail `mihomo -t` with relay removal error
 func TestFixturesMihomoValidation(t *testing.T) {
@@ -211,7 +211,7 @@ func TestFixturesMihomoValidation(t *testing.T) {
 		workDir, cfgPath := stageFixtureWorkDir(t, "06_legacy_relay.yaml")
 		out, err := runMihomoTestCheck(t, mihomoBin, workDir, cfgPath)
 		if err == nil {
-			t.Fatalf("expected 06_legacy_relay.yaml to fail mihomo v1.19.34 -t, but it passed:\n%s", out)
+			t.Fatalf("expected 06_legacy_relay.yaml to fail mihomo v1.19.35 -t, but it passed:\n%s", out)
 		}
 		lower := strings.ToLower(out)
 		if !strings.Contains(lower, "relay") || !strings.Contains(lower, "dialer-proxy") {
@@ -548,7 +548,7 @@ func TestFixturesKeepNativeSemantics(t *testing.T) {
 }
 
 // TestStockEngineNativeGroupOrderAndTypes exercises a live locked Mihomo
-// v1.19.34 process through stockengine.Adapter to verify the runtime
+// v1.19.35 process through stockengine.Adapter to verify the runtime
 // guarantees: YAML GroupOrder preservation, native Selector/URLTest/Fallback/
 // LoadBalance/GLOBAL behavior, DIRECT default preservation, and URLTest
 // Pin/Unpin without mutating unrelated groups.
@@ -670,7 +670,7 @@ rules:
 	if err := adapter.Select(ctx, "GLOBAL", "HK-01"); err != nil {
 		t.Fatalf("Select GLOBAL -> HK-01: %v", err)
 	}
-	// Pin and unpin native URLTest group against real Mihomo v1.19.34.
+	// Pin and unpin native URLTest group against real Mihomo v1.19.35.
 	if err := adapter.Select(ctx, "A-自动测速", "JP-01"); err != nil {
 		t.Fatalf("Pin A-自动测速 -> JP-01: %v", err)
 	}

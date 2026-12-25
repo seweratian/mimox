@@ -164,11 +164,10 @@ func TestImportToCompileEndToEnd(t *testing.T) {
 	}
 	byAddress := map[string]catalog.Config{}
 	for _, o := range outbounds {
-		vnext := listOf(asMap(asMap(o)["settings"])["vnext"])
-		byAddress[text(asMap(vnext[0])["address"])] = asMap(o)
+		byAddress[text(asMap(asMap(o)["settings"])["address"])] = asMap(o)
 	}
 	ro := byAddress["r.example.com"]
-	user := asMap(listOf(asMap(listOf(asMap(ro["settings"])["vnext"])[0])["users"])[0])
+	user := asMap(ro["settings"])
 	rs := asMap(asMap(ro["streamSettings"])["realitySettings"])
 	if user["flow"] != "xtls-rprx-vision" || user["id"] != uuid || rs["publicKey"] != reality || rs["shortId"] != "0123abcd" ||
 		rs["fingerprint"] != "chrome" || rs["serverName"] != "www.example.com" {

@@ -30,7 +30,7 @@ func fixture(t *testing.T, name string) []byte {
 }
 
 // The legacy fixture migrates to exactly the dialer-proxy form the
-// v1.19.34 -t suite already accepts, and the source is left as it was.
+// v1.19.35 -t suite already accepts, and the source is left as it was.
 func TestMigrateRelaysMatchesTheMigratedFixture(t *testing.T) {
 	source := fixture(t, "06_legacy_relay.yaml")
 	original := bytes.Clone(source)

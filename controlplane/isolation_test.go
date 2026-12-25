@@ -239,6 +239,10 @@ func allowedDirectImport(source, imported string) bool {
 		return layer != "session"
 	}
 	domain, _, _ := strings.Cut(imported, "/")
+	// Asks the pinned Xray whether it takes the outbounds policy builds.
+	if source == "policy/xray_engine_test.go" && imported == "os/exec" {
+		return true
+	}
 	if imported == "os/exec" || imported == "os/signal" || imported == "syscall" {
 		return outer || layer == "isolation_test.go"
 	}

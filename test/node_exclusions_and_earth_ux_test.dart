@@ -171,6 +171,32 @@ void main() {
       },
     );
 
+    test('Xray runs VLESS without encryption only on private servers', () {
+      NodeDraft plain(String server, [String encryption = 'none']) =>
+          NodeDraft.fromSpec({
+            'type': 'vless',
+            'server': server,
+            'port': 80,
+            'network': 'ws',
+            'encryption': encryption,
+          });
+      for (final s in ['edge.example.com', '8.8.8.8', '2606:4700::1111']) {
+        expect(plain(s).xrayOk, isFalse, reason: s);
+        expect(plain(s).recommended, 'mihomo');
+        expect(plain(s, 'mlkem768x25519plus.native.1rtt.x').xrayOk, isTrue);
+      }
+      for (final s in ['192.168.1.2', '172.20.0.1', '[fd00::1]', 'nas.lan']) {
+        expect(plain(s).xrayOk, isTrue, reason: s);
+      }
+      expect(
+        (NodeDraft()
+              ..proto = NodeProto.shadowsocks
+              ..ssCipher = 'none')
+            .xrayOk,
+        isFalse,
+      );
+    });
+
     test('Xray blockers for h2, SS plugin, AWG, low Hy2 bw', () {
       expect(
         (NodeDraft()

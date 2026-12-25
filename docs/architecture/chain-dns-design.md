@@ -24,16 +24,16 @@
 - 不恢复 Phase 1 删除的自动补 DoH（`hardenRespectRulesDNS`、`appendDoHForPlainUDP`）。
 - 不处理第 10 节列出的相关发现，它们另行立项。
 
-## 2. 依据：Mihomo v1.19.34 的实际行为
+## 2. 依据：Mihomo v1.19.35 的实际行为
 
 | 行为 | 源码 | 对设计的约束 |
 |---|---|---|
 | TCP 落地经 `dialer-proxy` 拨号时，把域名原样交给前置代理，由前置代理去解析 | `component/proxydialer/proxydialer.go` `DialContext` → `SetRemoteAddress` | 开关只影响"本地解析代理服务器地址"的路径，界面要说明这一点 |
 | UDP 拨号和部分协议在本地解析服务器地址：ss/ssr/socks5/hysteria/wireguard 的 `resolveUDPAddr`；hysteria2、tailscale、mieru、ECH 用 `ProxyServerHostResolver` | `adapter/outbound/util.go`、`hysteria2.go:302` 等 | 这些就是开关真正起作用的地方 |
-| `proxy-server-nameserver-policy` 非空而 `proxy-server-nameserver` 为空时，拒绝整份配置 | `config/config.go:1458` | 缺 `proxy-server-nameserver` 时只报告原因，不自动补 `system` |
+| `proxy-server-nameserver-policy` 非空而 `proxy-server-nameserver` 为空时，拒绝整份配置 | `config/config.go:1460` | 缺 `proxy-server-nameserver` 时只报告原因，不自动补 `system` |
 | 策略里的多个上游**并发**查询，第一个被接受的响应胜出；SERVFAIL、REFUSED 不被接受，**NXDOMAIN 会被接受**；全部失败就解析失败 | `dns/util.go:415-444` `batchExchange` | 不能把本地 DNS 放进去当"回退"，否则被污染的假答案最先返回、被采用。这是 Fail-Closed。界面文案要准确（第 5 节） |
-| 策略表是有序的（`RawDNS.ProxyServerNameserverPolicy` 为 `orderedmap`）。连续的普通域名键进同一棵域名树，树内**越具体越优先**；`geosite:`、`rule-set:` 各自成段，段与段之间按书写顺序先命中先用 | `config/config.go:246`、`:1340`；`dns/resolver.go:568` `makePolicy`、`:261` `matchPolicy` | 第 4 节第 6 步：只要有不透明键就不生成。没有不透明键时，所有键都在同一棵树里，与键的顺序无关 |
-| 上游地址的 `#` 片段按 `&`、`=` 拆分：第一个不含 `=` 的段是代理名，其余是参数 | `config/config.go:1213-1222` | 代理名含 `&`、`=` 时无法表达；用户填的上游不能自带 `#` |
+| 策略表是有序的（`RawDNS.ProxyServerNameserverPolicy` 为 `orderedmap`）。连续的普通域名键进同一棵域名树，树内**越具体越优先**；`geosite:`、`rule-set:` 各自成段，段与段之间按书写顺序先命中先用 | `config/config.go:248`、`:1342`；`dns/resolver.go:575` `makePolicy`、`:261` `matchPolicy` | 第 4 节第 6 步：只要有不透明键就不生成。没有不透明键时，所有键都在同一棵树里，与键的顺序无关 |
+| 上游地址的 `#` 片段按 `&`、`=` 拆分：第一个不含 `=` 的段是代理名，其余是参数 | `config/config.go:1215-1224` | 代理名含 `&`、`=` 时无法表达；用户填的上游不能自带 `#` |
 | DoH 的证书默认完整校验。参数 `name-cert-verify=<名字>` 改为用这个名字校验证书链和主机名，**仍是完整校验**，不是跳过；`skip-cert-verify=true` 才跳过 | `dns/doh.go:94-97`、`:400-409`；`component/ca/config.go:106-120` | 自定义上游可以表达"按 IP 连接、按域名校验证书"；编译器永远不写 `skip-cert-verify` |
 | DoH 请求时整体替换 URL 的查询串（`RawQuery = "dns=..."`） | `dns/doh.go:218` | 用户填的查询串不会生效，直接拒绝 |
 
@@ -191,7 +191,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
    | 位置 | 何时会去查询 |
    |---|---|
    | 顶层 `ech-opts`（`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`、`tuic`、`anytls` 等） | 动态 ECH 时 |
-   | `ss` 的 `plugin: v2ray-plugin` 或 `plugin: gost-plugin` 下的 `plugin-opts.ech-opts`（`adapter/outbound/shadowsocks.go:351-394`） | 仅当 `plugin-opts.tls: true` 且为动态 ECH；`tls` 关闭时不初始化 ECH，没有这项依赖 |
+   | `ss` 的 `plugin: v2ray-plugin` 或 `plugin: gost-plugin` 下的 `plugin-opts.ech-opts`（`adapter/outbound/shadowsocks.go:351-395`） | 仅当 `plugin-opts.tls: true` 且为动态 ECH；`tls` 关闭时不初始化 ECH，没有这项依赖 |
    | `vless` 的 `xhttp-opts.download-settings.ech-opts`（`vless.go:737`） | 仅当 `network: xhttp`、下载连接的有效 TLS 为真（`download-settings.tls`，没写时继承顶层 `tls`，`vless.go:727`），且为动态 ECH。有效 TLS 为假时不做 TLS，也就不查询 ECH |
 
    静态 `config` 存在、或 `enable` 不为 `true` 时，没有这项依赖，照常按 `server` 分析。
@@ -202,7 +202,7 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
 
    **兜底：** 白名单协议的配置里，在上面列出的位置之外，任何一层出现 `ech-opts` 或 `server` 键，都算「无法分析」。检查按路径进行（例如 `xhttp-opts.download-settings.server`、`plugin-opts.ech-opts`），先匹配上表的已知路径，再看剩下的路径，不做全文字符串搜索。这样 Mihomo 现有或以后新增的嵌套位置不会被当成"没有依赖"漏过。
 
-   白名单内协议的已知额外解析只有上面几项（各位置的动态 ECH、VLESS 的下载服务器、Realm）。依据：Mihomo v1.19.34 中所有调用 `ProxyServerHostResolver` 的出站是 `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`）。**每次升级 Mihomo 都要重新列一遍这些调用者**，写进[原版内核契约](upstream-engines.md)的升级检查清单（实施第 6 步）。
+   白名单内协议的已知额外解析只有上面几项（各位置的动态 ECH、VLESS 的下载服务器、Realm）。依据：Mihomo v1.19.35 中所有调用 `ProxyServerHostResolver` 的出站是 `easytier`、`ech`、`hysteria2`（含 Realm）、`mieru`、`tailscale`，以及通用的 `util.go`、`component/dialer`（只解析 `server`）。**每次升级 Mihomo 都要重新列一遍这些调用者**，写进[原版内核契约](upstream-engines.md)的升级检查清单（实施第 6 步）。
 2. **按域名聚合**，键是域名，值是 `{前置名, 上游列表, 开启的节点名}`。
 3. **同一域名的冲突：**
 
@@ -225,13 +225,13 @@ compose（EffectiveSpec：只采信 user_patch 里的 x-mimox-chain-dns）
    - **解析依赖：** 只查"闭包里的节点要解析 D"还不够，还要看闭包里节点的服务器域名**由谁解析**，那个解析器可能又经代理依赖 D，或依赖一个本身就解析不出来的环。按下面的规则建一张依赖图：
      - **图的点**有两类：需要解析的**服务器域名**，和需要解析的 **DNS 上游域名**（上游 URL 的主机是域名时）。
      - **服务器域名 X 由谁解析：** 取 `proxy-server-nameserver-policy` 里**所有**能匹配 X 的普通键（包括待生成的项）的上游**合起来**；一个都不匹配就用 `proxy-server-nameserver`。Mihomo 的域名树在多个键同时命中时只用一个（精确优先，其次 `*`，再次 `.`；`+.` 展开为域名本身和 `.` 后缀，`component/trie/domain.go`），这里不去模拟它，而是把所有命中项都算作可能的路径：只会多拦，不会漏检。`controlplane` 不依赖 Mihomo 的 Go 模块，也不为此复制它的匹配代码。走到这一步时，第 6 步已保证已有策略里没有不透明键，所以"哪些键命中"可以静态判断。
-     - **DNS 上游域名由谁解析：** 由 `default-nameserver` 解析。Mihomo 要求 `default-nameserver` 的主机是 IP（`config/config.go:1473-1486`），但**允许 `#代理名`**：它经 `parseNameServer` 解析（`:1470`），默认解析器建立连接时按代理名找代理（`dns/util.go:116-138` → `tunnel/dns_dialer.go`）。我们生成的上游都是 IP，不经过这一步；已有策略或 `proxy-server-nameserver` 里用域名写的上游会经过。
+     - **DNS 上游域名由谁解析：** 由 `default-nameserver` 解析。Mihomo 要求 `default-nameserver` 的主机是 IP（`config/config.go:1475-1488`），但**允许 `#代理名`**：它经 `parseNameServer` 解析（`:1472`），默认解析器建立连接时按代理名找代理（`dns/util.go:116-138` → `tunnel/dns_dialer.go`）。我们生成的上游都是 IP，不经过这一步；已有策略或 `proxy-server-nameserver` 里用域名写的上游会经过。
      - **解析器的边：** 一个解析器（一组上游）的每个上游：
        - 带 `#代理名`：求这个代理的前置闭包（同上面 1–5），闭包里每个节点的服务器域名都是依赖；
        - 带 `#RULES`：走哪个代理由分流规则决定，**无法静态判断**；
        - 主机是域名：这个上游域名是依赖（由 `default-nameserver` 解析，见上）；
        - 不带代理、代理是内置项（DIRECT 等）：没有边；
-       - **上游写法只认白名单：** `udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀的地址，以及 `system`、`dhcp://`、`rcode://`（后两者不经代理，`rcode` 只合成回答，都没有边）。`easytier://`、`et://`、`tailscale://`、`ts://`（Mihomo 对这几种写法的别名，`config/config.go:1251-1262`）和其他任何写法都算**无法静态判断**。
+       - **上游写法只认白名单：** `udp://`、`tcp://`、`tls://`、`https://`、`quic://`、不带前缀的地址，以及 `system`、`dhcp://`、`rcode://`（后两者不经代理，`rcode` 只合成回答，都没有边）。`easytier://`、`et://`、`tailscale://`、`ts://`（Mihomo 对这几种写法的别名，`config/config.go:1253-1264`）和其他任何写法都算**无法静态判断**。
      - **前置自己的服务器：** D 的前置闭包里节点的服务器域名，同样是 D 的依赖。
      - **判定：** 从每个待生成域名 D 出发，沿依赖走遍能到达的所有点：
        - 走到 D 自己，或走到**任何**环（包括用户原有配置里本来就有、不经过 D 的环，例如 D → E → F → E）：D **不生成**，提示"解析依赖成环"并列出路径和环；

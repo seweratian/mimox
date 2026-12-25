@@ -8,6 +8,9 @@ import "fmt"
 func (e EngineIssue) Explain(node string) string {
 	var description, backend, action string
 	switch {
+	case e.Refused():
+		description = fmt.Sprintf("节点「%s」只能由 Xray 运行，但%s，已跳过", node, *e.Field)
+		backend, action = "无", "换用其他节点，或请服务商为它开启 TLS"
 	case e.Code == "no_runnable_backend":
 		description = fmt.Sprintf("节点「%s」既没有 mihomo 配置也没有 Xray 出站，没有后端能运行它", node)
 		backend, action = "无", "删除这个节点后重新导入"

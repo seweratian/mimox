@@ -305,7 +305,7 @@ func TestPatchAndXrayOutboundBoundaries(t *testing.T) {
 	var created createdNode
 	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": realityNode()}, http.StatusCreated, &created)
 	derived := nodeOf(t, s, created.NodeID).XrayOutbound
-	derived["mux"] = map[string]any{"enabled": false}
+	derived["streamSettings"].(map[string]any)["sockopt"] = map[string]any{"tcpNoDelay": true}
 	call(t, s, http.MethodPost, "/v1/library/node", map[string]any{"mihomoSpec": realityNode(), "xrayOutbound": derived}, http.StatusCreated, nil)
 	settings := derived["settings"].(map[string]any)
 	user := settings["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)

@@ -369,7 +369,7 @@
           ]
         }
       },
-      "planId": "1de4a981c7d326e4d0740fd26b68b1be1bb62c8fa5e92309677d7616f9120a98",
+      "planId": "5f54fd14ae0276a871158e8d93c77d31aa4e73e1beef032b0651b00d8fba5a23",
       "rules": [
         "DOMAIN,first.invalid,DIRECT",
         "RULE-SET,local,Main",

@@ -98,7 +98,7 @@ func readIdentities(ctx context.Context, tx *sql.Tx, profileID int64) ([]StoredI
 }
 
 // BuiltinProxy reports whether name is one of the outbounds mihomo
-// v1.19.34 registers before any proxy or group (config.parseProxies).
+// v1.19.35 registers before any proxy or group (config.parseProxies).
 func BuiltinProxy(name string) bool {
 	switch name {
 	case "DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE":

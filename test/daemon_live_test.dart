@@ -85,7 +85,7 @@ void main() {
       expect(preview.nodeIds['A'], node.id);
       expect((await api.locateNode(node.id)).country, '');
       expect(await api.dnsStatus(nodeId: node.id), 'not_applicable');
-      expect((await api.versions()).pins['mihomo'], 'v1.19.34');
+      expect((await api.versions()).pins['mihomo'], 'v1.19.35');
       expect((await api.geoStatus()).files, hasLength(2));
       expect((await api.diagnostics()).take(4), [80, 75, 3, 4]);
       expect(await api.rawConfig(profile.id), isNot(contains('127.0.0.1')));

@@ -13,7 +13,9 @@ $ErrorActionPreference = 'Stop'
 $dir = $PSScriptRoot
 $root = Join-Path $dir '../..'
 $pkg = 'github.com/xtls/xray-core/main'
-$ld = '-s -w -buildid='
+# Xray's Android interface lookup (wlynxg/anet) links to net.zoneCache;
+# upstream's own Android build passes the same flag.
+$ld = '-s -w -buildid= -checklinkname=0'
 
 Push-Location $dir
 try {

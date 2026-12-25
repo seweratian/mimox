@@ -149,18 +149,10 @@
             {
               "protocol": "vless",
               "settings": {
-                "vnext": [
-                  {
-                    "address": "xray.invalid",
-                    "port": 443,
-                    "users": [
-                      {
-                        "encryption": "none",
-                        "id": "00000000-0000-0000-0000-000000000001"
-                      }
-                    ]
-                  }
-                ]
+                "address": "xray.invalid",
+                "encryption": "none",
+                "id": "00000000-0000-0000-0000-000000000001",
+                "port": 443
               },
               "streamSettings": {
                 "network": "xhttp",
@@ -350,18 +342,10 @@
             {
               "protocol": "vless",
               "settings": {
-                "vnext": [
-                  {
-                    "address": "xray.invalid",
-                    "port": 443,
-                    "users": [
-                      {
-                        "encryption": "none",
-                        "id": "00000000-0000-0000-0000-000000000001"
-                      }
-                    ]
-                  }
-                ]
+                "address": "xray.invalid",
+                "encryption": "none",
+                "id": "00000000-0000-0000-0000-000000000001",
+                "port": 443
               },
               "streamSettings": {
                 "network": "xhttp",
@@ -383,7 +367,7 @@
           }
         }
       },
-      "planId": "b63b6fee3740b7a3639d9b8e1df3f63d6c12aca3b18ef4ee9abc024af7c12c32",
+      "planId": "14b333b45bf7650a4c6ec8629bdb88e122610b912ee2e4650aada3dc92f68738",
       "rules": [
         "MATCH,Main"
       ],

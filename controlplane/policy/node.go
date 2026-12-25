@@ -75,10 +75,14 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 	if spec["skip-cert-verify"] == true && textValue(spec["fingerprint"]) == "" {
 		return nil, "Xray 已不支持跳过证书验证（skip-cert-verify），可以改填证书指纹"
 	}
-	if out := rebuildOutbound(spec); out != nil {
-		return out, ""
+	out := rebuildOutbound(spec)
+	if out == nil {
+		return nil, "Xray 不能表达这个节点当前的参数"
 	}
-	return nil, "Xray 不能表达这个节点当前的参数"
+	if reason := xrayRefusal(out); reason != "" {
+		return nil, reason
+	}
+	return out, ""
 }
 
 // xrayExtensions are the outbound paths an Xray outbound given by hand may
@@ -90,7 +94,7 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 // everything under the path. Socket options are listed one by one, so
 // dialerProxy, mark, interface, tproxy and the like are refused.
 var xrayExtensions = map[string]string{
-	"mux": "tree", "streamSettings.xhttpSettings.extra": "tree", "streamSettings.xhttpSettings.mode": "text",
+	"streamSettings.xhttpSettings.extra": "tree", "streamSettings.xhttpSettings.mode": "text",
 	"streamSettings.realitySettings.spiderX": "text", "settings.vnext.*.users.*.level": "int", "settings.servers.*.level": "int",
 	"settings.noKernelTun":               "bool",
 	"streamSettings.sockopt.tcpFastOpen": "boolint", "streamSettings.sockopt.tcpNoDelay": "bool", "streamSettings.sockopt.tcpMptcp": "bool",
@@ -272,7 +276,13 @@ func ResyncNode(e NodeEdit) (catalog.Config, string, error) {
 			xray, reason = XrayFor(after)
 		}
 	}
+	// An outbound the pinned Xray refuses is left to mihomo. A node with
+	// Xray alone keeps it: its edits change nothing Xray reads.
 	runsOnXray := xray != nil
+	if e.MihomoSpec != nil && runsOnXray {
+		reason = xrayRefusal(xray)
+		runsOnXray = reason == ""
+	}
 	if e.MihomoSpec != nil && xray == nil {
 		var derived catalog.Config
 		derived, reason = XrayFor(mergePatch(e.MihomoSpec, e.NewPatch))
