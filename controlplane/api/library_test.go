@@ -157,7 +157,7 @@ func TestLibraryPicksOwnNodesAndSoloNodeCompile(t *testing.T) {
 // A node picked in the library is saved as the exit of the whole library,
 // also while one own node runs alone and through nested groups.
 func TestSetExitSavesThePathThroughTheLibrary(t *testing.T) {
-	s, _ := openPersistenceServer(t)
+	s, store := openPersistenceServer(t)
 	var sub libraryProfile
 	call(t, s, http.MethodPost, "/v1/profiles/import", map[string]any{"name": "Airport", "content": []byte(`
 proxies: [{name: SubA, type: ss, server: a.invalid, port: 443, cipher: aes-128-gcm, password: synthetic}]
@@ -193,7 +193,16 @@ rules: ["MATCH,Main"]
 	if preview(); len(plan.Nodes) != 1 || plan.PrimaryGroup == "Main" || plan.Selections[plan.PrimaryGroup].Member != "Own1" {
 		t.Fatalf("alone: %+v", plan)
 	}
+	honors := func(want bool) {
+		t.Helper()
+		cand, err := s.settings.Plan(t.Context(), store, int64(lib))
+		if err != nil || cand.HonorsBinding != want {
+			t.Fatalf("a bound group counts: %v, want %v (%v)", cand.HonorsBinding, want, err)
+		}
+	}
+	honors(false)
 	call(t, s, http.MethodPut, "/v1/settings", map[string]any{"ownNodeRules": "library"}, http.StatusOK, nil)
+	honors(true)
 	if preview(); len(plan.Nodes) != 1 || plan.PrimaryGroup != "Main" || plan.Selections["Region"].Member != "Own1" {
 		t.Fatalf("alone on the library's rules: %+v", plan)
 	}

@@ -666,8 +666,8 @@ func (h validatingHost) Validate(context.Context, StartRequest) error { return h
 func TestValidateFailureIsASanitizedEngineCheckError(t *testing.T) {
 	for _, c := range []struct{ message, engine, category, secret string }{
 		{"proxy 1: trojan: password: tr0jan-secret, sni: a.example", "mihomo", "proxy[1]", "tr0jan-secret"},
-		{`parse proxy provider P error: Get "https://sub.example.com/s?token=9f8e7d6c": EOF`, "mihomo", "unknown", "9f8e7d6c"},
-		{"xray: infra/conf: id 1b671a64-40d5-491e-99b0-da01ff1f3341 invalid", "Xray", "unknown", "1b671a64-40d5-491e-99b0-da01ff1f3341"},
+		{`parse proxy provider P error: Get "https://sub.example.com/s?token=9f8e7d6c": EOF`, "mihomo", "rejected", "9f8e7d6c"},
+		{"xray: infra/conf: id 1b671a64-40d5-491e-99b0-da01ff1f3341 invalid", "Xray", "rejected", "1b671a64-40d5-491e-99b0-da01ff1f3341"},
 	} {
 		a, _ := testAdapter(t, newFakeHost())
 		a.bridge = validatingHost{newFakeHost(), &HostError{Code: "ValidateFailed", Message: c.message}}
@@ -1231,7 +1231,6 @@ func TestStandaloneProbeStartsXray(t *testing.T) {
 func TestPrepareNeverAutoWritesGlobalSelection(t *testing.T) {
 	a, _ := testAdapter(t, newFakeHost())
 	cand := testCandidate(t)
-	cand.PrimaryGroup = "Main"
 	d, err := a.Prepare(t.Context(), cand)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)

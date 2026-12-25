@@ -136,8 +136,8 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cand.PrimaryGroup != "B-漏网之鱼" {
-		t.Fatalf("automatic candidate PrimaryGroup = %q, want B-漏网之鱼", cand.PrimaryGroup)
+	if cand.AutoGroup != "B-漏网之鱼" || !cand.HonorsBinding {
+		t.Fatalf("candidate control group = %q (%v), want B-漏网之鱼 (true)", cand.AutoGroup, cand.HonorsBinding)
 	}
 	if !reflect.DeepEqual(cand.GroupOrder, wantOrder) {
 		t.Fatalf("candidate GroupOrder = %v, want %v", cand.GroupOrder, wantOrder)
@@ -159,8 +159,8 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cand.PrimaryGroup != "Z-手动切换" {
-		t.Fatalf("bound candidate PrimaryGroup = %q, want Z-手动切换", cand.PrimaryGroup)
+	if cand.AutoGroup != "B-漏网之鱼" {
+		t.Fatalf("a binding changed the automatic group to %q", cand.AutoGroup)
 	}
 
 	// 3. Tri-state: omitting primaryGroup on profile update preserves the bound value.
@@ -215,13 +215,6 @@ rules:
 	if prev.Primary != "" || prev.PrimaryGroup != "Z-手动切换" || prev.PrimaryGroupStatus != compiler.PrimaryGroupMissing {
 		t.Fatalf("missing preview = (primary=%q, primaryGroup=%q, status=%q)", prev.Primary, prev.PrimaryGroup, prev.PrimaryGroupStatus)
 	}
-	cand, err = s.settings.Plan(t.Context(), store, int64(created.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cand.PrimaryGroup != "" {
-		t.Fatalf("missing primaryGroup must not be passed to Candidate: got %q", cand.PrimaryGroup)
-	}
 
 	// 7. Subscription refresh changes bound group type to url-test -> DB preserves value, status becomes "invalid_type".
 	if _, err := store.RefreshSubscription(t.Context(), int64(created.ID), catalogtest.Content(v3InvalidTypeYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
@@ -233,13 +226,6 @@ rules:
 	prev = readPreview()
 	if prev.Primary != "" || prev.PrimaryGroup != "Z-手动切换" || prev.PrimaryGroupStatus != compiler.PrimaryGroupInvalidType {
 		t.Fatalf("invalid_type preview = (primary=%q, primaryGroup=%q, status=%q)", prev.Primary, prev.PrimaryGroup, prev.PrimaryGroupStatus)
-	}
-	cand, err = s.settings.Plan(t.Context(), store, int64(created.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cand.PrimaryGroup != "" {
-		t.Fatalf("invalid_type primaryGroup must not be passed to Candidate: got %q", cand.PrimaryGroup)
 	}
 
 	// 8. Failed subscription refresh (invalid YAML) preserves DB primary_group unchanged.

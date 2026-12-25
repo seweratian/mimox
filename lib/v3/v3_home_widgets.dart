@@ -537,14 +537,7 @@ Future<void> showV3NodePicker(
           final directMembers = g.options;
           final probeTargets = [
             for (final mem in directMembers)
-              if (c.groupNamed(mem) == null &&
-                  !const {
-                    'DIRECT',
-                    'REJECT',
-                    'REJECT-DROP',
-                    'PASS',
-                    'COMPATIBLE',
-                  }.contains(mem))
+              if (c.groupNamed(mem) == null && !builtinProxies.contains(mem))
                 mem,
           ];
           final modeTag = c.isLiveGroups ? tr('运行中') : tr('离线预览');
@@ -659,13 +652,7 @@ Future<void> showV3NodePicker(
                       itemBuilder: (context, i) {
                         final mem = directMembers[i];
                         final sub = c.groupNamed(mem);
-                        final isBuiltin = const {
-                          'DIRECT',
-                          'REJECT',
-                          'REJECT-DROP',
-                          'PASS',
-                          'COMPATIBLE',
-                        }.contains(mem);
+                        final isBuiltin = builtinProxies.contains(mem);
                         final sel = !g.isLoadBalance && mem == g.current;
                         final canTap = c.canSelectDirectMember(g.name, mem);
                         return ListTile(

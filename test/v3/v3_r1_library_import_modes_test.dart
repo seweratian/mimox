@@ -515,11 +515,20 @@ class _PolicyFixture extends _Api implements V3PolicyApi {
 }
 
 void main() {
+  test('a preview keeps what the compiler left out', () {
+    final p = V3Preview.fromJson({
+      'profileId': '1',
+      'catalogEpoch': '1',
+      'planId': 'p',
+      'warnings': [
+        {'layer': '覆写', 'message': '策略组「X」不存在'},
+      ],
+    });
+    expect(p.warnings, ['覆写：策略组「X」不存在']);
+  });
   test('desktop preflight timeout has an actionable message', () {
     expect(
-      v3ErrorText(
-        'DeployFailed: mihomo configuration check: context deadline exceeded',
-      ),
+      v3ErrorText('DeployFailed (check-timeout): context deadline exceeded'),
       tr('配置检查超时，请检查地理数据库和远程规则集能否下载。'),
     );
   });
@@ -1294,27 +1303,25 @@ void main() {
     'deployment messages distinguish engine rejection and selection errors',
     () {
       expect(
-        v3ErrorText(
-          'DeployFailed: mihomo configuration check: proxy[2]: exit status 1',
-        ),
+        v3ErrorText('DeployFailed (proxy[2]): exit status 1'),
         tr('Mihomo 校验失败，请检查第 {0} 项{1}。', [3, tr('节点')]),
       );
       expect(
-        v3ErrorText(
-          'DeployFailed: mihomo configuration check: relay-unsupported: proxy group[0]: relay type was removed',
-        ),
+        v3ErrorText('DeployFailed (relay-unsupported): proxy group[0]'),
         tr('配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。'),
       );
       expect(
-        v3ErrorText(
-          'DeployFailed: mihomo configuration check: dns-config: if DNS configuration is turned on, NameServer cannot be empty',
-        ),
+        v3ErrorText('DeployFailed (dns-config): NameServer cannot be empty'),
         tr('DNS 配置无效，请检查订阅或覆写中的 dns 设置。'),
       );
       expect(
-        v3ErrorText('DeployFailed: restore captured selection: failed'),
+        v3ErrorText('DeployFailed (selection-lost): failed'),
         tr('无法恢复节点选择，请检查策略组中是否仍有该节点。'),
       );
+      // An older router names no reason, a newer one may name an unknown one.
+      for (final e in ['DeployFailed: port', 'DeployFailed (new-one): port']) {
+        expect(v3ErrorText(e), tr('内核部署失败，请检查内核文件、端口和目录权限。'));
+      }
     },
   );
 

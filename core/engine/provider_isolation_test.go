@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -87,8 +88,8 @@ func TestOldProvidersNeverPolluteTheNextDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer Stop()
-	var emitted []P.RuleProvider
-	closer := T.Tunnel.RuleUpdateCallback().Register(func(p P.RuleProvider) { emitted = append(emitted, p) })
+	emitted := make(chan string, 8) // mihomo calls back on a new goroutine
+	closer := T.Tunnel.RuleUpdateCallback().Register(func(p P.RuleProvider) { emitted <- p.Name() })
 	defer closer.Close()
 
 	// Downloads of the old deployment that finished late.
@@ -107,8 +108,13 @@ func TestOldProvidersNeverPolluteTheNextDeployment(t *testing.T) {
 	}
 	// The old instance still announces its own update (mihomo emits its
 	// inner provider); nothing above changed because of it.
-	if len(emitted) != 1 || emitted[0].Name() != "rp" {
-		t.Fatalf("callback subscribers saw %d updates", len(emitted))
+	select {
+	case name := <-emitted:
+		if name != "rp" {
+			t.Fatalf("callback subscribers saw %q", name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("callback subscribers saw no update")
 	}
 	// Each profile's cache holds only its own downloads.
 	newCache, _ := os.ReadFile(filepath.Join(home, "providers", "2", "a", "rule", "rp.yaml"))

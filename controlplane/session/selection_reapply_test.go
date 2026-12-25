@@ -15,9 +15,9 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 		planSeq++
 		id := []string{"A", "B", "C"}[planSeq-1]
 		return Candidate{
-			PlanID:       id,
-			PrimaryGroup: "Main",
-			Selections:   nextSelections,
+			PlanID:     id,
+			AutoGroup:  "Main",
+			Selections: nextSelections,
 		}, nil
 	}
 	epoch := func(context.Context) (int64, error) { return 1, nil }

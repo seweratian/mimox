@@ -363,20 +363,20 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return session.Candidate{}, err
 		}
-		return session.Candidate{}, errors.New("unable to compile profile")
+		return session.Candidate{}, session.Because(session.ReasonPlanRejected, errors.New("unable to compile profile"))
 	}
 	if compiled.Error != nil || compiled.PlanID == nil {
-		return session.Candidate{}, errors.New("profile could not produce a usable plan")
+		return session.Candidate{}, session.Because(session.ReasonPlanRejected, errors.New("profile could not produce a usable plan"))
 	}
 	if p.inbounds.User != "" && p.inbounds.Address == "" {
 		ips := lanAddresses()
 		if len(ips) != 1 {
-			return session.Candidate{}, errors.New("choose a private IPv4 address for LAN sharing")
+			return session.Candidate{}, session.Because(session.ReasonLANAddress, errors.New("choose a private IPv4 address for LAN sharing"))
 		}
 		p.inbounds.Address = ips[0]
 	}
 	return session.Candidate{
-		PrimaryGroup: compiled.ControlGroup(), GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
+		AutoGroup: compiled.AutoGroup, HonorsBinding: compiled.HonorsBinding, GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,
 		Plan: compiled.Plan, Bindings: compiled.Bindings, Unbound: compiled.Unbound, Selections: intents(compiled.Selections),
 		ProfileID: profileID, Identity: identity(compiled), Warnings: staleWarnings(compiled.StaleSelections),
 	}, nil

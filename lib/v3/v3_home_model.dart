@@ -14,9 +14,6 @@ import '../l10n/l10n.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 
-/// mihomo's own outbounds: never shown as proxy nodes on the globe.
-const _builtin = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'};
-
 extension V3Home on V3Controller {
   /// Connected and serving (the system proxy may still be degraded).
   bool get running => serving;
@@ -179,7 +176,7 @@ extension V3Home on V3Controller {
       if (!seen.add(name)) return;
       final group = byName[name];
       if (group == null) {
-        if (!_builtin.contains(name)) out.add(name);
+        if (!builtinProxies.contains(name)) out.add(name);
       } else if (balanced || !group.isLoadBalance) {
         group.options.forEach(walk);
       }

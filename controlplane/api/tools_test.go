@@ -61,10 +61,10 @@ rules:
 `
 
 func TestDiagnosticFailureAllowlist(t *testing.T) {
-	for _, reason := range []string{"proxy[12]", "dns-config", "relay-unsupported", "unknown"} {
-		f := session.Fault{Code: "DeployFailed", Stage: "preflight", Message: "mihomo configuration check: " + reason + ": secret"}
+	for _, reason := range []string{"proxy[12]", "dns-config", "relay-unsupported", session.ReasonPortInUse} {
+		f := session.Fault{Code: "DeployFailed", Stage: "preflight", Message: "secret", Reason: reason}
 		d := diagnosticFailure(&f)
-		if d["engine"] != "mihomo" || d["reason"] != reason || d["stage"] != "preflight" || len(d) != 4 {
+		if d["reason"] != reason || d["stage"] != "preflight" || len(d) != 3 {
 			t.Fatal(d)
 		}
 	}

@@ -96,24 +96,29 @@ type StaleSelection struct {
 type Result struct {
 	PrimaryGroup       string
 	PrimaryGroupStatus string
-	PlanID             *string
-	Plan               catalog.Config
-	Bindings           catalog.Config
-	Unbound            []string
-	Config             catalog.Config
-	Layer              *string
-	Error              *string
-	Nodes              []string
-	Groups             []string
-	Rules              []string
-	Selections         map[string]SelectionIntent
-	StaleSelections    []StaleSelection
-	Warnings           []catalog.Issue
-	EngineIssues       []policy.EngineIssue
-	ChainDNS           []ChainDNSEntry // what each chain DNS setting produced
-	NameByNodeID       map[int64]string
-	NodeIDByName       map[string]int64
-	XrayRunIDs         []int64
+	// AutoGroup is the control group while the profile binds none. HonorsBinding
+	// reports whether a binding counts: a lone node under its own rules has
+	// no use for it.
+	AutoGroup       string
+	HonorsBinding   bool
+	PlanID          *string
+	Plan            catalog.Config
+	Bindings        catalog.Config
+	Unbound         []string
+	Config          catalog.Config
+	Layer           *string
+	Error           *string
+	Nodes           []string
+	Groups          []string
+	Rules           []string
+	Selections      map[string]SelectionIntent
+	StaleSelections []StaleSelection
+	Warnings        []catalog.Issue
+	EngineIssues    []policy.EngineIssue
+	ChainDNS        []ChainDNSEntry // what each chain DNS setting produced
+	NameByNodeID    map[int64]string
+	NodeIDByName    map[string]int64
+	XrayRunIDs      []int64
 }
 
 type genNode struct {
@@ -149,7 +154,8 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		m.Advanced = catalog.Config{}
 	}
 	solo := soloNode(snapshot)
-	if solo != nil && options.SoloRules != SoloRulesLibrary {
+	ownRules := solo != nil && options.SoloRules != SoloRulesLibrary
+	if ownRules {
 		rules := cmp.Or(options.SoloRules, defaultTemplate)
 		snapshot.Profile.RuleSource, snapshot.Profile.PrimaryGroup = &rules, nil
 	}
@@ -210,6 +216,8 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	r.Nodes = slices.DeleteFunc(objectNames(bound["proxies"]), func(name string) bool { return g.fronts[name] })
 	r.Groups = objectNames(bound["proxy-groups"])
 	r.Rules = stringsOf(bound["rules"])
+	r.AutoGroup, _ = resolvePrimaryGroup(nil, in.libraryTemplate, r.Config)
+	r.HonorsBinding = !ownRules
 	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.libraryTemplate, r.Config)
 	g.resolveSelections(snapshot.Selections)
 	if solo != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 const (
@@ -147,7 +148,7 @@ func check(ctx context.Context, engine, version, command, workDir string, args .
 		}
 		return nil
 	case <-ctx.Done():
-		return errors.Join(fmt.Errorf("%s configuration check: %w", engine, ctx.Err()), c.stop(ctx))
+		return errors.Join(session.Because(session.ReasonCheckTimeout, fmt.Errorf("%s configuration check: %w", engine, ctx.Err())), c.stop(ctx))
 	}
 }
 

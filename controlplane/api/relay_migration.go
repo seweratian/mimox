@@ -94,7 +94,7 @@ func (s *Server) saveRelayMigration(w http.ResponseWriter, r *http.Request) {
 		}
 		var check *session.EngineCheckError
 		if errors.As(err, &check) {
-			fail(w, http.StatusUnprocessableEntity, "EngineCheckFailed", check.Error())
+			respond(w, http.StatusUnprocessableEntity, Error{Code: "EngineCheckFailed", Message: check.Error(), Reason: check.Category})
 			return
 		}
 		transportError(w, err)

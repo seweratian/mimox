@@ -81,6 +81,7 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	dep.ProfileID = int64(req.Payload.ProfileID)
 	dep.Selections = maps.Clone(candidate.Selections)
 	dep.GroupOrder = slices.Clone(candidate.GroupOrder)
+	dep.AutoGroup, dep.HonorsBinding = candidate.AutoGroup, candidate.HonorsBinding
 	dep.CompileWarnings = cloneWarnings(candidate.Warnings)
 	dep.Identity = candidate.Identity
 	if err := c.recordDesired(op, dep); err != nil {
@@ -225,7 +226,7 @@ func (c *Coordinator) confirmChanged(ctx context.Context, dep *Deployment, chang
 			continue
 		}
 		if changed == nil || slices.Contains(changed, group) {
-			return nil, fmt.Errorf("selection for group %q was not confirmed", group)
+			return nil, Because(ReasonSelectionLost, fmt.Errorf("selection for group %q was not confirmed", group))
 		}
 		actual.SelectionWarnings = append(withoutGroup(actual.SelectionWarnings, group), intent.Warning(group, "SelectionStale", drift(g, intent)))
 	}

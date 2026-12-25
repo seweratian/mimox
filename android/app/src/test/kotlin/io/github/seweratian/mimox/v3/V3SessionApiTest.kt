@@ -59,11 +59,10 @@ class V3SessionApiTest {
     }
 
     @Test
-    fun thePrimaryGroupIsTheFirstSelectorWithNodes() {
+    fun thePrimaryGroupIsTheOneTheDaemonNames() {
         val t = FakeTransport { _, _, _ ->
-            200 to """{"groups":[
-                {"name":"Auto","type":"URLTest","current":"a","options":["a","b"]},
-                {"name":"Empty","type":"Selector","current":"","options":[]},
+            200 to """{"primary":"节点选择","groups":[
+                {"name":"First","type":"Selector","current":"a","options":["a","b"]},
                 {"name":"节点选择","type":"Selector","current":"香港","options":["香港","日本","美国"]}]}"""
         }
         val g = V3SessionApi(t).primaryGroup()!!
@@ -71,7 +70,7 @@ class V3SessionApiTest {
         assertEquals("日本", g.step(1))
         assertEquals("美国", g.step(-1))
         assertEquals("香港", g.copy(current = "gone").step(1))
-        assertNull(V3SessionApi(FakeTransport { _, _, _ -> 200 to """{"groups":[]}""" }).primaryGroup())
+        assertNull(V3SessionApi(FakeTransport { _, _, _ -> 200 to """{"primary":"","groups":[]}""" }).primaryGroup())
     }
 
     @Test
