@@ -29,7 +29,7 @@ func newFakeCaptureAdapter() *fakeCaptureAdapter {
 }
 
 func (f *fakeCaptureAdapter) Capabilities() Capabilities {
-	return Capabilities{SystemProxySupported: f.supported}
+	return Capabilities{CaptureSupported: f.supported}
 }
 
 func (f *fakeCaptureAdapter) Observe(_ context.Context, deployment *Deployment, requested bool) (ResourceFact, error) {
@@ -156,19 +156,19 @@ func TestCaptureStartAndSwitchUpdatePortWithoutLosingOriginalRequest(t *testing.
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	enabled := true
-	start := captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &enabled})
-	if got := execute(t, c, start); got.Status != Succeeded || got.Active == nil || got.Resources.SystemProxy.Owner != OwnerMimoX {
+	start := captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &enabled})
+	if got := execute(t, c, start); got.Status != Succeeded || got.Active == nil || got.Resources.Capture.Owner != OwnerMimoX {
 		t.Fatalf("system proxy start failed: %+v", got)
 	}
 	switched := captureCommand("switch", "switch", 1, Payload{ProfileID: 2})
-	if got := execute(t, c, switched); got.Status != Succeeded || got.Active == nil || got.Active.ID != "B" || got.Resources.SystemProxy.Target != "127.0.0.1:11002" {
+	if got := execute(t, c, switched); got.Status != Succeeded || got.Active == nil || got.Active.ID != "B" || got.Resources.Capture.Target != "127.0.0.1:11002" {
 		t.Fatalf("switch did not retarget system proxy: %+v", got)
 	}
 	if got := capture.ports(); !reflect.DeepEqual(got, []int{11001, 11002}) {
 		t.Fatalf("applied ports = %v", got)
 	}
 	snapshot, err := c.Inspect(t.Context())
-	if err != nil || snapshot.Status != Active || !snapshot.Resources.SystemProxy.Requested {
+	if err != nil || snapshot.Status != Active || !snapshot.Resources.Capture.Requested {
 		t.Fatalf("inspect after switch = %+v, %v", snapshot, err)
 	}
 }
@@ -179,7 +179,7 @@ func TestCaptureFailureKeepsHealthyEngineInDegraded(t *testing.T) {
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	enabled := true
-	got := execute(t, c, captureCommand("start", "denied", 0, Payload{ProfileID: 1, SystemProxy: &enabled}))
+	got := execute(t, c, captureCommand("start", "denied", 0, Payload{ProfileID: 1, Capture: &enabled}))
 	snapshot, err := c.Inspect(t.Context())
 	if err != nil || got.Status != Failed || snapshot.Status != Degraded || snapshot.Active == nil || snapshot.Resources.Core.Observed != ResourceOn {
 		t.Fatalf("capture failure stopped or hid the local proxy: receipt=%+v snapshot=%+v err=%v", got, snapshot, err)
@@ -194,7 +194,7 @@ func TestCaptureSwitchFailureRollsSystemProxyBackToA(t *testing.T) {
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	enabled := true
-	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &enabled})); got.Status != Succeeded {
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &enabled})); got.Status != Succeeded {
 		t.Fatalf("start: %+v", got)
 	}
 	engine.activate = func(_ context.Context, d Deployment) error {
@@ -204,7 +204,7 @@ func TestCaptureSwitchFailureRollsSystemProxyBackToA(t *testing.T) {
 		return nil
 	}
 	got := execute(t, c, captureCommand("switch", "switch-fail", 1, Payload{ProfileID: 2}))
-	if got.Status != Failed || got.Active == nil || got.Active.ID != "A" || got.Resources.SystemProxy.Target != "127.0.0.1:11001" {
+	if got.Status != Failed || got.Active == nil || got.Active.ID != "A" || got.Resources.Capture.Target != "127.0.0.1:11001" {
 		t.Fatalf("failed B did not restore A and its proxy port: %+v", got)
 	}
 	if ports := capture.ports(); !reflect.DeepEqual(ports, []int{11001, 11001}) {
@@ -217,20 +217,20 @@ func TestCaptureStopConflictCanBeRepairedAfterEngineStops(t *testing.T) {
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	enabled := true
-	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &enabled})); got.Status != Succeeded {
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &enabled})); got.Status != Succeeded {
 		t.Fatalf("start: %+v", got)
 	}
 	capture.releaseErr = errors.New("mixed ownership")
 	stopped := execute(t, c, captureCommand("stop", "stop", 1, Payload{}))
 	snapshot, err := c.Inspect(t.Context())
 	if err != nil || stopped.Status != Failed || snapshot.Status != Degraded || snapshot.Active != nil ||
-		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.SystemProxy.Owner != OwnerMixed {
+		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.Capture.Owner != OwnerMixed {
 		t.Fatalf("stop did not preserve unresolved conflict: receipt=%+v snapshot=%+v err=%v", stopped, snapshot, err)
 	}
 	capture.releaseErr = nil
 	repaired := execute(t, c, captureCommand("repairSystemProxy", "repair", 2, Payload{Action: "keepCurrent"}))
 	snapshot, err = c.Inspect(t.Context())
-	if err != nil || repaired.Status != Succeeded || snapshot.Status != Idle || snapshot.Resources.SystemProxy.Owner != OwnerExternal {
+	if err != nil || repaired.Status != Succeeded || snapshot.Status != Idle || snapshot.Resources.Capture.Owner != OwnerExternal {
 		t.Fatalf("explicit repair did not settle stopped session: %+v %+v %v", repaired, snapshot, err)
 	}
 }
@@ -248,7 +248,7 @@ func TestCaptureReleasePrecedesEngineStopAndExternalProxyDoesNotBlockIdle(t *tes
 	events = events[:0]
 	capture.externalOnRelease = true
 	got := execute(t, c, captureCommand("stop", "stop", 1, Payload{}))
-	if got.Status != Succeeded || got.Resources.SystemProxy.Owner != OwnerExternal {
+	if got.Status != Succeeded || got.Resources.Capture.Owner != OwnerExternal {
 		t.Fatalf("external proxy prevented Idle: %+v", got)
 	}
 	if len(events) < 2 || events[0] != "capture.release" || events[1] != "engine.stop" {
@@ -266,8 +266,8 @@ func TestOpenReleasesCaptureBeforeReconcilingOldEngineAndReadsLegacyState(t *tes
 	engine := &orderedEngine{inner: inner, events: &events}
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	snapshot, err := c.Inspect(t.Context())
-	if err != nil || snapshot.Status != Idle || snapshot.Active != nil || snapshot.Capabilities.SystemProxySupported != true ||
-		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.SystemProxy.Observed != ResourceOff {
+	if err != nil || snapshot.Status != Idle || snapshot.Active != nil || snapshot.Capabilities.CaptureSupported != true ||
+		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.Capture.Observed != ResourceOff {
 		t.Fatalf("legacy journal was not upgraded safely: %+v %v", snapshot, err)
 	}
 	if !reflect.DeepEqual(events, []string{"capture.release", "engine.stop"}) {
@@ -293,8 +293,8 @@ func TestInspectDegradesWhenUnrequestedCaptureObservationHasAnError(t *testing.T
 	}
 	capture.mu.Unlock()
 	snapshot, err := c.Inspect(t.Context())
-	if err != nil || snapshot.Status != Degraded || snapshot.Resources.SystemProxy.Owner != OwnerExternal ||
-		snapshot.Resources.SystemProxy.Reason == nil || snapshot.Resources.SystemProxy.Reason.Code != "InvalidReceipt" {
+	if err != nil || snapshot.Status != Degraded || snapshot.Resources.Capture.Owner != OwnerExternal ||
+		snapshot.Resources.Capture.Reason == nil || snapshot.Resources.Capture.Reason.Code != "InvalidReceipt" {
 		t.Fatalf("untrusted observation was hidden by external ownership: %+v, %v", snapshot, err)
 	}
 }
@@ -305,11 +305,11 @@ func TestOpenPersistsExternalProxyFactsEvenWhenSessionWasAlreadyIdle(t *testing.
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	snapshot, err := c.Inspect(t.Context())
-	if err != nil || snapshot.Status != Idle || snapshot.Resources.SystemProxy.Owner != OwnerExternal {
+	if err != nil || snapshot.Status != Idle || snapshot.Resources.Capture.Owner != OwnerExternal {
 		t.Fatalf("external proxy should remain compatible with Idle: %+v, %v", snapshot, err)
 	}
 	j.mu.Lock()
-	persisted := j.state.Resources.SystemProxy.Owner
+	persisted := j.state.Resources.Capture.Owner
 	j.mu.Unlock()
 	if persisted != OwnerExternal {
 		t.Fatalf("startup resource reconciliation was not persisted: owner=%q", persisted)
@@ -321,8 +321,8 @@ func TestRepairDoesNotEnterIdleUntilRecordedEngineCleanupIsProven(t *testing.T) 
 		Status:  Degraded,
 		Cleanup: []Deployment{{ID: "leftover", PlanID: "leftover", MixedPort: 11000}},
 		Resources: Resources{
-			Core:        ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown},
-			SystemProxy: ResourceFact{Requested: false, Observed: ResourceOn, Owner: OwnerMixed},
+			Core:    ResourceFact{Requested: true, Observed: ResourceUnknown, Owner: OwnerUnknown},
+			Capture: ResourceFact{Requested: false, Observed: ResourceOn, Owner: OwnerMixed},
 		},
 	}}
 	engine := &uncertainEngine{blocked: true}
@@ -349,7 +349,7 @@ func TestRepairDoesNotEnterIdleUntilRecordedEngineCleanupIsProven(t *testing.T) 
 		Payload{Action: "keepCurrent"}))
 	snapshot, err = c.Inspect(t.Context())
 	if err != nil || second.Status != Succeeded || snapshot.Status != Idle ||
-		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.SystemProxy.Owner != OwnerExternal {
+		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.Capture.Owner != OwnerExternal {
 		t.Fatalf("verified cleanup and proxy repair did not settle Idle: receipt=%+v snapshot=%+v err=%v", second, snapshot, err)
 	}
 	j.mu.Lock()
@@ -373,8 +373,8 @@ func TestOpenUpgradesPreCaptureJournalJSON(t *testing.T) {
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	snapshot, err := c.Inspect(t.Context())
-	if err != nil || snapshot.Status != Idle || snapshot.Generation != 2 || !snapshot.Capabilities.SystemProxySupported ||
-		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.SystemProxy.Owner != OwnerNone {
+	if err != nil || snapshot.Status != Idle || snapshot.Generation != 2 || !snapshot.Capabilities.CaptureSupported ||
+		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.Capture.Owner != OwnerNone {
 		t.Fatalf("legacy journal = %+v, %v", snapshot, err)
 	}
 	if got, err := c.Result(t.Context(), "c", "r", 0); err != nil || got.Status != Succeeded {
@@ -389,18 +389,18 @@ func TestSetSystemProxyTogglesWithoutTouchingEngine(t *testing.T) {
 	j, engine, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
-	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1})); got.Status != Succeeded || got.Resources.SystemProxy.Requested {
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1})); got.Status != Succeeded || got.Resources.Capture.Requested {
 		t.Fatalf("start: %+v", got)
 	}
 	on, off := true, false
-	got := execute(t, c, captureCommand("setSystemProxy", "on", 1, Payload{SystemProxy: &on}))
-	if got.Status != Succeeded || got.Active == nil || got.Active.ID != "A" || !got.Resources.SystemProxy.Requested ||
-		got.Resources.SystemProxy.Target != "127.0.0.1:11001" {
+	got := execute(t, c, captureCommand("setSystemProxy", "on", 1, Payload{Capture: &on}))
+	if got.Status != Succeeded || got.Active == nil || got.Active.ID != "A" || !got.Resources.Capture.Requested ||
+		got.Resources.Capture.Target != "127.0.0.1:11001" {
 		t.Fatalf("setSystemProxy on: %+v", got)
 	}
-	got = execute(t, c, captureCommand("setSystemProxy", "off", 2, Payload{SystemProxy: &off}))
+	got = execute(t, c, captureCommand("setSystemProxy", "off", 2, Payload{Capture: &off}))
 	snapshot, err := c.Inspect(t.Context())
-	if got.Status != Succeeded || err != nil || snapshot.Status != Active || snapshot.Resources.SystemProxy.Owner != OwnerNone {
+	if got.Status != Succeeded || err != nil || snapshot.Status != Active || snapshot.Resources.Capture.Owner != OwnerNone {
 		t.Fatalf("setSystemProxy off: %+v %+v %v", got, snapshot, err)
 	}
 	if ports := capture.ports(); !reflect.DeepEqual(ports, []int{11001}) {
@@ -418,7 +418,7 @@ func TestShutdownReleasesSystemProxyBeforeEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := true
-	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on})); got.Status != Succeeded {
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &on})); got.Status != Succeeded {
 		t.Fatalf("start: %+v", got)
 	}
 	capture.events = &events
@@ -431,7 +431,7 @@ func TestShutdownReleasesSystemProxyBeforeEngine(t *testing.T) {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.state.Status != Idle || j.state.Resources.SystemProxy.Owner != OwnerNone || j.state.Resources.Core.Observed != ResourceOff {
+	if j.state.Status != Idle || j.state.Resources.Capture.Owner != OwnerNone || j.state.Resources.Core.Observed != ResourceOff {
 		t.Fatalf("shutdown state = %+v", j.state)
 	}
 }
@@ -441,7 +441,7 @@ func TestSelectKeepsActiveOrOutstandingProxyFault(t *testing.T) {
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	on := true
-	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on})); got.Status != Succeeded {
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &on})); got.Status != Succeeded {
 		t.Fatalf("start: %+v", got)
 	}
 	if got := execute(t, c, captureCommand("select", "select", 1, Payload{Group: "Main", Member: "HK"})); got.Status != Succeeded {
@@ -493,8 +493,8 @@ func TestCaptureTargeterNamesTheConfirmedTarget(t *testing.T) {
 	var epoch atomic.Int64
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	on := true
-	got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on}))
-	if got.Status != Succeeded || got.Resources.SystemProxy.Target != "gateway:tcp/7892" {
+	got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &on}))
+	if got.Status != Succeeded || got.Resources.Capture.Target != "gateway:tcp/7892" {
 		t.Fatalf("start with gateway: %+v", got)
 	}
 	snapshot, err := c.Inspect(t.Context())

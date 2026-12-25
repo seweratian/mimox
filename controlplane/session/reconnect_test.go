@@ -18,21 +18,21 @@ func TestReconnectIntentSurvivesShutdownButNotStop(t *testing.T) {
 	}
 	enabled := true
 	start := Request{ClientID: "u", RequestID: "start", CatalogEpoch: 4, Command: "start",
-		Payload: Payload{ProfileID: 2, SystemProxy: &enabled}}
+		Payload: Payload{ProfileID: 2, Capture: &enabled}}
 	if got := execute(t, c, start); got.Status != Succeeded {
 		t.Fatalf("start = %+v", got)
 	}
-	want := ReconnectIntent{CatalogEpoch: 4, ProfileID: 2, SystemProxy: true}
+	want := ReconnectIntent{CatalogEpoch: 4, ProfileID: 2, Capture: true}
 	if got := c.ReconnectIntent(); got == nil || *got != want {
 		t.Fatalf("intent after start = %+v, want %+v", got, want)
 	}
 	proxyOff := false
 	off := Request{ClientID: "u", RequestID: "off", CatalogEpoch: 4, ExpectedGeneration: 1, Command: "setSystemProxy",
-		Payload: Payload{SystemProxy: &proxyOff}}
+		Payload: Payload{Capture: &proxyOff}}
 	if got := execute(t, c, off); got.Status != Succeeded {
 		t.Fatalf("setSystemProxy = %+v", got)
 	}
-	want.SystemProxy = false
+	want.Capture = false
 	if got := c.ReconnectIntent(); got == nil || *got != want {
 		t.Fatalf("intent after setSystemProxy = %+v, want %+v", got, want)
 	}

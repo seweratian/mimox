@@ -161,10 +161,10 @@ func deployPayload(args []string) (session.Payload, error) {
 			}
 			p.Privileged = choice
 		case args[i] == "--sysproxy":
-			if p.SystemProxy != nil {
+			if p.Capture != nil {
 				return wrong("duplicate --sysproxy")
 			}
-			p.SystemProxy = new(true)
+			p.Capture = new(true)
 		case strings.HasPrefix(args[i], "-") || p.ProfileID != 0:
 			return wrong("unexpected option or argument")
 		default:
@@ -195,10 +195,10 @@ func (c cli) inspect(data []byte) error {
 		fmt.Fprintf(&b, "Fault: %s at %s: %s\n", f.Code, f.Stage, f.Message)
 	}
 	writeResource(&b, "Core", snapshot.Resources.Core)
-	if !snapshot.Capabilities.SystemProxySupported {
+	if !snapshot.Capabilities.CaptureSupported {
 		b.WriteString("System proxy: unsupported on this platform\n")
 	} else {
-		writeResource(&b, "System proxy", snapshot.Resources.SystemProxy)
+		writeResource(&b, "System proxy", snapshot.Resources.Capture)
 	}
 	if p := snapshot.Capabilities.Privileged; p != nil {
 		fmt.Fprintf(&b, "Privileged service: available %t", p.ServiceAvailable)

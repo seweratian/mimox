@@ -7,7 +7,7 @@ import android.os.Build
 import android.service.quicksettings.TileService
 import android.util.Log
 import io.github.seweratian.mimox.MainActivity
-import io.github.seweratian.mimox.v3.V3AndroidFiles
+import io.github.seweratian.mimox.host.HostFiles
 import java.io.File
 
 /**
@@ -45,13 +45,13 @@ abstract class MimoTileService : TileService() {
 
     protected fun connect() {
         // No consent: MimoX asks for it, then connects. No session yet: MimoX opens.
-        val known = V3AndroidFiles.lastProfile(filesDir) != null
+        val known = HostFiles.lastProfile(filesDir) != null
         if (VpnService.prepare(this) != null || !known) {
             openApp(connect = known)
             return
         }
         runCatching {
-            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_V3_CONNECT))
+            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_CONNECT))
         }.onFailure {
             // ForegroundServiceStartNotAllowedException and vendor variants.
             Log.w(TAG, "start from tile refused, opening MimoX: $it")

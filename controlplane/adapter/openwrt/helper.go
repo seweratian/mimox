@@ -182,7 +182,7 @@ func (c *HelperClient) Capabilities() session.Capabilities {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	resp, err := c.call(ctx, helperRequest{Op: opCapabilities})
-	return session.Capabilities{SystemProxySupported: err == nil && resp.Kind == "" && resp.Supported}
+	return session.Capabilities{CaptureSupported: err == nil && resp.Kind == "" && resp.Supported}
 }
 
 // CaptureTarget matches Adapter.CaptureTarget for the same spec.

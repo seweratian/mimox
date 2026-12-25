@@ -5,14 +5,14 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import io.github.seweratian.mimox.MainActivity
-import io.github.seweratian.mimox.v3.V3AndroidFiles
+import io.github.seweratian.mimox.host.HostFiles
 
 /** Only our tiles and immutable notification intents may request a reconnect. */
 class TileConnectActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (state != null) return
-        if (V3AndroidFiles.lastProfile(filesDir) == null) return openHome()
+        if (HostFiles.lastProfile(filesDir) == null) return openHome()
         val consent = VpnService.prepare(this)
         if (consent == null) connect() else startActivityForResult(consent, 1)
     }
@@ -25,7 +25,7 @@ class TileConnectActivity : Activity() {
 
     private fun connect() {
         runCatching {
-            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_V3_CONNECT))
+            startForegroundService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_CONNECT))
         }.onFailure { return openHome() }
         finish()
     }

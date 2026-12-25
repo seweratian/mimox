@@ -20,7 +20,7 @@ type stubCoupledCapture struct {
 }
 
 func (s stubCoupledCapture) Capabilities() session.Capabilities {
-	return session.Capabilities{SystemProxySupported: s.supported}
+	return session.Capabilities{CaptureSupported: s.supported}
 }
 func (s stubCoupledCapture) CaptureCoupledWithEngine() bool { return s.coupled }
 func (s stubCoupledCapture) Observe(context.Context, *session.Deployment, bool) (session.ResourceFact, error) {

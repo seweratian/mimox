@@ -28,7 +28,7 @@ class DestroyFenceTest {
             val maker = Thread {
                 ready.countDown()
                 go.await()
-                // session() / enterV3Foreground()
+                // session() / enterForeground()
                 result = fence.ifAlive { Held().also { live += it } }
             }
             val destroyer = Thread {

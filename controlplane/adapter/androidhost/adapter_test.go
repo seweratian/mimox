@@ -327,7 +327,7 @@ func TestInterruptedAndroidSession(t *testing.T) {
 		if s := h.inspect(); s.Status != session.Idle || s.Active != nil {
 			t.Fatalf("reopen %s: %s %+v", saved.Status, s.Status, s.Fault)
 		}
-		if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+		if r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN}); r.Status != session.Succeeded {
 			t.Fatal(receiptDetail(r))
 		}
 	}
@@ -371,12 +371,12 @@ func TestInterruptedAndroidXrayListener(t *testing.T) {
 
 func TestStartSelectAndStopThroughTheSession(t *testing.T) {
 	h := newHarness(t)
-	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	if r.Status != session.Succeeded || r.Active == nil {
 		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	snap := h.inspect()
-	vpn, core := snap.Resources.SystemProxy, snap.Resources.Core
+	vpn, core := snap.Resources.Capture, snap.Resources.Core
 	if snap.Status != session.Active || vpn.Observed != session.ResourceOn || vpn.Owner != session.OwnerMimoX ||
 		vpn.Target != "vpn:"+snap.Active.ID || core.Observed != session.ResourceOn || snap.Active.Selections["Main"] != "b" {
 		t.Fatalf("active snapshot = %+v", snap)
@@ -411,14 +411,14 @@ func TestStartSelectAndStopThroughTheSession(t *testing.T) {
 	if r := h.submit("stop", session.Payload{}); r.Status != session.Succeeded {
 		t.Fatalf("stop = %s", receiptDetail(r))
 	}
-	if snap := h.inspect(); snap.Status != session.Idle || !h.host.allOff() || snap.Resources.SystemProxy.Observed != session.ResourceOff {
+	if snap := h.inspect(); snap.Status != session.Idle || !h.host.allOff() || snap.Resources.Capture.Observed != session.ResourceOff {
 		t.Fatalf("after stop = %+v", snap)
 	}
 }
 
 func TestSetModeIsLiveAndBoundToTheDeployment(t *testing.T) {
 	h := newHarness(t)
-	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	if r.Status != session.Succeeded || r.Active == nil {
 		t.Fatalf("start = %s", receiptDetail(r))
 	}
@@ -442,7 +442,7 @@ func TestSetModeIsLiveAndBoundToTheDeployment(t *testing.T) {
 
 func TestFailedSwitchRestoresThePreviousDeployment(t *testing.T) {
 	h := newHarness(t)
-	first := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	first := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	h.host.mu.Lock()
 	h.host.failStart = []error{errors.New("core refused B")}
 	h.host.mu.Unlock()
@@ -509,7 +509,7 @@ func TestRevocationWinsOverALateStartAndIsReleasedInPlace(t *testing.T) {
 
 func TestRollbackNeverRestartsARevokedVPN(t *testing.T) {
 	h := newHarness(t)
-	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	h.host.mu.Lock()
 	h.host.gate, h.host.entered = make(chan struct{}), make(chan struct{})
 	gate, entered := h.host.gate, h.host.entered
@@ -537,7 +537,7 @@ func TestRollbackNeverRestartsARevokedVPN(t *testing.T) {
 
 func TestPartialStopStaysDegradedUntilAllThreeStop(t *testing.T) {
 	h := newHarness(t)
-	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	h.host.mu.Lock()
 	h.host.leave = map[string]bool{"foregroundService": true}
 	h.host.mu.Unlock()
@@ -560,7 +560,7 @@ func TestPartialStopStaysDegradedUntilAllThreeStop(t *testing.T) {
 // stop goes through.
 func TestAStopErrorIsReportedEvenWithEverythingOff(t *testing.T) {
 	h := newHarness(t)
-	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	cleanup := errors.New("StopFailed: unregister network callback: binder busy")
 	h.host.mu.Lock()
 	h.host.stopErr = cleanup
@@ -589,7 +589,7 @@ func TestAStopErrorIsReportedEvenWithEverythingOff(t *testing.T) {
 func TestPermissionDenialIsStructuredAndLeavesNothing(t *testing.T) {
 	h := newHarness(t)
 	h.host.failStart = []error{&HostError{Code: "PermissionDenied", Message: "the user declined VPN consent"}}
-	r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	if r.Status != session.Failed || !strings.Contains(r.Failure.Message, "PermissionDenied") {
 		t.Fatalf("denied start = %s", receiptDetail(r))
 	}
@@ -728,7 +728,7 @@ func TestPrepareRefusesAProviderBudgetOver180s(t *testing.T) {
 
 func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 	h := newHarness(t)
-	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+	if r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN}); r.Status != session.Succeeded {
 		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	before := h.inspect()
@@ -758,7 +758,7 @@ func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 	ev := events[0]
 	if ev.Status != session.Degraded || ev.Active != nil ||
 		ev.Resources.Core.Observed != session.ResourceOff ||
-		ev.Resources.SystemProxy.Reason == nil || ev.Resources.SystemProxy.Reason.Code != "Revoked" ||
+		ev.Resources.Capture.Reason == nil || ev.Resources.Capture.Reason.Code != "Revoked" ||
 		ev.Fault == nil || ev.Fault.Code != "Revoked" {
 		t.Fatalf("pushed revoke event = %+v", ev)
 	}
@@ -778,7 +778,7 @@ func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 	if err := h.a.OnGranted(2); err != nil {
 		t.Fatal(err)
 	}
-	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+	if r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN}); r.Status != session.Succeeded {
 		t.Fatalf("reconnect after grant = %s", receiptDetail(r))
 	}
 	if snap := h.inspect(); snap.Status != session.Active || snap.Fault != nil {
@@ -788,7 +788,7 @@ func TestOnRevokedActivelyConvergesRunningSessionWithoutInspect(t *testing.T) {
 
 func TestOnRevokedPartialStopPublishesDegradedWithReason(t *testing.T) {
 	h := newHarness(t)
-	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+	if r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN}); r.Status != session.Succeeded {
 		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	before := h.inspect()
@@ -814,7 +814,7 @@ func TestOnRevokedPartialStopPublishesDegradedWithReason(t *testing.T) {
 
 func TestOnRevokedConcurrentWithInspectAndWatchIsRaceFree(t *testing.T) {
 	h := newHarness(t)
-	if r := h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN}); r.Status != session.Succeeded {
+	if r := h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN}); r.Status != session.Succeeded {
 		t.Fatalf("start = %s", receiptDetail(r))
 	}
 	before := h.inspect()
@@ -1040,12 +1040,12 @@ var _ session.CoupledCaptureAdapter = (*Capture)(nil)
 // refused and leaves the running session untouched.
 func TestVPNCannotBeTurnedOffApartFromTheCore(t *testing.T) {
 	h := newHarness(t)
-	h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+	h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 	before := h.inspect()
 	_, stopsBefore := h.host.counts()
 	off := false
 	_, err := h.coord.Submit(t.Context(), session.Request{ClientID: "test", RequestID: "off", CatalogEpoch: 1,
-		ExpectedGeneration: before.Generation, Command: "setSystemProxy", Payload: session.Payload{SystemProxy: &off}})
+		ExpectedGeneration: before.Generation, Command: "setSystemProxy", Payload: session.Payload{Capture: &off}})
 	var protocol *session.ProtocolError
 	if !errors.As(err, &protocol) || protocol.Code != "UnsupportedOperation" {
 		t.Fatalf("turning the VPN off alone = %v", err)
@@ -1063,7 +1063,7 @@ func TestRepairThatStopsTheHostIsNeverReportedActive(t *testing.T) {
 	for name, leave := range map[string]string{"all stop": "", "VPN left": "vpnInterface", "service left": "foregroundService"} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.submit("start", session.Payload{ProfileID: 1, SystemProxy: withVPN})
+			h.submit("start", session.Payload{ProfileID: 1, Capture: withVPN})
 			if leave != "" {
 				h.host.mu.Lock()
 				h.host.leave = map[string]bool{leave: true}

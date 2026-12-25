@@ -140,7 +140,7 @@ func TestCLIPrivilegedCommandsAndStatusDisplay(t *testing.T) {
 				CatalogEpoch: 1,
 				Generation:   2,
 				Capabilities: session.Capabilities{
-					SystemProxySupported: true,
+					CaptureSupported: true,
 					Privileged: &session.PrivilegedCapabilities{
 						ServiceAvailable:   true,
 						ServiceVersion:     "5",
@@ -150,9 +150,9 @@ func TestCLIPrivilegedCommandsAndStatusDisplay(t *testing.T) {
 					},
 				},
 				Resources: session.Resources{
-					Core:        session.ResourceFact{Requested: true, Observed: session.ResourceOn, Owner: session.OwnerMimoX},
-					SystemProxy: session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone},
-					Privileged:  &session.ResourceFact{Requested: true, Observed: session.ResourceOn, Owner: session.OwnerMimoX, Target: "tun:d1"},
+					Core:       session.ResourceFact{Requested: true, Observed: session.ResourceOn, Owner: session.OwnerMimoX},
+					Capture:    session.ResourceFact{Requested: false, Observed: session.ResourceOff, Owner: session.OwnerNone},
+					Privileged: &session.ResourceFact{Requested: true, Observed: session.ResourceOn, Owner: session.OwnerMimoX, Target: "tun:d1"},
 				},
 			})
 		case "POST /v1/session/submit":

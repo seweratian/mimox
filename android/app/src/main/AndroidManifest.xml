@@ -25,7 +25,7 @@
         <activity android:name=".core.TileConnectActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
-            android:name=".v3.QrScanActivity"
+            android:name=".host.QrScanActivity"
             android:exported="false"
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />

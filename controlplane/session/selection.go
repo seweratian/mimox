@@ -102,7 +102,7 @@ func (c *Coordinator) liveOutcome(ctx context.Context) func(*Deployment) outcome
 	resources, prevPriv, caps := current.Resources, current.PrivilegedIntent, c.capabilities(ctx)
 	return func(deployment *Deployment) outcome {
 		res := outcome{status: Active, deployment: deployment, resources: resources, capabilities: caps, privilegedIntent: prevPriv}
-		proxy := resources.SystemProxy
+		proxy := resources.Capture
 		if !c.proxySettled(proxy, nil, proxy.Requested, deployment) {
 			res.status, res.recovery = Degraded, captureFailure(proxy, nil, "systemProxy")
 		} else if !c.privilegedSettled(resources.Privileged, nil, prevPriv, deployment) {

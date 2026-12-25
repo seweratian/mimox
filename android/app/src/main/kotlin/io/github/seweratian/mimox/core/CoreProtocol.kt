@@ -17,15 +17,15 @@ object CoreProtocol {
     // Bind action for the request Messenger (distinct from VpnService.SERVICE_INTERFACE)
     const val ACTION_BIND_STATE = "io.github.seweratian.mimox.core.BIND_STATE"
     // V3 control plane actions (opt-in; never triggered by default builds)
-    const val ACTION_V3_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.V3_START_CONTROL_PLANE"
-    const val ACTION_V3_VPN_GRANTED = "io.github.seweratian.mimox.core.V3_VPN_GRANTED"
-    const val ACTION_V3_STOP_CONTROL_PLANE = "io.github.seweratian.mimox.core.V3_STOP_CONTROL_PLANE"
+    const val ACTION_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.START_CONTROL_PLANE"
+    const val ACTION_VPN_GRANTED = "io.github.seweratian.mimox.core.VPN_GRANTED"
+    const val ACTION_STOP_CONTROL_PLANE = "io.github.seweratian.mimox.core.STOP_CONTROL_PLANE"
     // Tile / card / boot -> service: connect V3 with the profile its last session ran (V3-R2).
-    const val ACTION_V3_CONNECT = "io.github.seweratian.mimox.core.V3_CONNECT"
+    const val ACTION_CONNECT = "io.github.seweratian.mimox.core.CONNECT"
 
     // Messenger requests: V3 control plane lifecycle & consent (UI -> :core over ACTION_BIND_STATE): reply what+100 with {req_id, error?}
-    const val MSG_V3_ENSURE_CONTROL_PLANE = 30
-    const val MSG_V3_VPN_GRANTED = 31
+    const val MSG_ENSURE_CONTROL_PLANE = 30
+    const val MSG_VPN_GRANTED = 31
     const val REPLY_OFFSET = 100
     const val KEY_REQ_ID = "req_id"
     const val KEY_ERROR = "error"

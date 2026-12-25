@@ -66,7 +66,7 @@ func TestControlPlaneServesThePrivateAPIAndRoutesSystemEvents(t *testing.T) {
 	var snap session.Snapshot
 	err = json.NewDecoder(res.Body).Decode(&snap)
 	res.Body.Close()
-	if err != nil || res.StatusCode != http.StatusOK || snap.Status != session.Idle || !snap.Capabilities.SystemProxySupported {
+	if err != nil || res.StatusCode != http.StatusOK || snap.Status != session.Idle || !snap.Capabilities.CaptureSupported {
 		t.Fatalf("inspect = %d %+v, %v", res.StatusCode, snap, err)
 	}
 
@@ -195,7 +195,7 @@ func TestRequestStopSettlesRunningSessionToIdleAndIsIdempotent(t *testing.T) {
 	on := true
 	res, err = client.Do(t.Context(), http.MethodPost, "/v1/session/submit", session.Request{
 		ClientID: "c", RequestID: "start-1", CatalogEpoch: snap.CatalogEpoch, ExpectedGeneration: snap.Generation,
-		Command: "start", Payload: session.Payload{ProfileID: imported.ID, SystemProxy: &on},
+		Command: "start", Payload: session.Payload{ProfileID: imported.ID, Capture: &on},
 	})
 	if err != nil {
 		t.Fatal(err)

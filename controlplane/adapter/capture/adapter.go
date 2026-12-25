@@ -176,7 +176,7 @@ func newAdapter(dataDir string, store Store, schema Schema, why string) (*Adapte
 }
 
 func (a *Adapter) Capabilities() session.Capabilities {
-	return session.Capabilities{SystemProxySupported: a.store != nil}
+	return session.Capabilities{CaptureSupported: a.store != nil}
 }
 
 func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, requested bool) (fact session.ResourceFact, err error) {

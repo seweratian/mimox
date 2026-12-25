@@ -46,38 +46,38 @@ func guard(out **C.char) {
 	}
 }
 
-//export mimoxV3Start
-func mimoxV3Start(dataDir *C.char, epoch C.int64_t) (out *C.char) {
+//export mimoxStart
+func mimoxStart(dataDir *C.char, epoch C.int64_t) (out *C.char) {
 	defer guard(&out)
 	return result(startInstance(C.GoString(dataDir), jniHost{}, uint64(epoch)))
 }
 
-//export mimoxV3Stop
-func mimoxV3Stop() (out *C.char) {
+//export mimoxStop
+func mimoxStop() (out *C.char) {
 	defer guard(&out)
 	return result(stopInstance())
 }
 
-//export mimoxV3NotifyVpnRevoked
-func mimoxV3NotifyVpnRevoked(epoch C.int64_t) (out *C.char) {
+//export mimoxNotifyVpnRevoked
+func mimoxNotifyVpnRevoked(epoch C.int64_t) (out *C.char) {
 	defer guard(&out)
 	return result(notifyRevoked(uint64(epoch)))
 }
 
-//export mimoxV3NotifyVpnState
-func mimoxV3NotifyVpnState(state *C.char, epoch C.int64_t) (out *C.char) {
+//export mimoxNotifyVpnState
+func mimoxNotifyVpnState(state *C.char, epoch C.int64_t) (out *C.char) {
 	defer guard(&out)
 	return result(notifyVpnState(C.GoString(state), uint64(epoch)))
 }
 
-//export mimoxV3RequestStop
-func mimoxV3RequestStop() (out *C.char) {
+//export mimoxRequestStop
+func mimoxRequestStop() (out *C.char) {
 	defer guard(&out)
 	return result(requestStop())
 }
 
-//export mimoxV3Version
-func mimoxV3Version() *C.char {
+//export mimoxVersion
+func mimoxVersion() *C.char {
 	return C.CString(version + " (protocol " + api.Version + ")")
 }
 

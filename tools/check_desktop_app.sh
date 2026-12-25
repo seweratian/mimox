@@ -6,8 +6,8 @@
 #   bash tools/check_desktop_app.sh <mimox executable> <screenshot.png>
 set -euo pipefail
 app=$1 shot=$2
-export MIMOX_V3_DATA_DIR=$(mktemp -d)/v3
-ctl() { "$(dirname "$app")/mimoxctl" --data-dir "$MIMOX_V3_DATA_DIR" "$@"; }
+export MIMOX_DATA_DIR=$(mktemp -d)/v3
+ctl() { "$(dirname "$app")/mimoxctl" --data-dir "$MIMOX_DATA_DIR" "$@"; }
 log=$(mktemp)
 "$app" >"$log" 2>&1 &
 pid=$!

@@ -53,10 +53,10 @@ func TestCommandsAreFoundAndCheckTheirArguments(t *testing.T) {
 
 func TestDeployPayload(t *testing.T) {
 	p, err := deployPayload([]string{"--privileged", "tun", "7", "--sysproxy"})
-	if err != nil || p.ProfileID != 7 || p.SystemProxy == nil || !*p.SystemProxy || p.Privileged == nil || p.Privileged.Mode != session.PrivilegedTun {
+	if err != nil || p.ProfileID != 7 || p.Capture == nil || !*p.Capture || p.Privileged == nil || p.Privileged.Mode != session.PrivilegedTun {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if p, err = deployPayload([]string{"7"}); err != nil || p.SystemProxy != nil || p.Privileged != nil {
+	if p, err = deployPayload([]string{"7"}); err != nil || p.Capture != nil || p.Privileged != nil {
 		t.Fatalf("%+v %v", p, err)
 	}
 }

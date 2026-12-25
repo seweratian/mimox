@@ -12,7 +12,7 @@ import io.github.seweratian.mimox.core.CoreProtocol.State
  * Quick settings tile: connect / disconnect the V3 session without opening
  * MimoX. Runs in `:core` with the VPN service, so it reads the live state
  * directly. A connect starts the profile the last V3 session ran
- * (CoreVpnService ACTION_V3_CONNECT); a disconnect is the control plane's
+ * (CoreVpnService ACTION_CONNECT); a disconnect is the control plane's
  * `stop` (ACTION_STOP).
  */
 class CoreTileService : MimoTileService() {
@@ -35,7 +35,7 @@ class CoreTileService : MimoTileService() {
      */
     private fun stoppable(): Boolean =
         CoreVpnService.current == State.RUNNING || CoreVpnService.current == State.STARTING ||
-            CoreVpnService.ownership.v3Holds
+            CoreVpnService.ownership.holds
 
     override fun update() {
         val t = qsTile ?: return

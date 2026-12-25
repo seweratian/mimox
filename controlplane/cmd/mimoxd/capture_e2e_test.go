@@ -145,15 +145,15 @@ dns: {enable: false}
 	// Automatic-port mode: explicitly opt into mixedPort=0 (production default is fixed 7890).
 	call("PUT", "/v1/settings", map[string]any{"mixedPort": 0}, 200, nil)
 	enabled := true
-	started := submit("start", session.Payload{ProfileID: profile.ID, SystemProxy: &enabled})
-	if started.Status != session.Succeeded || started.Active == nil || started.Resources.SystemProxy.Owner != session.OwnerMimoX {
+	started := submit("start", session.Payload{ProfileID: profile.ID, Capture: &enabled})
+	if started.Status != session.Succeeded || started.Active == nil || started.Resources.Capture.Owner != session.OwnerMimoX {
 		t.Fatalf("system proxy start did not become active: %+v", started)
 	}
 	firstPort := started.Active.MixedPort
 	if got := store.snapshot()["ProxyServer"]; !got.Equal(capture.SZ(fmt.Sprintf("127.0.0.1:%d", firstPort))) {
 		t.Fatalf("registry target after start = %+v", got)
 	}
-	if snapshot := inspect(); snapshot.Status != session.Active || snapshot.Resources.SystemProxy.Owner != session.OwnerMimoX {
+	if snapshot := inspect(); snapshot.Status != session.Active || snapshot.Resources.Capture.Owner != session.OwnerMimoX {
 		t.Fatalf("inspect after system proxy start: %+v", snapshot)
 	}
 
@@ -163,7 +163,7 @@ dns: {enable: false}
 		t.Fatalf("switch did not move the mixed port: %+v", switched)
 	}
 	secondPort := switched.Active.MixedPort
-	if switched.Resources.SystemProxy.Target != fmt.Sprintf("127.0.0.1:%d", secondPort) {
+	if switched.Resources.Capture.Target != fmt.Sprintf("127.0.0.1:%d", secondPort) {
 		t.Fatalf("switch did not retarget system proxy: %+v", switched)
 	}
 	if got := store.snapshot()["ProxyServer"]; !got.Equal(capture.SZ(fmt.Sprintf("127.0.0.1:%d", secondPort))) {
@@ -174,7 +174,7 @@ dns: {enable: false}
 	before := store.snapshot()
 	degraded := inspect()
 	if degraded.Status != session.Degraded || degraded.Active == nil || degraded.Resources.Core.Observed != session.ResourceOn ||
-		degraded.Resources.SystemProxy.Owner != session.OwnerMixed {
+		degraded.Resources.Capture.Owner != session.OwnerMixed {
 		t.Fatalf("external edit did not degrade only the capture resource: %+v", degraded)
 	}
 	if !store.snapshot()["ProxyOverride"].Equal(capture.SZ("external-app-bypass")) {
@@ -183,7 +183,7 @@ dns: {enable: false}
 	stopped := submit("stop", session.Payload{})
 	afterStop := inspect()
 	if stopped.Status != session.Failed || afterStop.Status != session.Degraded || afterStop.Active != nil ||
-		afterStop.Resources.SystemProxy.Owner != session.OwnerMixed || afterStop.Resources.Core.Observed != session.ResourceOff {
+		afterStop.Resources.Capture.Owner != session.OwnerMixed || afterStop.Resources.Core.Observed != session.ResourceOff {
 		t.Fatalf("stop hid unresolved mixed ownership: receipt=%+v snapshot=%+v", stopped, afterStop)
 	}
 	if !store.snapshot()["ProxyOverride"].Equal(before["ProxyOverride"]) {
@@ -202,7 +202,7 @@ dns: {enable: false}
 	// preserve system proxy targeting on the same port.
 	fixedPort := pickFreeLoopbackPort(t)
 	call("PUT", "/v1/settings", map[string]any{"mixedPort": fixedPort}, 200, nil)
-	started = submit("start", session.Payload{ProfileID: profile.ID, SystemProxy: &enabled})
+	started = submit("start", session.Payload{ProfileID: profile.ID, Capture: &enabled})
 	if started.Status != session.Succeeded || started.Active == nil || started.Active.MixedPort != fixedPort {
 		t.Fatalf("fixed-port system proxy start failed (want port %d): %+v", fixedPort, started)
 	}
@@ -213,7 +213,7 @@ dns: {enable: false}
 	if fixedSwitched.Status != session.Succeeded || fixedSwitched.Active == nil || fixedSwitched.Active.MixedPort != fixedPort {
 		t.Fatalf("fixed-port switch did not preserve mixed port %d: %+v", fixedPort, fixedSwitched)
 	}
-	if fixedSwitched.Resources.SystemProxy.Target != fmt.Sprintf("127.0.0.1:%d", fixedPort) {
+	if fixedSwitched.Resources.Capture.Target != fmt.Sprintf("127.0.0.1:%d", fixedPort) {
 		t.Fatalf("fixed-port switch did not keep system proxy target: %+v", fixedSwitched)
 	}
 	if got := store.snapshot()["ProxyServer"]; !got.Equal(capture.SZ(fmt.Sprintf("127.0.0.1:%d", fixedPort))) {

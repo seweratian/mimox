@@ -88,7 +88,7 @@ func resanitize(s *State) {
 		}
 	}
 	resources := func(r *Resources) {
-		for _, fact := range []*ResourceFact{&r.Core, &r.SystemProxy, r.Privileged} {
+		for _, fact := range []*ResourceFact{&r.Core, &r.Capture, r.Privileged} {
 			if fact != nil && fact.Reason != nil {
 				fact.Reason.Message = SanitizeEngineMessage(fact.Reason.Message)
 			}

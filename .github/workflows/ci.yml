@@ -256,7 +256,7 @@ jobs:
         with:
           go-version-file: controlplane/go.mod
           cache-dependency-path: controlplane/go.sum
-      # The V3 daemon where V3Binaries.locate finds it, for the live test.
+      # The V3 daemon where DaemonBinaries.locate finds it, for the live test.
       - name: Build the V3 daemon
         working-directory: controlplane
         run: |
@@ -274,7 +274,7 @@ jobs:
       - name: flutter test (V3 daemon live)
         run: |
           set -o pipefail
-          flutter test -r expanded test/v3/v3_daemon_live_test.dart 2>&1 | tee "$RUNNER_TEMP/v3-live.txt"
+          flutter test -r expanded test/daemon_live_test.dart 2>&1 | tee "$RUNNER_TEMP/v3-live.txt"
           if grep -Eq ' ~[0-9]+|Skip:' "$RUNNER_TEMP/v3-live.txt"; then
             echo 'the V3 daemon live test was skipped'
             exit 1

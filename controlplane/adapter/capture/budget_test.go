@@ -69,7 +69,7 @@ func TestDesktopCaptureStopsWhenTheCallerCancels(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, env := setup()
 			a, err := NewDesktop(t.TempDir(), desktopEnv(env), r)
-			if err != nil || !a.Capabilities().SystemProxySupported {
+			if err != nil || !a.Capabilities().CaptureSupported {
 				t.Fatalf("NewDesktop = %v", err)
 			}
 			if _, err := a.Apply(t.Context(), testDeployment(17890)); err != nil {
@@ -142,9 +142,9 @@ func TestDesktopDetectionGivesUpOnAHungSchemaProbe(t *testing.T) {
 		}
 	})
 	fact, err := a.Apply(t.Context(), testDeployment(17890))
-	if a.Capabilities().SystemProxySupported || !errors.Is(err, ErrUnsupported) ||
+	if a.Capabilities().CaptureSupported || !errors.Is(err, ErrUnsupported) ||
 		!strings.Contains(fact.Reason.Message, gnomeSchemaID) {
-		t.Fatalf("hung probe: supported=%v, %v, %+v", a.Capabilities().SystemProxySupported, err, fact.Reason)
+		t.Fatalf("hung probe: supported=%v, %v, %+v", a.Capabilities().CaptureSupported, err, fact.Reason)
 	}
 }
 

@@ -134,8 +134,8 @@ func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapt
 	priv, privErr := c.releasePrivileged(ctx)
 	state.Resources.Privileged = priv
 	privReleased := c.privilegedSettled(priv, privErr, nil, nil)
-	proxy, proxyErr := c.releaseSystemProxy(ctx)
-	state.Resources.SystemProxy = proxy
+	proxy, proxyErr := c.releaseCapture(ctx)
+	state.Resources.Capture = proxy
 	proxyReleased := proxyErr == nil && resourceReleased(proxy)
 	suspects := startupSuspects(state)
 	if len(suspects) > 0 || state.Status != Idle || state.Resources.Core.Observed != ResourceOff || !proxyReleased || !privReleased {
@@ -342,7 +342,7 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 		}
 	}
 
-	requested := initial.Resources.SystemProxy.Requested
+	requested := initial.Resources.Capture.Requested
 	var (
 		fact       ResourceFact
 		captureErr error
@@ -382,7 +382,7 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 	if c.running != nil || c.draining || current.Generation != initial.Generation ||
 		(current.Active == nil) != (initial.Active == nil) ||
 		(current.Active != nil && current.Active.ID != initial.Active.ID) ||
-		current.Resources.SystemProxy.Requested != requested ||
+		current.Resources.Capture.Requested != requested ||
 		!reflect.DeepEqual(current.PrivilegedIntent, initial.PrivilegedIntent) {
 		return
 	}
@@ -400,8 +400,8 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 		}
 	}
 	if c.capture != nil {
-		next.Capabilities.SystemProxySupported = c.capture.Capabilities().SystemProxySupported
-		next.Resources.SystemProxy = fact
+		next.Capabilities.CaptureSupported = c.capture.Capabilities().CaptureSupported
+		next.Resources.Capture = fact
 		unsupported := fact.Reason != nil && fact.Reason.Code == "Unsupported"
 		bad := !c.proxySettled(fact, captureErr, requested, next.Active) || fact.Reason != nil && !unsupported
 		if bad && next.Status != Recovering {
@@ -486,7 +486,7 @@ func (c *Coordinator) Submit(ctx context.Context, r Request) (Receipt, error) {
 	if (r.Command == "switch" || r.Command == "select" || r.Command == "unpin" || r.Command == "reconcile_providers" || r.Command == "setSystemProxy") && s.Active == nil {
 		return Receipt{}, reject("InvalidState", "no verified deployment")
 	}
-	if r.Command == "setSystemProxy" && !*r.Payload.SystemProxy && c.captureCoupled() {
+	if r.Command == "setSystemProxy" && !*r.Payload.Capture && c.captureCoupled() {
 		return Receipt{}, reject("UnsupportedOperation", "this capture cannot be turned off apart from the engine; stop the session instead")
 	}
 	if r.Command == "set_privileged" && s.Active == nil && r.Payload.Privileged.Mode != PrivilegedOff {
@@ -614,26 +614,26 @@ func validateRequest(r Request) error {
 			return err
 		}
 	case "select":
-		if p.ProfileID != 0 || p.SystemProxy != nil || p.Privileged != nil || p.Action != "" || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
+		if p.ProfileID != 0 || p.Capture != nil || p.Privileged != nil || p.Action != "" || strings.TrimSpace(p.Group) == "" || strings.TrimSpace(p.Member) == "" || len(p.Group) > 1024 || len(p.Member) > 1024 {
 			return reject("InvalidRequest", "select requires a group and member")
 		}
 	case "unpin":
-		if p.ProfileID != 0 || p.SystemProxy != nil || p.Privileged != nil || p.Action != "" || p.Member != "" || strings.TrimSpace(p.Group) == "" || len(p.Group) > 1024 {
+		if p.ProfileID != 0 || p.Capture != nil || p.Privileged != nil || p.Action != "" || p.Member != "" || strings.TrimSpace(p.Group) == "" || len(p.Group) > 1024 {
 			return reject("InvalidRequest", "unpin requires only a group")
 		}
 	case "setSystemProxy":
-		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy == nil || p.Privileged != nil || p.Action != "" {
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.Capture == nil || p.Privileged != nil || p.Action != "" {
 			return reject("InvalidRequest", "setSystemProxy requires a systemProxy boolean")
 		}
 	case "set_privileged":
-		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || p.Action != "" || p.Privileged == nil {
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.Capture != nil || p.Action != "" || p.Privileged == nil {
 			return reject("InvalidRequest", "set_privileged requires a privileged payload")
 		}
 		if err := validatePrivilegedChoice(p.Privileged); err != nil {
 			return err
 		}
 	case "repairSystemProxy":
-		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.SystemProxy != nil || p.Privileged != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
+		if p.ProfileID != 0 || p.Group != "" || p.Member != "" || p.Capture != nil || p.Privileged != nil || (p.Action != "restoreOriginal" && p.Action != "keepCurrent") {
 			return reject("InvalidRequest", "repairSystemProxy requires restoreOriginal or keepCurrent")
 		}
 	case "stop", "reconcile_providers":

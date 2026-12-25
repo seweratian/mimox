@@ -29,7 +29,7 @@ func repairRequest(key string, generation Counter) Request {
 		Payload: Payload{Action: "restoreOriginal"}}
 }
 
-// With no deployment, repairSystemProxy releases privileged capture too and
+// With no deployment, repairCapture releases privileged capture too and
 // reports Idle only once it is proven released.
 func TestRepairWithoutDeploymentReleasesPrivilegedBeforeIdle(t *testing.T) {
 	for name, held := range map[string]struct {
@@ -83,26 +83,26 @@ func TestSetPrivilegedOffWithoutDeploymentKeepsHeldResourcesDegraded(t *testing.
 	off := Request{ClientID: "u", RequestID: "off", ExpectedGeneration: status(t, c).Generation, Command: "set_privileged",
 		Payload: Payload{Privileged: &PrivilegedChoice{Mode: PrivilegedOff}}}
 	got := execute(t, c, off)
-	if s := status(t, c); s.Status != Degraded || got.Failure == nil || s.Resources.SystemProxy.Owner != OwnerMixed {
+	if s := status(t, c); s.Status != Degraded || got.Failure == nil || s.Resources.Capture.Owner != OwnerMixed {
 		t.Fatalf("set_privileged(off) with the system proxy held = %s, %+v", s.Status, got)
 	}
 }
 
 func TestIdleInvariantNamesTheHeldResource(t *testing.T) {
-	released := Resources{Core: coreOff(), SystemProxy: ResourceFact{Observed: ResourceOff, Owner: OwnerNone}}
+	released := Resources{Core: coreOff(), Capture: ResourceFact{Observed: ResourceOff, Owner: OwnerNone}}
 	for name, tc := range map[string]struct {
 		edit func(*Resources)
 		want string
 	}{
 		"all released":        {func(*Resources) {}, Idle},
-		"external proxy":      {func(r *Resources) { r.SystemProxy = ResourceFact{Observed: ResourceOn, Owner: OwnerExternal} }, Idle},
-		"proxy unavailable":   {func(r *Resources) { r.SystemProxy = unavailableFact(false) }, Idle},
+		"external proxy":      {func(r *Resources) { r.Capture = ResourceFact{Observed: ResourceOn, Owner: OwnerExternal} }, Idle},
+		"proxy unavailable":   {func(r *Resources) { r.Capture = unavailableFact(false) }, Idle},
 		"privileged off":      {func(r *Resources) { r.Privileged = &ResourceFact{Observed: ResourceOff, Owner: OwnerNone} }, Idle},
 		"core on":             {func(r *Resources) { r.Core = coreOn() }, Degraded},
 		"core unknown":        {func(r *Resources) { r.Core = coreUnknown("stop", errors.New("observe failed")) }, Degraded},
-		"proxy owned":         {func(r *Resources) { r.SystemProxy = ResourceFact{Observed: ResourceOn, Owner: OwnerMimoX} }, Degraded},
-		"proxy stopping":      {func(r *Resources) { r.SystemProxy = ResourceFact{Observed: ResourceStopping, Owner: OwnerMimoX} }, Degraded},
-		"proxy unknown":       {func(r *Resources) { r.SystemProxy = ResourceFact{Observed: ResourceUnknown, Owner: OwnerUnknown} }, Degraded},
+		"proxy owned":         {func(r *Resources) { r.Capture = ResourceFact{Observed: ResourceOn, Owner: OwnerMimoX} }, Degraded},
+		"proxy stopping":      {func(r *Resources) { r.Capture = ResourceFact{Observed: ResourceStopping, Owner: OwnerMimoX} }, Degraded},
+		"proxy unknown":       {func(r *Resources) { r.Capture = ResourceFact{Observed: ResourceUnknown, Owner: OwnerUnknown} }, Degraded},
 		"privileged starting": {func(r *Resources) { r.Privileged = &ResourceFact{Observed: ResourceStarting, Owner: OwnerMimoX} }, Degraded},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -156,7 +156,7 @@ func startCoupled(t *testing.T, leftOn bool) (*Coordinator, *fakeEngine) {
 	capture := &coupledCapture{fakeCaptureAdapter: newFakeCaptureAdapter(), engine: engine, leftOn: leftOn}
 	c := openWithCapture(t, &memoryJournal{}, engine, capture, &epoch)
 	on := true
-	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on})); got.Status != Succeeded {
+	if got := execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &on})); got.Status != Succeeded {
 		t.Fatalf("start = %+v", got)
 	}
 	return c, engine
@@ -166,7 +166,7 @@ func TestCoupledCaptureCannotBeTurnedOffAlone(t *testing.T) {
 	c, engine := startCoupled(t, false)
 	before := status(t, c)
 	off := false
-	_, err := c.Submit(t.Context(), captureCommand("setSystemProxy", "off", before.Generation, Payload{SystemProxy: &off}))
+	_, err := c.Submit(t.Context(), captureCommand("setSystemProxy", "off", before.Generation, Payload{Capture: &off}))
 	assertCode(t, err, "UnsupportedOperation")
 	after := status(t, c)
 	if after.Status != Active || after.Active == nil || after.Resources.Core.Observed != ResourceOn ||
@@ -190,7 +190,7 @@ func TestCoupledRepairWithTheVPNLeftBehindIsDegraded(t *testing.T) {
 	execute(t, c, Request{ClientID: "u", RequestID: "repair", ExpectedGeneration: status(t, c).Generation,
 		Command: "repairSystemProxy", Payload: Payload{Action: "restoreOriginal"}})
 	s := status(t, c)
-	if s.Status != Degraded || s.Active != nil || s.Resources.Core.Observed != ResourceOff || s.Fault == nil && s.Resources.SystemProxy.Reason == nil {
+	if s.Status != Degraded || s.Active != nil || s.Resources.Core.Observed != ResourceOff || s.Fault == nil && s.Resources.Capture.Reason == nil {
 		t.Fatalf("core off, VPN unconfirmed: session = %+v", s)
 	}
 }
@@ -232,7 +232,7 @@ func TestRepairThatStopsACoupledHostForgetsTheReconnect(t *testing.T) {
 	capture := &coupledCapture{fakeCaptureAdapter: newFakeCaptureAdapter(), engine: engine}
 	c := openWithCapture(t, j, engine, capture, &epoch)
 	on := true
-	execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on}))
+	execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &on}))
 	if c.ReconnectIntent() == nil {
 		t.Fatal("no reconnect intent after start")
 	}
@@ -253,7 +253,7 @@ func TestRepairThatKeepsTheEngineKeepsTheReconnect(t *testing.T) {
 			j, engine, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()
 			c := openWithCapture(t, j, engine, capture, &epoch)
 			on := true
-			execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, SystemProxy: &on}))
+			execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1, Capture: &on}))
 			want := c.ReconnectIntent()
 			if want == nil {
 				t.Fatal("no reconnect intent after start")

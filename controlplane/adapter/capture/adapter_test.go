@@ -255,7 +255,7 @@ func TestUnsupportedPlatformIsExplicit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Capabilities().SystemProxySupported {
+	if a.Capabilities().CaptureSupported {
 		t.Fatal("unsupported platform advertises capture")
 	}
 	fact, err := a.Apply(t.Context(), testDeployment(7890))

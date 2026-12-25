@@ -139,7 +139,7 @@ func (a *Adapter) Spec() GatewaySpec { return a.spec }
 func (a *Adapter) Ruleset() string { return a.ruleset }
 
 func (a *Adapter) Capabilities() session.Capabilities {
-	return session.Capabilities{SystemProxySupported: a.nft != ""}
+	return session.Capabilities{CaptureSupported: a.nft != ""}
 }
 
 // CaptureTarget is what an applied gateway points at: the engine's fixed
