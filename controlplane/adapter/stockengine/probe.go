@@ -84,13 +84,19 @@ func (a *Adapter) withProbe(ctx context.Context, r compiler.Result, name string,
 	if err != nil {
 		return err
 	}
-	ports := []int{port}
-	config := catalog.Config{"external-controller": shared.Address(port), "secret": secret, "proxies": specs}
+	ready, readyHeld, err := shared.ReservePort(ctx, &net.ListenConfig{}, false)
+	if err != nil {
+		return errors.Join(err, held[0].Close())
+	}
+	ports := []int{port, ready}
+	held = append(held, readyHeld...)
+	config := catalog.Config{"external-controller": shared.Address(port), "secret": secret, "proxies": specs,
+		"listeners": []any{shared.ReadyListener("mimox-ready", ready)}}
 	var engine probeEngine
 	if proxy {
 		mixed, mixedHeld, err := shared.ReservePort(ctx, &net.ListenConfig{}, false)
 		if err != nil {
-			return errors.Join(err, held[0].Close())
+			return errors.Join(err, held[0].Close(), held[1].Close())
 		}
 		engine.mixed = mixed
 		ports, held = append(ports, mixed), append(held, mixedHeld...)
@@ -118,8 +124,7 @@ func (a *Adapter) withProbe(ctx context.Context, r compiler.Result, name string,
 		if err := ownsTCP(task.primary.cmd.Process, ports); err != nil {
 			return err
 		}
-		_, err := engine.ctl.Groups(ctx)
-		return err
+		return shared.ProbeReady(ctx, ready)
 	})
 	if err != nil {
 		return err

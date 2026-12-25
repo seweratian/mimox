@@ -273,8 +273,7 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 			return nil, err
 		}
 		listeners, _ := config["listeners"].([]any)
-		config["listeners"] = append(listeners, catalog.Config{"name": "mimox-probe-" + token, "type": "socks",
-			"listen": Loopback, "port": r.Probe, "udp": false, "proxy": "DIRECT"})
+		config["listeners"] = append(listeners, ReadyListener("mimox-probe-"+token, r.Probe))
 	}
 	generation, err := RandomToken(8)
 	if err != nil {

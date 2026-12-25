@@ -66,6 +66,11 @@ func ReadyBudget(id session.DeploymentIdentity) (time.Duration, error) {
 	return budget, nil
 }
 
+// ReadyListener is the private DIRECT listener ProbeReady asks through.
+func ReadyListener(name string, port int) catalog.Config {
+	return catalog.Config{"name": name, "type": "socks", "listen": Loopback, "port": port, "udp": false, "proxy": "DIRECT"}
+}
+
 // ProbeReady proves the core data plane runs: a CONNECT through the
 // deployment's private DIRECT probe reaches a local target only once the
 // engine left its loading state and finished every provider's first load.
