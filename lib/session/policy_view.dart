@@ -99,12 +99,15 @@ extension PolicyView on AppController {
   }
 
   /// Whether the home page shows which group its nodes belong to: a profile
-  /// with several groups to choose from, in rule mode. The library's
-  /// nodes serve all its rules, so there it would say nothing.
+  /// with several groups to choose from, in rule mode. A built-in template
+  /// brings its own primary group, bound with nothing saved, which its other
+  /// groups follow: there it would say nothing. Rules the library borrows
+  /// come with the subscription's groups and show it.
   bool get showsHomeGroup =>
       runMode == 'rule' &&
       primaryGroup != null &&
-      currentProfile?.isLibrary != true &&
+      !(primaryGroupStatus == 'bound' &&
+          (currentProfile?.primaryGroup ?? '').isEmpty) &&
       selectablePrimaryGroups.length > 1;
 
   /// The groups whose choices end at DIRECT now, in the profile's order. Some

@@ -398,12 +398,12 @@ lib/profiles/rules_page.dart	0969ad59835ca99cbe861496a9c627dfa469a711	2026-12-25
 lib/profiles/subscription_card.dart	7428644dd00f78d8a04e47d6b5c35c68be48deec	2026-12-25	read
 lib/profiles/yaml_editor.dart	0a33e51d8d565f0337ab8054d6d1a1b92c34f821	2026-12-25	read
 lib/session/catalog_editor.dart	35cea463aad7316122845f1a1246f902e3548a37	2026-12-25	read
-lib/session/controller.dart	9ef23e9875d369354a8f577dd41716569086bc3f	2026-12-25	read
+lib/session/controller.dart	af867195b8be6b862c1e1446d11be2fd82206f4e	2026-12-25	read
 lib/session/exit_batch.dart	959b4c2848bd3757483d9bdf4cd4c5bb695f83ad	2026-12-24	read
 lib/session/lan_follower.dart	8db9f2beea5bf4eb37d59f2725e59cabe9e28c5e	2026-12-25	read
 lib/session/node_locations.dart	bda3e2b2e989534fec0c8df8533679e1c9ecebd1	2026-12-24	read
 lib/session/node_probes.dart	75484160108fa6957db026f8dc3ccb6cd728c421	2026-12-24	read
-lib/session/policy_view.dart	801f5c7640878fc32a64ef25ba9b75902cf2d45c	2026-12-25	read
+lib/session/policy_view.dart	118768eb3f672bfc25fb7f06d30c8bd0ba3f5997	2026-12-25	read
 lib/session/remote_devices.dart	54726c3f8057d089a54ab7ca4360e8d13d0c642c	2026-12-24	read
 lib/session/session_telemetry.dart	7c95ab3ea19a386c30b9b0229198cb35df002ac9	2026-12-25	read
 lib/session/ui_prefs.dart	8b4cb0185727d22e2dd209d283701a6bf45b0235	2026-12-24	read

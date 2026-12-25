@@ -695,6 +695,18 @@ void main() {
     expect(inGroup('手动切换'), findsOneWidget);
     expect(find.text('直连 · 未选择节点'), findsOneWidget);
 
+    // A built-in template binds its own group with nothing saved; its other
+    // groups follow that one, so the row is left out.
+    api.savedPrimaryGroup = null;
+    await c.loadProfiles();
+    await c.loadPolicy();
+    expect(c.primaryGroupStatus, 'bound');
+    expect(c.showsHomeGroup, isFalse);
+    // Borrowed rules bring the subscription's groups and MATCH.
+    api.previewStatus = 'auto';
+    await c.loadPolicy();
+    expect(c.showsHomeGroup, isTrue);
+
     // Global mode has one group of its own.
     c.settings = c.settings.patched({'mode': 'global'});
     expect(c.showsHomeGroup, isFalse);
