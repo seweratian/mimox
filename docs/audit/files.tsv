@@ -8,8 +8,8 @@ analysis_options.yaml	1eddcd023bcda6d9e7d173419b3b67c859c357a2	2026-12-25	read
 android/.gitignore	be3943c96d8eed92e2a329ce8327616d5e7dc440	2026-12-24	read
 android/app/build.gradle.kts	9ceca8cda6e2d4031c7b87c1b35af56a011f41fd	2026-12-25	read
 android/app/src/debug/AndroidManifest.xml	399f6981d5d35475eb18e6068ae67cdd7c731978	2026-12-24	read
-android/app/src/main/AndroidManifest.xml	b9815855c9d042e560cf534121c109fed71b639d	2026-12-25	read
-android/app/src/main/kotlin/io/github/seweratian/mimox/MainActivity.kt	cba27f64e10bca56670c71e6da9a6895771d589a	2026-12-25	read
+android/app/src/main/AndroidManifest.xml	bd488c33795f39bc9d355097e995a1c08092e535	2026-12-25	read
+android/app/src/main/kotlin/io/github/seweratian/mimox/MainActivity.kt	e2cbeb9c741702e66c9389087f754d3cfa6a2336	2026-12-25	read
 android/app/src/main/kotlin/io/github/seweratian/mimox/core/AppRouting.kt	137bfa2e369eece687c507e6025a8be0880821b4	2026-12-24	read
 android/app/src/main/kotlin/io/github/seweratian/mimox/core/BootReceiver.kt	43a87183a4029664bab269d9dec64f5fb46fdeb6	2026-12-25	read
 android/app/src/main/kotlin/io/github/seweratian/mimox/core/CardNotifications.kt	fd47381e844d114e256a460ceb1ffb26bdb746f2	2026-12-25	read
@@ -358,7 +358,7 @@ lib/importing/profile_importer.dart	472986ee85e9ac17e2cb139bacae56db87dc04a1	202
 lib/importing/qr_image_decoder.dart	25e51afe1e8fef4d1bed59d06372fc522bf300e8	2026-12-24	read
 lib/importing/qr_scan_page.dart	69e6472ad6e16520e972784eb495e0f95cefc248	2026-12-24	read
 lib/importing/subscription_import.dart	8694f9b9bf712c8eff2f7d6246c747b93d00a05b	2026-12-24	read
-lib/l10n/en.dart	94e2def2a5ee1d9681347a5e5f7dc28e0137c74c	2026-12-25	read
+lib/l10n/en.dart	0d320d090a56b1f9d6b2b08bc4ed5505ae4c72e7	2026-12-25	read
 lib/l10n/l10n.dart	dcf46bc8776bf1a28e572aa6795185abf36577e8	2026-12-24	read
 lib/main.dart	eb060d2f5ece7f2f4e44f5eaeec1d8062c1502f2	2026-12-24	read
 lib/nodes/chain_dns_preview.dart	5bb207b0505babe7a36b2683f72444c22894b15f	2026-12-24	read
@@ -373,7 +373,7 @@ lib/nodes/node_place.dart	bbb295952a1ac19b8422a1d04cbb1b5047d7619a	2026-12-24	re
 lib/nodes/node_qr.dart	ea14f97d9e19f838e25c0dc640d757b131764e3e	2026-12-24	read
 lib/nodes/patch_review.dart	feaa1ccc3fb2496d28a5ec8cc82b64e5eb0e4c10	2026-12-24	read
 lib/nodes/proxies_page.dart	1460de698bb76d251bf80ca185777d599fb40496	2026-12-25	read
-lib/platform/android_platform.dart	182104dcb4b1dcd9ba6d781ee72bf89e77478db0	2026-12-25	read
+lib/platform/android_platform.dart	502f137a6a77e11435864a941777aa5a7ac3c643	2026-12-25	read
 lib/platform/android_ui_host.dart	3d5ea7f34382ea70bd3e7e3737e9368d123a99c7	2026-12-25	read
 lib/platform/daemon_process.dart	a88b4dafdd2a42ca1e0aaff65bc679641ba0391d	2026-12-25	read
 lib/platform/desktop_shell.dart	9661d59b39c179588d23acc4e2b39777b473ae3d	2026-12-25	read
@@ -408,7 +408,7 @@ lib/session/remote_devices.dart	54726c3f8057d089a54ab7ca4360e8d13d0c642c	2026-12
 lib/session/session_telemetry.dart	7c95ab3ea19a386c30b9b0229198cb35df002ac9	2026-12-25	read
 lib/session/ui_prefs.dart	8b4cb0185727d22e2dd209d283701a6bf45b0235	2026-12-24	read
 lib/settings/advanced_settings_page.dart	45252ab33700866844bc259cf8c55c303c64a5b4	2026-12-25	read
-lib/settings/android_settings.dart	884ddc73c8bd7db51929bc5a00e367f44cda9622	2026-12-25	read
+lib/settings/android_settings.dart	5f3810982b0743650dc9b83841766fb2eb496e55	2026-12-25	read
 lib/settings/android_vpn_page.dart	555e8488afc8e6c9c3bb2cedd3b598ce3aef515c	2026-12-24	read
 lib/settings/backup_page.dart	6069f6c2099364e7b799297598cab2e4a37258f6	2026-12-24	read
 lib/settings/connections_page.dart	ffafb95f2075ed048eb5fa28b2ebb88363ce8308	2026-12-25	read
@@ -421,6 +421,7 @@ lib/settings/settings_page.dart	d03a1e97276641be65b89ad03f7271515c5eb840	2026-12
 lib/settings/tools_page.dart	4caa38882b2b396a63548c056f3371c9d7178c57	2026-12-25	read
 lib/settings/traffic_days_page.dart	cc248913f537112dd54bf313bfe201b440a89b01	2026-12-25	read
 lib/settings/update_ui.dart	9999aee121ca4c57cb5fda103feeb459898ee7a8	2026-12-24	read
+lib/settings/widget_guide.dart	7c442258c2058c67c10862618e4eb295d8532363	2026-12-25	read
 lib/ui/adaptive.dart	b47d7dc77ab348ea595af6d57f23959bb2a479d1	2026-12-24	read
 lib/ui/card_panel.dart	89943f999084cd1086fe6d3d071cd613dce53cef	2026-12-24	read
 lib/ui/common.dart	1c4c87766dd4cd99db43ae469cb09387a934fa25	2026-12-25	read
