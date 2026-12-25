@@ -6,6 +6,7 @@
 
 - **正式发行**：Windows（x64）；Android（arm64-v8a、armeabi-v7a、x86_64）；OpenWrt（x86_64 与指定的一款 ARM64 机型）。
 - **暂定，暂不发布**：macOS 桌面版。代码和 CI 作业保留，问题只记录在 [macOS 已知问题](MACOS-KNOWN-ISSUES.md)，不修复。
+- **3.0.3 起发行**：Linux 桌面版（x86_64，`.deb` 与 `.tar.gz`），真机签收仍按第 5b 节补签。
 - **不随 3.0.0 发行**：Linux 桌面版。代码、安装包和 CI 作业已有，真机签收（第 5b 节）之前只出测试包。Linux 无头控制面（`mimoxd`／`mimoxctl`）与 CI 端到端仍持续验证。
 
 架构依据见[五平台架构设计书](ARCHITECTURE.md)、[运行时契约](architecture/runtime-contract.md)与[原版内核契约](architecture/upstream-engines.md)。
