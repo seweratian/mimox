@@ -39,7 +39,7 @@ func (s *Server) backupBytes(w http.ResponseWriter, ctx context.Context, passphr
 		return nil
 	}
 	defer s.release()
-	settings, err := s.settings.snapshot().export()
+	settings, err := encodeSettings(s.settings.snapshot())
 	if err != nil {
 		transportError(w, err)
 		return nil
@@ -94,10 +94,11 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		fail(w, http.StatusUnprocessableEntity, "ArchiveRejected", "archive did not pass verification")
 		return
 	}
-	settings, err := decodePreferences(prepared.Settings())
+	// Fail before stopping the session or crossing the SQLite commit point.
+	settings, _, err := decodeSettings(prepared.Settings())
+	var target []byte
 	if err == nil {
-		// Fail before stopping the session or crossing the SQLite commit point.
-		_, err = encodeSettings(settings)
+		target, err = encodeSettings(settings)
 	}
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, "ArchiveRejected", "archive contains invalid portable settings")
@@ -116,6 +117,11 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 	// Switching: the journal names both sides before anything changes, so
 	// RecoverRestore can finish either way after a crash. The SQLite commit
 	// is the dividing line, and settings.json is written only after it.
+	before, err := encodeSettings(s.settings.snapshot())
+	if err != nil {
+		transportError(w, err)
+		return
+	}
 	beforeEpoch, err := s.store.Epoch(ctx)
 	if err != nil {
 		transportError(w, err)
@@ -124,8 +130,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 	journal := restoreJournal{
 		Version:        1,
 		BeforeEpoch:    beforeEpoch,
-		BeforeSettings: s.settings.snapshot().raw,
-		TargetSettings: settings.raw,
+		BeforeSettings: before,
+		TargetSettings: target,
 		AndroidCache:   s.geoDir() == filepath.Join(s.store.DataDir(), "engine"),
 	}
 	if err := s.settings.writeJournal(journal); err != nil {
@@ -149,7 +155,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		fail(w, http.StatusServiceUnavailable, "TestCrash", applyErr.Error())
 		return
 	}
-	if applyErr != nil && committed == nil && errors.Is(applyErr, archive.ErrStageSettleFailed) {
+	if applyErr != nil && !committed && errors.Is(applyErr, archive.ErrStageSettleFailed) {
 		// The catalog was not replaced but some files may not be back:
 		// one more go from the journal, which removes it; failing that, the
 		// journal stays for the next start and nothing may run meanwhile.
@@ -160,7 +166,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		fail(w, http.StatusUnprocessableEntity, "RestoreFailed", "archive was not restored")
 		return
 	}
-	if applyErr != nil && committed == nil {
+	if applyErr != nil && !committed {
 		// Nothing changed: settings.json was never written.
 		if err := s.settings.removeJournal(); err != nil {
 			s.quarantine(w, "archive was not restored and the restore record could not be removed")

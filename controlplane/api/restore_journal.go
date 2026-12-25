@@ -33,8 +33,8 @@ const maxJournalBytes = 3 * maxSettingsBytes
 type restoreJournal struct {
 	Version        int                   `json:"version"`
 	BeforeEpoch    int64                 `json:"beforeEpoch"`
-	BeforeSettings catalog.Config        `json:"beforeSettings"`
-	TargetSettings catalog.Config        `json:"targetSettings"`
+	BeforeSettings json.RawMessage       `json:"beforeSettings"`
+	TargetSettings json.RawMessage       `json:"targetSettings"`
 	AndroidCache   bool                  `json:"androidCache,omitempty"`
 	Stage          *archive.RestoreStage `json:"stage,omitempty"`
 }
@@ -142,7 +142,7 @@ func RecoverRestore(ctx context.Context, store *catalog.Store, settings *Setting
 	if err != nil {
 		return err
 	}
-	var keep catalog.Config
+	var keep json.RawMessage
 	switch {
 	case epoch == j.BeforeEpoch:
 		keep = j.BeforeSettings // the catalog was never replaced
@@ -151,7 +151,7 @@ func RecoverRestore(ctx context.Context, store *catalog.Store, settings *Setting
 	default:
 		return fmt.Errorf("restore journal %s expects catalog epoch %d or later, found %d", path, j.BeforeEpoch, epoch)
 	}
-	p, err := decodePreferences(keep)
+	p, _, err := decodeSettings(keep)
 	if err != nil {
 		return fmt.Errorf("restore journal %s holds invalid settings: %w", path, err)
 	}

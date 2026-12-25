@@ -10,7 +10,6 @@ import (
 // carries the node's secrets: serve it to administrators only.
 type NodeRecord struct {
 	Node
-	Caps                                     int64
 	Favorite, Hidden, NeedsReview, InLibrary bool
 }
 
@@ -38,10 +37,10 @@ func readNodeRecord(ctx context.Context, tx *sql.Tx, id int64) (NodeRecord, erro
 	var n NodeRecord
 	var spec, patch, xray *string
 	err := tx.QueryRowContext(ctx, `SELECT id,owner_profile,source,type,upstream_name,engine,remark,mihomo_spec,user_patch,
-        xray_outbound,stale,sort_order,caps,favorite,hidden,needs_review,
+        xray_outbound,stale,sort_order,favorite,hidden,needs_review,
         EXISTS(SELECT 1 FROM library_picks l WHERE l.node_id=nodes.id) FROM nodes WHERE id=?`, id).
 		Scan(&n.ID, &n.OwnerProfile, &n.Source, &n.Type, &n.UpstreamName, &n.Engine, &n.Remark, &spec, &patch,
-			&xray, &n.Stale, &n.SortOrder, &n.Caps, &n.Favorite, &n.Hidden, &n.NeedsReview, &n.InLibrary)
+			&xray, &n.Stale, &n.SortOrder, &n.Favorite, &n.Hidden, &n.NeedsReview, &n.InLibrary)
 	if err != nil {
 		return n, fmt.Errorf("read node: %w", err)
 	}

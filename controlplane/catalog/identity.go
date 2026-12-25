@@ -21,7 +21,9 @@ var identityTransportKeys = strings.Fields(
 		"proto auth comp-lzo key-direction amnezia-wg-option",
 )
 
-// FingerprintOf implements the Dart node-identity encoding for a mihomo map.
+// FingerprintOf is MimoX node identity v1 of a mihomo spec. Stored nodes are
+// matched by it on every refresh, so its encoding never changes: a new one
+// would be a new version beside this one.
 func FingerprintOf(spec Config) (Fingerprint, error) {
 	kind := identityText(spec["type"])
 	core := Config{"type": kind, "server": nil, "port": nil, "cred": identityCredential(kind, spec)}
@@ -48,7 +50,7 @@ func FingerprintOf(spec Config) (Fingerprint, error) {
 }
 
 // XrayHash computes the full identity of an Xray-only outbound. This also
-// recovers full identity from old schema-v6 rows that stored a summary hash.
+// recovers the full identity of rows that stored a summary hash.
 func XrayHash(outbound Config) (string, error) {
 	return identityHash(outbound)
 }

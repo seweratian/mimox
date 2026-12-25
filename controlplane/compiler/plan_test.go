@@ -2,12 +2,13 @@ package compiler
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 )
 
-func TestCanonicalJSONPreservesDartNumberKindsAndKeyOrder(t *testing.T) {
+func TestCanonicalJSONPreservesNumberKindsAndKeyOrder(t *testing.T) {
 	value := catalog.Config{"\uE000": int64(9007199254740993), "😀": float64(1), "<&": "\u2028", "tiny": 1e-7}
 	got, err := CanonicalJSON(value)
 	if err != nil {
@@ -59,16 +60,14 @@ func TestPlanRebindingPreservesLiteralSlots(t *testing.T) {
 	}
 }
 
-func TestFinalConfigKeepsDartYAMLNonFiniteScalars(t *testing.T) {
-	snapshot := catalog.Snapshot{Overrides: []catalog.Override{
-		{ID: 1, Kind: "yaml_merge", Content: "x-opaque: [.inf, -.inf, .nan]"},
-	}}
-	result, err := Compile(t.Context(), snapshot, Options{})
-	if err != nil || result.Layer != nil {
-		t.Fatalf("compile rejected opaque YAML scalars: %v, %v", err, result.Error)
-	}
-	want := []any{"Infinity", "-Infinity", "NaN"}
-	if !canonicalEqual(result.Plan["x-opaque"], want) || !canonicalEqual(result.Config["x-opaque"], want) {
-		t.Fatalf("incorrect emitted scalars: %v", result.Config["x-opaque"])
+// A number JSON cannot hold never reaches the plan.
+func TestOverrideRefusesNonFiniteNumbers(t *testing.T) {
+	for _, value := range []string{".inf", "-.inf", ".nan", "0xffffffffffffffff"} {
+		result, err := Compile(t.Context(), catalog.Snapshot{Overrides: []catalog.Override{
+			{ID: 1, Kind: "yaml_merge", Content: "x-opaque: [" + value + "]"},
+		}}, Options{})
+		if err != nil || result.Error == nil || !strings.Contains(*result.Error, "YAML 格式错误") {
+			t.Errorf("%s: %v, %v", value, err, result.Error)
+		}
 	}
 }

@@ -34,7 +34,7 @@ const (
 // ErrBadPassphrase covers an incorrect passphrase or a failed authentication tag.
 var ErrBadPassphrase = errors.New("wrong passphrase or damaged backup")
 
-// Seal encrypts the ZIP using the legacy MIMOXBK1 format. Its header, including
+// Seal encrypts the ZIP in the MIMOXBK1 format. Its header, including
 // the Argon2id parameters, is authenticated by AES-256-GCM.
 func Seal(plain []byte, passphrase string) ([]byte, error) {
 	if passphrase == "" {
@@ -55,7 +55,7 @@ func Seal(plain []byte, passphrase string) ([]byte, error) {
 	return gcm.Seal(header, header[nonceOffset:], plain, header), nil
 }
 
-// Open authenticates and decrypts a legacy MIMOXBK1 backup.
+// Open authenticates and decrypts a MIMOXBK1 backup.
 func Open(sealed []byte, passphrase string) ([]byte, error) {
 	if len(sealed) < headerLength+16 || !bytes.HasPrefix(sealed, []byte(sealMagic)) {
 		return nil, errors.New("not an encrypted MimoX backup")

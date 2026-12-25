@@ -143,7 +143,7 @@ func TestRefreshRejectsPreviousResponse(t *testing.T) {
 	}
 }
 
-func TestOpenStoreMatchesDartSchemaAndEnforcesFK(t *testing.T) {
+func TestOpenStoreCreatesTheSchemaAndEnforcesFK(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
 	check := func(tx *sql.Tx) error {
@@ -151,7 +151,7 @@ func TestOpenStoreMatchesDartSchemaAndEnforcesFK(t *testing.T) {
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if version != 6 {
+		if version != 7 {
 			return fmt.Errorf("wrong schema version %d", version)
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table'
@@ -171,7 +171,7 @@ func TestOpenStoreMatchesDartSchemaAndEnforcesFK(t *testing.T) {
 			}
 			tables++
 		}
-		if tables != 12 {
+		if tables != 11 {
 			return fmt.Errorf("wrong table count %d", tables)
 		}
 		return rows.Err()
@@ -190,7 +190,7 @@ func TestOpenStoreMatchesDartSchemaAndEnforcesFK(t *testing.T) {
 
 func TestRevisionIgnoresTelemetryAndTracksNodeAllocator(t *testing.T) {
 	s := openTestStore(t)
-	id, report := seedRefresh(t, s, "https://fixture.invalid/feed")
+	id, _ := seedRefresh(t, s, "https://fixture.invalid/feed")
 	ctx := t.Context()
 	read := func() string {
 		var revision string
@@ -206,10 +206,7 @@ func TestRevisionIgnoresTelemetryAndTracksNodeAllocator(t *testing.T) {
 	}
 	before := read()
 	telemetry := s.Write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET last_updated_at=1,info_download=12,is_active=1 WHERE id=?`, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE nodes SET last_delay_ms=20 WHERE id=?`, report.Inserted[0])
+		_, err := tx.ExecContext(ctx, `UPDATE profiles SET last_updated_at=1,info_download=12 WHERE id=?`, id)
 		return err
 	})
 	if telemetry != nil {

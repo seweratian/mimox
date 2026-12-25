@@ -1,0 +1,11 @@
+proxies:
+  - {name: HK, type: ss, server: hk.invalid, port: 443, cipher: aes-128-gcm, password: synthetic, x-id: up-1}
+  - {name: JP, type: vless, server: jp.invalid, port: 443, uuid: 11111111-2222-4333-8444-555555555555, tls: true, servername: sni.invalid}
+  - {name: 新加坡, type: trojan, server: sg.invalid, port: 0x1bb, password: synthetic, sni: sni.invalid}
+proxy-groups:
+  - {name: Main, type: select, proxies: [Auto, HK, JP, 新加坡, DIRECT]}
+  - {name: Auto, type: url-test, proxies: [HK, JP], url: 'http://probe.invalid/', interval: 300}
+rule-providers:
+  ads: {type: inline, behavior: domain, payload: ['+.ads.invalid']}
+rules: ["RULE-SET,ads,REJECT", "DOMAIN-SUFFIX,cn.invalid,DIRECT", "MATCH,Main"]
+dns: {enable: true, nameserver: [1.1.1.1]}

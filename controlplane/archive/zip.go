@@ -40,19 +40,8 @@ type memberDigest struct {
 
 type backupContents struct {
 	tables   map[string][]map[string]any
-	settings map[string]any
+	settings json.RawMessage
 	files    map[string][]byte // Paths relative to files/ in the archive.
-}
-
-// StripWebDAV removes device-local connection settings from a private copy
-// of the preferences. Legacy URLs can contain userinfo or access tokens.
-func StripWebDAV(settings map[string]any) {
-	for key := range settings {
-		name := strings.TrimPrefix(strings.ToLower(key), "flutter.")
-		if name == "webdav" || strings.HasPrefix(name, "webdav.") {
-			delete(settings, key)
-		}
-	}
 }
 
 func readBackup(data []byte, passphrase string) (backupContents, error) {
@@ -135,17 +124,13 @@ func readBackup(data []byte, passphrase string) (backupContents, error) {
 		}
 	}
 
-	c := backupContents{files: make(map[string][]byte)}
+	c := backupContents{settings: members["settings.json"], files: make(map[string][]byte)}
 	if err := decodeJSON(members["db.json"], &c.tables); err != nil {
 		return backupContents{}, fmt.Errorf("read backup database: %w", err)
 	}
-	if err := decodeJSON(members["settings.json"], &c.settings); err != nil {
-		return backupContents{}, fmt.Errorf("read backup settings: %w", err)
-	}
 	if c.settings == nil {
-		return backupContents{}, errors.New("backup settings must be an object")
+		return backupContents{}, errors.New("backup has no settings")
 	}
-	StripWebDAV(c.settings)
 	if len(c.tables) != len(portableTables) {
 		return backupContents{}, errors.New("incomplete or unsupported backup table set")
 	}
@@ -159,6 +144,7 @@ func readBackup(data []byte, passphrase string) (backupContents, error) {
 			}
 		}
 	}
+	upgradeRows(c.tables)
 	for name, body := range members {
 		if rel, ok := strings.CutPrefix(name, "files/"); ok {
 			c.files[rel] = body
@@ -240,11 +226,7 @@ func buildZIP(c backupContents) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode backup database: %w", err)
 	}
-	settings, err := json.Marshal(c.settings)
-	if err != nil {
-		return nil, fmt.Errorf("encode backup settings: %w", err)
-	}
-	entries["db.json"], entries["settings.json"] = db, settings
+	entries["db.json"], entries["settings.json"] = db, c.settings
 	m := manifest{App: "MimoX", Format: backupFormat, Schema: backupSchema, Created: time.Now().UTC(), Members: make(map[string]memberDigest, len(entries))}
 	names := make([]string, 0, len(entries)+1)
 	total := 0

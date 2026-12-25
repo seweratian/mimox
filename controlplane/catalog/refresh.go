@@ -544,6 +544,6 @@ func updateSource(ctx context.Context, tx *sql.Tx, id int64, src refreshSource, 
 		return rejected(fmt.Errorf("encode source extension: %w", err))
 	}
 	return changeRow(ctx, tx, `UPDATE profiles SET name=?,source_format=?,rule_source=?,base_extra_json=?,raw_rel_path=?,
-        info_upload=?,info_download=?,info_total=?,info_expire=?,update_interval_min=COALESCE(?,update_interval_min),web_page_url=?,last_updated_at=?,last_error=NULL WHERE id=?`,
-		name, sub.Format, rules, extra, path, res.Upload, res.Download, res.Total, res.Expire, res.IntervalMinutes, res.WebPageURL, time.Now().UnixMilli(), id)
+        info_upload=?,info_download=?,info_total=?,info_expire=?,update_interval_min=COALESCE(?,update_interval_min),last_updated_at=?,last_error=NULL WHERE id=?`,
+		name, sub.Format, rules, extra, path, res.Upload, res.Download, res.Total, res.Expire, res.IntervalMinutes, time.Now().UnixMilli(), id)
 }

@@ -1,0 +1,3 @@
+proxies: [{name: A, type: socks5, server: a.invalid, port: 1080}]
+proxy-groups: [{name: Main, type: select, proxies: [A, DIRECT]}]
+rules: ['MATCH,Main']

@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,10 +31,7 @@ func restoreFixture(t *testing.T, atExport ...func(dataDir string, before bool))
 	srv, store = testAPI(t)
 	setCoordinator(t, srv, store, &testDriver{}, session.State{})
 	setPort := func(port int) {
-		p, err := decodePreferences(catalog.Config{"managed": catalog.Config{"mixedPort": port}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		p := settingsOf(t, catalog.Config{"managed": catalog.Config{"mixedPort": port}})
 		if err := srv.settings.replace(p); err != nil {
 			t.Fatal(err)
 		}
@@ -168,10 +166,10 @@ func TestRecoverRestoreRefusesAnUnknownState(t *testing.T) {
 func TestRestoreJournalIsNeverExported(t *testing.T) {
 	srv, store := testAPI(t)
 	call(t, srv, http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "sample", Content: []byte(journalFixture)}, http.StatusCreated, nil)
-	if err := srv.settings.writeJournal(restoreJournal{Version: 1, BeforeSettings: catalog.Config{}, TargetSettings: catalog.Config{}}); err != nil {
+	if err := srv.settings.writeJournal(restoreJournal{Version: 1, BeforeSettings: json.RawMessage(`{}`), TargetSettings: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := archive.Export(t.Context(), store, archive.Options{Settings: catalog.Config{}})
+	data, err := archive.Export(t.Context(), store, archive.Options{Settings: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,17 +189,10 @@ func TestRestoreJournalIsNeverExported(t *testing.T) {
 
 func TestOversizedRestoreRejectedBeforeCommit(t *testing.T) {
 	srv, store, _, epoch := restoreFixture(t)
-	b, err := archive.Export(t.Context(), store, archive.Options{Settings: map[string]any{"opaque": strings.Repeat("x", maxSettingsBytes)}})
+	b, err := archive.Export(t.Context(), store, archive.Options{Settings: json.RawMessage(`{"version":2,"managed":{"dns":{"opaque":"` + strings.Repeat("x", maxSettingsBytes) + `"}}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	call(t, srv, "POST", "/v1/backup/import", BackupImportRequest{Data: b}, 422, nil)
 	assertRestoreState(t, store, srv.settings, 23333, 2, epoch)
-}
-
-func TestManagedSettingsReplaceFlatMaps(t *testing.T) {
-	p, err := decodePreferences(catalog.Config{"adv.json": `{"old":true}`, "dns.yaml": "old: true", "managed": catalog.Config{"advanced": catalog.Config{}, "dns": catalog.Config{"enable": true}}})
-	if err != nil || len(p.managed.Advanced) != 0 || len(p.managed.DNS) != 1 || p.managed.DNS["enable"] != true {
-		t.Fatalf("flat settings leaked into replacement: %+v %v", p.managed, err)
-	}
 }

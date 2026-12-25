@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/http"
 
-	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 )
 
@@ -70,28 +69,20 @@ var errInvalidSetting = errors.New("invalid managed setting")
 // patchManaged merges known fields into the managed settings and persists
 // them. The caller holds the server gate.
 func (s *Server) patchManaged(patch map[string]json.RawMessage) (productSettings, error) {
-	if raw, ok := patch["tunMtu"]; ok {
-		var mtu int
-		if json.Unmarshal(raw, &mtu) != nil || !validTunMTU(mtu) {
-			return productSettings{}, errInvalidSetting
-		}
-	}
-	current := s.settings.snapshot()
-	fields, err := settingsFields(current.managed)
+	fields, err := settingsFields(s.settings.snapshot().managed)
 	if err != nil {
 		return productSettings{}, err
 	}
-	for key, val := range patch {
-		fields[key] = val
+	maps.Copy(fields, patch)
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return productSettings{}, err
 	}
-	raw := maps.Clone(current.raw)
-	if raw == nil {
-		raw = catalog.Config{}
+	m, err := decodeProductSettings(encoded)
+	if err != nil {
+		return productSettings{}, errInvalidSetting
 	}
-	raw["managed"] = fields
-	raw["net.inboundsV1"] = true
-	raw["net.fixedMixedPortV1"] = true
-	next, err := decodePreferences(raw)
+	next, err := newPreferences(m)
 	if err != nil {
 		return productSettings{}, errInvalidSetting
 	}

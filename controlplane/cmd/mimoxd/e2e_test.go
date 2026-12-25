@@ -444,7 +444,7 @@ dns: {enable: false}
 	if err := s.WriteSelection(ctx, id, group, epoch, &catalog.Selection{Member: catalog.Member{Node: &member}, Fixed: true}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := archive.Export(ctx, s, archive.Options{})
+	data, err := archive.Export(ctx, s, archive.Options{Settings: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

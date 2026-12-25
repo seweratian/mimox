@@ -83,10 +83,7 @@ rules: ["MATCH,Group"]
 `
 	var profile Profile
 	call(t, srv, http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "sample", Content: []byte(fixture)}, http.StatusCreated, &profile)
-	initial, err := decodePreferences(catalog.Config{"managed": catalog.Config{"mixedPort": 21212}, "test.url": "http://fixture.invalid"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	initial := settingsOf(t, catalog.Config{"managed": catalog.Config{"mixedPort": 21212}, "test.url": "http://fixture.invalid"})
 	if err := srv.settings.replace(initial); err != nil {
 		t.Fatal(err)
 	}
@@ -102,10 +99,7 @@ rules: ["MATCH,Group"]
 	if !bytes.HasPrefix(archive, []byte("MIMOXBK1")) {
 		t.Fatal("backup export was not encrypted")
 	}
-	changed, err := decodePreferences(catalog.Config{"managed": catalog.Config{"mixedPort": 23333}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	changed := settingsOf(t, catalog.Config{"managed": catalog.Config{"mixedPort": 23333}})
 	if err := srv.settings.replace(changed); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +122,7 @@ rules: ["MATCH,Group"]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if actual := fromDisk.snapshot(); actual.managed.MixedPort != 21212 || actual.raw["test.url"] != "http://fixture.invalid" {
+	if actual := fromDisk.snapshot(); actual.managed.MixedPort != 21212 || actual.managed.DelayTestURL != "http://fixture.invalid" {
 		t.Fatal("restore did not persist archived settings")
 	}
 	call(t, srv, http.MethodPost, "/v1/session/submit", request, http.StatusConflict, &rejected)
@@ -282,10 +276,7 @@ func (d *testDriver) Stop(context.Context) error {
 func TestV1RestoreRevertsSettingsWhenCatalogRejectsRows(t *testing.T) {
 	srv, store := testAPI(t)
 	setCoordinator(t, srv, store, &testDriver{}, session.State{})
-	current, err := decodePreferences(catalog.Config{"net.mixedPort": 23456})
-	if err != nil {
-		t.Fatal(err)
-	}
+	current := settingsOf(t, catalog.Config{"net.mixedPort": 23456})
 	if err := srv.settings.replace(current); err != nil {
 		t.Fatal(err)
 	}

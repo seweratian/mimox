@@ -16,11 +16,10 @@ var revisionTables = []string{
 }
 
 var volatileColumns = map[string][]string{
-	"profiles": {"last_updated_at", "last_error", "info_upload", "info_download", "info_total", "info_expire", "web_page_url", "is_active", "sort_order"},
-	"nodes":    {"last_delay_ms", "last_tested_at"},
+	"profiles": {"last_updated_at", "last_error", "info_upload", "info_download", "info_total", "info_expire", "sort_order"},
 }
 
-// Revision hashes the Dart v6 projection, including the node ID allocator.
+// Revision hashes every row but its volatile columns, and the node ID allocator.
 // Its transaction must already hold the catalog snapshot to compare.
 func Revision(ctx context.Context, tx *sql.Tx) (string, error) {
 	h := sha256.New()

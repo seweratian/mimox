@@ -7,14 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -295,51 +293,6 @@ func TestManagedTunMTU(t *testing.T) {
 	}
 }
 
-func TestLegacyTunMTU(t *testing.T) {
-	for _, raw := range []catalog.Config{
-		{"tun.mtu": 1279, "net.mixedPort": 9001},
-		{"managed": catalog.Config{"tunMtu": 9001, "mixedPort": 9001}},
-		{"tun.mtu": 1400, "managed": catalog.Config{"tunMtu": 0, "mixedPort": 9001}},
-	} {
-		p, err := decodePreferences(raw)
-		if err != nil || p.managed.TunMtu != 1500 || p.managed.MixedPort != 9001 {
-			t.Fatalf("legacy settings: %+v, %v", p.managed, err)
-		}
-		exported, err := p.export()
-		if err != nil || exported["tun.mtu"] != json.Number("1500") {
-			t.Fatalf("exported MTU %v, %v", exported["tun.mtu"], err)
-		}
-	}
-}
-
-func TestLegacyTunMTUOnDisk(t *testing.T) {
-	s, _ := testAPI(t)
-	dir := filepath.Dir(s.settings.path)
-	for _, mtu := range []int{1279, 1280, 1450, 9000, 9001} {
-		data := []byte(`{"managed":{"tunMtu":` + strconv.Itoa(mtu) + `,"mixedPort":8100}}`)
-		if err := os.WriteFile(s.settings.path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		settings, err := OpenSettings(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.settings = settings
-		call(t, s, "PUT", "/v1/settings", map[string]bool{"sniffer": false}, 200, nil)
-		reopened, err := OpenSettings(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := mtu
-		if mtu == 1279 || mtu == 9001 {
-			want = 1500
-		}
-		if m := reopened.snapshot().managed; m.TunMtu != want || m.MixedPort != 8100 || m.Sniffer {
-			t.Fatalf("upgrading MTU %d changed settings: %+v", mtu, m)
-		}
-	}
-}
-
 func TestManagedInbounds(t *testing.T) {
 	s, _ := testAPI(t)
 	patch := func(v string, code int) { call(t, s, "PUT", "/v1/settings", json.RawMessage(v), code, nil) }
@@ -356,25 +309,8 @@ func TestManagedInbounds(t *testing.T) {
 	}
 	patch(`{"mixedPort":7890,"allowLan":true,"lanAddress":"192.168.1.42","lanUser":"u","lanPassword":"p","advanced":{"port":8080,"socks-port":1080}}`, 200)
 	patch(`{"mixedPort":8080}`, 400)
-	saved := s.settings.snapshot()
-	raw, err := saved.export()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored, err := decodePreferences(raw)
-	if err != nil || restored.inbounds != (session.Inbounds{Mixed: 7890, HTTP: 8080, SOCKS: 1080, User: "u", Password: "p", Address: "192.168.1.42"}) {
-		t.Fatalf("inbound restore: %v", err)
-	}
-	delete(raw, "net.inboundsV1")
-	old, err := decodePreferences(raw)
-	if err != nil || old.inbounds != (session.Inbounds{Mixed: 7890}) || old.managed.AllowLan {
-		t.Fatalf("preview settings activated: %+v %v", old.inbounds, err)
-	}
-	// Legacy beta settings that accidentally persisted mixedPort=0 migrate to 7890.
-	legacyZero := catalog.Config{"managed": catalog.Config{"mixedPort": 0}, "net.inboundsV1": true}
-	migrated, err := decodePreferences(legacyZero)
-	if err != nil || migrated.managed.MixedPort != 7890 || migrated.inbounds.Mixed != 7890 {
-		t.Fatalf("expected legacy mixedPort=0 migration to 7890, got %+v %v", migrated.managed.MixedPort, err)
+	if got := reread(t, s.settings.snapshot()).inbounds; got != (session.Inbounds{Mixed: 7890, HTTP: 8080, SOCKS: 1080, User: "u", Password: "p", Address: "192.168.1.42"}) {
+		t.Fatalf("inbounds read again: %+v", got)
 	}
 	// Explicit user save of mixedPort=0 is still respected.
 	patch(`{"mixedPort":0}`, 200)

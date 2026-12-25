@@ -680,15 +680,16 @@ func TestChainDNSRefusesWhatItCannotRead(t *testing.T) {
 	runGraphCases(t, cases)
 }
 
-// D03: a chain stored before the setting existed gets it when the store
-// opens and compiles as it did before.
-func TestUpgradedChainCompilesAsBefore(t *testing.T) {
+// D03: a chain stored before the setting existed compiles as it did before
+// once it is settled.
+func TestSettledChainCompilesAsBefore(t *testing.T) {
 	root := t.TempDir()
 	path, data := filepath.Join(root, "catalog.db"), filepath.Join(root, "data")
 	store, err := catalog.OpenStore(t.Context(), path, data)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	if _, _, err := store.AddOwnNode(t.Context(), catalog.SubscriptionNode{Name: "F", Type: "socks5", Spec: proxy("F", "socks5", "front.example.com")}, nil, "auto", true); err != nil {
 		t.Fatal(err)
 	}
@@ -697,18 +698,13 @@ func TestUpgradedChainCompilesAsBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Write(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE nodes SET user_patch=NULL`)
-		return err
+		if _, err := tx.ExecContext(t.Context(), `UPDATE nodes SET user_patch=NULL`); err != nil {
+			return err
+		}
+		return catalog.SettleChainDNS(t.Context(), tx)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if store, err = catalog.OpenStore(t.Context(), path, data); err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
 	snap, err := store.Snapshot(t.Context(), lib)
 	if err != nil {
 		t.Fatal(err)

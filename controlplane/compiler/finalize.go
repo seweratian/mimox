@@ -35,14 +35,14 @@ func byProxyName(config catalog.Config) map[string]catalog.Config {
 	out := map[string]catalog.Config{}
 	for _, raw := range listOf(config["proxies"]) {
 		if spec := asMap(raw); spec != nil {
-			out[dartString(spec["name"])] = spec
+			out[valueText(spec["name"])] = spec
 		}
 	}
 	return out
 }
 
-// Dart equality treats int and double values with the same numeric value as
-// equal, even when their canonical JSON encodings differ.
+// sameConfig compares numbers by value: 1 and 1.0 are the same setting, even
+// though their canonical JSON encodings differ.
 func sameConfig(a, b any) bool {
 	if x := asMap(a); x != nil {
 		y := asMap(b)

@@ -127,7 +127,7 @@ func refreshErrorCode(message string) string {
 	case "", "ProxyUnavailable", "ProxyChanged", "FetchFailed", "SourceRejected":
 		return message
 	default:
-		// Old Dart versions stored free-form errors in this column.
+		// Clients before 3.0 stored free-form errors in this column.
 		return "RefreshFailed"
 	}
 }

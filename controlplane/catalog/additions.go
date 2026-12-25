@@ -66,7 +66,7 @@ func (s *Store) AddGroupAddition(ctx context.Context, id int64, name string, m M
 				return err
 			}
 		}
-		// Compare decoded values so whitespace and escaping in legacy JSON don't matter.
+		// Compare decoded values so whitespace and escaping in stored JSON don't matter.
 		if err := each(ctx, tx, "group_additions", "SELECT member FROM group_additions WHERE profile_id=? AND group_name=?", []any{id, name}, func(rows *sql.Rows) error {
 			var data string
 			if err := rows.Scan(&data); err != nil {

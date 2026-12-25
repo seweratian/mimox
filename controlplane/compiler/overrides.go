@@ -89,7 +89,7 @@ func (out *OverrideResult) apply(ctx context.Context, item catalog.Override, pro
 		return nil
 	}
 
-	doc, err := readOverrideMap(item.Content)
+	doc, err := readOverride(item.Content)
 	if err != nil {
 		return err
 	}
@@ -97,6 +97,19 @@ func (out *OverrideResult) apply(ctx context.Context, item catalog.Override, pro
 		return applyVisualOverride(out.Config, doc, &out.Notes)
 	}
 	return applyMergeOverride(out.Config, doc)
+}
+
+// readOverride reads an override's mapping; an empty one changes nothing.
+func readOverride(content string) (catalog.YAMLMap, error) {
+	value, err := catalog.DecodeYAML(content)
+	if err != nil {
+		return nil, fmt.Errorf("YAML 格式错误：%w", err)
+	}
+	doc, ok := value.(catalog.YAMLMap)
+	if value != nil && !ok {
+		return nil, errors.New("内容必须是键值对（映射）")
+	}
+	return doc, nil
 }
 
 func copyOverrideConfig(config catalog.Config) catalog.Config {
@@ -157,10 +170,10 @@ func overrideList(value any) []any {
 	}
 }
 
-func applyMergeOverride(out catalog.Config, patch overrideMap) error {
-	var normalized overrideMap
+func applyMergeOverride(out catalog.Config, patch catalog.YAMLMap) error {
+	var normalized catalog.YAMLMap
 	for _, field := range patch {
-		normalized.set(strings.ToLower(field.key), field.value)
+		normalized.Set(strings.ToLower(field.Key), field.Value)
 	}
 	type listOp struct {
 		key     string
@@ -169,33 +182,33 @@ func applyMergeOverride(out catalog.Config, patch overrideMap) error {
 	}
 	var operations []listOp
 	for _, field := range normalized {
-		key := field.key
+		key := field.Key
 		operation, target, _ := strings.Cut(key, "-")
-		if items, ok := field.value.([]any); ok &&
+		if items, ok := field.Value.([]any); ok &&
 			(operation == "prepend" || operation == "append") &&
 			(target == "rules" || target == "proxies" || target == "proxy-groups") {
-			operations = append(operations, listOp{target, operation == "prepend", overrideList(plainOverride(items))})
+			operations = append(operations, listOp{target, operation == "prepend", overrideList(catalog.PlainYAML(items))})
 			continue
 		}
 		switch key {
 		case "dns":
 			current, hasMap := out[key].(catalog.Config)
-			patch, isMap := field.value.(overrideMap)
+			patch, isMap := field.Value.(catalog.YAMLMap)
 			if hasMap && isMap {
 				for _, inner := range patch {
-					if strings.HasPrefix(inner.key, "+") || strings.HasSuffix(inner.key, "+") || strings.HasSuffix(inner.key, "!") {
-						mergeOverrideKey(current, inner.key, inner.value)
+					if strings.HasPrefix(inner.Key, "+") || strings.HasSuffix(inner.Key, "+") || strings.HasSuffix(inner.Key, "!") {
+						mergeOverrideKey(current, inner.Key, inner.Value)
 					} else {
-						current[inner.key] = plainOverride(inner.value)
+						current[inner.Key] = catalog.PlainYAML(inner.Value)
 					}
 				}
 				continue
 			}
 		case "hosts":
-			out[key] = plainOverride(field.value)
+			out[key] = catalog.PlainYAML(field.Value)
 			continue
 		}
-		mergeOverrideKey(out, key, field.value)
+		mergeOverrideKey(out, key, field.Value)
 	}
 	for _, operation := range operations {
 		current := overrideList(out[operation.key])
@@ -216,7 +229,7 @@ func applyMergeOverride(out catalog.Config, patch overrideMap) error {
 func mergeOverrideKey(out catalog.Config, key string, value any) {
 	if len(key) > 1 {
 		if list, ok := value.([]any); ok {
-			items := overrideList(plainOverride(list))
+			items := overrideList(catalog.PlainYAML(list))
 			if rest, ok := strings.CutPrefix(key, "+"); ok {
 				out[rest] = joinOverrideLists(items, overrideList(out[rest]))
 				return
@@ -232,19 +245,19 @@ func mergeOverrideKey(out catalog.Config, key string, value any) {
 			}
 		}
 		if rest, ok := strings.CutSuffix(key, "!"); ok {
-			out[rest] = plainOverride(value)
+			out[rest] = catalog.PlainYAML(value)
 			return
 		}
 	}
 	current, hasMap := out[key].(catalog.Config)
-	next, isMap := value.(overrideMap)
+	next, isMap := value.(catalog.YAMLMap)
 	if hasMap && isMap {
 		for _, field := range next {
-			mergeOverrideKey(current, field.key, field.value)
+			mergeOverrideKey(current, field.Key, field.Value)
 		}
 		return
 	}
-	out[key] = plainOverride(value)
+	out[key] = catalog.PlainYAML(value)
 }
 
 func joinOverrideLists(first, second []any) []any {
@@ -266,14 +279,14 @@ func insertOverrideRules(rules, add []any) []any {
 	return append(out, rules[index:]...)
 }
 
-func applyVisualOverride(out catalog.Config, patch overrideMap, notes *[]string) error {
+func applyVisualOverride(out catalog.Config, patch catalog.YAMLMap, notes *[]string) error {
 	for _, field := range patch {
-		switch field.key {
+		switch field.Key {
 		case "prependRules", "appendRules", "deleteRules",
 			"prependProxies", "appendProxies", "deleteProxies",
 			"addGroups", "patchGroups", "deleteGroups", "dns", "sniffer", "tun", "hosts":
 		default:
-			*notes = append(*notes, fmt.Sprintf("可视化覆写：不认识的键「%s」已忽略", field.key))
+			*notes = append(*notes, fmt.Sprintf("可视化覆写：不认识的键「%s」已忽略", field.Key))
 		}
 	}
 	for _, key := range []string{"proxies", "proxy-groups", "rules"} {
@@ -281,7 +294,7 @@ func applyVisualOverride(out catalog.Config, patch overrideMap, notes *[]string)
 			return fmt.Errorf("%q must be a list", key)
 		}
 	}
-	list := func(key string) []any { return overrideList(plainOverride(patch.get(key))) }
+	list := func(key string) []any { return overrideList(catalog.PlainYAML(patch.Get(key))) }
 	deletedProxies := overrideNames(list("deleteProxies"))
 	deletedGroups := overrideNames(list("deleteGroups"))
 
@@ -315,7 +328,7 @@ func applyVisualOverride(out catalog.Config, patch overrideMap, notes *[]string)
 			if members := overrideList(group["proxies"]); members != nil {
 				kept := make([]any, 0, len(members))
 				for _, member := range members {
-					name := overrideString(member)
+					name := catalog.YAMLText(member)
 					if !deletedGroups[name] && !deletedProxies[name] {
 						kept = append(kept, member)
 					}
@@ -325,20 +338,20 @@ func applyVisualOverride(out catalog.Config, patch overrideMap, notes *[]string)
 		}
 		groups = append(groups, item)
 	}
-	if patches, ok := patch.get("patchGroups").(overrideMap); ok {
+	if patches, ok := patch.Get("patchGroups").(catalog.YAMLMap); ok {
 		for _, field := range patches {
 			i := slices.IndexFunc(groups, func(item any) bool {
 				name, ok := visualOverrideName(item)
-				return ok && name == field.key
+				return ok && name == field.Key
 			})
 			if i < 0 {
-				*notes = append(*notes, fmt.Sprintf("可视化覆写：要修改的策略组「%s」不存在", field.key))
+				*notes = append(*notes, fmt.Sprintf("可视化覆写：要修改的策略组「%s」不存在", field.Key))
 				continue
 			}
-			if update, ok := field.value.(overrideMap); ok {
+			if update, ok := field.Value.(catalog.YAMLMap); ok {
 				group, ok := groups[i].(catalog.Config)
 				if !ok {
-					return fmt.Errorf("group %q must be a mapping", field.key)
+					return fmt.Errorf("group %q must be a mapping", field.Key)
 				}
 				if err := applyMergeOverride(group, update); err != nil {
 					return err
@@ -349,7 +362,7 @@ func applyVisualOverride(out catalog.Config, patch overrideMap, notes *[]string)
 	if len(addedNames) != 0 {
 		i := slices.IndexFunc(groups, func(item any) bool {
 			group, ok := item.(catalog.Config)
-			return ok && strings.EqualFold(overrideString(group["type"]), "select")
+			return ok && strings.EqualFold(catalog.YAMLText(group["type"]), "select")
 		})
 		if i >= 0 {
 			group := groups[i].(catalog.Config)
@@ -372,14 +385,14 @@ func applyVisualOverride(out catalog.Config, patch overrideMap, notes *[]string)
 	deletedRules := overrideNames(list("deleteRules"))
 	rules := joinOverrideLists(list("prependRules"), nil)
 	for _, rule := range overrideList(out["rules"]) {
-		if !deletedRules[strings.TrimSpace(overrideString(rule))] {
+		if !deletedRules[strings.TrimSpace(catalog.YAMLText(rule))] {
 			rules = append(rules, rule)
 		}
 	}
 	setVisualList(out, "rules", insertOverrideRules(rules, list("appendRules")))
 
 	for _, key := range []string{"dns", "sniffer", "hosts"} {
-		update, isMap := patch.get(key).(overrideMap)
+		update, isMap := patch.Get(key).(catalog.YAMLMap)
 		if !isMap {
 			continue
 		}
@@ -388,17 +401,17 @@ func applyVisualOverride(out catalog.Config, patch overrideMap, notes *[]string)
 				return err
 			}
 		} else {
-			out[key] = plainOverride(update)
+			out[key] = catalog.PlainYAML(update)
 		}
 	}
-	if update, ok := patch.get("tun").(overrideMap); ok {
+	if update, ok := patch.Get("tun").(catalog.YAMLMap); ok {
 		tun, ok := out["tun"].(catalog.Config)
 		if !ok {
 			tun = catalog.Config{}
 		}
 		for _, field := range update {
-			if field.key != "enable" {
-				tun[field.key] = plainOverride(field.value)
+			if field.Key != "enable" {
+				tun[field.Key] = catalog.PlainYAML(field.Value)
 			}
 		}
 		out["tun"] = tun
@@ -415,7 +428,7 @@ func setVisualList(out catalog.Config, key string, list []any) {
 func overrideNames(items []any) map[string]bool {
 	out := make(map[string]bool, len(items))
 	for _, item := range items {
-		out[overrideString(item)] = true
+		out[catalog.YAMLText(item)] = true
 	}
 	return out
 }

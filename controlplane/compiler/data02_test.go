@@ -13,12 +13,11 @@ import (
 	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 )
 
-func TestData02DartRefresh(t *testing.T) {
+func TestRecordedRefresh(t *testing.T) {
 	fixture := filepath.Join("..", "..", "testdata", "v3a", "data02")
 	var expected struct {
-		ProfileID      int64 `json:"profileId,string"`
-		RevisionBefore string
-		PhaseOne       struct {
+		ProfileID int64 `json:"profileId,string"`
+		PhaseOne  struct {
 			Old struct {
 				ID                     int64 `json:"id,string"`
 				Type, Name, Core, Full string
@@ -37,7 +36,7 @@ func TestData02DartRefresh(t *testing.T) {
 	var raw map[string]any
 	readJSON(t, filepath.Join(fixture, "expected.json"), &expected)
 	readJSON(t, filepath.Join(fixture, "expected.json"), &raw)
-	t.Run("Dart upstream ID oracle", func(t *testing.T) {
+	t.Run("upstream ID", func(t *testing.T) {
 		p := expected.PhaseOne
 		fp, err := catalog.FingerprintOf(p.Incoming)
 		if err != nil {
@@ -69,15 +68,6 @@ func TestData02DartRefresh(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := store.Read(ctx, func(tx *sql.Tx) error {
-		revision, err := catalog.Revision(ctx, tx)
-		if err == nil && revision != expected.RevisionBefore {
-			t.Errorf("revision %s, Dart oracle %s", revision, expected.RevisionBefore)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	body, err := os.ReadFile(filepath.Join(fixture, "incoming.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +188,7 @@ func sameGolden(t *testing.T, field string, got, want any) {
 	}
 }
 
-func TestData02DartShareLinks(t *testing.T) {
+func TestRecordedShareLinks(t *testing.T) {
 	fixture := filepath.Join("..", "..", "testdata", "v3a", "data02", "links.json")
 	var oracle struct {
 		Body  string
@@ -219,7 +209,7 @@ func TestData02DartShareLinks(t *testing.T) {
 		}
 		sameGolden(t, n.Name, catalog.Config{
 			"spec": n.Spec, "xray": n.XrayOutbound, "name": n.Name, "type": n.Type,
-			"caps": n.Caps, "core": fp.Core, "full": fp.Full,
+			"core": fp.Core, "full": fp.Full,
 		}, oracle.Nodes[i])
 	}
 }

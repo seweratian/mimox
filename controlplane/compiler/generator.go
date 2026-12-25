@@ -243,7 +243,7 @@ func (g *generation) hideFronts() {
 		}
 		for _, member := range stringsOf(group["proxies"]) {
 			if g.fronts[member] {
-				g.fail("策略组「%s」不能直接使用内部前置代理「%s」", dartString(group["name"]), member)
+				g.fail("策略组「%s」不能直接使用内部前置代理「%s」", valueText(group["name"]), member)
 			}
 		}
 		if group["include-all"] != true && group["include-all-proxies"] != true && group["include-all-providers"] != true {
@@ -514,7 +514,7 @@ func (g *generation) resolveSelections(selections map[string]catalog.Selection) 
 	all := slices.Sorted(maps.Keys(asMap(g.config["proxy-providers"])))
 	for _, raw := range listOf(g.config["proxy-groups"]) {
 		if group := asMap(raw); group != nil {
-			groups[dartString(group["name"])] = groupMembers{stringsOf(group["proxies"]), dynamicMembers(group), groupProviders(group, all)}
+			groups[valueText(group["name"])] = groupMembers{stringsOf(group["proxies"]), dynamicMembers(group), groupProviders(group, all)}
 		}
 	}
 	if _, custom := groups["GLOBAL"]; !custom {
@@ -656,7 +656,7 @@ func objectNames(v any) []string {
 	out := []string{}
 	for _, raw := range listOf(v) {
 		if m := asMap(raw); m != nil {
-			out = append(out, dartString(m["name"]))
+			out = append(out, valueText(m["name"]))
 		}
 	}
 	return out
@@ -665,7 +665,7 @@ func objectNames(v any) []string {
 func stringsOf(v any) []string {
 	out := []string{}
 	for _, x := range listOf(v) {
-		out = append(out, dartString(x))
+		out = append(out, valueText(x))
 	}
 	return out
 }
@@ -674,9 +674,11 @@ func text(v any) string {
 	if v == nil {
 		return ""
 	}
-	return dartString(v)
+	return valueText(v)
 }
-func dartString(v any) string {
+
+// valueText is a config value as the name or rule it stands for.
+func valueText(v any) string {
 	if v == nil {
 		return "null"
 	}

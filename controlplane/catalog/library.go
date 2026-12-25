@@ -194,9 +194,9 @@ func insertOwnNode(ctx context.Context, tx *sql.Tx, lib int64, n preparedNode, p
 	}
 	var id int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO nodes(owner_profile,source,type,upstream_name,upstream_id,fp_full,fp_core,
-        mihomo_spec,xray_outbound,source_raw,user_patch,caps,engine,needs_review,sort_order)
-        SELECT ?,'user',?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=? RETURNING id`,
-		lib, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.raw, stored, n.caps, engine, n.needsReview, lib).Scan(&id)
+        mihomo_spec,xray_outbound,user_patch,engine,needs_review,sort_order)
+        SELECT ?,'user',?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sort_order)+1,0) FROM nodes WHERE owner_profile=? RETURNING id`,
+		lib, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, stored, engine, n.needsReview, lib).Scan(&id)
 	return id, err
 }
 

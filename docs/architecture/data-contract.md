@@ -53,12 +53,12 @@
 - **形状：** `{enabled: 布尔, nameservers?: [{url, tls-name?}]}`。`nameservers` 省略时用编译器里的默认上游 `https://1.1.1.1/dns-query`、`https://8.8.8.8/dns-query`，默认值不写进资料，调整默认值不需要迁移。`catalog.CheckChainDNS` 是唯一校验：1 到 4 个上游；`url` 为 `https://`、主机是 IP 字面量、有路径、无用户信息／查询串／片段；`tls-name` 是合法主机名，只用于校验证书。
 - **归属：只存在 `nodes.user_patch`。** 订阅节点和自建节点相同。`MihomoSpec` 来自订阅、分享链接或粘贴的 YAML，其中出现这个键一律不采信：`policy.EffectiveSpec` 合并前复制并去掉它，编译时告警「原始配置自带 x-mimox-chain-dns，已忽略」；节点详情、编辑器只从 `userPatch` 读。写入路径（编辑补丁、`POST /v1/library/node` 新建）都先经 `CheckChainDNS`，新建时在任何引擎判断之前把它从 spec 移入 `user_patch`。
 - **默认值写入：** 一个节点成为用户建立的链（`UserPatch` 有 `x-front-proxy` 或非空 `dialer-proxy`，或 `source=user` 且有效配置有其中之一）而 `user_patch` 还没有这个键时，在同一个写事务里写入 `{enabled: true}`。写入路径：`PatchNode`、`insertOwnNode`（新建、导入）、`ArchiveNode`。已有的值（包括 `false`）不改写，关闭存为 `{enabled: false}` 而不是删除。订阅刷新不写入。
-- **升级写入：** `OpenStore` 对满足上面条件、又没有这个键的节点写入 `{enabled: true}`，与升级前编译器隐式注入的行为等价。之后每条会产生用户链的写入都显式写这个键，所以扫描幂等，不加迁移标记，SQLite schema 不变。机场订阅原生的 `dialer-proxy`、订阅原文自带的 `x-front-proxy`、只靠覆写加上的链都不写入。
+- **升级写入：** schema 6 迁移和归档恢复时，`catalog.SettleChainDNS` 对满足上面条件、又没有这个键的节点写入 `{enabled: true}`，与升级前编译器隐式注入的行为等价。之后每条会产生用户链的写入都显式写这个键，平时启动不再扫描。机场订阅原生的 `dialer-proxy`、订阅原文自带的 `x-front-proxy`、只靠覆写加上的链都不写入。
 - **不出资料库：** 编译器生成策略后从每个代理删除这个键，交给 mihomo 的配置里没有它；节点 YAML 导出在合并补丁后自行删除；分享链接的 `LostFields` 不列它。它不是协议字段，Xray 资格判断（`XrayFor`、`changedXrayFields`、`xrayForEdits`）先去掉它再判断。备份照常携带 `user_patch`，恢复后语义不变。
 
 兼容样例（DATA-09）：
 
-| 资料 | 打开或写入之后 |
+| 资料 | 迁移、恢复或写入之后 |
 | --- | --- |
 | 升级前 `user_patch = {dialer-proxy: 前置}` 的订阅节点 | `user_patch` 增加 `x-mimox-chain-dns: {enabled: true}`，编译结果与升级前相同（无冲突时） |
 | `source=user`、`MihomoSpec` 有 `x-front-proxy` 的自建节点 | 同上 |
@@ -70,7 +70,20 @@
 
 ## 4. 持久化、导出与恢复
 
-**基线格式。** 当前 SQLite schema 为 6，ZIP 格式为 1；加密封装魔数为 `MIMOXBK1`。头部的 Argon2id 参数在认证标签之前就要读取，`archive.Open` 只接受 t 1—4、m 8—64 MiB、p 1—4，超出即在派生密钥前拒绝（导入报 422 `ArchiveRejected`）；所有版本写出的都是 t=2、m=19 MiB、p=1。旧归档保留行 ID，包含原文、设置和可携带的 provider 文件；`applied_configs` 等本次安装的运行记录不导入。现有设置导出明确排除 `webdav.pass`。口令封装、ZIP 格式、SQLite 版本、编译计划版本和宿主协议分别演进。新实现保留既有明文与口令备份入口，在 UI 中明确展示选用方式和明文归档内容的敏感性。[数据库迁移](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/data/db.dart#L193) · [归档](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/backup.dart) · [设置过滤](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/settings.dart) · [加密格式](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/core/tools/seal.go)
+**基线格式。** 当前 SQLite schema 为 7，设置文档版本为 2，ZIP 格式为 1（清单里的 schema 仍写 6）；加密封装魔数为 `MIMOXBK1`。头部的 Argon2id 参数在认证标签之前就要读取，`archive.Open` 只接受 t 1—4、m 8—64 MiB、p 1—4，超出即在派生密钥前拒绝（导入报 422 `ArchiveRejected`）；所有版本写出的都是 t=2、m=19 MiB、p=1。旧归档保留行 ID，包含原文、设置和可携带的 provider 文件；会话回执等本次安装的运行记录不进归档，WebDAV 账号不属于设置，也不进归档。口令封装、ZIP 格式、SQLite 版本、编译计划版本和宿主协议分别演进。新实现保留既有明文与口令备份入口，在 UI 中明确展示选用方式和明文归档内容的敏感性。[数据库迁移](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/data/db.dart#L193) · [归档](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/backup.dart) · [设置过滤](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/lib/app/settings.dart) · [加密格式](https://github.com/seweratian/mimox/blob/f6e2cd949fa9a4d1d4f8683e8877a36dc609698e/core/tools/seal.go)
+
+**从 3.0.x 升级。** 只支持从 3.0.0 起的版本升级。旧格式只在下面几处一次性读取，读完就写成现行格式，日常代码不认识旧格式。
+
+| 旧资料 | 读取处 | 结果 |
+| --- | --- | --- |
+| schema 6 的 `catalog.db` | `catalog/migrate.go`，打开时迁移一次 | 先在旁边写完整副本 `catalog.v6.db`（仅本用户可读），再在一个事务里迁到 schema 7：去掉没有代码读取的列和 `applied_configs` 表，强制策略组或单一协议的进程规则改为停用的普通规则，补写 `x-mimox-chain-dns`。副本写不出或迁移失败就拒绝启动，原库不变 |
+| 没有 `version` 的 `settings.json` | `api/settings_v1.go` | 读一次，写成 `{"version":2,"managed":{…}}`；设置不认识的键丢弃 |
+| 3.0.x 的 ZIP（schema 6 行、扁平设置） | `archive/legacy.go`、`api/settings_v1.go` | 忽略停用的列，其余与迁移的结果相同 |
+| 3.0.x 留下的 `restore-journal.json` | 两侧设置各自按设置文档读取 | 照常收尾 |
+
+**退回 3.0.x。** 3.0.x 拒绝打开 schema 7。停止 MimoX，把 `catalog.v6.db` 改名为 `catalog.db`，再装回旧版即可；升级之后的改动不在副本里，升级后刷新过的订阅，原文要再刷新一次。副本不会自动删除，确定不退回时可以手动删。新归档仍能在 3.0.x 恢复，因为留下的每一列含义不变，缺的列用默认值。3.0.x 读新的设置文档时，会关闭局域网共享，去掉单独的 HTTP／SOCKS 端口，并把「随机端口」读成 7890，其余设置不变。
+
+样例在 `testdata/upgrade/v3.0.0`：由 v3.0.0 标签上的代码写出的资料目录、归档和编译结果，`api/upgrade_test.go` 用它核对升级与恢复之后计划编号不变。
 
 **一致导出。** 一次读事务复制所需行及数据库指向的原文清单，记录偏好快照与资料世代；在复制期间锁定所引用的文件，或者复制到私有暂存区再解除锁定。可重新下载的缓存标注为可选。新归档记录成员大小与摘要；旧归档按其旧校验规则读取。归档发布前回读、核对清单，最后同卷替换目标文件。并发刷新和原文垃圾回收期间也要能完整恢复生成的归档。采用设备密钥保护本机秘密时，跨设备导出必须明确哪些秘密经用户选择重新封装，哪些需要重新录入；操作系统句柄和设备密钥始终留在本机。
 

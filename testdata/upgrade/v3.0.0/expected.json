@@ -1,0 +1,347 @@
+{
+ "plans": {
+  "1": "be2c04d900940295830158c8597e7618e42eac2ec68e98a3a09f0c91b01e7ca6",
+  "2": "49fcc0550c09775513b04052cbbbbe0ab5d2f08a027fa55ce7800accdbc05373",
+  "3": "85c398cdf159ccb16229dcd18381f6c970921b8a72b36307b4b3b66cece3e924"
+ },
+ "views": {
+  "/v1/additions?profileId=1": {
+   "additions": []
+  },
+  "/v1/additions?profileId=2": {
+   "additions": []
+  },
+  "/v1/additions?profileId=3": {
+   "additions": []
+  },
+  "/v1/profiles": [
+   {
+    "id": "3",
+    "name": "节点库",
+    "kind": "library",
+    "nodeCount": "2",
+    "infoUpload": null,
+    "infoDownload": null,
+    "infoTotal": null,
+    "infoExpire": null,
+    "lastUpdatedAt": null,
+    "soloNode": null
+   },
+   {
+    "id": "1",
+    "name": "机场",
+    "kind": "local_yaml",
+    "nodeCount": "3",
+    "infoUpload": null,
+    "infoDownload": null,
+    "infoTotal": null,
+    "infoExpire": null,
+    "lastUpdatedAt": "1798056260379",
+    "soloNode": null
+   },
+   {
+    "id": "2",
+    "name": "Second",
+    "kind": "local_yaml",
+    "nodeCount": "1",
+    "infoUpload": null,
+    "infoDownload": null,
+    "infoTotal": null,
+    "infoExpire": null,
+    "lastUpdatedAt": "1798056260384",
+    "soloNode": null
+   }
+  ],
+  "/v1/profiles/detail?profileId=1": {
+   "additions": [],
+   "profile": {
+    "id": "1",
+    "name": "机场",
+    "kind": "local_yaml",
+    "hasUserAgent": false,
+    "ruleSource": null,
+    "primaryGroup": null,
+    "sourceFormat": "clash_yaml",
+    "soloNode": null,
+    "autoUpdate": true,
+    "useProxyUpdate": false,
+    "updateIntervalMin": null,
+    "lastUpdatedAt": "1798056260379",
+    "lastAttemptAt": null
+   },
+   "nodes": [
+    {
+     "id": "1",
+     "ownerProfileId": "1",
+     "name": "HK",
+     "type": "ss",
+     "source": "subscription",
+     "engine": "auto",
+     "remark": null,
+     "favorite": false,
+     "hidden": false,
+     "stale": false,
+     "needsReview": false,
+     "hasUserPatch": false,
+     "inLibrary": true
+    },
+    {
+     "id": "2",
+     "ownerProfileId": "1",
+     "name": "JP",
+     "type": "vless",
+     "source": "subscription",
+     "engine": "auto",
+     "remark": "日本",
+     "favorite": true,
+     "hidden": false,
+     "stale": false,
+     "needsReview": false,
+     "hasUserPatch": true,
+     "inLibrary": false
+    },
+    {
+     "id": "3",
+     "ownerProfileId": "1",
+     "name": "新加坡",
+     "type": "trojan",
+     "source": "subscription",
+     "engine": "auto",
+     "remark": null,
+     "favorite": false,
+     "hidden": false,
+     "stale": false,
+     "needsReview": false,
+     "hasUserPatch": false,
+     "inLibrary": false
+    }
+   ],
+   "groups": [
+    {
+     "id": "1",
+     "sourceProfileId": "1",
+     "name": "Main",
+     "type": "select",
+     "source": "subscription",
+     "hidden": false,
+     "members": [
+      {
+       "group": "Auto"
+      },
+      {
+       "node": "1"
+      },
+      {
+       "node": "2"
+      },
+      {
+       "node": "3"
+      },
+      {
+       "builtin": "DIRECT"
+      }
+     ]
+    },
+    {
+     "id": "2",
+     "sourceProfileId": "1",
+     "name": "Auto",
+     "type": "url-test",
+     "source": "subscription",
+     "hidden": false,
+     "members": [
+      {
+       "node": "1"
+      },
+      {
+       "node": "2"
+      }
+     ]
+    }
+   ],
+   "selections": {
+    "Main": {
+     "member": {
+      "node": "1"
+     },
+     "fixed": true
+    }
+   },
+   "overrides": [
+    {
+     "id": "1",
+     "profileId": null,
+     "name": "merge",
+     "scope": "global",
+     "kind": "yaml_merge",
+     "enabled": true,
+     "priority": "0",
+     "hasContent": true
+    }
+   ],
+   "borrow": []
+  },
+  "/v1/profiles/detail?profileId=2": {
+   "additions": [],
+   "profile": {
+    "id": "2",
+    "name": "Second",
+    "kind": "local_yaml",
+    "hasUserAgent": false,
+    "ruleSource": null,
+    "primaryGroup": null,
+    "sourceFormat": "clash_yaml",
+    "soloNode": null,
+    "autoUpdate": true,
+    "useProxyUpdate": false,
+    "updateIntervalMin": null,
+    "lastUpdatedAt": "1798056260384",
+    "lastAttemptAt": null
+   },
+   "nodes": [
+    {
+     "id": "4",
+     "ownerProfileId": "2",
+     "name": "A",
+     "type": "socks5",
+     "source": "subscription",
+     "engine": "auto",
+     "remark": null,
+     "favorite": false,
+     "hidden": false,
+     "stale": false,
+     "needsReview": false,
+     "hasUserPatch": false,
+     "inLibrary": false
+    }
+   ],
+   "groups": [
+    {
+     "id": "3",
+     "sourceProfileId": "2",
+     "name": "Main",
+     "type": "select",
+     "source": "subscription",
+     "hidden": false,
+     "members": [
+      {
+       "node": "4"
+      },
+      {
+       "builtin": "DIRECT"
+      }
+     ]
+    }
+   ],
+   "selections": {},
+   "overrides": [
+    {
+     "id": "1",
+     "profileId": null,
+     "name": "merge",
+     "scope": "global",
+     "kind": "yaml_merge",
+     "enabled": true,
+     "priority": "0",
+     "hasContent": true
+    }
+   ],
+   "borrow": []
+  },
+  "/v1/profiles/detail?profileId=3": {
+   "additions": [],
+   "profile": {
+    "id": "3",
+    "name": "节点库",
+    "kind": "library",
+    "hasUserAgent": false,
+    "ruleSource": "template:bypass_cn",
+    "primaryGroup": null,
+    "sourceFormat": null,
+    "soloNode": null,
+    "autoUpdate": true,
+    "useProxyUpdate": false,
+    "updateIntervalMin": null,
+    "lastUpdatedAt": null,
+    "lastAttemptAt": null
+   },
+   "nodes": [
+    {
+     "id": "5",
+     "ownerProfileId": "3",
+     "name": "own",
+     "type": "socks5",
+     "source": "user",
+     "engine": "auto",
+     "remark": null,
+     "favorite": false,
+     "hidden": false,
+     "stale": false,
+     "needsReview": false,
+     "hasUserPatch": false,
+     "inLibrary": true
+    },
+    {
+     "id": "1",
+     "ownerProfileId": "1",
+     "name": "HK",
+     "type": "ss",
+     "source": "subscription",
+     "engine": "auto",
+     "remark": null,
+     "favorite": false,
+     "hidden": false,
+     "stale": false,
+     "needsReview": false,
+     "hasUserPatch": false,
+     "inLibrary": true
+    }
+   ],
+   "ownNodes": [
+    {
+     "id": "5",
+     "ownerProfileId": "3",
+     "name": "own",
+     "type": "socks5",
+     "source": "user",
+     "engine": "auto",
+     "remark": null,
+     "favorite": false,
+     "hidden": false,
+     "stale": false,
+     "needsReview": false,
+     "hasUserPatch": false,
+     "inLibrary": true
+    }
+   ],
+   "groups": [],
+   "selections": {},
+   "overrides": [
+    {
+     "id": "1",
+     "profileId": null,
+     "name": "merge",
+     "scope": "global",
+     "kind": "yaml_merge",
+     "enabled": true,
+     "priority": "0",
+     "hasContent": true
+    }
+   ],
+   "borrow": []
+  },
+  "/v1/rules": {
+   "rules": [
+    {
+     "id": "5",
+     "profileId": "1",
+     "position": "prepend",
+     "raw": "DOMAIN,mine.invalid,DIRECT",
+     "enabled": true,
+     "sortOrder": "0",
+     "source": "user"
+    }
+   ]
+  }
+ }
+}

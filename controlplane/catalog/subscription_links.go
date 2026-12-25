@@ -16,7 +16,7 @@ type subscriptionURL struct {
 	query                    map[string]string
 }
 
-// Split authorities the same way as the legacy link decoder. In particular,
+// parseSubscriptionURL splits a link the way clients write them, not by RFC:
 // '+' in credentials and query values is literal, and the final '@' owns
 // the host boundary even when the user-info contains an unescaped '@'.
 func parseSubscriptionURL(body string) (subscriptionURL, error) {
@@ -117,7 +117,7 @@ func parseSubscriptionLink(line string) (SubscriptionNode, error) {
 		}
 	case "vmess":
 		native, xray, err = parseSubscriptionVMess(body)
-		// Xray-only fallback names come from the link fragment in Dart.
+		// Xray-only fallback names come from the link fragment.
 		u, _ = parseSubscriptionURL(body)
 	default:
 		return SubscriptionNode{}, errors.New("unsupported share link scheme")
@@ -140,11 +140,11 @@ func xrayOnlySubscriptionNode(xray Config, name string) SubscriptionNode {
 		if tag, ok := xray["tag"].(string); ok && tag != "" {
 			name = tag
 		} else {
-			name = fmt.Sprintf("%s %s:%s", summary["type"], subscriptionText(summary["server"]), subscriptionText(summary["port"]))
+			name = fmt.Sprintf("%s %s:%s", summary["type"], YAMLText(summary["server"]), YAMLText(summary["port"]))
 		}
 		summary["name"] = name
 	}
-	return SubscriptionNode{Name: name, Type: configString(summary, "type"), Caps: capabilityImported | capabilityXray, XrayOutbound: xray, Summary: summary}
+	return SubscriptionNode{Name: name, Type: configString(summary, "type"), XrayOutbound: xray, Summary: summary}
 }
 
 func fallbackString(s, defaultValue string) string {
@@ -275,7 +275,7 @@ func parseSubscriptionVMess(body string) (native, xray Config, err error) {
 	}
 	str := func(k string) string {
 		if v := j[k]; v != nil {
-			return strings.TrimSpace(subscriptionText(v))
+			return strings.TrimSpace(YAMLText(v))
 		}
 		return ""
 	}

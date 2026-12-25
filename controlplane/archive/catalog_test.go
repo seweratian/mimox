@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -30,15 +29,16 @@ func archiveStore(t *testing.T) *catalog.Store {
 }
 
 // restore reads the archive and applies it, the two steps the API takes.
-func restore(ctx context.Context, store *catalog.Store, data []byte, opts Options) (map[string]any, error) {
+func restore(ctx context.Context, store *catalog.Store, data []byte, opts Options) (json.RawMessage, error) {
 	prepared, err := PrepareRestore(data, opts.Passphrase)
 	if err != nil {
 		return nil, err
 	}
-	return prepared.Apply(ctx, store, opts)
+	_, err = prepared.Apply(ctx, store, opts)
+	return prepared.Settings(), err
 }
 
-func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
+func TestArchiveRoundTripPreservesIDs(t *testing.T) {
 	ctx := t.Context()
 	from, to := archiveStore(t), archiveStore(t)
 	const id = int64(7)
@@ -66,17 +66,13 @@ func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
             VALUES(?,?,'subscription','ss','Fixture','core','full')`, int64(wideID), id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE profiles SET raw_rel_path='raw/source.yaml' WHERE id=?`, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO applied_configs(profile_id,created_at,content_hash,rel_path,status)
-            VALUES(?,1,'fixture','run/fixture','last_good')`, id)
+		_, err := tx.ExecContext(ctx, `UPDATE profiles SET raw_rel_path='raw/source.yaml' WHERE id=?`, id)
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Passphrase: "synthetic", Settings: map[string]any{"webdav.pass": "drop", "fixture": true}}
+	opts := Options{Passphrase: "synthetic", Settings: json.RawMessage(`{"fixture":true}`)}
 	data, err := Export(ctx, from, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +81,7 @@ func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.tables["applied_configs"] != nil || c.tables["profiles"][0]["rawRelPath"] != "raw/source.yaml" ||
+	if c.tables["profiles"][0]["rawRelPath"] != "raw/source.yaml" ||
 		c.tables["nodes"][0]["id"] != json.Number("9007199254740993") || c.tables["profiles"][0]["autoUpdate"] != false {
 		t.Fatal("exported rows differ from ZIP v1 schema")
 	}
@@ -99,8 +95,8 @@ func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(settings, map[string]any{"fixture": true}) {
-		t.Fatalf("unexpected settings: %+v", settings)
+	if string(settings) != `{"fixture":true}` {
+		t.Fatalf("unexpected settings: %s", settings)
 	}
 	var restoredRaw string
 	err = to.Read(ctx, func(tx *sql.Tx) error {
@@ -152,39 +148,45 @@ func TestRestoreRollsBackOnInvalidDatabaseReference(t *testing.T) {
 	}
 }
 
-func TestRestoreZIPProducedByDart(t *testing.T) {
+func TestRestoreRecordedArchive(t *testing.T) {
 	fixture := filepath.Join("..", "..", "testdata", "v3a", "data02")
 	data, err := os.ReadFile(filepath.Join(fixture, "legacy.zip"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, err := os.ReadFile(filepath.Join(fixture, "expected.json"))
+	// The same data as a catalog, which goes through the migration instead.
+	dir := t.TempDir()
+	db, err := os.ReadFile(filepath.Join(fixture, "catalog.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected struct{ RevisionBefore string }
-	if err := json.Unmarshal(ref, &expected); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "catalog.db"), db, 0600); err != nil {
 		t.Fatal(err)
 	}
+	migrated, err := catalog.OpenStore(t.Context(), filepath.Join(dir, "catalog.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
 	s := archiveStore(t)
-	ctx := t.Context()
-	settings, err := restore(ctx, s, data, Options{})
-	if err != nil {
+	if _, err := restore(t.Context(), s, data, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if settings["fixture"] != true {
-		t.Fatal("legacy fixture preferences were not restored")
+	if got, want := revision(t, s), revision(t, migrated); got != want {
+		t.Errorf("restored revision %s, migrated %s", got, want)
 	}
-	err = s.Read(ctx, func(tx *sql.Tx) error {
-		revision, err := catalog.Revision(ctx, tx)
-		if err == nil && revision != expected.RevisionBefore {
-			t.Errorf("restored revision %s, Dart oracle %s", revision, expected.RevisionBefore)
-		}
+}
+
+func revision(t *testing.T, s *catalog.Store) (rev string) {
+	t.Helper()
+	err := s.Read(t.Context(), func(tx *sql.Tx) (err error) {
+		rev, err = catalog.Revision(t.Context(), tx)
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rev
 }
 
 func TestRestoreRollsBackEarlierCacheReplacements(t *testing.T) {

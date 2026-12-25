@@ -225,32 +225,3 @@ func TestProcessRuleName(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-func TestRetireProcessRules(t *testing.T) {
-	ctx, s := t.Context(), openTestStore(t)
-	if err := s.Write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO proxifier_rules(match_kind,pattern,protocols,action,target_group,sort_order) VALUES
- ('exe_name','keep','tcp,udp','reject',NULL,0),('exe_name','group','tcp,udp','force_group','Main',1),('exe_name','udp','udp','direct',NULL,2)`); err != nil {
-			return err
-		}
-		return RetireProcessRules(ctx, tx)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.ProcessRules(ctx)
-	if err != nil || len(rows) != 3 || !rows[0].Enabled || rows[0].Action != "reject" ||
-		rows[1].Enabled || rows[1].Action != "follow_rules" || rows[2].Enabled || rows[2].Action != "direct" {
-		t.Fatal(rows, err)
-	}
-	// Enabled again, a retired rule is an ordinary one: later opens keep it.
-	rows[1].Enabled = true
-	if _, err := s.SaveProcessRule(ctx, rows[1]); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Write(ctx, func(tx *sql.Tx) error { return RetireProcessRules(ctx, tx) }); err != nil {
-		t.Fatal(err)
-	}
-	if rows, err = s.ProcessRules(ctx); err != nil || !rows[1].Enabled {
-		t.Fatal(rows, err)
-	}
-}

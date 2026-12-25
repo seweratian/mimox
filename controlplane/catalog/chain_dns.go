@@ -196,7 +196,7 @@ func settleChainDNS(ctx context.Context, tx *sql.Tx, id int64, patch Config) (Co
 }
 
 // storeChainDNSDefault writes the default setting to node id when its
-// stored patch needs one. ArchiveNode and the upgrade in OpenStore use it.
+// stored patch needs one. ArchiveNode and SettleChainDNS use it.
 func storeChainDNSDefault(ctx context.Context, tx *sql.Tx, id int64) error {
 	var raw *string
 	if err := tx.QueryRowContext(ctx, `SELECT user_patch FROM nodes WHERE id=?`, id).Scan(&raw); err != nil {
@@ -220,16 +220,16 @@ func storeChainDNSDefault(ctx context.Context, tx *sql.Tx, id int64) error {
 	return changeRow(ctx, tx, `UPDATE nodes SET user_patch=? WHERE id=?`, value, id)
 }
 
-// upgradeChainDNS gives every chain the user built before the setting
-// existed the {enabled: true} it had implicitly. Every later write that
-// makes a user chain stores the setting itself, so the scan is idempotent
-// and needs no marker. LIKE only narrows the rows; userChain decides.
-func upgradeChainDNS(ctx context.Context, tx *sql.Tx) error {
+// SettleChainDNS gives every chain the user built before the setting
+// existed the {enabled: true} it had implicitly: in a catalog migrated from
+// schema 6, and in rows restored from an archive. A chain that has the
+// setting keeps it. LIKE only narrows the rows; userChain decides.
+func SettleChainDNS(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM nodes WHERE mihomo_spec IS NOT NULL
         AND (user_patch LIKE '%"dialer-proxy"%' OR user_patch LIKE '%"x-front-proxy"%'
              OR source='user' AND (mihomo_spec LIKE '%"dialer-proxy"%' OR mihomo_spec LIKE '%"x-front-proxy"%'))`)
 	if err != nil {
-		return fmt.Errorf("find chains to upgrade: %w", err)
+		return fmt.Errorf("find chains to settle: %w", err)
 	}
 	var ids []int64
 	for rows.Next() {
@@ -245,7 +245,7 @@ func upgradeChainDNS(ctx context.Context, tx *sql.Tx) error {
 	}
 	for _, id := range ids {
 		if err := storeChainDNSDefault(ctx, tx, id); err != nil {
-			return fmt.Errorf("upgrade chain DNS of node %d: %w", id, err)
+			return fmt.Errorf("settle chain DNS of node %d: %w", id, err)
 		}
 	}
 	return nil

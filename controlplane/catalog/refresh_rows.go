@@ -108,11 +108,10 @@ func BuiltinProxy(name string) bool {
 }
 
 type preparedNode struct {
-	identity        IncomingIdentity
-	spec, xray, raw *string
+	identity   IncomingIdentity
+	spec, xray *string
 	// native is spec decoded, for the own-node write paths.
 	native      Config
-	caps        int64
 	needsReview bool
 }
 
@@ -131,7 +130,7 @@ func prepareNodes(nodes []SubscriptionNode) ([]preparedNode, error) {
 		if err != nil {
 			return nil, fmt.Errorf("encode Xray source node %d: %w", i, err)
 		}
-		out[i] = preparedNode{IncomingIdentity{Type: n.Type, Name: n.Name, UpstreamID: n.UpstreamID, Fingerprint: fp}, spec, xray, n.SourceRaw, n.Spec, n.Caps, n.NeedsReview}
+		out[i] = preparedNode{IncomingIdentity{Type: n.Type, Name: n.Name, UpstreamID: n.UpstreamID, Fingerprint: fp}, spec, xray, n.Spec, n.NeedsReview}
 	}
 	return out, nil
 }
@@ -151,8 +150,8 @@ func applyNodes(ctx context.Context, tx *sql.Tx, profileID int64, plan IdentityP
 			return nil, err
 		}
 		err = changeRow(ctx, tx, `UPDATE nodes SET type=?,upstream_name=?,upstream_id=COALESCE(?,upstream_id),fp_full=?,fp_core=?,
-            mihomo_spec=?,xray_outbound=?,caps=?,engine=CASE WHEN ? IS NULL AND engine LIKE 'auto%' THEN 'auto:xray' ELSE engine END,
-            stale=0,needs_review=? WHERE id=?`, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.caps, n.spec, review, m.ID)
+            mihomo_spec=?,xray_outbound=?,engine=CASE WHEN ? IS NULL AND engine LIKE 'auto%' THEN 'auto:xray' ELSE engine END,
+            stale=0,needs_review=? WHERE id=?`, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.spec, review, m.ID)
 		if err != nil {
 			return nil, fmt.Errorf("update matched node %d: %w", m.ID, err)
 		}
@@ -170,8 +169,8 @@ func applyNodes(ctx context.Context, tx *sql.Tx, profileID int64, plan IdentityP
 		}
 		var id int64
 		err := tx.QueryRowContext(ctx, `INSERT INTO nodes(owner_profile,source,type,upstream_name,upstream_id,fp_full,fp_core,mihomo_spec,
-            xray_outbound,source_raw,caps,engine,sort_order) VALUES(?,'subscription',?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
-			profileID, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, n.raw, n.caps, engine, i).Scan(&id)
+            xray_outbound,engine,sort_order) VALUES(?,'subscription',?,?,?,?,?,?,?,?,?) RETURNING id`,
+			profileID, k.Type, k.Name, k.UpstreamID, k.Fingerprint.Full, k.Fingerprint.Core, n.spec, n.xray, engine, i).Scan(&id)
 		if err != nil {
 			return nil, fmt.Errorf("insert source node: %w", err)
 		}

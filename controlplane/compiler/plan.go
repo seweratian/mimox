@@ -7,14 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 )
 
 // PlanFormatVersion, GeneratorVersion and BackendCompatVersion are part of the
-// Dart plan digest contract. They identify the encoding and backend semantics.
+// plan digest. They identify the encoding and backend semantics.
 const (
 	PlanFormatVersion    = 3
 	GeneratorVersion     = "mimox-gen-1"
@@ -36,7 +35,8 @@ type SemanticPlan struct {
 	Unbound  []string
 }
 
-// ExtractPlan finds only the typed binding locations recognized by Dart.
+// ExtractPlan splits config into the plan and the values bound at run time,
+// which stand only in the locations named here.
 func ExtractPlan(config catalog.Config, xrayNodes []PlanNode) (SemanticPlan, error) {
 	body := asMap(rewriteSlotKeys(config, true))
 	p := SemanticPlan{Body: body, Bindings: catalog.Config{}, Unbound: []string{}}
@@ -225,35 +225,5 @@ func digest(v any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// CanonicalJSON encodes a value with the Dart plan's canonical representation.
+// CanonicalJSON encodes a value in the plan digest's canonical form.
 func CanonicalJSON(v any) (string, error) { return catalog.CanonicalJSON(v) }
-
-// Dart extracts the plan after writing and reading YAML. The writer emits
-// non-finite doubles as Dart words that the YAML reader resolves as strings.
-// Apply that conversion after scripts have seen the original scalar types.
-func emittedConfig(config catalog.Config) catalog.Config {
-	var convert func(any) any
-	convert = func(value any) any {
-		switch v := value.(type) {
-		case catalog.Config:
-			for key, item := range v {
-				v[key] = convert(item)
-			}
-		case []any:
-			for i, item := range v {
-				v[i] = convert(item)
-			}
-		case float64:
-			switch {
-			case math.IsNaN(v):
-				return "NaN"
-			case math.IsInf(v, 1):
-				return "Infinity"
-			case math.IsInf(v, -1):
-				return "-Infinity"
-			}
-		}
-		return value
-	}
-	return asMap(convert(cloneJSON(config)))
-}

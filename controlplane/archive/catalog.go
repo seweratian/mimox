@@ -20,16 +20,17 @@ var portableTables = []string{
 }
 
 var booleanColumns = map[string]bool{
-	"auto_update": true, "use_proxy_update": true, "is_active": true,
+	"auto_update": true, "use_proxy_update": true,
 	"favorite": true, "hidden": true, "stale": true, "needs_review": true,
 	"orphaned": true, "fixed": true, "enabled": true, "user_set": true, "children": true,
 }
 
-// Options supplies portable settings, optional encryption and the path to
-// provider cache files. An empty MihomoHome uses <dataDir>/mihomo.
+// Options supplies the settings document to export, optional encryption and
+// the path to provider cache files. An empty MihomoHome uses
+// <dataDir>/mihomo.
 type Options struct {
 	Passphrase, MihomoHome string
-	Settings               map[string]any
+	Settings               json.RawMessage
 	// OnStage, when set, gets the names a restore will stage before it
 	// creates any of them; an error ends the restore with nothing changed.
 	// The caller records them for RecoverStage after a crash.
@@ -58,13 +59,14 @@ func unlockArchive() { <-archiveGate }
 // Export captures portable rows and referenced source files under one read
 // transaction. The result is a ZIP, or MIMOXBK1 when Passphrase is provided.
 func Export(ctx context.Context, store *catalog.Store, opts Options) ([]byte, error) {
+	if len(opts.Settings) == 0 {
+		return nil, errors.New("export needs the settings document")
+	}
 	if err := lockArchive(ctx); err != nil {
 		return nil, err
 	}
 	defer unlockArchive()
-	c := backupContents{tables: map[string][]map[string]any{}, settings: map[string]any{}, files: map[string][]byte{}}
-	maps.Copy(c.settings, opts.Settings)
-	StripWebDAV(c.settings)
+	c := backupContents{tables: map[string][]map[string]any{}, settings: opts.Settings, files: map[string][]byte{}}
 	err := store.Read(ctx, func(tx *sql.Tx) error {
 		for _, table := range portableTables {
 			rows, err := dumpRows(ctx, tx, table)
@@ -102,19 +104,14 @@ func PrepareRestore(data []byte, passphrase string) (*PreparedRestore, error) {
 	return &PreparedRestore{contents: contents}, nil
 }
 
-// Settings returns a copy of the portable preferences.
-func (p *PreparedRestore) Settings() map[string]any {
-	// The shallow copy is sufficient for inspecting a backup. The values
-	// remain archive-owned and are never mutated during Apply.
-	return maps.Clone(p.contents.settings)
-}
+// Settings returns the archive's settings document, for its owner to read.
+func (p *PreparedRestore) Settings() json.RawMessage { return p.contents.settings }
 
 // Apply replaces portable catalog rows and files using the prepared archive.
-// A non-nil settings map with an error means SQLite committed but post-commit
-// cleanup failed.
-func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts Options) (_ map[string]any, err error) {
+// committed with an error means SQLite committed but cleanup failed after it.
+func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts Options) (committed bool, err error) {
 	if err := lockArchive(ctx); err != nil {
-		return nil, err
+		return false, err
 	}
 	defer unlockArchive()
 	c := p.contents
@@ -128,10 +125,9 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 	c.tables["profiles"] = profiles
 	files, err := stageRestore(ctx, store.DataDir(), opts.MihomoHome, &c, opts.OnStage)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	files.crash = opts.CrashPoint
-	committed := false
 	defer func() {
 		if errors.Is(err, ErrSimulatedCrash) {
 			err = errors.Join(err, files.close()) // killed: nothing is settled
@@ -143,7 +139,7 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 		if err := restoreRows(ctx, tx, c.tables); err != nil {
 			return err
 		}
-		if err := catalog.RetireProcessRules(ctx, tx); err != nil {
+		if err := catalog.SettleChainDNS(ctx, tx); err != nil {
 			return err
 		}
 		if err := catalog.BumpEpoch(ctx, tx); err != nil {
@@ -152,13 +148,12 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 		return files.publishCaches(ctx)
 	})
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	committed = true
 	if files.crashed("committed") {
-		return nil, ErrSimulatedCrash
+		return true, ErrSimulatedCrash
 	}
-	return p.Settings(), nil
+	return true, nil
 }
 
 func dumpRows(ctx context.Context, tx *sql.Tx, table string) ([]map[string]any, error) {
@@ -238,9 +233,6 @@ func restoreRows(ctx context.Context, tx *sql.Tx, tables map[string][]map[string
 		if _, err := tx.ExecContext(ctx, `DELETE FROM "`+table+`"`); err != nil {
 			return fmt.Errorf("clear backup table %s: %w", table, err)
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM applied_configs`); err != nil {
-		return fmt.Errorf("clear run records: %w", err)
 	}
 	for _, table := range portableTables {
 		cols, err := tableColumns(ctx, tx, table)

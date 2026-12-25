@@ -33,7 +33,7 @@ x-source-extension:
 		t.Fatalf("unexpected source layers: %#v", got)
 	}
 	first := got.Nodes[0]
-	if first.Spec["port"] != int64(443) || first.UpstreamID == nil || *first.UpstreamID != "upstream-1" || first.Caps != 23 || first.XrayOutbound != nil {
+	if first.Spec["port"] != int64(443) || first.UpstreamID == nil || *first.UpstreamID != "upstream-1" || first.XrayOutbound != nil {
 		t.Fatalf("wrong YAML proxy: %#v", first)
 	}
 	// Legacy type: relay must be preserved verbatim at import time (never silently rewritten).
@@ -76,7 +76,7 @@ func TestParseLinkSubscription(t *testing.T) {
 		}
 	}
 	ss, vm, vl, tr, hy, tu, x := got.Nodes[0], got.Nodes[1], got.Nodes[2], got.Nodes[3], got.Nodes[4], got.Nodes[5], got.Nodes[6]
-	if ss.Caps != 31 || ss.Spec["cipher"] != "aes-128-gcm" || ss.SourceRaw != nil {
+	if ss.Spec["cipher"] != "aes-128-gcm" {
 		t.Errorf("wrong ss projection: %#v", ss)
 	}
 	if vm.Spec["client-fingerprint"] != "chrome" || vm.XrayOutbound["streamSettings"].(Config)["tlsSettings"].(Config)["fingerprint"] != nil {
@@ -91,10 +91,10 @@ func TestParseLinkSubscription(t *testing.T) {
 	if hy.Spec["ports"] != "443,50000-50002" || hy.XrayOutbound["protocol"] != "hysteria" {
 		t.Errorf("wrong Hysteria port hopping: %#v", hy)
 	}
-	if tu.Caps != 23 || tu.XrayOutbound != nil || tu.Spec["disable-sni"] != true {
+	if tu.XrayOutbound != nil || tu.Spec["disable-sni"] != true {
 		t.Errorf("wrong TUIC projection: %#v", tu)
 	}
-	if x.Spec != nil || x.Caps != 9 || x.Name != "Xray only" || x.Summary["uuid"] != "xr-fixture" {
+	if x.Spec != nil || x.Name != "Xray only" || x.Summary["uuid"] != "xr-fixture" {
 		t.Errorf("wrong Xray-only projection: %#v", x)
 	}
 }
@@ -126,9 +126,10 @@ func TestSubscriptionYAMLIntegerRange(t *testing.T) {
 		"9223372036854775808.0":   9223372036854775808.0,
 		"0xzz":                    "0xzz", // not a number at all
 	} {
-		m, err := decodeSubscriptionYAML("v: " + raw + "\n")
-		if err != nil || m.plain()["v"] != want {
-			t.Errorf("%s = %#v, %v; want %#v", raw, m.plain()["v"], err, want)
+		m, err := DecodeYAML("v: " + raw + "\n")
+		doc, _ := m.(YAMLMap)
+		if err != nil || doc.Get("v") != want {
+			t.Errorf("%s = %#v, %v; want %#v", raw, doc.Get("v"), err, want)
 		}
 	}
 	for _, raw := range []string{
@@ -139,7 +140,7 @@ func TestSubscriptionYAMLIntegerRange(t *testing.T) {
 		"9223372036854775808", "9223372036854775809", "-9223372036854775809", "+9223372036854775808",
 		"123456789012345678901234567890",
 	} {
-		if _, err := decodeSubscriptionYAML("v: " + raw + "\n"); err == nil || !strings.Contains(err.Error(), "exceeds catalog range") {
+		if _, err := DecodeYAML("v: " + raw + "\n"); err == nil || !strings.Contains(err.Error(), "exceeds catalog range") {
 			t.Errorf("%s accepted: %v", raw, err)
 		}
 	}

@@ -41,7 +41,7 @@ type ManagedSettings struct {
 	Advanced    catalog.Config `json:"advanced"`
 }
 
-// DefaultManagedSettings returns the frozen Dart generator defaults.
+// DefaultManagedSettings are the settings of a new installation.
 func DefaultManagedSettings() ManagedSettings {
 	return ManagedSettings{MixedPort: 7890, IPv6: true, Mode: "rule", TunStack: "gvisor", TunMtu: 1500, Sniffer: true, Advanced: catalog.Config{}}
 }
@@ -206,7 +206,7 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 			r.XrayRunIDs = append(r.XrayRunIDs, node.ID)
 		}
 	}
-	bound := emittedConfig(applyManaged(g.config, m, g.plugin))
+	bound := asMap(cloneJSON(applyManaged(g.config, m, g.plugin)))
 	plan, err := ExtractPlan(bound, g.xray)
 	if err != nil {
 		return Result{}, fmt.Errorf("extract plan: %w", err)
