@@ -46,6 +46,10 @@ class _SelectionApi implements DaemonApi {
   };
   final Map<String, String> fixedMap = {'日本自动': '日本 01'};
 
+  /// Groups after the usual ones: name to its members, the first one chosen
+  /// unless [choices] says otherwise.
+  Map<String, List<String>> serviceGroups = {};
+
   List<ProxyGroup> buildGroups({required bool includeRuntimeGlobal}) => [
     if (declaredGlobal)
       ProxyGroup.fromJson({
@@ -79,6 +83,13 @@ class _SelectionApi implements DaemonApi {
       'current': choices['负载均衡'] ?? '',
       'options': ['美西 01', '美西 02'],
     }),
+    for (final MapEntry(key: name, value: options) in serviceGroups.entries)
+      ProxyGroup.fromJson({
+        'name': name,
+        'type': 'Selector',
+        'current': choices[name] ?? options.first,
+        'options': options,
+      }),
     if (includeRuntimeGlobal && !declaredGlobal)
       ProxyGroup.fromJson({
         'name': 'GLOBAL',
@@ -432,10 +443,7 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('open-picker')));
       await tester.pumpAndSettle();
-      expect(
-        find.text('当前自动使用兜底规则（MATCH）指向的「手动切换」，可改成其他手动选择组。'),
-        findsOneWidget,
-      );
+      expect(find.text('现在显示的是兜底规则（MATCH）指向的「手动切换」，可以换成别的分组。'), findsOneWidget);
       // Nothing is bound, so there is nothing to go back from.
       expect(find.byKey(const Key('clear-primary-group')), findsNothing);
       await tester.tap(find.byKey(const Key('bind-primary-地区组')));
@@ -510,7 +518,7 @@ void main() {
       await tester.tap(find.byKey(const Key('open-picker')));
       await tester.pumpAndSettle();
 
-      expect(find.text('选择首页控制组'), findsOneWidget);
+      expect(find.text('选择分组'), findsOneWidget);
       expect(find.byKey(const Key('bind-primary-手动切换')), findsOneWidget);
       expect(find.byKey(const Key('bind-primary-地区组')), findsOneWidget);
       expect(find.byKey(const Key('bind-primary-日本自动')), findsNothing);
@@ -617,6 +625,79 @@ void main() {
     expect(find.text('直连 · 不经过节点'), findsOneWidget);
     expect(find.textContaining('香港 01'), findsNothing);
     expect(find.textContaining('手动切换'), findsNothing);
+  });
+
+  // A node chosen in the MATCH group carries only what no rule matched: the
+  // home page names the group, and the list shows which group the others
+  // follow and that it goes direct. Showing another group chooses nothing.
+  testWidgets('home names the group, and the list shows who follows whom', (
+    tester,
+  ) async {
+    final api = _SelectionApi()
+      ..serviceGroups = {
+        'Google': ['手动切换', '香港 01'],
+        '聊天软件': ['手动切换', '香港 01'],
+        '漏网之鱼': ['手动切换', '香港 01'],
+      }
+      ..choices['漏网之鱼'] = '香港 01'
+      ..previewPrimaryGroup = '漏网之鱼'
+      ..previewStatus = 'auto';
+    final c = AppController(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    await c.start();
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: ListenableBuilder(
+            listenable: c,
+            builder: (_, _) => ExitTile(c),
+          ),
+        ),
+      ),
+    );
+    Finder inGroup(String text) => find.descendant(
+      of: find.byKey(const Key('home-group')),
+      matching: find.text(text),
+    );
+    expect(inGroup('漏网之鱼'), findsOneWidget);
+    expect(find.text('这个分组的节点'), findsOneWidget);
+    expect(find.text('香港 01'), findsOneWidget);
+    expect(find.text('3 个分组走直连'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('home-direct-groups')));
+    await tester.pumpAndSettle();
+    expect(find.text('走直连的分组'), findsOneWidget);
+    expect(find.byKey(const Key('bind-primary-Google')), findsOneWidget);
+    expect(find.byKey(const Key('bind-primary-漏网之鱼')), findsNothing);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('home-group')));
+    await tester.pumpAndSettle();
+    Finder inRow(String group, String text) => find.descendant(
+      of: find.byKey(Key('bind-primary-$group')),
+      matching: find.text(text),
+    );
+    expect(inRow('手动切换', '2 个分组跟随它 · 5 项'), findsOneWidget);
+    expect(inRow('手动切换', '直连'), findsOneWidget);
+    expect(inRow('Google', '跟随 手动切换 · 2 项'), findsOneWidget);
+    expect(inRow('Google', '直连'), findsOneWidget);
+    expect(inRow('漏网之鱼', '香港 01'), findsOneWidget);
+
+    api.previewPrimaryGroup = '手动切换';
+    api.previewStatus = 'bound';
+    await tester.tap(find.byKey(const Key('bind-primary-手动切换')));
+    await tester.pumpAndSettle();
+    expect(api.updatedPatches, [
+      {'primaryGroup': '手动切换'},
+    ]);
+    expect(api.selectedCalls, isEmpty);
+    expect(inGroup('手动切换'), findsOneWidget);
+    expect(find.text('直连 · 未选择节点'), findsOneWidget);
+
+    // Global mode has one group of its own.
+    c.settings = c.settings.patched({'mode': 'global'});
+    expect(c.showsHomeGroup, isFalse);
   });
 
   // T02 / T23: the selection path follows each group's current choice

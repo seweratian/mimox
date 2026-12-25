@@ -98,6 +98,31 @@ extension PolicyView on AppController {
     ];
   }
 
+  /// Whether the home page shows which group its nodes belong to: a profile
+  /// with several groups to choose from, in rule mode. The library's
+  /// nodes serve all its rules, so there it would say nothing.
+  bool get showsHomeGroup =>
+      runMode == 'rule' &&
+      primaryGroup != null &&
+      currentProfile?.isLibrary != true &&
+      selectablePrimaryGroups.length > 1;
+
+  /// The groups whose choices end at DIRECT now, in the profile's order. Some
+  /// are meant to; the user judges that.
+  List<ProxyGroup> get directGroups => [
+    for (final g in selectablePrimaryGroups)
+      if (chainOf(g.name).lastOrNull == 'DIRECT') g,
+  ];
+
+  /// How many groups have each group as their current choice.
+  Map<String, int> get groupFollowers {
+    final out = <String, int>{};
+    for (final g in proxyGroups) {
+      if (g.name != 'GLOBAL') out[g.current] = (out[g.current] ?? 0) + 1;
+    }
+    return out;
+  }
+
   Map<String, ProxyGroup> get _groupsByName => {
     for (final g in proxyGroups) g.name: g,
   };

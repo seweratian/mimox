@@ -108,6 +108,10 @@ class CompactHome extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (c.showsHomeGroup) ...[
+                      const SizedBox(height: 10),
+                      GroupTile(c, dense: true),
+                    ],
                     const SizedBox(height: 10),
                     ModeSwitch(c, height: 34, radius: 12, fontSize: 12.5),
                     if (TakeoverModes.available(c)) ...[

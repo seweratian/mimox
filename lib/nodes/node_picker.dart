@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
@@ -8,11 +10,13 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 /// Lets the user explicitly bind, rebind, or clear the profile's home
-/// `primary_group` (Selector groups only).
+/// `primary_group` (Selector groups only), with what each group uses now and
+/// how many others follow it. [directOnly] lists the ones that go direct.
 Future<void> showPrimaryGroupPicker(
   BuildContext context,
-  AppController c,
-) => showDialog<void>(
+  AppController c, {
+  bool directOnly = false,
+}) => showDialog<void>(
   context: context,
   builder: (context) => ListenableBuilder(
     listenable: c,
@@ -21,20 +25,25 @@ Future<void> showPrimaryGroupPicker(
       final profile = c.currentProfile;
       final status = c.primaryGroupStatus;
       final saved = c.savedPrimaryGroupName;
-      final candidates = c.selectablePrimaryGroups;
+      final candidates = directOnly
+          ? c.directGroups
+          : c.selectablePrimaryGroups;
+      final followers = c.groupFollowers;
       final canEdit = profile != null && !c.busy && c.allows('profile.update');
+      final shown = candidates.indexWhere((g) => g.name == saved);
       final notice = switch (status) {
+        _ when directOnly => tr('这些分组现在不经过节点。有些本来就该直连，比如国内网站。'),
         'missing' => tr('原首页控制组「{0}」在当前配置中不存在，请重新选择或恢复自动。', [saved]),
         'invalid_type' => tr('原首页控制组「{0}」已不再是手动选择组（Selector），请重新选择。', [saved]),
-        'bound' => tr('当前已绑定首页控制组「{0}」，可随时切换为其他手动选择组。', [saved]),
-        'auto' => tr('当前自动使用兜底规则（MATCH）指向的「{0}」，可改成其他手动选择组。', [saved]),
+        'bound' => tr('首页显示你选的分组。这里只换显示哪个分组，不改动分组里已选的节点。'),
+        'auto' => tr('现在显示的是兜底规则（MATCH）指向的「{0}」，可以换成别的分组。', [saved]),
         _ => tr('尚未指定首页控制组。请选择一个手动选择（Selector）策略组，或在代理页管理全部策略组。'),
       };
       return Dialog(
         key: const Key('primary-group-picker'),
         insetPadding: const EdgeInsets.all(12),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 520),
+          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 560),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -45,7 +54,7 @@ Future<void> showPrimaryGroupPicker(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      tr('选择首页控制组'),
+                      directOnly ? tr('走直连的分组') : tr('选择分组'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 6),
@@ -66,11 +75,10 @@ Future<void> showPrimaryGroupPicker(
                 )
               else
                 Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                    itemCount: candidates.length,
-                    itemBuilder: (context, i) {
+                  child: _GroupList(
+                    shown: shown,
+                    count: candidates.length,
+                    builder: (context, i) {
                       final g = candidates[i];
                       final selected =
                           (status == 'bound' || status == 'auto') &&
@@ -95,10 +103,21 @@ Future<void> showPrimaryGroupPicker(
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          '${g.current.isEmpty ? '-' : g.current} · ${tr('{0} 项', [g.options.length])}',
+                          [
+                            if (followers[g.name] case final n?)
+                              tr('{0} 个分组跟随它', [n]),
+                            if (c.groupNamed(g.current) != null)
+                              tr('跟随 {0}', [g.current]),
+                            if (g.current.isEmpty) '-',
+                            tr('{0} 项', [g.options.length]),
+                          ].join(' · '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: m.muted, fontSize: 12),
+                        ),
+                        trailing: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 130),
+                          child: _ExitOf(c, g),
                         ),
                         onTap: canEdit
                             ? () async {
@@ -460,4 +479,69 @@ Future<void> showNodePicker(BuildContext context, AppController c) {
       ),
     ),
   );
+}
+
+/// The groups, opened at the one shown, with a scrollbar that tells there are
+/// more.
+class _GroupList extends StatefulWidget {
+  const _GroupList({
+    required this.shown,
+    required this.count,
+    required this.builder,
+  });
+  final int shown, count;
+  final IndexedWidgetBuilder builder;
+
+  @override
+  State<_GroupList> createState() => _GroupListState();
+}
+
+class _GroupListState extends State<_GroupList> {
+  static const _row = 60.0;
+  late final _scroll = ScrollController(
+    initialScrollOffset: max(0, widget.shown - 2) * _row,
+  );
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+    controller: _scroll,
+    thumbVisibility: true,
+    child: ListView.builder(
+      controller: _scroll,
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      itemCount: widget.count,
+      itemBuilder: widget.builder,
+    ),
+  );
+}
+
+/// Where a group's choices end now: a node, or direct.
+class _ExitOf extends StatelessWidget {
+  const _ExitOf(this.c, this.group);
+  final AppController c;
+  final ProxyGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Mimo.of(context);
+    final end = c.chainOf(group.name).lastOrNull;
+    final direct = end == 'DIRECT';
+    return Text(
+      direct ? tr('直连') : end ?? '',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: direct ? m.fair : m.muted,
+        fontSize: 12,
+        fontWeight: direct ? FontWeight.w700 : null,
+      ),
+    );
+  }
 }

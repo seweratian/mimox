@@ -152,6 +152,10 @@ class EarthBottomPanel extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (c.showsHomeGroup) ...[
+                GroupTile(c, dense: true),
+                const SizedBox(height: 10),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -261,9 +265,16 @@ class _CurrentNode extends StatelessWidget {
     final r = leaf == null ? null : nodeRegion(c, leaf!);
     final count = c.homeMembers.length;
     final canPick = c.canOpenHomePicker;
-    final heading = c.runMode == 'global' ? tr('全局出口（GLOBAL）') : tr('当前节点');
+    final heading = c.runMode == 'global'
+        ? tr('全局出口（GLOBAL）')
+        : c.showsHomeGroup && !c.isDirect
+        ? tr('这个分组的节点')
+        : tr('当前节点');
     final primaryTag =
-        c.runMode == 'global' || c.isDirect || c.primaryGroup == null
+        c.runMode == 'global' ||
+            c.isDirect ||
+            c.showsHomeGroup ||
+            c.primaryGroup == null
         ? null
         : c.primaryGroupStatus == 'auto'
         ? '${c.primaryGroup!.name} · ${tr('自动')}'
@@ -522,6 +533,9 @@ class EarthSidePanel extends StatelessWidget {
       fontSize: 13,
       onDark: true,
     );
+    final group = c.showsHomeGroup
+        ? [GroupTile(c, dense: true), const SizedBox(height: 10)]
+        : const <Widget>[];
     final takeover = TakeoverModes.available(c)
         ? [const SizedBox(height: 10), TakeoverModes(c)]
         : const <Widget>[];
@@ -543,6 +557,7 @@ class EarthSidePanel extends StatelessWidget {
             child: compact
                 ? Column(
                     children: [
+                      ...group,
                       Row(
                         children: [
                           Expanded(
@@ -561,6 +576,7 @@ class EarthSidePanel extends StatelessWidget {
                     children: [
                       Orb(c: c, size: 120),
                       const SizedBox(height: 16),
+                      ...group,
                       _CurrentNode(c: c, leaf: leaf),
                       const SizedBox(height: 16),
                       mode,
