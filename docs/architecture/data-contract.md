@@ -65,12 +65,12 @@
 
 | 旧资料 | 读取处 | 结果 |
 | --- | --- | --- |
-| schema 6 的 `catalog.db` | `catalog/migrate.go`，打开时迁移一次 | 先在旁边写完整副本：资料库 `catalog.v6.db` 和它引用的原文 `catalog.v6.raw/`（仅本用户可读），再在一个事务里迁到 schema 7：去掉没有代码读取的列和 `applied_configs` 表，强制策略组或单一协议的进程规则改为停用的普通规则，补写 `x-mimox-chain-dns`。副本写不出或迁移失败就拒绝启动，原库不变 |
+| schema 6 的 `catalog.db` | `catalog/migrate.go`，打开时迁移一次 | 先在旁边写完整副本：资料库 `catalog.v6.db` 和它引用的原文 `catalog.v6.raw/`（仅本用户可读），再在一个事务里迁到 schema 7：去掉没有代码读取的列和 `applied_configs` 表，只管一种协议的进程规则改为停用的双协议规则，补写 `x-mimox-chain-dns`。副本写不出或迁移失败就拒绝启动，原库不变 |
 | 没有 `version` 的 `settings.json` | `api/settings_v1.go` | 读一次，写成 `{"version":2,"managed":{…}}`；设置不认识的键丢弃 |
 | 3.0.x 的 ZIP（schema 6 行、扁平设置） | `archive/legacy.go`、`api/settings_v1.go` | 忽略停用的列，其余与迁移的结果相同 |
 | 3.0.x 留下的 `restore-journal.json` | 两侧设置各自按设置文档读取 | 照常收尾 |
 
-**退回 3.0.x。** 3.0.x 拒绝打开 schema 7。停止 MimoX，把 `catalog.v6.db` 改名为 `catalog.db`，把 `catalog.v6.raw` 里的内容复制进 `raw`，再装回旧版即可；升级之后的改动不在副本里。副本不会自动删除，确定不退回时可以手动删。新归档仍能在 3.0.x 恢复，因为留下的每一列含义不变，缺的列用默认值。3.0.x 读新的设置文档时，会关闭局域网共享，去掉单独的 HTTP／SOCKS 端口，并把「随机端口」读成 7890，其余设置不变。
+**退回 3.0.x。** 3.0.x 拒绝打开 schema 7。停止 MimoX，把 `catalog.v6.db` 改名为 `catalog.db`，把 `catalog.v6.raw` 里的内容复制进 `raw`，再装回旧版即可；升级之后的改动不在副本里。副本不会自动删除，确定不退回时可以手动删。新归档仍能在 3.0.x 恢复，因为留下的每一列含义不变，缺的列用默认值；其中强制策略组的进程规则 3.0.x 不会执行，启用时它的 TUN 和进程代理开不起来，要先停用。3.0.x 读新的设置文档时，会关闭局域网共享，去掉单独的 HTTP／SOCKS 端口，并把「随机端口」读成 7890，其余设置不变。
 
 样例在 `testdata/upgrade/v3.0.0`：由 v3.0.0 标签上的代码写出的资料目录、归档和编译结果，`api/upgrade_test.go` 用它核对升级与恢复之后计划编号不变。
 

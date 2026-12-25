@@ -78,7 +78,11 @@ func (f *fakeEngine) Prepare(ctx context.Context, p Candidate) (Deployment, erro
 		}
 	}
 	ports := map[string]int{"A": 11001, "B": 11002, "C": 11003}
-	return Deployment{ID: p.PlanID, PlanID: p.PlanID, ConfigPath: "snapshot/" + p.PlanID, MixedPort: ports[p.PlanID]}, nil
+	groups := map[string]int{}
+	for i, group := range p.ForcedGroups {
+		groups[group] = 12001 + i
+	}
+	return Deployment{ID: p.PlanID, PlanID: p.PlanID, ConfigPath: "snapshot/" + p.PlanID, MixedPort: ports[p.PlanID], GroupPorts: groups}, nil
 }
 func (f *fakeEngine) Activate(ctx context.Context, d Deployment) (ActivateResult, error) {
 	f.mu.Lock()

@@ -71,6 +71,7 @@ func (c *Coordinator) deploy(op *operation) outcome {
 	if Counter(epoch) != req.CatalogEpoch {
 		return c.recover(op, "catalog", reject("StaleEpoch", "catalog epoch changed during plan preparation"), false)
 	}
+	candidate.ForcedGroups = forcedGroups(desiredPriv, int64(req.Payload.ProfileID), candidate.GroupOrder)
 	dep, err := c.driver.Prepare(op.ctx, candidate)
 	if err != nil {
 		return c.recover(op, "preflight", err, false)

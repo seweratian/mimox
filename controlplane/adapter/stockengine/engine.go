@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -136,7 +138,7 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 		ID: id, PlanID: candidate.PlanID, ConfigPath: filepath.Join(path, "mihomo.yaml"),
 		HTTPPort: candidate.Inbounds.HTTP, SocksPort: candidate.Inbounds.SOCKS, LANAddress: candidate.Inbounds.Address,
 		WorkDir: a.home, MixedPort: res.Mixed, ControllerAddr: res.Controller, ControllerSecret: res.Secret,
-		PrivilegedSocksPort: res.PrivPort, PrivilegedSocksUser: res.PrivUser, PrivilegedSocksPass: res.PrivPass,
+		PrivilegedSocksPort: res.PrivPort, PrivilegedSocksUser: res.PrivUser, PrivilegedSocksPass: res.PrivPass, GroupPorts: res.GroupPorts,
 		ReadyProbePort: res.Probe, ProviderCache: res.ProviderCache, Bindings: res.Bindings, ConfigSHA256: artifactDigest(res.Mihomo),
 	}
 	if err := localhost.WritePrivate(d.ConfigPath, res.Mihomo); err != nil {
@@ -218,6 +220,13 @@ func (a *Adapter) endpoints(d session.Deployment) ([]shared.SOCKSEndpoint, error
 			!validPrivilegedAccount(d.PrivilegedSocksUser) || !validPrivilegedAccount(d.PrivilegedSocksPass) {
 			return nil, errors.New("invalid privileged upstream listener binding")
 		}
+		used := []int{d.MixedPort, controllerPort, d.PrivilegedSocksPort}
+		for _, port := range d.GroupPorts {
+			if port < 1 || port > 65535 || slices.Contains(used, port) {
+				return nil, errors.New("invalid policy group listener binding")
+			}
+			used = append(used, port)
+		}
 	} else if d.PrivilegedSocksUser != "" || d.PrivilegedSocksPass != "" {
 		return nil, errors.New("privileged upstream credentials without port")
 	}
@@ -244,11 +253,19 @@ func (a *Adapter) endpoints(d session.Deployment) ([]shared.SOCKSEndpoint, error
 	}
 	for _, endpoint := range endpoints {
 		if endpoint.Port == d.MixedPort || endpoint.Port == controllerPort ||
-			(d.PrivilegedSocksPort != 0 && endpoint.Port == d.PrivilegedSocksPort) {
+			slices.Contains(privilegedPorts(d), endpoint.Port) {
 			return nil, errors.New("deployment listener bindings collide")
 		}
 	}
 	return endpoints, nil
+}
+
+// privilegedPorts are the listeners kept for the capture service.
+func privilegedPorts(d session.Deployment) []int {
+	if d.PrivilegedSocksPort == 0 {
+		return nil
+	}
+	return slices.AppendSeq([]int{d.PrivilegedSocksPort}, maps.Values(d.GroupPorts))
 }
 
 func validPrivilegedAccount(s string) bool {
@@ -422,9 +439,7 @@ func verifyMihomoListeners(r *run) error {
 			return fmt.Errorf("verify LAN listeners: %w", err)
 		}
 	}
-	if r.deploy.PrivilegedSocksPort != 0 {
-		ports = append(ports, r.deploy.PrivilegedSocksPort)
-	}
+	ports = append(ports, privilegedPorts(r.deploy)...)
 	if r.deploy.ReadyProbePort != 0 {
 		ports = append(ports, r.deploy.ReadyProbePort)
 	}

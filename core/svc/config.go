@@ -9,7 +9,7 @@
 //
 // Traffic path with TUN on:
 //
-//	program → TUN (service, SYSTEM) ─ PROCESS-* rule ─→ user core, DIRECT or REJECT
+//	program → TUN (service, SYSTEM) ─ PROCESS-* rule ─→ user core (its rules, or one policy group), DIRECT or REJECT
 //	                                 └ MATCH ─────────→ socks5 127.0.0.1:<port> → user core (its rules)
 //
 // The service's own fake-ip DNS hands domain names on, so the user core
@@ -48,8 +48,10 @@ type Rule struct {
 	// "path-wildcard".
 	Kind    string `json:"kind"`
 	Pattern string `json:"pattern"`
-	// Action: "core" (the user core's own rules), "direct", "reject".
+	// Action: "core" (the user core's own rules), "group" (one of its
+	// policy groups, behind the listener on Port), "direct", "reject".
 	Action string `json:"action"`
+	Port   int    `json:"port,omitempty"`
 	// Children: programs this one starts, and theirs, follow the same rule.
 	// The service watches the process tree and adds their
 	// paths (Kids) after the rule.
@@ -114,6 +116,10 @@ func (r *TunRequest) Validate() error {
 		}
 		switch x.Action {
 		case "core", "direct", "reject":
+		case "group":
+			if !validPort(x.Port) {
+				return fmt.Errorf("rule %d: port %d", i, x.Port)
+			}
 		default:
 			return fmt.Errorf("rule %d: action %q", i, x.Action)
 		}
@@ -142,8 +148,23 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 	for _, p := range selfPrograms {
 		rules = append(rules, "PROCESS-NAME,"+p+",DIRECT")
 	}
+	upstream := func(name string, port int) map[string]any {
+		return map[string]any{
+			"name": name, "type": "socks5", "server": "127.0.0.1", "port": port,
+			"username": r.User, "password": r.Pass, "udp": true,
+		}
+	}
+	upstreams := []any{upstream("core", r.CorePort)}
+	groups := map[int]bool{}
 	for _, x := range r.Rules {
 		target := map[string]string{"core": "core", "direct": "DIRECT", "reject": "REJECT"}[x.Action]
+		if x.Action == "group" {
+			target = fmt.Sprintf("group-%d", x.Port)
+			if !groups[x.Port] {
+				groups[x.Port] = true
+				upstreams = append(upstreams, upstream(target, x.Port))
+			}
+		}
 		rules = append(rules, ruleType(x.Kind)+","+strings.TrimSpace(x.Pattern)+","+target)
 		for _, k := range x.Kids {
 			if k != "" && len(k) <= 1024 && !patternBad.MatchString(k) {
@@ -193,11 +214,8 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 			},
 			"nameserver": []string{"223.5.5.5", "119.29.29.29"},
 		},
-		"proxies": []any{map[string]any{
-			"name": "core", "type": "socks5", "server": "127.0.0.1", "port": r.CorePort,
-			"username": r.User, "password": r.Pass, "udp": true,
-		}},
-		"rules": rules,
+		"proxies": upstreams,
+		"rules":   rules,
 	}
 	return yaml.Marshal(cfg)
 }

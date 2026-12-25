@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -77,6 +78,41 @@ func TestBuildTunConfig(t *testing.T) {
 	}
 }
 
+// A program forced through a policy group goes to that group's listener, and
+// so do its children.
+func TestBuildTunConfigForcedGroup(t *testing.T) {
+	r := okReq()
+	r.Rules = []Rule{
+		{Kind: "name", Pattern: "game.exe", Action: "group", Port: 17900, Kids: []string{`C:\G\child.exe`}},
+		{Kind: "name", Pattern: "other.exe", Action: "group", Port: 17900},
+	}
+	b, err := BuildTunConfig(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Proxies []map[string]any `yaml:"proxies"`
+		Rules   []string         `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Proxies) != 2 || cfg.Proxies[1]["name"] != "group-17900" || cfg.Proxies[1]["port"] != 17900 ||
+		cfg.Proxies[1]["username"] != r.User || cfg.Proxies[1]["udp"] != true {
+		t.Fatalf("proxies %v", cfg.Proxies)
+	}
+	want := []string{"PROCESS-NAME,game.exe,group-17900", `PROCESS-PATH,C:\G\child.exe,group-17900`, "PROCESS-NAME,other.exe,group-17900", "MATCH,core"}
+	if got := cfg.Rules[len(selfPrograms):]; !slices.Equal(got, want) {
+		t.Fatalf("rules %v", got)
+	}
+	if _, err := executor.ParseWithBytes(b); err != nil {
+		t.Fatalf("mihomo rejects the TUN config: %v", err)
+	}
+	if kids := WithKids(r.Rules[:1], map[int][]string{0: {"k"}}); len(kids) != 2 || kids[1].Action != "group" || kids[1].Port != 17900 {
+		t.Fatalf("children %v", kids)
+	}
+}
+
 func TestBuildTunConfigAlwaysExemptsV3SelfPrograms(t *testing.T) {
 	req := okReq()
 	req.Rules = []Rule{
@@ -131,6 +167,7 @@ func TestValidateRejects(t *testing.T) {
 		func(r *TunRequest) { r.Rules = []Rule{{Kind: "geoip", Pattern: "cn", Action: "direct"}} },
 		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "a.exe", Action: "listener"}} },
 		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "a.exe", Action: "proxy"}} },
+		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "a.exe", Action: "group"}} },
 		func(r *TunRequest) { r.Rules = []Rule{{Kind: "name", Pattern: "  ", Action: "direct"}} },
 	}
 	for i, f := range bad {

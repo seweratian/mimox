@@ -16,11 +16,8 @@ CREATE TABLE IF NOT EXISTS mimox_refresh_status (
 );
 DROP TABLE IF EXISTS mimox_selection_versions;
 
-UPDATE proxifier_rules SET enabled=0, action=CASE action WHEN 'force_group' THEN 'follow_rules' ELSE action END
-    WHERE action='force_group' OR protocols<>'tcp,udp';
+UPDATE proxifier_rules SET enabled=0 WHERE protocols<>'tcp,udp';
 ALTER TABLE proxifier_rules DROP COLUMN protocols;
-ALTER TABLE proxifier_rules DROP COLUMN target_profile_id;
-ALTER TABLE proxifier_rules DROP COLUMN target_group;
 
 ALTER TABLE profiles DROP COLUMN web_page_url;
 ALTER TABLE profiles DROP COLUMN is_active;

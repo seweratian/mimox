@@ -222,6 +222,7 @@ class _PrivilegedSection extends StatelessWidget {
     'ServiceNotInstalled' => tr('未安装或未运行 mimox-svc 特权服务'),
     'AccessDenied' => tr('无权访问 mimox-svc 管道（请以安装服务的账户运行）'),
     'ProtocolMismatch' => tr('mimox-svc 协议版本不兼容，请更新服务'),
+    'ServiceOutdated' => tr('已安装的 mimox-svc 太旧，不能强制策略组，请更新服务'),
     'DriverUnavailable' => tr('未检测到 Windows Packet Filter (NDIS) 驱动'),
     _ => code,
   };

@@ -20,6 +20,7 @@ Future<void> showProgramRules(BuildContext context, AppController c) =>
 
 Map<String, String> get _actions => {
   'follow_rules': tr('按配置规则'),
+  'force_group': tr('强制走指定策略组'),
   'direct': tr('直连'),
   'reject': tr('拒绝'),
 };
@@ -107,6 +108,14 @@ class _RulesState extends State<RulesPage> {
   List<String> groups = [];
   bool loading = true, writing = false, failed = false;
   int generation = 0;
+
+  /// The policy group a rule forces its programs through is not one of this
+  /// profile, so they cannot go online. A group of the same name in another
+  /// profile does not count.
+  bool lost(CatalogRule r) =>
+      r.action == 'force_group' &&
+      (r.targetProfileId != profile?.id ||
+          groups.isNotEmpty && !groups.contains(r.targetGroup));
   bool can(String verb) => c.supports('${widget.set.operation}.$verb');
   @override
   void initState() {
@@ -127,13 +136,14 @@ class _RulesState extends State<RulesPage> {
         profileId: process || global ? null : owner?.id,
       );
       final names = <String>{};
-      if (!process && owner != null) {
-        if (c.sessionSnapshot?.active?.profileId == owner.id) {
+      if (owner != null) {
+        if (!process && c.sessionSnapshot?.active?.profileId == owner.id) {
           names.addAll(c.proxyGroups.map((g) => g.name));
         }
         try {
-          final d = await c.api.profileDetail(owner.id);
-          names.addAll(d.groups);
+          if (!process) {
+            names.addAll((await c.api.profileDetail(owner.id)).groups);
+          }
           if (c.supports('compile.preview') && mounted) {
             names.addAll((await c.api.preview(owner.id)).groups);
           }
@@ -199,7 +209,13 @@ class _RulesState extends State<RulesPage> {
   }
 
   Future<void> pick(BuildContext from) async {
-    final batch = await pickPrograms(from, c, rows);
+    final batch = await pickPrograms(
+      from,
+      c,
+      rows,
+      profile: profile,
+      groups: groups,
+    );
     if (mounted && batch.isNotEmpty) {
       await write(
         () => c.editor.saveRules(widget.set, batch),
@@ -383,12 +399,24 @@ class _RulesState extends State<RulesPage> {
                           process
                               ? [
                                   if (r.name.isNotEmpty) r.pattern,
-                                  _actions[r.action]!,
+                                  if (lost(r))
+                                    tr('策略组「{0}」不在当前配置，已停止联网，点此重选', [
+                                      r.targetGroup ?? '',
+                                    ])
+                                  else if (r.action == 'force_group')
+                                    tr('强制走「{0}」', [r.targetGroup])
+                                  else
+                                    _actions[r.action]!,
                                   if (r.children) tr('包含子进程'),
                                 ].join(' · ')
                               : _positions[r.position]!,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
+                          style: lost(r)
+                              ? TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                )
+                              : null,
                         ),
                         onTap: add ? () => edit(r) : null,
                         trailing: Row(
@@ -485,6 +513,13 @@ class _EditorState extends State<_RuleEditor> {
       position = r.position,
       raw = r.raw;
   late bool children = r.children, global = r.profileId == null;
+
+  /// The forced policy group. One that is not in this profile is not kept:
+  /// the user picks again.
+  late String? group =
+      r.targetProfileId == widget.profile?.id && groups.contains(r.targetGroup)
+      ? r.targetGroup
+      : null;
   List<String> get groups => widget.groups;
   bool saving = false;
   String? error;
@@ -578,6 +613,8 @@ class _EditorState extends State<_RuleEditor> {
         matchKind: kind,
         action: action,
         children: children,
+        targetProfileId: action == 'force_group' ? widget.profile?.id : null,
+        targetGroup: action == 'force_group' ? group : null,
       ),
     );
     if (!mounted) return;
@@ -613,7 +650,19 @@ class _EditorState extends State<_RuleEditor> {
               value: children,
               onChanged: (v) => setState(() => children = v),
             ),
-            drop(tr('动作'), action, _actions, (v) => action = v),
+            drop(tr('动作'), action, {
+              for (final a in _actions.entries)
+                if (a.key != 'force_group' ||
+                    a.key == action ||
+                    groups.isNotEmpty)
+                  a.key: a.value,
+            }, (v) => action = v),
+            if (action == 'force_group')
+              ForcedGroupField(
+                groups: groups,
+                value: group,
+                onChanged: (v) => setState(() => group = v),
+              ),
           ] else ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -717,7 +766,10 @@ class _EditorState extends State<_RuleEditor> {
       ),
       FilledButton(
         key: const Key('save-rule'),
-        onPressed: saving ? null : save,
+        onPressed:
+            saving || widget.process && action == 'force_group' && group == null
+            ? null
+            : save,
         child: Text(tr('保存')),
       ),
     ],

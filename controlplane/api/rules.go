@@ -51,14 +51,18 @@ type processRuleView struct {
 	Pattern   string `json:"pattern"`
 	Children  bool   `json:"children"`
 	Action    string `json:"action"`
-	Enabled   bool   `json:"enabled"`
-	SortOrder int64  `json:"sortOrder,string"`
+	// The policy group of the action force_group, and whose profile it is.
+	TargetProfileID *ID     `json:"targetProfileId"`
+	TargetGroup     *string `json:"targetGroup"`
+	Enabled         bool    `json:"enabled"`
+	SortOrder       int64   `json:"sortOrder,string"`
 }
 
 func processView(p catalog.ProcessRule) processRuleView {
 	return processRuleView{
 		ID: ID(p.ID), Name: p.Name, MatchKind: p.MatchKind, Pattern: p.Pattern,
-		Children: p.Children, Action: p.Action, Enabled: p.Enabled, SortOrder: p.SortOrder,
+		Children: p.Children, Action: p.Action, TargetProfileID: wireID(p.TargetProfileID), TargetGroup: p.TargetGroup,
+		Enabled: p.Enabled, SortOrder: p.SortOrder,
 	}
 }
 
@@ -93,10 +97,14 @@ func (s *Server) saveProcessRule(w http.ResponseWriter, r *http.Request) {
 		invalidEdit(w, "invalid id")
 		return
 	}
+	if p.TargetProfileID != nil && *p.TargetProfileID <= 0 {
+		invalidEdit(w, "invalid targetProfileId")
+		return
+	}
 	s.saveItem(w, r, p.ID == 0, func(ctx context.Context) (any, error) {
 		saved, err := s.store.SaveProcessRule(ctx, catalog.ProcessRule{
 			ID: int64(p.ID), Name: p.Name, MatchKind: p.MatchKind, Pattern: p.Pattern,
-			Children: p.Children, Action: p.Action, Enabled: p.Enabled,
+			Children: p.Children, Action: p.Action, TargetProfileID: (*int64)(p.TargetProfileID), TargetGroup: p.TargetGroup, Enabled: p.Enabled,
 		})
 		return processView(saved), err
 	})

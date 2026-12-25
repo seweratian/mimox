@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,7 +119,7 @@ func openWithPlan(t *testing.T, j *memoryJournal, engine EngineAdapter, capture 
 	c, err := Open(t.Context(), j, engine, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			name := map[int64]string{1: "A", 2: "B"}[id]
-			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
+			return Candidate{PlanID: name, GroupOrder: []string{"Main"}, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
 		}, &fakePersister{}, capture, priv, plan)
 	if err != nil {
 		t.Fatal(err)
@@ -293,6 +294,48 @@ func TestSetPrivilegedFailureDoesNotPoisonNextSwitch(t *testing.T) {
 
 // Every deployment and every mode change takes the settings and rules as they
 // are then; a rollback puts back what was applied before.
+// The engine opens a listener for each group programs are forced through. A
+// takeover that needs one the running engine lacks starts it again; a group
+// the profile does not have never does.
+func TestForcedGroupListeners(t *testing.T) {
+	engine, priv := &fakeEngine{}, newFakePrivilegedAdapter()
+	var epoch atomic.Int64
+	rules := []PrivilegedRule{
+		{Kind: "name", Pattern: "gone.exe", Action: "group", ProfileID: 1, Group: "Gone"},
+		{Kind: "name", Pattern: "other.exe", Action: "group", ProfileID: 2, Group: "Main"},
+	}
+	c := openWithPlan(t, &memoryJournal{}, engine, newFakeCaptureAdapter(), priv, &epoch,
+		func(_ context.Context, mode string) (PrivilegedIntent, error) {
+			return PrivilegedIntent{Mode: mode, Rules: slices.Clone(rules)}, nil
+		})
+	started := func() int { return len(engine.called) }
+	set := func(id string, generation Counter, mode string) Receipt {
+		t.Helper()
+		got := execute(t, c, captureCommand("set_privileged", id, generation, Payload{Privileged: &PrivilegedChoice{Mode: mode}}))
+		if got.Status != Succeeded {
+			t.Fatalf("%s = %+v", id, got)
+		}
+		return got
+	}
+	execute(t, c, captureCommand("start", "start", 0, Payload{ProfileID: 1}))
+	before := started()
+	set("missing", 1, PrivilegedTun)
+	snap, err := c.Inspect(t.Context())
+	if err != nil || started() != before || !slices.Equal(snap.BlockedPrograms, []string{"gone.exe", "other.exe"}) {
+		t.Fatalf("groups this profile lacks: %d starts, blocked %v, %v", started()-before, snap.BlockedPrograms, err)
+	}
+	rules = append(rules[:1:1], PrivilegedRule{Kind: "name", Pattern: "game.exe", Action: "group", ProfileID: 1, Group: "Main"})
+	set("forced", 2, PrivilegedProxify)
+	if started() != before+1 {
+		t.Fatalf("%d starts for a new listener: %v", started()-before, engine.called)
+	}
+	set("again", 3, PrivilegedTun)
+	snap, err = c.Inspect(t.Context())
+	if err != nil || started() != before+1 || !slices.Equal(snap.BlockedPrograms, []string{"gone.exe"}) {
+		t.Fatalf("listener already open: %d starts, blocked %v, %v", started()-before, snap.BlockedPrograms, err)
+	}
+}
+
 func TestPrivilegedIntentIsPlannedWhenApplied(t *testing.T) {
 	engine, priv := &fakeEngine{}, newFakePrivilegedAdapter()
 	var epoch, mtu atomic.Int64

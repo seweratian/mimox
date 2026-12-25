@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -315,11 +316,21 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 		return fact, errors.New(fact.Reason.Message)
 	}
 
+	rules := buildRules(intent.Rules, d)
+	if !status.Groups && slices.ContainsFunc(rules, func(r Rule) bool { return r.Action == "group" }) {
+		// What runs now leads to the previous deployment.
+		if fact, err := a.releaseLocked(ctx); err != nil {
+			return fact, err
+		}
+		msg := "the installed mimox-svc cannot force a policy group; update it"
+		return unavailableResource(true, "ServiceOutdated", msg), errors.New(msg)
+	}
+
 	tun := &TunRequest{
 		CorePort: d.PrivilegedSocksPort,
 		User:     d.PrivilegedSocksUser,
 		Pass:     d.PrivilegedSocksPass,
-		Rules:    buildRules(intent.Rules),
+		Rules:    rules,
 		Stack:    intent.Stack,
 		MTU:      intent.MTU,
 		IPv6:     intent.IPv6,

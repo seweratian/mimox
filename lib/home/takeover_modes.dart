@@ -192,7 +192,8 @@ class TakeoverModes extends StatelessWidget {
           ),
       ],
     );
-    if (dense || (!noTakeoverLive && !repairNeeded)) return row;
+    final blocked = privOn ? s?.blockedPrograms.length ?? 0 : 0;
+    if (dense || (!noTakeoverLive && !repairNeeded && blocked == 0)) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -200,56 +201,72 @@ class TakeoverModes extends StatelessWidget {
         row,
         const SizedBox(height: 6),
         if (repairNeeded)
-          InkWell(
+          _Hint(
             key: const Key('takeover-repair-hint'),
-            borderRadius: BorderRadius.circular(8),
+            icon: Icons.warning_amber_rounded,
+            text: tr('系统代理被外部程序修改，点此恢复'),
             onTap: idle && c.allows('session.repairSystemProxy')
                 ? () => c.repairCapture(restore: true)
                 : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded, size: 14, color: m.fair),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Text(
-                      tr('系统代理被外部程序修改，点此恢复'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: m.fair),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          )
+        else if (blocked > 0)
+          _Hint(
+            key: const Key('takeover-blocked-hint'),
+            icon: Icons.warning_amber_rounded,
+            text: tr('{0} 条程序规则的策略组不在当前配置，这些程序已停止联网，点此重选', [blocked]),
+            onTap: c.canConfigureProcesses
+                ? () => showProgramRules(context, c)
+                : null,
           )
         else if (noTakeoverLive)
-          InkWell(
+          _Hint(
             key: const Key('takeover-local-hint'),
-            borderRadius: BorderRadius.circular(8),
+            icon: Icons.info_outline_rounded,
+            text: tr('仅开启本地端口 127.0.0.1:{0}，点此开启系统代理', [activePort]),
             onTap: idle && c.allows('session.setSystemProxy')
                 ? () => c.setCapture(true)
                 : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline_rounded, size: 14, color: m.fair),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Text(
-                      tr('仅开启本地端口 127.0.0.1:{0}，点此开启系统代理', [activePort]),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: m.fair),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
       ],
+    );
+  }
+}
+
+/// One line under the takeover row: what needs the user, and what a tap does.
+class _Hint extends StatelessWidget {
+  const _Hint({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String text;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Mimo.of(context).fair;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: Row(
+          children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: color),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

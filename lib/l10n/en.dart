@@ -1516,4 +1516,11 @@ const en = <String, String>{
   '开启的节点：{0}': 'Turned on by: {0}',
   '也受影响的其他节点：{0}': 'Also affects: {0}',
   '无法列出的代理集合：{0}': 'Proxy providers that cannot be listed: {0}',
+  '强制走指定策略组': 'Always use one policy group',
+  '强制走「{0}」': 'Always via "{0}"',
+  '例如让游戏固定走游戏节点': 'For example, keep a game on your gaming nodes',
+  '不看配置规则；换了配置或这个组没了，就停止联网，不会直连': 'Ignores the profile rules. If you switch profiles or the group is gone, the program goes offline; it never connects directly',
+  '策略组「{0}」不在当前配置，已停止联网，点此重选': 'Policy group "{0}" is not in this profile, so this cannot go online. Tap to choose again',
+  '{0} 条程序规则的策略组不在当前配置，这些程序已停止联网，点此重选': 'Program rules whose policy group is not in this profile: {0}. Those programs are offline. Tap to choose again',
+  '已安装的 mimox-svc 太旧，不能强制策略组，请更新服务': 'The installed mimox-svc is too old to force a policy group; please update the service',
 };

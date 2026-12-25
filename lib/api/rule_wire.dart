@@ -28,13 +28,19 @@ class CatalogRule {
     this.matchKind = 'exe_name',
     this.action = 'follow_rules',
     this.children = false,
+    this.targetProfileId,
+    this.targetGroup,
   });
   final String? id, profileId;
   final String raw, position, name, pattern, matchKind, action;
   final bool enabled, children;
 
+  /// The policy group of the action force_group, and the profile it is of:
+  /// null once that profile is deleted.
+  final String? targetProfileId, targetGroup;
+
   factory CatalogRule.read(RuleSet set, Map<String, dynamic> j) {
-    final profile = j['profileId'];
+    final profile = j['profileId'], target = j['targetProfileId'];
     return CatalogRule(
       id: _ruleId(j['id']),
       profileId: profile == null ? null : _ruleId(profile),
@@ -46,6 +52,8 @@ class CatalogRule {
       matchKind: _string(j['matchKind']),
       action: _string(j['action']),
       children: j['children'] == true,
+      targetProfileId: target == null ? null : _ruleId(target),
+      targetGroup: j['targetGroup'] as String?,
     );
   }
   Map<String, Object?> body(RuleSet set, {bool? active}) => {
@@ -61,6 +69,8 @@ class CatalogRule {
       'matchKind': matchKind,
       'children': children,
       'action': action,
+      'targetProfileId': targetProfileId,
+      'targetGroup': targetGroup,
     },
   };
 }

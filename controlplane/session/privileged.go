@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 const privilegedStage = "privileged"
@@ -51,6 +52,43 @@ func (c *Coordinator) planPrivileged(ctx context.Context, mode string) (*Privile
 	return &intent, nil
 }
 
+// forcedGroups lists those of groups that intent forces programs through.
+func forcedGroups(intent *PrivilegedIntent, profileID int64, groups []string) []string {
+	if intent == nil {
+		return nil
+	}
+	var out []string
+	for _, r := range intent.Rules {
+		if r.Action == "group" && r.ProfileID == profileID && slices.Contains(groups, r.Group) && !slices.Contains(out, r.Group) {
+			out = append(out, r.Group)
+		}
+	}
+	return out
+}
+
+// GroupPort is the listener for the policy group of r, or 0 when d has none:
+// another profile runs, or the group is gone. The programs of r then have no
+// way out; they are never sent another way.
+func (d *Deployment) GroupPort(r PrivilegedRule) int {
+	if r.ProfileID != d.ProfileID {
+		return 0
+	}
+	return d.GroupPorts[r.Group]
+}
+
+func blockedPrograms(intent *PrivilegedIntent, d *Deployment) []string {
+	if intent == nil || d == nil {
+		return nil
+	}
+	var out []string
+	for _, r := range intent.Rules {
+		if r.Action == "group" && d.GroupPort(r) == 0 {
+			out = append(out, r.Pattern)
+		}
+	}
+	return out
+}
+
 func privilegedActive(f ResourceFact, intent *PrivilegedIntent, deployment *Deployment) bool {
 	if deployment == nil || !privilegedWanted(intent) || f.Observed != ResourceOn || f.Owner != OwnerMimoX || f.Reason != nil {
 		return false
@@ -73,7 +111,7 @@ func (c *Coordinator) privilegedSettled(f *ResourceFact, err error, intent *Priv
 
 func privilegedInformationalReason(code string) bool {
 	switch code {
-	case "ServiceNotInstalled", "AccessDenied", "ProtocolMismatch", "DriverUnavailable", "Unsupported", "ServiceUnavailable":
+	case "ServiceNotInstalled", "AccessDenied", "ProtocolMismatch", "ServiceOutdated", "DriverUnavailable", "Unsupported", "ServiceUnavailable":
 		return true
 	default:
 		return false
@@ -188,6 +226,13 @@ func (c *Coordinator) setPrivileged(op *operation) outcome {
 			res.status = Degraded
 		}
 		return res
+	}
+	for _, group := range forcedGroups(intent, actual.ProfileID, actual.GroupOrder) {
+		if actual.GroupPorts[group] == 0 {
+			// The engine opens its listeners only when it starts.
+			op.request.Payload.ProfileID = Counter(actual.ProfileID)
+			return c.deploy(op)
+		}
 	}
 	privFact, privErr := c.reconcilePrivileged(op.ctx, actual, intent)
 	res := outcome{

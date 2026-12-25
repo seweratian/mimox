@@ -26,7 +26,10 @@ Map<String, dynamic> _resource(String observed, String owner) => {
   'target': observed == 'on' ? '127.0.0.1:43001' : '',
 };
 
-Map<String, dynamic> _snapshot(bool active) => {
+Map<String, dynamic> _snapshot(
+  bool active, [
+  List<String> blocked = const [],
+]) => {
   'instanceId': 'i',
   'eventSeq': '1',
   'generation': '1',
@@ -40,10 +43,17 @@ Map<String, dynamic> _snapshot(bool active) => {
       'mixedPort': 43001,
       'selections': {'Main': 'A'},
     },
-  'capabilities': {'systemProxySupported': true},
+  'blockedPrograms': blocked,
+  'capabilities': {
+    'systemProxySupported': true,
+    if (blocked.isNotEmpty)
+      'privileged': {'serviceAvailable': true, 'tunSupported': true},
+  },
   'resources': {
     'core': _resource(active ? 'on' : 'off', active ? 'mimox' : 'none'),
     'systemProxy': _resource('off', 'none'),
+    if (blocked.isNotEmpty)
+      'privileged': {..._resource('on', 'mimox'), 'target': 'tun:d1'},
   },
 };
 
@@ -57,6 +67,7 @@ class _Api implements DaemonApi {
 
   final bool remote;
   var active = false;
+  var blocked = const <String>[];
   var mode = 'rule';
   var current = 'A';
   final submitted = <String>[];
@@ -104,7 +115,7 @@ class _Api implements DaemonApi {
 
   @override
   Future<SessionSnapshot> inspect() async =>
-      SessionSnapshot.fromJson(_snapshot(active));
+      SessionSnapshot.fromJson(_snapshot(active, blocked));
 
   @override
   Future<CommandReceipt> submit(
@@ -453,6 +464,23 @@ void main() {
     await tester.tap(find.byKey(const Key('remote-back')));
     await tester.pumpAndSettle();
     expect(selected, isNull);
+  });
+
+  testWidgets('programs whose policy group is gone are named at home', (
+    tester,
+  ) async {
+    _size(tester, const Size(1280, 800));
+    final api = _Api()
+      ..active = true
+      ..blocked = ['game.exe'];
+    await _pump(tester, await _start(api), UiPrefs());
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('takeover-blocked-hint')).first,
+        matching: find.textContaining('1 条程序规则'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a local session offers the system proxy pill', (tester) async {

@@ -33,6 +33,8 @@ func TestMergePrivilegedConnectionsEnrichesAndAppendsDirect(t *testing.T) {
 			DestinationPort: "443",
 			ProcessPath:     `C:\Program Files\Google\Chrome\Application\chrome.exe`,
 			Chains:          []string{"core"},
+			Rule:            "PROCESS",
+			RulePayload:     "chrome.exe",
 		},
 		{
 			ID:              "svc-2",
@@ -49,6 +51,9 @@ func TestMergePrivilegedConnectionsEnrichesAndAppendsDirect(t *testing.T) {
 	}
 	if merged[0].ProcessPath != `C:\Program Files\Google\Chrome\Application\chrome.exe` {
 		t.Fatalf("core conn was not enriched: %+v", merged[0])
+	}
+	if merged[0].Rule != "PROCESS" || merged[0].RulePayload != "chrome.exe" { // the engine names no rule for a forced group
+		t.Fatalf("forced flow has no rule: %+v", merged[0])
 	}
 	if merged[1].ProcessPath != `C:\Apps\curl.exe` {
 		t.Fatalf("existing process path should stay intact: %+v", merged[1])

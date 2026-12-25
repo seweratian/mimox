@@ -64,6 +64,9 @@ type Response struct {
 	Conns []Conn `json:"conns,omitempty"`
 	// Ndis: the Windows Packet Filter driver answers (status; version 4).
 	Ndis bool `json:"ndis,omitempty"`
+	// Groups: rules may take the action "group" (status). The version 6
+	// service of 3.0.x answers without it, and refuses such a rule.
+	Groups bool `json:"groups,omitempty"`
 	// RunID names the running TUN or process proxy: a fresh random value
 	// on every successful start or proxify, empty when nothing runs. A
 	// client proves it still owns the run by comparing it with the one its
@@ -204,7 +207,7 @@ func (h *Handler) Handle(r Request) Response {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	resp := func(err error) Response {
-		out := Response{OK: err == nil, Running: h.req != nil, Stopped: h.stopped, ChildReload: h.childReload, Version: Version, Build: BuildVersion, Proxify: h.preq != nil}
+		out := Response{OK: err == nil, Running: h.req != nil, Stopped: h.stopped, ChildReload: h.childReload, Version: Version, Build: BuildVersion, Proxify: h.preq != nil, Groups: true}
 		if h.req != nil {
 			out.Rules = len(h.req.Rules)
 			out.Only = h.req.Only
@@ -475,7 +478,7 @@ func WithKids(rules []Rule, kids map[int][]string) []Rule {
 	for i, r := range rules {
 		out = append(out, r)
 		for _, k := range kids[i] {
-			out = append(out, Rule{Kind: "path", Pattern: k, Action: r.Action})
+			out = append(out, Rule{Kind: "path", Pattern: k, Action: r.Action, Port: r.Port})
 		}
 	}
 	return out
