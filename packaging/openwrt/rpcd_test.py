@@ -13,6 +13,14 @@ for method in METHODS:
     if granted != [("luci-app-mimox-admin", "write")]:
         failed.append("%s is granted by %s, want Admin write only" % (method, granted))
 
+# rpcd grants a list under the name of its section, and cgi-io asks for "read"
+# on a download and "write" on an upload, of the endpoint and of the file.
+backup = acl["luci-app-mimox-backup"]
+for mode, endpoint in (("read", "download"), ("write", "upload")):
+    group = backup.get(mode, {})
+    if group.get("cgi-io") != [endpoint] or list(group.get("file", {}).values()) != [[mode]]:
+        failed.append("the backup role cannot %s a transfer" % endpoint)
+
 # The part of jshn.sh the plugin uses; a boolean reads as 1 or 0 there too.
 JSHN = r"""
 uci() {

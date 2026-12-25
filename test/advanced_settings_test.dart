@@ -50,7 +50,18 @@ class _Api implements DaemonApi {
     calls.add(patch.keys.join(','));
     if (patch.containsKey('dns')) lastDns = patch['dns'];
     if (refuseDns) throw ApiException(400, 'InvalidDNS', '');
-    settingsMap.addAll(patch);
+    final advanced = settingsMap['advanced'] = <String, dynamic>{
+      ...settingsMap['advanced'] as Map<String, dynamic>,
+    };
+    for (final MapEntry(:key, :value) in patch.entries) {
+      if (!key.startsWith('advanced.')) {
+        settingsMap[key] = value;
+      } else if (value == null) {
+        advanced.remove(key.substring(9));
+      } else {
+        advanced[key.substring(9)] = value;
+      }
+    }
     return ManagedSettings({...settingsMap});
   }
 
@@ -204,6 +215,8 @@ void main() {
     await t.tap(flag);
     await t.pumpAndSettle();
     expect(c.settings.advanced['unified-delay'], true);
+    // Alone, so that a value another client changed meanwhile stays.
+    expect(api.calls.last, 'advanced.unified-delay');
     await t.longPress(flag);
     await t.pumpAndSettle();
     expect(c.settings.advanced, {'unknown': 1});
@@ -331,7 +344,7 @@ void main() {
     await t.enterText(find.byType(TextField).last, '1.1.1.1\n8.8.8.8');
     await t.tap(find.text('保存'));
     await t.pumpAndSettle();
-    expect(c.settings.advancedAt('dns.nameserver'), ['1.1.1.1', '8.8.8.8']);
+    expect(c.settings.advanced['dns.nameserver'], ['1.1.1.1', '8.8.8.8']);
   });
   testWidgets('DNS guard asks before probing, repair stays a draft', (t) async {
     await t.pumpWidget(app(DnsPage(c)));

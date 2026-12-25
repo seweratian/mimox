@@ -575,7 +575,11 @@ void main() {
     await client.settings();
     client.catalogEpoch = '9007199254740993';
     await client.deleteProfile('1');
-    expect(stated, [null, '9007199254740993']);
+    // A restore seen while the connection opens is not this request's catalog.
+    final deleting = client.deleteProfile('1');
+    client.catalogEpoch = '9007199254740994';
+    await deleting;
+    expect(stated, [null, '9007199254740993', '9007199254740993']);
   });
 
   test('the node editor routes send and read exact 64-bit IDs and pass '

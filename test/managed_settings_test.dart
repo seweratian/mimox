@@ -42,7 +42,7 @@ void main() {
     expect(s.lastProfileId, '9007199254740993');
   });
 
-  test('advanced values are read, set and removed at a dotted path', () {
+  test('advanced values are read at a dotted path', () {
     final s = ManagedSettings({
       'advanced': {
         'port': 8080,
@@ -57,12 +57,5 @@ void main() {
     });
     expect(s.advancedAt('sniffer.sniff.TLS.ports'), [443]);
     expect(s.advancedAt('port.none'), null);
-    expect(s.advancedWith('dns.ipv6', false), {
-      ...s.advanced,
-      'dns': {'ipv6': false},
-    });
-    // The maps left empty go too, the rest stays.
-    expect(s.advancedWith('sniffer.sniff.TLS.ports', null), {'port': 8080});
-    expect(s.advancedAt('sniffer.sniff.TLS.ports'), [443]);
   });
 }

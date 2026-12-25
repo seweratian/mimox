@@ -294,6 +294,21 @@ void main() {
       expect((p.vpn.bypassLan, p.vpn.appendHttpProxy), (true, true));
     });
 
+    testWidgets('switches flipped before leaving the page are all saved', (
+      tester,
+    ) async {
+      final p = _Platform()..saving = Completer();
+      final c = _controller();
+      addTearDown(c.dispose);
+      await _pump(tester, c, p);
+      await tester.tap(find.byKey(const Key('android-bypass-lan')));
+      await tester.tap(find.byKey(const Key('android-http-proxy')));
+      await tester.pumpWidget(const SizedBox());
+      p.saving!.complete();
+      await tester.pumpAndSettle();
+      expect((p.vpn.bypassLan, p.vpn.appendHttpProxy), (true, true));
+    });
+
     testWidgets('a VPN change while serving offers a reconnect', (
       tester,
     ) async {

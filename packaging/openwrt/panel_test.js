@@ -312,5 +312,24 @@ async function replacedCatalog() {
 	assert.strictEqual(calls.find(c => c[0] === 'solo')[1].epoch, '4', 'an old ID was sent as one of the new catalog');
 }
 
+// The port form names only the values it shows: the others of the advanced
+// settings may have changed since the page read them.
+async function savedPorts() {
+	const sent = [], made = [];
+	const element = (tag, attrs, children) => Object.assign(node(), attrs, { tag, children, style: {}, classList: { toggle() {}, add() {}, remove() {} } });
+	const E = (...args) => { const e = element(...args); made.push(e); return e; };
+	const rpc = { declare: d => (...args) => {
+		if (d.method === 'settings_set') sent.push(JSON.parse(args[0]));
+		return Promise.resolve({ result: {} });
+	} };
+	const listeners = new Function('baseclass', 'rpc', 'ui', 'window', 'E', 'document', 'setTimeout',
+		file('luci-common.js').replace('return baseclass.extend(', 'return listeners; baseclass.extend('))(
+		baseclass, rpc, {}, { localStorage: { getItem() {} } }, E, { body: node(), addEventListener() {} }, () => {});
+	listeners({ settings: { mixedPort: 7890, advanced: { port: 8080, 'tun.x': 1, 'routing-mark': 5 } }, listen() {}, working: () => false, active: () => null });
+	const save = made.find(e => e.tag === 'button' && e.textContent === '保存');
+	await save.click({ currentTarget: save, preventDefault() {} });
+	assert.deepStrictEqual([ sent[0]['advanced.port'], sent[0]['advanced.socks-port'], 'advanced' in sent[0] ], [ 8080, null, false ]);
+}
+
 failures();
-lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(() => console.log('panel ok'));
+lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(savedPorts).then(() => console.log('panel ok'));
