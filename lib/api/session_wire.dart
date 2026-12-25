@@ -67,15 +67,12 @@ class SessionCapabilities {
 
 class CompilePreview {
   final List<ProxyGroup> policyGroups;
-  final String primary;
   final String primaryGroup;
   final String primaryGroupStatus;
   final Map<String, String> nodeIds;
   CompilePreview.fromJson(Map<String, dynamic> j)
     : profileId = _counter(j['profileId'], 'profileId'),
-      catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
       planId = _string(j['planId']),
-      primary = _string(j['primary']),
       primaryGroup = _string(j['primaryGroup']).isNotEmpty
           ? _string(j['primaryGroup'])
           : _string(j['primary']),
@@ -105,7 +102,6 @@ class CompilePreview {
       ];
 
   final String profileId;
-  final String catalogEpoch;
   final String planId;
   final int nodeCount;
   final List<String> groups;
@@ -202,26 +198,18 @@ class ResourceState {
 class Deployment {
   Deployment.fromJson(Map<String, dynamic> j)
     : id = _string(j['deploymentId']),
-      planId = _string(j['planId']),
       profileId = _counter(j['profileId'], 'profileId'),
       mixedPort = (j['mixedPort'] as num?)?.toInt() ?? 0,
       xrayActive = j['xrayActive'] == true,
-      selections = {
-        for (final e
-            in (j['selections'] as Map<String, dynamic>? ?? const {}).entries)
-          if (e.value is String) e.key: e.value as String,
-      },
       selectionWarnings = [
         for (final w in _list(j['selectionWarnings']))
           if (w is Map<String, dynamic>) SelectionWarning.fromJson(w),
       ];
 
   final String id;
-  final String planId;
   final String profileId;
   final int mixedPort;
   final bool xrayActive;
-  final Map<String, String> selections;
 
   /// Saved choices the running engine could not apply, and why.
   final List<SelectionWarning> selectionWarnings;
@@ -288,35 +276,15 @@ class DnsAnswer {
 
 class CommandReceipt {
   CommandReceipt.fromJson(Map<String, dynamic> j)
-    : command = _string(j['command']),
-      status = _string(j['status']),
-      generation = _counter(j['generation'], 'generation'),
-      catalogEpoch = _counter(j['catalogEpoch'], 'catalogEpoch'),
+    : status = _string(j['status']),
       failure = SessionFault.maybe(j['failure']),
       recoveryFailure = SessionFault.maybe(j['recoveryFailure']),
-      active = j['active'] is Map<String, dynamic>
-          ? Deployment.fromJson(j['active'] as Map<String, dynamic>)
-          : null,
-      capture = ResourceState.fromJson(
-        (j['resources'] as Map?)?['systemProxy'],
-      ),
-      privileged =
-          (j['resources'] as Map?)?['privileged'] is Map<String, dynamic>
-          ? ResourceState.fromJson((j['resources'] as Map)['privileged'])
-          : null,
       changed = _list(j['changed']).whereType<String>().toList();
-
-  final String command;
 
   /// Accepted, Succeeded or Failed.
   final String status;
-  final String generation;
-  final String catalogEpoch;
   final SessionFault? failure;
   final SessionFault? recoveryFailure;
-  final Deployment? active;
-  final ResourceState capture;
-  final ResourceState? privileged;
 
   /// The groups a select changed on the engine, innermost first; on a
   /// failed path select, the ones that stay changed.
@@ -442,15 +410,12 @@ class EngineConnection {
     this.host = '',
     this.destinationIP = '',
     this.destinationPort = '',
-    this.sourceIP = '',
-    this.sourcePort = '',
     this.processPath = '',
     this.chains = const [],
     this.rule = '',
     this.rulePayload = '',
     this.upload = '0',
     this.download = '0',
-    this.start = '',
   });
 
   EngineConnection.fromJson(Map<String, dynamic> j)
@@ -460,15 +425,12 @@ class EngineConnection {
       host = _string(j['host']),
       destinationIP = _string(j['destinationIP']),
       destinationPort = _string(j['destinationPort']),
-      sourceIP = _string(j['sourceIP']),
-      sourcePort = _string(j['sourcePort']),
       processPath = _string(j['processPath']),
       chains = _list(j['chains']).whereType<String>().toList(),
       rule = _string(j['rule']),
       rulePayload = _string(j['rulePayload']),
       upload = _counter(j['upload'] ?? '0', 'upload'),
-      download = _counter(j['download'] ?? '0', 'download'),
-      start = _string(j['start']);
+      download = _counter(j['download'] ?? '0', 'download');
 
   final String id;
   final String network;
@@ -476,15 +438,12 @@ class EngineConnection {
   final String host;
   final String destinationIP;
   final String destinationPort;
-  final String sourceIP;
-  final String sourcePort;
   final String processPath;
   final List<String> chains;
   final String rule;
   final String rulePayload;
   final String upload;
   final String download;
-  final String start;
 
   int get uploadBytes => int.tryParse(upload) ?? 0;
   int get downloadBytes => int.tryParse(download) ?? 0;

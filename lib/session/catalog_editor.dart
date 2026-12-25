@@ -255,19 +255,20 @@ class CatalogEditor {
     return ok;
   }
 
-  /// Stores a node filled in by hand ([pick]: also in the library); null on
+  /// Stores a node filled in by hand ([pick]: also in the library); false on
   /// failure.
-  Future<CreatedNode?> createNode(
+  Future<bool> createNode(
     Map<String, Object?> spec, {
     String? engine,
     required bool pick,
   }) async {
-    if (_refused(canCreateNodes, 'library.node')) return null;
-    CreatedNode? created;
+    if (_refused(canCreateNodes, 'library.node')) return false;
+    var ok = false;
     await _c.editCatalog(library: pick, () async {
-      created = await _api.createLibraryNode(spec, engine: engine, pick: pick);
+      await _api.createLibraryNode(spec, engine: engine, pick: pick);
+      ok = true;
     });
-    return created;
+    return ok;
   }
 
   Future<void> archiveNode(String nodeId) =>

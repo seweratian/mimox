@@ -399,6 +399,7 @@ Future<void> _createRuleFromConn(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: pickedRule,
                   decoration: InputDecoration(labelText: tr('匹配条件')),
                   items: [
@@ -417,6 +418,7 @@ Future<void> _createRuleFromConn(
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: pickedTarget,
                   decoration: InputDecoration(labelText: tr('目标策略')),
                   items: [

@@ -125,6 +125,15 @@
 | 双内核协议验收，`controlplane/` | `go test -count=1 -v ./adapter/stockengine -run TestStockProtocols` | 设置 `MIMOX_MIHOMO_BIN` 与 `MIMOX_XRAY_BIN`，核对没有跳过。本地回环验收与 OS 接管验收分别记录。 |
 | Android，Windows 构建机，仓库根 | `pwsh -File core/build_android.ps1 -NdkDir <NDK目录>`、`pwsh -File plugins/xray/build.ps1 -NdkDir <NDK目录>`、`flutter build apk --release --split-per-abi` | 当前 PS 脚本使用 Windows NDK 主机工具链。按 Android Gradle 文件的 NDK 版本选择目录，校验 APK 内含目标 ABI 的 core 与 Xray。正式分发另行验证签名。 |
 | Kotlin，`android/` | Linux 入口 `./gradlew :app:compileDebugKotlin --no-daemon`，Windows 有 wrapper 时运行 `.\gradlew.bat :app:compileDebugKotlin --no-daemon` | CI 配置了 Linux 命令。当前基线只跟踪 wrapper properties，启动脚本和 wrapper JAR 需在构建环境实际就绪；应在干净检出验证，缺失时记录构建前置缺口。 |
+| 无用代码，仓库根 | `cd tools/goaudit && go run . -module ../../controlplane -keep ../audit_keep.txt`（`core` 同理，`CC` 须指向 NDK 的 `aarch64-linux-android26-clang`）；`cd tools/dartaudit && dart run bin/dartaudit.dart ../.. ../audit_keep.txt`；Kotlin 编译后 `python tools/kotlin_audit.py build/app/tmp/kotlin-classes/debug tools/audit_keep.txt` | 只有测试使用的代码也算无用。确需保留的写进 `tools/audit_keep.txt` 并说明原因；不再适用的条目同样报错。 |
+| 审计覆盖，仓库根 | `python tools/audit.py files`、`python tools/audit.py features` | 见下文。 |
+
+**审计记录。** CI 的 `Audit` 作业核对两张表，结果写入作业摘要：
+
+- [`docs/audit/files.tsv`](../audit/files.tsv) 记录每个产品文件最后一次被逐行读过时的 git blob。新文件显示为“从未读过”，内容变化后显示为“读过后又改动”，都不会算作已审计。读完一个文件后先暂存，再运行 `python tools/audit.py read <路径>`；只看过结构的加 `--how partial`。不要为没有读过的文件登记。
+- [`docs/audit/features.tsv`](../audit/features.tsv) 把 [SPEC](../SPEC.md) 的每个功能编号对应到代码与测试。编号遗漏、代码或测试改名、没有测试又没标 `device`（只能真机验收）时失败。它证明每项功能都有对应，不证明功能正确。
+
+发布前两条命令都加 `--strict`：还有文件未按当前内容读过，或 P0 功能未完成，都失败。
 
 **需要建设的自动化。** 按增量 PR 建立跨包导入规则、协议与快照双端夹具检查、旧数据库／归档迁移矩阵、仓库 Go 包覆盖清单、真实二进制验收零跳过检查、Android 可复现 wrapper 与生产签名验证、Windows VM／Android 设备级接管和恢复作业。每项先提交可复现命令、覆盖平台与失败示例，再配置为相应变更或发布的必需检查。在这些作业建立前，采用表中的等效人工或本地证据并注明缺项。
 

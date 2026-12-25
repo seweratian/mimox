@@ -40,8 +40,6 @@ class SessionApi(
     data class Snapshot(
         val generation: String,
         val catalogEpoch: String,
-        val status: String,
-        val activeProfileId: String?,
     )
 
     fun inspect(): Snapshot {
@@ -49,8 +47,6 @@ class SessionApi(
         return Snapshot(
             generation = o.string("generation") ?: throw invalid("generation"),
             catalogEpoch = o.string("catalogEpoch") ?: throw invalid("catalogEpoch"),
-            status = o.string("status") ?: "",
-            activeProfileId = o.obj("active")?.string("profileId"),
         )
     }
 

@@ -37,8 +37,6 @@ class AndroidUiHost {
   (String, String)? _remembered;
   bool _disposed = false;
 
-  bool get background => _background;
-
   /// The sleep is scheduled.
   @visibleForTesting
   bool get sleepPending => _sleep != null;

@@ -233,7 +233,7 @@ macOS 为暂定平台，其中的 macOS 项等恢复后再签收。
 
 ## 8. 发版步骤
 
-1. 第 4、5、6、7 节签收全部打钩，发版分支的 CI 全绿。
+1. 第 4、5、6、7 节签收全部打钩，发版分支的 CI 全绿；`python tools/audit.py files --strict` 与 `python tools/audit.py features --strict` 都通过（见[审计记录](architecture/coding-standards.md#9-验证命令与自动化边界)）。
 2. 锁定上游内核哈希。只在清单的版本或提交变化后，或清单尚有空 `sha256` 时需要做；版本未变且已锁定的发版只需第 5 步复核。
    1. 在 GitHub Actions 手动运行 `Build upstream engines`：分支选 `main`，`require_pinned` 保持 `false`。
    2. 工作流在干净的 runner 上用清单的 Go 版本（`GOTOOLCHAIN=local`）、`CGO_ENABLED=0` 和清单 `flags`，在锁定提交上零补丁构建 8 个制品。已填的 `sha256` 与重建结果不一致时直接失败。

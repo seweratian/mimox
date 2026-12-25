@@ -131,3 +131,19 @@ func TestOverrideNotesAreWarnings(t *testing.T) {
 		t.Fatalf("warnings: %+v", r.Warnings)
 	}
 }
+
+func TestRulesAfterMatchAreReported(t *testing.T) {
+	for _, tc := range []struct {
+		rules []string
+		want  int
+	}{
+		{[]string{"DOMAIN,a.invalid,DIRECT", "MATCH,Main"}, 0},
+		{[]string{"MATCH,Main", "DOMAIN,a.invalid,DIRECT"}, 1},
+	} {
+		g := generation{out: &Result{}}
+		g.checkRules(tc.rules, "source")
+		if len(g.out.Warnings) != tc.want {
+			t.Errorf("%v: %+v", tc.rules, g.out.Warnings)
+		}
+	}
+}

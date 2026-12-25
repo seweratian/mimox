@@ -83,15 +83,14 @@ class DaemonBinaries {
 
 /// One connection to mimoxd, plus the process when this app started it.
 class DaemonProcess {
-  DaemonProcess._(this.dataDir, this.client, this._process, this._stderr);
+  DaemonProcess._(this.client, this._process, this._stderr);
 
   /// An owned daemon around a stand-in process, for tests.
   @visibleForTesting
-  DaemonProcess.owning(this.dataDir, this.client, Process process)
+  DaemonProcess.owning(this.client, Process process)
     : _process = process,
       _stderr = null;
 
-  final String dataDir;
   final DaemonClient client;
   final Process? _process;
   final _StderrTail? _stderr;
@@ -109,7 +108,7 @@ class DaemonProcess {
   }) async {
     final existing = await _reachable(dataDir);
     if (existing != null) {
-      return DaemonProcess._(dataDir, existing, null, null);
+      return DaemonProcess._(existing, null, null);
     }
 
     final bins = binaries ?? DaemonBinaries.locate();
@@ -136,7 +135,7 @@ class DaemonProcess {
       }
       final client = await _reachable(dataDir);
       if (client != null) {
-        return DaemonProcess._(dataDir, client, process, stderr);
+        return DaemonProcess._(client, process, stderr);
       }
     }
     process.kill(ProcessSignal.sigkill);
@@ -156,7 +155,7 @@ class DaemonProcess {
         detail: dataDir,
       );
     }
-    return DaemonProcess._(dataDir, client, null, null);
+    return DaemonProcess._(client, null, null);
   }
 
   /// A client for the published daemon if it answers hello; a stale
