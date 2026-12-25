@@ -1,6 +1,6 @@
 part of 'client.dart';
 
-const appVersion = '3.1.0';
+const appVersion = '3.1.1';
 
 abstract interface class CloudApi {
   Future<List<String>> davFiles(DavAccount account, {bool test = false});

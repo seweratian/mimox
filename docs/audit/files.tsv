@@ -8,8 +8,8 @@ analysis_options.yaml	1eddcd023bcda6d9e7d173419b3b67c859c357a2	2026-12-25	read
 android/.gitignore	be3943c96d8eed92e2a329ce8327616d5e7dc440	2026-12-24	read
 android/app/build.gradle.kts	9ceca8cda6e2d4031c7b87c1b35af56a011f41fd	2026-12-25	read
 android/app/src/debug/AndroidManifest.xml	399f6981d5d35475eb18e6068ae67cdd7c731978	2026-12-24	read
-android/app/src/main/AndroidManifest.xml	b9815855c9d042e560cf534121c109fed71b639d	2026-12-25	read
-android/app/src/main/kotlin/io/github/seweratian/mimox/MainActivity.kt	cba27f64e10bca56670c71e6da9a6895771d589a	2026-12-25	read
+android/app/src/main/AndroidManifest.xml	bd488c33795f39bc9d355097e995a1c08092e535	2026-12-25	read
+android/app/src/main/kotlin/io/github/seweratian/mimox/MainActivity.kt	e2cbeb9c741702e66c9389087f754d3cfa6a2336	2026-12-25	read
 android/app/src/main/kotlin/io/github/seweratian/mimox/core/AppRouting.kt	137bfa2e369eece687c507e6025a8be0880821b4	2026-12-24	read
 android/app/src/main/kotlin/io/github/seweratian/mimox/core/BootReceiver.kt	43a87183a4029664bab269d9dec64f5fb46fdeb6	2026-12-25	read
 android/app/src/main/kotlin/io/github/seweratian/mimox/core/CardNotifications.kt	fd47381e844d114e256a460ceb1ffb26bdb746f2	2026-12-25	read
@@ -241,7 +241,7 @@ controlplane/cmd/mimoxd/hangup_windows.go	fced51b039031a3366bb0eddd1dcebdf7eb3d4
 controlplane/cmd/mimoxd/main.go	04aaa9667192e1995ac7f6222a88c3400b0b5f04	2026-12-25	read
 controlplane/cmd/mimoxd/reconnect.go	9ca14f4c75bae2388d22b6d66058e9a99daeda18	2026-12-25	read
 controlplane/compiler/chain_dns.go	4360fd8f6a15300d5fe55056f0cf500cb86802a4	2026-12-24	read
-controlplane/compiler/compiler.go	a9349219e1dd7fc89f7fa2bd3259aa0f5b2d33c2	2026-12-25	read
+controlplane/compiler/compiler.go	8bf62238228d4f92e80a2f4586f69031696bb67e	2026-12-25	read
 controlplane/compiler/dns.go	8b31915f10e67432006faa91fe646a0e70cc261b	2026-12-24	read
 controlplane/compiler/exitpath.go	c7b10a2ef303be86d881182af8665e9c7a0866dd	2026-12-24	read
 controlplane/compiler/finalize.go	82f4237ea63e45721c43cb9996a570a690528389	2026-12-24	read
@@ -323,7 +323,7 @@ core/tools/delay.go	67ed9dd039c8a9354e0e22eba53d0e299a411159	2026-12-24	read
 core/tools/exit.go	6b7c1bfa0ddf9ae4fbdc3bf7736b3a836956d92c	2026-12-24	read
 lib/api/catalog_wire.dart	2519f8fc523adfed67fd3f55ddc333942e1372a4	2026-12-25	read
 lib/api/client.dart	22a74943a709ab10074b9fadd023621e44c5d21f	2026-12-25	read
-lib/api/cloud_wire.dart	698d59b4057aedaf377d6f8c8bc6893e82420554	2026-12-25	read
+lib/api/cloud_wire.dart	9294f3addb98cb2f75aad39ff1b1a4fcb50969f9	2026-12-25	read
 lib/api/errors.dart	cfa6a753d5d11617f996d6424673201aee3e2983	2026-12-25	read
 lib/api/rule_wire.dart	1088c40c3df79661af461a9d580ef962b83405fd	2026-12-24	read
 lib/api/session_wire.dart	b797b7154813bda653b87c72edc221e7f2ddea59	2026-12-25	read
@@ -339,7 +339,7 @@ lib/earth/mini_earth.dart	92ef3e6e29fd2e24831cc4532c7c7ee48118dcc2	2026-12-24	re
 lib/home/compact_window.dart	e5431576d2b6e5ddc7c8e858ecf2857c1b3bbdf0	2026-12-24	read
 lib/home/home_compact.dart	0f9f6ad813ab608c01adf664d6f91b506a3a55d7	2026-12-24	read
 lib/home/home_desktop.dart	691eab94b15c6f73318d36f69bc869392a76c5b6	2026-12-24	read
-lib/home/home_navigation.dart	262c052cd9202e2de02bfe856e7b7770e2a6ad67	2026-12-25	read
+lib/home/home_navigation.dart	976efdccbdf384834fb584a1764971a5ca67e809	2026-12-25	read
 lib/home/home_page.dart	bab5e698932434162546e29bd0715eb9921d9f89	2026-12-24	read
 lib/home/home_parts.dart	b9506f2bc0def5f6af254a042e053c0c02bcb256	2026-12-24	read
 lib/home/home_phone.dart	0daccbb07b5cde4625d38371c8cd6a3332935f38	2026-12-24	read
@@ -358,7 +358,7 @@ lib/importing/profile_importer.dart	472986ee85e9ac17e2cb139bacae56db87dc04a1	202
 lib/importing/qr_image_decoder.dart	25e51afe1e8fef4d1bed59d06372fc522bf300e8	2026-12-24	read
 lib/importing/qr_scan_page.dart	69e6472ad6e16520e972784eb495e0f95cefc248	2026-12-24	read
 lib/importing/subscription_import.dart	8694f9b9bf712c8eff2f7d6246c747b93d00a05b	2026-12-24	read
-lib/l10n/en.dart	94e2def2a5ee1d9681347a5e5f7dc28e0137c74c	2026-12-25	read
+lib/l10n/en.dart	b94c6292279b37bd5a798ec3cd3f538f22d34df1	2026-12-25	read
 lib/l10n/l10n.dart	dcf46bc8776bf1a28e572aa6795185abf36577e8	2026-12-24	read
 lib/main.dart	eb060d2f5ece7f2f4e44f5eaeec1d8062c1502f2	2026-12-24	read
 lib/nodes/chain_dns_preview.dart	5bb207b0505babe7a36b2683f72444c22894b15f	2026-12-24	read
@@ -373,7 +373,7 @@ lib/nodes/node_place.dart	bbb295952a1ac19b8422a1d04cbb1b5047d7619a	2026-12-24	re
 lib/nodes/node_qr.dart	ea14f97d9e19f838e25c0dc640d757b131764e3e	2026-12-24	read
 lib/nodes/patch_review.dart	feaa1ccc3fb2496d28a5ec8cc82b64e5eb0e4c10	2026-12-24	read
 lib/nodes/proxies_page.dart	1460de698bb76d251bf80ca185777d599fb40496	2026-12-25	read
-lib/platform/android_platform.dart	182104dcb4b1dcd9ba6d781ee72bf89e77478db0	2026-12-25	read
+lib/platform/android_platform.dart	502f137a6a77e11435864a941777aa5a7ac3c643	2026-12-25	read
 lib/platform/android_ui_host.dart	3d5ea7f34382ea70bd3e7e3737e9368d123a99c7	2026-12-25	read
 lib/platform/daemon_process.dart	a88b4dafdd2a42ca1e0aaff65bc679641ba0391d	2026-12-25	read
 lib/platform/desktop_shell.dart	9661d59b39c179588d23acc4e2b39777b473ae3d	2026-12-25	read
@@ -403,12 +403,12 @@ lib/session/exit_batch.dart	959b4c2848bd3757483d9bdf4cd4c5bb695f83ad	2026-12-24	
 lib/session/lan_follower.dart	8db9f2beea5bf4eb37d59f2725e59cabe9e28c5e	2026-12-25	read
 lib/session/node_locations.dart	bda3e2b2e989534fec0c8df8533679e1c9ecebd1	2026-12-24	read
 lib/session/node_probes.dart	75484160108fa6957db026f8dc3ccb6cd728c421	2026-12-24	read
-lib/session/policy_view.dart	96c3cc31db88dbc31bd46227b4d2f1c33f17bd0f	2026-12-25	read
+lib/session/policy_view.dart	2cbe03f3b51d2e1e696bdec298eadf08b5ac0f2b	2026-12-25	read
 lib/session/remote_devices.dart	54726c3f8057d089a54ab7ca4360e8d13d0c642c	2026-12-24	read
 lib/session/session_telemetry.dart	7c95ab3ea19a386c30b9b0229198cb35df002ac9	2026-12-25	read
 lib/session/ui_prefs.dart	8b4cb0185727d22e2dd209d283701a6bf45b0235	2026-12-24	read
 lib/settings/advanced_settings_page.dart	45252ab33700866844bc259cf8c55c303c64a5b4	2026-12-25	read
-lib/settings/android_settings.dart	884ddc73c8bd7db51929bc5a00e367f44cda9622	2026-12-25	read
+lib/settings/android_settings.dart	5f3810982b0743650dc9b83841766fb2eb496e55	2026-12-25	read
 lib/settings/android_vpn_page.dart	555e8488afc8e6c9c3bb2cedd3b598ce3aef515c	2026-12-24	read
 lib/settings/backup_page.dart	6069f6c2099364e7b799297598cab2e4a37258f6	2026-12-24	read
 lib/settings/connections_page.dart	ffafb95f2075ed048eb5fa28b2ebb88363ce8308	2026-12-25	read
@@ -421,6 +421,7 @@ lib/settings/settings_page.dart	d03a1e97276641be65b89ad03f7271515c5eb840	2026-12
 lib/settings/tools_page.dart	4caa38882b2b396a63548c056f3371c9d7178c57	2026-12-25	read
 lib/settings/traffic_days_page.dart	cc248913f537112dd54bf313bfe201b440a89b01	2026-12-25	read
 lib/settings/update_ui.dart	9999aee121ca4c57cb5fda103feeb459898ee7a8	2026-12-24	read
+lib/settings/widget_guide.dart	7c442258c2058c67c10862618e4eb295d8532363	2026-12-25	read
 lib/ui/adaptive.dart	b47d7dc77ab348ea595af6d57f23959bb2a479d1	2026-12-24	read
 lib/ui/card_panel.dart	89943f999084cd1086fe6d3d071cd613dce53cef	2026-12-24	read
 lib/ui/common.dart	1c4c87766dd4cd99db43ae469cb09387a934fa25	2026-12-25	read
@@ -486,7 +487,7 @@ packaging/openwrt/mimox-gateway/Makefile	f2f210204ad3356a6c73ba3497d2031d8f24852
 packaging/openwrt/preview/index.html	a86f1aa0c2ee469290f73ed6bd3e48c428903804	2026-12-25	read
 plugins/xray/build.ps1	46d58ef134f694ff13f1416a3f3e219a716d8728	2026-12-25	read
 plugins/xray/go.mod	b0556691f1542a8ff10c3054b187a6d4e5fa798e	2026-12-25	read
-pubspec.yaml	9cf0c9dc415b418ed3d2aae6b0307a135f1722c7	2026-12-25	read
+pubspec.yaml	dc0a5b0f6a457c34dd4081d7834941e703754236	2026-12-25	read
 shaders/earth.frag	5641beff2b9f824896afeb8ca4cc3931c9026e4a	2026-12-25	read
 tools/.gitattributes	1bbd6959aa788033f8382a3e750d9fdbaf8a98d4	2026-12-24	read
 tools/audit.py	5238e6b24c317dc303fae71d0f21b3418b2b26e2	2026-12-25	read

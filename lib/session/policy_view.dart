@@ -199,6 +199,7 @@ extension PolicyView on AppController {
 
   String get homePlaceholder {
     if (isDirect) return tr('直连 · 不经过节点');
+    if (chosenNode == 'DIRECT') return tr('直连 · 未选择节点');
     final root = primaryGroup;
     final end = root == null
         ? null
@@ -288,8 +289,10 @@ extension PolicyView on AppController {
   bool get isDirect =>
       runMode == 'direct' || runMode == 'global' && chosenNode == 'DIRECT';
 
-  /// The node in use: [chosenNode], or null in direct mode.
-  String? get exitNode => isDirect ? null : chosenNode;
+  /// The node in use: [chosenNode], or null in direct mode and while
+  /// [primaryGroup] is on DIRECT, where many subscriptions start out.
+  String? get exitNode =>
+      isDirect || chosenNode == 'DIRECT' ? null : chosenNode;
 
   /// The live or preview node resolved along [primaryGroup]'s current choice
   /// chain, or the own node an uncompiled library runs alone.

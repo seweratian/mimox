@@ -148,8 +148,11 @@ abstract interface class AndroidPlatform {
   Future<bool> openVpnSettings();
 
   /// Asks to put the widget on the home screen; false when the launcher
-  /// cannot be asked.
+  /// cannot be asked. True does not mean that it showed anything.
   Future<bool> requestWidget();
+
+  /// Opens the page where home screen shortcuts are allowed.
+  Future<bool> openShortcutPermission();
 
   /// Opens an http(s) [url] in the browser; false when nothing can.
   Future<bool> openLink(String url);
@@ -236,6 +239,9 @@ class MethodChannelAndroidPlatform implements AndroidPlatform {
 
   @override
   Future<bool> requestWidget() => _bool('requestWidget');
+
+  @override
+  Future<bool> openShortcutPermission() => _bool('openShortcutPermission');
 
   @override
   Future<bool> openLink(String url) async =>

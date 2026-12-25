@@ -159,9 +159,16 @@ void main() {
       ]);
       expect(c.exitNode, isNull);
       expect(c.homePlaceholder, tr('直连 · 不经过节点'));
-      // In rule mode a group on DIRECT is only one of several exits.
+      // In rule mode a group on DIRECT is only one of several exits; it says
+      // that no node is chosen.
       c.settings = ManagedSettings({'mode': 'rule'});
       expect(c.isDirect, isFalse);
+      c.liveGroups = LiveGroups([
+        group('Main', 'DIRECT', ['DIRECT', 'us', 'vir jp']),
+      ]);
+      expect(c.chosenNode, 'DIRECT');
+      expect(c.exitNode, isNull);
+      expect(c.homePlaceholder, tr('直连 · 未选择节点'));
     },
   );
   test('load balancing members are on the globe but not selectable', () {

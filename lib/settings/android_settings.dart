@@ -16,6 +16,7 @@ import '../ui/segments.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, SettingsGroup, SettingTitle;
 import 'android_vpn_page.dart';
+import 'widget_guide.dart';
 
 class AndroidSettingsSection extends StatefulWidget {
   const AndroidSettingsSection({
@@ -365,12 +366,8 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
           leading: icon(Icons.widgets_outlined, Mimo.cyan),
           title: Text(tr('桌面小组件')),
           subtitle: Text(tr('在桌面上看连接状态和当前节点，点一下就能连接或断开')),
-          trailing: const Icon(Icons.add_rounded),
-          onTap: () async {
-            if (!await p.requestWidget() && context.mounted) {
-              snack(context, tr('这个桌面不支持直接添加：长按桌面空白处，在小组件里找到 MimoX'));
-            }
-          },
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => unawaited(showWidgetGuide(context, p)),
         ),
       ],
     );
@@ -670,23 +667,7 @@ class _TileGuideState extends State<TileGuide> {
               style: TextStyle(color: m.muted, fontSize: 13),
             ),
             const SizedBox(height: 8),
-            for (final (i, step) in _steps.indexed)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 22,
-                      child: Text(
-                        '${i + 1}.',
-                        style: TextStyle(color: m.muted),
-                      ),
-                    ),
-                    Expanded(child: Text(step)),
-                  ],
-                ),
-              ),
+            GuideSteps(_steps),
             const SizedBox(height: 12),
             Text(tr('点了没反应？'), style: t.titleSmall),
             const SizedBox(height: 6),

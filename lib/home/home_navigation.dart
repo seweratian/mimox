@@ -391,7 +391,7 @@ class _StatusCard extends StatelessWidget {
     );
     final subtitle =
         c.exitNode ??
-        (c.isDirect
+        (c.isDirect || c.chosenNode == 'DIRECT'
             ? c.homePlaceholder
             : c.activeProfileName.isEmpty
             ? (c.remote ? tr('远程路由器') : tr('本机'))

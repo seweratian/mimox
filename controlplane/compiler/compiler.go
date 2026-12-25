@@ -64,7 +64,7 @@ const defaultTemplate = "template:bypass_cn"
 const (
 	PrimaryGroupBound = "bound"
 	// PrimaryGroupAuto is a profile that names no primary group, shown on
-	// the first MATCH rule's own target, a Selector, until the user binds one.
+	// the Selector its rules lead to (sharedGroup) until the user binds one.
 	PrimaryGroupAuto        = "auto"
 	PrimaryGroupUnset       = "unset"
 	PrimaryGroupMissing     = "missing"
@@ -255,8 +255,8 @@ func (r Result) ControlGroup() string {
 // missing or retyped one stays as the user left it. With none saved, a
 // built-in template is bound to its own entry group; for other rules, the
 // target of the first top-level MATCH rule, the rule mihomo falls through
-// to, is shown as automatic when it is a Selector. Nothing deeper is
-// searched and nothing else is guessed.
+// to, is shown as automatic when it is a Selector, or the group it shares
+// with the others (sharedGroup).
 func resolvePrimaryGroup(saved *string, template bool, cfg catalog.Config) (string, string) {
 	groupTypes := map[string]string{}
 	for _, raw := range listOf(cfg["proxy-groups"]) {
@@ -281,9 +281,42 @@ func resolvePrimaryGroup(saved *string, template bool, cfg catalog.Config) (stri
 		return policy.TemplatePrimaryGroup, PrimaryGroupBound
 	}
 	if target := matchTarget(stringsOf(cfg["rules"])); groupTypes[target] == "select" {
-		return target, PrimaryGroupAuto
+		return sharedGroup(target, groupTypes, cfg), PrimaryGroupAuto
 	}
 	return "", PrimaryGroupUnset
+}
+
+// sharedGroup follows a Selector to the one it starts on, while more groups
+// and rules lead there. Subscriptions with a group per service start each of
+// them, and the one MATCH names, on one shared group: a node chosen in the
+// MATCH group alone would leave every service where the shared group points,
+// often DIRECT. A region group that only this Selector starts on is not
+// shared.
+func sharedGroup(name string, groupTypes map[string]string, cfg catalog.Config) string {
+	first, uses := map[string]string{}, map[string]int{}
+	for _, raw := range listOf(cfg["proxy-groups"]) {
+		group := asMap(raw)
+		if members := stringsOf(group["proxies"]); len(members) > 0 {
+			first[text(group["name"])] = members[0]
+			uses[members[0]]++
+		}
+	}
+	for _, rule := range stringsOf(cfg["rules"]) {
+		fields := strings.Split(rule, ",")
+		if strings.EqualFold(strings.TrimSpace(fields[0]), "MATCH") {
+			break
+		}
+		for _, field := range fields[1:] {
+			uses[strings.TrimSpace(field)]++
+		}
+	}
+	for {
+		next := first[name]
+		if groupTypes[next] != "select" || uses[next] < 2 || uses[next] <= uses[name] {
+			return name
+		}
+		name = next
+	}
 }
 
 // matchTarget is the target of the first top-level MATCH rule; rules after
