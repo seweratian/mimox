@@ -29,7 +29,7 @@ func newE2ECaptureStore() *e2eCaptureStore {
 		"AutoConfigURL": capture.SZ("https://pac.example/config.pac"),
 	}}
 }
-func (s *e2eCaptureStore) Read() (capture.Snapshot, error) {
+func (s *e2eCaptureStore) Read(context.Context) (capture.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(capture.Snapshot, len(s.values))
@@ -39,14 +39,14 @@ func (s *e2eCaptureStore) Read() (capture.Snapshot, error) {
 	}
 	return out, nil
 }
-func (s *e2eCaptureStore) Write(key string, value capture.Value) error {
+func (s *e2eCaptureStore) Write(_ context.Context, key string, value capture.Value) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	value.Data = append([]byte(nil), value.Data...)
 	s.values[key] = value
 	return nil
 }
-func (s *e2eCaptureStore) Notify() {}
+func (s *e2eCaptureStore) Notify(context.Context) {}
 func (s *e2eCaptureStore) set(key string, value capture.Value) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -54,7 +54,7 @@ func (s *e2eCaptureStore) set(key string, value capture.Value) {
 	s.values[key] = value
 }
 func (s *e2eCaptureStore) snapshot() capture.Snapshot {
-	out, _ := s.Read()
+	out, _ := s.Read(context.Background())
 	return out
 }
 
@@ -72,7 +72,7 @@ func TestSystemProxyCaptureE2E(t *testing.T) {
 	root := t.TempDir()
 	store := newE2ECaptureStore()
 	original := store.snapshot()
-	captureAdapter, err := capture.NewWithStore(root, store, true)
+	captureAdapter, err := capture.NewWithStore(root, store, capture.WindowsSchema)
 	if err != nil {
 		t.Fatal(err)
 	}

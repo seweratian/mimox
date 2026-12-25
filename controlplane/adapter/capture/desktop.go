@@ -103,13 +103,7 @@ type GnomeStore struct {
 	Tool   string
 }
 
-func (s GnomeStore) Read() (Snapshot, error) { return s.ReadContext(context.Background()) }
-
-func (s GnomeStore) Write(field string, value Value) error {
-	return s.WriteContext(context.Background(), field, value)
-}
-
-func (s GnomeStore) ReadContext(ctx context.Context) (Snapshot, error) {
+func (s GnomeStore) Read(ctx context.Context) (Snapshot, error) {
 	out := make(Snapshot, len(gnomeFields))
 	for _, field := range gnomeFields {
 		schema, key := gnomeKey(field)
@@ -122,7 +116,7 @@ func (s GnomeStore) ReadContext(ctx context.Context) (Snapshot, error) {
 	return out, nil
 }
 
-func (s GnomeStore) WriteContext(ctx context.Context, field string, value Value) error {
+func (s GnomeStore) Write(ctx context.Context, field string, value Value) error {
 	if !value.Present {
 		return fmt.Errorf("GNOME proxy key %s cannot be removed", field)
 	}
@@ -132,7 +126,7 @@ func (s GnomeStore) WriteContext(ctx context.Context, field string, value Value)
 }
 
 // Notify is not needed: dconf notifies running applications itself.
-func (GnomeStore) Notify() {}
+func (GnomeStore) Notify(context.Context) {}
 
 // KDE keeps its proxy in kioslaverc; an empty value is an absent key.
 var kdeFields = []string{"NoProxyFor", "Proxy Config Script", "httpProxy", "httpsProxy", "socksProxy", "ProxyType"}
@@ -184,13 +178,7 @@ func kdeArgs(key string) []string {
 	return []string{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", key}
 }
 
-func (s KDEStore) Read() (Snapshot, error) { return s.ReadContext(context.Background()) }
-
-func (s KDEStore) Write(field string, value Value) error {
-	return s.WriteContext(context.Background(), field, value)
-}
-
-func (s KDEStore) ReadContext(ctx context.Context) (Snapshot, error) {
+func (s KDEStore) Read(ctx context.Context) (Snapshot, error) {
 	out := make(Snapshot, len(kdeFields))
 	for _, field := range kdeFields {
 		raw, err := runDesktop(ctx, s.Runner, s.Reader, kdeArgs(field))
@@ -206,7 +194,7 @@ func (s KDEStore) ReadContext(ctx context.Context) (Snapshot, error) {
 	return out, nil
 }
 
-func (s KDEStore) WriteContext(ctx context.Context, field string, value Value) error {
+func (s KDEStore) Write(ctx context.Context, field string, value Value) error {
 	args := kdeArgs(field)
 	if value.Present {
 		args = append(args, value.text())
@@ -217,11 +205,9 @@ func (s KDEStore) WriteContext(ctx context.Context, field string, value Value) e
 	return err
 }
 
-// Notify asks running KDE applications to reload their proxy settings.
-func (s KDEStore) Notify() { s.NotifyContext(context.Background()) }
-
-// NotifyContext is Notify within ctx as well as desktopNotifyTimeout.
-func (s KDEStore) NotifyContext(ctx context.Context) {
+// Notify asks running KDE applications to reload their proxy settings,
+// within desktopNotifyTimeout and ctx.
+func (s KDEStore) Notify(ctx context.Context) {
 	// Best effort, and briefly: applications started later read the file anyway.
 	ctx, cancel := context.WithTimeout(ctx, desktopNotifyTimeout)
 	defer cancel()

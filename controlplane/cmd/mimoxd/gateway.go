@@ -10,7 +10,6 @@ import (
 	"github.com/seweratian/mimox/controlplane/adapter/capture"
 	"github.com/seweratian/mimox/controlplane/adapter/openwrt"
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
-	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -86,9 +85,9 @@ func ports(text string) ([]int, error) {
 	return out, nil
 }
 
-// newCapture builds the capture adapter for mode. Gateway mode also opens the
-// engine's gateway inbound with the same ports and mark.
-func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags, engine *stockengine.Adapter) (session.CaptureAdapter, error) {
+// newCapture builds the capture adapter for mode. Gateway mode also answers
+// the inbounds the engine opens, with the same ports and mark.
+func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags) (session.CaptureAdapter, *shared.Gateway, error) {
 	if mode != gatewayMode {
 		var stray []string
 		flags.Visit(func(f *flag.Flag) {
@@ -97,28 +96,30 @@ func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags, engine *
 			}
 		})
 		if len(stray) != 0 {
-			return nil, fmt.Errorf("%s need --capture-mode=%s", strings.Join(stray, ", "), gatewayMode)
+			return nil, nil, fmt.Errorf("%s need --capture-mode=%s", strings.Join(stray, ", "), gatewayMode)
 		}
 	}
 	switch mode {
 	case "auto":
-		return capture.New(dir)
+		adapter, err := capture.New(dir)
+		return adapter, nil, err
 	case "none":
-		return capture.NewWithStore(dir, nil, false)
+		adapter, err := capture.Unavailable(dir, "")
+		return adapter, nil, err
 	case gatewayMode:
 		spec, err := g.spec()
 		if err != nil {
-			return nil, fmt.Errorf("gateway: %w", err)
+			return nil, nil, fmt.Errorf("gateway: %w", err)
 		}
-		if err := engine.EnableGateway(engineGateway(spec)); err != nil {
-			return nil, err
-		}
+		inbounds := engineGateway(spec)
 		if g.helper != "" {
-			return openwrt.NewHelperClient(g.helper, spec)
+			adapter, err := openwrt.NewHelperClient(g.helper, spec)
+			return adapter, &inbounds, err
 		}
-		return openwrt.New(dir, spec, openwrt.ExecRunner{})
+		adapter, err := openwrt.New(dir, spec, openwrt.ExecRunner{})
+		return adapter, &inbounds, err
 	}
-	return nil, fmt.Errorf("unknown capture mode %q (auto, none or %s)", mode, gatewayMode)
+	return nil, nil, fmt.Errorf("unknown capture mode %q (auto, none or %s)", mode, gatewayMode)
 }
 
 // engineGateway is the engine side of spec. The mark only exempts the

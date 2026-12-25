@@ -9,18 +9,13 @@ package main
 import (
 	"context"
 	"errors"
-	"net"
-	"net/http"
-	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/androidhost"
-	"github.com/seweratian/mimox/controlplane/adapter/localhost"
-	"github.com/seweratian/mimox/controlplane/adapter/scheduler"
-	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/api"
-	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/daemon"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -37,85 +32,52 @@ type controlPlane struct {
 // epoch is the host gate's current grant epoch, the one starts are issued under.
 func startControlPlane(dataDir string, bridge androidhost.HostBridge, epoch uint64) (_ *controlPlane, err error) {
 	ctx := context.Background()
-	var closers []func() error
+	home, err := daemon.Open(ctx, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	closers := []func() error{home.Close}
+	closeAll := func() error {
+		var err error
+		for _, c := range slices.Backward(closers) {
+			err = errors.Join(err, c())
+		}
+		return err
+	}
 	defer func() {
 		if err != nil {
-			for i := len(closers) - 1; i >= 0; i-- {
-				err = errors.Join(err, closers[i]())
-			}
+			err = errors.Join(err, closeAll())
 		}
 	}()
-	owner, err := localhost.Acquire(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	closers = append(closers, owner.Close)
-	dir := owner.Dir()
-	store, err := catalog.OpenStore(ctx, filepath.Join(dir, "catalog.db"), dir)
-	if err != nil {
-		return nil, err
-	}
-	closers = append(closers, store.Close)
-	settings, err := api.OpenSettings(dir)
-	if err != nil {
-		return nil, err
-	}
-	// A restore a crash interrupted is finished before anything listens.
-	if err := api.RecoverRestore(ctx, store, settings); err != nil {
-		return nil, err
-	}
-	adapter, err := androidhost.New(dir, bridge)
+	adapter, err := androidhost.New(home.Dir(), bridge)
 	if err != nil {
 		return nil, err
 	}
 	adapter.SetEpoch(epoch)
-	coordinator, err := session.Open(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), adapter, store.Epoch,
-		func(ctx context.Context, id int64) (session.Candidate, error) { return settings.Plan(ctx, store, id) }, api.NewSelectionPersister(store),
-		adapter.Capture())
+	coordinator, err := home.OpenSession(ctx, adapter, adapter.Capture(), nil)
 	if err != nil {
 		return nil, err
 	}
 	adapter.SetReconciler(coordinator.Reconcile)
-	closers = append(closers, func() error {
-		quit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		return coordinator.Shutdown(quit)
-	})
-	listener, token, err := owner.Listen("")
+	closers = append(closers, func() error { return daemon.CloseSession(coordinator) })
+	listener, token, err := home.Listen("")
 	if err != nil {
 		return nil, err
 	}
 
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
-	product := api.New(store, coordinator, settings, token, adapter)
-	server := &http.Server{
-		Handler:           product,
-		BaseContext:       func(net.Listener) context.Context { return requestCtx },
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       45 * time.Second,
-		IdleTimeout:       30 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
+	product := api.New(home.Store, coordinator, home.Settings, token, adapter)
+	server := daemon.NewServer(requestCtx, product)
 	var tasks sync.WaitGroup
-	tasks.Go(func() { _ = server.Serve(listener) }) // ends with Shutdown below
-	ticker := time.NewTicker(time.Minute)
-	tasks.Go(func() {
-		scheduler.New(store, product.Refresh, func(error) {}).Run(requestCtx, ticker.C)
-	})
+	tasks.Go(func() { _ = server.Serve(listener) }) // ends with StopServer below
+	tasks.Go(func() { home.RefreshSubscriptions(requestCtx, product, func(error) {}) })
 	return &controlPlane{adapter: adapter, coord: coordinator, stop: func(ctx context.Context) error {
 		// Stop serving and refreshing, then release the VPN through the
 		// coordinator before closing the catalog and the data directory lock.
 		cancelRequests()
-		ticker.Stop()
-		stopErr := server.Shutdown(ctx)
-		if stopErr != nil {
-			stopErr = errors.Join(stopErr, server.Close())
-		}
+		err := daemon.StopServer(ctx, server)
 		tasks.Wait()
-		for i := len(closers) - 1; i >= 0; i-- {
-			stopErr = errors.Join(stopErr, closers[i]())
-		}
-		return stopErr
+		return errors.Join(err, closeAll())
 	}}, nil
 }
 

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -13,9 +12,6 @@ import (
 // solo has the library run one own node alone, or itself again. It applies
 // from the next connect.
 func (c cli) solo(ctx context.Context, args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: profile solo PROFILE_ID NODE_ID|off")
-	}
 	id, err := profileID(args[0])
 	if err != nil {
 		return err
@@ -35,7 +31,7 @@ func (c cli) solo(ctx context.Context, args []string) error {
 // daemon checks the place.
 func (c cli) place(ctx context.Context, args []string) error {
 	if len(args) != 2 && len(args) != 5 {
-		return errors.New("usage: node place NODE_ID auto|COUNTRY [CITY LATITUDE LONGITUDE]")
+		return errUsage
 	}
 	id, err := nodeID(args[0])
 	if err != nil {
@@ -56,29 +52,38 @@ func (c cli) place(ctx context.Context, args []string) error {
 	return c.show(ctx, http.MethodPost, "/v1/nodes/place", map[string]any{"nodeId": id, "place": place})
 }
 
-// probeNode looks up where a node of a profile exits, or tries it on Xray.
-func (c cli) probeNode(ctx context.Context, action string, args []string) error {
-	refresh := action == "locate" && len(args) == 3 && args[2] == "--refresh"
+// locate looks up where a node of a profile exits.
+func (c cli) locate(ctx context.Context, args []string) error {
+	refresh := len(args) == 3 && args[2] == "--refresh"
 	if len(args) != 2 && !refresh {
-		if action == "locate" {
-			return errors.New("usage: node locate PROFILE_ID NODE_ID [--refresh]")
-		}
-		return fmt.Errorf("usage: node %s PROFILE_ID NODE_ID", action)
+		return errUsage
 	}
-	profile, err := profileID(args[0])
+	request, err := nodeOfProfile(args)
 	if err != nil {
 		return err
-	}
-	node, err := nodeID(args[1])
-	if err != nil {
-		return err
-	}
-	request := map[string]any{"profileId": profile, "nodeId": node}
-	if action == "try-xray" {
-		return c.show(ctx, http.MethodPost, "/v1/nodes/try-xray", request)
 	}
 	request["mode"], request["refresh"] = "exit", refresh
 	return c.show(ctx, http.MethodPost, "/v1/nodes/location", request)
+}
+
+func (c cli) tryXray(ctx context.Context, args []string) error {
+	request, err := nodeOfProfile(args)
+	if err != nil {
+		return err
+	}
+	return c.show(ctx, http.MethodPost, "/v1/nodes/try-xray", request)
+}
+
+func nodeOfProfile(args []string) (map[string]any, error) {
+	profile, err := profileID(args[0])
+	if err != nil {
+		return nil, err
+	}
+	node, err := nodeID(args[1])
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"profileId": profile, "nodeId": node}, nil
 }
 
 func nodeID(raw string) (wire.ID, error) {

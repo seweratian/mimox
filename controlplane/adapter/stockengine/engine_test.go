@@ -51,7 +51,7 @@ func TestOfflineDelayThroughStockProxy(t *testing.T) {
 	}))
 	defer proxy.Close()
 	dir := t.TempDir()
-	a, err := New(dir, bin, "")
+	a, err := New(dir, bin, "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestManagedListeners(t *testing.T) {
 // Exercise the exact stock config without exposing a test proxy to the LAN.
 func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 	ctx := t.Context()
-	a, err := New(t.TempDir(), bin, "")
+	a, err := New(t.TempDir(), bin, "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,5 +424,45 @@ func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 				t.Fatalf("%s %s want success=%t, got %v %v", tc.scheme, proxy.Host, test.ok, res, err)
 			}
 		}
+	}
+}
+
+func TestProbeExitAsksThroughTheNode(t *testing.T) {
+	bin := os.Getenv("MIMOX_MIHOMO_BIN")
+	if bin == "" {
+		t.Skip("set MIMOX_MIHOMO_BIN")
+	}
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, b, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
+		if _, err := http.ReadRequest(b.Reader); err != nil {
+			t.Error(err)
+			return
+		}
+		io.WriteString(c, "HTTP/1.1 200 OK\r\nCf-Meta-Ip: 203.0.113.9\r\nCf-Meta-Country: JP\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	}))
+	defer node.Close()
+	endpoints := exitEndpoints
+	exitEndpoints = []string{"http://exit.invalid/"}
+	defer func() { exitEndpoints = endpoints }()
+	dir := t.TempDir()
+	a, err := New(dir, bin, "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := catalog.Config{"name": "demo", "server": "127.0.0.1", "port": node.Listener.Addr().(*net.TCPAddr).Port, "type": "http"}
+	r := compiler.Result{Nodes: []string{"demo"}, Config: catalog.Config{"proxies": []any{spec}}}
+	loc, err := a.ProbeExit(t.Context(), r, "demo", 3000)
+	if err != nil || loc.IP != "203.0.113.9" || loc.Country != "JP" {
+		t.Fatalf("%+v %v", loc, err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal("probe leaked state", files, err)
 	}
 }

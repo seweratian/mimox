@@ -19,7 +19,7 @@ func TestDaemonReleasesProcessOwnershipOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	args := []string{"--data-dir", dir, "--listen", "127.0.0.1:0"}
-	captureAdapter, err := capture.NewWithStore(dir, nil, false)
+	captureAdapter, err := capture.Unavailable(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestDaemonReleasesProcessOwnershipOnShutdown(t *testing.T) {
 func TestShutdownRequestEndsTheDaemonLikeSIGTERM(t *testing.T) {
 	dir := t.TempDir()
 	args := []string{"--data-dir", dir, "--listen", "127.0.0.1:0"}
-	captureAdapter, err := capture.NewWithStore(dir, nil, false)
+	captureAdapter, err := capture.Unavailable(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,7 @@ func NewMac(dataDir string, runner command.Runner) (*Adapter, error) {
 			return Unavailable(dataDir, "no usable macOS network service: "+err.Error())
 		}
 	}
-	return NewWithSchema(dataDir, NetworkSetupStore{Runner: runner, Services: services}, NetworkSetupSchema(services))
+	return NewWithStore(dataDir, NetworkSetupStore{Runner: runner, Services: services}, NetworkSetupSchema(services))
 }
 
 // NewDesktop builds the Linux desktop adapter, or an unavailable one with the
@@ -36,7 +36,7 @@ func NewDesktop(dataDir string, env func(string) string, runner command.Runner) 
 	if store == nil {
 		return Unavailable(dataDir, why)
 	}
-	return NewWithSchema(dataDir, store, schema)
+	return NewWithStore(dataDir, store, schema)
 }
 
 // receiptServices returns the network services named by the receipt's

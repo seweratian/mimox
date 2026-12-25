@@ -71,7 +71,7 @@ func TestStockProtocols(t *testing.T) {
 
 func testProtocol(t *testing.T, mihomo, xray string, node catalog.SubscriptionNode, engine string) {
 	ctx := t.Context()
-	a, err := New(t.TempDir(), mihomo, xray)
+	a, err := New(t.TempDir(), mihomo, xray, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

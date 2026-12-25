@@ -119,6 +119,14 @@ func TestGeoIPDecoderLimits(t *testing.T) {
 	}
 }
 
+// bundledGeo is an engine that ships the databases.
+type bundledGeo struct {
+	RuntimeReader
+	restore func() error
+}
+
+func (b bundledGeo) RestoreGeo() error { return b.restore() }
+
 func TestGeoUpdateHealsCorruptLocalAndUsesActiveProxy(t *testing.T) {
 	srv, store := openPersistenceServer(t)
 	good := []byte{10, 9, 10, 2, 'C', 'N', 18, 3, 18, 1, 'a'}
@@ -132,9 +140,7 @@ func TestGeoUpdateHealsCorruptLocalAndUsesActiveProxy(t *testing.T) {
 	srv.geoFetch = func(_ context.Context, _ string, _ int64) ([]byte, error) {
 		return nil, fmt.Errorf("dial github.com: i/o timeout")
 	}
-	srv.SetGeoSeeder(func(dir string) error {
-		return os.WriteFile(filepath.Join(dir, "GeoSite.dat"), good, 0600)
-	})
+	srv.runtime = bundledGeo{restore: func() error { return os.WriteFile(sitePath, good, 0600) }}
 
 	// When local GeoSite.dat is corrupt and GitHub is unreachable, update heals from bundled copy.
 	var res struct {

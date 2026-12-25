@@ -13,17 +13,16 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/remote"
-	"github.com/seweratian/mimox/controlplane/adapter/scheduler"
-	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/adapter/stockengine"
 	"github.com/seweratian/mimox/controlplane/adapter/winsvc"
 	"github.com/seweratian/mimox/controlplane/api"
-	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/daemon"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -43,135 +42,134 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 // hangups is notifyHangup; tests replace it to send a reconcile request.
 var hangups = notifyHangup
 
-func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter, injectedPrivileged session.PrivilegedAdapter) (err error) {
+type options struct {
+	flags                         *flag.FlagSet
+	dataDir, mihomo, xray, listen string
+	captureMode                   string
+	gateway                       *gatewayFlags
+	privilegedPipe                string
+	disablePrivileged             bool
+	remoteListen                  string
+	remoteAllowPublic             bool
+	reconnect                     bool
+}
+
+func parseOptions(args []string, stderr io.Writer) (*options, error) {
 	flags := flag.NewFlagSet("mimoxd", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	dataDir := flags.String("data-dir", "", "private data directory (default: user config directory)")
-	mihomoBin := flags.String("mihomo-bin", "mihomo", "stock mihomo executable")
-	xrayBin := flags.String("xray-bin", "xray", "stock Xray executable used as needed")
-	listen := flags.String("listen", "", "private endpoint (unix:/absolute/path or 127.0.0.1:0)")
-	captureMode := flags.String("capture-mode", "auto", "system capture: auto, none or "+gatewayMode)
-	privilegedPipe := flags.String("privileged-pipe", "", "mimox-svc named pipe or socket path override")
-	disablePrivileged := flags.Bool("disable-privileged", false, "disable mimox-svc privileged capture (TUN)")
-	remoteListen := flags.String("remote-listen", "", "optional HTTPS remote control listener ip:port (default off)")
-	remoteAllowPublic := flags.Bool("remote-allow-public", false, "allow --remote-listen on a wildcard or public address")
-	reconnect := flags.Bool("auto-reconnect", false, "start again the session left running before the daemon stopped (routers)")
-	gateway := addGatewayFlags(flags)
+	o := &options{flags: flags}
+	flags.StringVar(&o.dataDir, "data-dir", "", "private data directory (default: user config directory)")
+	flags.StringVar(&o.mihomo, "mihomo-bin", "mihomo", "stock mihomo executable")
+	flags.StringVar(&o.xray, "xray-bin", "xray", "stock Xray executable used as needed")
+	flags.StringVar(&o.listen, "listen", "", "private endpoint (unix:/absolute/path or 127.0.0.1:0)")
+	flags.StringVar(&o.captureMode, "capture-mode", "auto", "system capture: auto, none or "+gatewayMode)
+	flags.StringVar(&o.privilegedPipe, "privileged-pipe", "", "mimox-svc named pipe or socket path override")
+	flags.BoolVar(&o.disablePrivileged, "disable-privileged", false, "disable mimox-svc privileged capture (TUN)")
+	flags.StringVar(&o.remoteListen, "remote-listen", "", "optional HTTPS remote control listener ip:port (default off)")
+	flags.BoolVar(&o.remoteAllowPublic, "remote-allow-public", false, "allow --remote-listen on a wildcard or public address")
+	flags.BoolVar(&o.reconnect, "auto-reconnect", false, "start again the session left running before the daemon stopped (routers)")
+	o.gateway = addGatewayFlags(flags)
 	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
+		return nil, err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("unexpected daemon arguments")
+		return nil, errors.New("unexpected daemon arguments")
 	}
-	if *dataDir == "" {
-		*dataDir, err = localhost.DefaultDataDir()
-		if err != nil {
-			return err
+	var err error
+	if o.dataDir == "" {
+		o.dataDir, err = localhost.DefaultDataDir()
+	}
+	return o, err
+}
+
+// openRemote opens the HTTPS listener for remote control; none by default.
+func openRemote(dir string, o *options) (net.Listener, remote.Status, error) {
+	if o.remoteListen == "" {
+		if o.remoteAllowPublic {
+			return nil, remote.Status{}, errors.New("--remote-allow-public needs --remote-listen")
 		}
+		return nil, remote.Status{}, nil
 	}
-	owner, err := localhost.Acquire(*dataDir)
+	address, err := remote.CheckListen(o.remoteListen, o.remoteAllowPublic)
 	if err != nil {
-		return err
+		return nil, remote.Status{}, err
 	}
-	defer func() { err = errors.Join(err, owner.Close()) }()
-	dir := owner.Dir()
+	cert, fingerprint, err := remote.LoadOrCreateCert(dir, address.Addr(), time.Now())
+	if err != nil {
+		return nil, remote.Status{}, fmt.Errorf("remote certificate: %w", err)
+	}
+	listener, err := net.Listen("tcp", address.String())
+	if err != nil {
+		return nil, remote.Status{}, fmt.Errorf("remote listen: %w", err)
+	}
+	status := remote.Status{Enabled: true, Listen: listener.Addr().String(), CertSHA256: fingerprint}
+	return tls.NewListener(listener, remote.TLSConfig(cert)), status, nil
+}
 
-	store, err := catalog.OpenStore(ctx, filepath.Join(dir, "catalog.db"), dir)
+func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter, injectedPrivileged session.PrivilegedAdapter) (err error) {
+	o, err := parseOptions(args, stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, store.Close()) }()
-
-	settings, err := api.OpenSettings(dir)
+	home, err := daemon.Open(ctx, o.dataDir)
 	if err != nil {
 		return err
 	}
-	// A restore a crash interrupted is finished before anything listens.
-	if err := api.RecoverRestore(ctx, store, settings); err != nil {
-		return err
-	}
+	defer func() { err = errors.Join(err, home.Close()) }()
 
 	// The remote listener opens before the capture adapter, so a gateway
 	// keeps its actual port direct.
-	tokens, err := remote.OpenTokens(filepath.Join(dir, "remote"))
+	remoteDir := filepath.Join(home.Dir(), "remote")
+	tokens, err := remote.OpenTokens(remoteDir)
 	if err != nil {
 		return err
 	}
-	var remoteStatus remote.Status
-	var remoteListener net.Listener
-	if *remoteListen != "" {
-		address, err := remote.CheckListen(*remoteListen, *remoteAllowPublic)
-		if err != nil {
-			return err
-		}
-		cert, fingerprint, err := remote.LoadOrCreateCert(filepath.Join(dir, "remote"), address.Addr(), time.Now())
-		if err != nil {
-			return fmt.Errorf("remote certificate: %w", err)
-		}
-		listener, err := net.Listen("tcp", address.String())
-		if err != nil {
-			return fmt.Errorf("remote listen: %w", err)
-		}
-		defer listener.Close()
-		remoteListener = tls.NewListener(listener, remote.TLSConfig(cert))
-		remoteStatus = remote.Status{Enabled: true, Listen: listener.Addr().String(), CertSHA256: fingerprint}
-		gateway.remotePort = listener.Addr().(*net.TCPAddr).Port
-	} else if *remoteAllowPublic {
-		return errors.New("--remote-allow-public needs --remote-listen")
+	remoteListener, remoteStatus, err := openRemote(remoteDir, o)
+	if err != nil {
+		return err
+	}
+	if remoteListener != nil {
+		defer remoteListener.Close()
+		o.gateway.remotePort = remoteListener.Addr().(*net.TCPAddr).Port
 	}
 
-	engine, err := stockengine.New(dir, *mihomoBin, *xrayBin)
-	if err != nil {
-		return err
-	}
-	if err := seedGeo(engine.GeoDirectory()); err != nil {
-		return fmt.Errorf("install bundled geodata: %w", err)
-	}
-	engine.SetGeoSeeder(seedGeo)
+	engineOptions := stockengine.Options{SeedGeo: seedGeo}
 	captureAdapter := injected
 	if captureAdapter == nil {
-		captureAdapter, err = newCapture(*captureMode, dir, flags, gateway, engine)
+		captureAdapter, engineOptions.Gateway, err = newCapture(o.captureMode, home.Dir(), o.flags, o.gateway)
 		if err != nil {
 			return err
 		}
 	}
 	privilegedAdapter := injectedPrivileged
-	if privilegedAdapter == nil && winsvc.DefaultPipeName != "" && !*disablePrivileged && *captureMode == "auto" && injected == nil {
-		engine.EnablePrivilegedUpstream(true)
-		privilegedAdapter, err = winsvc.New(dir, *privilegedPipe)
+	if privilegedAdapter == nil && winsvc.DefaultPipeName != "" && !o.disablePrivileged && o.captureMode == "auto" && injected == nil {
+		privilegedAdapter, err = winsvc.New(home.Dir(), o.privilegedPipe)
 		if err != nil {
 			return err
 		}
-	} else if injectedPrivileged != nil && !*disablePrivileged {
-		engine.EnablePrivilegedUpstream(true)
 	}
-	coordinator, err := session.OpenWithPrivileged(ctx, statefile.New(filepath.Join(dir, "session", "state.json")), engine, store.Epoch,
-		func(ctx context.Context, id int64) (session.Candidate, error) {
-			return settings.Plan(ctx, store, id)
-		}, api.NewSelectionPersister(store), captureAdapter, privilegedAdapter,
-		func(ctx context.Context, mode string) (session.PrivilegedIntent, error) {
-			return settings.PlanPrivileged(ctx, store, mode)
-		})
+	engineOptions.PrivilegedUpstream = privilegedAdapter != nil && !o.disablePrivileged
+	engine, err := stockengine.New(home.Dir(), o.mihomo, o.xray, engineOptions)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		quit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		err = errors.Join(err, coordinator.Shutdown(quit))
-	}()
+	if err := engine.RestoreGeo(); err != nil {
+		return fmt.Errorf("install bundled geodata: %w", err)
+	}
+	coordinator, err := home.OpenSession(ctx, engine, captureAdapter, privilegedAdapter)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, daemon.CloseSession(coordinator)) }()
 
-	listener, token, err := owner.Listen(*listen)
+	listener, token, err := home.Listen(o.listen)
 	if err != nil {
 		return err
 	}
-	requestCtx, cancelRequests := context.WithCancel(context.Background())
-	defer cancelRequests()
-	product := api.New(store, coordinator, settings, token, engine)
-	product.SetGeoSeeder(seedGeo)
+	product := api.New(home.Store, coordinator, home.Settings, token, engine)
 	if reader, ok := privilegedAdapter.(api.PrivilegedConnectionsReader); ok {
 		product.SetPrivilegedConnections(reader)
 	}
@@ -180,99 +178,54 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	defer requestShutdown()
 	product.AllowShutdown(requestShutdown)
 	product.EnableRemoteAdmin(tokens, remoteStatus)
-	fmt.Fprintln(stderr, "mimoxd listening on", listener.Addr())
-	ticker := time.NewTicker(time.Minute)
-	schedulerDone := make(chan struct{})
-	go func() {
-		defer close(schedulerDone)
-		scheduler.New(store, product.Refresh, func(error) {
-			fmt.Fprintln(stderr, "mimoxd: automatic subscription refresh did not complete")
-		}).Run(requestCtx, ticker.C)
-	}()
-	defer func() {
-		ticker.Stop()
-		cancelRequests()
-		<-schedulerDone
-	}()
-	// Inspect re-observes the capture and reloads a gateway table that a
-	// firewall restart dropped, even when no client is polling: at once on
-	// SIGHUP (OpenWrt hotplug) and every 30 seconds in gateway mode.
-	hangup, stopHangup := hangups()
-	defer stopHangup()
-	var tick <-chan time.Time
-	if *captureMode == gatewayMode && injected == nil {
-		reconcile := time.NewTicker(30 * time.Second)
-		defer reconcile.Stop()
-		tick = reconcile.C
-	}
-	reconcileDone := make(chan struct{})
-	go func() {
-		defer close(reconcileDone)
-		for {
-			select {
-			case <-requestCtx.Done():
-				return
-			case <-tick:
-			case <-hangup:
-			}
-			_, _ = coordinator.Inspect(requestCtx) // faults are published in the snapshot
-		}
-	}()
-	defer func() {
-		cancelRequests()
-		<-reconcileDone
-	}()
-	server := &http.Server{
-		Handler:           product,
-		BaseContext:       func(net.Listener) context.Context { return requestCtx },
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       45 * time.Second,
-		IdleTimeout:       30 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
-	servers := []*http.Server{server}
+
+	// Everything below ends with requestCtx and is waited for before the
+	// session closes.
+	requestCtx, cancelRequests := context.WithCancel(context.Background())
+	var tasks sync.WaitGroup
+	defer tasks.Wait()
+	defer cancelRequests()
+
+	servers := []*http.Server{daemon.NewServer(requestCtx, product)}
 	listeners := []net.Listener{listener}
+	fmt.Fprintln(stderr, "mimoxd listening on", listener.Addr())
 	if remoteListener != nil {
-		servers = append(servers, &http.Server{
-			Handler:           product.RemoteHandler(tokens, remote.NewLimiter()),
-			BaseContext:       server.BaseContext,
-			ReadHeaderTimeout: server.ReadHeaderTimeout,
-			ReadTimeout:       server.ReadTimeout,
-			IdleTimeout:       server.IdleTimeout,
-			MaxHeaderBytes:    server.MaxHeaderBytes,
-		})
+		servers = append(servers, daemon.NewServer(requestCtx, product.RemoteHandler(tokens, remote.NewLimiter())))
 		listeners = append(listeners, remoteListener)
 		fmt.Fprintln(stderr, "mimoxd remote control on", remoteStatus.Listen, "certificate sha256", remoteStatus.CertSHA256)
 	}
-	serveDone := make(chan error, len(servers))
-	for i, srv := range servers {
+	served := make(chan error, len(servers))
+	for i, server := range servers {
 		go func() {
-			err := srv.Serve(listeners[i])
+			err := server.Serve(listeners[i])
 			if errors.Is(err, http.ErrServerClosed) {
 				err = nil
 			}
-			serveDone <- err
+			served <- err
 		}()
 	}
-	if *reconnect {
+	tasks.Go(func() {
+		home.RefreshSubscriptions(requestCtx, product, func(error) {
+			fmt.Fprintln(stderr, "mimoxd: automatic subscription refresh did not complete")
+		})
+	})
+	hangup, stopHangup := hangups()
+	defer stopHangup()
+	tasks.Go(func() { reconcile(requestCtx, coordinator, hangup, o.captureMode == gatewayMode && injected == nil) })
+	if o.reconnect {
 		// After the endpoints serve, so a slow or failing start never
 		// blocks the CLI, LuCI or remote control.
-		reconnectDone := make(chan struct{})
-		go func() {
-			defer close(reconnectDone)
-			if gateway.helper != "" && captureAdapter != nil {
+		tasks.Go(func() {
+			if o.gateway.helper != "" && captureAdapter != nil {
 				// At boot procd starts the root helper alongside mimoxd.
 				waitForHelper(requestCtx, captureAdapter, 15*time.Second)
 			}
-			autoReconnect(requestCtx, coordinator, store, stderr)
-		}()
-		defer func() {
-			cancelRequests()
-			<-reconnectDone
-		}()
+			autoReconnect(requestCtx, coordinator, home.Store, stderr)
+		})
 	}
+
 	select {
-	case err = <-serveDone:
+	case err = <-served:
 	case <-ctx.Done():
 	}
 	// Cancel blocked downloads and stop accepting new work before releasing
@@ -280,10 +233,29 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	cancelRequests()
 	drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for _, srv := range servers {
-		if stopErr := srv.Shutdown(drain); stopErr != nil {
-			err = errors.Join(err, stopErr, srv.Close())
-		}
+	for _, server := range servers {
+		err = errors.Join(err, daemon.StopServer(drain, server))
 	}
 	return err
+}
+
+// reconcile has Inspect re-observe the capture and reload a gateway table
+// that a firewall restart dropped, even when no client is polling: at once on
+// SIGHUP (OpenWrt hotplug), and every 30 seconds for a gateway.
+func reconcile(ctx context.Context, coordinator *session.Coordinator, hangup <-chan os.Signal, gateway bool) {
+	var tick <-chan time.Time
+	if gateway {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		tick = ticker.C
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick:
+		case <-hangup:
+		}
+		_, _ = coordinator.Inspect(ctx) // faults are published in the snapshot
+	}
 }

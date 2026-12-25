@@ -90,7 +90,7 @@ func TestControlplaneDependencyIsolation(t *testing.T) {
 			}
 		}
 	}
-	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "selectpath", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/remote", "adapter/statefile", "adapter/stockengine", "adapter/winsvc", "api", "api/wire", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android", "cmd/mimox-gateway"} {
+	for _, layer := range []string{"catalog", "policy", "compiler", "archive", "session", "selectpath", "adapter/scheduler", "adapter/scriptjs", "adapter/capture", "adapter/androidhost", "adapter/command", "adapter/openwrt", "adapter/remote", "adapter/statefile", "adapter/stockengine", "adapter/winsvc", "api", "api/wire", "daemon", "cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-android", "cmd/mimox-gateway"} {
 		if !own[controlplaneModule+"/"+layer] {
 			t.Errorf("go list did not inspect %s", layer)
 		}
@@ -197,7 +197,7 @@ func allowedDirectImport(source, imported string) bool {
 		return false
 	}
 	layer, _, _ := strings.Cut(source, "/")
-	outer := layer == "adapter" || layer == "api" || layer == "cmd"
+	outer := layer == "adapter" || layer == "api" || layer == "daemon" || layer == "cmd"
 	if layer == "archive" && withinPackage(imported, "golang.org/x/crypto") {
 		return true
 	}

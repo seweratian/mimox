@@ -25,58 +25,45 @@ type remoteStatus struct {
 	Name       string `json:"name"`
 }
 
-// remote manages remote control tokens through the local daemon; the
-// remote listener itself never serves these routes.
-func (c cli) remote(ctx context.Context, action string, args []string) error {
-	switch action {
-	case "status", "tokens":
-		jsonOut := len(args) == 1 && args[0] == "--json"
-		if len(args) != 0 && !jsonOut {
-			return fmt.Errorf("usage: remote %s [--json]", action)
-		}
-		path := "/v1/remote/" + action
-		body, err := c.request(ctx, http.MethodGet, path, nil, maxResponse)
-		if err != nil {
-			return err
-		}
-		if jsonOut {
-			return c.print(body)
-		}
-		if action == "status" {
-			var st remoteStatus
-			if err := json.Unmarshal(body, &st); err != nil {
-				return errors.New("daemon returned invalid JSON")
-			}
-			if !st.Enabled {
-				_, err := fmt.Fprintf(c.out, "remote control: off\ntokens: %d\n", st.TokenCount)
-				return err
-			}
-			_, err := fmt.Fprintf(c.out, "remote control: on\nlisten: %s\ncertificate sha256: %s\ntokens: %d\n", st.Listen, st.CertSHA256, st.TokenCount)
-			return err
-		}
-		var list struct {
-			Tokens []wire.RemoteToken `json:"tokens"`
-		}
-		if err := json.Unmarshal(body, &list); err != nil {
-			return errors.New("daemon returned invalid JSON")
-		}
-		for _, t := range list.Tokens {
-			if _, err := fmt.Fprintf(c.out, "%s\t%s\t%s\t%s\n", t.ID, t.Role, t.CreatedAt, t.Name); err != nil {
-				return err
-			}
-		}
-		return nil
-	case "revoke":
-		if len(args) != 1 || !validTokenID(args[0]) {
-			return errors.New("usage: remote revoke TOKEN_ID")
-		}
-		return c.show(ctx, http.MethodDelete, "/v1/remote/tokens/"+args[0], nil)
+// The remote commands manage remote control tokens through the local
+// daemon; the remote listener itself never serves these routes.
+
+func (c cli) remoteStatus(data []byte) error {
+	var st remoteStatus
+	if err := json.Unmarshal(data, &st); err != nil {
+		return errors.New("daemon returned invalid JSON")
 	}
-	return c.pair(ctx, args)
+	if !st.Enabled {
+		_, err := fmt.Fprintf(c.out, "remote control: off\ntokens: %d\n", st.TokenCount)
+		return err
+	}
+	_, err := fmt.Fprintf(c.out, "remote control: on\nlisten: %s\ncertificate sha256: %s\ntokens: %d\n", st.Listen, st.CertSHA256, st.TokenCount)
+	return err
+}
+
+func (c cli) remoteTokens(data []byte) error {
+	var list struct {
+		Tokens []wire.RemoteToken `json:"tokens"`
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return errors.New("daemon returned invalid JSON")
+	}
+	for _, t := range list.Tokens {
+		if _, err := fmt.Fprintf(c.out, "%s\t%s\t%s\t%s\n", t.ID, t.Role, t.CreatedAt, t.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c cli) revokeToken(ctx context.Context, args []string) error {
+	if !validTokenID(args[0]) {
+		return errUsage
+	}
+	return c.show(ctx, http.MethodDelete, "/v1/remote/tokens/"+args[0], nil)
 }
 
 func (c cli) pair(ctx context.Context, args []string) error {
-	const usage = "usage: remote pair --role admin|operator|readonly [--name LABEL] [--addr HOST:PORT] [--json]"
 	flags := flag.NewFlagSet("remote pair", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	role := flags.String("role", "", "")
@@ -84,10 +71,10 @@ func (c cli) pair(ctx context.Context, args []string) error {
 	addr := flags.String("addr", "", "")
 	jsonOut := flags.Bool("json", false, "")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return errors.New(usage)
+		return errUsage
 	}
 	if *role != "admin" && *role != "operator" && *role != "readonly" {
-		return errors.New(usage)
+		return errUsage
 	}
 	if *addr != "" && !validAddr(*addr) {
 		return fmt.Errorf("--addr %q must be HOST:PORT", *addr)

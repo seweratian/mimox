@@ -42,7 +42,7 @@ func TestInstalledVersionsDoesNotExecuteUnknownFiles(t *testing.T) {
 	if err := os.WriteFile(name, []byte("unapproved"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(dir, name, filepath.Join(dir, "not-installed.exe"))
+	a, err := New(dir, name, filepath.Join(dir, "not-installed.exe"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

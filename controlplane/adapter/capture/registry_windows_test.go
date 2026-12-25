@@ -25,7 +25,7 @@ func temporaryRegistryStore(t *testing.T) RegistryStore {
 	store := RegistryStore{Path: path, NotifyWinINet: false}
 	t.Cleanup(func() {
 		for _, field := range Fields {
-			_ = store.Write(field, Value{})
+			_ = store.Write(t.Context(), field, Value{})
 		}
 		if err := registry.DeleteKey(registry.CURRENT_USER, path); err != nil && err != registry.ErrNotExist {
 			t.Errorf("delete temporary registry key: %v", err)
@@ -48,18 +48,18 @@ func TestWindowsRegistryRawValuesRoundTripWithoutNormalization(t *testing.T) {
 		"AutoConfigURL": {Present: true, Type: TypeSZ, Data: []byte{0x70, 0x00, 0x61, 0x00, 0x63, 0x00}},
 	}
 	for _, field := range Fields {
-		if err := store.Write(field, want[field]); err != nil {
+		if err := store.Write(t.Context(), field, want[field]); err != nil {
 			t.Fatalf("write %s: %v", field, err)
 		}
 	}
-	got, err := store.Read()
+	got, err := store.Read(t.Context())
 	if err != nil || !WindowsSchema.snapshotsEqual(got, want) {
 		t.Fatalf("registry values were normalized: got=%+v want=%+v err=%v", got, want, err)
 	}
-	if err := store.Write("ProxyOverride", Value{}); err != nil {
+	if err := store.Write(t.Context(), "ProxyOverride", Value{}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = store.Read()
+	got, err = store.Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestWindowsRegistryRawValuesRoundTripWithoutNormalization(t *testing.T) {
 func TestWindowsRegistryReadOfMissingTemporaryKeyIsEmpty(t *testing.T) {
 	path := fmt.Sprintf("Software\\MimoXTest\\missing-%d-%d", os.Getpid(), time.Now().UnixNano())
 	store := RegistryStore{Path: path, NotifyWinINet: false}
-	got, err := store.Read()
+	got, err := store.Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

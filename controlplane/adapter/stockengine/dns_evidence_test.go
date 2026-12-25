@@ -396,13 +396,8 @@ func runEvidence(t *testing.T, mihomo string, sc evidenceScenario) evidence {
 	ev.Layer2.Rules = compiled.Rules
 
 	// Layer 3: stock mihomo.
-	adapter, err := New(t.TempDir(), mihomo, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
 	geo := filepath.Join("..", "..", "cmd", "mimoxd", "geo")
-	adapter.SetGeoSeeder(func(dir string) error {
+	adapter, err := New(t.TempDir(), mihomo, "", Options{SeedGeo: func(dir string) error {
 		for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
 			b, err := os.ReadFile(filepath.Join(geo, name))
 			if err != nil {
@@ -413,7 +408,11 @@ func runEvidence(t *testing.T, mihomo string, sc evidenceScenario) evidence {
 			}
 		}
 		return nil
-	})
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
 	groups, providers := compiled.Providers()
 	identity := session.DeploymentIdentity{NodeIDByName: maps.Clone(compiled.NodeIDByName), GroupProviders: groups, Providers: map[string]session.ProviderMeta{}}
 	for _, p := range providers {

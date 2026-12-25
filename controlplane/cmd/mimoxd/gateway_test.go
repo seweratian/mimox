@@ -21,11 +21,12 @@ func captureFor(t *testing.T, args ...string) (any, error) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	engine, err := stockengine.New(dir, "", "")
+	adapter, inbounds, err := newCapture(*mode, dir, flags, g)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	return newCapture(*mode, dir, flags, g, engine)
+	_, err = stockengine.New(dir, "", "", stockengine.Options{Gateway: inbounds})
+	return adapter, err
 }
 
 func TestCaptureModeSelectsGatewayOnlyExplicitly(t *testing.T) {

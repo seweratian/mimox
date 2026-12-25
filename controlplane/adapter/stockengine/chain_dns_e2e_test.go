@@ -1028,13 +1028,8 @@ func (e *cdnsEnv) wantPolicy(t *testing.T, r compiler.Result, probes []cdnsProbe
 func (e *cdnsEnv) start(t *testing.T, compiled compiler.Result) session.Deployment {
 	t.Helper()
 	ctx := t.Context()
-	adapter, err := New(t.TempDir(), e.mihomo, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
 	geo := filepath.Join("..", "..", "cmd", "mimoxd", "geo")
-	adapter.SetGeoSeeder(func(dir string) error {
+	adapter, err := New(t.TempDir(), e.mihomo, "", Options{SeedGeo: func(dir string) error {
 		for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
 			b, err := os.ReadFile(filepath.Join(geo, name))
 			if err != nil {
@@ -1045,7 +1040,11 @@ func (e *cdnsEnv) start(t *testing.T, compiled compiler.Result) session.Deployme
 			}
 		}
 		return nil
-	})
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = adapter.Stop(context.Background()) })
 	groups, providers := compiled.Providers()
 	identity := session.DeploymentIdentity{NodeIDByName: maps.Clone(compiled.NodeIDByName), GroupProviders: groups, Providers: map[string]session.ProviderMeta{}}
 	for _, p := range providers {
