@@ -9,7 +9,7 @@ package main
 // Implemented in jni_bridge.c: calls the Kotlin host synchronously and
 // returns a malloc'ed UTF-8 reply that the caller frees, or NULL when the
 // host is gone or the call failed in JNI.
-char *mimox_v3_host_call(const char *op, const char *request);
+char *mimox_host_call(const char *op, const char *request);
 */
 import "C"
 
@@ -23,11 +23,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/androidhost"
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
-	"github.com/seweratian/mimox/controlplane/api"
 )
-
-// version is set with -ldflags "-X main.version=..." by build_android.ps1.
-var version = "dev"
 
 func main() {}
 
@@ -58,12 +54,6 @@ func mimoxStop() (out *C.char) {
 	return result(stopInstance())
 }
 
-//export mimoxNotifyVpnRevoked
-func mimoxNotifyVpnRevoked(epoch C.int64_t) (out *C.char) {
-	defer guard(&out)
-	return result(notifyRevoked(uint64(epoch)))
-}
-
 //export mimoxNotifyVpnState
 func mimoxNotifyVpnState(state *C.char, epoch C.int64_t) (out *C.char) {
 	defer guard(&out)
@@ -74,11 +64,6 @@ func mimoxNotifyVpnState(state *C.char, epoch C.int64_t) (out *C.char) {
 func mimoxRequestStop() (out *C.char) {
 	defer guard(&out)
 	return result(requestStop())
-}
-
-//export mimoxVersion
-func mimoxVersion() *C.char {
-	return C.CString(version + " (protocol " + api.Version + ")")
 }
 
 // jniHost implements the host bridge by calling the Kotlin host. The JNI call
@@ -98,7 +83,7 @@ func (jniHost) call(op string, request any) (hostReply, error) {
 	cop, creq := C.CString(op), C.CString(string(payload))
 	defer C.free(unsafe.Pointer(cop))
 	defer C.free(unsafe.Pointer(creq))
-	out := C.mimox_v3_host_call(cop, creq)
+	out := C.mimox_host_call(cop, creq)
 	if out == nil {
 		return hostReply{}, errors.New("the Android host did not answer " + op)
 	}

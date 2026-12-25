@@ -136,7 +136,7 @@ func TestOpenRedactsTheMessagesOfAnOlderJournal(t *testing.T) {
 	}
 	for start := range 2 {
 		c, err := Open(t.Context(), j, &fakeEngine{}, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
-			func(context.Context, int64) (Candidate, error) { return Candidate{}, nil }, &fakePersister{})
+			func(context.Context, int64) (Candidate, error) { return Candidate{}, nil }, &fakePersister{}, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

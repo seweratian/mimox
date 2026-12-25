@@ -12,13 +12,10 @@ param(
     [string]$NdkDir = '',
     [ValidateRange(26, 99)]
     [int]$MinSdk = 26,
-    [string]$OutDir = '',
-    [string]$Version = 'dev'
+    [string]$OutDir = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-
-if ($Version -notmatch '^[0-9A-Za-z._+-]{1,64}$') { throw "Invalid -Version '$Version'" }
 
 if (-not $NdkDir) {
     $sdk = $env:ANDROID_HOME
@@ -45,7 +42,7 @@ $targets = @{
 $moduleDir = $PSScriptRoot
 $defaultOut = [IO.Path]::GetFullPath((Join-Path $moduleDir '../build/daemon/android/jniLibs'))
 $outRoot = if ($OutDir) { [IO.Path]::GetFullPath($OutDir) } else { $defaultOut }
-$ld = "-s -w -buildid= -X main.version=$Version"
+$ld = '-s -w -buildid='
 
 $saved = @{}
 foreach ($name in 'CGO_ENABLED', 'GOOS', 'GOARCH', 'GOARM', 'CC') {

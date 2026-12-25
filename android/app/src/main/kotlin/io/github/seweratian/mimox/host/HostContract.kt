@@ -35,11 +35,6 @@ data class HostState(
     val foregroundService: ResourceState,
     val core: ResourceState,
 ) {
-    val allStopped: Boolean
-        get() = vpnInterface == ResourceState.OFF &&
-            foregroundService == ResourceState.OFF &&
-            core == ResourceState.OFF
-
     fun toJson(): String = buildString {
         append("{\"grant\":").append(Json.quote(grant.wire))
         if (deploymentId != null) append(",\"deploymentId\":").append(Json.quote(deploymentId))

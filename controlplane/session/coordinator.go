@@ -97,18 +97,11 @@ func (c *Coordinator) notifyDeploy(ctx context.Context, profileID int64) {
 // Open loads a journal and reconciles interrupted operations before admitting
 // new requests. A restart never creates a deployment from old catalog data,
 // but it settles the confirmed selections the last instance could not save.
-func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, persister SelectionPersister, captures ...CaptureAdapter) (*Coordinator, error) {
-	var captureAdapter CaptureAdapter
-	if len(captures) > 0 {
-		captureAdapter = captures[0]
-	}
-	return OpenWithPrivileged(ctx, storage, driver, epoch, planner, persister, captureAdapter, nil, nil)
-}
-
-// OpenWithPrivileged is like Open, adding an optional privileged capture
-// adapter (such as Windows mimox-svc). Passing nil keeps all privileged fields
-// omitted from snapshots and capabilities; otherwise plan is required.
-func OpenWithPrivileged(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, persister SelectionPersister, captureAdapter CaptureAdapter, privilegedAdapter PrivilegedAdapter, plan PrivilegedPlanner) (*Coordinator, error) {
+//
+// captureAdapter and privilegedAdapter (such as Windows mimox-svc) are
+// optional. A nil privilegedAdapter keeps all privileged fields omitted from
+// snapshots and capabilities; otherwise plan is required.
+func Open(ctx context.Context, storage Storage, driver EngineAdapter, epoch func(context.Context) (int64, error), planner Planner, persister SelectionPersister, captureAdapter CaptureAdapter, privilegedAdapter PrivilegedAdapter, plan PrivilegedPlanner) (*Coordinator, error) {
 	if storage == nil || driver == nil || epoch == nil || planner == nil || persister == nil || privilegedAdapter != nil && plan == nil {
 		return nil, errors.New("session dependencies are required")
 	}

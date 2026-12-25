@@ -115,7 +115,7 @@ func openWithPrivileged(t *testing.T, j *memoryJournal, engine EngineAdapter, ca
 
 func openWithPlan(t *testing.T, j *memoryJournal, engine EngineAdapter, capture CaptureAdapter, priv PrivilegedAdapter, epoch *atomic.Int64, plan PrivilegedPlanner) *Coordinator {
 	t.Helper()
-	c, err := OpenWithPrivileged(t.Context(), j, engine, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
+	c, err := Open(t.Context(), j, engine, func(ctx context.Context) (int64, error) { return epoch.Load(), ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			name := map[int64]string{1: "A", 2: "B"}[id]
 			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()

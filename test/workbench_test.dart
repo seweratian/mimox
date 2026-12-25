@@ -49,11 +49,11 @@ Map<String, dynamic> _snapshot(
   },
 };
 
-class FakeV3Api implements DaemonApi {
+class FakeApi implements DaemonApi {
   @override
   set catalogEpoch(String? value) {}
 
-  FakeV3Api(this.snapshot, {this.withProfile = true});
+  FakeApi(this.snapshot, {this.withProfile = true});
 
   Map<String, dynamic> snapshot;
   final bool withProfile;
@@ -142,7 +142,7 @@ class FakeV3Api implements DaemonApi {
 
 Future<AppController> _pump(
   WidgetTester tester,
-  FakeV3Api api, {
+  FakeApi api, {
   Size size = const Size(1100, 800),
 }) async {
   tester.view.physicalSize = size;
@@ -163,7 +163,7 @@ Future<AppController> _pump(
 
 void main() {
   testWidgets('an empty daemon asks for a profile first', (tester) async {
-    await _pump(tester, FakeV3Api(_snapshot('Idle'), withProfile: false));
+    await _pump(tester, FakeApi(_snapshot('Idle'), withProfile: false));
     expect(find.text('未连接'), findsWidgets);
     expect(find.text('先在“配置”页导入订阅或文件'), findsOneWidget);
     expect(find.byKey(const Key('disconnect')), findsNothing);
@@ -173,7 +173,7 @@ void main() {
   testWidgets('an active session shows its port and can be stopped', (
     tester,
   ) async {
-    final api = FakeV3Api(_snapshot('Active'));
+    final api = FakeApi(_snapshot('Active'));
     await _pump(tester, api);
     expect(find.text('已连接'), findsWidgets);
     expect(find.text('本机代理：127.0.0.1:43001'), findsOneWidget);
@@ -187,7 +187,7 @@ void main() {
   testWidgets('a degraded system proxy conflict offers the repair', (
     tester,
   ) async {
-    final api = FakeV3Api(
+    final api = FakeApi(
       _snapshot(
         'Degraded',
         capture: _resource('on', 'mixed', requested: true),
@@ -215,7 +215,7 @@ void main() {
   testWidgets('a proxy member is selected and delays are shown', (
     tester,
   ) async {
-    final api = FakeV3Api(_snapshot('Active'));
+    final api = FakeApi(_snapshot('Active'));
     await _pump(tester, api);
     await tester.tap(find.byKey(const Key('nav-proxies')));
     await tester.pumpAndSettle();
@@ -242,7 +242,7 @@ void main() {
   testWidgets('every page fits a narrow window', (tester) async {
     await _pump(
       tester,
-      FakeV3Api(
+      FakeApi(
         _snapshot(
           'Degraded',
           capture: _resource('on', 'mixed', requested: true),

@@ -181,7 +181,7 @@ func TestSelectRecordsTheProvidersThatHoldTheProxy(t *testing.T) {
 	c, err := Open(t.Context(), &memoryJournal{}, f, func(ctx context.Context) (int64, error) { return 0, ctx.Err() },
 		func(ctx context.Context, id int64) (Candidate, error) {
 			return Candidate{ProfileID: id, PlanID: "A", Identity: DeploymentIdentity{GroupProviders: map[string][]string{"Main": {"a", "c"}, "Other": {"b", "d"}}}}, ctx.Err()
-		}, p)
+		}, p, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -280,7 +280,7 @@ class _Api implements DaemonApi {
 
   @override
   Future<TrafficSnapshot> traffic() async =>
-      const TrafficSnapshot(deploymentId: 'd1', up: '0', down: '0');
+      const TrafficSnapshot(up: '0', down: '0');
 
   @override
   Future<ConnectionsSnapshot> connections() async =>
@@ -540,7 +540,7 @@ void main() {
           api,
           remote: platform == 'remote',
           hostBridge: platform == 'android'
-              ? const MethodChannelV3HostBridge()
+              ? const MethodChannelHostBridge()
               : null,
         );
         addTearDown(c.dispose);

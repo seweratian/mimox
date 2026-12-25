@@ -261,7 +261,7 @@ func newSession(t *testing.T, j *memoryJournal, f *fakeEngine, epoch *atomic.Int
 			plans.Add(1)
 			name := map[int64]string{1: "A", 2: "B", 3: "C"}[id]
 			return Candidate{PlanID: name, Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
-		}, &fakePersister{})
+		}, &fakePersister{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func TestRestartSettlesPendingAndFencesUnknownResources(t *testing.T) {
 		func(context.Context, int64) (Candidate, error) {
 			t.Error("restart replanned an old deployment")
 			return Candidate{}, nil
-		}, &fakePersister{})
+		}, &fakePersister{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

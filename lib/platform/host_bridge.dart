@@ -19,8 +19,8 @@ abstract interface class HostBridge {
 }
 
 /// Real MethodChannel implementation talking to `MainActivity` ("mimox/app").
-class MethodChannelV3HostBridge implements HostBridge {
-  const MethodChannelV3HostBridge([
+class MethodChannelHostBridge implements HostBridge {
+  const MethodChannelHostBridge([
     this._channel = const MethodChannel('mimox/app'),
   ]);
 

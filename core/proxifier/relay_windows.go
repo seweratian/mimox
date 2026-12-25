@@ -187,7 +187,6 @@ type udpSession struct {
 	ctl   net.Conn
 	relay *net.UDPConn
 	once  sync.Once
-	seen  atomic.Int64
 }
 
 func (s *udpSession) close() {
@@ -214,7 +213,6 @@ func (r *relay) serveUDP() {
 		if err != nil {
 			continue
 		}
-		s.seen.Store(time.Now().UnixNano())
 		pkt, err := socks5.EncodeUDPPacket(socks5.ParseAddr(k.Remote.String()), buf[:n])
 		if err == nil {
 			s.relay.Write(pkt)

@@ -7,6 +7,8 @@
 import 'dart:async';
 import 'dart:ui' show AppLifecycleState;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../session/controller.dart';
 import '../session/ui_prefs.dart';
 import '../ui/widgets.dart' show ambientMotionEnabled;
@@ -38,6 +40,7 @@ class AndroidUiHost {
   bool get background => _background;
 
   /// The sleep is scheduled.
+  @visibleForTesting
   bool get sleepPending => _sleep != null;
 
   set prefs(UiPrefs value) {

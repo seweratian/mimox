@@ -13,6 +13,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/capture"
 	"github.com/seweratian/mimox/controlplane/api"
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -127,7 +128,7 @@ func TestSystemProxyCaptureE2E(t *testing.T) {
 		for receipt.Status == session.Accepted {
 			waitTick(t, ctx)
 			var current session.Receipt
-			call("POST", "/v1/session/result", api.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch}, 200, &current)
+			call("POST", "/v1/session/result", wire.ResultRequest{ClientID: request.ClientID, RequestID: request.RequestID, CatalogEpoch: request.CatalogEpoch}, 200, &current)
 			receipt = current
 		}
 		return receipt

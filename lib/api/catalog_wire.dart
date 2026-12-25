@@ -112,9 +112,6 @@ class NodeDetail {
       mihomoSpec = j['mihomoSpec'] is Map<String, dynamic>
           ? j['mihomoSpec'] as Map<String, dynamic>
           : null,
-      xrayOutbound = j['xrayOutbound'] is Map<String, dynamic>
-          ? j['xrayOutbound'] as Map<String, dynamic>
-          : null,
       userPatch = j['userPatch'] is Map<String, dynamic>
           ? j['userPatch'] as Map<String, dynamic>
           : null,
@@ -124,7 +121,6 @@ class NodeDetail {
 
   /// The upstream spec; null for an Xray-only node.
   final Map<String, dynamic>? mihomoSpec;
-  final Map<String, dynamic>? xrayOutbound;
 
   /// The user's RFC 7386 patch over [mihomoSpec].
   final Map<String, dynamic>? userPatch;

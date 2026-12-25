@@ -54,7 +54,7 @@ func newTrimSession(t *testing.T, rawYAML string) *trimSession {
 			cand, _ := liveCompile(t, store, id)
 			cand.Inbounds = session.Inbounds{Mixed: mixed}
 			return cand, nil
-		}, api.NewSelectionPersister(store))
+		}, api.NewSelectionPersister(store), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

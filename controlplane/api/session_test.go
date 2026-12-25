@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -136,7 +137,7 @@ func setCoordinator(t *testing.T, srv *Server, store *catalog.Store, driver sess
 	state := &memoryJournal{state: initial}
 	c, err := session.Open(t.Context(), state, driver, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
 		return srv.settings.Plan(ctx, store, id)
-	}, NewSelectionPersister(store))
+	}, NewSelectionPersister(store), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func getTerminal(t *testing.T, srv *Server, req session.Request) session.Receipt
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var receipt session.Receipt
-		call(t, srv, http.MethodPost, "/v1/session/result", ResultRequest{
+		call(t, srv, http.MethodPost, "/v1/session/result", wire.ResultRequest{
 			ClientID: req.ClientID, RequestID: req.RequestID, CatalogEpoch: req.CatalogEpoch,
 		}, http.StatusOK, &receipt)
 		if receipt.Status != session.Accepted {

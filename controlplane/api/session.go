@@ -6,11 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/session"
 )
-
-type ResultRequest = wire.ResultRequest
 
 func (s *Server) sessionAvailable(w http.ResponseWriter) bool {
 	if s.coordinator != nil {

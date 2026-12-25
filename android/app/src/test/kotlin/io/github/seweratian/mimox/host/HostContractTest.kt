@@ -171,12 +171,16 @@ class HostContractTest {
         assertEquals(File(File(files, "v3"), "mimoxd.sock"), ControlPlaneBridge.socket(files))
         val result = ControlPlaneBridge.start(files, RefusingHost, epoch = 0)
         assertTrue(result.toString(), result is BridgeResult.Unavailable)
-        assertTrue(ControlPlaneBridge.notifyVpnRevoked(epoch = 1) is BridgeResult.Unavailable)
+        assertTrue(ControlPlaneBridge.notifyVpnState(VpnGrant.REVOKED, epoch = 1) is BridgeResult.Unavailable)
         assertTrue(ControlPlaneBridge.notifyVpnState(VpnGrant.GRANTED, epoch = 2) is BridgeResult.Unavailable)
-        assertNull(ControlPlaneBridge.version())
         assertNotNull((result as BridgeResult.Unavailable).reason)
     }
 }
+
+internal val HostState.allStopped: Boolean
+    get() = vpnInterface == ResourceState.OFF &&
+        foregroundService == ResourceState.OFF &&
+        core == ResourceState.OFF
 
 /** A host that runs nothing. */
 private object RefusingHost : HostDelegate {

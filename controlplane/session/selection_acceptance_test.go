@@ -20,7 +20,7 @@ func TestRollbackReplaysTheOldDeploymentWithItsWarnings(t *testing.T) {
 		func(ctx context.Context, id int64) (Candidate, error) {
 			return Candidate{ProfileID: id, PlanID: map[int64]string{1: "A", 2: "B"}[id],
 				Selections: map[string]SelectionIntent{"Main": {Member: "HK"}, "Gone": {Member: "JP"}}}, ctx.Err()
-		}, p)
+		}, p, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestJournalKeepsIdentityOrderAndPendingAcrossARestart(t *testing.T) {
 			Selections: map[string]SelectionIntent{"Main": {Member: "DIRECT"}}}, ctx.Err()
 	}
 	epoch := func(ctx context.Context) (int64, error) { return 0, ctx.Err() }
-	c, err := Open(t.Context(), j, f, epoch, planner, p)
+	c, err := Open(t.Context(), j, f, epoch, planner, p, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestJournalKeepsIdentityOrderAndPendingAcrossARestart(t *testing.T) {
 		t.Fatalf("journaled active = %+v", saved.Active)
 	}
 	// The process dies without stopping the engine.
-	c2, err := Open(t.Context(), j, f, epoch, planner, p)
+	c2, err := Open(t.Context(), j, f, epoch, planner, p, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

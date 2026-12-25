@@ -128,7 +128,7 @@ class _TrayFakeApi implements DaemonApi {
     if (failLiveMode) {
       throw ApiException(502, 'ModeApplyFailed', 'not applied live');
     }
-    return ModeResult(mode: next, appliedLive: active);
+    return ModeResult(mode: next);
   }
 
   var profileList = const [
@@ -224,7 +224,7 @@ void main() {
   testWidgets('Windows minimize submits one frame with scheduling paused', (
     tester,
   ) async {
-    final window = PluginV3DesktopWindowBackend();
+    final window = PluginDesktopWindowBackend();
     final binding = tester.binding;
     addTearDown(() {
       window.onWindowRestore();

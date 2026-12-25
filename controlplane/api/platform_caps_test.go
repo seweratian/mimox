@@ -40,7 +40,7 @@ func TestHelloOperationsMatchPlatformCapabilities(t *testing.T) {
 	openCoord := func(t *testing.T, cap session.CaptureAdapter, priv session.PrivilegedAdapter) (*Server, func()) {
 		t.Helper()
 		srv, store := testAPI(t)
-		coord, err := session.OpenWithPrivileged(
+		coord, err := session.Open(
 			t.Context(),
 			statefile.New(filepath.Join(t.TempDir(), "state.json")),
 			&testDriver{},

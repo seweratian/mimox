@@ -11,9 +11,8 @@ import '../ui/widgets.dart';
 /// `primary_group` (Selector groups only).
 Future<void> showPrimaryGroupPicker(
   BuildContext context,
-  AppController c, {
-  VoidCallback? onOpenProxies,
-}) => showDialog<void>(
+  AppController c,
+) => showDialog<void>(
   context: context,
   builder: (context) => ListenableBuilder(
     listenable: c,
@@ -135,15 +134,6 @@ Future<void> showPrimaryGroupPicker(
                         },
                         child: Text(tr('恢复自动')),
                       ),
-                    if (onOpenProxies != null)
-                      TextButton(
-                        key: const Key('open-proxies-from-picker'),
-                        onPressed: () {
-                          Navigator.pop(context);
-                          onOpenProxies();
-                        },
-                        child: Text(tr('前往代理页')),
-                      ),
                     TextButton(
                       onPressed: () => Navigator.pop(context),
                       child: Text(tr('关闭')),
@@ -159,16 +149,12 @@ Future<void> showPrimaryGroupPicker(
   ),
 );
 
-/// Plan A direct-member picker with sub-group navigation. When no primary group
+/// Direct-member picker with sub-group navigation. When no primary group
 /// is bound (and not an idle uncompiled library), opens the explicit binding
 /// picker instead of guessing.
-Future<void> showNodePicker(
-  BuildContext context,
-  AppController c, {
-  VoidCallback? onOpenProxies,
-}) {
+Future<void> showNodePicker(BuildContext context, AppController c) {
   if (c.primaryGroup == null && c.homeMembers.isEmpty) {
-    return showPrimaryGroupPicker(context, c, onOpenProxies: onOpenProxies);
+    return showPrimaryGroupPicker(context, c);
   }
   final stack = <String>[if (c.primaryGroup != null) c.primaryGroup!.name];
   return showDialog<void>(
@@ -281,7 +267,7 @@ Future<void> showNodePicker(
           final modeTag = c.isLiveGroups ? tr('运行中') : tr('离线预览');
 
           return Dialog(
-            key: const Key('plan-a-node-picker'),
+            key: const Key('node-picker'),
             insetPadding: const EdgeInsets.all(12),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440, maxHeight: 540),
@@ -354,11 +340,7 @@ Future<void> showNodePicker(
                             ),
                             onPressed: () {
                               Navigator.pop(context);
-                              showPrimaryGroupPicker(
-                                context,
-                                c,
-                                onOpenProxies: onOpenProxies,
-                              );
+                              showPrimaryGroupPicker(context, c);
                             },
                           ),
                         TextButton.icon(

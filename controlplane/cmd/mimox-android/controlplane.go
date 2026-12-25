@@ -125,17 +125,7 @@ func running() (*androidhost.Adapter, *session.Coordinator, error) {
 	return instance.adapter, instance.coord, nil
 }
 
-// notifyRevoked and notifyVpnState carry the host gate's new epoch.
-func notifyRevoked(epoch uint64) error {
-	a, _, err := running()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return a.OnRevoked(ctx, epoch)
-}
-
+// notifyVpnState carries the host gate's new epoch.
 func notifyVpnState(state string, epoch uint64) error {
 	a, _, err := running()
 	if err != nil {

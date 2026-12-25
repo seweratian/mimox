@@ -22,6 +22,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/adapter/statefile"
 	"github.com/seweratian/mimox/controlplane/api"
+	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/archive"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
@@ -140,7 +141,7 @@ dns: {enable: false}
 		for receipt.Status == session.Accepted {
 			waitTick(t, ctx)
 			var resolved session.Receipt
-			call("POST", "/v1/session/result", api.ResultRequest{ClientID: req.ClientID, RequestID: req.RequestID, CatalogEpoch: req.CatalogEpoch}, 200, &resolved)
+			call("POST", "/v1/session/result", wire.ResultRequest{ClientID: req.ClientID, RequestID: req.RequestID, CatalogEpoch: req.CatalogEpoch}, 200, &resolved)
 			receipt = resolved
 		}
 		return receipt

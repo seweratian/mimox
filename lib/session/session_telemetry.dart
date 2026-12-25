@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../api/client.dart';
 import '../ui/desktop_visibility.dart';
 import 'controller.dart';
@@ -26,6 +28,7 @@ class SessionTelemetry {
   /// The latest read of each kind: an older answer is dropped.
   int _connectionsRead = 0, _trafficRead = 0;
 
+  @visibleForTesting
   bool get polling => _timer != null;
 
   bool get _wantTraffic => _watchTraffic && _c.supports('session.traffic');

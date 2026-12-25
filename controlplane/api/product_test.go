@@ -22,7 +22,7 @@ func TestV1ProductEditsAreRedactedAndKeepDecimalIDs(t *testing.T) {
 	s, store := testAPI(t)
 	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{}, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {
 		return s.settings.Plan(ctx, store, id)
-	}, NewSelectionPersister(store))
+	}, NewSelectionPersister(store), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestDeletingTheRunningLibraryIsLibraryProtected(t *testing.T) {
 	}
 	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{}, store.Epoch, func(context.Context, int64) (session.Candidate, error) {
 		return session.Candidate{PlanID: "fixture"}, nil
-	}, NewSelectionPersister(store))
+	}, NewSelectionPersister(store), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestV1RefusesDeletingUnsettledOrActiveProfile(t *testing.T) {
 		case <-release:
 		}
 		return session.Candidate{PlanID: "fixture"}, nil
-	}, NewSelectionPersister(store))
+	}, NewSelectionPersister(store), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

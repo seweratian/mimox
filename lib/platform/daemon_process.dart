@@ -98,6 +98,7 @@ class DaemonProcess {
   Future<void>? _shutdown;
 
   /// True when this app launched the daemon and so must release it.
+  @visibleForTesting
   bool get owned => _process != null;
 
   /// Attaches to a daemon already serving [dataDir], or launches one.

@@ -123,9 +123,8 @@ func receiptFailed(requested bool, observed, target string, err error) (session.
 
 // unownedRun describes a running service whose run this control plane
 // cannot prove it started: nothing recorded (External), a different mode
-// (Mixed), a recorded run that is gone (External: the service restarted or
-// another client started it again), or a receipt from before run IDs
-// (Unknown).
+// (Mixed), or a recorded run that is gone (External: the service restarted or
+// another client started it again).
 func unownedRun(receipt *ownershipReceipt, resp Response) session.ResourceFact {
 	mode := observedMode(resp)
 	fact := session.ResourceFact{Observed: session.ResourceOn, Owner: session.OwnerExternal, Target: mode}
@@ -138,9 +137,6 @@ func unownedRun(receipt *ownershipReceipt, resp Response) session.ResourceFact {
 	case receipt.Mode != mode:
 		fact.Owner = session.OwnerMixed
 		fact.Reason = reason("ExternalConflict", fmt.Sprintf("mimox-svc is running %s instead of owned mode %s", mode, receipt.Mode))
-	case receipt.RunID == "":
-		fact.Owner = session.OwnerUnknown
-		fact.Reason = reason("OwnershipUnverified", fmt.Sprintf("mimox-svc runs %s but MimoX has no run ID proving it started it", mode))
 	default:
 		fact.Reason = reason("ExternalConflict", fmt.Sprintf("mimox-svc runs %s as a different run than the one MimoX started", mode))
 	}

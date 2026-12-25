@@ -21,7 +21,7 @@ func TestDeployObeysLatestCatalogAndRollbackRestoresPrevious(t *testing.T) {
 		}, nil
 	}
 	epoch := func(context.Context) (int64, error) { return 1, nil }
-	coord, err := Open(t.Context(), journal, engine, epoch, planner, &fakePersister{})
+	coord, err := Open(t.Context(), journal, engine, epoch, planner, &fakePersister{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

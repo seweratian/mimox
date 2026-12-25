@@ -16,10 +16,8 @@ object CoreProtocol {
     const val ACTION_REFRESH_NOTIFICATION = "io.github.seweratian.mimox.core.REFRESH_NOTIFICATION"
     // Bind action for the request Messenger (distinct from VpnService.SERVICE_INTERFACE)
     const val ACTION_BIND_STATE = "io.github.seweratian.mimox.core.BIND_STATE"
-    // Control plane actions
+    // Keeps the service started while the control plane runs.
     const val ACTION_START_CONTROL_PLANE = "io.github.seweratian.mimox.core.START_CONTROL_PLANE"
-    const val ACTION_VPN_GRANTED = "io.github.seweratian.mimox.core.VPN_GRANTED"
-    const val ACTION_STOP_CONTROL_PLANE = "io.github.seweratian.mimox.core.STOP_CONTROL_PLANE"
     // Tile / card -> service: connect with the profile the last session ran.
     const val ACTION_CONNECT = "io.github.seweratian.mimox.core.CONNECT"
 
@@ -54,9 +52,6 @@ object CoreProtocol {
     /** Present once the node-switcher quick settings tile was added. */
     fun nodeTileFlag(ctx: Context) = File(runDir(ctx), "node-tile-added")
 
-    /** Present when the user turned the media card off. */
-    fun plainCardFlag(ctx: Context) = File(runDir(ctx), "plain-card")
-
     /** Stores the selected notification style: native | media | plain. */
     fun cardModeFile(ctx: Context) = File(runDir(ctx), "card-mode")
 
@@ -66,7 +61,7 @@ object CoreProtocol {
             val v = runCatching { f.readText().trim() }.getOrNull()
             if (v == CARD_MODE_NATIVE || v == CARD_MODE_MEDIA || v == CARD_MODE_PLAIN) return v
         }
-        return if (plainCardFlag(ctx).exists()) CARD_MODE_PLAIN else CARD_MODE_NATIVE
+        return CARD_MODE_NATIVE
     }
 
     fun writeCardMode(ctx: Context, mode: String) {
@@ -76,6 +71,5 @@ object CoreProtocol {
             else -> CARD_MODE_NATIVE
         }
         runCatching { cardModeFile(ctx).writeText(normalized) }
-        runCatching { plainCardFlag(ctx).delete() }
     }
 }

@@ -88,8 +88,8 @@ abstract interface class LinkSource {
   });
 }
 
-class MethodChannelV3LinkSource implements LinkSource {
-  const MethodChannelV3LinkSource();
+class MethodChannelLinkSource implements LinkSource {
+  const MethodChannelLinkSource();
 
   static const _channel = MethodChannel('mimox/app');
 

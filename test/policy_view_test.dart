@@ -275,14 +275,10 @@ void main() {
       await first;
       expect(c.telemetry.traffic?.up, '42');
       c.sessionSnapshot = _active('second');
-      c.telemetry.connections = const ConnectionsSnapshot(
-        deploymentId: 'second',
-      );
-      api.reads.single.complete(
-        const ConnectionsSnapshot(deploymentId: 'first'),
-      );
+      c.telemetry.connections = const ConnectionsSnapshot(uploadTotal: '2');
+      api.reads.single.complete(const ConnectionsSnapshot(uploadTotal: '1'));
       await read;
-      expect(c.telemetry.connections?.deploymentId, 'second');
+      expect(c.telemetry.connections?.uploadTotal, '2');
     },
   );
   test('stale probe errors do not clear the new deployment', () async {

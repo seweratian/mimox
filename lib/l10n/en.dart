@@ -1416,7 +1416,6 @@ const en = <String, String>{
       'No bindable Selector policy groups exist in this profile.',
   '首页主组 · 自动': 'Home primary group · Auto',
   '部分完成，已切换：{0}': 'partly done, switched: {0}',
-  '前往代理页': 'Open Proxies',
   '返回上一级': 'Back',
   '更换首页控制组': 'Change home primary group',
   '进入子组': 'Open subgroup',

@@ -72,7 +72,7 @@ abstract interface class DesktopTrayBackend {
 }
 
 /// Real window_manager adapter.
-class PluginV3DesktopWindowBackend
+class PluginDesktopWindowBackend
     with WindowListener
     implements DesktopWindowBackend {
   VoidCallback? _onClose;
@@ -145,9 +145,7 @@ class PluginV3DesktopWindowBackend
 }
 
 /// Real tray_manager adapter.
-class PluginV3DesktopTrayBackend
-    with TrayListener
-    implements DesktopTrayBackend {
+class PluginDesktopTrayBackend with TrayListener implements DesktopTrayBackend {
   VoidCallback? _onLeftClick;
   VoidCallback? _onRightClick;
   void Function(String key)? _onMenuItemClick;
@@ -228,8 +226,8 @@ class DesktopShell {
     required this.onRelease,
     DesktopWindowBackend? window,
     DesktopTrayBackend? tray,
-  }) : window = window ?? PluginV3DesktopWindowBackend(),
-       tray = tray ?? PluginV3DesktopTrayBackend();
+  }) : window = window ?? PluginDesktopWindowBackend(),
+       tray = tray ?? PluginDesktopTrayBackend();
 
   final AppController controller;
   final Future<void> Function() onRelease;
@@ -243,7 +241,6 @@ class DesktopShell {
   /// start to the desktop, and resize the real window.
   static bool get integrated =>
       supported && !Platform.environment.containsKey('FLUTTER_TEST');
-  static const minimizedFlag = '--minimized';
   static final trayIconPath =
       'assets/icon/tray.${Platform.isWindows ? 'ico' : 'png'}';
 
