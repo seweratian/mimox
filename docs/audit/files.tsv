@@ -241,7 +241,7 @@ controlplane/cmd/mimoxd/hangup_windows.go	fced51b039031a3366bb0eddd1dcebdf7eb3d4
 controlplane/cmd/mimoxd/main.go	04aaa9667192e1995ac7f6222a88c3400b0b5f04	2026-12-25	read
 controlplane/cmd/mimoxd/reconnect.go	9ca14f4c75bae2388d22b6d66058e9a99daeda18	2026-12-25	read
 controlplane/compiler/chain_dns.go	4360fd8f6a15300d5fe55056f0cf500cb86802a4	2026-12-24	read
-controlplane/compiler/compiler.go	a9349219e1dd7fc89f7fa2bd3259aa0f5b2d33c2	2026-12-25	read
+controlplane/compiler/compiler.go	8bf62238228d4f92e80a2f4586f69031696bb67e	2026-12-25	read
 controlplane/compiler/dns.go	8b31915f10e67432006faa91fe646a0e70cc261b	2026-12-24	read
 controlplane/compiler/exitpath.go	c7b10a2ef303be86d881182af8665e9c7a0866dd	2026-12-24	read
 controlplane/compiler/finalize.go	82f4237ea63e45721c43cb9996a570a690528389	2026-12-24	read
@@ -339,7 +339,7 @@ lib/earth/mini_earth.dart	92ef3e6e29fd2e24831cc4532c7c7ee48118dcc2	2026-12-24	re
 lib/home/compact_window.dart	e5431576d2b6e5ddc7c8e858ecf2857c1b3bbdf0	2026-12-24	read
 lib/home/home_compact.dart	0f9f6ad813ab608c01adf664d6f91b506a3a55d7	2026-12-24	read
 lib/home/home_desktop.dart	691eab94b15c6f73318d36f69bc869392a76c5b6	2026-12-24	read
-lib/home/home_navigation.dart	262c052cd9202e2de02bfe856e7b7770e2a6ad67	2026-12-25	read
+lib/home/home_navigation.dart	976efdccbdf384834fb584a1764971a5ca67e809	2026-12-25	read
 lib/home/home_page.dart	bab5e698932434162546e29bd0715eb9921d9f89	2026-12-24	read
 lib/home/home_parts.dart	b9506f2bc0def5f6af254a042e053c0c02bcb256	2026-12-24	read
 lib/home/home_phone.dart	0daccbb07b5cde4625d38371c8cd6a3332935f38	2026-12-24	read
@@ -358,7 +358,7 @@ lib/importing/profile_importer.dart	472986ee85e9ac17e2cb139bacae56db87dc04a1	202
 lib/importing/qr_image_decoder.dart	25e51afe1e8fef4d1bed59d06372fc522bf300e8	2026-12-24	read
 lib/importing/qr_scan_page.dart	69e6472ad6e16520e972784eb495e0f95cefc248	2026-12-24	read
 lib/importing/subscription_import.dart	8694f9b9bf712c8eff2f7d6246c747b93d00a05b	2026-12-24	read
-lib/l10n/en.dart	0d320d090a56b1f9d6b2b08bc4ed5505ae4c72e7	2026-12-25	read
+lib/l10n/en.dart	b94c6292279b37bd5a798ec3cd3f538f22d34df1	2026-12-25	read
 lib/l10n/l10n.dart	dcf46bc8776bf1a28e572aa6795185abf36577e8	2026-12-24	read
 lib/main.dart	eb060d2f5ece7f2f4e44f5eaeec1d8062c1502f2	2026-12-24	read
 lib/nodes/chain_dns_preview.dart	5bb207b0505babe7a36b2683f72444c22894b15f	2026-12-24	read
@@ -403,7 +403,7 @@ lib/session/exit_batch.dart	959b4c2848bd3757483d9bdf4cd4c5bb695f83ad	2026-12-24	
 lib/session/lan_follower.dart	8db9f2beea5bf4eb37d59f2725e59cabe9e28c5e	2026-12-25	read
 lib/session/node_locations.dart	bda3e2b2e989534fec0c8df8533679e1c9ecebd1	2026-12-24	read
 lib/session/node_probes.dart	75484160108fa6957db026f8dc3ccb6cd728c421	2026-12-24	read
-lib/session/policy_view.dart	96c3cc31db88dbc31bd46227b4d2f1c33f17bd0f	2026-12-25	read
+lib/session/policy_view.dart	2cbe03f3b51d2e1e696bdec298eadf08b5ac0f2b	2026-12-25	read
 lib/session/remote_devices.dart	54726c3f8057d089a54ab7ca4360e8d13d0c642c	2026-12-24	read
 lib/session/session_telemetry.dart	7c95ab3ea19a386c30b9b0229198cb35df002ac9	2026-12-25	read
 lib/session/ui_prefs.dart	8b4cb0185727d22e2dd209d283701a6bf45b0235	2026-12-24	read

@@ -336,9 +336,10 @@ func TestFixturesKeepNativeSemantics(t *testing.T) {
 	})
 
 	// T12a on real subscriptions: with no primary group saved, the target of
-	// the first MATCH rule is shown as automatic, and nothing else is guessed.
-	t.Run("primary_group_is_the_MATCH_target", func(t *testing.T) {
-		for fixture, want := range map[string]string{"01_yukihasu_sanitized.yaml": "🐟 漏网之鱼", "02_nested_groups_all_types.yaml": "Main"} {
+	// the first MATCH rule, or the group it shares with every service, is
+	// shown as automatic.
+	t.Run("primary_group_is_the_one_the_rules_lead_to", func(t *testing.T) {
+		for fixture, want := range map[string]string{"01_yukihasu_sanitized.yaml": "♻️ 手动切换", "02_nested_groups_all_types.yaml": "Main"} {
 			_, _, _, compiled := importAndCompileFixture(t, fixture)
 			if compiled.PrimaryGroup != want || compiled.PrimaryGroupStatus != compiler.PrimaryGroupAuto {
 				t.Fatalf("%s primary group = %q (%q), want %q (auto)", fixture, compiled.PrimaryGroup, compiled.PrimaryGroupStatus, want)

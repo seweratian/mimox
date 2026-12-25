@@ -1467,6 +1467,7 @@ const en = <String, String>{
   '等待订阅节点加载': 'Waiting for subscription nodes',
   '连接后由内核自动选择': 'Chosen by the core once connected',
   '直连 · 不经过节点': 'Direct · no node in use',
+  '直连 · 未选择节点': 'Direct · no node chosen',
   '负载均衡 · 多个出口': 'Load balance · several exits',
   '策略组已不存在': 'The group no longer exists',
   '节点已删除': 'The node was deleted',
