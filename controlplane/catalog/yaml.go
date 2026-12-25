@@ -70,9 +70,10 @@ func PlainYAML(v any) any {
 
 // DecodeYAML reads the one YAML 1.2 document in text, nil when there is
 // none: subscriptions and overrides both go through it. Go YAML resolves
-// scalars by 1.1, where dates, "on", "<<" and 1_000 are not the strings
-// mihomo's users mean, so scalars are resolved here from the nodes. Alias
-// expansion is bounded before the graph is walked.
+// scalars by 1.1, where dates, "on" and 1_000 are not the strings mihomo's
+// users mean, so scalars are resolved here from the nodes. A merge key (<<)
+// is the one part of 1.1 kept: mihomo merges it. Alias expansion is bounded
+// before the graph is walked.
 func DecodeYAML(text string) (any, error) {
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	var doc yaml.Node
@@ -136,7 +137,15 @@ func (r *yamlReader) readMap(n *yaml.Node, depth int) (YAMLMap, error) {
 	out := make(YAMLMap, 0, len(n.Content)/2)
 	written := make(map[string]bool, len(n.Content)/2) // keys by type and text
 	index := make(map[string]int, len(n.Content)/2)    // where a key's text is in out
+	var merge *yaml.Node
 	for i := 0; i < len(n.Content); i += 2 {
+		if n.Content[i].ShortTag() == "!!merge" {
+			if merge != nil {
+				return nil, errors.New("duplicate YAML key")
+			}
+			merge = n.Content[i+1]
+			continue
+		}
 		k, err := r.read(n.Content[i], depth+1)
 		if err != nil {
 			return nil, err
@@ -157,6 +166,30 @@ func (r *yamlReader) readMap(n *yaml.Node, depth int) (YAMLMap, error) {
 		}
 		index[key] = len(out)
 		out = append(out, YAMLField{key, v})
+	}
+	if merge == nil {
+		return out, nil
+	}
+	v, err := r.read(merge, depth+1)
+	if err != nil {
+		return nil, err
+	}
+	sources, ok := v.([]any)
+	if !ok {
+		sources = []any{v}
+	}
+	// What the mapping holds itself stands, then what an earlier source gave.
+	for _, source := range sources {
+		fields, ok := source.(YAMLMap)
+		if !ok {
+			return nil, errors.New("a YAML merge key needs a mapping or a list of mappings")
+		}
+		for _, field := range fields {
+			if _, exists := index[field.Key]; !exists {
+				index[field.Key] = len(out)
+				out = append(out, field)
+			}
+		}
 	}
 	return out, nil
 }

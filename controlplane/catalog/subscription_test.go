@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/base64"
+	"maps"
 	"math"
 	"reflect"
 	"strings"
@@ -96,6 +97,54 @@ func TestParseLinkSubscription(t *testing.T) {
 	}
 	if x.Spec != nil || x.Name != "Xray only" || x.Summary["uuid"] != "xr-fixture" {
 		t.Errorf("wrong Xray-only projection: %#v", x)
+	}
+}
+
+func TestSubscriptionMergeKeysAndNumericNames(t *testing.T) {
+	got, err := ParseSubscription([]byte(`x-node: &node {type: ss, server: one.invalid, port: 1, cipher: aes-128-gcm, password: 456}
+x-port: &port {port: 2, udp: true}
+x-group: &group {type: select, proxies: [123, Listed]}
+x-rules: &rules {type: http, behavior: domain, interval: 86400}
+proxies:
+  - {<<: *node, name: 123, port: 3}
+  - name: Listed
+    <<: [*port, *node]
+proxy-groups:
+  - {<<: *group, name: 2026}
+rule-providers:
+  ads: {<<: *rules, url: "https://rules.invalid/ads"}
+rules: ["MATCH,2026"]
+x-literal: {"<<": kept}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Nodes) != 2 || len(got.Groups) != 1 {
+		t.Fatalf("wrong layers: %#v", got)
+	}
+	common := Config{"type": "ss", "server": "one.invalid", "cipher": "aes-128-gcm", "password": int64(456)}
+	numeric, listed := maps.Clone(common), maps.Clone(common)
+	numeric["name"], numeric["port"] = "123", int64(3)
+	listed["name"], listed["port"], listed["udp"] = "Listed", int64(2), true
+	for i, want := range []Config{numeric, listed} {
+		if !reflect.DeepEqual(got.Nodes[i].Spec, want) {
+			t.Errorf("proxies[%d] = %#v; want %#v", i, got.Nodes[i].Spec, want)
+		}
+	}
+	if g := got.Groups[0]; g.Name != "2026" || g.Spec["type"] != "select" || !reflect.DeepEqual(g.Members, []string{"123", "Listed"}) {
+		t.Errorf("wrong group: %#v", g)
+	}
+	if p := got.RuleProviders["ads"]; p["behavior"] != "domain" || p["url"] != "https://rules.invalid/ads" || p["<<"] != nil {
+		t.Errorf("wrong provider: %#v", p)
+	}
+	if !reflect.DeepEqual(got.BaseExtra["x-literal"], Config{"<<": "kept"}) {
+		t.Errorf("a quoted key was merged: %#v", got.BaseExtra["x-literal"])
+	}
+
+	for _, bad := range []string{"<<: 1", "<<: [a]", "a: &a {b: 1}\n<<: *a\n<<: *a", "a: &a\n  <<: *a"} {
+		if v, err := DecodeYAML(bad); err == nil {
+			t.Errorf("%q accepted: %#v", bad, v)
+		}
 	}
 }
 

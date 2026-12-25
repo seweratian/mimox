@@ -139,11 +139,12 @@ func parseClashSubscription(doc YAMLMap) (Subscription, error) {
 			return Subscription{}, fmt.Errorf("proxies[%d] is not a mapping", i)
 		}
 		spec := obj.Plain()
-		name, validName := spec["name"].(string)
+		name, validName := clashName(spec["name"])
 		_, validType := spec["type"].(string)
 		if !validName || name == "" || !validType {
 			return Subscription{}, fmt.Errorf("proxies[%d] requires a name and type", i)
 		}
+		spec["name"] = name
 		if names[name] != nil {
 			return Subscription{}, fmt.Errorf("proxies[%d] has a duplicate name", i)
 		}
@@ -160,7 +161,7 @@ func parseClashSubscription(doc YAMLMap) (Subscription, error) {
 		if !ok {
 			return Subscription{}, fmt.Errorf("proxy-groups[%d] is not a mapping", i)
 		}
-		name, ok := obj.Get("name").(string)
+		name, ok := clashName(obj.Get("name"))
 		if !ok {
 			return Subscription{}, fmt.Errorf("proxy-groups[%d] has no name", i)
 		}
@@ -200,6 +201,16 @@ func parseClashSubscription(doc YAMLMap) (Subscription, error) {
 		}
 	}
 	return sub, nil
+}
+
+// clashName is the name of a node or group. Like mihomo, it takes a
+// number written without quotes.
+func clashName(v any) (string, bool) {
+	switch v.(type) {
+	case string, int64, float64:
+		return YAMLText(v), true
+	}
+	return "", false
 }
 
 func subscriptionYAMLList(m YAMLMap, key string) ([]any, error) {

@@ -54,7 +54,7 @@ settings:
   date: 2020-10-30
   flag: yes
   underscore: 1_000
-  <<: {keep: literal}
+  <<: {keep: merged, flag: hidden}
 `}}
 	out, err := applyOverrides(context.Background(), input, items, "", nil)
 	if err != nil {
@@ -65,7 +65,7 @@ settings:
 		"settings": catalog.Config{
 			"nested": []any{"replaced"}, "octal-looking": int64(12), "leading-zero": int64(18),
 			"date": "2020-10-30", "flag": "yes", "underscore": "1_000",
-			"<<": catalog.Config{"keep": "literal"},
+			"keep": "merged",
 		},
 	}
 	if !reflect.DeepEqual(out.Config, want) {
