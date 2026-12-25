@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -212,20 +211,6 @@ func newPreferences(m productSettings) (preferences, error) {
 	return preferences{managed: m, inbounds: in}, nil
 }
 
-// Offer only private IPv4 addresses. An explicit address also works on
-// Android versions where the OS restricts network interface enumeration.
-func lanAddresses() []string {
-	result := []string{}
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if ip, ok := a.(*net.IPNet); ok && ip.IP.To4() != nil && ip.IP.IsPrivate() {
-			result = append(result, ip.IP.String())
-		}
-	}
-	slices.Sort(result)
-	return slices.Compact(result)
-}
-
 func inboundSettings(m productSettings) (session.Inbounds, error) {
 	in := session.Inbounds{Mixed: m.MixedPort}
 	if in.Mixed < 0 || in.Mixed > 65535 {
@@ -245,10 +230,18 @@ func inboundSettings(m productSettings) (session.Inbounds, error) {
 		used[*dest] = true
 	}
 	if m.AllowLan {
-		valid := func(v *string) bool {
-			return v != nil && len(*v) <= 255 && strings.TrimSpace(*v) != "" && strings.IndexFunc(*v, unicode.IsControl) < 0
+		text := func(v *string) string {
+			if v == nil {
+				return ""
+			}
+			return *v
 		}
-		if !valid(m.LanUser) || !valid(m.LanPassword) || strings.Contains(*m.LanUser, ":") {
+		user, password := text(m.LanUser), text(m.LanPassword)
+		valid := func(v string) bool {
+			return len(v) <= 255 && strings.TrimSpace(v) != "" && strings.IndexFunc(v, unicode.IsControl) < 0
+		}
+		// No account shares without one; half an account is a mistake.
+		if user+password != "" && (!valid(user) || !valid(password) || strings.Contains(user, ":")) {
 			return in, errors.New("invalid LAN credentials")
 		}
 		if m.LANAddress != "" {
@@ -257,7 +250,7 @@ func inboundSettings(m productSettings) (session.Inbounds, error) {
 				return in, errors.New("expected private LAN IPv4 address")
 			}
 		}
-		in.Address, in.User, in.Password = m.LANAddress, *m.LanUser, *m.LanPassword
+		in.Address, in.User, in.Password = m.LANAddress, user, password
 	}
 	return in, nil
 }
@@ -293,12 +286,8 @@ func (s *Settings) Plan(ctx context.Context, store *catalog.Store, profileID int
 	if compiled.Error != nil || compiled.PlanID == nil {
 		return session.Candidate{}, session.Because(session.ReasonPlanRejected, errors.New("profile could not produce a usable plan"))
 	}
-	if p.inbounds.User != "" && p.inbounds.Address == "" {
-		ips := lanAddresses()
-		if len(ips) != 1 {
-			return session.Candidate{}, session.Because(session.ReasonLANAddress, errors.New("choose a private IPv4 address for LAN sharing"))
-		}
-		p.inbounds.Address = ips[0]
+	if p.managed.AllowLan {
+		p.inbounds.Address = lanListenAddress(p.inbounds.Address)
 	}
 	return session.Candidate{
 		AutoGroup: compiled.AutoGroup, HonorsBinding: compiled.HonorsBinding, GroupOrder: slices.Clone(compiled.Groups), Inbounds: p.inbounds, PlanID: *compiled.PlanID,

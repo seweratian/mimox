@@ -119,6 +119,7 @@ type ConnectionInfo struct {
 	SourceIP        string   `json:"sourceIP"`
 	SourcePort      string   `json:"sourcePort"`
 	ProcessPath     string   `json:"processPath"`
+	LAN             bool     `json:"lan,omitempty"` // from another device, through LAN sharing
 	Chains          []string `json:"chains"`
 	Rule            string   `json:"rule"`
 	RulePayload     string   `json:"rulePayload"`

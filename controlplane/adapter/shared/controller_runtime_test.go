@@ -51,6 +51,7 @@ func newMockMihomoMux(t *testing.T, secret string) (*http.ServeMux, *sync.Mutex,
 							"sourceIP":        "127.0.0.1",
 							"sourcePort":      "51000",
 							"processPath":     "C:\\app.exe",
+							"inboundName":     "mimox-lan-mixed",
 						},
 						"upload":      -10,
 						"download":    5678,
@@ -151,7 +152,7 @@ func assertControllerRuntime(t *testing.T, c Controller, mu *sync.Mutex, closedI
 		t.Fatalf("connections len = %d, want 1", len(snap.Connections))
 	}
 	conn := snap.Connections[0]
-	if conn.ID != "conn-1" || conn.Host != "example.com" || conn.Upload != 0 || conn.Download != 5678 || conn.Rule != "DOMAIN-SUFFIX" || len(conn.Chains) != 2 {
+	if conn.ID != "conn-1" || conn.Host != "example.com" || !conn.LAN || conn.Upload != 0 || conn.Download != 5678 || conn.Rule != "DOMAIN-SUFFIX" || len(conn.Chains) != 2 {
 		t.Fatalf("unexpected connection: %+v", conn)
 	}
 

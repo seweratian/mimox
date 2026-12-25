@@ -441,7 +441,7 @@ func ProxyPorts(d session.Deployment) []int {
 }
 
 // Keep local system proxy traffic on loopback. LAN clients use separate
-// authenticated TCP listeners on one private interface, never wildcard UDP.
+// TCP listeners on one private interface, never wildcard UDP.
 func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
 	if in.HTTP != 0 {
 		cfg["port"] = in.HTTP
@@ -449,12 +449,17 @@ func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
 	if in.SOCKS != 0 {
 		cfg["socks-port"] = in.SOCKS
 	}
-	if in.Address == "" && in.User == "" && in.Password == "" {
+	if in.Address == "" {
 		return nil
 	}
 	addr, err := netip.ParseAddr(in.Address)
-	if err != nil || !addr.Is4() || !addr.IsPrivate() || in.User == "" || in.Password == "" {
+	if err != nil || !addr.Is4() || !addr.IsPrivate() || (in.User == "") != (in.Password == "") {
 		return errors.New("invalid LAN listener settings")
+	}
+	// An empty list means no account; leaving it out would mean mihomo's own.
+	users := []any{}
+	if in.User != "" {
+		users = append(users, catalog.Config{"username": in.User, "password": in.Password})
 	}
 	listeners, _ := cfg["listeners"].([]any)
 	for _, entry := range []struct {
@@ -464,29 +469,48 @@ func installInbounds(cfg catalog.Config, in session.Inbounds, mixed int) error {
 		if entry.port == 0 {
 			continue
 		}
-		listeners = append(listeners, catalog.Config{"name": "mimox-lan-" + entry.kind, "type": entry.kind, "port": entry.port, "listen": in.Address, "udp": false,
-			"users": []any{catalog.Config{"username": in.User, "password": in.Password}}})
+		listeners = append(listeners, catalog.Config{"name": session.LANInbound + entry.kind, "type": entry.kind, "port": entry.port, "listen": in.Address, "udp": false, "users": users})
 	}
 	cfg["listeners"] = listeners
 	return nil
 }
 
+// LANPresent reports whether d shares on an address this machine has now. A
+// network change takes the address away; that ends the sharing, and must not
+// keep the session, or a rollback to it, from running.
+func LANPresent(ctx context.Context, d session.Deployment) bool {
+	if d.LANAddress == "" {
+		return false
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", net.JoinHostPort(d.LANAddress, "0"))
+	return err == nil && listener.Close() == nil
+}
+
 // CheckLAN checks the requested interface after the old deployment stops.
 // Startup cleanup must not require an old DHCP address to still exist.
 func CheckLAN(ctx context.Context, d session.Deployment) error {
-	if d.LANAddress == "" {
+	if !LANPresent(ctx, d) {
 		return nil
 	}
 	for _, port := range ProxyPorts(d) {
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", net.JoinHostPort(d.LANAddress, strconv.Itoa(port)))
 		if err != nil {
-			return fmt.Errorf("LAN TCP listener %d unavailable: %w", port, err)
+			return session.Because(session.ReasonPortInUse, fmt.Errorf("LAN TCP listener %d unavailable: %w", port, err))
 		}
 		if err := listener.Close(); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// VerifyLAN proves a starting engine listens where d shares. Only a start
+// asks: a running session outlives the network it shares on.
+func VerifyLAN(ctx context.Context, d session.Deployment) error {
+	if !LANPresent(ctx, d) {
+		return nil
+	}
+	return dialPorts(ctx, d.LANAddress, ProxyPorts(d))
 }
 
 // Gateway adds the inbound a router gateway redirects to. The same values

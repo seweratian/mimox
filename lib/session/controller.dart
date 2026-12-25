@@ -12,6 +12,7 @@ import '../platform/daemon_process.dart' show LaunchException;
 import '../platform/host_bridge.dart';
 import '../ui/desktop_visibility.dart';
 import 'catalog_editor.dart';
+import 'lan_follower.dart';
 import 'node_locations.dart';
 import 'node_probes.dart';
 import 'session_telemetry.dart';
@@ -39,6 +40,7 @@ class AppController extends ChangeNotifier {
   late final locations = NodeLocations(this);
   late final editor = CatalogEditor(this);
   late final telemetry = SessionTelemetry(this, telemetryEvery);
+  late final _lan = LanFollower(this);
 
   /// Optional Android host bridge (`mimox/app`). Null on desktop.
   final HostBridge? hostBridge;
@@ -222,6 +224,17 @@ class AppController extends ChangeNotifier {
   /// A deployment runs (or is being repaired): takeover changes act on it.
   bool get live => sessionSnapshot?.active != null;
 
+  /// The running session shares where it should. The automatic address may
+  /// differ while a TUN holds the default route; the running one stays right
+  /// as long as the machine still has it.
+  bool get lanCurrent {
+    final listening = sessionSnapshot?.active?.lanAddress ?? '';
+    return listening.isNotEmpty &&
+        (settings.lanAddress.isEmpty
+            ? settings.lanAddresses.contains(listening)
+            : listening == settings.lanNext);
+  }
+
   Profile? get library => profiles.where((p) => p.isLibrary).firstOrNull;
 
   /// The own node the library runs alone, when [p] is that library.
@@ -378,6 +391,7 @@ class AppController extends ChangeNotifier {
       _refreshing = false;
       changed();
     }
+    await _lan.follow();
   }
 
   String? _transportError;

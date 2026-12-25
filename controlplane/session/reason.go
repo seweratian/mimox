@@ -11,7 +11,6 @@ const (
 	ReasonEngineNotReady = "engine-not-ready"
 	ReasonCheckTimeout   = "check-timeout"
 	ReasonSelectionLost  = "selection-lost"
-	ReasonLANAddress     = "lan-address"
 	ReasonPlanRejected   = "plan-rejected"
 )
 

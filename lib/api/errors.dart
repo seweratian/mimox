@@ -17,7 +17,6 @@ String? _causeText(String reason) {
     'engine-not-ready' => tr('内核未能启动，请检查端口占用和安全软件拦截记录。'),
     'check-timeout' => tr('配置检查超时，请检查地理数据库和远程规则集能否下载。'),
     'selection-lost' => tr('无法恢复节点选择，请检查策略组中是否仍有该节点。'),
-    'lan-address' => tr('请在局域网设置中选择本机的 IPv4 地址。'),
     'plan-rejected' => tr('配置编译失败，请在配置页预览编译结果。'),
     'relay-unsupported' => tr('配置含已移除的 relay 策略组，请在配置菜单中迁移 Relay 并另存为新配置。'),
     'dns-config' => tr('DNS 配置无效，请检查订阅或覆写中的 dns 设置。'),

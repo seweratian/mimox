@@ -200,6 +200,7 @@ class Deployment {
     : id = _string(j['deploymentId']),
       profileId = _counter(j['profileId'], 'profileId'),
       mixedPort = (j['mixedPort'] as num?)?.toInt() ?? 0,
+      lanAddress = _string(j['lanAddress'] ?? ''),
       xrayActive = j['xrayActive'] == true,
       selectionWarnings = [
         for (final w in _list(j['selectionWarnings']))
@@ -209,6 +210,9 @@ class Deployment {
   final String id;
   final String profileId;
   final int mixedPort;
+
+  /// Where other devices connect; empty without LAN sharing.
+  final String lanAddress;
   final bool xrayActive;
 
   /// Saved choices the running engine could not apply, and why.
@@ -446,6 +450,8 @@ class EngineConnection {
     this.destinationIP = '',
     this.destinationPort = '',
     this.processPath = '',
+    this.sourceIP = '',
+    this.lan = false,
     this.chains = const [],
     this.rule = '',
     this.rulePayload = '',
@@ -462,6 +468,8 @@ class EngineConnection {
       destinationIP = _string(j['destinationIP']),
       destinationPort = _string(j['destinationPort']),
       processPath = _string(j['processPath']),
+      sourceIP = _string(j['sourceIP']),
+      lan = j['lan'] == true,
       chains = _list(j['chains']).whereType<String>().toList(),
       rule = _string(j['rule']),
       rulePayload = _string(j['rulePayload']),
@@ -475,7 +483,11 @@ class EngineConnection {
   final String host;
   final String destinationIP;
   final String destinationPort;
+  final String sourceIP;
   final String processPath;
+
+  /// Another device's, through LAN sharing.
+  final bool lan;
   final List<String> chains;
   final String rule;
   final String rulePayload;

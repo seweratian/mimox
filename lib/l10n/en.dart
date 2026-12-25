@@ -47,7 +47,6 @@ const en = <String, String>{
   '服务安装未启动，请检查授权和安装文件。':
       'Could not start installation. Check permissions and installation files.',
   '无法恢复节点选择，请检查策略组中是否仍有该节点。': 'Cannot restore the selection. Check that the node is still in its group.',
-  '请在局域网设置中选择本机的 IPv4 地址。': 'Select a local IPv4 address in LAN settings.',
   '配置编译失败，请在配置页预览编译结果。':
       'Compilation failed. Preview the result on the Profiles page.',
   '内核未能启动，请检查端口占用和安全软件拦截记录。': 'Engine startup failed. Check for port conflicts and security software alerts.',
@@ -1111,7 +1110,6 @@ const en = <String, String>{
   "默认（{0}）": "Default ({0})",
   "留空 = 默认": "Empty = default",
   "每行一个，留空 = 默认": "One per line, empty = default",
-  "局域网认证": "LAN authentication",
   "已保存": "Saved",
   "总是使用下面的 DNS": "Always use the DNS below",
   "订阅自带的 DNS 设置会被替换": "The subscription's own DNS settings are replaced",
@@ -1324,9 +1322,6 @@ const en = <String, String>{
   '已移入节点库': 'Moved to the node library',
   '1 到 65535，不能与其他端口重复，留空关闭': '1–65535, unique. Leave blank to disable.',
   '端口不能重复': 'This port is already configured',
-  '局域网 IPv4 地址': 'LAN IPv4 address',
-  '请输入本机的私有 IPv4 地址': 'Enter a private IPv4 address of this device',
-  '仅在可信网络开启，局域网 TCP 连接必须认证': 'Use only on trusted networks. LAN TCP connections require authentication.',
   '不能为空或超过 255 字节': 'Required, up to 255 bytes',
   '用户名不能包含冒号': 'Usernames cannot contain a colon',
   '应用失败，请断开连接并检查监听地址和端口':
@@ -1653,4 +1648,41 @@ const en = <String, String>{
   '在订阅内容之上做你自己的修改，比如加一条规则或改一个策略组。订阅更新后，你的修改仍然保留。\n\n按从上到下的顺序执行，适合熟悉 Clash 配置的用户。': 'Your own changes on top of the subscription, such as an extra rule or a changed group. They stay after the subscription updates.\n\nThey run from top to bottom. For people who know Clash configs.',
   '下载最新的 IP 归属和网站分类数据，GEOIP 和 GEOSITE 规则靠它们判断。\n\n新网站没有按预期分流时可以更新一次。': 'Downloads the latest data on where IPs belong and which category sites are in. GEOIP and GEOSITE rules use it.\n\nUpdate when a new site is not routed as expected.',
   'mihomo 是主内核，负责规则、DNS 和大部分协议。Xray 是辅助内核，只负责连接分配给它的节点。\n\n需要哪个内核由每个节点决定，可以在节点详情里更改。': 'mihomo is the main engine: rules, DNS and most protocols. Xray is a helper that only connects the nodes given to it.\n\nEach node decides which one it uses; change it in the node details.',
+  '同一网络的其他设备可以使用本机代理，仅在可信网络开启': 'Other devices on this network can use this proxy. Use only on trusted networks.',
+  '更多设置': 'More settings',
+  '已设置密码': 'Password set',
+  '未设置密码': 'No password',
+  '没有可用的局域网地址': 'No LAN address available',
+  '连接后可用': 'Available once connected',
+  '请先连接 Wi-Fi 或有线网络': 'Connect to Wi-Fi or a wired network first',
+  '本机地址：{0}': 'This device: {0}',
+  '选定的地址 {0} 已失效，请在“更多设置”里改为自动选择':
+      'The chosen address {0} is gone. Pick Automatic in More settings',
+  '怎么填写': 'How to enter it',
+  '先让对方连上同一个 Wi-Fi 或本机热点，再填写：':
+      "Join the same Wi-Fi or this device's hotspot first, then enter:",
+  '安卓': 'Android',
+  '设置 → WLAN → 当前网络的详情 → 代理 → 手动\n主机名 {0}，端口 {1}': 'Settings → Wi-Fi → current network details → Proxy → Manual\nHost name {0}, port {1}',
+  '设置 → 无线局域网 → 当前网络旁的 ⓘ → 配置代理 → 手动\n服务器 {0}，端口 {1}': 'Settings → Wi-Fi → ⓘ next to the current network → Configure Proxy → Manual\nServer {0}, port {1}',
+  '电视、游戏机、电脑': 'TVs, consoles and computers',
+  '在网络设置里找到“代理”，填写同样的地址和端口':
+      'Find Proxy in the network settings and enter the same address and port',
+  '需要登录时，填写“更多设置”里的用户名和密码。':
+      'If asked to sign in, use the user name and password from More settings.',
+  '游戏和语音通话可能不走代理。': 'Games and voice calls may bypass the proxy.',
+  '不用时请把代理改回“无”或“关闭”，否则可能无法上网。': 'Set the proxy back to None or Off when done, or the device may lose internet access.',
+  '在其他设备的 Wi-Fi 代理里填写这个地址和端口':
+      'Enter this address and port as the Wi-Fi proxy on the other device',
+  '连不上时，请在 Windows 防火墙中允许 MimoX':
+      'If it cannot connect, allow MimoX in Windows Firewall',
+  '地址': 'address',
+  '暂无设备连接': 'No devices connected',
+  '{0} 台设备正在使用': 'Devices in use: {0}',
+  '{0} 个连接': '{0} connections',
+  '局域网连接': 'LAN connections',
+  '本机地址': 'Address of this device',
+  '自动选择（推荐）': 'Automatic (recommended)',
+  '需要密码': 'Require a password',
+  '部分电视和游戏机不支持密码': 'Some TVs and consoles do not support one',
+  '留空保留原密码': 'Leave blank to keep the current one',
 };

@@ -152,7 +152,9 @@ func settingsView(w http.ResponseWriter, settings productSettings) {
 		return
 	}
 	delete(fields, "lanPassword")
-	fields["lanAddresses"], _ = json.Marshal(lanAddresses())
+	all, auto := lanAddresses()
+	fields["lanAddresses"], _ = json.Marshal(all)
+	fields["lanAutoAddress"], _ = json.Marshal(auto)
 	fields["hasLanPassword"] = json.RawMessage("false")
 	if settings.LanPassword != nil && *settings.LanPassword != "" {
 		fields["hasLanPassword"] = json.RawMessage("true")

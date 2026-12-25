@@ -51,6 +51,9 @@ type Payload struct {
 	Privileged *PrivilegedChoice `json:"privileged,omitempty"`
 }
 
+// LANInbound starts the name of every listener other devices connect to.
+const LANInbound = "mimox-lan-"
+
 // Inbounds come only from validated app settings, never from profile YAML.
 type Inbounds struct {
 	Mixed, HTTP, SOCKS      int
@@ -195,7 +198,8 @@ type DeploymentView struct {
 	AutoGroup         string             `json:"-"`
 	HonorsBinding     bool               `json:"-"`
 	MixedPort         int                `json:"mixedPort"`
-	Selections        map[string]string  `json:"selections"` // group -> member
+	LANAddress        string             `json:"lanAddress,omitempty"` // where other devices connect
+	Selections        map[string]string  `json:"selections"`           // group -> member
 	SelectionWarnings []SelectionWarning `json:"selectionWarnings,omitempty"`
 }
 
