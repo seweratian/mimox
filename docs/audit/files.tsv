@@ -241,7 +241,7 @@ controlplane/cmd/mimoxd/hangup_windows.go	fced51b039031a3366bb0eddd1dcebdf7eb3d4
 controlplane/cmd/mimoxd/main.go	04aaa9667192e1995ac7f6222a88c3400b0b5f04	2026-12-25	read
 controlplane/cmd/mimoxd/reconnect.go	9ca14f4c75bae2388d22b6d66058e9a99daeda18	2026-12-25	read
 controlplane/compiler/chain_dns.go	4360fd8f6a15300d5fe55056f0cf500cb86802a4	2026-12-24	read
-controlplane/compiler/compiler.go	8bf62238228d4f92e80a2f4586f69031696bb67e	2026-12-25	read
+controlplane/compiler/compiler.go	a9349219e1dd7fc89f7fa2bd3259aa0f5b2d33c2	2026-12-25	read
 controlplane/compiler/dns.go	8b31915f10e67432006faa91fe646a0e70cc261b	2026-12-24	read
 controlplane/compiler/exitpath.go	c7b10a2ef303be86d881182af8665e9c7a0866dd	2026-12-24	read
 controlplane/compiler/finalize.go	82f4237ea63e45721c43cb9996a570a690528389	2026-12-24	read

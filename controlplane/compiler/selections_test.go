@@ -138,9 +138,8 @@ func TestRuntimeProxyKeepsItsProvider(t *testing.T) {
 	}
 }
 
-// T12a/T12b: with no primary group saved, the target of the first top-level
-// MATCH rule, or the group it shares with others, is shown as automatic when
-// it is a select group;
+// T12a/T12b: with no primary group saved, the direct target of the first
+// top-level MATCH rule is shown as automatic when it is a select group;
 // DIRECT, an automatic group, a missing group or no MATCH leave it unset;
 // a saved group that is gone stays missing and is never replaced.
 func TestPrimaryGroupFromTheFirstMatch(t *testing.T) {
@@ -173,32 +172,6 @@ func TestPrimaryGroupFromTheFirstMatch(t *testing.T) {
 				t.Fatalf("primary = %q (%q), want %q (%q)", r.PrimaryGroup, r.PrimaryGroupStatus, tc.group, tc.status)
 			}
 		})
-	}
-	// Each service, and the group MATCH names, starts on one shared group:
-	// that is the one to control. A group only MATCH's own starts on is not.
-	direct, hub, fallthru, hk := "DIRECT", "Hub", "Final", int64(1)
-	node, shared := catalog.Member{Node: &hk}, catalog.Member{Group: &hub}
-	selector := func(name string, members ...catalog.Member) catalog.Group {
-		return catalog.Group{Name: name, Spec: catalog.Config{"type": "select"}, Members: members}
-	}
-	for _, tc := range []struct {
-		name   string
-		groups []catalog.Group
-		rules  []string
-		want   string
-	}{
-		{"services share a group", []catalog.Group{selector("Google", shared, node), selector("Chat", shared, node)}, []string{"DOMAIN,g.invalid,Google", "DOMAIN,c.invalid,Chat"}, hub},
-		{"a rule names the shared group", nil, []string{"DOMAIN,g.invalid,Hub"}, hub},
-		{"only MATCH starts there", nil, []string{"DOMAIN,g.invalid,DIRECT"}, fallthru},
-		{"rules prefer the MATCH group", []catalog.Group{selector("Google", shared)}, []string{"DOMAIN,a.invalid,Final", "DOMAIN,b.invalid,Final"}, fallthru},
-	} {
-		snap := selectionSnapshot(nil)
-		snap.Layers.Groups = append(tc.groups, selector(hub, catalog.Member{Builtin: &direct}, node), selector(fallthru, shared, node))
-		snap.Layers.Rules = append(tc.rules, "MATCH,"+fallthru)
-		r, err := Compile(t.Context(), snap, Options{})
-		if err != nil || r.Error != nil || r.PrimaryGroup != tc.want || r.AutoGroup != tc.want || r.PrimaryGroupStatus != PrimaryGroupAuto {
-			t.Errorf("%s: %v %v %q (%q), want %q", tc.name, err, r.Error, r.PrimaryGroup, r.PrimaryGroupStatus, tc.want)
-		}
 	}
 	// An override that changes the first MATCH decides.
 	snap := selectionSnapshot(nil)
