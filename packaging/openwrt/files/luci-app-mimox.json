@@ -12,7 +12,7 @@
 		"description": "Import and refresh MimoX profiles, connect, switch, select proxies and change the gateway takeover",
 		"write": {
 			"ubus": {
-				"mimox": [ "import", "refresh", "start", "switch", "stop", "select", "gateway", "gateway_repair" ]
+				"mimox": [ "import", "refresh", "start", "switch", "stop", "select", "primary", "gateway", "gateway_repair" ]
 			}
 		}
 	},

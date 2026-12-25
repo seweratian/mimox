@@ -267,7 +267,7 @@ class _CurrentNode extends StatelessWidget {
     final canPick = c.canOpenHomePicker;
     final heading = c.runMode == 'global'
         ? tr('全局出口（GLOBAL）')
-        : c.showsHomeGroup && !c.isDirect
+        : c.showsHomeGroup && !c.isDirect && c.primaryGroup != null
         ? tr('这个分组的节点')
         : tr('当前节点');
     final primaryTag =
@@ -348,7 +348,7 @@ class _CurrentNode extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  count > 0 ? tr('{0} 节点', [count]) : tr('绑定主组'),
+                  count > 0 ? tr('{0} 节点', [count]) : tr('选择分组'),
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.82),
                     fontSize: 11.5,
@@ -441,7 +441,7 @@ class _RegionChips extends StatelessWidget {
           ? Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                c.running ? tr('默认出口组里没有节点') : tr('连接后，节点会按地区出现在地球上'),
+                _noRegions(c),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: m.muted, fontSize: 13),
@@ -610,10 +610,7 @@ class EarthSidePanel extends StatelessWidget {
           if (regions.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                c.running ? tr('默认出口组里没有节点') : tr('连接后，节点会按地区出现在地球上'),
-                style: TextStyle(color: m.muted),
-              ),
+              child: Text(_noRegions(c), style: TextStyle(color: m.muted)),
             ),
           for (final r in regions)
             Padding(
@@ -789,3 +786,10 @@ class RegionSheet extends StatelessWidget {
     },
   );
 }
+
+/// Why the globe marks no region.
+String _noRegions(AppController c) => c.showsHomeGroup && c.primaryGroup == null
+    ? tr('选好分组后，节点会按地区出现在地球上')
+    : c.running
+    ? tr('这个分组里没有节点')
+    : tr('连接后，节点会按地区出现在地球上');

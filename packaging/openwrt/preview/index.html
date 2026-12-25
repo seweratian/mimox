@@ -6,7 +6,7 @@ Serve the repository root over HTTP and open
 page: status (the simple page) | panel; theme: bootstrap | argon;
 mode: light | dark;
 state: idle | active | gateway | remote | error | noremote | readonly | empty |
-offline | many (600 nodes) | hostile (HTML in names). Run router.down = false in the console to bring the service back;
+offline | unbound (no group chosen) | many (600 nodes) | hostile (HTML in names). Run router.down = false in the console to bring the service back;
 bar=0 hides the preview bar.
 The real files (files/luci-*.js) run against a mocked rpc / ui / poll layer
 with sample data, and window.previewCalls lists every rpc call; the theme stylesheets come from the upstream repos.
@@ -165,20 +165,19 @@ if (S === 'many' || S === 'hostile') {
 	];
 }
 groups.nodes.forEach(function(n, i) { n.id = String(i + 11); });
-groups.primary = groups.policyGroups[0].name;
+var picked = S === 'unbound' ? undefined : groups.policyGroups[0].name;
+groups.primary = picked;
 var exits = { '🇯🇵 Tokyo 02': { country: 'JP', city: 'Tokyo', lat: 35.68, lon: 139.69, exitIp: '203.0.113.7' },
 	'🇸🇬 Singapore 01': { country: 'SG', exitIp: '203.0.113.8' }, '🇺🇸 Los Angeles': { country: 'US', city: 'Los Angeles', lat: 34.05, lon: -118.24, exitIp: '203.0.113.9' } };
 var nodePlaces = {}, alone = null, own = [ { id: '31', name: 'My VPS' }, { id: '32', name: 'Home server', remark: '家里的服务器' } ];
 function nodeOf(id) { return groups.nodes.filter(function(n) { return n.id === id; })[0]; }
-groups.primaryGroup = groups.policyGroups[0].name;
-groups.primaryGroupStatus = 'auto';
 var tokens = S === 'remote' ? [
 	{ id: 't1', name: 'Pixel 9', role: 'admin', createdAt: '2026-12-02T09:14:00Z' },
 	{ id: 't2', name: 'Living-room laptop', role: 'operator', createdAt: '2026-12-10T20:41:00Z' },
 	{ id: 't3', name: 'Dad\'s phone', role: 'readonly', createdAt: '2026-12-17T08:03:00Z' }
 ] : [];
 var delays = { '🇭🇰 Hong Kong 01': 62, '🇯🇵 Tokyo 02': 238, '🇸🇬 Singapore 01': 512, '🇺🇸 Los Angeles': -1, 'Auto': 240 };
-var write = acl.readonly ? [] : [ 'import', 'refresh', 'start', 'switch', 'stop', 'select', 'gateway', 'gateway_repair',
+var write = acl.readonly ? [] : [ 'import', 'refresh', 'start', 'switch', 'stop', 'select', 'primary', 'gateway', 'gateway_repair',
 	'settings', 'settings_set', 'detail', 'groups', 'archive', 'delay', 'solo', 'place', 'locate', 'try_xray', 'backup_prepare', 'backup_export', 'backup_import' ];
 if (acl.remote) write = write.concat([ 'remote_status', 'remote_tokens', 'remote_pair', 'remote_revoke' ]);
 var imported = [];
@@ -194,15 +193,15 @@ function handle(method, args) {
 	switch (method) {
 	case 'inspect': return ok(inspect());
 	case 'profiles': return ok(S === 'empty' ? imported : [
-		{ id: '1', name: 'Home subscription', nodeCount: 48, lastUpdatedAt: '1765972800000', lastError: '',
+		{ id: '1', name: 'Home subscription', primaryGroup: picked, nodeCount: 48, lastUpdatedAt: '1765972800000', lastError: '',
 			infoUpload: '8589934592', infoDownload: '64424509440', infoTotal: '214748364800', infoExpire: '1798675200' },
 		{ id: '2', name: S === 'hostile' ? '<u>Travel</u>' : 'Travel (Clash YAML)', nodeCount: groups.nodes.length, lastUpdatedAt: '0',
 			lastError: S === 'hostile' ? '<b>HTTP 500</b>' : '', infoTotal: '0', infoExpire: '0' },
 		{ id: '3', name: 'Node library', kind: 'library', nodeCount: '2', soloNode: alone } ]);
 	case 'proxies':
 		if (S === 'error') return fail('mimoxctl: RuntimeQueryFailed: the controller gave no answer <b>untrusted</b>');
-		// Live answers name no primary group and end with GLOBAL.
-		return ok({ deploymentId: 'dep-' + router.profile, groups: groups.policyGroups.concat({ name: 'GLOBAL', type: 'Selector',
+		// Live answers end with GLOBAL.
+		return ok({ deploymentId: 'dep-' + router.profile, primary: picked, groups: groups.policyGroups.concat({ name: 'GLOBAL', type: 'Selector',
 			current: 'DIRECT', options: [ 'DIRECT', 'REJECT' ].concat(groups.nodes.map(function(n) { return n.name; })) }) });
 	case 'traffic':
 		if (router.status === 'Idle') return fail('mimoxctl: SessionInactive: no active session');
@@ -239,6 +238,7 @@ function handle(method, args) {
 		});
 	case 'try_xray': return ok({ switched: true, delayMs: 88 });
 	case 'select': groups.policyGroups.forEach(function(g) { if (g.name === args[1]) g.current = args[2]; }); return ok({});
+	case 'primary': groups.primary = picked = args[1]; return ok({});
 	case 'start': case 'switch': router.status = 'Active'; router.profile = args[0]; return ok({});
 	case 'stop': router.status = 'Idle'; router.gateway = false; return ok({});
 	case 'gateway': router.gateway = args[0]; return ok({});

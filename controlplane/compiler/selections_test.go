@@ -138,32 +138,30 @@ func TestRuntimeProxyKeepsItsProvider(t *testing.T) {
 	}
 }
 
-// T12a/T12b: with no primary group saved, the direct target of the first
-// top-level MATCH rule is shown as automatic when it is a select group;
-// DIRECT, an automatic group, a missing group or no MATCH leave it unset;
-// a saved group that is gone stays missing and is never replaced.
-func TestPrimaryGroupFromTheFirstMatch(t *testing.T) {
-	gone := "Gone"
+// T12a/T12b: with no primary group saved, none of several select groups is
+// shown as chosen, not even the target of MATCH, and the only one is; a
+// saved group that is gone stays missing and is never replaced.
+func TestPrimaryGroupIsTheUsersChoice(t *testing.T) {
+	gone, sub := "Gone", "Sub"
 	for _, tc := range []struct {
 		name   string
 		saved  *string
-		rules  []string
+		drop   string // an override that leaves one select group
 		group  string
 		status string
 	}{
-		{"select target", nil, []string{"MATCH,Main"}, "Main", PrimaryGroupAuto},
-		{"lowercase match", nil, []string{" match , Main "}, "Main", PrimaryGroupAuto},
-		{"DIRECT", nil, []string{"MATCH,DIRECT"}, "", PrimaryGroupUnset},
-		{"url-test target", nil, []string{"MATCH,Auto"}, "", PrimaryGroupUnset},
-		{"missing target", nil, []string{"MATCH,Nowhere"}, "", PrimaryGroupUnset},
-		{"no MATCH", nil, []string{"DOMAIN,example.invalid,Main"}, "", PrimaryGroupUnset},
-		{"only the first MATCH", nil, []string{"MATCH,DIRECT", "MATCH,Main"}, "", PrimaryGroupUnset},
-		{"saved and deleted", &gone, []string{"MATCH,Main"}, "Gone", PrimaryGroupMissing},
+		{"several", nil, "", "", PrimaryGroupUnset},
+		{"saved", &sub, "", "Sub", PrimaryGroupBound},
+		{"saved and deleted", &gone, "", "Gone", PrimaryGroupMissing},
+		{"only one", nil, "proxy-groups:\n  - {name: Only, type: select, proxies: [DIRECT]}\nrules:\n  - MATCH,DIRECT\n", "Only", PrimaryGroupAuto},
+		{"none", nil, "proxy-groups: []\nrules:\n  - MATCH,DIRECT\n", "", PrimaryGroupUnset},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := selectionSnapshot(nil)
 			snap.Profile.PrimaryGroup = tc.saved
-			snap.Layers.Rules = tc.rules
+			if tc.drop != "" {
+				snap.Overrides = []catalog.Override{{ID: 1, Kind: "yaml_merge", Content: tc.drop}}
+			}
 			r, err := Compile(t.Context(), snap, Options{})
 			if err != nil || r.Error != nil {
 				t.Fatalf("compile: %v %v", err, r.Error)
@@ -172,12 +170,5 @@ func TestPrimaryGroupFromTheFirstMatch(t *testing.T) {
 				t.Fatalf("primary = %q (%q), want %q (%q)", r.PrimaryGroup, r.PrimaryGroupStatus, tc.group, tc.status)
 			}
 		})
-	}
-	// An override that changes the first MATCH decides.
-	snap := selectionSnapshot(nil)
-	snap.Overrides = []catalog.Override{{ID: 1, Kind: "yaml_merge", Content: "rules:\n  - MATCH,Sub\n"}}
-	r, err := Compile(t.Context(), snap, Options{})
-	if err != nil || r.Error != nil || r.PrimaryGroup != "Sub" || r.PrimaryGroupStatus != PrimaryGroupAuto {
-		t.Fatalf("overridden MATCH: %v %v %q (%q)", err, r.Error, r.PrimaryGroup, r.PrimaryGroupStatus)
 	}
 }

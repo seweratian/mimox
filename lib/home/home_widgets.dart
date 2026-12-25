@@ -202,7 +202,8 @@ class ModeSwitch extends StatelessWidget {
   }
 }
 
-/// The group whose nodes the home page shows; tap to show another one.
+/// The group whose nodes the home page shows, or a call to choose one; tap
+/// to choose.
 /// [dense] is one line.
 class GroupTile extends StatelessWidget {
   const GroupTile(this.c, {super.key, this.dense = false});
@@ -213,10 +214,14 @@ class GroupTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = Mimo.of(context);
     final name = Text(
-      c.primaryGroup!.name,
+      c.primaryGroup?.name ?? tr('请选择分组'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: dense ? 13 : 16, fontWeight: FontWeight.w700),
+      style: TextStyle(
+        fontSize: dense ? 13 : 16,
+        fontWeight: FontWeight.w700,
+        color: c.primaryGroup == null ? m.fair : null,
+      ),
     );
     final label = Text(
       tr('分组'),
@@ -281,11 +286,11 @@ class ExitTile extends StatelessWidget {
         ? tr('全局出口（GLOBAL）')
         : c.isDirect
         ? tr('当前出口')
+        : g == null
+        ? tr('当前节点')
         : c.showsHomeGroup
         ? tr('这个分组的节点')
-        : g != null
-        ? '${tr('当前出口')} · ${g.name}'
-        : tr('首页控制组');
+        : '${tr('当前出口')} · ${g.name}';
     final node = Panel(
       onTap: c.canOpenHomePicker ? () => showNodePicker(context, c) : null,
       child: Row(

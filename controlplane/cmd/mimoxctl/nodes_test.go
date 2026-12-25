@@ -37,6 +37,7 @@ func TestCLINodeCommands(t *testing.T) {
 
 	var out bytes.Buffer
 	for command, want := range map[string]string{
+		"profile primary 3 Main":          `POST /v1/profiles/update {"primaryGroup":"Main","profileId":"3"}`,
 		"profile solo 3 7":                `POST /v1/profiles/update {"profileId":"3","soloNode":"7"}`,
 		"profile solo 3 off":              `POST /v1/profiles/update {"profileId":"3","soloNode":null}`,
 		"node place 7 auto":               `POST /v1/nodes/place {"nodeId":"7","place":null}`,
@@ -45,6 +46,7 @@ func TestCLINodeCommands(t *testing.T) {
 		"node locate 3 7":                 `POST /v1/nodes/location {"mode":"exit","nodeId":"7","profileId":"3","refresh":false}`,
 		"node locate 3 7 --refresh":       `POST /v1/nodes/location {"mode":"exit","nodeId":"7","profileId":"3","refresh":true}`,
 		"node try-xray 3 7":               `POST /v1/nodes/try-xray {"nodeId":"7","profileId":"3"}`,
+		"profile primary 3":               "",
 		"profile solo 3":                  "",
 		"profile solo 3 0":                "",
 		"node place 7 JP Tokyo":           "",

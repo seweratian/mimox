@@ -47,6 +47,7 @@ var commands = []command{
 	{"profile detail", "PROFILE_ID", 1, cli.profileDetail},
 	{"profile delete", "PROFILE_ID", 1, postProfile("/v1/profiles/delete")},
 	{"profile refresh", "PROFILE_ID", 1, postProfile("/v1/profiles/refresh")},
+	{"profile primary", "PROFILE_ID GROUP", 2, cli.primary},
 	{"profile solo", "PROFILE_ID NODE_ID|off", 2, cli.solo},
 	{"node archive", "NODE_ID", 1, postNode("/v1/nodes/archive")},
 	{"node cleanup", "PROFILE_ID", 1, postProfile("/v1/nodes/cleanup")},

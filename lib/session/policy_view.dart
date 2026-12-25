@@ -38,8 +38,7 @@ extension PolicyView on AppController {
   }
 
   /// Primary group status for non-GLOBAL modes: `"bound"`, `"auto"` (none
-  /// bound; the target of the first MATCH rule), `"unset"`, `"missing"` or
-  /// `"invalid_type"`.
+  /// bound and nothing to choose), `"unset"`, `"missing"` or `"invalid_type"`.
   String get primaryGroupStatus {
     final byName = _groupsByName;
     if (policy != null) {
@@ -68,8 +67,8 @@ extension PolicyView on AppController {
   /// The group controlled by the home page:
   /// - In `global` mode: the real Mihomo `GLOBAL` group (never confused with primary_group).
   /// - In `rule`/`direct` mode: the bound Selector group (or built-in library
-  ///   template primary group), or the automatic MATCH target. Returns null
-  ///   when unset, missing, or invalid_type.
+  ///   template primary group), or the only one there is. Returns null when
+  ///   unset, missing, or invalid_type: none is shown until the user chooses.
   /// Of a running deployment the daemon says which it is; a 3.0.x one does
   /// not, and it is worked out here as for a preview.
   ProxyGroup? get primaryGroup {
@@ -105,7 +104,6 @@ extension PolicyView on AppController {
   /// come with the subscription's groups and show it.
   bool get showsHomeGroup =>
       runMode == 'rule' &&
-      primaryGroup != null &&
       !(primaryGroupStatus == 'bound' &&
           (currentProfile?.primaryGroup ?? '').isEmpty) &&
       selectablePrimaryGroups.length > 1;
@@ -240,9 +238,7 @@ extension PolicyView on AppController {
           final count = _previewNodes.length;
           return count == 0 ? tr('连接后显示') : tr('{0} 个节点', [count]);
         }
-        return selectablePrimaryGroups.isNotEmpty
-            ? tr('点击绑定首页控制组')
-            : tr('未绑定首页控制组');
+        return selectablePrimaryGroups.isNotEmpty ? tr('还没选分组') : tr('没有可选的分组');
       default:
         if (running) return '-';
         final count = homeMembers.length;

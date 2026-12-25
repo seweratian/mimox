@@ -84,6 +84,22 @@ func TestSoloNodeRunsAloneOnItsOwnRules(t *testing.T) {
 			t.Fatalf("rules = %v", r.Rules)
 		}
 	}
+	// With no group chosen, the node still runs in the one MATCH names, and the
+	// whole library waits for the user.
+	snap.Profile.PrimaryGroup = nil
+	other := snap.LenderLayers.Groups[0]
+	other.Name = "Other"
+	snap.LenderLayers.Groups = append(snap.LenderLayers.Groups, other)
+	for _, tc := range []struct {
+		solo                    *int64
+		primary, status, member string
+	}{{solo, "Main", PrimaryGroupAuto, "JP"}, {nil, "", PrimaryGroupUnset, "DIRECT"}} {
+		snap.Profile.SoloNode = tc.solo
+		r, err := Compile(t.Context(), snap, Options{SoloRules: SoloRulesLibrary})
+		if err != nil || r.Error != nil || r.PrimaryGroup != tc.primary || r.PrimaryGroupStatus != tc.status || r.AutoGroup != tc.primary || r.Selections["Main"].Member != tc.member {
+			t.Fatalf("%+v: %v %v, primary %q (%s), choices %+v", tc, err, r.Error, r.PrimaryGroup, r.PrimaryGroupStatus, r.Selections)
+		}
+	}
 }
 
 // Global mode must not connect and proxy nothing: with no choice of the

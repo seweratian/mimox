@@ -567,7 +567,7 @@ void main() {
       await tester.tap(find.byKey(const Key('open-missing')));
       await tester.pumpAndSettle();
 
-      expect(find.text('原首页控制组「已删除主组」在当前配置中不存在，请重新选择或恢复自动。'), findsOneWidget);
+      expect(find.text('原来的分组「已删除主组」在当前配置中不存在，请重新选择。'), findsOneWidget);
       expect(find.byKey(const Key('clear-primary-group')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('clear-primary-group')));
@@ -587,10 +587,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('open-missing')));
       await tester.pumpAndSettle();
-      expect(
-        find.text('原首页控制组「日本自动」已不再是手动选择组（Selector），请重新选择。'),
-        findsOneWidget,
-      );
+      expect(find.text('原来的分组「日本自动」已不能手动选择，请重新选择。'), findsOneWidget);
     },
   );
 
@@ -697,6 +694,22 @@ void main() {
     api.previewStatus = 'auto';
     await c.loadPolicy();
     expect(c.showsHomeGroup, isTrue);
+
+    // Until the user chooses one, no group is shown as chosen.
+    api
+      ..previewPrimaryGroup = ''
+      ..previewStatus = 'unset';
+    await c.run(c.loadPolicy);
+    await tester.pumpAndSettle();
+    expect(c.primaryGroup, isNull);
+    expect(inGroup('请选择分组'), findsOneWidget);
+    expect(find.text('还没选分组'), findsOneWidget);
+    await tester.tap(find.text('还没选分组'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('primary-group-picker')), findsOneWidget);
+    expect(find.byIcon(Icons.radio_button_checked_rounded), findsNothing);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
 
     // Global mode has one group of its own.
     c.settings = c.settings.patched({'mode': 'global'});

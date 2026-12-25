@@ -63,8 +63,8 @@ const defaultTemplate = "template:bypass_cn"
 // PrimaryGroupStatus values reported by Compile.
 const (
 	PrimaryGroupBound = "bound"
-	// PrimaryGroupAuto is a profile that names no primary group, shown on
-	// the first MATCH rule's own target, a Selector, until the user binds one.
+	// PrimaryGroupAuto is a group the profile does not name but that leaves
+	// nothing to choose: its only Selector, or the one a lone node runs in.
 	PrimaryGroupAuto        = "auto"
 	PrimaryGroupUnset       = "unset"
 	PrimaryGroupMissing     = "missing"
@@ -220,9 +220,9 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 	r.Nodes = slices.DeleteFunc(objectNames(bound["proxies"]), func(name string) bool { return g.fronts[name] })
 	r.Groups = objectNames(bound["proxy-groups"])
 	r.Rules = stringsOf(bound["rules"])
-	r.AutoGroup, _ = resolvePrimaryGroup(nil, in.template, r.Config)
+	r.AutoGroup, _ = resolvePrimaryGroup(nil, in.template, solo != nil, r.Config)
 	r.HonorsBinding = !ownRules
-	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.template, r.Config)
+	r.PrimaryGroup, r.PrimaryGroupStatus = resolvePrimaryGroup(snapshot.Profile.PrimaryGroup, in.template, solo != nil, r.Config)
 	g.resolveSelections(snapshot.Selections)
 	r.defaultGlobal()
 	if solo != nil {
@@ -253,17 +253,21 @@ func (r Result) ControlGroup() string {
 // strictly against the final post-override configuration. A saved group is
 // bound only while it is a Selector, and is never swapped for another: a
 // missing or retyped one stays as the user left it. With none saved, a
-// built-in template is bound to its own entry group; for other rules, the
-// target of the first top-level MATCH rule, the rule mihomo falls through
-// to, is shown as automatic when it is a Selector. Nothing deeper is
-// searched and nothing else is guessed.
-func resolvePrimaryGroup(saved *string, template bool, cfg catalog.Config) (string, string) {
+// built-in template is bound to its own entry group, and a profile's only
+// Selector is automatic. Between several the user chooses: until then there
+// is none, as any of them would look chosen. For a lone node the user did
+// choose, and it runs in the Selector the first top-level MATCH rule names.
+func resolvePrimaryGroup(saved *string, template, lone bool, cfg catalog.Config) (string, string) {
 	groupTypes := map[string]string{}
+	var selectors []string
 	for _, raw := range listOf(cfg["proxy-groups"]) {
 		group := asMap(raw)
 		name := text(group["name"])
 		if name != "" {
 			groupTypes[name] = strings.ToLower(strings.TrimSpace(text(group["type"])))
+			if groupTypes[name] == "select" {
+				selectors = append(selectors, name)
+			}
 		}
 	}
 	if saved != nil && strings.TrimSpace(*saved) != "" {
@@ -280,7 +284,10 @@ func resolvePrimaryGroup(saved *string, template bool, cfg catalog.Config) (stri
 	if template && groupTypes[policy.TemplatePrimaryGroup] == "select" {
 		return policy.TemplatePrimaryGroup, PrimaryGroupBound
 	}
-	if target := matchTarget(stringsOf(cfg["rules"])); groupTypes[target] == "select" {
+	if len(selectors) == 1 {
+		return selectors[0], PrimaryGroupAuto
+	}
+	if target := matchTarget(stringsOf(cfg["rules"])); lone && groupTypes[target] == "select" {
 		return target, PrimaryGroupAuto
 	}
 	return "", PrimaryGroupUnset

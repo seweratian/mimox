@@ -27,6 +27,15 @@ func (c cli) solo(ctx context.Context, args []string) error {
 	return c.show(ctx, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": id, "soloNode": node})
 }
 
+// primary makes a group the one the home page controls.
+func (c cli) primary(ctx context.Context, args []string) error {
+	id, err := profileID(args[0])
+	if err != nil {
+		return err
+	}
+	return c.show(ctx, http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": id, "primaryGroup": args[1]})
+}
+
 // place puts a node on the map by hand, or leaves it to MimoX again. The
 // daemon checks the place.
 func (c cli) place(ctx context.Context, args []string) error {
