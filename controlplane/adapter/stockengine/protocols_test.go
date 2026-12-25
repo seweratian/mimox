@@ -167,8 +167,8 @@ func startProtocolServer(t *testing.T, xray string, s protocolSample, target str
 		inbound[key] = value
 	}
 	config, err := json.Marshal(catalog.Config{
-		"log":       catalog.Config{"loglevel": "info"},
-		"inbounds":  []any{inbound},
+		"log":      catalog.Config{"loglevel": "info"},
+		"inbounds": []any{inbound},
 		// Xray keeps a server's clients out of private networks by default; the
 		// target is one.
 		"outbounds": []any{catalog.Config{"protocol": "freedom", "settings": catalog.Config{"redirect": target, "finalRules": []any{catalog.Config{"action": "allow"}}}}},
