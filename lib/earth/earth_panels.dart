@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import '../home/home_widgets.dart';
+import '../home/status_widgets.dart' show sessionStatusLabel;
 import '../home/takeover_modes.dart';
 import '../l10n/l10n.dart';
 import '../nodes/node_picker.dart';
@@ -40,7 +41,7 @@ class EarthTopBar extends StatelessWidget {
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      c.running ? tr('已连接') : tr('未连接'),
+                      sessionStatusLabel(c.sessionSnapshot?.status ?? 'Idle'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(

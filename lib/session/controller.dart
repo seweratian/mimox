@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../api/errors.dart';
 import '../l10n/l10n.dart';
+import '../platform/daemon_process.dart' show LaunchException;
 import '../platform/host_bridge.dart';
 import '../ui/desktop_visibility.dart';
 import 'catalog_editor.dart';
@@ -351,7 +352,13 @@ class AppController extends ChangeNotifier {
     _refreshing = true;
     try {
       final primary = liveGroups.primary;
-      await _loadSnapshot();
+      try {
+        await _loadSnapshot();
+      } on ApiException catch (e) {
+        final bridge = hostBridge;
+        if (bridge == null || e.code != 'Transport') rethrow;
+        await _reviveCore(bridge);
+      }
       // Bound, or its mode switched, on another device: what is saved
       // changed too.
       if (primary != null &&
@@ -371,6 +378,25 @@ class AppController extends ChangeNotifier {
   }
 
   String? _transportError;
+
+  /// Android may end `:core` at any time, and the VPN with it: starts the
+  /// control plane again and reads what is left of the session. Nothing
+  /// runs when that fails.
+  Future<void> _reviveCore(HostBridge bridge) async {
+    final wasLive = live;
+    try {
+      await bridge.ensureControlPlane();
+      await _loadSnapshot();
+    } on LaunchException catch (e) {
+      sessionSnapshot = null;
+      liveGroups = const LiveGroups([]);
+      servingSince = null;
+      telemetry.clear();
+      throw ApiException(0, 'Transport', e.message);
+    } finally {
+      if (wasLive && !live) announce(tr('后台服务意外退出，VPN 已断开，请重新连接。'));
+    }
+  }
 
   /// The session before the profiles: the default selection looks at the
   /// deployment in use, so it must not depend on which answer comes first.
@@ -502,6 +528,9 @@ class AppController extends ChangeNotifier {
     }
     telemetry.sync();
     if (moved && profiles.isNotEmpty && policy == null) await loadPolicy();
+    if (wasServing && !moved && snapshot.core.observed == 'unknown') {
+      announce(tr('内核意外退出，请断开后重新连接。'));
+    }
     if (moved || (!wasServing && snapshot.serving)) {
       unawaited(locations.locate());
     }
