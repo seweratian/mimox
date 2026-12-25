@@ -10,6 +10,7 @@ import 'package:mimox/ui/theme.dart';
 import 'package:mimox/app.dart';
 import 'package:mimox/api/client.dart';
 import 'package:mimox/session/controller.dart';
+import 'package:mimox/settings/connections_page.dart' show ruleSuffix;
 
 class _D4aFakeApi implements DaemonApi {
   @override
@@ -454,9 +455,24 @@ void main() {
     await tester.pumpAndSettle();
     final rule = api.savedRules.single;
     expect(
-      (rule.raw, rule.position),
-      ('DOMAIN,api.github.com,DIRECT', 'prepend'),
+      (rule.raw, rule.position, rule.profileId),
+      ('DOMAIN,api.github.com,DIRECT', 'prepend', '1'),
+      reason: 'the groups offered are those of the running profile only',
     );
+  });
+
+  test('a suffix rule stays below what a registry sells', () {
+    for (final (host, suffix) in [
+      ('www.example.com', 'example.com'),
+      ('example.com', 'example.com'),
+      ('www.example.co.uk', 'example.co.uk'),
+      ('example.co.uk', 'example.co.uk'),
+      ('a.b.example.com.cn', 'example.com.cn'),
+      ('www.bilibili.tv', 'bilibili.tv'),
+      ('localhost', 'localhost'),
+    ]) {
+      expect(ruleSuffix(host), suffix, reason: host);
+    }
   });
 
   testWidgets('profile page edits overrides, borrow/rule source, and nodes', (

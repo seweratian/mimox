@@ -62,9 +62,22 @@ func TestReloadFailuresForChildProgramsAreReported(t *testing.T) {
 	if !r.Running || r.RunID != runID || !strings.Contains(r.ChildReload, "another process") {
 		t.Fatalf("status after a failed child reload %+v", r)
 	}
+	// The child still runs once the engine takes configs again: the rules
+	// follow it without another program having to start or end.
 	e.failWith(nil)
+	waitStatus(t, h, "the reload is tried again", func(r Response) bool { return r.ChildReload == "" && r.Running })
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !strings.Contains(e.last, "game.exe") {
+		t.Fatalf("the retried config leaves the child out: %s", e.last)
+	}
+	e.fail = fmt.Errorf("%w: no wintun", ErrEngineStopped)
 	game.Store(false)
-	waitStatus(t, h, "a reload that goes through clears it", func(r Response) bool { return r.ChildReload == "" && r.Running })
+	e.mu.Unlock()
+	waitStatus(t, h, "a reload that cost the TUN ends the run", func(r Response) bool {
+		return !r.Running && strings.Contains(r.Stopped, "no wintun")
+	})
+	e.mu.Lock()
 }
 
 // A process list that cannot be read is reported, not skipped, and the

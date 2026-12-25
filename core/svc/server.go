@@ -269,12 +269,9 @@ func (h *Handler) Handle(r Request) Response {
 			return resp(err)
 		}
 		if h.req != nil {
-			err = h.Engine.Reload(cfg)
+			err = h.reloadLocked(cfg)
 		} else {
 			err = h.Engine.Start(cfg)
-		}
-		if errors.Is(err, ErrEngineStopped) {
-			h.stopLocked(err.Error())
 		}
 		if err != nil {
 			return resp(err)
@@ -297,7 +294,7 @@ func (h *Handler) Handle(r Request) Response {
 		if err != nil {
 			return resp(err)
 		}
-		if err := h.Engine.Reload(cfg); err != nil {
+		if err := h.reloadLocked(cfg); err != nil {
 			return resp(err)
 		}
 		h.req = &next
@@ -424,21 +421,21 @@ func (h *Handler) watchChildren() {
 	if every <= 0 {
 		every = 700 * time.Millisecond
 	}
-	h.kids = startChildWatcher(h.Snapshot, slices.Clone(req.Rules), every, func(kids map[int][]string, err error) {
+	h.kids = startChildWatcher(h.Snapshot, slices.Clone(req.Rules), every, func(kids map[int][]string, err error) bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if proxify && h.preq != req || !proxify && h.req != req {
-			return // stopped or replaced meanwhile
+			return true // stopped or replaced meanwhile
 		}
 		if err != nil {
 			// The rules stay as they were until the list can be read.
 			h.childReload = "list processes: " + err.Error()
-			return
+			return false
 		}
 		if proxify {
 			h.Proxy.SetRules(WithKids(req.Rules, kids))
 			h.childReload = ""
-			return
+			return true
 		}
 		next := *req
 		next.Rules = slices.Clone(req.Rules)
@@ -447,13 +444,27 @@ func (h *Handler) watchChildren() {
 		}
 		cfg, err := BuildTunConfig(next)
 		if err == nil {
-			err = h.Engine.Reload(cfg)
+			err = h.reloadLocked(cfg)
+		}
+		if errors.Is(err, ErrEngineStopped) {
+			return true // the run is over, and says why
 		}
 		h.childReload = ""
 		if err != nil { // still running, on the rules it had
 			h.childReload = err.Error()
 		}
+		return err == nil
 	})
+}
+
+// reloadLocked gives the running engine a new config. One that cost it the
+// TUN ends the run; any other failure keeps the run on the config it had.
+func (h *Handler) reloadLocked(cfg []byte) error {
+	err := h.Engine.Reload(cfg)
+	if errors.Is(err, ErrEngineStopped) {
+		h.stopLocked(err.Error())
+	}
+	return err
 }
 
 // WithKids lists the rules with each one's child programs right after it,

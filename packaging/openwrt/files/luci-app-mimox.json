@@ -29,7 +29,7 @@
 			},
 			"cgi-io": [ "download", "upload" ],
 			"file": {
-				"/var/run/mimox/backup/backup.mimoxbak": [ "read", "write" ]
+				"/var/run/mimox/backup/transfer.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]": [ "read", "write" ]
 			}
 		}
 	},

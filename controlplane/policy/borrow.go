@@ -46,63 +46,47 @@ func AppendRules(base, appended []string) []string {
 
 // RuleTarget extracts the outbound target, when the rule declares one.
 func RuleTarget(rule string) *string {
-	rule = strings.TrimSpace(rule)
-	upper := strings.ToUpper(rule)
-	if strings.HasPrefix(upper, "SUB-RULE,") {
-		return nil
-	}
-	if logicalRule(upper) {
-		end := strings.LastIndex(rule, ")")
-		if end < 0 {
-			return nil
-		}
-		for _, part := range strings.Split(rule[end+1:], ",") {
-			if target := strings.TrimSpace(part); target != "" {
-				return &target
-			}
-		}
-		return nil
-	}
 	parts := strings.Split(rule, ",")
-	index := 2
-	if Terminal(rule) {
-		index = 1
-	}
-	if len(parts) <= index {
+	index := targetIndex(parts)
+	if index < 0 {
 		return nil
 	}
 	target := strings.TrimSpace(parts[index])
 	return &target
 }
 
-func logicalRule(upper string) bool {
-	return strings.HasPrefix(upper, "AND,") || strings.HasPrefix(upper, "OR,") || strings.HasPrefix(upper, "NOT,")
-}
-
 func replaceRuleTarget(rule, target string) string {
-	trimmed := strings.TrimSpace(rule)
-	if logicalRule(strings.ToUpper(trimmed)) {
-		end := strings.LastIndex(trimmed, ")")
-		if end >= 0 {
-			tail := strings.Split(trimmed[end+1:], ",")
-			for i, part := range tail {
-				if strings.TrimSpace(part) != "" {
-					tail[i] = target
-					return trimmed[:end+1] + strings.Join(tail, ",")
-				}
-			}
-		}
-	}
-	parts := strings.Split(trimmed, ",")
-	index := 2
-	if Terminal(trimmed) {
-		index = 1
-	}
-	if len(parts) <= index {
+	parts := strings.Split(rule, ",")
+	index := targetIndex(parts)
+	if index < 0 {
 		return rule
 	}
 	parts[index] = target
 	return strings.Join(parts, ",")
+}
+
+// targetIndex is where mihomo's ParseRulePayload reads the outbound of a rule
+// split at its commas, or -1. A payload that may hold commas itself leaves the
+// target last; names may hold parentheses, so those do not mark its end.
+func targetIndex(parts []string) int {
+	index := 2
+	switch strings.ToUpper(strings.TrimSpace(parts[0])) {
+	case "MATCH":
+		index = 1
+	case "SUB-RULE":
+		return -1
+	case "AND", "OR", "NOT":
+		index = len(parts) - 1
+		if !strings.HasSuffix(strings.TrimSpace(parts[index-min(index, 1)]), ")") {
+			return -1 // the last part still belongs to the conditions
+		}
+	case "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX":
+		index = max(index, len(parts)-1)
+	}
+	if index >= len(parts) {
+		return -1
+	}
+	return index
 }
 
 func groupChildren(g catalog.Group) []string {

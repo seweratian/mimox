@@ -122,29 +122,33 @@ func (t *childTracker) update(rules []Rule, procs []Proc) map[int][]string {
 }
 
 // childWatcher polls the process list while a TUN with children rules
-// runs, and calls apply when the set of descendant programs changes, with
-// the error when the process list cannot be read, and again with the
-// programs on the first read that works after one that did not.
+// runs, and calls apply when the set of descendant programs changes, or with
+// the error when the process list cannot be read. A set apply refused, or one
+// that came after an unreadable list, is applied again: a refused one only
+// every retryPolls polls, for each try may rebuild the TUN config.
 type childWatcher struct {
 	stop chan struct{}
 	once sync.Once
 }
 
-func startChildWatcher(snapshot func() ([]Proc, error), rules []Rule, every time.Duration, apply func(map[int][]string, error)) *childWatcher {
+// retryPolls is how many polls pass before a refused set is applied again.
+const retryPolls = 10
+
+func startChildWatcher(snapshot func() ([]Proc, error), rules []Rule, every time.Duration, apply func(map[int][]string, error) bool) *childWatcher {
 	w := &childWatcher{stop: make(chan struct{})}
 	go func() {
 		var t childTracker
 		var last map[int][]string
-		failed := false
+		settled, wait := true, 0
 		tick := time.NewTicker(every)
 		defer tick.Stop()
 		for {
 			if procs, err := snapshot(); err != nil {
-				failed = true
-				apply(nil, err)
-			} else if kids := t.update(rules, procs); failed || !sameKids(kids, last) {
-				last, failed = kids, false
-				apply(kids, nil)
+				settled, wait = apply(nil, err), 0
+			} else if kids := t.update(rules, procs); !sameKids(kids, last) || !settled && wait == 0 {
+				last, settled, wait = kids, apply(kids, nil), retryPolls
+			} else if wait > 0 {
+				wait--
 			}
 			select {
 			case <-w.stop:

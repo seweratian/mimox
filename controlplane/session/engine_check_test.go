@@ -29,7 +29,7 @@ var credentialCases = []struct {
 	{"api key", `header api-key: k3y-secret rejected`, "k3y-secret", "rejected"},
 	{"private key pem", "tls: -----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBnXc2VjcmV0\n-----END EC PRIVATE KEY----- bad", "MHcCAQEEIBnXc2VjcmV0", "tls:"},
 	{"subscription query auth", `Get "https://sub.example.com/api/v1/client/subscribe?token=9f8e7d6c5b4a&flag=meta": timeout`, "9f8e7d6c5b4a", `sub.example.com/<redacted>": timeout`},
-	{"subscription path token", `initial proxy provider sub error: Get "https://209bc255670dd31a.example.vip/a65f975fb7d2c3af": EOF`, "a65f975fb7d2c3af", `example.vip/<redacted>": EOF`},
+	{"subscription path token", `initial proxy provider sub error: Get "https://sub.example.vip/0123456789abcdef": EOF`, "0123456789abcdef", `example.vip/<redacted>": EOF`},
 	{"subscription link path", `fetch https://air.example.com/link/AbCdEf123456?clash=1 failed`, "AbCdEf123456", "air.example.com/<redacted> failed"},
 	{"ssh passphrase", `proxy 2: ssh: private-key-passphrase: hunter2 invalid`, "hunter2", "invalid"},
 }
@@ -111,7 +111,7 @@ func TestEngineCheckErrorText(t *testing.T) {
 // Inspect, Result nor the journal saved again holds them, and a second
 // start keeps it so.
 func TestOpenRedactsTheMessagesOfAnOlderJournal(t *testing.T) {
-	const token, passphrase = "a65f975fb7d2c3af", "hunter2"
+	const token, passphrase = "0123456789abcdef", "hunter2"
 	old := `{"generation":"3","status":"idle",
 "fault":{"code":"StartFailed","stage":"activate","message":"initial proxy provider sub error: Get \"https://209bc.example.vip/` + token + `\": EOF"},
 "resources":{"core":{"requested":false,"observed":"off","owner":"none"},

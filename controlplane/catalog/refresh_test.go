@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -318,5 +319,37 @@ func TestRefreshAndDeletePreserveBorrowPicks(t *testing.T) {
 	}
 	if len(d.Borrow) != 1 || !slices.Equal(d.Borrow[0].NodeIDs, []int64{first, third}) {
 		t.Fatalf("dangling borrow picks: %+v", d.Borrow)
+	}
+}
+
+// A node the user hid, or put on an engine, waits for its return as a
+// favourite does: leaving the subscription for a while loses neither.
+func TestRefreshKeepsHiddenAndEngineChoices(t *testing.T) {
+	for name, edit := range map[string]NodePatch{
+		"hidden": {Hidden: ptr(true)},
+		"engine": {Engine: ptr("mihomo")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, ctx := openTestStore(t), t.Context()
+			id, first := seedRefresh(t, s, "https://fixture.invalid/source")
+			node := first.Inserted[0]
+			if err := s.PatchNode(ctx, node, edit); err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.Node(ctx, node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone := bytes.ReplaceAll(sourceBody("Other"), []byte("fixture.invalid"), []byte("other.invalid"))
+			for _, body := range [][]byte{gone, sourceBody("Initial")} {
+				if _, err := s.RefreshSubscription(ctx, id, content(body), RefreshOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after, err := s.Node(ctx, node)
+			if err != nil || after.Stale || after.Hidden != before.Hidden || after.Engine != before.Engine {
+				t.Fatalf("node after its return = %+v (%v), want the choice kept", after, err)
+			}
+		})
 	}
 }

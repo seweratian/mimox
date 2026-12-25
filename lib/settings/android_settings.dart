@@ -72,8 +72,20 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
     }
   }
 
-  /// Saves a VPN option; a live VPN takes it when rebuilt, so offer that.
-  Future<void> _setVpn(AndroidVpnPrefs next) async {
+  /// Ends once every VPN option set so far is saved, or failed to be.
+  Future<void> _saved = Future.value();
+
+  /// Saves one VPN option over those set before it, which may still be on
+  /// their way: the host takes the whole of them each time.
+  void _setVpn(AndroidVpnPrefs Function(AndroidVpnPrefs now) change) =>
+      _saved = _saved.then((_) => _saveVpn(change));
+
+  /// A live VPN takes the option when rebuilt, so offer that.
+  Future<void> _saveVpn(
+    AndroidVpnPrefs Function(AndroidVpnPrefs now) change,
+  ) async {
+    if (!mounted) return;
+    final next = change(_vpn!);
     try {
       await _platform!.setVpnPrefs(next);
     } on Object catch (e) {
@@ -159,7 +171,7 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
           value: vpn?.allowBypass ?? false,
           onChanged: vpn == null
               ? null
-              : (v) => _setVpn(vpn.copyWith(allowBypass: v)),
+              : (v) => _setVpn((now) => now.copyWith(allowBypass: v)),
         ),
         SwitchListTile(
           key: const Key('android-bypass-lan'),
@@ -169,7 +181,7 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
           value: vpn?.bypassLan ?? false,
           onChanged: vpn == null
               ? null
-              : (v) => _setVpn(vpn.copyWith(bypassLan: v)),
+              : (v) => _setVpn((now) => now.copyWith(bypassLan: v)),
         ),
         SwitchListTile(
           key: const Key('android-http-proxy'),
@@ -183,7 +195,7 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
           value: vpn?.appendHttpProxy ?? false,
           onChanged: vpn == null
               ? null
-              : (v) => _setVpn(vpn.copyWith(appendHttpProxy: v)),
+              : (v) => _setVpn((now) => now.copyWith(appendHttpProxy: v)),
         ),
         SwitchListTile(
           key: const Key('android-ipv6'),
@@ -191,7 +203,9 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
           title: Text(tr('TUN IPv6')),
           subtitle: Text(tr('配置也开启 IPv6 时，VPN 才分配 IPv6 地址和路由')),
           value: vpn?.ipv6 ?? true,
-          onChanged: vpn == null ? null : (v) => _setVpn(vpn.copyWith(ipv6: v)),
+          onChanged: vpn == null
+              ? null
+              : (v) => _setVpn((now) => now.copyWith(ipv6: v)),
         ),
         ListTile(
           key: const Key('android-vpn-settings'),

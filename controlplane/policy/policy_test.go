@@ -102,3 +102,31 @@ func TestLockedEngineRefusesFallback(t *testing.T) {
 		t.Fatalf("expected chain refusal, got %v, %+v", got, issue)
 	}
 }
+
+// The target sits where mihomo reads it: last after a payload that may hold
+// commas, whatever parentheses the names have.
+func TestRuleTargetIsReadAsMihomoDoes(t *testing.T) {
+	for rule, want := range map[string]string{
+		"DOMAIN,example.invalid,Exit (Tokyo)":                       "Exit (Tokyo)",
+		"IP-CIDR,192.0.2.0/24, Exit ,no-resolve":                    "Exit",
+		"MATCH,Exit":                                                "Exit",
+		"AND,((DOMAIN,example.invalid),(NETWORK,TCP)),Exit (Tokyo)": "Exit (Tokyo)",
+		"NOT,((DOMAIN,example.invalid)),(Tokyo) Exit":               "(Tokyo) Exit",
+		"DOMAIN-REGEX,^a{1,3}\\.invalid$,Exit":                      "Exit",
+		"AND,((DOMAIN,example.invalid),(NETWORK,TCP))":              "",
+		"OR":                         "",
+		"DOMAIN,example.invalid":     "",
+		"DOMAIN-REGEX,^a$":           "",
+		"SUB-RULE,(NETWORK,TCP),sub": "",
+	} {
+		if got := deref(RuleTarget(rule)); got != want {
+			t.Errorf("RuleTarget(%q) = %q, want %q", rule, got, want)
+		}
+	}
+	_, rules, _ := Borrow([]catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}}},
+		[]string{"AND,((DOMAIN,example.invalid),(NETWORK,TCP)),Exit (Tokyo)", "MATCH,Main"},
+		nil, nil, map[string]bool{"Exit (Tokyo)": true})
+	if rules[0] != "AND,((DOMAIN,example.invalid),(NETWORK,TCP)),Main" {
+		t.Errorf("a borrowed logical rule kept the lender's node: %q", rules[0])
+	}
+}
