@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -361,6 +362,11 @@ func TestManagedListeners(t *testing.T) {
 	if _, err := shared.RenderHosted(t.Context(), candidate); err == nil {
 		t.Fatal("accepted missing password")
 	}
+	candidate.Inbounds.User = ""
+	open, err := shared.RenderHosted(t.Context(), candidate)
+	if err != nil || bytes.Count(open.Mihomo, []byte("users: []")) != 3 {
+		t.Fatalf("sharing without an account must say so to mihomo: %v\n%s", err, open.Mihomo)
+	}
 	candidate.Inbounds = in
 	if _, err := shared.Render(t.Context(), candidate, &shared.Gateway{RedirPort: in.HTTP}, false); err == nil {
 		t.Fatal("accepted gateway collision")
@@ -370,6 +376,31 @@ func TestManagedListeners(t *testing.T) {
 			t.Fatal(err)
 		}
 		testLiveListeners(t, bin, candidate)
+		candidate.Inbounds.User, candidate.Inbounds.Password = "", ""
+		testLiveListeners(t, bin, candidate)
+		testVanishedLAN(t, bin, candidate)
+	}
+}
+
+// A rollback may start a deployment whose LAN address a network change took
+// away: it runs without sharing.
+func testVanishedLAN(t *testing.T, bin string, candidate session.Candidate) {
+	candidate.Inbounds.Address = "10.255.255.254"
+	a, err := New(t.TempDir(), bin, "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	d, err := a.Prepare(ctx, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Activate(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx)
+	if obs, err := a.Observe(ctx); err != nil || !obs.Running {
+		t.Fatalf("a vanished LAN address broke the session: %+v %v", obs, err)
 	}
 }
 
@@ -399,7 +430,15 @@ func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 		t.Fatal(err)
 	}
 	defer a.Stop(ctx)
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	lan := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		snap, err := a.Connections(ctx, d.ID)
+		if err != nil {
+			t.Error(err)
+		}
+		lan = slices.ContainsFunc(snap.Connections, func(c session.ConnectionInfo) bool { return c.LAN })
+		w.WriteHeader(204)
+	}))
 	defer target.Close()
 	for _, tc := range []struct {
 		scheme string
@@ -410,7 +449,7 @@ func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 			user *url.Userinfo
 			ok   bool
 		}{
-			{shared.Loopback, nil, true}, {host, nil, false}, {host, url.UserPassword("fixture", "wrong"), false}, {host, url.UserPassword("fixture", "test-only"), true},
+			{shared.Loopback, nil, true}, {host, nil, candidate.Inbounds.User == ""}, {host, url.UserPassword("fixture", "wrong"), candidate.Inbounds.User == ""}, {host, url.UserPassword("fixture", "test-only"), true},
 		} {
 			proxy := &url.URL{Scheme: tc.scheme, Host: net.JoinHostPort(test.ip, strconv.Itoa(tc.port)), User: test.user}
 			tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
@@ -421,6 +460,9 @@ func testLiveListeners(t *testing.T, bin string, candidate session.Candidate) {
 			}
 			if ok := err == nil && res.StatusCode == 204; ok != test.ok {
 				t.Fatalf("%s %s want success=%t, got %v %v", tc.scheme, proxy.Host, test.ok, res, err)
+			}
+			if test.ok && lan != (test.ip == host) {
+				t.Fatalf("%s %s marked as another device: %t", tc.scheme, proxy.Host, lan)
 			}
 		}
 	}

@@ -12,6 +12,8 @@ class ManagedSettings {
       lanUser = _setting(_json, 'lanUser', null),
       lanAddress = _setting(_json, 'lanAddress', ''),
       lanAddresses = _setting<List>(_json, 'lanAddresses', const []).cast(),
+      lanAutoAddress = _setting(_json, 'lanAutoAddress', ''),
+      hasLanPassword = _setting(_json, 'hasLanPassword', false),
       tunStack = _setting(_json, 'tunStack', 'gvisor'),
       tunMtu = _setting(_json, 'tunMtu', 1500),
       processSkipLan = _setting(_json, 'processSkipLan', null),
@@ -38,6 +40,12 @@ class ManagedSettings {
   ManagedSettings patched(Map<String, Object?> patch) =>
       ManagedSettings({..._json, ...patch});
 
+  /// These settings with the addresses the daemon's machine has in [now].
+  ManagedSettings readdressed(ManagedSettings now) => patched({
+    'lanAddresses': now.lanAddresses,
+    'lanAutoAddress': now.lanAutoAddress,
+  });
+
   /// `rule`, `global` or `direct`.
   final String mode;
 
@@ -47,10 +55,25 @@ class ManagedSettings {
 
   final bool allowLan;
   final String? lanUser;
+  final bool hasLanPassword;
+
+  /// The address chosen for sharing; empty for the automatic one.
   final String lanAddress;
 
   /// The private addresses of the daemon's machine.
   final List<String> lanAddresses;
+
+  /// The one sharing takes by itself; empty when there is none.
+  final String lanAutoAddress;
+
+  /// Where sharing listens after a connect; empty when it cannot.
+  String get lanNext {
+    if (lanAddress.isEmpty) return lanAutoAddress;
+    // An empty list proves nothing about the chosen address.
+    return lanAddresses.isEmpty || lanAddresses.contains(lanAddress)
+        ? lanAddress
+        : '';
+  }
 
   final String tunStack;
   final int tunMtu;

@@ -83,18 +83,40 @@ class DaemonBinaries {
 
 /// One connection to mimoxd, plus the process when this app started it.
 class DaemonProcess {
-  DaemonProcess._(this.client, this._process, this._stderr);
+  DaemonProcess._(this.client, this._dataDir, this._binaries);
 
   /// An owned daemon around a stand-in process, for tests.
   @visibleForTesting
   DaemonProcess.owning(this.client, Process process)
-    : _process = process,
-      _stderr = null;
+    : _dataDir = '',
+      _binaries = null {
+    _own(process, null);
+  }
 
   final DaemonClient client;
-  final Process? _process;
-  final _StderrTail? _stderr;
+  final String _dataDir;
+  final DaemonBinaries? _binaries;
+  Process? _process;
+  _StderrTail? _stderr;
+
+  /// When [_process] ended, and its exit code.
+  (DateTime, int)? _exit;
+  Future<void>? _revival;
+
+  /// Why the last [revive] failed, and when.
+  (DateTime, LaunchException)? _failure;
   Future<void>? _shutdown;
+
+  void _own(Process process, _StderrTail? stderr) {
+    _process = process;
+    _stderr = stderr;
+    _exit = null;
+    unawaited(
+      process.exitCode.then((code) {
+        if (process == _process) _exit = (DateTime.now(), code);
+      }),
+    );
+  }
 
   /// True when this app launched the daemon and so must release it.
   @visibleForTesting
@@ -108,7 +130,7 @@ class DaemonProcess {
   }) async {
     final existing = await _reachable(dataDir);
     if (existing != null) {
-      return DaemonProcess._(existing, null, null);
+      return DaemonProcess._(existing, dataDir, binaries);
     }
 
     final bins = binaries ?? DaemonBinaries.locate();
@@ -119,7 +141,12 @@ class DaemonProcess {
       );
     }
     await Directory(dataDir).parent.create(recursive: true);
-    final process = await Process.start(bins.daemon, bins.arguments(dataDir));
+    final Process process;
+    try {
+      process = await Process.start(bins.daemon, bins.arguments(dataDir));
+    } on ProcessException catch (e) {
+      throw LaunchException('mimoxd could not be started', detail: e.message);
+    }
     final stderr = _StderrTail(process);
     final exited = process.exitCode;
     final deadline = DateTime.now().add(timeout);
@@ -135,7 +162,8 @@ class DaemonProcess {
       }
       final client = await _reachable(dataDir);
       if (client != null) {
-        return DaemonProcess._(client, process, stderr);
+        return DaemonProcess._(client, dataDir, binaries)
+          .._own(process, stderr);
       }
     }
     process.kill(ProcessSignal.sigkill);
@@ -155,7 +183,50 @@ class DaemonProcess {
         detail: dataDir,
       );
     }
-    return DaemonProcess._(client, null, null);
+    return DaemonProcess._(client, dataDir, null);
+  }
+
+  static const _retryAfter = Duration(seconds: 30);
+
+  /// Starts the daemon again when it is gone; [client] then talks to the new
+  /// one. False when it still runs, or is being shut down. A failed start is
+  /// not repeated for [_retryAfter].
+  Future<bool> revive() async {
+    if (_shutdown != null || _process != null && _exit == null) return false;
+    if (_failure case (final at, final reason)
+        when DateTime.now().difference(at) < _retryAfter) {
+      throw reason;
+    }
+    try {
+      await (_revival = _relaunch());
+    } on LaunchException catch (e) {
+      _failure = (DateTime.now(), e);
+      rethrow;
+    }
+    return true;
+  }
+
+  Future<void> _relaunch() async {
+    if (_exit case (final at, final code)) {
+      await _recordExit(at, code);
+    }
+    final next = await attachOrLaunch(_dataDir, binaries: _binaries);
+    client.endpoint = next.client.endpoint;
+    next.client.close();
+    if (next._process case final process?) _own(process, next._stderr);
+  }
+
+  /// Leaves why the daemon ended in its data directory: the diagnostics
+  /// carry the first file, never what the daemon printed.
+  Future<void> _recordExit(DateTime at, int code) async {
+    try {
+      await File('$_dataDir/last-exit.json').writeAsString(
+        jsonEncode({'at': at.toUtc().toIso8601String(), 'exitCode': code}),
+      );
+      await File('$_dataDir/last-exit.log').writeAsString(_stderr?.text ?? '');
+    } on FileSystemException catch (e) {
+      stderr.writeln('daemon: its exit was not recorded: $e');
+    }
   }
 
   /// A client for the published daemon if it answers hello; a stale
@@ -182,6 +253,11 @@ class DaemonProcess {
   static var exitGrace = const Duration(seconds: 25);
 
   Future<void> _release() async {
+    try {
+      await _revival; // a daemon being started is released too
+    } on LaunchException {
+      // None runs.
+    }
     final process = _process;
     if (process == null) {
       client.close();
@@ -238,7 +314,8 @@ class _StderrTail {
         .catchError((Object _) {});
   }
 
-  static const _limit = 4096;
+  // A Go crash names its cause first and its stacks after.
+  static const _limit = 64 << 10;
   var _text = '';
   late final Future<void> done;
 

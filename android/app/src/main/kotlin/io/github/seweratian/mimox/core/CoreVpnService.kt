@@ -1,10 +1,12 @@
 package io.github.seweratian.mimox.core
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.VpnService
 import android.service.quicksettings.TileService
 import android.content.ComponentName
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -29,8 +31,10 @@ import io.github.seweratian.mimox.host.routeActionStop
 import io.github.seweratian.mimox.host.routeRevoke
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import org.json.JSONObject
 
 /**
  * Runs mihomo behind a VpnService, in the separate `:core` process so the
@@ -212,6 +216,20 @@ class CoreVpnService : VpnService() {
         }
     }
 
+    /** Leaves why the last `:core` process ended for the diagnostics (Android 11 on). */
+    private fun recordLastExit() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val last = getSystemService(ActivityManager::class.java)
+            .getHistoricalProcessExitReasons(packageName, 0, 0)
+            .firstOrNull { it.processName.endsWith(":core") } ?: return
+        val exit = JSONObject()
+            .put("at", Instant.ofEpochMilli(last.timestamp).toString())
+            .put("reason", last.reason)
+            .put("status", last.status)
+        runCatching { File(ControlPlaneBridge.dataDir(filesDir), "last-exit.json").writeText(exit.toString()) }
+            .onFailure { Log.w(TAG, "last exit: $it") }
+    }
+
     /** Must run on [worker]. Starts libmimox_controlplane.so once and returns null on success. */
     private fun ensureControlPlaneOnWorker(): String? {
         if (controlPlaneStarted) return null
@@ -221,6 +239,7 @@ class CoreVpnService : VpnService() {
         } catch (e: IOException) {
             return "Unable to initialize offline rule data"
         }
+        recordLastExit()
         val host = getOrCreateHost()
         return when (val res = ControlPlaneBridge.start(filesDir, host, host.gate.current())) {
             is BridgeResult.Ok -> {

@@ -364,6 +364,14 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 	if _, err := observeRun(ctx, r); err != nil {
 		return res, err
 	}
+	if shared.LANPresent(ctx, d) {
+		if err := ownsAddress(r.primary.cmd.Process, d.LANAddress, shared.ProxyPorts(d)); err != nil {
+			return res, fmt.Errorf("verify LAN listeners: %w", err)
+		}
+	}
+	if err := shared.VerifyLAN(ctx, d); err != nil {
+		return res, err
+	}
 	if err := shared.CommitProviderCache(d.WorkDir, d.ProviderCache); err != nil {
 		return res, err
 	}
@@ -434,11 +442,6 @@ func verifyMihomoListeners(r *run) error {
 		return err
 	}
 	ports := append(shared.ProxyPorts(r.deploy), controller)
-	if r.deploy.LANAddress != "" {
-		if err := ownsAddress(r.primary.cmd.Process, r.deploy.LANAddress, shared.ProxyPorts(r.deploy)); err != nil {
-			return fmt.Errorf("verify LAN listeners: %w", err)
-		}
-	}
 	ports = append(ports, privilegedPorts(r.deploy)...)
 	if r.deploy.ReadyProbePort != 0 {
 		ports = append(ports, r.deploy.ReadyProbePort)

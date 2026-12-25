@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,7 +62,10 @@ func TestDiagnosticFailureAllowlist(t *testing.T) {
 }
 
 func TestRawAndDiagnosticPrivacy(t *testing.T) {
-	srv, _ := testAPI(t)
+	srv, store := testAPI(t)
+	if err := os.WriteFile(filepath.Join(store.DataDir(), "last-exit.json"), []byte(`{"at":"2026-12-25T06:13:20Z","reason":3,"status":9,"extra":"secretValue"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	call(t, srv, "POST", "/v1/profiles/import", ImportRequest{Name: "secretProfile", Content: []byte(privateFixture)}, 201, nil)
 	call(t, srv, "PUT", "/v1/settings", map[string]any{"lanPassword": "secretLan", "advanced": map[string]any{"secretHeader": "secretValue"}}, 200, nil)
 	path := "/v1/compile/raw?profileId=1"
@@ -89,6 +93,9 @@ func TestRawAndDiagnosticPrivacy(t *testing.T) {
 	body, err := io.ReadAll(f)
 	if err != nil || !json.Valid(body) {
 		t.Fatal("invalid diagnostics")
+	}
+	if !bytes.Contains(body, []byte(`"lastExit":{"at":"2026-12-25T06:13:20Z","reason":3,"status":9}`)) {
+		t.Errorf("no last exit in %s", body)
 	}
 	for _, s := range []string{"secretNode", "secretProfile", "secretUser", "secretPassword", "secretHeader", "secretValue", "secretDomain", "secretLan", "8.8.8.8", "2001:db8", "test-token"} {
 		if bytes.Contains(body, []byte(s)) || bytes.Contains(safe, []byte(s)) {

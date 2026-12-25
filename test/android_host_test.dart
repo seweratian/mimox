@@ -247,6 +247,10 @@ void main() {
         api,
         refreshEvery: const Duration(hours: 1),
         hostBridge: bridge,
+        revive: () async {
+          await bridge.ensureControlPlane();
+          return true;
+        },
         captureIsVpn: true,
       );
       addTearDown(controller.dispose);

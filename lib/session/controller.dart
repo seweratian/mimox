@@ -12,6 +12,7 @@ import '../platform/daemon_process.dart' show LaunchException;
 import '../platform/host_bridge.dart';
 import '../ui/desktop_visibility.dart';
 import 'catalog_editor.dart';
+import 'lan_follower.dart';
 import 'node_locations.dart';
 import 'node_probes.dart';
 import 'session_telemetry.dart';
@@ -25,6 +26,7 @@ class AppController extends ChangeNotifier {
     this.refreshEvery = const Duration(seconds: 3),
     this.telemetryEvery = const Duration(seconds: 2),
     this.hostBridge,
+    this.revive,
     this.captureIsVpn = false,
     this.remote = false,
   }) : assert(
@@ -38,9 +40,14 @@ class AppController extends ChangeNotifier {
   late final locations = NodeLocations(this);
   late final editor = CatalogEditor(this);
   late final telemetry = SessionTelemetry(this, telemetryEvery);
+  late final _lan = LanFollower(this);
 
   /// Optional Android host bridge (`mimox/app`). Null on desktop.
   final HostBridge? hostBridge;
+
+  /// Starts the local control plane again once it is gone; false when it is
+  /// not. Null for one this app cannot start.
+  final Future<bool> Function()? revive;
 
   /// When true (Android VPN mode), connect/switch always sends
   /// `systemProxy: true` because capture is the VPN TUN itself.
@@ -217,6 +224,17 @@ class AppController extends ChangeNotifier {
   /// A deployment runs (or is being repaired): takeover changes act on it.
   bool get live => sessionSnapshot?.active != null;
 
+  /// The running session shares where it should. The automatic address may
+  /// differ while a TUN holds the default route; the running one stays right
+  /// as long as the machine still has it.
+  bool get lanCurrent {
+    final listening = sessionSnapshot?.active?.lanAddress ?? '';
+    return listening.isNotEmpty &&
+        (settings.lanAddress.isEmpty
+            ? settings.lanAddresses.contains(listening)
+            : listening == settings.lanNext);
+  }
+
   Profile? get library => profiles.where((p) => p.isLibrary).firstOrNull;
 
   /// The own node the library runs alone, when [p] is that library.
@@ -355,9 +373,7 @@ class AppController extends ChangeNotifier {
       try {
         await _loadSnapshot();
       } on ApiException catch (e) {
-        final bridge = hostBridge;
-        if (bridge == null || e.code != 'Transport') rethrow;
-        await _reviveCore(bridge);
+        if (e.code != 'Transport' || !await _revive()) rethrow;
       }
       // Bound, or its mode switched, on another device: what is saved
       // changed too.
@@ -375,18 +391,20 @@ class AppController extends ChangeNotifier {
       _refreshing = false;
       changed();
     }
+    await _lan.follow();
   }
 
   String? _transportError;
 
-  /// Android may end `:core` at any time, and the VPN with it: starts the
-  /// control plane again and reads what is left of the session. Nothing
-  /// runs when that fails.
-  Future<void> _reviveCore(HostBridge bridge) async {
+  /// The control plane can end at any time (Android ends `:core`, mimoxd
+  /// crashes), and the session with it: starts it again and reads what is
+  /// left. Nothing runs when that fails. False when it had not ended.
+  Future<bool> _revive() async {
     final wasLive = live;
     try {
-      await bridge.ensureControlPlane();
+      if (!(await revive?.call() ?? false)) return false;
       await _loadSnapshot();
+      return true;
     } on LaunchException catch (e) {
       sessionSnapshot = null;
       liveGroups = const LiveGroups([]);

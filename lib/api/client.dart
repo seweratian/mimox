@@ -368,11 +368,10 @@ class DaemonClient implements DaemonApi {
       ..connectionTimeout = const Duration(seconds: 5)
       ..idleTimeout = const Duration(seconds: 15);
     if (endpoint.network == 'unix') {
-      final socket = InternetAddress(
-        endpoint.address,
-        type: InternetAddressType.unix,
+      _http.connectionFactory = (_, _, _) => Socket.startConnect(
+        InternetAddress(endpoint.address, type: InternetAddressType.unix),
+        0,
       );
-      _http.connectionFactory = (_, _, _) => Socket.startConnect(socket, 0);
     }
   }
 
@@ -382,7 +381,9 @@ class DaemonClient implements DaemonApi {
     return endpoint == null ? null : DaemonClient(endpoint);
   }
 
-  final DaemonEndpoint endpoint;
+  /// Changes when the local daemon is started again: it picks a new port
+  /// and token.
+  DaemonEndpoint endpoint;
   final Duration _poll;
   final String _clientId;
   final HttpClient _http;

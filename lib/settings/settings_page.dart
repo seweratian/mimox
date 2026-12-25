@@ -28,6 +28,7 @@ import 'advanced_settings_page.dart';
 import 'android_settings.dart';
 import 'backup_page.dart';
 import 'dns_page.dart';
+import 'lan_sharing.dart';
 import 'remote_ui.dart';
 import 'tools_page.dart';
 import 'update_ui.dart';

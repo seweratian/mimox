@@ -155,8 +155,10 @@ var en = {
 	'单独的 HTTP 端口': 'Separate HTTP port',
 	'单独的 SOCKS5 端口': 'Separate SOCKS5 port',
 	'留空不开启': 'Empty: off',
-	'允许局域网连接（TCP，需要认证）': 'Allow LAN connections (TCP, with authentication)',
+	'允许局域网连接（TCP）': 'Allow LAN connections (TCP)',
 	'局域网 IPv4 地址': 'LAN IPv4 address',
+	'留空自动选择': 'Empty: automatic',
+	'留空不需要密码': 'Empty: no password',
 	'用户名': 'Username',
 	'密码': 'Password',
 	'留空保留原密码': 'Empty: keep the current one',
@@ -848,7 +850,7 @@ function profile(s, p, describe, kept) {
 function listeners(s) {
 	var saved = s.settings, done = E('span', { 'class': 'mx-done' });
 	var mixed = input('number', '留空自动分配'), http = input('number', '留空不开启'), socks = input('number', '留空不开启');
-	var share = input('checkbox'), addr = input('text'), user = input('text'), pass = input('password', '留空保留原密码');
+	var share = input('checkbox'), addr = input('text', '留空自动选择'), user = input('text', '留空不需要密码'), pass = input('password', '留空保留原密码');
 	var lan = E('div', { 'class': 'mx-fields' }, [ field('局域网 IPv4 地址', addr), field('用户名', user), field('密码', pass) ]);
 	share.onchange = function() { show(lan, share.checked); };
 	function fill() {
@@ -857,8 +859,8 @@ function listeners(s) {
 		http.value = adv.port || '';
 		socks.value = adv['socks-port'] || '';
 		share.checked = !!saved.allowLan;
-		addr.value = saved.lanAddress || (saved.lanAddresses || [])[0] || '';
-		user.value = saved.lanUser || '';
+		addr.value = saved.lanAddress || '';
+		user.value = saved.hasLanPassword && saved.lanUser || '';
 		pass.value = '';
 		share.onchange();
 	}
@@ -866,8 +868,8 @@ function listeners(s) {
 		var patch = { mixedPort: Number(mixed.value), allowLan: share.checked,
 			'advanced.port': http.value ? Number(http.value) : null,
 			'advanced.socks-port': socks.value ? Number(socks.value) : null,
-			lanAddress: addr.value.trim(), lanUser: user.value.trim() };
-		if (!share.checked || pass.value) patch.lanPassword = share.checked ? pass.value : null;
+			lanAddress: addr.value.trim(), lanUser: user.value.trim() || null };
+		if (!patch.lanUser || pass.value) patch.lanPassword = patch.lanUser ? pass.value : null;
 		return callSettingsSet(JSON.stringify(patch)).then(result).then(function() {
 			flash(done, '已保存');
 			return callSettings().then(result);
@@ -880,7 +882,7 @@ function listeners(s) {
 	return card('代理端口', [
 		text('p', 'mx-hint', '保存后，重新连接才会生效。'),
 		E('div', { 'class': 'mx-fields' }, [ field('混合端口', mixed), field('单独的 HTTP 端口', http), field('单独的 SOCKS5 端口', socks) ]),
-		E('label', { 'class': 'mx-check' }, [ share, text('span', '', '允许局域网连接（TCP，需要认证）') ]), lan,
+		E('label', { 'class': 'mx-check' }, [ share, text('span', '', '允许局域网连接（TCP）') ]), lan,
 		row([ button('保存', save, 'cbi-button-action'), reconnect(s), done ])
 	]);
 }

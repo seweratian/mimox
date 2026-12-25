@@ -22,6 +22,7 @@ class SessionTelemetry {
   List<({int up, int down})> history = const [];
 
   bool _watchTraffic = false, _watchConnections = false;
+  int _connectionHolders = 0;
   Timer? _timer;
   bool _ticking = false;
 
@@ -33,7 +34,8 @@ class SessionTelemetry {
 
   bool get _wantTraffic => _watchTraffic && _c.supports('session.traffic');
   bool get _wantConnections =>
-      _watchConnections && _c.supports('session.connections');
+      (_watchConnections || _connectionHolders > 0) &&
+      _c.supports('session.connections');
   bool get _visible => !_c.paused && !desktopWindowHidden.value && _c.serving;
 
   /// Starts or stops watching; null leaves that kind as it is.
@@ -45,6 +47,19 @@ class SessionTelemetry {
     _watchConnections = connections ?? _watchConnections;
     sync();
     if (turnedOn) unawaited(tick());
+  }
+
+  /// Polls connections until [releaseConnections], whatever the page in
+  /// front says through [watch].
+  void holdConnections() {
+    _connectionHolders++;
+    sync();
+    unawaited(tick());
+  }
+
+  void releaseConnections() {
+    _connectionHolders--;
+    sync();
   }
 
   /// Runs the timer exactly while there is something to poll for.

@@ -243,7 +243,7 @@ function handle(method, args) {
 	case 'stop': router.status = 'Idle'; router.gateway = false; return ok({});
 	case 'gateway': router.gateway = args[0]; return ok({});
 	case 'settings': return ok({ mixedPort: 7893, advanced: { port: 8080, 'socks-port': 1080 }, allowLan: true,
-		lanAddresses: [ '192.168.1.1' ], lanUser: 'lan', nodePlaces: nodePlaces });
+		lanAddresses: [ '192.168.1.1' ], lanUser: 'lan', hasLanPassword: true, nodePlaces: nodePlaces });
 	case 'detail': return ok({ profile: { soloNode: alone }, ownNodes: own, nodes: [ { id: 'n9', name: 'Old HK 03', remark: '🇭🇰 Old HK 03', stale: true } ] });
 	case 'remote_status': return ok({ enabled: S !== 'idle', listen: '192.168.1.1:8443',
 		certSha256: '3f9a1c0b7e44d2a8915c6e0f2b7d3a4c5e6f708192a3b4c5d6e7f8091a2b3c4d' });
