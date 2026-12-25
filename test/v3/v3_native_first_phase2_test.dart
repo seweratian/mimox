@@ -328,15 +328,11 @@ class _Phase2Api implements V3Api, V3PolicyApi, V3DiagnosticsApi {
   @override
   Future<V3NodeLocation> locateNode(
     String id, {
-    bool allowDoh = false,
     bool exitProbe = false,
     String? profileId,
     String? proxyName,
     bool refresh = false,
   }) async => const V3NodeLocation(country: '', source: 'geoip');
-
-  @override
-  Future<String> country(String id, {bool allowDoh = false}) async => '';
 
   @override
   void close() {}

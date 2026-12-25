@@ -945,7 +945,7 @@ func (e *cdnsEnv) compile(t *testing.T, setting catalog.Config) compiler.Result 
 		if setting != nil {
 			patch[catalog.ChainDNSKey] = setting
 		}
-		if err := store.SetNodePatch(ctx, n.ID, patch); err != nil {
+		if err := store.PatchNode(ctx, n.ID, catalog.NodePatch{UserPatch: &patch}); err != nil {
 			t.Fatal(err)
 		}
 	}

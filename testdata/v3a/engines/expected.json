@@ -185,97 +185,6 @@
       "engineIssues": [],
       "error": null,
       "fixedSelections": {},
-      "frozenInput": {
-        "additions": [],
-        "appendRules": [],
-        "baseExtra": {},
-        "groups": [
-          {
-            "members": [
-              {
-                "node": 1
-              },
-              {
-                "node": 2
-              }
-            ],
-            "name": "Main",
-            "spec": {
-              "type": "select"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {},
-          "allowLan": false,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": null,
-          "lanUser": null,
-          "mixedPort": 7890,
-          "mode": "rule",
-          "sniffer": false,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": "Native",
-            "id": 1,
-            "spec": {
-              "name": "Native",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          },
-          {
-            "displayName": "Xray-only",
-            "id": 2,
-            "spec": {
-              "name": "Xray-only",
-              "port": 443,
-              "server": "xray.invalid",
-              "type": "vless",
-              "uuid": "00000000-0000-0000-0000-000000000001"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": {
-              "protocol": "vless",
-              "settings": {
-                "vnext": [
-                  {
-                    "address": "xray.invalid",
-                    "port": 443,
-                    "users": [
-                      {
-                        "encryption": "none",
-                        "id": "00000000-0000-0000-0000-000000000001"
-                      }
-                    ]
-                  }
-                ]
-              },
-              "streamSettings": {
-                "network": "xhttp",
-                "security": "none"
-              }
-            }
-          }
-        ],
-        "notes": [],
-        "prependRules": [],
-        "proxyProviders": {},
-        "ruleProviders": {},
-        "rules": [
-          "MATCH,Main"
-        ]
-      },
       "groups": [
         "Main"
       ],
@@ -475,7 +384,6 @@
         }
       },
       "planId": "b63b6fee3740b7a3639d9b8e1df3f63d6c12aca3b18ef4ee9abc024af7c12c32",
-      "processProblems": {},
       "rules": [
         "MATCH,Main"
       ],
@@ -488,214 +396,20 @@
       "config": null,
       "engineIssues": [
         {
-          "backend": "xray",
-          "code": "plugin_missing",
-          "field": null,
-          "nodeId": "2",
-          "resource": null,
-          "stage": "preflight",
-          "usable": []
-        }
-      ],
-      "error": "节点「Xray-only」需要 Xray 插件运行，但本机没有安装\n后端：Xray　阶段：启动前检查\n建议：安装带 Xray 插件的版本：只有 Xray 能运行这个节点",
-      "fixedSelections": {},
-      "frozenInput": {
-        "additions": [],
-        "appendRules": [],
-        "baseExtra": {},
-        "groups": [
-          {
-            "members": [
-              {
-                "node": 1
-              },
-              {
-                "node": 2
-              }
-            ],
-            "name": "Main",
-            "spec": {
-              "type": "select"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {},
-          "allowLan": false,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": null,
-          "lanUser": null,
-          "mixedPort": 7890,
-          "mode": "rule",
-          "sniffer": false,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": "Native",
-            "id": 1,
-            "spec": {
-              "name": "Native",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          },
-          {
-            "displayName": "Xray-only",
-            "id": 2,
-            "spec": {
-              "name": "Xray-only",
-              "port": 443,
-              "server": "xray.invalid",
-              "type": "vless",
-              "uuid": "00000000-0000-0000-0000-000000000001"
-            },
-            "stale": false,
-            "unavailable": {
-              "backend": "xray",
-              "code": "plugin_missing",
-              "field": null,
-              "nodeId": 2,
-              "resource": null,
-              "stage": "preflight",
-              "usable": []
-            },
-            "xray": null
-          }
-        ],
-        "notes": [],
-        "prependRules": [],
-        "proxyProviders": {},
-        "ruleProviders": {},
-        "rules": [
-          "MATCH,Main"
-        ]
-      },
-      "groups": [],
-      "layer": "静态检查",
-      "name": "Xray plugin missing",
-      "nodes": [],
-      "plan": null,
-      "planId": null,
-      "processProblems": {},
-      "rules": [],
-      "selections": {},
-      "unbound": [],
-      "warnings": []
-    },
-    {
-      "bindings": null,
-      "config": null,
-      "engineIssues": [
-        {
           "backend": "mihomo",
           "code": "engine_unsupported",
           "field": null,
-          "nodeId": "4",
-          "resource": null,
-          "stage": "static",
-          "usable": [
-            "xray"
-          ]
+          "nodeId": "4"
         }
       ],
       "error": "节点「Xray-only」锁定由 mihomo 运行，但 mihomo 不能运行它\n后端：mihomo　阶段：检查节点\n建议：把节点改为 Xray 或自动运行",
       "fixedSelections": {},
-      "frozenInput": {
-        "additions": [],
-        "appendRules": [],
-        "baseExtra": {},
-        "groups": [
-          {
-            "members": [
-              {
-                "node": 3
-              },
-              {
-                "node": 4
-              }
-            ],
-            "name": "Main",
-            "spec": {
-              "type": "select"
-            }
-          }
-        ],
-        "managed": {
-          "advanced": {},
-          "allowLan": false,
-          "dns": null,
-          "dnsForce": false,
-          "ipv6": true,
-          "lanPassword": null,
-          "lanUser": null,
-          "mixedPort": 7890,
-          "mode": "rule",
-          "sniffer": false,
-          "tunMtu": 1500,
-          "tunStack": "gvisor"
-        },
-        "nodes": [
-          {
-            "displayName": "Native",
-            "id": 3,
-            "spec": {
-              "name": "Native",
-              "port": 8080,
-              "server": "node.invalid",
-              "type": "http"
-            },
-            "stale": false,
-            "unavailable": null,
-            "xray": null
-          },
-          {
-            "displayName": "Xray-only",
-            "id": 4,
-            "spec": {
-              "name": "Xray-only",
-              "port": 443,
-              "server": "xray.invalid",
-              "type": "vless",
-              "uuid": "00000000-0000-0000-0000-000000000001"
-            },
-            "stale": false,
-            "unavailable": {
-              "backend": "mihomo",
-              "code": "engine_unsupported",
-              "field": null,
-              "nodeId": 4,
-              "resource": null,
-              "stage": "static",
-              "usable": [
-                "xray"
-              ]
-            },
-            "xray": null
-          }
-        ],
-        "notes": [],
-        "prependRules": [],
-        "proxyProviders": {},
-        "ruleProviders": {},
-        "rules": [
-          "MATCH,Main"
-        ]
-      },
       "groups": [],
       "layer": "静态检查",
       "name": "mihomo lock cannot run Xray-only",
       "nodes": [],
       "plan": null,
       "planId": null,
-      "processProblems": {},
       "rules": [],
       "selections": {},
       "unbound": [],

@@ -39,23 +39,6 @@ func validateProfile(p *ProfileSettings) error {
 	return nil
 }
 
-// CreateProfile creates an editable source before its first content import.
-func (s *Store) CreateProfile(ctx context.Context, p ProfileSettings) (int64, error) {
-	if err := validateProfile(&p); err != nil {
-		return 0, err
-	}
-	var id int64
-	err := s.Write(ctx, func(tx *sql.Tx) error {
-		var err error
-		id, err = insertProfile(ctx, tx, p)
-		return err
-	})
-	if err != nil {
-		return 0, err
-	}
-	return id, nil
-}
-
 // insertProfile adds the row of a validated profile.
 func insertProfile(ctx context.Context, tx *sql.Tx, p ProfileSettings) (int64, error) {
 	if err := validateRuleSource(ctx, tx, 0, p.RuleSource); err != nil {
@@ -67,32 +50,6 @@ func insertProfile(ctx context.Context, tx *sql.Tx, p ProfileSettings) (int64, e
 		return 0, fmt.Errorf("insert profile: %w", err)
 	}
 	return id, nil
-}
-
-// UpdateProfile replaces the editable settings while preserving source identity.
-func (s *Store) UpdateProfile(ctx context.Context, id int64, p ProfileSettings) error {
-	if err := validateProfile(&p); err != nil {
-		return err
-	}
-	return s.Write(ctx, func(tx *sql.Tx) error {
-		if err := validateRuleSource(ctx, tx, id, p.RuleSource); err != nil {
-			return err
-		}
-		var oldRuleSource *string
-		if err := tx.QueryRowContext(ctx, `SELECT rule_source FROM profiles WHERE id=? AND kind=?`, id, p.Kind).Scan(&oldRuleSource); err != nil {
-			return fmt.Errorf("read editable profile: %w", err)
-		}
-		if err := changeRow(ctx, tx, `UPDATE profiles SET name=?,url=?,user_agent=?,auto_update=?,
-            use_proxy_update=?,rule_source=?,primary_group=? WHERE id=?`, p.Name, p.URL, p.UserAgent, p.AutoUpdate, p.UseProxyUpdate, p.RuleSource, p.PrimaryGroup, id); err != nil {
-			return err
-		}
-		if !sameString(p.RuleSource, oldRuleSource) {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM borrow_group_map WHERE profile_id=?`, id); err != nil {
-				return fmt.Errorf("reset borrow map: %w", err)
-			}
-		}
-		return nil
-	})
 }
 
 func sameString(a, b *string) bool {
@@ -149,41 +106,6 @@ func deleteProfile(ctx context.Context, tx *sql.Tx, id int64) (*string, error) {
 		return nil, err
 	}
 	return previous, changeRow(ctx, tx, `DELETE FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id)
-}
-
-// SetNodePatch replaces the stored merge patch. A nil patch clears it. A
-// chain the user built gets the default chain DNS setting.
-func (s *Store) SetNodePatch(ctx context.Context, id int64, patch Config) error {
-	return s.Write(ctx, func(tx *sql.Tx) error {
-		settled, err := settleChainDNS(ctx, tx, id, patch)
-		if err != nil {
-			return err
-		}
-		value, err := optionalConfig(settled)
-		if err != nil {
-			return fmt.Errorf("encode node patch: %w", err)
-		}
-		return changeRow(ctx, tx, `UPDATE nodes SET user_patch=? WHERE id=?`, value, id)
-	})
-}
-
-// SetNodeEngine updates the stored manual or automatic engine choice.
-func (s *Store) SetNodeEngine(ctx context.Context, id int64, engine string) error {
-	switch engine {
-	case "auto", "auto:xray", "mihomo", "xray":
-	default:
-		return fmt.Errorf("unknown engine choice")
-	}
-	return s.Write(ctx, func(tx *sql.Tx) error {
-		return changeRow(ctx, tx, `UPDATE nodes SET engine=? WHERE id=?`, engine, id)
-	})
-}
-
-// SetNodeRemark sets a display name or clears it to the upstream name.
-func (s *Store) SetNodeRemark(ctx context.Context, id int64, remark *string) error {
-	return s.Write(ctx, func(tx *sql.Tx) error {
-		return changeRow(ctx, tx, `UPDATE nodes SET remark=? WHERE id=?`, remark, id)
-	})
 }
 
 // OverrideSettings holds an enabled or disabled global/profile override.

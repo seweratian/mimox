@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -22,24 +21,21 @@ import (
 var scriptTimeout = time.Second
 
 const (
-	maxSourceBytes  = 1 << 20
-	maxConfigBytes  = 16 << 20
-	maxLogLines     = 200
-	maxLogLineBytes = 4 << 10
-	maxLogBytes     = 64 << 10
-	maxErrorBytes   = 4 << 10
+	maxSourceBytes = 1 << 20
+	maxConfigBytes = 16 << 20
+	maxErrorBytes  = 4 << 10
 )
 
 // Run calls main(config, profileName) with a detached JSON copy of config.
-// Only console logging is provided by the host. A script rejection is reported
-// in the outcome, while cancellation follows the caller's context.
+// The host provides nothing but a console that prints nowhere. A script
+// rejection is reported in the outcome, while cancellation follows the
+// caller's context.
 func Run(ctx context.Context, source string, config catalog.Config, profileName string) (out compiler.ScriptOutcome, err error) {
-	out.Logs = []string{}
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
 	reject := func(message string) (compiler.ScriptOutcome, error) {
-		message = truncateUTF8(message, maxErrorBytes)
+		message = truncateUTF8(message)
 		out.Config, out.Error = nil, &message
 		return out, nil
 	}
@@ -70,7 +66,7 @@ func Run(ctx context.Context, source string, config catalog.Config, profileName 
 	if err := installMemoryGuards(vm); err != nil {
 		return out, err
 	}
-	if err := installConsole(vm, stringify, &out.Logs); err != nil {
+	if err := installConsole(vm); err != nil {
 		return out, err
 	}
 	// Parsed before any script runs, so the input is not charged to it.
@@ -117,7 +113,7 @@ func Run(ctx context.Context, source string, config catalog.Config, profileName 
 		case goja.PromiseStateFulfilled:
 			value = promise.Result()
 		case goja.PromiseStateRejected:
-			return reject("main rejected: " + jsText(promise.Result(), maxErrorBytes))
+			return reject("main rejected: " + jsText(promise.Result()))
 		default:
 			return reject("main returned a promise that never settled")
 		}
@@ -182,69 +178,35 @@ func yamlScalars(value any) any {
 	return value
 }
 
-func installConsole(vm *goja.Runtime, stringify goja.Callable, logs *[]string) error {
+// installConsole keeps scripts that log working; nothing shows their output.
+func installConsole(vm *goja.Runtime) error {
 	console := vm.NewObject()
-	remaining := maxLogBytes
-	logging := false
-	for level, prefix := range map[string]string{"log": "", "info": "", "debug": "", "warn": "[warn] ", "error": "[error] "} {
-		if err := console.Set(level, func(call goja.FunctionCall) goja.Value {
-			if logging || len(*logs) >= maxLogLines || remaining == 0 {
-				return goja.Undefined()
-			}
-			// Formatting an object can invoke its user-defined toJSON method.
-			logging = true
-			defer func() { logging = false }()
-			var line strings.Builder
-			limit := min(maxLogLineBytes, remaining)
-			line.WriteString(prefix[:min(len(prefix), limit)])
-			for i, value := range call.Arguments {
-				if line.Len() == limit {
-					break
-				}
-				if i > 0 {
-					line.WriteByte(' ')
-					if line.Len() == limit {
-						break
-					}
-				}
-				if _, ok := value.(*goja.Object); ok {
-					if _, isFunction := goja.AssertFunction(value); !isFunction {
-						if encoded, err := stringify(goja.Undefined(), value); err == nil && !goja.IsUndefined(encoded) {
-							value = encoded
-						}
-					}
-				}
-				line.WriteString(jsText(value, limit-line.Len()))
-			}
-			remaining -= line.Len()
-			*logs = append(*logs, line.String())
-			return goja.Undefined()
-		}); err != nil {
+	for _, level := range []string{"log", "info", "debug", "warn", "error"} {
+		if err := console.Set(level, func(goja.FunctionCall) goja.Value { return goja.Undefined() }); err != nil {
 			return fmt.Errorf("set script console method: %w", err)
 		}
 	}
 	return vm.Set("console", console)
 }
 
-func jsText(value goja.Value, limit int) string {
-	if limit == 0 {
-		return ""
-	}
+// jsText is value as text, cut to maxErrorBytes.
+func jsText(value goja.Value) string {
 	s, ok := value.ToString().(goja.String)
 	if !ok {
-		// Symbols expose their description through String, as in the legacy runner.
-		return truncateUTF8(value.String(), limit)
+		// Symbols expose their description through String.
+		return truncateUTF8(value.String())
 	}
-	if s.Length() > limit {
-		s = s.Substring(0, limit)
+	if s.Length() > maxErrorBytes {
+		s = s.Substring(0, maxErrorBytes)
 	}
-	return truncateUTF8(s.String(), limit)
+	return truncateUTF8(s.String())
 }
 
-func truncateUTF8(text string, limit int) string {
-	if len(text) <= limit {
+func truncateUTF8(text string) string {
+	if len(text) <= maxErrorBytes {
 		return text
 	}
+	limit := maxErrorBytes
 	for limit > 0 && !utf8.RuneStart(text[limit]) {
 		limit--
 	}
@@ -254,7 +216,7 @@ func truncateUTF8(text string, limit int) string {
 func scriptError(err error) string {
 	var exception *goja.Exception
 	if errors.As(err, &exception) {
-		message := jsText(exception.Value(), maxErrorBytes)
+		message := jsText(exception.Value())
 		if stack := exception.Stack(); len(stack) > 0 {
 			message += " at " + stack[0].Position().String()
 		}

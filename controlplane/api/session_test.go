@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -288,10 +289,7 @@ func TestV1RestoreRevertsSettingsWhenCatalogRejectsRows(t *testing.T) {
 	if err := srv.settings.replace(current); err != nil {
 		t.Fatal(err)
 	}
-	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "local_yaml", Name: "original"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := catalogtest.LocalYAML(t, store, "original")
 	// This is valid ZIP v1, but the foreign key fails in the SQLite restore
 	// transaction after the portable settings have been staged.
 	var buf bytes.Buffer

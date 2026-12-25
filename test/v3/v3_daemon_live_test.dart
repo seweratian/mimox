@@ -83,7 +83,7 @@ void main() {
       final node = (await api.profileDetail(profile.id)).nodes.single;
       expect(node.ipFamily, 'v4');
       expect(preview.nodeIds['A'], node.id);
-      expect(await api.country(node.id), '');
+      expect((await api.locateNode(node.id)).country, '');
       expect(await api.dnsStatus(nodeId: node.id), 'not_applicable');
       expect((await api.versions()).pins['mihomo'], 'v1.19.34');
       expect((await api.geoStatus()).files, hasLength(2));

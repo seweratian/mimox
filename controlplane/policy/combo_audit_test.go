@@ -360,7 +360,7 @@ func TestComboAudit(t *testing.T) {
 		}
 		// The stored-node path agrees with the converter.
 		node := catalog.Node{ID: 1, Engine: "xray", MihomoSpec: c.spec, XrayOutbound: xray}
-		if got, issue := DecideEngine(node, EngineOptions{}); (got == nil) != (xray == nil) || xray == nil && issue == nil {
+		if got, issue := DecideEngine(node); (got == nil) != (xray == nil) || xray == nil && issue == nil {
 			t.Errorf("%s: DecideEngine on xray disagrees: %v %+v", c.label, got != nil, issue)
 		}
 	}
@@ -378,7 +378,7 @@ func TestFrontProxyNeverRunsOnXray(t *testing.T) {
 	}
 	node := catalog.Node{ID: 7, Engine: "xray", MihomoSpec: spec, XrayOutbound: xray,
 		UserPatch: catalog.Config{catalog.FrontProxyKey: catalog.Config{"type": "http", "server": "front.invalid", "port": int64(3128)}}}
-	got, issue := DecideEngine(node, EngineOptions{})
+	got, issue := DecideEngine(node)
 	if got != nil || issue == nil || issue.Code != "engine_unsupported" || issue.Field == nil || *issue.Field != catalog.FrontProxyKey {
 		t.Fatalf("a front proxy must be refused on Xray: %v %+v", got, issue)
 	}
@@ -386,10 +386,10 @@ func TestFrontProxyNeverRunsOnXray(t *testing.T) {
 		t.Fatalf("the refusal must name the front proxy: %s", issue.Explain("Edge"))
 	}
 	node.Engine = "auto"
-	if got, issue := DecideEngine(node, EngineOptions{}); got != nil || issue != nil {
+	if got, issue := DecideEngine(node); got != nil || issue != nil {
 		t.Fatalf("auto must run a front-proxied node on mihomo: %v %+v", got, issue)
 	}
-	if usable := UsableEngines(node, EngineOptions{}); !slices.Equal(usable, []string{"mihomo"}) {
+	if usable := UsableEngines(node); !slices.Equal(usable, []string{"mihomo"}) {
 		t.Fatalf("usable engines with a front proxy: %v", usable)
 	}
 }

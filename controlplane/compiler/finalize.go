@@ -14,7 +14,6 @@ func (g *generation) finalize(config catalog.Config) {
 	g.rewritten = map[int64]bool{}
 	for _, n := range objectNames(g.config["proxies"]) {
 		if id, ok := g.out.NodeIDByName[n]; ok && (after[n] == nil || !sameConfig(before[n], after[n])) {
-			g.out.RewrittenNodeIDs = append(g.out.RewrittenNodeIDs, id)
 			g.rewritten[id] = true
 		}
 	}
@@ -29,7 +28,6 @@ func (g *generation) finalize(config catalog.Config) {
 		}
 		seen[name] = true
 	}
-	g.out.MatchTarget = nil
 	g.checkRules(stringsOf(config["rules"]), finalLayer)
 }
 

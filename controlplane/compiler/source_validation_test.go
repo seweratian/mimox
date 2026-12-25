@@ -10,6 +10,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 )
 
 // A candidate the validator rejects leaves the last good catalog and no
@@ -27,10 +28,6 @@ func TestRejectedSourceKeepsLastGoodCatalog(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	id, err := store.CreateProfile(ctx, catalog.ProfileSettings{Kind: "local_yaml", Name: "Fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	const valid = `proxies:
   - {name: A, type: ss, server: sample.invalid, port: 443, cipher: aes-128-gcm, password: fixture}
 proxy-groups:
@@ -38,7 +35,8 @@ proxy-groups:
 rules: ["MATCH,Main"]
 `
 	opts := catalog.RefreshOptions{Validate: compiler.ValidateSource}
-	old, err := store.ApplySubscriptionContent(ctx, id, catalog.FetchResult{Body: []byte(valid)}, opts)
+	url := "https://fixture.invalid/feed"
+	id, old, err := store.CreateSubscription(ctx, catalog.ProfileSettings{Name: "Fixture", URL: &url}, catalog.FetchResult{Body: []byte(valid)}, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +47,7 @@ proxy-groups:
 rules: ["MATCH,Main"]
 `
 	refuse := catalog.RefreshOptions{Validate: func(context.Context, catalog.Snapshot) error { return errors.New("refused") }}
-	if _, err := store.ApplySubscriptionContent(ctx, id, catalog.FetchResult{Body: []byte(broken)}, refuse); err == nil {
+	if _, err := store.RefreshSubscription(ctx, id, catalogtest.Content(broken), refuse); err == nil {
 		t.Fatal("a refused candidate was stored")
 	}
 	snap, err := store.Snapshot(ctx, id)
@@ -68,7 +66,7 @@ rules: ["MATCH,Main"]
 		t.Fatalf("old source changed: %v", err)
 	}
 
-	report, err := store.ApplySubscriptionContent(ctx, id, catalog.FetchResult{Body: []byte(broken)}, opts)
+	report, err := store.RefreshSubscription(ctx, id, catalogtest.Content(broken), opts)
 	if err != nil {
 		t.Fatalf("the compiler rejected a broken group reference: %v", err)
 	}

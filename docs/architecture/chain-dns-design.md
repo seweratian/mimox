@@ -111,7 +111,7 @@ x-mimox-chain-dns:
 
 | 写入路径 | 说明 |
 |---|---|
-| `SetNodePatch`、`PatchNode` | 编辑节点，包括给订阅节点加前置 |
+| `PatchNode` | 编辑节点，包括给订阅节点加前置 |
 | `insertOwnNode`（`AddOwnNode`、`ImportOwnNodes`） | 新建或导入自建节点 |
 | **`ArchiveNode`**（`catalog/library.go:221`） | 把订阅里已删除的旧节点转为自建节点（`source` 变为 `user`）。转换后按**同样的三条**判断：原始配置或补丁里有 `x-front-proxy` 或 `dialer-proxy` 都算。现在的编译器从这一刻起就会注入，所以归档时写入 `{enabled: true}`，与现在的行为一致。已有设置（含 `false`）不改写。归档不会把 `MihomoSpec` 里来自订阅的该键变为可信（3.2） |
 | `OpenStore` 升级 | 对满足条件、又没有这个设置的节点写入。覆盖升级前已归档的节点 |

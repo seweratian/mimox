@@ -194,11 +194,6 @@ func BumpEpoch(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// InvalidateInFlight advances the persisted catalog epoch.
-func (s *Store) InvalidateInFlight(ctx context.Context) error {
-	return s.Write(ctx, func(tx *sql.Tx) error { return BumpEpoch(ctx, tx) })
-}
-
 // Epoch returns the persisted catalog generation fenced by restores.
 func (s *Store) Epoch(ctx context.Context) (int64, error) {
 	var epoch int64

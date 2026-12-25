@@ -160,20 +160,9 @@ func importAndCompileFixture(t *testing.T, name string, opts ...compiler.Options
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	id, err := store.CreateProfile(ctx, catalog.ProfileSettings{
-		Kind: "local_yaml",
-		Name: name,
-	})
+	id, _, err := store.CreateLocalYAML(ctx, name, readFixture(t, name), catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
-		t.Fatalf("CreateProfile(%s): %v", name, err)
-	}
-	_, err = store.ApplySubscriptionContent(ctx, id, catalog.FetchResult{
-		Body: readFixture(t, name),
-	}, catalog.RefreshOptions{
-		Validate: compiler.ValidateSource,
-	})
-	if err != nil {
-		t.Fatalf("ApplySubscriptionContent(%s): %v", name, err)
+		t.Fatalf("CreateLocalYAML(%s): %v", name, err)
 	}
 	snap, err := store.Snapshot(ctx, id)
 	if err != nil {
@@ -593,14 +582,8 @@ rules:
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	profileID, err := store.CreateProfile(ctx, catalog.ProfileSettings{
-		Kind: "local_yaml",
-		Name: "phase2-live",
-	})
+	profileID, _, err := store.CreateLocalYAML(ctx, "phase2-live", []byte(rawYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.ApplySubscriptionContent(ctx, profileID, catalog.FetchResult{Body: []byte(rawYAML)}, catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := store.Snapshot(ctx, profileID)

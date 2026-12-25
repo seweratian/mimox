@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -199,10 +200,7 @@ func TestDeletingTheRunningLibraryIsLibraryProtected(t *testing.T) {
 
 func TestV1RefusesDeletingUnsettledOrActiveProfile(t *testing.T) {
 	s, store := testAPI(t)
-	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "local_yaml", Name: "active"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := catalogtest.LocalYAML(t, store, "active")
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	coord, err := session.Open(t.Context(), &memoryJournal{}, &testDriver{}, store.Epoch, func(ctx context.Context, id int64) (session.Candidate, error) {

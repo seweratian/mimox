@@ -223,7 +223,6 @@ func TestScriptSerializingASparseArrayIsInterruptible(t *testing.T) {
 	for _, script := range []string{
 		`function main(c) { const a = []; a.length = 1e9; JSON.stringify(a); return c }`,
 		`function main(c) { const a = []; a.length = 1e9; JSON.stringify(a, ["k"]); return c }`,
-		`function main(c) { const a = []; a.length = 1e9; console.log(a); return c }`,
 		`function main(c) { c.a = []; c.a.length = 1e9; return c }`,
 	} {
 		start := time.Now()

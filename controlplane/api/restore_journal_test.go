@@ -66,7 +66,7 @@ func restart(t *testing.T, srv *Server, store *catalog.Store) (*Settings, error)
 	return settings, RecoverRestore(t.Context(), store, settings)
 }
 
-func assertRestoreState(t *testing.T, store *catalog.Store, settings *Settings, port int, profiles int64, epoch int64) {
+func assertRestoreState(t *testing.T, store *catalog.Store, settings *Settings, port, profiles int, epoch int64) {
 	t.Helper()
 	if got := settings.snapshot().managed.MixedPort; got != port {
 		t.Errorf("settings in memory: port %d, want %d", got, port)
@@ -78,12 +78,12 @@ func assertRestoreState(t *testing.T, store *catalog.Store, settings *Settings, 
 	if got := onDisk.snapshot().managed.MixedPort; got != port {
 		t.Errorf("settings.json: port %d, want %d", got, port)
 	}
-	counts, err := archive.CountPortableData(t.Context(), store)
+	rows, err := store.Profiles(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts["profiles"] != profiles {
-		t.Errorf("catalog has %d profiles, want %d", counts["profiles"], profiles)
+	if len(rows) != profiles {
+		t.Errorf("catalog has %d profiles, want %d", len(rows), profiles)
 	}
 	if got, err := store.Epoch(t.Context()); err != nil || got != epoch {
 		t.Errorf("catalog epoch %d (%v), want %d", got, err, epoch)
@@ -99,7 +99,7 @@ func TestRestoreCrashRecoversWholeState(t *testing.T) {
 	for _, c := range []struct {
 		stage    string
 		port     int
-		profiles int64
+		profiles int
 		advanced bool
 	}{
 		{"journaled", 23333, 2, false}, // before the SQLite commit
@@ -168,21 +168,8 @@ func TestRecoverRestoreRefusesAnUnknownState(t *testing.T) {
 func TestRestoreJournalIsNeverExported(t *testing.T) {
 	srv, store := testAPI(t)
 	call(t, srv, http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "sample", Content: []byte(journalFixture)}, http.StatusCreated, nil)
-	counts, err := archive.CountPortableData(t.Context(), store)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := srv.settings.writeJournal(restoreJournal{Version: 1, BeforeSettings: catalog.Config{}, TargetSettings: catalog.Config{}}); err != nil {
 		t.Fatal(err)
-	}
-	after, err := archive.CountPortableData(t.Context(), store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for table, n := range after {
-		if counts[table] != n || strings.Contains(table, "restore") {
-			t.Fatalf("the journal changed the portable data: %v -> %v", counts, after)
-		}
 	}
 	data, err := archive.Export(t.Context(), store, archive.Options{Settings: catalog.Config{}})
 	if err != nil {

@@ -30,12 +30,6 @@ class PickedProgram {
 String folderPattern(String dir) =>
     '${dir.replaceAll(RegExp(r'[\\/]+$'), '')}${dir.startsWith('/') ? '/' : r'\'}*';
 
-/// True for a rule made from a folder (the picker's apps and games).
-bool isFolderPattern(String kind, String pattern) =>
-    kind == 'path_glob' &&
-    (pattern.endsWith(r'\*') || pattern.endsWith('/*')) &&
-    !pattern.substring(0, pattern.length - 2).contains('*');
-
 /// 选择程序 (desktop): installed apps and games found on this PC (on Windows
 /// Uninstall entries, Steam and Epic with their icons; app bundles on macOS,
 /// menu entries on Linux), the running programs, or any

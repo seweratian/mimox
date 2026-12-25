@@ -54,15 +54,15 @@ func TestChainDNSDoesNotChangeTheEngine(t *testing.T) {
 			t.Fatalf("%s: fixture must run on Xray: %s", proto, reason)
 		}
 		base := catalog.Node{MihomoSpec: spec, XrayOutbound: stored, Engine: "auto"}
-		want := UsableEngines(base, EngineOptions{})
-		wantXray, wantIssue := DecideEngine(base, EngineOptions{})
+		want := UsableEngines(base)
+		wantXray, wantIssue := DecideEngine(base)
 		for name, patch := range map[string]catalog.Config{"on": on, "off": off} {
 			n := base
 			n.UserPatch = patch
-			if got := UsableEngines(n, EngineOptions{}); !reflect.DeepEqual(got, want) {
+			if got := UsableEngines(n); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s %s: usable %v, want %v", proto, name, got, want)
 			}
-			if got, issue := DecideEngine(n, EngineOptions{}); !reflect.DeepEqual(got, wantXray) || !reflect.DeepEqual(issue, wantIssue) {
+			if got, issue := DecideEngine(n); !reflect.DeepEqual(got, wantXray) || !reflect.DeepEqual(issue, wantIssue) {
 				t.Errorf("%s %s: engine %v %v", proto, name, got, issue)
 			}
 		}
@@ -79,7 +79,7 @@ func TestChainDNSDoesNotChangeTheEngine(t *testing.T) {
 			t.Errorf("%s: a spec carrying the setting must convert the same: %v", proto, got)
 		}
 		n := catalog.Node{MihomoSpec: imported, XrayOutbound: stored, Engine: "auto"}
-		if got := UsableEngines(n, EngineOptions{}); !reflect.DeepEqual(got, want) {
+		if got := UsableEngines(n); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s imported: usable %v, want %v", proto, got, want)
 		}
 		// Another field edited next to the setting still rebuilds Xray.

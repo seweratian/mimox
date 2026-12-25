@@ -6,50 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
-
-// Load opens a schema-v6 database in SQLite read-only mode and reads a single
-// consistent snapshot. The database is closed before the snapshot is returned.
-func Load(ctx context.Context, path string, profileID int64) (_ Snapshot, err error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	name := filepath.ToSlash(abs)
-	if len(name) >= 2 && name[1] == ':' {
-		name = "/" + name
-	}
-	u := url.URL{Scheme: "file", Path: name, RawQuery: "mode=ro"}
-	db, err := sql.Open(sqliteDriver, u.String())
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("open catalog: %w", err)
-	}
-	defer func() { err = errors.Join(err, db.Close()) }()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("begin catalog snapshot: %w", err)
-	}
-	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return Snapshot{}, fmt.Errorf("read catalog schema: %w", err)
-	}
-	if version != 6 {
-		return Snapshot{}, fmt.Errorf("catalog schema %d: expected 6", version)
-	}
-	snap, err := loadSnapshot(ctx, tx, profileID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Snapshot{}, fmt.Errorf("finish catalog snapshot: %w", err)
-	}
-	return snap, nil
-}
 
 func loadSnapshot(ctx context.Context, tx *sql.Tx, id int64) (Snapshot, error) {
 	s := Snapshot{Selections: map[string]Selection{}, BorrowMap: map[string]BorrowEntry{}}

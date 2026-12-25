@@ -5,7 +5,6 @@ package compiler
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -22,6 +21,7 @@ const (
 	managedLayerName = "托管层"
 	userLayer        = "用户层"
 	sourceLayer      = "订阅层"
+	overrideLayer    = "覆写"
 	xrayKey          = "x-mimox-xray"
 )
 
@@ -46,26 +46,13 @@ func DefaultManagedSettings() ManagedSettings {
 	return ManagedSettings{MixedPort: 7890, IPv6: true, Mode: "rule", TunStack: "gvisor", TunMtu: 1500, Sniffer: true, Advanced: catalog.Config{}}
 }
 
-// XrayEndpoint is a loopback binding supplied by the caller.
-type XrayEndpoint struct {
-	Port       int
-	User, Pass string
-}
-
-// Options freezes managed settings, capabilities and optional local bindings.
-// A nil endpoint map uses the deterministic check-only bindings.
+// Options freezes the managed settings and the script runner of one compile.
 type Options struct {
 	// SoloRules is the rule source of a library that runs one own node
 	// alone: a template, or SoloRulesLibrary. Empty means bypass_cn.
-	SoloRules          string
-	Managed            *ManagedSettings
-	XrayPlugin         *bool
-	IgnoreEngineChoice bool
-	PluginIssue        string
-	PluginVersion      *string
-	XrayEndpoints      map[int64]XrayEndpoint
-	GroupPorts         map[string]int
-	Script             ScriptRunner
+	SoloRules string
+	Managed   *ManagedSettings
+	Script    ScriptRunner
 }
 
 // SoloRulesLibrary keeps the library's own rule source for a solo node.
@@ -107,55 +94,26 @@ type StaleSelection struct {
 // Result is the plan, diagnostics and final configuration from one compile.
 // A configuration rejected at a compile stage has Layer and Error set.
 type Result struct {
-	PrimaryGroup       string                     `json:"-"`
-	PrimaryGroupStatus string                     `json:"-"`
-	PlanID             *string                    `json:"planId"`
-	Plan               catalog.Config             `json:"plan"`
-	Bindings           catalog.Config             `json:"bindings"`
-	Unbound            []string                   `json:"unbound"`
-	Config             catalog.Config             `json:"config"`
-	Layer              *string                    `json:"layer"`
-	Error              *string                    `json:"error"`
-	Nodes              []string                   `json:"nodes"`
-	Groups             []string                   `json:"groups"`
-	Rules              []string                   `json:"rules"`
-	Selections         map[string]SelectionIntent `json:"-"`
-	StaleSelections    []StaleSelection           `json:"-"`
-	Warnings           []catalog.Issue            `json:"warnings"`
-	EngineIssues       []policy.EngineIssue       `json:"engineIssues"`
-	ProcessProblems    map[int64]string           `json:"processProblems"`
-	FrozenInput        catalog.Config             `json:"frozenInput"`
-	// ChainDNS is what each chain DNS setting produced; the preview
-	// serves it, the frozen result shape does not carry it.
-	ChainDNS []ChainDNSEntry `json:"-"`
-
-	NameByNodeID        map[int64]string     `json:"-"`
-	NodeIDByName        map[string]int64     `json:"-"`
-	OrphanedAdditionIDs []int64              `json:"-"`
-	RewrittenNodeIDs    []int64              `json:"-"`
-	XrayRunIDs          []int64              `json:"-"`
-	MatchTarget         *string              `json:"-"`
-	OverrideNotes       []string             `json:"-"`
-	ScriptLogs          map[int64][]string   `json:"-"`
-	ServiceRules        []policy.ServiceRule `json:"-"`
-}
-
-// MarshalJSON keeps the frozen Dart result shape: each group's member name,
-// with fixed choices listed again under fixedSelections.
-func (r Result) MarshalJSON() ([]byte, error) {
-	type wire Result
-	selections, fixed := map[string]string{}, map[string]string{}
-	for group, intent := range r.Selections {
-		selections[group] = intent.Member
-		if intent.Fixed {
-			fixed[group] = intent.Member
-		}
-	}
-	return json.Marshal(struct {
-		wire
-		Selections      map[string]string `json:"selections"`
-		FixedSelections map[string]string `json:"fixedSelections"`
-	}{wire(r), selections, fixed})
+	PrimaryGroup       string
+	PrimaryGroupStatus string
+	PlanID             *string
+	Plan               catalog.Config
+	Bindings           catalog.Config
+	Unbound            []string
+	Config             catalog.Config
+	Layer              *string
+	Error              *string
+	Nodes              []string
+	Groups             []string
+	Rules              []string
+	Selections         map[string]SelectionIntent
+	StaleSelections    []StaleSelection
+	Warnings           []catalog.Issue
+	EngineIssues       []policy.EngineIssue
+	ChainDNS           []ChainDNSEntry // what each chain DNS setting produced
+	NameByNodeID       map[int64]string
+	NodeIDByName       map[string]int64
+	XrayRunIDs         []int64
 }
 
 type genNode struct {
@@ -195,19 +153,15 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		rules := cmp.Or(options.SoloRules, defaultTemplate)
 		snapshot.Profile.RuleSource, snapshot.Profile.PrimaryGroup = &rules, nil
 	}
-	in := compose(snapshot, m, policy.EngineOptions{
-		DisableXray:  options.XrayPlugin != nil && !*options.XrayPlugin,
-		IgnoreChoice: options.IgnoreEngineChoice, PluginIssue: options.PluginIssue, PluginVersion: options.PluginVersion,
-	})
+	in := compose(snapshot, m, false)
 	r := Result{
 		Unbound: []string{}, Nodes: []string{}, Groups: []string{}, Rules: []string{},
 		Selections: map[string]SelectionIntent{}, StaleSelections: []StaleSelection{},
 		Warnings: append([]catalog.Issue{}, in.notes...), EngineIssues: []policy.EngineIssue{},
-		ProcessProblems: map[int64]string{}, FrozenInput: in.frozenJSON(),
 		NameByNodeID: map[int64]string{}, NodeIDByName: map[string]int64{}, ChainDNS: []ChainDNSEntry{},
 	}
 	g := generation{out: &r}
-	g.generate(in, options.XrayEndpoints)
+	g.generate(in)
 	if len(g.errors) > 0 {
 		layer, message := staticLayer, strings.Join(g.errors, "\n")
 		r.Layer, r.Error = &layer, &message
@@ -219,11 +173,13 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 			if ctx.Err() != nil {
 				return Result{}, ctx.Err()
 			}
-			layer, message := "覆写", err.Error()
+			layer, message := overrideLayer, err.Error()
 			r.Layer, r.Error = &layer, &message
 			return r, nil
 		}
-		r.OverrideNotes, r.ScriptLogs = overridden.Notes, overridden.Logs
+		for _, note := range overridden.Notes {
+			g.warn(overrideLayer, "%s", note)
+		}
 		g.finalize(overridden.Config)
 		if len(g.errors) > 0 {
 			layer, message := finalLayer, strings.Join(g.errors, "\n")
@@ -268,7 +224,6 @@ func Compile(ctx context.Context, snapshot catalog.Snapshot, options Options) (R
 		maps.Copy(r.Selections, r.ExitPath("GLOBAL", name))
 		maps.Copy(r.Selections, path)
 	}
-	r.ServiceRules, r.ProcessProblems = policy.ProcessRules(snapshot.ProcessRules, snapshot.Profile.ID, r.Groups, options.GroupPorts)
 	return r, nil
 }
 
@@ -342,7 +297,9 @@ func soloNode(s catalog.Snapshot) *catalog.Node {
 	return nil
 }
 
-func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions) input {
+// compose gathers what one compile generates from. anyEngine lets a node
+// locked to a backend that cannot run it use the other.
+func compose(s catalog.Snapshot, m ManagedSettings, anyEngine bool) input {
 	p := s.Profile
 	own := []catalog.Node{}
 	byID := make(map[int64]catalog.Node, len(s.Nodes))
@@ -394,14 +351,16 @@ func compose(s catalog.Snapshot, m ManagedSettings, options policy.EngineOptions
 	}
 	names := map[string]bool{}
 	build := func(n catalog.Node) genNode {
-		id := n.ID
 		name := displayName(n)
 		names[name] = true
 		if _, untrusted := n.MihomoSpec[catalog.ChainDNSKey]; untrusted {
 			in.notes = append(in.notes, catalog.Issue{Layer: sourceLayer, Message: fmt.Sprintf("节点 %s 的原始配置自带 %s，已忽略", name, catalog.ChainDNSKey)})
 		}
-		xray, issue := policy.DecideEngine(n, options)
-		return genNode{id: id, name: name, stale: n.Stale, spec: policy.EffectiveSpec(n), xray: xray, issue: issue}
+		if anyEngine {
+			n.Engine = "auto"
+		}
+		xray, issue := policy.DecideEngine(n)
+		return genNode{id: n.ID, name: name, stale: n.Stale, spec: policy.EffectiveSpec(n), xray: xray, issue: issue}
 	}
 	for _, n := range included {
 		in.nodes = append(in.nodes, build(n))
@@ -485,39 +444,4 @@ func deref(p *string) string {
 		return *p
 	}
 	return ""
-}
-
-func (in input) frozenJSON() catalog.Config {
-	nodes := []catalog.Config{}
-	for _, n := range in.nodes {
-		var issue catalog.Config
-		if e := n.issue; e != nil {
-			issue = catalog.Config{"nodeId": e.NodeID, "backend": e.Backend, "stage": e.Stage, "code": e.Code, "resource": e.Resource, "field": e.Field, "usable": e.Usable}
-		}
-		nodes = append(nodes, catalog.Config{"id": n.id, "spec": n.spec, "displayName": n.name, "stale": n.stale, "xray": n.xray, "unavailable": issue})
-	}
-	groups := []catalog.Config{}
-	for _, g := range in.layers.Groups {
-		groups = append(groups, catalog.Config{"name": g.Name, "spec": g.Spec, "members": append([]catalog.Member{}, g.Members...)})
-	}
-	additions := []catalog.Config{}
-	for _, a := range in.additions {
-		additions = append(additions, catalog.Config{"id": a.ID, "groupName": a.GroupName, "member": a.Member, "head": a.Head})
-	}
-	l := in.layers
-	base := in.baseExtra
-	if base == nil {
-		base = catalog.Config{}
-	}
-	if l.ProxyProviders == nil {
-		l.ProxyProviders = map[string]catalog.Config{}
-	}
-	if l.RuleProviders == nil {
-		l.RuleProviders = map[string]catalog.Config{}
-	}
-	return catalog.Config{
-		"baseExtra": base, "notes": append([]catalog.Issue{}, in.notes...), "nodes": nodes, "groups": groups,
-		"rules": append([]string{}, l.Rules...), "prependRules": append([]string{}, l.PrependRules...), "appendRules": append([]string{}, l.AppendRules...),
-		"proxyProviders": l.ProxyProviders, "ruleProviders": l.RuleProviders, "additions": additions, "managed": in.managed,
-	}
 }

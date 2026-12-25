@@ -96,19 +96,9 @@ func (s *Store) HasPendingRefresh(ctx context.Context, deployment string) (bool,
 	return pending, err
 }
 
-// SubscriptionRefreshStatus reads fields that can be safely projected to
+// readRefreshStatus reads fields that can be safely projected to
 // presentation clients. A pending marker is relevant only while its
 // deployment still matches the currently active confirmed deployment.
-func (s *Store) SubscriptionRefreshStatus(ctx context.Context, id int64) (RefreshStatus, error) {
-	var status RefreshStatus
-	err := s.Read(ctx, func(tx *sql.Tx) error {
-		var err error
-		status, err = readRefreshStatus(ctx, tx, id)
-		return err
-	})
-	return status, err
-}
-
 func readRefreshStatus(ctx context.Context, tx *sql.Tx, id int64) (RefreshStatus, error) {
 	var status RefreshStatus
 	var attempt, updated sql.NullInt64

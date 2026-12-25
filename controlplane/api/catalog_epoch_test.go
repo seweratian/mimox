@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/api/wire"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 )
 
 // sendFrom is send from a client that states the catalog it read.
@@ -140,9 +141,7 @@ func TestEditWaitingBehindRestoreIsRefused(t *testing.T) {
 		done <- answer{status, code}
 	}()
 	<-waiting
-	if err := store.InvalidateInFlight(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	catalogtest.BumpEpoch(t, store)
 	srv.release()
 	if got := <-done; got != (answer{http.StatusConflict, "StaleEpoch"}) {
 		t.Fatalf("waiting edit = %+v", got)

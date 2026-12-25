@@ -36,7 +36,7 @@ func (g *generation) fail(format string, values ...any) {
 	g.errors = append(g.errors, fmt.Sprintf(format, values...))
 }
 
-func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
+func (g *generation) generate(in input) {
 	groups := in.layers.Groups
 	names := map[string]bool{}
 	for _, row := range groups {
@@ -82,22 +82,16 @@ func (g *generation) generate(in input, endpoints map[int64]XrayEndpoint) {
 			if strings.TrimSpace(text(node.spec["dialer-proxy"])) != "" {
 				g.warn(managedLayerName, "节点「%s」由 Xray 运行，它的链式前置代理不会生效", name)
 			}
-			ep := XrayEndpoint{20000 + len(g.xray), "check", "check"}
-			if endpoints != nil {
-				var ok bool
-				ep, ok = endpoints[node.id]
-				if !ok {
-					g.fail("Xray 节点「%s」没有分配本地端口", name)
-					continue
-				}
-			}
+			// The engine adapter replaces these check-only bindings with a
+			// port and password of its own.
+			port, user, pass := 20000+len(g.xray), "check", "check"
 			n := len(inbounds) + 1
 			g.xray = append(g.xray, PlanNode{ID: node.id, Name: name})
 			inTag, outTag := fmt.Sprintf("in-%d", n), fmt.Sprintf("out-%d", n)
 			udp := node.spec["udp"] != false
-			proxies = append(proxies, catalog.Config{"name": name, "type": "socks5", "server": "127.0.0.1", "port": ep.Port, "username": ep.User, "password": ep.Pass, "udp": udp})
-			inbounds = append(inbounds, catalog.Config{"tag": inTag, "listen": "127.0.0.1", "port": ep.Port, "protocol": "socks", "settings": catalog.Config{
-				"auth": "password", "udp": udp, "ip": "127.0.0.1", "accounts": []any{catalog.Config{"user": ep.User, "pass": ep.Pass}},
+			proxies = append(proxies, catalog.Config{"name": name, "type": "socks5", "server": "127.0.0.1", "port": port, "username": user, "password": pass, "udp": udp})
+			inbounds = append(inbounds, catalog.Config{"tag": inTag, "listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": catalog.Config{
+				"auth": "password", "udp": udp, "ip": "127.0.0.1", "accounts": []any{catalog.Config{"user": user, "pass": pass}},
 			}})
 			outbound := copyMap(node.xray)
 			outbound["tag"] = outTag
@@ -303,7 +297,6 @@ func (g *generation) groups(groups []catalog.Group, additions []catalog.Addition
 		if names[a.GroupName] {
 			byGroup[a.GroupName] = append(byGroup[a.GroupName], a)
 		} else {
-			g.out.OrphanedAdditionIDs = append(g.out.OrphanedAdditionIDs, a.ID)
 			orphaned = append(orphaned, a)
 		}
 	}
@@ -408,19 +401,11 @@ func dynamicMembers(spec catalog.Config) bool {
 	return len(listOf(spec["use"])) > 0 || spec["include-all"] == true || spec["include-all-proxies"] == true || spec["include-all-providers"] == true
 }
 
-// checkRules records the MATCH target and warns of rules after it. A rule
-// whose target does not exist is mihomo's to reject.
+// checkRules warns of rules after MATCH. A rule whose target does not exist
+// is mihomo's to reject.
 func (g *generation) checkRules(rules []string, layer string) {
-	terminal := -1
-	for i, rule := range rules {
-		target := policy.RuleTarget(rule)
-		if terminal < 0 && policy.Terminal(rule) {
-			terminal = i
-			g.out.MatchTarget = target
-		}
-	}
-	if terminal >= 0 && terminal < len(rules)-1 {
-		g.warn(layer, "MATCH 之后还有 %d 条规则，它们永远不会命中", len(rules)-terminal-1)
+	if i := slices.IndexFunc(rules, policy.Terminal); i >= 0 && i < len(rules)-1 {
+		g.warn(layer, "MATCH 之后还有 %d 条规则，它们永远不会命中", len(rules)-i-1)
 	}
 }
 

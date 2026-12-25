@@ -135,14 +135,9 @@
               "second"
             ]
           },
-          "error": null,
-          "inputDigest": "16a8090f4f5b366a6bb1c6afa432c46c2cd3a9141eab020b4d3ee41533a08580",
-          "logs": [
-            "synthetic script ran once"
-          ]
+          "inputDigest": "16a8090f4f5b366a6bb1c6afa432c46c2cd3a9141eab020b4d3ee41533a08580"
         }
-      ],
-      "xrayPlugin": true
+      ]
     },
     {
       "managed": {
@@ -161,8 +156,7 @@
       },
       "name": "invalid final reference",
       "profileId": "2",
-      "scripts": [],
-      "xrayPlugin": true
+      "scripts": []
     }
   ]
 }

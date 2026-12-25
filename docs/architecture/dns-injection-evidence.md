@@ -31,7 +31,7 @@
 
 每个场景都走产品的真实路径：
 
-- 订阅经 `catalog.CreateLocalYAML` 导入；用户改动用 `SetNodePatch` / `SaveOverride` / `AddOwnNode`。
+- 订阅经 `catalog.CreateLocalYAML` 导入；用户改动用 `PatchNode` / `SaveOverride` / `AddOwnNode`。
 - 按 `api.Settings.compile` 的同样参数编译：`DefaultManagedSettings`、`scriptjs.Run`、`LibraryPicker: true`；唯一差别是 `MixedPort=0`。
 - `stockengine.Adapter.Prepare`（`mihomo -t`）后 `Activate`。
 

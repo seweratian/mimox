@@ -148,7 +148,7 @@ func insertRaw(t *testing.T, s *Store, profile int64, source string, stale bool,
 func subscriptionProfile(t *testing.T, s *Store) int64 {
 	t.Helper()
 	url := "https://fixture.invalid/sub"
-	id, err := s.CreateProfile(t.Context(), ProfileSettings{Kind: "subscription", Name: "Sub", URL: &url})
+	id, _, err := s.CreateSubscription(t.Context(), ProfileSettings{Name: "Sub", URL: &url}, FetchResult{Body: sourceBody("Initial")}, RefreshOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,11 +169,11 @@ func TestEditsStoreTheSetting(t *testing.T) {
 	sub := subscriptionProfile(t, s)
 	a := insertRaw(t, s, sub, "subscription", false, "a", spec("a", nil), nil)
 	b := insertRaw(t, s, sub, "subscription", false, "b", spec("b", nil), nil)
-	if err := s.SetNodePatch(t.Context(), a, Config{"dialer-proxy": "b"}); err != nil {
+	if err := s.PatchNode(t.Context(), a, NodePatch{UserPatch: &Config{"dialer-proxy": "b"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := chainSetting(t, s, a); !reflect.DeepEqual(got, enabledSetting) {
-		t.Fatalf("SetNodePatch adding a front: %v", got)
+		t.Fatalf("PatchNode adding a front: %v", got)
 	}
 	patch := Config{"dialer-proxy": "a", ChainDNSKey: Config{"enabled": false}}
 	if err := s.PatchNode(t.Context(), b, NodePatch{UserPatch: &patch}); err != nil {

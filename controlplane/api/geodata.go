@@ -54,11 +54,7 @@ func (s *Server) activeLocalProxy(ctx context.Context) *url.URL {
 	}
 }
 
-func fetchGeo(ctx context.Context, name string, max int64) ([]byte, error) {
-	return fetchGeoWithProxy(ctx, name, max, nil)
-}
-
-func fetchGeoWithProxy(ctx context.Context, name string, max int64, proxyURL *url.URL) ([]byte, error) {
+func fetchGeo(ctx context.Context, name string, max int64, proxyURL *url.URL) ([]byte, error) {
 	const base = "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/"
 	req, err := http.NewRequestWithContext(ctx, "GET", base+name, nil)
 	if err != nil {
@@ -284,7 +280,7 @@ func (s *Server) geoUpdate(w http.ResponseWriter, r *http.Request) {
 	if fetcher == nil {
 		proxyURL := s.activeLocalProxy(ctx)
 		fetcher = func(ctx context.Context, name string, max int64) ([]byte, error) {
-			return fetchGeoWithProxy(ctx, name, max, proxyURL)
+			return fetchGeo(ctx, name, max, proxyURL)
 		}
 	}
 	// Check the entire download before publishing any file. The stock engine

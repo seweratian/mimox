@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 )
 
 func archiveStore(t *testing.T) *catalog.Store {
@@ -27,13 +29,19 @@ func archiveStore(t *testing.T) *catalog.Store {
 	return s
 }
 
+// restore reads the archive and applies it, the two steps the API takes.
+func restore(ctx context.Context, store *catalog.Store, data []byte, opts Options) (map[string]any, error) {
+	prepared, err := PrepareRestore(data, opts.Passphrase)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.Apply(ctx, store, opts)
+}
+
 func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
 	ctx := t.Context()
 	from, to := archiveStore(t), archiveStore(t)
-	id, err := from.CreateProfile(ctx, catalog.ProfileSettings{Kind: "local_yaml", Name: "Fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const id = int64(7)
 	const wideID = 9007199254740993
 	const source = "proxies: []\n"
 	if err := os.MkdirAll(filepath.Join(from.DataDir(), "raw"), 0700); err != nil {
@@ -50,7 +58,10 @@ func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err = from.Write(ctx, func(tx *sql.Tx) error {
+	err := from.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO profiles(id,kind,name,auto_update) VALUES(?,'local_yaml','Fixture',0)`, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO nodes(id,owner_profile,source,type,upstream_name,fp_core,fp_full)
             VALUES(?,?,'subscription','ss','Fixture','core','full')`, int64(wideID), id); err != nil {
 			return err
@@ -81,10 +92,10 @@ func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
 	if _, ok := c.files["mihomo/config.yaml"]; ok {
 		t.Fatal("exported generated runtime config")
 	}
-	if _, err := Restore(ctx, to, data, Options{Passphrase: "incorrect"}); !errors.Is(err, ErrBadPassphrase) {
+	if _, err := restore(ctx, to, data, Options{Passphrase: "incorrect"}); !errors.Is(err, ErrBadPassphrase) {
 		t.Fatalf("wrong password: %v", err)
 	}
-	settings, err := Restore(ctx, to, data, opts)
+	settings, err := restore(ctx, to, data, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,15 +134,12 @@ func TestArchiveRestoresDartLayoutAndPreservesIDs(t *testing.T) {
 func TestRestoreRollsBackOnInvalidDatabaseReference(t *testing.T) {
 	ctx := t.Context()
 	dest := archiveStore(t)
-	id, err := dest.CreateProfile(ctx, catalog.ProfileSettings{Kind: "local_yaml", Name: "Original"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := catalogtest.LocalYAML(t, dest, "Original")
 	tables := fixtureTables()
 	tables["profiles"] = []map[string]any{{"id": 1, "name": "Replacement", "kind": "local_yaml", "rawRelPath": "raw/fixture.yaml"}}
 	tables["providers"] = []map[string]any{{"id": 1, "profileId": 999, "name": "Fixture", "kind": "rule", "specJson": "{}", "source": "subscription"}}
 	data := legacyZIP(t, tables, []testMember{{"files/raw/fixture.yaml", "fixture"}})
-	if _, err := Restore(ctx, dest, data, Options{}); err == nil {
+	if _, err := restore(ctx, dest, data, Options{}); err == nil {
 		t.Fatal("invalid foreign key permitted")
 	}
 	snap, err := dest.Snapshot(ctx, id)
@@ -139,7 +147,7 @@ func TestRestoreRollsBackOnInvalidDatabaseReference(t *testing.T) {
 		t.Fatalf("old database not preserved: %v", err)
 	}
 	files, err := os.ReadDir(filepath.Join(dest.DataDir(), "raw"))
-	if err != nil || len(files) > 0 {
+	if err != nil || len(files) != 1 { // the profile's own source
 		t.Fatalf("raw restore staging leaked: %v, %v", files, err)
 	}
 }
@@ -160,7 +168,7 @@ func TestRestoreZIPProducedByDart(t *testing.T) {
 	}
 	s := archiveStore(t)
 	ctx := t.Context()
-	settings, err := Restore(ctx, s, data, Options{})
+	settings, err := restore(ctx, s, data, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,10 +190,7 @@ func TestRestoreZIPProducedByDart(t *testing.T) {
 func TestRestoreRollsBackEarlierCacheReplacements(t *testing.T) {
 	ctx := t.Context()
 	s := archiveStore(t)
-	id, err := s.CreateProfile(ctx, catalog.ProfileSettings{Kind: "local_yaml", Name: "Original"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := catalogtest.LocalYAML(t, s, "Original")
 	mihomo := filepath.Join(s.DataDir(), "mihomo")
 	if err := os.MkdirAll(filepath.Join(mihomo, "z-cache"), 0700); err != nil {
 		t.Fatal(err)
@@ -200,7 +205,7 @@ func TestRestoreRollsBackEarlierCacheReplacements(t *testing.T) {
 		{"files/mihomo/a-cache", "replacement cache"},
 		{"files/mihomo/z-cache", "conflicts with directory"},
 	})
-	if _, err := Restore(ctx, s, payload, Options{}); err == nil {
+	if _, err := restore(ctx, s, payload, Options{}); err == nil {
 		t.Fatal("restored across a cache path conflict")
 	}
 	snap, err := s.Snapshot(ctx, id)

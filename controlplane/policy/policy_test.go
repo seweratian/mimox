@@ -42,7 +42,7 @@ func TestRealityEditPreservesFieldsForSameKey(t *testing.T) {
 		}},
 	}}
 	node.UserPatch = catalog.Config{"servername": "updated.invalid"}
-	got, issue := DecideEngine(node, EngineOptions{})
+	got, issue := DecideEngine(node)
 	if issue != nil {
 		t.Fatalf("editing SNI blocked Xray: %+v", issue)
 	}
@@ -50,9 +50,6 @@ func TestRealityEditPreservesFieldsForSameKey(t *testing.T) {
 	gotJSON, err := json.Marshal(got)
 	if err != nil || string(gotJSON) != want {
 		t.Fatalf("edited outbound = %s, marshal error = %v", gotJSON, err)
-	}
-	if got, issue := DecideEngine(node, EngineOptions{DisableXray: true}); got != nil || issue != nil {
-		t.Fatalf("automatic fallback should use the native map: %v, %+v", got, issue)
 	}
 }
 
@@ -64,7 +61,7 @@ func TestWireguardEditCannotSilentlyRunAnUnrepresentableField(t *testing.T) {
 		XrayOutbound: catalog.Config{"protocol": "wireguard"},
 		UserPatch:    catalog.Config{"amnezia-wg-option": catalog.Config{"jc": 4}},
 	}
-	got, issue := DecideEngine(node, EngineOptions{})
+	got, issue := DecideEngine(node)
 	if got != nil || issue == nil || issue.Code != "engine_unsupported" || deref(issue.Field) != "amnezia-wg-option" {
 		t.Fatalf("locked engine accepted unrepresentable WireGuard fields: %v, %+v", got, issue)
 	}
@@ -79,7 +76,7 @@ func TestVMessXHTTPRebuildUsesLegacyMode(t *testing.T) {
 		XrayOutbound: catalog.Config{"protocol": "vmess"},
 		UserPatch:    catalog.Config{"server": "new.invalid"},
 	}
-	got, issue := DecideEngine(node, EngineOptions{})
+	got, issue := DecideEngine(node)
 	settings := mapValue(mapValue(got["streamSettings"])["xhttpSettings"])
 	if issue != nil || settings["mode"] != "none" {
 		t.Fatalf("edited VMess XHTTP settings = %v, issue = %+v", settings, issue)
@@ -90,12 +87,8 @@ func TestLockedEngineRefusesFallback(t *testing.T) {
 	native := catalog.Config{"type": "ss", "server": "a.invalid", "port": 443, "cipher": "aes-128-gcm", "password": "example"}
 	outbound := catalog.Config{"protocol": "shadowsocks"}
 	node := catalog.Node{ID: 23, Engine: "xray", MihomoSpec: native, XrayOutbound: outbound}
-	got, issue := DecideEngine(node, EngineOptions{DisableXray: true})
-	if got != nil || issue == nil || issue.Code != "plugin_missing" || issue.Stage != "preflight" || !reflect.DeepEqual(issue.Usable, []string{"mihomo"}) {
-		t.Fatalf("expected explicit preflight refusal, got %v, %+v", got, issue)
-	}
 	node.UserPatch = catalog.Config{"server": "updated.invalid"}
-	got, issue = DecideEngine(node, EngineOptions{})
+	got, issue := DecideEngine(node)
 	if issue != nil || got == nil {
 		t.Fatalf("expected supported edited outbound, got %v, %+v", got, issue)
 	}
@@ -104,7 +97,7 @@ func TestLockedEngineRefusesFallback(t *testing.T) {
 		t.Fatalf("outbound retained the old address: %v", rebuilt)
 	}
 	node.UserPatch = catalog.Config{"dialer-proxy": "another"}
-	got, issue = DecideEngine(node, EngineOptions{})
+	got, issue = DecideEngine(node)
 	if got != nil || issue == nil || issue.Field == nil || *issue.Field != "dialer-proxy" || issue.Code != "engine_unsupported" {
 		t.Fatalf("expected chain refusal, got %v, %+v", got, issue)
 	}

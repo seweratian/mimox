@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/archive"
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 )
 
 func TestPhase2PrimaryGroupAPITriStateFourStatesAndBackup(t *testing.T) {
@@ -50,11 +52,10 @@ rules:
 
 	s, store := testAPI(t)
 
+	airport := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(v1YAML)) }))
+	defer airport.Close()
 	var created Profile
-	call(t, s, http.MethodPost, "/v1/profiles/import", ImportRequest{
-		Name:    "Airport",
-		Content: []byte(v1YAML),
-	}, http.StatusCreated, &created)
+	call(t, s, http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "Airport", URL: airport.URL}, http.StatusCreated, &created)
 	pid := strconv.FormatInt(int64(created.ID), 10)
 
 	readPreview := func() previewView {
@@ -188,8 +189,12 @@ rules:
 		t.Fatal(err)
 	}
 	defer func() { _ = restoredStore.Close() }()
-	if _, err := archive.Restore(t.Context(), restoredStore, backupBytes, archive.Options{Passphrase: "phase2-secret"}); err != nil {
-		t.Fatalf("archive.Restore: %v", err)
+	prepared, err := archive.PrepareRestore(backupBytes, "phase2-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepared.Apply(t.Context(), restoredStore, archive.Options{}); err != nil {
+		t.Fatalf("restore backup: %v", err)
 	}
 	restoredDetail, err := restoredStore.Detail(t.Context(), int64(created.ID))
 	if err != nil {
@@ -200,7 +205,7 @@ rules:
 	}
 
 	// 6. Subscription refresh removes bound group -> DB preserves value, status becomes "missing".
-	if _, err := store.ApplySubscriptionContent(t.Context(), int64(created.ID), catalog.FetchResult{Body: []byte(v2MissingYAML)}, catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
+	if _, err := store.RefreshSubscription(t.Context(), int64(created.ID), catalogtest.Content(v2MissingYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
 		t.Fatalf("refresh v2MissingYAML: %v", err)
 	}
 	if got := readDetailPrimary(); got == nil || *got != "Z-手动切换" {
@@ -219,7 +224,7 @@ rules:
 	}
 
 	// 7. Subscription refresh changes bound group type to url-test -> DB preserves value, status becomes "invalid_type".
-	if _, err := store.ApplySubscriptionContent(t.Context(), int64(created.ID), catalog.FetchResult{Body: []byte(v3InvalidTypeYAML)}, catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
+	if _, err := store.RefreshSubscription(t.Context(), int64(created.ID), catalogtest.Content(v3InvalidTypeYAML), catalog.RefreshOptions{Validate: compiler.ValidateSource}); err != nil {
 		t.Fatalf("refresh v3InvalidTypeYAML: %v", err)
 	}
 	if got := readDetailPrimary(); got == nil || *got != "Z-手动切换" {
@@ -238,7 +243,7 @@ rules:
 	}
 
 	// 8. Failed subscription refresh (invalid YAML) preserves DB primary_group unchanged.
-	if _, err := store.ApplySubscriptionContent(t.Context(), int64(created.ID), catalog.FetchResult{Body: []byte("not: [valid: yaml")}, catalog.RefreshOptions{Validate: compiler.ValidateSource}); err == nil {
+	if _, err := store.RefreshSubscription(t.Context(), int64(created.ID), catalogtest.Content("not: [valid: yaml"), catalog.RefreshOptions{Validate: compiler.ValidateSource}); err == nil {
 		t.Fatal("expected invalid refresh to fail")
 	}
 	if got := readDetailPrimary(); got == nil || *got != "Z-手动切换" {

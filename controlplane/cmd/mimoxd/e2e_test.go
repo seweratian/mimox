@@ -91,7 +91,7 @@ dns: {enable: false}
 	}
 	terminated := make(chan error, 1)
 	go func() {
-		terminated <- runWithCapture(daemonCtx, []string{"--data-dir", root, "--mihomo-bin", mihomo, "--xray-bin", xray}, io.Discard, noCapture)
+		terminated <- runWithAdapters(daemonCtx, []string{"--data-dir", root, "--mihomo-bin", mihomo, "--xray-bin", xray}, io.Discard, noCapture, nil)
 	}()
 	defer func() {
 		interrupt()
@@ -416,10 +416,6 @@ func xrayFixture(t *testing.T, ctx context.Context) ([]byte, session.Counter) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	id, err := s.CreateProfile(ctx, catalog.ProfileSettings{Kind: "local_yaml", Name: "Fixture Xray"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	const source = `proxies:
   - {name: Xray Exit, type: socks5, server: 127.0.0.1, port: 1080}
 proxy-groups:
@@ -427,7 +423,7 @@ proxy-groups:
 rules: ["MATCH,Main"]
 dns: {enable: false}
 `
-	rep, err := s.ApplySubscriptionContent(ctx, id, catalog.FetchResult{Body: []byte(source)}, catalog.RefreshOptions{Validate: compiler.ValidateSource})
+	id, rep, err := s.CreateLocalYAML(ctx, "Fixture Xray", []byte(source), catalog.RefreshOptions{Validate: compiler.ValidateSource})
 	if err != nil {
 		t.Fatal(err)
 	}

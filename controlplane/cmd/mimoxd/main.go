@@ -43,10 +43,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 // hangups is notifyHangup; tests replace it to send a reconcile request.
 var hangups = notifyHangup
 
-func runWithCapture(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter) error {
-	return runWithAdapters(ctx, args, stderr, injected, nil)
-}
-
 func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injected session.CaptureAdapter, injectedPrivileged session.PrivilegedAdapter) (err error) {
 	flags := flag.NewFlagSet("mimoxd", flag.ContinueOnError)
 	flags.SetOutput(stderr)

@@ -122,7 +122,7 @@ func TestRestoreCrashWhileMovingCachesRecoversTheFiles(t *testing.T) {
 				if err != nil {
 					t.Fatalf("recovery %d: %v", run, err)
 				}
-				want, port, profiles, epoch := previous, 23333, int64(2), before
+				want, port, profiles, epoch := previous, 23333, 2, before
 				if c.committed {
 					want, port, profiles, epoch = restored, 21212, 1, before+1
 				}

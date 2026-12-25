@@ -57,6 +57,17 @@ func TestImportIsNotSupersededByTheScheduler(t *testing.T) {
 // A quarantined process leaves subscriptions alone: no request, no attempt
 // time, no refresh sequence, also for a refresh that was waiting for the
 // gate when the restore failed.
+// gateSubscription makes a subscription of url with one node, "Before".
+func gateSubscription(t *testing.T, store *catalog.Store, url string) int64 {
+	t.Helper()
+	body := []byte("proxies: [{name: Before, type: ss, server: fixture.invalid, port: 443, cipher: aes-128-gcm, password: p}]\n")
+	id, _, err := store.CreateSubscription(t.Context(), catalog.ProfileSettings{URL: &url, AutoUpdate: true}, catalog.FetchResult{Body: body}, catalog.RefreshOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func TestQuarantineRefusesRefreshBeforeAdmission(t *testing.T) {
 	for _, waiting := range []bool{false, true} {
 		srv, store := testAPI(t)
@@ -66,11 +77,8 @@ func TestQuarantineRefusesRefreshBeforeAdmission(t *testing.T) {
 			_, _ = w.Write([]byte(gateFixture))
 		}))
 		defer host.Close()
-		id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "subscription", URL: &host.URL, AutoUpdate: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		now := time.Now()
+		id := gateSubscription(t, store, host.URL)
+		now := time.Now().Add(25 * time.Hour)
 		before := dueNow(t, store, now)
 		if len(before) != 1 {
 			t.Fatalf("due = %v", before)
@@ -86,7 +94,7 @@ func TestQuarantineRefusesRefreshBeforeAdmission(t *testing.T) {
 		} else {
 			srv.quarantine(httptest.NewRecorder(), "fixture")
 		}
-		_, err = srv.Refresh(t.Context(), id, &before[0].Schedule)
+		_, err := srv.Refresh(t.Context(), id, &before[0].Schedule)
 		if !errors.As(err, new(*recoveryError)) {
 			t.Errorf("waiting=%v: refresh = %v", waiting, err)
 		}
@@ -108,18 +116,15 @@ func TestQuarantineDuringADownloadRefusesTheCommit(t *testing.T) {
 			_, _ = w.Write([]byte(gateFixture))
 		}))
 		defer host.Close()
-		id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "subscription", URL: &host.URL, AutoUpdate: true})
-		if err != nil {
-			t.Fatal(err)
-		}
+		id := gateSubscription(t, store, host.URL)
 		if got, code := send(srv, http.MethodPost, "/v1/profiles/refresh", ProfileRequest{ProfileID: ID(id)}); got != http.StatusServiceUnavailable || code != "RecoveryRequired" {
 			t.Errorf("download %d: HTTP %d %s", status, got, code)
 		}
-		if snap, err := store.Snapshot(t.Context(), id); err != nil || len(snap.Nodes) != 0 {
-			t.Errorf("download %d: %d nodes committed, %v", status, len(snap.Nodes), err)
+		if snap, err := store.Snapshot(t.Context(), id); err != nil || len(snap.Nodes) != 1 || snap.Nodes[0].UpstreamName != "Before" {
+			t.Errorf("download %d: nodes %+v, %v", status, snap.Nodes, err)
 		}
-		if st, err := store.SubscriptionRefreshStatus(t.Context(), id); err != nil || st.LastError != "" {
-			t.Errorf("download %d: last error %q, %v", status, st.LastError, err)
+		if d, err := store.Detail(t.Context(), id); err != nil || d.Refresh.LastError != "" {
+			t.Errorf("download %d: last error %q, %v", status, d.Refresh.LastError, err)
 		}
 	}
 }
@@ -136,10 +141,7 @@ func TestStorageFailureIsNotBadContent(t *testing.T) {
 		_, _ = w.Write([]byte(gateFixture))
 	}))
 	defer host.Close()
-	id, err := store.CreateProfile(t.Context(), catalog.ProfileSettings{Kind: "subscription", URL: &host.URL, AutoUpdate: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := gateSubscription(t, store, host.URL)
 	check := func(what, importCode, refreshCode, lastError string, want int) {
 		t.Helper()
 		content := []byte(gateFixture)
@@ -154,8 +156,8 @@ func TestStorageFailureIsNotBadContent(t *testing.T) {
 		if status, code := send(srv, http.MethodPost, "/v1/profiles/refresh", ProfileRequest{ProfileID: ID(id)}); status != want || code != refreshCode {
 			t.Errorf("%s: refresh = HTTP %d %s", what, status, code)
 		}
-		if st, err := store.SubscriptionRefreshStatus(t.Context(), id); err != nil || st.LastError != lastError {
-			t.Errorf("%s: last error %q, %v", what, st.LastError, err)
+		if d, err := store.Detail(t.Context(), id); err != nil || d.Refresh.LastError != lastError {
+			t.Errorf("%s: last error %q, %v", what, d.Refresh.LastError, err)
 		}
 		if rows, err := store.Profiles(t.Context()); err != nil || len(rows) != 1 {
 			t.Errorf("%s: %d profiles, %v", what, len(rows), err)

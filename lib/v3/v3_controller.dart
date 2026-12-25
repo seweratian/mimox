@@ -213,9 +213,6 @@ class V3Controller extends ChangeNotifier {
   /// than the offline static compilation preview.
   bool get isLiveGroups => serving && _liveGroups.isNotEmpty;
 
-  /// Live Mihomo runtime policy groups only (empty while offline).
-  List<V3ProxyGroup> get liveProxyGroups => _liveGroups;
-
   /// Offline static compiled preview groups only.
   List<V3ProxyGroup> get previewProxyGroups => policy?.policyGroups ?? const [];
 
@@ -1578,7 +1575,7 @@ class V3Controller extends ChangeNotifier {
             final id = q1.current;
             _autoGeoTried.add(id);
             try {
-              final loc = await api.locateNode(id, allowDoh: false);
+              final loc = await api.locateNode(id);
               if (valid() && loc.country.isNotEmpty && needsGeo(id)) {
                 _locations[id] = loc;
                 _notify();
@@ -1745,45 +1742,6 @@ class V3Controller extends ChangeNotifier {
     if (batch == null || batch.stopped) return;
     batch.stopped = true;
     _notify();
-  }
-
-  // Only an explicit request may send a domain to a resolver. Associate
-  // IDs using the compiled display names, including renamed/cross-source nodes.
-  Future<int> locateNodes(
-    Iterable<String> names, {
-    bool allowDoh = false,
-  }) async {
-    final active = sessionSnapshot?.active;
-    if (active == null ||
-        !supports('node.location') ||
-        !supports('compile.preview')) {
-      return 0;
-    }
-    final seq = ++_lookups;
-    final plan = await api.preview(active.profileId);
-    bool current() =>
-        !_disposed &&
-        seq == _lookups &&
-        sessionSnapshot?.active?.id == active.id;
-    if (!current() || active.planId != plan.planId) return 0;
-    _policy = plan;
-    final queue = names.toSet().where(plan.nodeIds.containsKey).iterator;
-    final result = <String, V3NodeLocation>{};
-    Future<void> worker() async {
-      while (current() && queue.moveNext()) {
-        final id = plan.nodeIds[queue.current]!;
-        final country = await api.country(id, allowDoh: allowDoh);
-        if (country.isNotEmpty) {
-          result[id] = V3NodeLocation(country: country, source: 'geoip');
-        }
-      }
-    }
-
-    await Future.wait([worker(), worker(), worker()]);
-    if (!current()) return 0;
-    _locations.addAll(result);
-    _notify();
-    return result.length;
   }
 
   Future<void> saveSettings(Map<String, Object?> patch) => _guard(() async {

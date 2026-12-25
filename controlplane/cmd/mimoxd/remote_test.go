@@ -59,7 +59,7 @@ func TestDaemonServesPinnedRemoteControlBesideItsPrivateEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- runWithCapture(ctx, args, io.Discard, captureAdapter) }()
+	go func() { done <- runWithAdapters(ctx, args, io.Discard, captureAdapter, nil) }()
 	var client *localhost.Client
 	for deadline := time.Now().Add(5 * time.Second); client == nil; time.Sleep(10 * time.Millisecond) {
 		select {

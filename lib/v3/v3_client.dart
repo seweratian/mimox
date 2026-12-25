@@ -899,9 +899,6 @@ class V3ProxyGroup {
     final t = type.toLowerCase();
     return t == 'loadbalance' || t == 'load-balance';
   }
-
-  /// True when Mihomo accepts native PUT /proxies/{name} for this group.
-  bool get supportsManualSelect => selectable || isAutoGroup;
 }
 
 class V3Connection {
@@ -1426,12 +1423,6 @@ class V3Client
     )['status'],
   );
   @override
-  Future<String> country(String id, {bool allowDoh = false}) async {
-    final loc = await locateNode(id, allowDoh: allowDoh);
-    return loc.country;
-  }
-
-  @override
   Future<Map<String, V3NodeLocation>> nodeLocations() async {
     final j = _object(await _json('GET', '/v1/nodes/location'), 'locations');
     final map = j['locations'];
@@ -1446,7 +1437,6 @@ class V3Client
   @override
   Future<V3NodeLocation> locateNode(
     String id, {
-    bool allowDoh = false,
     bool exitProbe = false,
     String? profileId,
     String? proxyName,
@@ -1458,7 +1448,6 @@ class V3Client
         '/v1/nodes/location',
         body: {
           'nodeId': _ruleId(id),
-          'allowDoh': allowDoh,
           if (exitProbe) 'mode': 'exit',
           if (profileId != null && profileId.isNotEmpty)
             'profileId': _ruleId(profileId),

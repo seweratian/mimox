@@ -121,11 +121,11 @@ func readRefreshSource(ctx context.Context, tx *sql.Tx, id int64) (refreshSource
 }
 
 type refreshTicket struct {
-	sourceID, seq, epoch  int64
-	key                   [32]byte
-	revision              string
-	proxy                 string
-	network, requireProxy bool
+	sourceID, seq, epoch int64
+	key                  [32]byte
+	revision             string
+	proxy                string
+	requireProxy         bool
 }
 
 func (s *Store) sourceKey(src refreshSource, r FetchRequest) ([32]byte, error) {
@@ -151,20 +151,15 @@ func (s *Store) admit(ctx context.Context, id int64, opts RefreshOptions) (refre
 		}
 		defer release()
 	}
-	return s.accept(ctx, id, true, opts)
-}
-
-func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts RefreshOptions) (refreshTicket, FetchRequest, error) {
-	ticket := refreshTicket{sourceID: id, network: requireNetwork}
+	ticket := refreshTicket{sourceID: id}
 	var req FetchRequest
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		src, err := readRefreshSource(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if requireNetwork && (src.kind != "subscription" || src.url == nil) ||
-			(!requireNetwork && src.kind != "subscription" && src.kind != "local_yaml") {
-			return rejected(errors.New("source cannot accept subscription content"))
+		if src.kind != "subscription" || src.url == nil {
+			return rejected(errors.New("source cannot be downloaded"))
 		}
 		req = src.request(opts)
 		ticket.proxy, ticket.requireProxy = req.ViaProxy, src.useProxy && opts.RequireProxy
@@ -185,15 +180,13 @@ func (s *Store) accept(ctx context.Context, id int64, requireNetwork bool, opts 
             RETURNING refresh_seq`, id).Scan(&ticket.seq); err != nil {
 			return fmt.Errorf("reserve refresh sequence: %w", err)
 		}
-		if requireNetwork {
-			now := time.Now()
-			if opts.Scheduled != nil && opts.Scheduled.DueAt.After(now) {
-				now = opts.Scheduled.DueAt
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO mimox_refresh_status(profile_id,last_attempt_at) VALUES(?,?)
+		now := time.Now()
+		if opts.Scheduled != nil && opts.Scheduled.DueAt.After(now) {
+			now = opts.Scheduled.DueAt
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mimox_refresh_status(profile_id,last_attempt_at) VALUES(?,?)
                 ON CONFLICT(profile_id) DO UPDATE SET last_attempt_at=MAX(last_attempt_at,excluded.last_attempt_at)`, id, now.UnixMilli()); err != nil {
-				return fmt.Errorf("record refresh admission: %w", err)
-			}
+			return fmt.Errorf("record refresh admission: %w", err)
 		}
 		ticket.revision, err = Revision(ctx, tx)
 		return err
@@ -304,18 +297,6 @@ func (s *Store) refreshFailure(ctx context.Context, t refreshTicket, opts Refres
 	return errors.Join(cause, err)
 }
 
-// ApplySubscriptionContent imports supplied bytes into a subscription or a
-// local YAML source, with the same conflict checks as a downloaded refresh.
-func (s *Store) ApplySubscriptionContent(ctx context.Context, id int64, res FetchResult, opts RefreshOptions) (RefreshReport, error) {
-	opts.CurrentProxy = nil
-	opts.Scheduled = nil
-	ticket, _, err := s.accept(ctx, id, false, opts)
-	if err != nil {
-		return RefreshReport{}, err
-	}
-	return s.applyContent(ctx, ticket, res, opts)
-}
-
 // parseContent parses a source body and prepares its nodes. Its errors are
 // ErrSourceRejected.
 func parseContent(body []byte) (Subscription, []preparedNode, error) {
@@ -340,13 +321,7 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 	}
 	var old []StoredIdentity
 	err = s.Read(ctx, func(tx *sql.Tx) error {
-		src, err := readRefreshSource(ctx, tx, t.sourceID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if src.kind == "local_yaml" && sub.Format != FormatClashYAML {
-			return rejected(errors.New("local YAML source requires Clash YAML"))
-		}
+		var err error
 		old, err = readIdentities(ctx, tx, t.sourceID)
 		return err
 	})
@@ -384,16 +359,14 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		if err := writeContent(ctx, tx, t.sourceID, src, sub, incoming, plan, res, path, opts, &report); err != nil {
 			return err
 		}
-		if t.network {
-			var pending *string
-			if opts.ActiveDeployment != nil {
-				if deployment := opts.ActiveDeployment(); deployment != "" {
-					pending = &deployment
-				}
+		var pending *string
+		if opts.ActiveDeployment != nil {
+			if deployment := opts.ActiveDeployment(); deployment != "" {
+				pending = &deployment
 			}
-			if err := changeRow(ctx, tx, `UPDATE mimox_refresh_status SET pending_deployment=? WHERE profile_id=?`, pending, t.sourceID); err != nil {
-				return fmt.Errorf("record refresh application status: %w", err)
-			}
+		}
+		if err := changeRow(ctx, tx, `UPDATE mimox_refresh_status SET pending_deployment=? WHERE profile_id=?`, pending, t.sourceID); err != nil {
+			return fmt.Errorf("record refresh application status: %w", err)
 		}
 		return nil
 	})

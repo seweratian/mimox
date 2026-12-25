@@ -525,29 +525,6 @@ ImportBundleReport extractImportBundleFromZip(
   return extractImportBundleFromTexts(texts);
 }
 
-/// Extracts all `.ovpn` files from a user-selected ZIP archive and inlines any
-/// companion certificate/key/auth files found inside the same archive.
-List<OvpnBundleResult> extractOvpnFromZip(
-  List<int> zipBytes, {
-  int maxTotalBytes = 16 << 20,
-  int maxFiles = 256,
-}) {
-  final report = extractImportBundleFromZip(
-    zipBytes,
-    maxTotalBytes: maxTotalBytes,
-    maxFiles: maxFiles,
-  );
-  return [
-    for (final item in report.items)
-      if (item.kind == ImportBundleKind.ovpn)
-        OvpnBundleResult(
-          name: item.name,
-          text: item.text,
-          missing: item.missing,
-        ),
-  ];
-}
-
 /// Resolves companion files referenced by [ovpnText] strictly inside the same
 /// directory as [ovpnFilePath] (rejecting traversal and escaping symlinks).
 Future<OvpnBundleResult> loadOvpnWithSiblings(
@@ -634,28 +611,6 @@ Future<ImportBundleReport> loadImportBundleFromDirectory(
 
   await walk(Directory(dirReal), 0);
   return extractImportBundleFromTexts(texts);
-}
-
-/// Scans a user-selected directory and inlines every `.ovpn` bundle inside.
-Future<List<OvpnBundleResult>> loadOvpnFromDirectory(
-  Directory dir, {
-  int maxTotalBytes = 16 << 20,
-  int maxFiles = 256,
-}) async {
-  final report = await loadImportBundleFromDirectory(
-    dir,
-    maxTotalBytes: maxTotalBytes,
-    maxFiles: maxFiles,
-  );
-  return [
-    for (final item in report.items)
-      if (item.kind == ImportBundleKind.ovpn)
-        OvpnBundleResult(
-          name: item.name,
-          text: item.text,
-          missing: item.missing,
-        ),
-  ];
 }
 
 /// Loads a mixed list of local file and folder paths (e.g. from Windows native

@@ -22,10 +22,10 @@ type xrayTrial struct {
 // mayTryXray reports whether MimoX may move n to Xray on its own: the
 // engine is automatic, mihomo runs it now, and Xray can run it too.
 func mayTryXray(n catalog.Node) bool {
-	if n.Engine != "auto" || !slices.Equal(policy.UsableEngines(n, policy.EngineOptions{}), []string{"mihomo", "xray"}) {
+	if n.Engine != "auto" || !slices.Equal(policy.UsableEngines(n), []string{"mihomo", "xray"}) {
 		return false
 	}
-	xray, issue := policy.DecideEngine(n, policy.EngineOptions{})
+	xray, issue := policy.DecideEngine(n)
 	return xray == nil && issue == nil
 }
 

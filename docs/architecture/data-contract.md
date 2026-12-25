@@ -52,7 +52,7 @@
 
 - **形状：** `{enabled: 布尔, nameservers?: [{url, tls-name?}]}`。`nameservers` 省略时用编译器里的默认上游 `https://1.1.1.1/dns-query`、`https://8.8.8.8/dns-query`，默认值不写进资料，调整默认值不需要迁移。`catalog.CheckChainDNS` 是唯一校验：1 到 4 个上游；`url` 为 `https://`、主机是 IP 字面量、有路径、无用户信息／查询串／片段；`tls-name` 是合法主机名，只用于校验证书。
 - **归属：只存在 `nodes.user_patch`。** 订阅节点和自建节点相同。`MihomoSpec` 来自订阅、分享链接或粘贴的 YAML，其中出现这个键一律不采信：`policy.EffectiveSpec` 合并前复制并去掉它，编译时告警「原始配置自带 x-mimox-chain-dns，已忽略」；节点详情、编辑器只从 `userPatch` 读。写入路径（编辑补丁、`POST /v1/library/node` 新建）都先经 `CheckChainDNS`，新建时在任何引擎判断之前把它从 spec 移入 `user_patch`。
-- **默认值写入：** 一个节点成为用户建立的链（`UserPatch` 有 `x-front-proxy` 或非空 `dialer-proxy`，或 `source=user` 且有效配置有其中之一）而 `user_patch` 还没有这个键时，在同一个写事务里写入 `{enabled: true}`。写入路径：`SetNodePatch`、`PatchNode`、`insertOwnNode`（新建、导入）、`ArchiveNode`。已有的值（包括 `false`）不改写，关闭存为 `{enabled: false}` 而不是删除。订阅刷新不写入。
+- **默认值写入：** 一个节点成为用户建立的链（`UserPatch` 有 `x-front-proxy` 或非空 `dialer-proxy`，或 `source=user` 且有效配置有其中之一）而 `user_patch` 还没有这个键时，在同一个写事务里写入 `{enabled: true}`。写入路径：`PatchNode`、`insertOwnNode`（新建、导入）、`ArchiveNode`。已有的值（包括 `false`）不改写，关闭存为 `{enabled: false}` 而不是删除。订阅刷新不写入。
 - **升级写入：** `OpenStore` 对满足上面条件、又没有这个键的节点写入 `{enabled: true}`，与升级前编译器隐式注入的行为等价。之后每条会产生用户链的写入都显式写这个键，所以扫描幂等，不加迁移标记，SQLite schema 不变。机场订阅原生的 `dialer-proxy`、订阅原文自带的 `x-front-proxy`、只靠覆写加上的链都不写入。
 - **不出资料库：** 编译器生成策略后从每个代理删除这个键，交给 mihomo 的配置里没有它；节点 YAML 导出在合并补丁后自行删除；分享链接的 `LostFields` 不列它。它不是协议字段，Xray 资格判断（`XrayFor`、`changedXrayFields`、`xrayForEdits`）先去掉它再判断。备份照常携带 `user_patch`，恢复后语义不变。
 

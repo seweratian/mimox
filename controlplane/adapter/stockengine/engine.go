@@ -61,12 +61,6 @@ func (a *Adapter) EnablePrivilegedUpstream(enabled bool) {
 	a.privilegedUpstream = enabled
 }
 
-// WithPrivilegedUpstream configures an Adapter to open a dedicated
-// authenticated loopback SOCKS5 listener for Windows mimox-svc.
-func WithPrivilegedUpstream(enabled bool) func(*Adapter) {
-	return func(a *Adapter) { a.privilegedUpstream = enabled }
-}
-
 type run struct {
 	deploy        session.Deployment
 	primary, side *child
