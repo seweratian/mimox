@@ -269,7 +269,6 @@ class _Header extends StatelessWidget {
   );
 }
 
-/// One metric tile: label, big value, small detail line.
 /// The engine with the memory mihomo holds, read every ten seconds while the
 /// dashboard shows.
 class _KernelStat extends StatefulWidget {
@@ -328,6 +327,7 @@ class _KernelStatState extends State<_KernelStat> {
   }
 }
 
+/// One metric tile: label, big value, small detail line.
 class _Stat extends StatelessWidget {
   const _Stat(this.icon, this.label, this.value, this.detail);
   final IconData icon;
