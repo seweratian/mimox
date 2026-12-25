@@ -45,7 +45,7 @@ var operationRoles = map[string]remote.Role{
 	"addition.delete":       remote.Admin,
 	"apps.scan":             "", // No valid remote role can enumerate local programs.
 
-	"profile.list": remote.Readonly, "profile.detail": remote.Readonly, "settings.get": remote.Readonly,
+	"profile.list": remote.Readonly, "profile.detail": remote.Readonly, "settings.get": remote.Readonly, "settings.dns": remote.Readonly,
 	"session.inspect": remote.Readonly, "session.watch": remote.Readonly, "session.result": remote.Readonly,
 	"session.proxies": remote.Readonly, "session.connections": remote.Readonly, "session.traffic": remote.Readonly,
 	"session.rules": remote.Readonly, "session.dnsQuery": remote.Operator,
@@ -109,6 +109,7 @@ var routeOperations = map[string]string{
 	"POST /v1/compile/preview":                "compile.preview",
 	"GET /v1/settings":                        "settings.get",
 	"PUT /v1/settings":                        "settings.set",
+	"GET /v1/settings/dns":                    "settings.dns",
 	"GET /v1/session/inspect":                 "session.inspect",
 	"GET /v1/session/watch":                   "session.watch",
 	"POST /v1/session/result":                 "session.result",

@@ -55,6 +55,12 @@ func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
+	if dns, ok := patch["dns"]; ok {
+		if patch["dns"], err = readDNSSetting(dns, s.settings.snapshot().managed.IPv6); err != nil {
+			fail(w, http.StatusBadRequest, "InvalidDNS", err.Error())
+			return
+		}
+	}
 	next, err := s.patchManaged(patch)
 	if errors.Is(err, errInvalidSetting) {
 		invalidEdit(w, "invalid managed setting value or type")
