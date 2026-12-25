@@ -8,7 +8,6 @@
 package engine
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -21,12 +20,8 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/hub/executor"
-	"github.com/metacubex/mihomo/listener"
-	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
-
-	"github.com/seweratian/mimox/core/xrayplug"
 )
 
 // Options are owned by the app, never by the user's config.
@@ -46,9 +41,6 @@ type Options struct {
 	ControllerAddr string
 	// Secret protects ControllerAddr.
 	Secret string
-	// XrayBin is the Xray plugin executable (SPEC §6.4). Empty: this build
-	// has no plugin, and a config with Xray nodes fails to start.
-	XrayBin string
 }
 
 // The VPN address MimoX gives the Android interface (SPEC §6.1). mihomo's tun
@@ -59,32 +51,14 @@ var (
 )
 
 var (
-	mu                sync.Mutex
-	running           bool
-	current           Options
-	currentTun        = config.General{}.Tun
-	activeWGs         []*dualStackWG
-	mixedPortVerified bool
-	// lastConfigYAML is the config now running: a failed Reload goes back to it.
-	lastConfigYAML []byte
+	mu        sync.Mutex
+	running   bool
+	current   Options
+	activeWGs []*dualStackWG
 )
-
-// verifyListener proves the mixed-port listener is this core's (tests
-// replace it to fail on cue).
-var verifyListener = verifyMixedPort
-
-// ErrEngineStopped is wrapped into a Reload error when the engine could not
-// return to the config it ran before and stopped instead: it is no longer
-// running, and its callers must not report it as such.
-var ErrEngineStopped = errors.New("engine stopped")
 
 // ErrNotRunning is returned by Reload when Start has not succeeded.
 var ErrNotRunning = errors.New("engine is not running")
-
-// ErrTunRestartRequired is returned by Reload when an Android VpnService TUN
-// address-family setting (such as IPv6) changed and requires rebuilding the
-// VpnService interface instead of hot-reloading.
-var ErrTunRestartRequired = errors.New("tun configuration changed: vpn restart required")
 
 // ErrAlreadyRunning is returned by Start while the engine runs: a running
 // engine takes a new config through Reload, or is stopped first.
@@ -92,10 +66,7 @@ var ErrAlreadyRunning = errors.New("engine is already running")
 
 // Start parses configYAML, applies the managed layer and starts mihomo. It
 // is a cold start only: while running it returns ErrAlreadyRunning before
-// changing anything (C.Path, the Xray plugin, WireGuard, mihomo). Every
-// caller stops first or reloads: Android's VpnService stops the core before
-// it starts it on a new TUN, mimox-svc reloads a running TUN, the desktop
-// CLI starts once.
+// changing anything.
 func Start(opts Options, configYAML []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -116,42 +87,16 @@ func Start(opts Options, configYAML []byte) error {
 	if err != nil {
 		return err
 	}
-	sel, err := extractSelections(configYAML)
-	if err != nil {
-		return err
-	}
-	if err := applyXray(opts, configYAML); err != nil {
-		return err
-	}
-	wgs := installWireGuardDualStack(cfg, configYAML)
+	activeWGs = installWireGuardDualStack(cfg, configYAML)
 	applyManaged(cfg, opts)
-	applySelections(cfg, sel)
 	replace(func() { hub.ApplyConfig(cfg) })
-	applySelections(cfg, sel)
-	verified := false
-	if shouldVerifyDesktopMixedPort(opts, cfg.General.MixedPort) {
-		if err := verifyListener(cfg.General.MixedPort, cfg.Users); err != nil {
-			shutdown()
-			return err
-		}
-		verified = true
-	}
-
-	current = opts
-	currentTun = cfg.General.Tun
-	activeWGs = wgs
-	mixedPortVerified = verified
-	lastConfigYAML = bytes.Clone(configYAML)
-	running = true
+	current, running = opts, true
 	return nil
 }
 
-// Reload re-applies a new config with the options of the last Start: the
-// only way a running engine takes a new config. It is all or nothing: a
-// config refused before anything changed leaves the engine as it was; one
-// that fails after mihomo took it is rolled back to the config that ran
-// before. If even that fails the engine stops and the error wraps
-// [ErrEngineStopped].
+// Reload re-applies a new config with the options of the last Start. A
+// config that does not parse leaves the engine as it was. A TUN handed over
+// as [Options.TunFd] does not survive it: Android restarts the core.
 func Reload(configYAML []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -159,181 +104,16 @@ func Reload(configYAML []byte) error {
 	if !running {
 		return ErrNotRunning
 	}
-	next, err := prepare(configYAML)
-	if err != nil {
-		return err
-	}
-	if next.verifyMixed && next.cfg.General.MixedPort != listener.GetPorts().MixedPort {
-		if err := checkMixedPortFree(next.cfg.General.MixedPort); err != nil {
-			return err
-		}
-	}
-	if err := applyXray(current, configYAML); err != nil {
-		// Apply put the previous Xray back, unless a RestoreError says it
-		// could not: then the engine runs half its config.
-		var restore *xrayplug.RestoreError
-		if errors.As(err, &restore) {
-			shutdown()
-			return fmt.Errorf("%w: %w", ErrEngineStopped, err)
-		}
-		return err
-	}
-	wgs, err := next.apply()
-	if err == nil {
-		commit(configYAML, wgs, next.verifyMixed)
-		return nil
-	}
-	closeWGs(wgs)
-	if rbErr := rollback(); rbErr != nil {
-		shutdown()
-		return errors.Join(err, fmt.Errorf("%w: rollback failed: %w", ErrEngineStopped, rbErr))
-	}
-	return err
-}
-
-// prepared is a parsed config with the managed layer applied, ready to run.
-type prepared struct {
-	yaml        []byte
-	cfg         *config.Config
-	sel         map[string]string
-	verifyMixed bool
-}
-
-// prepare parses configYAML for the running engine and runs every check
-// that needs nothing changed: parse, selections and the Android TUN shape.
-func prepare(configYAML []byte) (prepared, error) {
 	cfg, err := parse(configYAML)
 	if err != nil {
-		return prepared{}, err
+		return err
 	}
-	sel, err := extractSelections(configYAML)
-	if err != nil {
-		return prepared{}, err
-	}
+	activeWGs = installWireGuardDualStack(cfg, configYAML)
 	applyManaged(cfg, current)
-	// On Android VpnService (TunFd > 0), changing any TUN field causes mihomo's
-	// ReCreateTun to close the existing TunFd and try to reopen that same closed
-	// fd. Reject IPv6 TUN topology mismatches explicitly so callers rebuild the
-	// VpnService instead of silently drifting out of sync (SPEC §6.1). This is
-	// checked before anything runs differently: a rejected reload leaves the
-	// Xray plugin, mihomo and WireGuard as they were (runtime contract).
-	if current.TunFd > 0 {
-		if tunIPv6Changed(currentTun.Inet6Address, cfg.General.Tun.Inet6Address) {
-			return prepared{}, ErrTunRestartRequired
-		}
-		cfg.General.Tun = currentTun
-	}
-	return prepared{yaml: configYAML, cfg: cfg, sel: sel, verifyMixed: shouldVerifyDesktopMixedPort(current, cfg.General.MixedPort)}, nil
-}
-
-// apply hands p to mihomo, the Xray plugin already matching it, and proves
-// the mixed-port listener is ours. On error the WireGuard wrappers it made
-// are returned with it, for the caller to close.
-func (p prepared) apply() ([]*dualStackWG, error) {
-	wgs := installWireGuardDualStack(p.cfg, p.yaml)
-	applySelections(p.cfg, p.sel)
 	// Keep the managed controller servers running instead of tearing down and
 	// recreating them asynchronously on every reload.
-	replace(func() { executor.ApplyConfig(p.cfg, true) })
-	applySelections(p.cfg, p.sel)
-	if p.verifyMixed {
-		if err := verifyListener(p.cfg.General.MixedPort, p.cfg.Users); err != nil {
-			return wgs, err
-		}
-	}
-	return wgs, nil
-}
-
-// rollback runs the last config that ran again, Xray plugin included.
-func rollback() error {
-	prev, err := prepare(lastConfigYAML)
-	if err != nil {
-		return err
-	}
-	if err := applyXray(current, lastConfigYAML); err != nil {
-		return err
-	}
-	wgs, err := prev.apply()
-	if err != nil {
-		closeWGs(wgs)
-		return err
-	}
-	commit(lastConfigYAML, wgs, prev.verifyMixed)
+	replace(func() { executor.ApplyConfig(cfg, true) })
 	return nil
-}
-
-// commit records configYAML as the config now running.
-func commit(configYAML []byte, wgs []*dualStackWG, verified bool) {
-	activeWGs = wgs
-	mixedPortVerified = verified
-	lastConfigYAML = bytes.Clone(configYAML)
-}
-
-func closeWGs(wgs []*dualStackWG) {
-	for _, w := range wgs {
-		_ = w.Close()
-	}
-}
-
-// applyXray starts, restarts or stops the Xray plugin so it matches the
-// config, before mihomo starts using its socks ports.
-func applyXray(opts Options, configYAML []byte) error {
-	x, err := xrayplug.Extract(configYAML)
-	if err != nil {
-		return fmt.Errorf("xray plugin: %w", err)
-	}
-	if err := xrayplug.Default.Apply(opts.XrayBin, x); err != nil {
-		return coded(fmt.Errorf("xray plugin: %w", err))
-	}
-	return nil
-}
-
-// Failure codes the app turns into a diagnosis (lib/domain/engine_capability.dart).
-// They are stable: a code keeps its meaning across versions.
-const (
-	CodePluginMissing        = "plugin_missing"
-	CodePluginIncompatible   = "plugin_incompatible"
-	CodePluginVersionUnknown = "plugin_version_unknown"
-	CodePortUnavailable      = "local_port_unavailable"
-	CodeOutboundInvalid      = "outbound_invalid"
-)
-
-// CodedError carries a failure code across the desktop CLI and the Android
-// JNI, which pass errors on as text: its text starts with "[code] ", or
-// "[code resource] " when it is about one local resource (an address).
-type CodedError struct {
-	Code     string
-	Resource string
-	Err      error
-}
-
-func (e *CodedError) Error() string {
-	head := e.Code
-	if e.Resource != "" {
-		head += " " + e.Resource
-	}
-	return "[" + head + "] " + e.Err.Error()
-}
-
-func (e *CodedError) Unwrap() error { return e.Err }
-
-// coded gives err the code of the first known failure it carries, if any.
-func coded(err error) error {
-	var port *xrayplug.PortUnavailableError
-	var incompat *xrayplug.VersionIncompatibleError
-	switch {
-	case errors.Is(err, xrayplug.ErrNoBinary):
-		return &CodedError{Code: CodePluginMissing, Err: err}
-	case errors.As(err, &incompat):
-		return &CodedError{Code: CodePluginIncompatible, Resource: incompat.Found, Err: err}
-	case errors.Is(err, xrayplug.ErrPluginVersionUnknown):
-		return &CodedError{Code: CodePluginVersionUnknown, Err: err}
-	case errors.As(err, &port):
-		return &CodedError{Code: CodePortUnavailable, Resource: port.Addr, Err: err}
-	case errors.Is(err, xrayplug.ErrOutboundInvalid):
-		return &CodedError{Code: CodeOutboundInvalid, Resource: xrayplug.RejectedOutbound(err), Err: err}
-	}
-	return err
 }
 
 // replace runs apply, which swaps mihomo's running config, then closes the
@@ -365,12 +145,6 @@ func Stop() {
 	if !running {
 		return
 	}
-	shutdown()
-}
-
-// shutdown tears every listener (TUN included), the controller and the
-// Xray plugin down and forgets the running config. Must hold mu.
-func shutdown() {
 	// An empty config with no controller tears the REST servers down too.
 	empty, err := config.Parse([]byte("mode: direct\n"))
 	if err == nil {
@@ -378,18 +152,8 @@ func shutdown() {
 		replace(func() { hub.ApplyConfig(empty) })
 	}
 	executor.Shutdown()
-	xrayplug.Default.Stop()
 	activeWGs = nil
-	mixedPortVerified = false
-	lastConfigYAML = nil
 	running = false
-}
-
-// Running reports whether Start succeeded and Stop has not been called.
-func Running() bool {
-	mu.Lock()
-	defer mu.Unlock()
-	return running
 }
 
 // SetMode changes only the live tunnel. Embedded mihomo deliberately
@@ -411,28 +175,9 @@ func SetMode(name string) error {
 	return nil
 }
 
-// MixedPortOwnershipVerified reports whether the running deployment's
-// mixed-port listener ownership was verified at the OS socket level.
-// Always false when not running, when mixed-port is 0, on Android/TunFd
-// sessions, or on platforms where OS loopback peer-socket lookup is unsupported.
-func MixedPortOwnershipVerified() bool {
-	mu.Lock()
-	defer mu.Unlock()
-	return running && mixedPortVerified
-}
-
 // Validate parses the config the same way Start would, without applying it.
-// It is the in-process equivalent of `mihomo -t` (SPEC §3.9 step ⑧).
+// It is the in-process equivalent of `mihomo -t`.
 func Validate(homeDir string, configYAML []byte) error {
-	return ValidateWithXray(homeDir, "", configYAML)
-}
-
-// ValidateWithXray is like Validate, but explicitly specifies the Xray binary
-// path (needed on Android where libxray.so lives in nativeLibraryDir rather
-// than next to os.Executable()). Every static check runs first; the plugin is
-// looked for last, so [CodePluginMissing] means the config itself passed and
-// only the plugin is missing.
-func ValidateWithXray(homeDir, xrayBin string, configYAML []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -443,53 +188,8 @@ func ValidateWithXray(homeDir, xrayBin string, configYAML []byte) error {
 			defer C.SetHomeDir(prev)
 		}
 	}
-	if _, err := parse(configYAML); err != nil {
-		return err
-	}
-	if _, err := extractSelections(configYAML); err != nil {
-		return err
-	}
-	x, err := xrayplug.Extract(configYAML)
-	if err != nil {
-		return fmt.Errorf("xray plugin: %w", err)
-	}
-	if xrayBin == "" {
-		xrayBin = defaultXrayBin()
-	}
-	if err := xrayplug.ValidateWithBinary(xrayBin, x); err != nil {
-		return coded(fmt.Errorf("xray plugin: %w", err))
-	}
-	return nil
-}
-
-func tunIPv6Changed(prev, next []netip.Prefix) bool {
-	if len(prev) != len(next) {
-		return true
-	}
-	for i := range prev {
-		if prev[i] != next[i] {
-			return true
-		}
-	}
-	return false
-}
-
-func defaultXrayBin() string {
-	if current.XrayBin != "" {
-		return current.XrayBin
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	dir := filepath.Dir(exe)
-	for _, name := range []string{"xray.exe", "xray", "libxray.so"} {
-		cand := filepath.Join(dir, name)
-		if _, err := os.Stat(cand); err == nil {
-			return cand
-		}
-	}
-	return ""
+	_, err := parse(configYAML)
+	return err
 }
 
 // CloseConnections closes all active tracked connections and resets cached
@@ -511,13 +211,6 @@ func ResetWireGuardEndpoints() {
 	mu.Unlock()
 	for _, w := range wgs {
 		w.ResetEndpoints()
-	}
-}
-
-// SetLogLevel changes mihomo's log level at runtime ("debug", "info", ...).
-func SetLogLevel(level string) {
-	if l, ok := log.LogLevelMapping[level]; ok {
-		log.SetLevel(l)
 	}
 }
 

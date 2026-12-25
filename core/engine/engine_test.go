@@ -6,14 +6,13 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/listener"
 )
 
 // freePort is a loopback port free for both TCP and UDP: mihomo's mixed
@@ -97,13 +96,8 @@ rules:
 `, hostilePort)
 
 	ourAddr := fmt.Sprintf("127.0.0.1:%d", ourPort)
-	// mihomo keeps cache.db open for the life of the process, so t.TempDir's
-	// cleanup would fail on Windows; use a dir the OS cleans up instead.
-	home, err := os.MkdirTemp("", "mimox-engine-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = Start(Options{HomeDir: home, ControllerAddr: ourAddr, Secret: "s3cret"}, []byte(cfg))
+	home := engineHome(t)
+	err := Start(Options{HomeDir: home, ControllerAddr: ourAddr, Secret: "s3cret"}, []byte(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,19 +136,16 @@ rules:
 	if _, err := get("http://"+ourAddr+"/version", "s3cret"); err == nil {
 		t.Fatal("controller still listening after Stop")
 	}
-	if Running() {
-		t.Fatal("Running() true after Stop")
+	if err := Reload([]byte(cfg)); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("Reload after Stop = %v, want ErrNotRunning", err)
 	}
 }
 
-// Round 11: Start is a cold start. It starts a stopped engine; while that
+// Start is a cold start. It starts a stopped engine; while that
 // runs a second Start is refused and the engine keeps running; after Stop,
 // Start works again.
 func TestStartIsAColdStartOnly(t *testing.T) {
-	home, err := os.MkdirTemp("", "mimox-start-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := engineHome(t)
 	cfg := func() []byte {
 		return []byte(fmt.Sprintf("mixed-port: %d\nmode: rule\nrules:\n  - MATCH,DIRECT\n", freePort(t)))
 	}
@@ -165,8 +156,8 @@ func TestStartIsAColdStartOnly(t *testing.T) {
 	if err := Start(Options{HomeDir: t.TempDir()}, cfg()); !errors.Is(err, ErrAlreadyRunning) {
 		t.Fatalf("Start while running = %v, want ErrAlreadyRunning", err)
 	}
-	if !Running() || C.Path.HomeDir() != home {
-		t.Fatalf("the refused Start changed the engine (running %v, home %s)", Running(), C.Path.HomeDir())
+	if C.Path.HomeDir() != home {
+		t.Fatalf("the refused Start changed the engine's home to %s", C.Path.HomeDir())
 	}
 	Stop()
 	if err := Start(Options{HomeDir: home}, cfg()); err != nil {
@@ -180,21 +171,8 @@ func TestReloadBeforeStart(t *testing.T) {
 	}
 }
 
-func TestValidateChecksXrayInboundsAndApplyManaged(t *testing.T) {
-	home := t.TempDir()
-	badXray := `mixed-port: 0
-mode: rule
-rules:
-  - MATCH,DIRECT
-x-mimox-xray:
-  inbounds:
-    - listen: 0.0.0.0
-      port: 20001
-`
-	if err := Validate(home, []byte(badXray)); err == nil {
-		t.Fatal("Validate accepted non-loopback xray inbound")
-	}
-	cfg, err := parse([]byte("mixed-port: 0\nmode: rule\ntun:\n  stack: mixed\ntunnels:\n  - tcp,127.0.0.1:12345,127.0.0.1:80,DIRECT\nrules:\n  - MATCH,DIRECT\n"))
+func TestApplyManagedOnAndroid(t *testing.T) {
+	cfg, err := parse([]byte("mixed-port: 0\nipv6: true\nmode: rule\ntun:\n  stack: mixed\ntunnels:\n  - tcp,127.0.0.1:12345,127.0.0.1:80,DIRECT\nrules:\n  - MATCH,DIRECT\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,89 +180,41 @@ x-mimox-xray:
 	if len(cfg.Tunnels) != 0 {
 		t.Fatalf("tunnels not stripped: %v", cfg.Tunnels)
 	}
-	if cfg.General.Tun.Stack.String() != "gVisor" {
-		t.Fatalf("android stack=%v, want gVisor", cfg.General.Tun.Stack)
+	tun := cfg.General.Tun
+	if !tun.Enable || tun.FileDescriptor != 42 || tun.Stack != C.TunGvisor || len(tun.Inet6Address) != 1 {
+		t.Fatalf("android TUN %+v", tun)
+	}
+	cfg.General.IPv6 = false
+	applyManaged(cfg, Options{TunFd: 42})
+	if len(cfg.General.Tun.Inet6Address) != 0 {
+		t.Fatal("the TUN has an IPv6 address with IPv6 off")
 	}
 }
 
-func TestReloadRejectsAndroidTunIPv6Change(t *testing.T) {
-	cfgV6On, err := parse([]byte("mixed-port: 0\nipv6: true\nmode: rule\nrules:\n  - MATCH,DIRECT\n"))
-	if err != nil {
+// A config that does not parse leaves the running one alone.
+func TestReloadRefusesABrokenConfig(t *testing.T) {
+	home := engineHome(t)
+	port := freePort(t)
+	good := []byte(fmt.Sprintf("mixed-port: %d\nmode: rule\nrules:\n  - MATCH,DIRECT\n", port))
+	if err := Start(Options{HomeDir: home}, good); err != nil {
 		t.Fatal(err)
 	}
-	cfgV6Off, err := parse([]byte("mixed-port: 0\nipv6: false\nmode: rule\nrules:\n  - MATCH,DIRECT\n"))
-	if err != nil {
-		t.Fatal(err)
+	defer Stop()
+	if err := Reload([]byte("rules:\n  - MATCH,NO-SUCH-TARGET\n")); err == nil {
+		t.Fatal("Reload accepted a rule without a target")
 	}
-	applyManaged(cfgV6On, Options{TunFd: 42})
-	applyManaged(cfgV6Off, Options{TunFd: 42})
-
-	if !tunIPv6Changed(cfgV6On.General.Tun.Inet6Address, cfgV6Off.General.Tun.Inet6Address) {
-		t.Fatal("expected tunIPv6Changed=true when Android TUN IPv6 flips true -> false")
-	}
-	if !tunIPv6Changed(cfgV6Off.General.Tun.Inet6Address, cfgV6On.General.Tun.Inet6Address) {
-		t.Fatal("expected tunIPv6Changed=true when Android TUN IPv6 flips false -> true")
-	}
-	if tunIPv6Changed(cfgV6On.General.Tun.Inet6Address, cfgV6On.General.Tun.Inet6Address) {
-		t.Fatal("expected tunIPv6Changed=false when Android TUN IPv6 is unchanged")
-	}
-
-	// Simulate an active Android VpnService state and confirm Reload rejects IPv6 flip.
-	mu.Lock()
-	prevRunning, prevCurrent, prevTun := running, current, currentTun
-	running = true
-	current = Options{HomeDir: t.TempDir(), TunFd: 42}
-	currentTun = cfgV6On.General.Tun
-	mu.Unlock()
-	defer func() {
-		mu.Lock()
-		running, current, currentTun = prevRunning, prevCurrent, prevTun
-		mu.Unlock()
-	}()
-
-	err = Reload([]byte("mixed-port: 0\nipv6: false\nmode: rule\nrules:\n  - MATCH,DIRECT\n"))
-	if err != ErrTunRestartRequired {
-		t.Fatalf("Reload with flipped Android TUN ipv6 got err=%v, want ErrTunRestartRequired", err)
+	if got := listener.GetPorts().MixedPort; got != port {
+		t.Fatalf("mixed-port %d after a refused reload, want %d", got, port)
 	}
 }
 
-func TestValidateWithXrayExplicitBinary(t *testing.T) {
-	dir := t.TempDir()
-	var fakeBin string
-	if runtime.GOOS == "windows" {
-		fakeBin = filepath.Join(dir, "fake-xray.cmd")
-		if err := os.WriteFile(fakeBin, []byte("@echo off\r\necho fake xray rejection\r\nexit /b 1\r\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		fakeBin = filepath.Join(dir, "fake-xray.sh")
-		if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho fake xray rejection\nexit 1\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+// engineHome is left to the OS to clean up: mihomo keeps cache.db open for
+// the life of the process, which makes t.TempDir's cleanup fail on Windows.
+func engineHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "mimox-engine-test-")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// Structurally valid Xray config that passes xrayplug.Validate(), so only
-	// running the explicitly provided binary can reject it.
-	cfg := `mixed-port: 0
-mode: rule
-rules:
-  - MATCH,DIRECT
-x-mimox-xray:
-  inbounds:
-    - tag: in-1
-      listen: 127.0.0.1
-      port: 20001
-      protocol: socks
-      settings:
-        auth: password
-        accounts:
-          - {user: u, pass: p}
-  outbounds:
-    - tag: out-1
-      protocol: freedom
-`
-	err := ValidateWithXray(dir, fakeBin, []byte(cfg))
-	if err == nil || !strings.Contains(err.Error(), "fake xray rejection") {
-		t.Fatalf("ValidateWithXray(explicit bin) got err=%v, want fake xray rejection", err)
-	}
+	return home
 }

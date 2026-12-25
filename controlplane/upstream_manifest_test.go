@@ -59,6 +59,24 @@ func readUpstreamManifest(t *testing.T) upstreamManifest {
 	return m
 }
 
+// Android's Xray and embedded mihomo are built through Go modules, not from
+// the manifest's sources; they are the same releases.
+func TestAndroidEnginesMatchTheManifest(t *testing.T) {
+	m := readUpstreamManifest(t)
+	for name, mod := range map[string][2]string{
+		"mihomo": {"../core/go.mod", "github.com/metacubex/mihomo"},
+		"xray":   {"../plugins/xray/go.mod", "github.com/xtls/xray-core"},
+	} {
+		b, err := os.ReadFile(mod[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := mod[1] + " " + m.Engines[name].Tag; !regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(want) + `(\s|$)`).Match(b) {
+			t.Errorf("%s does not require %s", mod[0], want)
+		}
+	}
+}
+
 // The manifest is the one record of which upstream engines MimoX ships;
 // CI builds them from the same repository, tag, commit and flags, so the
 // two cannot drift apart.

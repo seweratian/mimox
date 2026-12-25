@@ -18,8 +18,6 @@ func (e *fakeEngine) failWith(err error) {
 	e.fail = err
 }
 
-var errStoppedEngine = fmt.Errorf("%w: rollback failed: old mixed-port taken", ErrEngineStopped)
-
 // waitStatus polls status until ok accepts it.
 func waitStatus(t *testing.T, h *Handler, what string, ok func(Response) bool) Response {
 	t.Helper()
@@ -46,7 +44,7 @@ func TestReloadFailuresForChildProgramsAreReported(t *testing.T) {
 		}
 		return ps, nil
 	}
-	h := &Handler{Engine: e, Dial: func(int) error { return nil }, Snapshot: snap, ChildEvery: 5 * time.Millisecond}
+	h := &Handler{Engine: e, Probe: func(TunRequest) error { return nil }, Snapshot: snap, ChildEvery: 5 * time.Millisecond}
 	req := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Rules: []Rule{
 		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true},
 	}}
@@ -67,14 +65,6 @@ func TestReloadFailuresForChildProgramsAreReported(t *testing.T) {
 	e.failWith(nil)
 	game.Store(false)
 	waitStatus(t, h, "a reload that goes through clears it", func(r Response) bool { return r.ChildReload == "" && r.Running })
-
-	// The engine could not go back and stopped: so does the run.
-	e.failWith(errStoppedEngine)
-	game.Store(true)
-	r = waitStatus(t, h, "the run ends with the engine", func(r Response) bool { return !r.Running })
-	if r.RunID != "" || r.ChildReload != "" || !strings.Contains(r.Stopped, "child programs changed") || !strings.Contains(r.Stopped, "old mixed-port taken") {
-		t.Fatalf("status after the engine stopped %+v", r)
-	}
 }
 
 // A process list that cannot be read is reported, not skipped, and the
@@ -92,7 +82,7 @@ func TestProcessListFailuresForChildProgramsAreReported(t *testing.T) {
 		}
 		return ps, nil
 	}
-	h := &Handler{Engine: e, Dial: func(int) error { return nil }, Snapshot: snap, ChildEvery: 5 * time.Millisecond}
+	h := &Handler{Engine: e, Probe: func(TunRequest) error { return nil }, Snapshot: snap, ChildEvery: 5 * time.Millisecond}
 	req := TunRequest{CorePort: 7000, User: "useruser", Pass: "passpass", Rules: []Rule{
 		{Kind: "name", Pattern: "Launcher.exe", Action: "core", Children: true},
 	}}
@@ -116,41 +106,21 @@ func TestProcessListFailuresForChildProgramsAreReported(t *testing.T) {
 	})
 }
 
-func TestReloadThatStopsTheEngineEndsTheRun(t *testing.T) {
+func TestFailedReloadKeepsTheRun(t *testing.T) {
 	for _, cmd := range []string{"start", "rules"} {
 		t.Run(cmd, func(t *testing.T) {
 			e := &fakeEngine{}
-			h := &Handler{Engine: e, Dial: func(int) error { return nil }}
+			h := &Handler{Engine: e, Probe: func(TunRequest) error { return nil }}
 			req := okReq()
 			if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK {
 				t.Fatal(r.Error)
 			}
+			defer do(h, Request{Cmd: "stop"})
 			runID := h.Handle(Request{Cmd: "status"}).RunID
-			again := Request{Cmd: cmd, Tun: &req, Rules: req.Rules[:1]}
 
-			// An ordinary failure: the engine went back, the run is unchanged.
 			e.failWith(errors.New("refused before anything changed"))
-			if r := do(h, again); r.OK || !r.Running || r.RunID != runID || r.Rules != 5 {
-				t.Fatalf("%s after an ordinary failure %+v", cmd, r)
-			}
-
-			e.failWith(errStoppedEngine)
-			r := do(h, again)
-			if r.OK || r.Running || r.RunID != "" || !strings.Contains(r.Stopped, cmd+": the reload failed and the core stopped") {
-				t.Fatalf("%s after the engine stopped %+v", cmd, r)
-			}
-			if h.req != nil || h.runID != "" {
-				t.Fatal("the service kept the dead run")
-			}
-			// The run is gone for its owner too: a new start begins afresh.
-			e.failWith(nil)
-			if r := do(h, Request{Cmd: "start", Tun: &req}); !r.OK || r.RunID == runID {
-				t.Fatalf("start after the stop %+v", r)
-			}
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			if e.starts != 2 {
-				t.Fatalf("%d cold starts, want 2 (the stopped engine is started, not reloaded)", e.starts)
+			if r := do(h, Request{Cmd: cmd, Tun: &req, Rules: req.Rules[:1]}); r.OK || !r.Running || r.RunID != runID || r.Rules != 5 {
+				t.Fatalf("%s after a failed reload %+v", cmd, r)
 			}
 		})
 	}

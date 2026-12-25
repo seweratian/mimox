@@ -62,7 +62,7 @@ func forwardLogs() {
 }
 
 //export mimoxStart
-func mimoxStart(homeDir, configPath *C.char, tunFd C.int, controllerUnix, secret, xrayBin *C.char) *C.char {
+func mimoxStart(homeDir, configPath *C.char, tunFd C.int, controllerUnix, secret *C.char) *C.char {
 	forwardLogs()
 	buf, err := os.ReadFile(C.GoString(configPath))
 	if err != nil {
@@ -73,7 +73,6 @@ func mimoxStart(homeDir, configPath *C.char, tunFd C.int, controllerUnix, secret
 		TunFd:          int(tunFd),
 		ControllerUnix: C.GoString(controllerUnix),
 		Secret:         C.GoString(secret),
-		XrayBin:        C.GoString(xrayBin),
 	}, buf))
 }
 
@@ -88,12 +87,12 @@ func mimoxStop() {
 }
 
 //export mimoxValidate
-func mimoxValidate(homeDir, configPath, xrayBin *C.char) *C.char {
+func mimoxValidate(homeDir, configPath *C.char) *C.char {
 	buf, err := os.ReadFile(C.GoString(configPath))
 	if err != nil {
 		return errOrNil(err)
 	}
-	return errOrNil(engine.ValidateWithXray(C.GoString(homeDir), C.GoString(xrayBin), buf))
+	return errOrNil(engine.Validate(C.GoString(homeDir), buf))
 }
 
 //export mimoxCloseConnections

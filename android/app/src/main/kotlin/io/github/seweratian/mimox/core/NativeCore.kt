@@ -19,8 +19,6 @@ object NativeCore {
         tunFd: Int,
         controllerUnix: String,
         secret: String,
-        /** Xray plugin executable (SPEC §6.4), or "" when not installed. */
-        xrayBin: String,
     ): String?
 
     external fun nativeSetMode(mode: String): String?
@@ -33,7 +31,7 @@ object NativeCore {
     /** Pushes underlying network DNS servers (comma-separated IPs) into mihomo's system DNS resolver. */
     external fun nativeUpdateSystemDns(servers: String)
 
-    external fun nativeValidate(homeDir: String, configPath: String, xrayBin: String): String?
+    external fun nativeValidate(homeDir: String, configPath: String): String?
 
     /** Tools request file -> response file (core/tools/call.go). */
     external fun nativeCall(inPath: String, outPath: String): String?
