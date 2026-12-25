@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -308,7 +309,8 @@ func applyManaged(cfg *config.Config, opts Options) {
 		// mixed stacks require a routable OS interface mihomo owns.
 		tun.Stack = C.TunGvisor
 	case opts.AllowConfigTun:
-		// keep the config's own tun section
+		// Keep the config's own tun section.
+		cfg.Rules = slices.Insert(cfg.Rules, 0, C.Rule(&mappedProcess{}))
 	default:
 		tun.Enable = false
 	}

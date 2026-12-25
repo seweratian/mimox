@@ -507,7 +507,7 @@ UI 访问运行时数据：mihomo external-controller-unix，socket 放在 App �
   - macOS：networksetup；
   - Linux：gsettings 或 KDE 的对应设置。
 - **系统代理必须可靠恢复**：退出时恢复；崩溃后下次启动检测并恢复。
-- 防回环：生成 `PROCESS-NAME,<core 和 xray 进程名>,DIRECT`，放在规则最前面。
+- 防回环：生成 `PROCESS-NAME,<core 和 xray 进程名>,DIRECT`，放在规则最前面。Linux 上 mihomo 查不到用 IPv6 套接字发 IPv4 的程序（内核自己的 UDP 就是这样），服务在这条规则之前补查一次。
 
 ### 6.3 节点表单编辑器
 
