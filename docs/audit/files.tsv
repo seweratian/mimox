@@ -345,7 +345,7 @@ lib/home/home_parts.dart	b9506f2bc0def5f6af254a042e053c0c02bcb256	2026-12-24	rea
 lib/home/home_phone.dart	0daccbb07b5cde4625d38371c8cd6a3332935f38	2026-12-24	read
 lib/home/home_shell.dart	316c3aa185d95c54725824ea88460df994cddbbe	2026-12-24	read
 lib/home/home_stats.dart	1d9a9306267a05aac4b6ba3faff1ccba512a0369	2026-12-25	read
-lib/home/home_widgets.dart	c35b1969ee165d09f7526d9ca203b46aa6142d4f	2026-12-25	read
+lib/home/home_widgets.dart	40a40f4d01e6736b824250c5ce28cb945eeb90a0	2026-12-25	read
 lib/home/session_details.dart	07d1053a7bf8568269324aec63a5813b6eeceefa	2026-12-25	read
 lib/home/status_widgets.dart	d7c216bc3f9c475ca9cd9abb094f895299166347	2026-12-24	read
 lib/home/takeover_modes.dart	396300e8ceca2ffc46cec7e72db329f0ba1103b9	2026-12-24	read
@@ -358,7 +358,7 @@ lib/importing/profile_importer.dart	472986ee85e9ac17e2cb139bacae56db87dc04a1	202
 lib/importing/qr_image_decoder.dart	25e51afe1e8fef4d1bed59d06372fc522bf300e8	2026-12-24	read
 lib/importing/qr_scan_page.dart	69e6472ad6e16520e972784eb495e0f95cefc248	2026-12-24	read
 lib/importing/subscription_import.dart	8694f9b9bf712c8eff2f7d6246c747b93d00a05b	2026-12-24	read
-lib/l10n/en.dart	ed3ae95c4b86100286372157e4473abac7b04fa4	2026-12-25	read
+lib/l10n/en.dart	72438156aba73a4955c83a74cb9e2230975a26e9	2026-12-25	read
 lib/l10n/l10n.dart	dcf46bc8776bf1a28e572aa6795185abf36577e8	2026-12-24	read
 lib/main.dart	eb060d2f5ece7f2f4e44f5eaeec1d8062c1502f2	2026-12-24	read
 lib/nodes/chain_dns_preview.dart	5bb207b0505babe7a36b2683f72444c22894b15f	2026-12-24	read
@@ -368,7 +368,7 @@ lib/nodes/node_detail_page.dart	adfdd83162509cb6fa26a140dbae8a992fdd694d	2026-12
 lib/nodes/node_draft.dart	e0cffccde234a9021ed4a88ac36e0beb2b03ebf9	2026-12-25	read
 lib/nodes/node_form.dart	a6d4a3ee3f4ef01a548bbea04ee0ede15975ab75	2026-12-25	read
 lib/nodes/node_list.dart	59373aaaaad77bdb51be680ac64402cab44bfc6e	2026-12-24	read
-lib/nodes/node_picker.dart	d44e9a09a04216207bc04d68efdf895708160e96	2026-12-25	read
+lib/nodes/node_picker.dart	231b34541d89c9d5287476689067414715f94854	2026-12-25	read
 lib/nodes/node_place.dart	bbb295952a1ac19b8422a1d04cbb1b5047d7619a	2026-12-24	read
 lib/nodes/node_qr.dart	ea14f97d9e19f838e25c0dc640d757b131764e3e	2026-12-24	read
 lib/nodes/patch_review.dart	feaa1ccc3fb2496d28a5ec8cc82b64e5eb0e4c10	2026-12-24	read

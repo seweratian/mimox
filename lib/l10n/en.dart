@@ -1437,7 +1437,7 @@ const en = <String, String>{
   '这个分组的节点': 'Node of this group',
   '原首页控制组「{0}」在当前配置中不存在，请重新选择或恢复自动。': 'Primary group "{0}" no longer exists in this profile. Choose another Selector or go back to automatic.',
   '原首页控制组「{0}」已不再是手动选择组（Selector），请重新选择。': 'Primary group "{0}" is no longer a Selector group. Choose another Selector group.',
-  '首页显示你选的分组。这里只换显示哪个分组，不改动分组里已选的节点。': 'The home page shows the group you choose. This only changes which group is shown, not the nodes chosen in any group.',
+  '首页显示的是「{0}」。换分组只换显示哪一组，不改动已选的节点。': 'The home page shows "{0}". Choosing another only changes which group is shown, not the nodes chosen.',
   '现在显示的是兜底规则（MATCH）指向的「{0}」，可以换成别的分组。': 'Showing "{0}", the target of the final MATCH rule. You can show another group.',
   '尚未指定首页控制组。请选择一个手动选择（Selector）策略组，或在代理页管理全部策略组。': 'No home primary group is bound yet. Pick a Selector group or manage all groups in Proxies.',
   '当前配置没有可绑定的手动选择（Selector）策略组。':

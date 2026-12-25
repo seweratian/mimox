@@ -329,11 +329,13 @@ class ExitTile extends StatelessWidget {
     final g = c.primaryGroup;
     final chain = g == null ? const <String>[] : c.chainOf(g.name);
     final leaf = c.exitNode;
-    final path = [
-      if (g != null && !c.showsHomeGroup) g.name,
-      ...leaf == null ? chain : chain.take(chain.length - 1),
-      if (!c.isLiveGroups) tr('离线预览'),
-    ];
+    final path = g == null || chain.isEmpty || c.isDirect
+        ? const <String>[]
+        : [
+            if (!c.showsHomeGroup) g.name,
+            ...leaf == null ? chain : chain.take(chain.length - 1),
+            if (!c.isLiveGroups) tr('离线预览'),
+          ];
     final heading = c.runMode == 'global'
         ? tr('全局出口（GLOBAL）')
         : c.isDirect
@@ -364,7 +366,7 @@ class ExitTile extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (chain.isNotEmpty && path.isNotEmpty && !c.isDirect)
+                if (path.isNotEmpty)
                   Text(
                     path.join(' → '),
                     maxLines: 1,

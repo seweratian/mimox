@@ -1,5 +1,3 @@
-import 'dart:math' show max;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
@@ -30,12 +28,11 @@ Future<void> showPrimaryGroupPicker(
           : c.selectablePrimaryGroups;
       final followers = c.groupFollowers;
       final canEdit = profile != null && !c.busy && c.allows('profile.update');
-      final shown = candidates.indexWhere((g) => g.name == saved);
       final notice = switch (status) {
         _ when directOnly => tr('这些分组现在不经过节点。有些本来就该直连，比如国内网站。'),
         'missing' => tr('原首页控制组「{0}」在当前配置中不存在，请重新选择或恢复自动。', [saved]),
         'invalid_type' => tr('原首页控制组「{0}」已不再是手动选择组（Selector），请重新选择。', [saved]),
-        'bound' => tr('首页显示你选的分组。这里只换显示哪个分组，不改动分组里已选的节点。'),
+        'bound' => tr('首页显示的是「{0}」。换分组只换显示哪一组，不改动已选的节点。', [saved]),
         'auto' => tr('现在显示的是兜底规则（MATCH）指向的「{0}」，可以换成别的分组。', [saved]),
         _ => tr('尚未指定首页控制组。请选择一个手动选择（Selector）策略组，或在代理页管理全部策略组。'),
       };
@@ -76,7 +73,6 @@ Future<void> showPrimaryGroupPicker(
               else
                 Flexible(
                   child: _GroupList(
-                    shown: shown,
                     count: candidates.length,
                     builder: (context, i) {
                       final g = candidates[i];
@@ -481,15 +477,10 @@ Future<void> showNodePicker(BuildContext context, AppController c) {
   );
 }
 
-/// The groups, opened at the one shown, with a scrollbar that tells there are
-/// more.
+/// The groups, with a scrollbar that tells there are more.
 class _GroupList extends StatefulWidget {
-  const _GroupList({
-    required this.shown,
-    required this.count,
-    required this.builder,
-  });
-  final int shown, count;
+  const _GroupList({required this.count, required this.builder});
+  final int count;
   final IndexedWidgetBuilder builder;
 
   @override
@@ -497,10 +488,7 @@ class _GroupList extends StatefulWidget {
 }
 
 class _GroupListState extends State<_GroupList> {
-  static const _row = 60.0;
-  late final _scroll = ScrollController(
-    initialScrollOffset: max(0, widget.shown - 2) * _row,
-  );
+  final _scroll = ScrollController();
 
   @override
   void dispose() {
