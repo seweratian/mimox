@@ -121,7 +121,7 @@ func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 	if xray == nil {
 		return nil, refused
 	}
-	if reason := xrayRefusal(xray); reason != "" {
+	if reason := XrayRefusal(xray); reason != "" {
 		return nil, &reason
 	}
 	return xray, nil

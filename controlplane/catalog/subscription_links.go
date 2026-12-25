@@ -223,6 +223,9 @@ func parseNativeURL(proto string, u subscriptionURL) (Config, error) {
 			return nil, errors.New("missing password")
 		}
 		p["password"] = u.userInfo
+		if strings.EqualFold(q["security"], "none") {
+			return nil, errors.New("mihomo runs Trojan only over TLS")
+		}
 		if err := applySubscriptionTLS(p, q, "sni", fallbackString(q["security"], "tls")); err != nil {
 			return nil, err
 		}

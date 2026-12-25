@@ -198,8 +198,9 @@ func reachable(groups map[string]catalog.Group, main *string) map[string]bool {
 // Borrow replaces lender nodes while retaining built-ins, valid subgroups, and rules.
 // A rule aimed straight at one of lenderNodes, which borrowing takes away,
 // is aimed at the lender's main group instead and says so; any other
-// target is kept as written, for the engine's check to judge.
-func Borrow(lender []catalog.Group, rules []string, own []catalog.Node, stored map[string]catalog.BorrowEntry, lenderNodes map[string]bool) ([]catalog.Group, []string, []catalog.Issue) {
+// target is kept as written, for the engine's check to judge. The lender's
+// subRules, lists of rules by name, are treated the same.
+func Borrow(lender []catalog.Group, rules []string, subRules catalog.Config, own []catalog.Node, stored map[string]catalog.BorrowEntry, lenderNodes map[string]bool) ([]catalog.Group, []string, catalog.Config, []catalog.Issue) {
 	byName := map[string]catalog.Group{}
 	for _, g := range lender {
 		byName[g.Name] = g
@@ -301,17 +302,30 @@ func Borrow(lender []catalog.Group, rules []string, own []catalog.Node, stored m
 		out = append(out, g)
 	}
 
-	outRules := slices.Clone(rules)
 	redirected := 0
-	for i, r := range rules {
-		target := RuleTarget(r)
-		if _, groupExists := byName[deref(target)]; target != nil && main != nil && !groupExists && lenderNodes[*target] &&
+	redirect := func(target string) string {
+		if _, groupExists := byName[target]; main != nil && !groupExists && lenderNodes[target] &&
 			// A built-in, or the GLOBAL group mihomo adds when the source has
 			// none, is still there once the lender's nodes are gone.
-			!Builtin(*target) && *target != "GLOBAL" {
-			outRules[i] = replaceRuleTarget(r, *main)
+			!Builtin(target) && target != "GLOBAL" {
 			redirected++
+			return *main
 		}
+		return target
+	}
+	outRules := slices.Clone(rules)
+	for i, r := range rules {
+		outRules[i] = RenameRuleTarget(r, redirect)
+	}
+	outSub := maps.Clone(subRules)
+	for name, list := range subRules {
+		sub := slices.Clone(listValue(list))
+		for i, r := range sub {
+			if rule, ok := r.(string); ok {
+				sub[i] = RenameRuleTarget(rule, redirect)
+			}
+		}
+		outSub[name] = sub
 	}
 
 	var warnings []catalog.Issue
@@ -321,5 +335,5 @@ func Borrow(lender []catalog.Group, rules []string, own []catalog.Node, stored m
 	if redirected > 0 {
 		warnings = append(warnings, catalog.Issue{Layer: "借用", Message: fmt.Sprintf("%d 条规则直接指向机场节点，已改为「%s」", redirected, *main)})
 	}
-	return out, outRules, warnings
+	return out, outRules, outSub, warnings
 }

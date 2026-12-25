@@ -97,6 +97,7 @@
     "name": "trojan-tcp",
     "node": "trojan://mimox-test@127.0.0.1:{port}?security=none&type=tcp#trojan-tcp",
     "engines": [
+      "auto",
       "xray"
     ],
     "server": {

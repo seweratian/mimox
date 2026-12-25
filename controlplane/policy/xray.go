@@ -75,8 +75,16 @@ func rebuildOutbound(p catalog.Config) catalog.Config {
 			kind = "httpupgrade"
 		}
 		settings := catalog.Config{"path": nonempty(value(ws["path"]), "/")}
-		if host := value(mapValue(ws["headers"])["Host"]); host != "" {
-			settings["host"] = host
+		headers := catalog.Config{}
+		for name, v := range mapValue(ws["headers"]) {
+			if !strings.EqualFold(name, "Host") {
+				headers[name] = textValue(v)
+			} else if host := value(v); host != "" {
+				settings["host"] = host
+			}
+		}
+		if len(headers) > 0 {
+			settings["headers"] = headers
 		}
 		transport["network"], transport[kind+"Settings"] = kind, settings
 	case "grpc":
@@ -89,8 +97,16 @@ func rebuildOutbound(p catalog.Config) catalog.Config {
 		fields = append(fields, "http-opts")
 		h := mapValue(p["http-opts"])
 		header := catalog.Config{"path": csv(joinOrText(h["path"]), []any{"/"})}
-		if raw := trim(joinOrText(mapValue(h["headers"])["Host"])); raw != "" {
-			header["headers"] = catalog.Config{"Host": csv(raw, nil)}
+		headers := catalog.Config{}
+		for name, v := range mapValue(h["headers"]) {
+			if !strings.EqualFold(name, "Host") {
+				headers[name] = v
+			} else if raw := trim(joinOrText(v)); raw != "" {
+				headers["Host"] = csv(raw, nil)
+			}
+		}
+		if len(headers) > 0 {
+			header["headers"] = headers
 		}
 		if method := value(h["method"]); method != "" && proto != "vmess" {
 			header["method"] = method

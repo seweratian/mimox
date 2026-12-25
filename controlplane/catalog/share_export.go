@@ -56,6 +56,9 @@ func ExportShareLink(p Config) NodeExport {
 	}
 	lost := []string{}
 	e.lost("", p, &lost)
+	if link != "" && p["udp"] == false && p["type"] != "http" {
+		lost = append(lost, "udp") // read back from a link it is always on
+	}
 	slices.Sort(lost)
 	return NodeExport{Link: link, LostFields: lost}
 }
@@ -403,11 +406,13 @@ func (e *linkExport) tuic() string {
 func (e *linkExport) wireguard() string {
 	e.use("private-key", "public-key", "pre-shared-key", "ip", "ipv6", "mtu", "reserved", "allowed-ips")
 	var addresses []string
-	if ip := e.text("ip"); ip != "" {
-		addresses = append(addresses, ip+"/32")
-	}
-	if ip := e.text("ipv6"); ip != "" {
-		addresses = append(addresses, ip+"/128")
+	for _, f := range [][2]string{{"ip", "/32"}, {"ipv6", "/128"}} {
+		if ip := e.text(f[0]); ip != "" {
+			if !strings.Contains(ip, "/") {
+				ip += f[1]
+			}
+			addresses = append(addresses, ip)
+		}
 	}
 	q := buildQuery([]queryPair{{"publickey", e.text("public-key")}, {"presharedkey", e.text("pre-shared-key")},
 		{"address", strings.Join(addresses, ",")}, {"allowedips", joinList(e.p["allowed-ips"])}, {"mtu", e.text("mtu")}, {"reserved", joinList(e.p["reserved"])}})

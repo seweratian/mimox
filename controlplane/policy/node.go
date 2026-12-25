@@ -79,7 +79,7 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 	if out == nil {
 		return nil, "Xray 不能表达这个节点当前的参数"
 	}
-	if reason := xrayRefusal(out); reason != "" {
+	if reason := XrayRefusal(out); reason != "" {
 		return nil, reason
 	}
 	return out, ""
@@ -280,7 +280,7 @@ func ResyncNode(e NodeEdit) (catalog.Config, string, error) {
 	// Xray alone keeps it: its edits change nothing Xray reads.
 	runsOnXray := xray != nil
 	if e.MihomoSpec != nil && runsOnXray {
-		reason = xrayRefusal(xray)
+		reason = XrayRefusal(xray)
 		runsOnXray = reason == ""
 	}
 	if e.MihomoSpec != nil && xray == nil {

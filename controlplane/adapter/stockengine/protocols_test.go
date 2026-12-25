@@ -133,7 +133,7 @@ func protocolCandidate(t *testing.T, node catalog.SubscriptionNode, engine strin
 		"proxies": compiled.Config["proxies"], "rules": []any{"MATCH," + name},
 	}
 	plugin, onXray := compiled.Config["x-mimox-xray"]
-	if onXray != (engine == "xray") {
+	if onXray != (engine == "xray" || engine == "auto" && node.Spec == nil) {
 		t.Fatalf("compiled for the wrong engine, want %s", engine)
 	}
 	var nodes []compiler.PlanNode

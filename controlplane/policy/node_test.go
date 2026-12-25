@@ -385,3 +385,17 @@ func TestXrayOutboundSocketOptionBounds(t *testing.T) {
 		t.Errorf("tcpFastOpen as a boolean: %v", err)
 	}
 }
+
+func TestXrayForKeepsTheTransportHeaders(t *testing.T) {
+	spec := with(auditBase("vless"), "uuid", "11111111-2222-4333-8444-555555555555")
+	spec["tls"], spec["network"] = true, "ws"
+	for _, upgrade := range []bool{false, true} {
+		spec["ws-opts"] = catalog.Config{"path": "/p", "v2ray-http-upgrade": upgrade, "headers": catalog.Config{"host": "h.invalid", "X-Token": "synthetic"}}
+		out, reason := XrayFor(spec)
+		stream := mapValue(out["streamSettings"])
+		settings := mapValue(stream[textValue(stream["network"])+"Settings"])
+		if settings["host"] != "h.invalid" || !sameJSONValue(settings["headers"], catalog.Config{"X-Token": "synthetic"}) {
+			t.Errorf("upgrade %v: %v %s", upgrade, out, reason)
+		}
+	}
+}

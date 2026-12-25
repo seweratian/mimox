@@ -13,13 +13,17 @@ func TestBorrowFollowsMainWithoutChangingBuiltinDefault(t *testing.T) {
 		{Name: "main", Spec: catalog.Config{"type": "select"}, Members: []catalog.Member{builtInRef("DIRECT"), nodeRef(12)}},
 		{Name: "other", Spec: catalog.Config{"type": "url-test", "interval": 30, "use": []any{"provider"}}, Members: []catalog.Member{builtInRef("REJECT"), nodeRef(12)}},
 	}
-	groups, rules, issues := Borrow(lender, []string{"DOMAIN,test.invalid,airport", "DOMAIN,typo.invalid,Mian", "DOMAIN,direct.invalid,DIRECT", "MATCH,main"}, []catalog.Node{{ID: 1}}, nil,
+	groups, rules, subRules, issues := Borrow(lender, []string{"DOMAIN,test.invalid,airport", "DOMAIN,typo.invalid,Mian", "DOMAIN,direct.invalid,DIRECT", "MATCH,main"},
+		catalog.Config{"lan": []any{"DOMAIN,a.invalid,airport", "DOMAIN,b.invalid,main", "MATCH,airport"}}, []catalog.Node{{ID: 1}}, nil,
 		map[string]bool{"airport": true, "DIRECT": true})
 	if got := groups[1].Members; !reflect.DeepEqual(got, []catalog.Member{builtInRef("REJECT"), groupRef("main")}) {
 		t.Fatalf("follow-main members = %v", got)
 	}
 	if rules[0] != "DOMAIN,test.invalid,main" || len(issues) != 2 || !reflect.DeepEqual(groups[1].Spec, catalog.Config{"type": "select"}) {
 		t.Fatalf("group spec %v; issues %v", groups[1].Spec, issues)
+	}
+	if want := (catalog.Config{"lan": []any{"DOMAIN,a.invalid,main", "DOMAIN,b.invalid,main", "MATCH,main"}}); !reflect.DeepEqual(subRules, want) {
+		t.Fatalf("sub-rules %v", subRules)
 	}
 	// Only a target that was one of the lender's nodes moves to main; a
 	// name that never existed stays for the engine's check to report.
@@ -123,9 +127,9 @@ func TestRuleTargetIsReadAsMihomoDoes(t *testing.T) {
 			t.Errorf("RuleTarget(%q) = %q, want %q", rule, got, want)
 		}
 	}
-	_, rules, _ := Borrow([]catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}}},
+	_, rules, _, _ := Borrow([]catalog.Group{{Name: "Main", Spec: catalog.Config{"type": "select"}}},
 		[]string{"AND,((DOMAIN,example.invalid),(NETWORK,TCP)),Exit (Tokyo)", "MATCH,Main"},
-		nil, nil, map[string]bool{"Exit (Tokyo)": true})
+		nil, nil, nil, map[string]bool{"Exit (Tokyo)": true})
 	if rules[0] != "AND,((DOMAIN,example.invalid),(NETWORK,TCP)),Main" {
 		t.Errorf("a borrowed logical rule kept the lender's node: %q", rules[0])
 	}

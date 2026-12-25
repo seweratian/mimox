@@ -12,7 +12,7 @@ import (
 // MimoX stores an Xray outbound as links and shared configs give it: the
 // server inside vnext or servers, the names of the day it was written. Node
 // identity, backups and CheckXrayOutbound all read that form, so it stays as
-// it is. XrayEngineForm and xrayRefusal are the two places that know how the
+// it is. XrayEngineForm and XrayRefusal are the two places that know how the
 // pinned Xray (controlplane/upstream-manifest.json) differs from it.
 
 // XrayEngineForm writes a stored outbound the way the pinned Xray reads it.
@@ -117,10 +117,10 @@ func firstMap(v any) catalog.Config {
 	return nil
 }
 
-// xrayRefusal says why the pinned Xray would not start with a stored
+// XrayRefusal says why the pinned Xray would not start with a stored
 // outbound, "" when it would. One it refuses would stop every other node's
 // Xray too.
-func xrayRefusal(stored catalog.Config) string {
+func XrayRefusal(stored catalog.Config) string {
 	settings := mapValue(XrayEngineForm(stored)["settings"])
 	switch stored["protocol"] {
 	case "shadowsocks":
