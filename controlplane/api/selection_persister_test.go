@@ -128,7 +128,7 @@ func TestSelectionPersisterKeepsTheFrozenNodeAcrossARefresh(t *testing.T) {
 	if got := detail.Selections["Main"].Member.Node; got == nil || int64(*got) != frozen {
 		t.Fatalf("stored %+v, want node %d", detail.Selections["Main"], frozen)
 	}
-	if err := store.DeleteNode(t.Context(), frozen); err != nil {
+	if err := store.DeleteNodes(t.Context(), frozen); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.Write(t.Context(), id, "Main", epochOf(t, store), raw, false); !errors.Is(err, session.ErrSelectionRejected) {

@@ -276,7 +276,7 @@ rules:
 		Spec: catalog.Config{
 			"name": "Own-JP", "type": "ss", "server": "198.51.100.9", "port": 443, "cipher": "aes-128-gcm", "password": "pw",
 		},
-	}}, true)
+	}}, catalog.ImportTarget{Pick: true})
 	if err != nil {
 		t.Fatal(err)
 	}

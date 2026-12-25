@@ -43,6 +43,7 @@ class SubscriptionCard extends StatelessWidget {
     final inUse = c.sessionSnapshot?.active?.profileId == p.id;
     final selected = p.id == c.selectedProfileId;
     final open = nodes != null;
+    final removed = nodes?.where((n) => n.stale).length ?? 0;
     // A negative figure is unknown; a sum past the 64-bit range saturates.
     int? known(int? v) => v == null || v < 0 ? null : v;
     final up = known(p.infoUpload), down = known(p.infoDownload);
@@ -243,6 +244,18 @@ class SubscriptionCard extends StatelessWidget {
               ),
             Row(
               children: [
+                if (removed > 0 && c.editor.canCleanUpNodes)
+                  TextButton.icon(
+                    key: Key('profile-cleanup-${p.id}'),
+                    onPressed: c.busy
+                        ? null
+                        : () => actions.cleanUp(p, removed),
+                    icon: const Icon(
+                      Icons.cleaning_services_outlined,
+                      size: 18,
+                    ),
+                    label: Text(tr('清理已移除（{0}）', [removed])),
+                  ),
                 const Spacer(),
                 TextButton.icon(
                   key: Key('profile-expand-${p.id}'),

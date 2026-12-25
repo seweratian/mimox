@@ -28,15 +28,21 @@ func (s *Server) ensureLibrary(w http.ResponseWriter, r *http.Request) {
 
 // importOwnNodes stores pasted share links, or a sing-box or Xray JSON
 // config, a WireGuard/AmneziaWG .conf or an OpenVPN .ovpn, as own nodes.
-// pick also adds them to the library ("导入并加入节点库"); without it they
-// only run alone ("仅导入"). Items that cannot be read are reported, not
-// imported.
+// pick also adds them to the library, and groups to those groups of
+// profileId; with neither they only run alone ("仅导入"). Items that cannot
+// be read are reported, not imported.
 func (s *Server) importOwnNodes(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Content string `json:"content"`
-		Pick    bool   `json:"pick"`
+		Content   string   `json:"content"`
+		Pick      bool     `json:"pick"`
+		ProfileID ID       `json:"profileId"`
+		Groups    []string `json:"groups"`
 	}
 	if !readJSON(w, r, &req, maxJSON) {
+		return
+	}
+	if (req.ProfileID > 0) != (len(req.Groups) > 0) {
+		invalidEdit(w, "groups go with the profileId they belong to")
 		return
 	}
 	nodes, warnings, err := catalog.ParseNodeImport(req.Content, xrayOf)
@@ -49,10 +55,17 @@ func (s *Server) importOwnNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
-	lib, ids, err := s.store.ImportOwnNodes(r.Context(), nodes, req.Pick)
+	lib, ids, err := s.store.ImportOwnNodes(r.Context(), nodes, catalog.ImportTarget{
+		Pick: req.Pick, Profile: int64(req.ProfileID), Groups: req.Groups,
+	})
 	if err != nil {
-		transportError(w, err)
+		editError(w, err)
 		return
+	}
+	for _, n := range nodes {
+		if n.NeedsReview {
+			warnings = append(warnings, ".ovpn asks for a username and password: add them in the node editor before running it")
+		}
 	}
 	out := struct {
 		libraryView
@@ -61,6 +74,43 @@ func (s *Server) importOwnNodes(w http.ResponseWriter, r *http.Request) {
 	}{libraryView{ID(lib)}, make([]ID, 0, len(ids)), append([]string{}, warnings...)}
 	for _, id := range ids {
 		out.NodeIDs = append(out.NodeIDs, ID(id))
+	}
+	respond(w, http.StatusOK, out)
+}
+
+type importPreviewNode struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	// DuplicateOf names the node kept instead of this one; null when new.
+	DuplicateOf *string `json:"duplicateOf"`
+	NeedsReview bool    `json:"needsReview"`
+}
+
+// previewOwnNodes reports what importOwnNodes would do with the same
+// content, item by item, and stores nothing.
+func (s *Server) previewOwnNodes(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Content string `json:"content"`
+	}
+	if !readJSON(w, r, &req, maxJSON) {
+		return
+	}
+	nodes, failed, err := catalog.ParseNodeImport(req.Content, xrayOf)
+	if err != nil && len(failed) == 0 {
+		fail(w, http.StatusUnprocessableEntity, "SourceRejected", err.Error())
+		return
+	}
+	duplicates, err := s.store.OwnDuplicates(r.Context(), nodes)
+	if err != nil {
+		transportError(w, err)
+		return
+	}
+	out := struct {
+		Nodes  []importPreviewNode `json:"nodes"`
+		Failed []string            `json:"failed"`
+	}{make([]importPreviewNode, len(nodes)), append([]string{}, failed...)}
+	for i, n := range nodes {
+		out.Nodes[i] = importPreviewNode{n.Name, n.Type, duplicates[i], n.NeedsReview}
 	}
 	respond(w, http.StatusOK, out)
 }

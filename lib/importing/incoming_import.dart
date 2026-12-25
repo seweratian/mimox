@@ -8,6 +8,7 @@ import 'dart:io' show File;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/client.dart' show OwnImport;
 import '../l10n/l10n.dart';
 import '../nodes/node_detail_page.dart';
 import '../session/controller.dart';
@@ -15,6 +16,7 @@ import '../session/exit_batch.dart';
 import '../session/remote_devices.dart';
 import '../ui/common.dart' show snack;
 import 'deep_link.dart' show parseImportLink;
+import 'import_preview.dart';
 import 'ovpn_bundle.dart';
 import 'qr_image_decoder.dart';
 import 'subscription_import.dart';
@@ -151,20 +153,34 @@ TextGuess _httpIntent(String line) {
   return TextGuess.subscription;
 }
 
-/// Imports own-node text and presents warnings (with quick jump to the node
-/// detail editor when a single node needs credentials or completion).
+/// Previews own-node text, imports it where the user says and presents what
+/// the preview did not (with quick jump to the node detail editor when a
+/// single node needs credentials or completion). [pick] is the target where
+/// the daemon cannot preview.
 Future<void> importOwnNodesWithFeedback(
   BuildContext context,
   AppController controller,
   String text, {
-  required bool pick,
+  bool pick = false,
 }) async {
-  final r = await controller.importLinks(text, pick: pick);
+  final plan = await askNodeImport(context, controller, [
+    (file: null, text: text),
+  ], pick: pick);
+  if (plan == null) return;
+  final target = plan.target;
+  final r = await controller.importLinks(plan.texts, target);
   if (r == null || !context.mounted) return;
-  final msg = pick
-      ? tr('已导入 {0} 个节点并加入节点库', [r.nodeIds.length])
-      : tr('已导入 {0} 个节点', [r.nodeIds.length]);
-  if (r.warnings.isEmpty) {
+  final count = r.nodeIds.length;
+  final msg = target.pick
+      ? tr('已导入 {0} 个节点并加入节点库', [count])
+      : target.groups.isEmpty
+      ? tr('已导入 {0} 个节点', [count])
+      : tr('已导入 {0} 个节点并加入「{1}」', [count, target.groups.join('、')]);
+  final notes = [
+    for (final w in r.warnings)
+      if (!plan.failed.contains(w)) w,
+  ];
+  if (notes.isEmpty) {
     probeImportedNodes(
       context,
       controller,
@@ -184,9 +200,9 @@ Future<void> importOwnNodesWithFeedback(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(tr('导入时有 {0} 条提示：', [r.warnings.length])),
+          Text(tr('导入时有 {0} 条提示：', [notes.length])),
           const SizedBox(height: 8),
-          for (final w in r.warnings)
+          for (final w in notes)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text('• $w'),
@@ -265,15 +281,10 @@ Future<void> runImportText(
         if (context.mounted) snack(context, tr('当前目标不支持导入节点链接'));
         return;
       }
-      if (onAskLinks != null) {
+      if (onAskLinks != null && !controller.supports('library.preview')) {
         await onAskLinks(trimmed);
       } else {
-        await importOwnNodesWithFeedback(
-          context,
-          controller,
-          trimmed,
-          pick: false,
-        );
+        await importOwnNodesWithFeedback(context, controller, trimmed);
       }
     case TextGuess.ambiguousHttp:
       final asNode = await showDialog<bool>(
@@ -307,12 +318,7 @@ Future<void> runImportText(
       );
       if (asNode == null || !context.mounted) return;
       if (asNode) {
-        await importOwnNodesWithFeedback(
-          context,
-          controller,
-          trimmed,
-          pick: false,
-        );
+        await importOwnNodesWithFeedback(context, controller, trimmed);
       } else {
         await importSubscription(context, controller, url: trimmed);
       }
@@ -445,31 +451,27 @@ Future<void> runImportBundleReport(
       snack(context, tr('当前目标不支持导入节点文件'));
       return;
     }
-    await importOwnNodesWithFeedback(
-      context,
-      controller,
-      ready.single.text,
-      pick: false,
-    );
+    await importOwnNodesWithFeedback(context, controller, ready.single.text);
     return;
   }
 
-  var importedNodes = 0;
   var importedProfiles = 0;
-  String? libraryId;
-  final nodeIds = <String>[];
+  final nodeTexts = <NodeText>[];
   for (final item in ready) {
     if (!context.mounted) return;
     if (item.kind == ImportBundleKind.yaml) {
       await controller.importFile(utf8.encode(item.text), name: item.name);
       if (controller.displayError == null) importedProfiles++;
     } else if (canImportLinks) {
-      final r = await controller.importLinks(item.text, pick: false);
-      if (r != null) {
-        importedNodes += r.nodeIds.length;
-        libraryId = r.libraryId;
-        nodeIds.addAll(r.nodeIds);
-      }
+      nodeTexts.add((file: item.name, text: item.text));
+    }
+  }
+  OwnImport? nodes;
+  if (nodeTexts.isNotEmpty) {
+    if (!context.mounted) return;
+    final plan = await askNodeImport(context, controller, nodeTexts);
+    if (plan != null) {
+      nodes = await controller.importLinks(plan.texts, plan.target);
     }
   }
 
@@ -486,9 +488,7 @@ Future<void> runImportBundleReport(
   }
 
   if (!context.mounted) return;
-  if (importedNodes == 0 && importedProfiles == 0 && qrPayloads.isEmpty) {
-    return;
-  }
+  final importedNodes = nodes?.nodeIds.length ?? 0;
   if (importedNodes == 0 && importedProfiles == 0) return;
 
   final parts = <String>[
@@ -499,14 +499,14 @@ Future<void> runImportBundleReport(
   final message = missingFiles.isEmpty
       ? summary
       : tr('{0}；另有配置缺少关联文件：{1}', [summary, missingFiles.join('、')]);
-  if (libraryId == null) {
+  if (nodes == null) {
     snack(context, message);
   } else {
     probeImportedNodes(
       context,
       controller,
-      libraryId,
-      nodeIds,
+      nodes.libraryId,
+      nodes.nodeIds,
       message: message,
     );
   }

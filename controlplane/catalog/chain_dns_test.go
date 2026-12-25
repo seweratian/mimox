@@ -116,7 +116,7 @@ func TestNewChainsStoreTheSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	front := Config{FrontProxyKey: Config{"type": "socks5", "server": "f.example.com", "port": int64(1)}}
-	_, ids, err := s.ImportOwnNodes(ctx, []SubscriptionNode{socks("embedded", front), socks("lone", nil)}, false)
+	_, ids, err := s.ImportOwnNodes(ctx, []SubscriptionNode{socks("embedded", front), socks("lone", nil)}, ImportTarget{})
 	if err != nil {
 		t.Fatal(err)
 	}

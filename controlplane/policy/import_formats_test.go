@@ -423,7 +423,7 @@ func TestOpenVPNCAAndCredentialsAtTheParser(t *testing.T) {
 	m := policy.NewOpenVPNMaterial(t)
 	profile := "client\nproto udp\nremote vpn.invalid 1194\nauth-user-pass\n<ca>\n" + m.CA + "</ca>\n"
 	nodes, warnings := importNodes(t, profile)
-	if !nodes[0].NeedsReview || len(warnings) != 1 {
+	if !nodes[0].NeedsReview || len(warnings) != 0 {
 		t.Fatalf("bare auth-user-pass is imported for review: %+v %q", nodes[0], warnings)
 	}
 	if err := catalog.CheckNodeSpec(nodes[0].Spec); err == nil {

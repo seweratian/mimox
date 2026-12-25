@@ -183,11 +183,11 @@ class _Api implements DaemonApi {
   }
 
   @override
-  Future<OwnImport> importOwnNodes(String content, {required bool pick}) async {
-    imported.add((content, pick));
+  Future<OwnImport> importOwnNodes(String content, ImportTarget target) async {
+    imported.add((content, target.pick));
     libraryMade = true;
     own.add('8');
-    if (pick) picks.add('8');
+    if (target.pick) picks.add('8');
     return OwnImport.fromJson({
       'libraryId': _lib,
       'nodeIds': ['8'],
@@ -1071,10 +1071,9 @@ void main() {
     expect(switches(), 2);
     await c.removeFromLibrary('2');
     expect(switches(), 3);
-    await c.importLinks(
+    await c.importLinks([
       'ss://YWVzLTEyOC1nY206eA@a.invalid:1#Paste',
-      pick: true,
-    );
+    ], const ImportTarget(pick: true));
     expect(switches(), 4);
     for (final id in ['1', '7', '8']) {
       await c.removeFromLibrary(id);

@@ -70,7 +70,7 @@ func TestImportToCompileEndToEnd(t *testing.T) {
 	if err != nil || len(warnings) != 0 || len(nodes) != 7 {
 		t.Fatalf("import: %v %q %d", err, warnings, len(nodes))
 	}
-	lib, ids, err := store.ImportOwnNodes(ctx, nodes, true)
+	lib, ids, err := store.ImportOwnNodes(ctx, nodes, catalog.ImportTarget{Pick: true})
 	if err != nil {
 		t.Fatal(err)
 	}
