@@ -319,20 +319,11 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 		return fact, errors.New(fact.Reason.Message)
 	}
 
-	rules, err := buildRules(intent.Rules)
-	if err != nil {
-		return session.ResourceFact{
-			Requested: true,
-			Observed:  session.ResourceOff,
-			Owner:     session.OwnerNone,
-			Reason:    &session.ResourceReason{Code: "InvalidRequest", Stage: privilegedStage, Message: err.Error()},
-		}, err
-	}
 	tun := &TunRequest{
 		CorePort: d.PrivilegedSocksPort,
 		User:     d.PrivilegedSocksUser,
 		Pass:     d.PrivilegedSocksPass,
-		Rules:    rules,
+		Rules:    buildRules(intent.Rules),
 		Stack:    intent.Stack,
 		MTU:      intent.MTU,
 		IPv6:     intent.IPv6,
@@ -342,7 +333,6 @@ func (a *Adapter) Apply(ctx context.Context, d session.Deployment, intent sessio
 	cmd := "start"
 	if wantProxify {
 		cmd = "proxify"
-		tun.Engine = "ndis"
 	}
 
 	// Record the run about to be created before asking for it, keeping the

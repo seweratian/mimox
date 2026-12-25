@@ -51,9 +51,8 @@ func TestChainCoreHelper(t *testing.T) {
 
 // TestChainWithoutTun runs the service's own config with the TUN replaced by
 // a local mixed port (so nothing on this machine is rerouted), in front of a
-// real user core with the listeners the app adds. A PROCESS-NAME rule for
-// this test program decides which core listener — and so which policy
-// group — its traffic reaches.
+// real user core. A PROCESS-NAME rule for this test program decides whether
+// its traffic reaches that core.
 func TestChainWithoutTun(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts two mihomo engines")
@@ -71,23 +70,20 @@ func TestChainWithoutTun(t *testing.T) {
 	defer tl.Close()
 	target := "http://" + tl.Addr().String() + "/"
 
-	// The user's core: rules send everything to "Open" (DIRECT); the listener
-	// for the forced group "Blocked" (REJECT) is what the rule will pick.
+	// The user's core: its rules send everything to "Open" (DIRECT).
 	user, pass := "mxtest0001", "0123456789abcdef0123456789abcdef"
-	mainPort, blockedPort := freePort(t), freePort(t)
+	mainPort := freePort(t)
 	users := fmt.Sprintf(`[{username: %s, password: %s}]`, user, pass)
 	coreCfg := fmt.Sprintf(`mixed-port: 0
 mode: rule
 log-level: warning
 proxy-groups:
   - {name: Open, type: select, proxies: [DIRECT]}
-  - {name: Blocked, type: select, proxies: [REJECT]}
 rules:
   - MATCH,Open
 listeners:
   - {name: mimox-tun, type: socks, listen: 127.0.0.1, port: %d, udp: true, users: %s}
-  - {name: mimox-tun-g0, type: socks, listen: 127.0.0.1, port: %d, udp: true, users: %s, proxy: Blocked}
-`, mainPort, users, blockedPort, users)
+`, mainPort, users)
 	cfgFile := filepath.Join(dir, "core.yaml")
 	os.WriteFile(cfgFile, []byte(coreCfg), 0o600)
 	core := exec.Command(os.Args[0], "-test.run=^TestChainCoreHelper$")
@@ -123,7 +119,7 @@ listeners:
 	mixed := freePort(t)
 	svcCfg := func(action string) []byte {
 		req := TunRequest{CorePort: mainPort, User: user, Pass: pass, Rules: []Rule{
-			{Kind: "name", Pattern: self, Action: action, Port: map[bool]int{true: blockedPort}[action == "listener"]},
+			{Kind: "name", Pattern: self, Action: action},
 		}}
 		b, err := BuildTunConfig(req)
 		if err != nil {
@@ -140,7 +136,7 @@ listeners:
 	// Not t.TempDir: mihomo keeps its cache file open after Stop.
 	home, _ := os.MkdirTemp("", "mimox-chain-")
 	defer os.RemoveAll(home)
-	if err := engine.Start(engine.Options{HomeDir: home}, svcCfg("listener")); err != nil {
+	if err := engine.Start(engine.Options{HomeDir: home}, svcCfg("reject")); err != nil {
 		t.Fatal(err)
 	}
 	defer engine.Stop()
@@ -160,14 +156,13 @@ listeners:
 		return string(b), nil
 	}
 
-	// This program is forced to "Blocked": it must not get through.
+	// This program is rejected: it must not get through.
 	if body, err := get(); err == nil {
-		t.Fatalf("forced to the blocked group but got through: %q", body)
+		t.Fatalf("rejected but got through: %q", body)
 	}
 	if n := hits.Load(); n != 0 {
-		t.Fatalf("blocked group reached target %d times", n)
+		t.Fatalf("a rejected program reached the target %d times", n)
 	}
-	t.Log("force_group → Blocked (REJECT): refused")
 	// Same program, rule "follow the core's rules": MATCH,Open → DIRECT.
 	if err := engine.Reload(svcCfg("core")); err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ func TestEthPacket(t *testing.T) {
 		t.Fatalf("v4: %+v", p)
 	}
 	p.Rewrite(remote.Addr(), 50000, app.Addr(), 7000)
-	if q := ethPacket(f); q == nil || !q.ChecksumOK() || q.DstPort != 7000 {
+	if q := ethPacket(f); q == nil || !checksumOK(q) || q.DstPort != 7000 {
 		t.Fatalf("rewritten: %+v", q)
 	}
 	if f[len(f)-1] != 0xee {
@@ -58,21 +58,19 @@ func TestReflectFrame(t *testing.T) {
 	}
 }
 
-func TestDecideByTable(t *testing.T) {
+func TestDecide(t *testing.T) {
 	game := Owner{PID: 10, Created: 1, Path: `E:\Game\game.exe`}
 	lookups := 0
 	owners := map[uint16]Owner{app.Port(): game}
 	r := &Redirector{
-		NAT:        NewNAT(50000, 50010),
-		Owners:     NewOwners(),
-		TableFirst: true,
+		NAT: NewNAT(50000, 50010),
 		Rules: func() []Rule {
 			return []Rule{
-				{Kind: "name", Pattern: "game.exe", Target: Target{Action: "core"}},
-				{Kind: "name", Pattern: "blocked.exe", Target: Target{Action: "reject"}},
+				{Kind: "name", Pattern: "game.exe", Action: "core"},
+				{Kind: "name", Pattern: "blocked.exe", Action: "reject"},
 			}
 		},
-		Fallback: func(k FlowKey) (Owner, bool) {
+		OwnerOf: func(k FlowKey) (Owner, bool) {
 			lookups++
 			o, ok := owners[k.Local.Port()]
 			return o, ok
@@ -140,12 +138,10 @@ func TestDecideByTable(t *testing.T) {
 func TestNATFullDropsProxiedFlow(t *testing.T) {
 	game := Owner{PID: 10, Path: `E:\Game\game.exe`}
 	r := &Redirector{
-		NAT:        NewNAT(50000, 50000), // one port
-		Owners:     NewOwners(),
-		TableFirst: true,
-		Rules:      func() []Rule { return []Rule{{Kind: "name", Pattern: "game.exe", Target: Target{Action: "core"}}} },
-		Fallback:   func(FlowKey) (Owner, bool) { return game, true },
-		TCPPort:    7000, UDPPort: 7001,
+		NAT:     NewNAT(50000, 50000), // one port
+		Rules:   func() []Rule { return []Rule{{Kind: "name", Pattern: "game.exe", Action: "core"}} },
+		OwnerOf: func(FlowKey) (Owner, bool) { return game, true },
+		TCPPort: 7000, UDPPort: 7001,
 	}
 	first := netip.MustParseAddrPort("192.168.1.5:50001")
 	second := netip.MustParseAddrPort("192.168.1.5:50002")

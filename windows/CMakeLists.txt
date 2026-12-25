@@ -121,11 +121,3 @@ install(FILES
   DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime
   OPTIONAL)
-
-# WinDivert for the process proxy (M6), when supplied locally
-# (plugins/windivert/README.md).
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../plugins/windivert/WinDivert.dll"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../plugins/windivert/WinDivert64.sys"
-  DESTINATION "${CMAKE_INSTALL_PREFIX}"
-  COMPONENT Runtime
-  OPTIONAL)

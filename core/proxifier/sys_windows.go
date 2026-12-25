@@ -2,7 +2,6 @@ package proxifier
 
 import (
 	"encoding/binary"
-	"net/netip"
 	"path/filepath"
 	"sync"
 	"unsafe"
@@ -140,26 +139,11 @@ func (c *procInfo) Owner(pid uint32) (Owner, bool) {
 	return o, true
 }
 
-// Fallback is Redirector.Fallback on Windows.
-func (c *procInfo) Fallback(k FlowKey) (Owner, bool) {
+// OwnerOf is Redirector.OwnerOf on Windows.
+func (c *procInfo) OwnerOf(k FlowKey) (Owner, bool) {
 	pid, ok := ownerPID(k)
 	if !ok || pid == 0 {
 		return Owner{}, false
 	}
 	return c.Owner(pid)
-}
-
-// addrFromWords turns WinDivert's UINT32[4] address (host byte order, least
-// significant word first; IPv4 as ::ffff:a.b.c.d) into an address.
-func addrFromWords(w [4]uint32, v6 bool) netip.Addr {
-	if !v6 || (w[2] == 0 && w[3] == 0 && w[1] == 0x0000ffff) {
-		var b [4]byte
-		binary.BigEndian.PutUint32(b[:], w[0])
-		return netip.AddrFrom4(b)
-	}
-	var b [16]byte
-	for i := 0; i < 4; i++ {
-		binary.BigEndian.PutUint32(b[i*4:], w[3-i])
-	}
-	return netip.AddrFrom16(b)
 }

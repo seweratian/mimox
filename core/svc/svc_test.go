@@ -26,8 +26,8 @@ func okReq() TunRequest {
 	return TunRequest{
 		CorePort: 7891, User: "u-abcdefgh", Pass: "p-0123456789abcdef",
 		Rules: []Rule{
-			{Kind: "name", Pattern: "Game.exe", Action: "listener", Port: 40001},
-			{Kind: "path-wildcard", Pattern: `C:\Games\*\launcher.exe`, Action: "listener", Port: 40001},
+			{Kind: "name", Pattern: "Game.exe", Action: "core"},
+			{Kind: "path-wildcard", Pattern: `C:\Games\*\launcher.exe`, Action: "core"},
 			{Kind: "name", Pattern: "updater.exe", Action: "direct"},
 			{Kind: "name-wildcard", Pattern: "spy*.exe", Action: "reject"},
 			{Kind: "path", Pattern: `C:\Tools\curl.exe`, Action: "core"},
@@ -51,20 +51,17 @@ func TestBuildTunConfig(t *testing.T) {
 	if cfg.Tun["enable"] != true || cfg.Tun["auto-route"] != true || cfg.Tun["dns-mode"] != "hijack" {
 		t.Fatalf("tun %v", cfg.Tun)
 	}
-	// One proxy for the core, one per distinct listener port.
-	if len(cfg.Proxies) != 2 || cfg.Proxies[0]["name"] != "core" || cfg.Proxies[1]["name"] != "core-40001" {
+	if len(cfg.Proxies) != 1 || cfg.Proxies[0]["name"] != "core" {
 		t.Fatalf("proxies %v", cfg.Proxies)
 	}
-	for _, p := range cfg.Proxies {
-		if p["server"] != "127.0.0.1" {
-			t.Fatalf("proxy not on loopback: %v", p)
-		}
+	if p := cfg.Proxies[0]; p["server"] != "127.0.0.1" {
+		t.Fatalf("proxy not on loopback: %v", p)
 	}
 	want := []string{
-		"PROCESS-NAME," + exe("mimox-core") + ",DIRECT", "PROCESS-NAME," + exe("xray") + ",DIRECT", "PROCESS-NAME," + exe("mimox") + ",DIRECT", "PROCESS-NAME," + exe("mimox-svc") + ",DIRECT",
+		"PROCESS-NAME," + exe("xray") + ",DIRECT", "PROCESS-NAME," + exe("mimox") + ",DIRECT", "PROCESS-NAME," + exe("mimox-svc") + ",DIRECT",
 		"PROCESS-NAME," + exe("mihomo") + ",DIRECT", "PROCESS-NAME," + exe("mimoxd") + ",DIRECT",
-		"PROCESS-NAME,Game.exe,core-40001",
-		`PROCESS-PATH-WILDCARD,C:\Games\*\launcher.exe,core-40001`,
+		"PROCESS-NAME,Game.exe,core",
+		`PROCESS-PATH-WILDCARD,C:\Games\*\launcher.exe,core`,
 		"PROCESS-NAME,updater.exe,DIRECT",
 		"PROCESS-NAME-WILDCARD,spy*.exe,REJECT",
 		`PROCESS-PATH,C:\Tools\curl.exe,core`,
@@ -104,7 +101,7 @@ func TestBuildTunConfigAlwaysExemptsV3SelfPrograms(t *testing.T) {
 	if wildcardIdx < 0 {
 		t.Fatalf("missing wildcard rule: %v", cfg.Rules)
 	}
-	for _, name := range []string{"mihomo", "mimoxd", "xray", "mimox", "mimox-core", "mimox-svc"} {
+	for _, name := range []string{"mihomo", "mimoxd", "xray", "mimox", "mimox-svc"} {
 		wantRule := "PROCESS-NAME," + exe(name) + ",DIRECT"
 		idx := -1
 		for i, r := range cfg.Rules {
@@ -327,26 +324,10 @@ func TestBuildTunConfigOnly(t *testing.T) {
 	}
 }
 
-// Process proxy engine (protocol 4): "" and "ndis" are the same engine
-// (the field changing restarts it), others are refused, status says whether the NDIS driver answers.
-func TestHandlerProxifyEngine(t *testing.T) {
-	px := &fakeProxy{}
+// The status says whether the NDIS driver answers.
+func TestStatusReportsTheNdisDriver(t *testing.T) {
 	ndis := false
-	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Probe: func(TunRequest) error { return nil }, NdisReady: func() bool { return ndis }}
-	req := okReq()
-	if r := do(h, Request{Cmd: "proxify", Tun: &req}); !r.OK || r.Engine != "ndis" {
-		t.Fatalf("default engine %+v", r)
-	}
-	req2 := req
-	req2.Engine = "ndis"
-	if r := do(h, Request{Cmd: "proxify", Tun: &req2}); !r.OK || r.Engine != "ndis" || px.starts != 2 || px.stops != 1 {
-		t.Fatalf("explicit engine %+v %+v", r, px)
-	}
-	bad := req
-	bad.Engine = "windivert" // removed in 0.6.8
-	if r := do(h, Request{Cmd: "proxify", Tun: &bad}); r.OK {
-		t.Fatal("unknown engine accepted")
-	}
+	h := &Handler{Engine: &fakeEngine{}, NdisReady: func() bool { return ndis }}
 	if r := h.Handle(Request{Cmd: "status"}); r.Ndis || r.Version != Version {
 		t.Fatalf("status %+v", r)
 	}
@@ -354,7 +335,6 @@ func TestHandlerProxifyEngine(t *testing.T) {
 	if r := h.Handle(Request{Cmd: "status"}); !r.Ndis {
 		t.Fatal("ndis not reported")
 	}
-	do(h, Request{Cmd: "proxify_stop"})
 }
 
 type connProxy struct{ fakeProxy }

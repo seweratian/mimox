@@ -19,12 +19,8 @@ import (
 // installed by the user from the vendor's own release (MimoX does not ship
 // it, §6.5 licensing note). MimoX talks to it through ndisapi-go (MIT):
 // outbound frames of every Ethernet adapter are tunnelled to this process,
-// decided by the same Redirector as the WinDivert engine, and sent on to
-// the adapter (pass), up the stack as received (reflect), or dropped.
-//
-// Differences from WinDivert: there is no SOCKET layer, so the owner of a
-// new flow comes from the system tables (Redirector.TableFirst); frames are
-// Ethernet (the MAC addresses are swapped on reflection).
+// decided by the Redirector, and sent on to the adapter (pass), up the stack
+// as received with the MAC addresses swapped (reflect), or dropped.
 
 // NdisVersion opens the driver and returns its version, or an error when it
 // is not installed / not running.
@@ -55,13 +51,15 @@ type NdisEngine struct {
 	held   []ndisHeld
 }
 
-var _ Runner = (*NdisEngine)(nil)
-
 type ndisHeld struct {
 	buf      *ndisapi.IntermediateBuffer
 	adapter  ndisapi.Handle
 	deadline time.Time
 }
+
+// holdWait is how long a new flow of an unknown owner is held for its owner
+// to show up (§6.5.2).
+const holdWait = 50 * time.Millisecond
 
 const (
 	etherIPv4   = 0x0800
@@ -92,7 +90,6 @@ func StartNdis(cfg Config) (*NdisEngine, error) {
 		api.Close()
 		return nil, err
 	}
-	r.redir.TableFirst = true
 	e := &NdisEngine{relay: r, api: api}
 	e.attach(list)
 	// Adapters that come later (a new Wi-Fi, a USB tether, wake from sleep)
@@ -284,7 +281,7 @@ func (e *NdisEngine) handle(h ndisapi.Handle, buf *ndisapi.IntermediateBuffer) {
 		}
 		c := new(ndisapi.IntermediateBuffer)
 		*c = *buf
-		e.held = append(e.held, ndisHeld{buf: c, adapter: h, deadline: time.Now().Add(e.cfg.HoldWait)})
+		e.held = append(e.held, ndisHeld{buf: c, adapter: h, deadline: time.Now().Add(holdWait)})
 		e.heldMu.Unlock()
 		return
 	}

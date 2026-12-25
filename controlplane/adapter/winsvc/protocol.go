@@ -24,7 +24,7 @@ const (
 	// ProtocolVersion is the mimox-svc JSON line protocol version this adapter requires.
 	ProtocolVersion = "6"
 	maxReplyBytes   = 1 << 20
-	maxTotalRules   = 512
+	maxRules        = 512
 )
 
 // DefaultPipeName is where mimox-svc listens: a named pipe, or a socket,
@@ -41,18 +41,6 @@ var (
 	ErrAccessDenied        = errors.New("access denied to mimox-svc")
 	ErrUnsupportedPlatform = errors.New("mimox-svc is unavailable on this platform")
 )
-
-// SelfPrograms are always prepended as direct rules (defense in depth even
-// against an older mimox-svc binary that only exempts mimox-core.exe).
-var selfPrograms = func() []string {
-	names := []string{"mihomo", "mimoxd", "xray", "mimox"}
-	if runtime.GOOS == "windows" {
-		for i := range names {
-			names[i] += ".exe"
-		}
-	}
-	return names
-}()
 
 // Request is one JSON line sent to mimox-svc (protocol v6).
 type Request struct {
@@ -81,7 +69,6 @@ type TunRequest struct {
 	MTU      int    `json:"mtu,omitempty"`
 	IPv6     bool   `json:"ipv6,omitempty"`
 	Only     bool   `json:"only,omitempty"`
-	Engine   string `json:"engine,omitempty"`
 }
 
 // Rule is one per-program routing rule sent to mimox-svc.
@@ -89,7 +76,6 @@ type Rule struct {
 	Kind     string `json:"kind"`
 	Pattern  string `json:"pattern"`
 	Action   string `json:"action"`
-	Port     int    `json:"port,omitempty"`
 	Children bool   `json:"children,omitempty"`
 }
 
@@ -121,7 +107,6 @@ type Response struct {
 	Stats   map[string]int64 `json:"stats,omitempty"`
 	Only    bool             `json:"only,omitempty"`
 	Conns   []SvcConn        `json:"conns,omitempty"`
-	Engine  string           `json:"engine,omitempty"`
 	Ndis    bool             `json:"ndis,omitempty"`
 	// RunID and CorePort name the current run.
 	RunID    string `json:"run_id,omitempty"`
@@ -225,8 +210,8 @@ func ValidateIntent(intent session.PrivilegedIntent) error {
 	if intent.MTU != 0 && (intent.MTU < 1280 || intent.MTU > 9000) {
 		return fmt.Errorf("TUN MTU %d out of range 1280..9000", intent.MTU)
 	}
-	if len(intent.Rules) > maxTotalRules-len(selfPrograms) {
-		return fmt.Errorf("too many privileged rules (max %d)", maxTotalRules-len(selfPrograms))
+	if len(intent.Rules) > maxRules {
+		return fmt.Errorf("too many privileged rules (max %d)", maxRules)
 	}
 	for i, r := range intent.Rules {
 		switch r.Kind {
@@ -247,13 +232,8 @@ func ValidateIntent(intent session.PrivilegedIntent) error {
 	return nil
 }
 
-// buildRules prepends defensive anti-loop direct rules for V3 self programs
-// before any user rules while staying within mimox-svc's 512-rule cap.
-func buildRules(user []session.PrivilegedRule) ([]Rule, error) {
-	out := make([]Rule, 0, len(selfPrograms)+len(user))
-	for _, exe := range selfPrograms {
-		out = append(out, Rule{Kind: "name", Pattern: exe, Action: "direct"})
-	}
+func buildRules(user []session.PrivilegedRule) []Rule {
+	out := make([]Rule, 0, len(user))
 	for _, r := range user {
 		out = append(out, Rule{
 			Kind:     r.Kind,
@@ -262,8 +242,5 @@ func buildRules(user []session.PrivilegedRule) ([]Rule, error) {
 			Children: r.Children,
 		})
 	}
-	if len(out) > maxTotalRules {
-		return nil, fmt.Errorf("too many rules (%d > %d)", len(out), maxTotalRules)
-	}
-	return out, nil
+	return out
 }
