@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/archive"
+	"github.com/seweratian/mimox/controlplane/session"
 )
 
 type transferStub func(*http.Request) *http.Response
@@ -56,6 +57,52 @@ func TestWebDAVSafeCollection(t *testing.T) {
 	_, _ = dial(t.Context(), "tcp", "cloud.example.org:443")
 	if dialed != "8.8.8.8:443" {
 		t.Fatal("hostname was not pinned")
+	}
+}
+
+// Behind TUN the system answers with fake addresses. The engine knows where
+// the name really leads, and that must still be a public address.
+func TestTransferLooksPastFakeAddresses(t *testing.T) {
+	srv, store := testAPI(t)
+	setCoordinator(t, srv, store, &testDriver{}, session.State{})
+	system := []netip.Addr{netip.MustParseAddr("198.18.0.7")}
+	real, asked := "8.8.8.8", 0
+	srv.runtime = diagnosticsStub{dns: func(_ context.Context, _, name, qtype string) (session.DNSResult, error) {
+		asked++
+		if name != "cloud.example.org" || qtype != "A" {
+			return session.DNSResult{}, nil
+		}
+		return session.DNSResult{Answer: []session.DNSRecord{{Type: 5, Data: "edge.example.org."}, {Type: 1, Data: real}}}, nil
+	}}
+	lookup := srv.lookupTransfer(func(context.Context, string, string) ([]netip.Addr, error) { return system, nil })
+	dialed := func() (address string) {
+		_, _ = checkedDial(lookup, func(_ context.Context, _, to string) (net.Conn, error) {
+			address = to
+			return nil, errTransfer
+		})(t.Context(), "tcp", "cloud.example.org:443")
+		return address
+	}
+	if got := dialed(); got != "" || asked != 0 {
+		t.Fatalf("without a session: dialed %q after %d engine queries", got, asked)
+	}
+
+	var profile Profile
+	call(t, srv, http.MethodPost, "/v1/profiles/import", ImportRequest{Name: "Fixture", Content: []byte("proxies: []\nproxy-groups: [{name: Main, type: select, proxies: [DIRECT]}]\nrules: [\"MATCH,Main\"]\n")}, http.StatusCreated, &profile)
+	request := session.Request{ClientID: "tun", RequestID: "start", Command: "start", Payload: session.Payload{ProfileID: profile.ID}}
+	call(t, srv, http.MethodPost, "/v1/session/submit", request, http.StatusAccepted, nil)
+	if ready := getTerminal(t, srv, request); ready.Active == nil {
+		t.Fatalf("session did not start: %+v", ready)
+	}
+	if got := dialed(); got != "8.8.8.8:443" {
+		t.Fatalf("behind a fake address dialed %q", got)
+	}
+	real = "192.168.1.1"
+	if got := dialed(); got != "" {
+		t.Fatalf("a private address behind a fake one was dialed: %q", got)
+	}
+	asked, system = 0, []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+	if got := dialed(); got != "1.1.1.1:443" || asked != 0 {
+		t.Fatalf("a real answer went past the engine: dialed %q after %d queries", got, asked)
 	}
 }
 

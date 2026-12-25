@@ -1042,8 +1042,25 @@ void main() {
       expect((wg()..awg['h1'] = '4294967295').problem, isNull);
       expect(
         (wg()..awg['h1'] = '4294967296').problem,
-        tr('AmneziaWG {0} 要填 0–{1} 的整数', ['H1', 4294967295]),
+        tr('AmneziaWG {0} 要填 0–{1} 的整数，或 100-200 这样的范围', ['H1', 4294967295]),
       );
+      for (final bad in ['200-100', '1-', '-5', '1-2-3']) {
+        expect((wg()..awg['h1'] = bad).problem, isNotNull, reason: bad);
+      }
+      expect(
+        (wg()..awg['i1'] = 'plain').problem,
+        tr('AmneziaWG {0} 要写成标签，例如 <b 0x0a1b><r 16>', ['I1']),
+      );
+      final v2 = {
+        's4': 8,
+        'h1': '100-200',
+        'h2': 300,
+        'i1': '<b 0x0a1b><r 16><t>',
+      };
+      final spec = {...wg().toSpec(), 'amnezia-wg-option': v2};
+      final again = NodeDraft.fromSpec(spec);
+      expect(again.problem, isNull);
+      expect(again.toSpec()['amnezia-wg-option'], v2);
     });
   });
 

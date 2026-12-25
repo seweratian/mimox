@@ -793,6 +793,9 @@ const en = <String, String>{
   'AmneziaWG JMIN 不能大于 JMAX': 'AmneziaWG JMIN must not exceed JMAX',
   'AmneziaWG {0} 要填 0–{1} 的整数':
       'AmneziaWG {0} must be a whole number from 0 to {1}',
+  'AmneziaWG {0} 要填 0–{1} 的整数，或 100-200 这样的范围': 'AmneziaWG {0} must be a whole number from 0 to {1} or a range such as 100-200',
+  'AmneziaWG {0} 要写成标签，例如 <b 0x0a1b><r 16>':
+      'AmneziaWG {0} must be tags such as <b 0x0a1b><r 16>',
   'Reserved 要写成 3 个 0–255 的整数，例如 1,2,3':
       'Reserved must be three numbers from 0 to 255, e.g. 1,2,3',
   'alterId（可不填，默认 0）': 'alterId (optional, 0 by default)',

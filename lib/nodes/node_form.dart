@@ -662,7 +662,7 @@ class NodeFields extends StatelessWidget {
             k.toUpperCase(),
             d.awg[k]!,
             (v) => d.awg[k] = v,
-            number: true,
+            number: awgIsNumber(k),
           ),
       ],
     ),

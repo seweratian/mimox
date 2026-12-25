@@ -106,12 +106,14 @@ func deployLive(t *testing.T, adapter *Adapter, cand session.Candidate) (session
 }
 
 // T14/T15 on real mihomo: the live rule list, an answer from the engine's
-// own resolver, and a disabled DNS section told apart from a failure.
+// own resolver (the real address, though programs get a fake one), and a
+// disabled DNS section told apart from a failure.
 func TestStockEngineRulesAndDNSQuery(t *testing.T) {
 	nameserver := serveDNS(t, [4]byte{192, 0, 2, 7})
 	adapter, dep, _ := startLive(t, `
 dns:
   enable: true
+  enhanced-mode: fake-ip
   nameserver: [`+nameserver+`]
 proxies: []
 proxy-groups:

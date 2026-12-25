@@ -59,7 +59,7 @@ func TestImportSingboxOutbounds(t *testing.T) {
 	   "plugin":"obfs-local","plugin_opts":"obfs=http;obfs-host=bing.invalid"},
 	  {"type":"hysteria2","tag":"h","server":"h.invalid","server_ports":["20000:30000"],"hop_interval":"30s","up_mbps":100,"down_mbps":200,
 	   "password":"synthetic","obfs":{"type":"salamander","password":"synthetic"},"tls":{"enabled":true,"server_name":"h.invalid"}},
-	  {"type":"tuic","tag":"t","server":"t.invalid","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555","password":"synthetic","congestion_control":"bbr"},
+	  {"type":"tuic","tag":"t","server":"t.invalid","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555","password":"synthetic","congestion_control":"bbr","heartbeat":"10s"},
 	  {"type":"socks","tag":"k","server":"k.invalid","server_port":1080,"username":"u","password":"synthetic","detour":"r"},
 	  {"type":"http","tag":"p","server":"p.invalid","server_port":8443,"tls":{"enabled":true}},
 	  {"type":"vless","tag":"broken","server":"b.invalid","server_port":443}
@@ -83,6 +83,10 @@ func TestImportSingboxOutbounds(t *testing.T) {
 	}
 	if s := got["s"]; s.Spec["plugin"] != "obfs" || s.XrayOutbound != nil {
 		t.Fatalf("SS obfs runs on mihomo only: %v %v", s.Spec, s.XrayOutbound)
+	}
+	// mihomo reads milliseconds; as text the whole config fails to load.
+	if u := got["t"].Spec; u["heartbeat-interval"] != int64(10000) {
+		t.Fatalf("TUIC heartbeat: %v", u)
 	}
 	h := got["h"].Spec
 	if h["ports"] != "20000-30000" || h["hop-interval"] != "30" || h["up"] != "100 Mbps" || h["obfs"] != "salamander" || h["port"] != int64(20000) {
@@ -156,6 +160,27 @@ func TestImportWireGuardConf(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "bm90") || strings.Contains(err.Error(), testWGPublic[:20]) {
 			t.Fatalf("a bad WireGuard config must fail without echoing keys: %v", err)
 		}
+	}
+}
+
+// AmneziaWG 2 pads all four message types, takes ranges as headers and sends
+// packets before the handshake. Losing one gives a node that cannot connect.
+func TestImportAmneziaWG2Conf(t *testing.T) {
+	iface := "[Interface]\nPrivateKey = " + testWGPrivate + "\nAddress = 10.8.0.2/32\n"
+	peer := "[Peer]\nPublicKey = " + testWGPublic + "\nAllowedIPs = 0.0.0.0/0\nEndpoint = wg.invalid:51820\n"
+	nodes, _ := importNodes(t, iface+"Jc = 4\nS3 = 20\nS4 = 8\nH1 = 100-200\nH2 = 300\nI1 = <b 0x0a1b><r 16><t>\n"+peer)
+	want := catalog.Config{"jc": int64(4), "s3": int64(20), "s4": int64(8), "h1": "100-200", "h2": int64(300), "i1": "<b 0x0a1b><r 16><t>"}
+	if awg, _ := nodes[0].Spec["amnezia-wg-option"].(catalog.Config); !maps.Equal(awg, want) {
+		t.Fatalf("AmneziaWG 2 options = %v, want %v", awg, want)
+	}
+	for _, bad := range []string{"S3 = x", "S4 = 1281", "H1 = 200-100", "H1 = 1-4294967296", "H1 = -5", "I1 = plain", "I1 = <b 0x0a", "HeaderProtectionKey = " + testWGPublic} {
+		if _, _, err := catalog.ParseNodeImport(iface+bad+"\n"+peer, xrayOf); err == nil || strings.Contains(err.Error(), testWGPublic) {
+			t.Errorf("%.20s: must be refused without echoing it: %v", bad, err)
+		}
+	}
+	// The engine reads its options line by line.
+	if err := policy.CheckPatch(nodes[0].Spec, catalog.Config{"amnezia-wg-option": catalog.Config{"i1": "<t>\nprivate_key=0"}}, false); err == nil {
+		t.Error("a packet with a line break was accepted")
 	}
 }
 

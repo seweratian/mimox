@@ -186,7 +186,9 @@ func looksLikeWireGuardConf(text string) bool {
 // parseWireGuardConf reads a WireGuard or AmneziaWG client .conf into a
 // mihomo outbound: keys are checked as 32-byte base64, Address with
 // netip, MTU defaults to 1280, an IPv4-only interface sets ip-version
-// ipv4, and Jc/Jmin/Jmax/S1/S2/H1–H4 go into amnezia-wg-option.
+// ipv4, and the AmneziaWG 1 and 2 fields go into amnezia-wg-option.
+// AmneziaWG 3 needs another engine mode and is refused: a node without its
+// options would never connect.
 func parseWireGuardConf(text string) (Config, error) {
 	iface := map[string]string{}
 	var peers []map[string]string
@@ -278,14 +280,18 @@ func parseWireGuardConf(text string) (Config, error) {
 	if dns != nil {
 		spec["dns"], spec["remote-dns-resolve"] = dns, true
 	}
+	for _, k := range amnezia3Keys {
+		if iface[k] != "" {
+			return nil, errors.New("AmneziaWG 3 configs are not supported")
+		}
+	}
 	awg := Config{}
-	for _, k := range amneziaKeys {
+	for k := range amneziaFields {
 		if raw := iface[k]; raw != "" {
-			n, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil || n < 0 {
-				return nil, fmt.Errorf("AmneziaWG %s must be a whole number", strings.ToUpper(k))
+			awg[k] = raw
+			if n, isInt := configInt(raw); isInt {
+				awg[k] = n
 			}
-			awg[k] = n
 		}
 	}
 	if len(awg) > 0 {
