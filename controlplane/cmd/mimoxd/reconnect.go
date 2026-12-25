@@ -59,21 +59,13 @@ func autoReconnect(ctx context.Context, coordinator *session.Coordinator, store 
 	request := session.Request{ClientID: reconnectClient, RequestID: rand.Text(), CatalogEpoch: snapshot.CatalogEpoch,
 		ExpectedGeneration: snapshot.Generation, Command: "start",
 		Payload: session.Payload{ProfileID: session.Counter(intent.ProfileID), SystemProxy: &systemProxy}}
-	receipt, err := coordinator.Submit(ctx, request)
-	for err == nil && receipt.Status == session.Accepted {
-		select {
-		case <-ctx.Done():
-			err = ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-			receipt, err = coordinator.Result(ctx, request.ClientID, request.RequestID, request.CatalogEpoch)
-		}
-	}
+	receipt, err := coordinator.Run(ctx, request)
 	switch {
 	case errors.Is(err, context.Canceled):
 	case err != nil:
 		note("profile %d did not start: %v", intent.ProfileID, err)
 	case receipt.Status != session.Succeeded && receipt.Failure != nil:
-		note("profile %d did not start: %s at %s: %s", intent.ProfileID, receipt.Failure.Code, receipt.Failure.Stage, receipt.Failure.Message)
+		note("profile %d did not start: at %s: %v", intent.ProfileID, receipt.Failure.Stage, receipt.Failure)
 	case receipt.Status != session.Succeeded:
 		note("profile %d did not start: %s", intent.ProfileID, receipt.Status)
 	default:

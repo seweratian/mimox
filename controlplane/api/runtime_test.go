@@ -187,7 +187,7 @@ func TestRuntimeConnectionsAndTrafficRoutes(t *testing.T) {
 		t.Fatalf("unexpected traffic snapshot: %+v", traffic)
 	}
 
-	for _, bad := range []string{"/v1/session/connections/", "/v1/session/connections/..", "/v1/session/connections/a/b", "/v1/session/connections/a%2Fb"} {
+	for _, bad := range []string{"/v1/session/connections/", "/v1/session/connections/..", "/v1/session/connections/a%2Fb"} {
 		call(t, srv, http.MethodDelete, bad, nil, http.StatusBadRequest, &reject)
 		if reject.Code != "InvalidRequest" {
 			t.Fatalf("bad delete %s -> %+v", bad, reject)

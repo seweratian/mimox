@@ -14,18 +14,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func (s *Server) addToolRoutes() {
-	s.routes["/v1/compile/raw"] = route{"GET", s.rawConfig}
-	s.routes["/v1/session/logs"] = route{"GET", s.sessionLogs}
-	s.routes["/v1/diagnostics/export"] = route{"POST", s.exportDiagnostics}
-	s.routes["/v1/geodata/status"] = route{"GET", s.geoStatus}
-	s.routes["/v1/geodata/update"] = route{"POST", s.geoUpdate}
-	s.routes["/v1/system/versions"] = route{"GET", s.versions}
-	s.routes["/v1/settings/dns"] = route{"GET", s.dnsSettings}
-	s.routes["/v1/dns_guard/status"] = route{"GET", s.dnsGuard}
-	s.routes["/v1/nodes/location"] = route{"", s.nodeLocation}
-}
-
 // Arbitrary plugin/provider keys, header names and rule strings can all
 // carry credentials. Preserve only known field names and structural shape.
 func redactedConfig(config catalog.Config) catalog.Config {

@@ -10,16 +10,8 @@ import (
 	"github.com/seweratian/mimox/controlplane/compiler"
 )
 
-func (s *Server) managedSettings(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		settingsView(w, s.settings.snapshot().managed)
-	case http.MethodPut:
-		s.updateManagedSettings(w, r)
-	default:
-		w.Header().Set("Allow", "GET, PUT")
-		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "method is not allowed for settings")
-	}
+func (s *Server) managedSettings(w http.ResponseWriter, _ *http.Request) {
+	settingsView(w, s.settings.snapshot().managed)
 }
 
 func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {

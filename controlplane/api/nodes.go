@@ -14,16 +14,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Node routes return or change node secrets: the remote role matrix keeps
-// every one of them to admin.
-func (s *Server) addNodeRoutes() {
-	s.routes["/v1/nodes/detail"] = route{http.MethodPost, s.nodeDetail}
-	s.routes["/v1/nodes/archive"] = route{http.MethodPost, s.archiveNode}
-	s.routes["/v1/nodes/delete"] = route{http.MethodPost, s.deleteNode}
-	s.routes["/v1/nodes/export"] = route{http.MethodPost, s.exportNode}
-	s.routes["/v1/library/node"] = route{http.MethodPost, s.createOwnNode}
-}
-
 // xrayOf is the converter imports and edits use for a native spec.
 func xrayOf(spec catalog.Config) catalog.Config {
 	out, _ := policy.XrayFor(spec)

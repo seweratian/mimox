@@ -103,7 +103,9 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		fail(w, http.StatusUnprocessableEntity, "ArchiveRejected", "archive contains invalid portable settings")
 		return
 	}
-	if err := s.stopForRestore(ctx); err != nil {
+	// The gate blocks new user commands until the restore finishes; one
+	// accepted earlier may still be settling.
+	if err := s.coordinator.Stop(ctx, "mimoxd-backup"); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			transportError(w, err)
 			return

@@ -14,25 +14,6 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-func (s *Server) addCatalogRoutes() {
-	s.routes["/v1/settings"] = route{"", s.managedSettings}
-	s.routes["/v1/profiles/detail"] = route{"GET", s.profileDetail}
-	s.routes["/v1/profiles/source"] = route{"POST", s.profileSource}
-	s.routes["/v1/profiles/update"] = route{"POST", s.updateProfile}
-	s.routes["/v1/profiles/delete"] = route{"POST", s.deleteProfile}
-	s.routes["/v1/nodes/update"] = route{"POST", s.updateNode}
-	s.routes["/v1/selections/set"] = route{"POST", s.setSelection}
-	s.routes["/v1/selections/exit"] = route{"POST", s.setExit}
-	s.routes["/v1/nodes/place"] = route{"POST", s.setNodePlace}
-	s.routes["/v1/nodes/try-xray"] = route{"POST", s.tryXray}
-	s.routes["/v1/overrides/upsert"] = route{"POST", s.upsertOverride}
-	s.routes["/v1/overrides/delete"] = route{"POST", s.deleteOverride}
-	s.routes["/v1/borrow/set"] = route{"POST", s.setBorrow}
-	s.addLibraryRoutes()
-	s.addNodeRoutes()
-	s.addRuleRoutes()
-}
-
 type memberRef struct {
 	Node         *ID                      `json:"node,omitempty"`
 	Group        *string                  `json:"group,omitempty"`
