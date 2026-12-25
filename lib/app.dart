@@ -347,6 +347,13 @@ class _MimoAppState extends State<MimoApp> {
       final controller = AppController(
         daemon.client,
         hostBridge: bridge,
+        revive: switch (bridge) {
+          final bridge? => () async {
+            await bridge.ensureControlPlane();
+            return true;
+          },
+          null => widget.attachOnly ? null : daemon.revive,
+        },
         captureIsVpn: widget.attachOnly && bridge != null,
       );
       try {

@@ -25,6 +25,7 @@ class AppController extends ChangeNotifier {
     this.refreshEvery = const Duration(seconds: 3),
     this.telemetryEvery = const Duration(seconds: 2),
     this.hostBridge,
+    this.revive,
     this.captureIsVpn = false,
     this.remote = false,
   }) : assert(
@@ -41,6 +42,10 @@ class AppController extends ChangeNotifier {
 
   /// Optional Android host bridge (`mimox/app`). Null on desktop.
   final HostBridge? hostBridge;
+
+  /// Starts the local control plane again once it is gone; false when it is
+  /// not. Null for one this app cannot start.
+  final Future<bool> Function()? revive;
 
   /// When true (Android VPN mode), connect/switch always sends
   /// `systemProxy: true` because capture is the VPN TUN itself.
@@ -355,9 +360,7 @@ class AppController extends ChangeNotifier {
       try {
         await _loadSnapshot();
       } on ApiException catch (e) {
-        final bridge = hostBridge;
-        if (bridge == null || e.code != 'Transport') rethrow;
-        await _reviveCore(bridge);
+        if (e.code != 'Transport' || !await _revive()) rethrow;
       }
       // Bound, or its mode switched, on another device: what is saved
       // changed too.
@@ -379,14 +382,15 @@ class AppController extends ChangeNotifier {
 
   String? _transportError;
 
-  /// Android may end `:core` at any time, and the VPN with it: starts the
-  /// control plane again and reads what is left of the session. Nothing
-  /// runs when that fails.
-  Future<void> _reviveCore(HostBridge bridge) async {
+  /// The control plane can end at any time (Android ends `:core`, mimoxd
+  /// crashes), and the session with it: starts it again and reads what is
+  /// left. Nothing runs when that fails. False when it had not ended.
+  Future<bool> _revive() async {
     final wasLive = live;
     try {
-      await bridge.ensureControlPlane();
+      if (!(await revive?.call() ?? false)) return false;
       await _loadSnapshot();
+      return true;
     } on LaunchException catch (e) {
       sessionSnapshot = null;
       liveGroups = const LiveGroups([]);

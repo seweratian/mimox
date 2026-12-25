@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane"
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -111,6 +114,28 @@ func diagnosticFailure(f *session.Fault) map[string]string {
 	return out
 }
 
+// processExit is how the previous control plane process ended, written by
+// what starts it: the desktop app has an exit code, Android an
+// ApplicationExitInfo reason and status.
+type processExit struct {
+	At       time.Time `json:"at"`
+	ExitCode *int      `json:"exitCode,omitempty"`
+	Reason   *int      `json:"reason,omitempty"`
+	Status   *int      `json:"status,omitempty"`
+}
+
+func lastExit(dataDir string) *processExit {
+	raw, err := os.ReadFile(filepath.Join(dataDir, "last-exit.json"))
+	if err != nil {
+		return nil // none is known
+	}
+	var exit processExit
+	if json.Unmarshal(raw, &exit) != nil {
+		return nil
+	}
+	return &exit
+}
+
 // No config, error messages, host names, paths, logs, identifiers or user
 // strings enter this archive. Never derive it by filtering a backup.
 func (s *Server) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +176,9 @@ func (s *Server) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
 		for _, file := range s.geoFiles() {
 			report[file.Name] = file.Valid
 		}
+	}
+	if exit := lastExit(s.store.DataDir()); exit != nil {
+		report["lastExit"] = exit
 	}
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
