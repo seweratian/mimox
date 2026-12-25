@@ -126,7 +126,8 @@ class _DnsPageState extends State<DnsPage> {
           ),
         ),
         body: AdaptiveListView(
-          padding: const EdgeInsets.only(bottom: 32),
+          // Room to scroll the save button clear of a snack bar.
+          padding: const EdgeInsets.only(bottom: 88),
           children: [
             const SectionTitle('DNS'),
             if (widget.c.supports('dns_guard.status'))
@@ -211,19 +212,6 @@ class _DnsPageState extends State<DnsPage> {
                   FilledButton(onPressed: _saveDns, child: Text(tr('保存 DNS'))),
                 ],
               ),
-            ),
-            SectionTitle(tr('嗅探')),
-            SwitchListTile(
-              title: Text(tr('域名嗅探')),
-              subtitle: Text(
-                tr(
-                  '从 TLS / HTTP / QUIC 里识别域名，让按域名的规则对直连 IP 的应用也生效；订阅自带 sniffer 时以订阅为准',
-                ),
-              ),
-              value: st.sniffer,
-              onChanged: (v) async {
-                await _save({'sniffer': v});
-              },
             ),
             if (widget.c.localCapture != null) ...[
               const SectionTitle('TUN'),

@@ -10,7 +10,6 @@ import '../api/client.dart';
 import '../home/status_widgets.dart' show sessionStatusLabel;
 import '../l10n/l10n.dart';
 import '../profiles/overrides.dart';
-import '../profiles/rules_page.dart';
 import '../session/controller.dart';
 import '../ui/adaptive.dart';
 import '../ui/common.dart';
@@ -176,18 +175,11 @@ class _ToolsState extends State<ToolsPage> {
                   ),
               ],
             ),
-          if (c.supports('rule.list') || c.supports('override.upsert'))
+          if (c.supports('session.ruleProviders') ||
+              c.supports('override.upsert'))
             SettingsGroup(
               title: tr('定制'),
               children: [
-                if (c.supports('rule.list'))
-                  tile(
-                    Icons.rule_rounded,
-                    null,
-                    tr('规则'),
-                    tr('自定义规则'),
-                    () => push(context, RulesPage(c)),
-                  ),
                 if (c.supports('session.ruleProviders'))
                   tile(
                     Icons.dataset_outlined,

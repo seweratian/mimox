@@ -1005,8 +1005,6 @@ const en = <String, String>{
   "DoH 优先 HTTP/3": "Prefer HTTP/3 for DoH",
   "DoH 服务器支持时用 HTTP/3": "Use HTTP/3 when the DoH server supports it",
   "嗅探": "Sniffing",
-  "从 TLS / HTTP / QUIC 里读出真实域名，让域名规则对 IP 连接也生效": "Reads the real domain from TLS / HTTP / QUIC so domain rules work for IP connections too",
-  "跟随「DNS 与 TUN」": "Follows \"DNS & TUN\"",
   "用嗅探结果覆盖目标": "Override destination",
   "出站连接使用嗅探到的域名": "Outbound connections use the sniffed domain",
   "嗅探纯 IP 连接": "Sniff pure IP",
@@ -1052,10 +1050,6 @@ const en = <String, String>{
   "这里的设置全部清除，改用订阅或内核自己的值。": "All settings here are cleared; the subscription's or the core's own values are used.",
   "全部恢复默认": "Reset all",
   "未设置的项使用订阅或内核自己的值；设置后在覆写之前生效，覆写仍可修改它们。长按一项恢复默认。": "Unset items use the subscription's or the core's values; set ones apply before overrides, which can still change them. Long-press an item to reset it.",
-  "网络": "Network",
-  "本地端口（HTTP + SOCKS）": "Local port (HTTP + SOCKS)",
-  "本地端口": "Local port",
-  "允许通过 IPv6 连接": "Allow connecting over IPv6",
   '默认 7890（填 0 自动分配）': 'Default 7890 (0 for automatic)',
   '已保存配置信息': 'Profile settings saved',
   '已复制节点 YAML': 'Copied node YAML',
@@ -1108,10 +1102,7 @@ const en = <String, String>{
   '自定义 User-Agent（可选）': 'Custom User-Agent (optional)',
   '已自定义；留空保持不变': 'Custom value set; leave blank to keep',
   '恢复默认 User-Agent': 'Reset to default User-Agent',
-  '自动分配': 'Automatic',
   "DNS 与 TUN": "DNS & TUN",
-  "整段 DNS 配置、域名嗅探模板、TUN 协议栈和 MTU":
-      "Whole DNS config, sniffer template, TUN stack and MTU",
   "测速地址": "Delay test URL",
   "超时（毫秒）": "Timeout (ms)",
   "同时测速的节点数": "Parallel delay tests",
@@ -1132,7 +1123,6 @@ const en = <String, String>{
   "海外 DoH": "Overseas DoH",
   "恢复默认": "Reset to default",
   "保存 DNS": "Save DNS",
-  "从 TLS / HTTP / QUIC 里识别域名，让按域名的规则对直连 IP 的应用也生效；订阅自带 sniffer 时以订阅为准": "Reads domains from TLS / HTTP / QUIC so domain rules also apply to apps that connect by IP; a subscription's own sniffer wins",
   "协议栈": "Stack",
   "MTU（1280–9000）": "MTU (1280–9000)",
   "MTU 要在 1280 到 9000 之间": "MTU must be between 1280 and 9000",
@@ -1387,7 +1377,6 @@ const en = <String, String>{
   '已请求卸载服务，请在授权窗口确认。':
       'Service uninstall requested. Confirm in the administrator prompt.',
   '服务卸载未启动，请检查授权和安装文件。': 'Could not start service uninstall. Check permissions and installed files.',
-  '跟随「DNS」': 'Follow "DNS"',
   '配置会先保存，安装 mimox-svc 服务并开启 TUN 后生效': 'Settings are saved now and take effect after installing mimox-svc and enabling TUN',
   'VPN 接管': 'VPN takeover',
   'VPN 权限被其他应用接管或已撤销，请选择如何处理：':
@@ -1580,4 +1569,9 @@ const en = <String, String>{
   '桌面小组件': 'Home screen widget',
   '在桌面上看连接状态和当前节点，点一下就能连接或断开': 'See the connection and the current node on the home screen, and connect or disconnect with a tap',
   '这个桌面不支持直接添加：长按桌面空白处，在小组件里找到 MimoX': 'This launcher cannot add it directly: long-press an empty spot of the home screen and find MimoX among the widgets',
+  '覆盖订阅的嗅探开关': "Override the subscription's sniffing",
+  '订阅自带嗅探设置时，也按这里开或关':
+      'Applies even when the subscription has its own sniffer settings',
+  '订阅或「域名嗅探」': 'Subscription or "Domain sniffing"',
+  '让域名规则对直接连 IP 的应用也生效；订阅自带嗅探设置时以订阅为准': "Domain rules also apply to apps that connect by IP; a subscription's own sniffer wins",
 };
