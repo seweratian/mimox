@@ -199,6 +199,9 @@ func otherCases(t *testing.T) []auditCase {
 	tuic := auditBase("tuic")
 	tuic["uuid"], tuic["password"], tuic["sni"] = auditUUID, "synthetic", "edge.invalid"
 	add("tuic", true, tuic)
+	tuicV4 := auditBase("tuic")
+	tuicV4["token"], tuicV4["sni"] = "synthetic", "edge.invalid"
+	add("tuic token", true, tuicV4)
 	anytls := auditBase("anytls")
 	anytls["password"], anytls["client-fingerprint"] = "synthetic", "chrome"
 	add("anytls utls", true, anytls)
@@ -391,6 +394,45 @@ func TestFrontProxyNeverRunsOnXray(t *testing.T) {
 	}
 	if usable := UsableEngines(node); !slices.Equal(usable, []string{"mihomo"}) {
 		t.Fatalf("usable engines with a front proxy: %v", usable)
+	}
+}
+
+func TestUsableEnginesLeavesOutMihomoForXHTTPVMess(t *testing.T) {
+	spec := auditBase("vmess")
+	spec["uuid"], spec["cipher"], spec["network"] = auditUUID, "auto", "xhttp"
+	xray, reason := XrayFor(spec)
+	node := catalog.Node{ID: 1, Engine: "auto", MihomoSpec: spec, XrayOutbound: xray}
+	if usable := UsableEngines(node); !slices.Equal(usable, []string{"xray"}) {
+		t.Fatalf("usable engines of VMess over XHTTP: %v (%s)", usable, reason)
+	}
+}
+
+// A Clash subscription brings nodes without an Xray outbound; they run on
+// Xray like the same node from a share link.
+func TestClashNodeRunsOnXray(t *testing.T) {
+	spec := auditBase("vless")
+	spec["uuid"], spec["tls"], spec["servername"] = auditUUID, true, "edge.invalid"
+	node := catalog.Node{ID: 1, Engine: "auto", MihomoSpec: spec}
+	if usable := UsableEngines(node); !slices.Equal(usable, []string{"mihomo", "xray"}) {
+		t.Fatalf("usable engines: %v", usable)
+	}
+	if got, issue := DecideEngine(node); got != nil || issue != nil {
+		t.Fatalf("auto must stay on mihomo: %v %+v", got, issue)
+	}
+	stored, engine, err := ResyncNode(NodeEdit{MihomoSpec: spec, Engine: "xray", EngineSet: true})
+	if err != nil || engine != "xray" || stored != nil {
+		t.Fatalf("choosing Xray: %v %q %v", stored, engine, err)
+	}
+	node.Engine = "xray"
+	if got, issue := DecideEngine(node); got["protocol"] != "vless" || issue != nil {
+		t.Fatalf("on Xray: %v %+v", got, issue)
+	}
+	spec["skip-cert-verify"] = true
+	if _, _, err := ResyncNode(NodeEdit{MihomoSpec: spec, Engine: "xray", EngineSet: true}); err == nil || !strings.Contains(err.Error(), "skip-cert-verify") {
+		t.Fatalf("the refusal must say why: %v", err)
+	}
+	if _, issue := DecideEngine(node); issue == nil || issue.Field == nil || !strings.Contains(*issue.Field, "skip-cert-verify") {
+		t.Fatalf("a node locked to Xray that Xray cannot run: %+v", issue)
 	}
 }
 

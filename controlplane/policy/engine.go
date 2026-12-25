@@ -111,12 +111,22 @@ func frontProxyField(spec catalog.Config) string {
 	return ""
 }
 
+// xrayForEdits is the Xray outbound that runs the node as the user edited
+// it, or nil and why there is none. A node from a Clash subscription comes
+// without one; it is derived here.
 func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 	before, xray := n.MihomoSpec, n.XrayOutbound
-	if before == nil || xray == nil {
+	if before == nil {
 		return xray, nil
 	}
 	edited := mergePatch(before, n.UserPatch)
+	if xray == nil {
+		derived, reason := XrayFor(edited)
+		if derived == nil {
+			return nil, &reason
+		}
+		return derived, nil
+	}
 	if field := frontProxyField(edited); field != "" {
 		return nil, &field
 	}
@@ -145,7 +155,7 @@ func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 // the order DecideEngine considers them.
 func UsableEngines(n catalog.Node) []string {
 	usable := []string{}
-	if n.MihomoSpec != nil {
+	if n.MihomoSpec != nil && mihomoBlocker(EffectiveSpec(n)) == "" {
 		usable = append(usable, "mihomo")
 	}
 	if xray, _ := xrayForEdits(n); xray != nil {
@@ -174,7 +184,7 @@ func DecideEngine(n catalog.Node) (catalog.Config, *EngineIssue) {
 		}
 		return xray, nil
 	}
-	if !mihomo || n.Engine == "auto:xray" || n.Engine == "auto" && mapValue(n.XrayOutbound["streamSettings"])["network"] == "xhttp" {
+	if !mihomo || n.Engine == "auto:xray" || xray != nil && mihomoBlocker(EffectiveSpec(n)) != "" || n.Engine == "auto" && mapValue(n.XrayOutbound["streamSettings"])["network"] == "xhttp" {
 		return xray, nil
 	}
 	return nil, nil

@@ -259,8 +259,8 @@ type NodeEdit struct {
 // the effective spec, and an engine choice that can still run it. An Xray
 // outbound the edit leaves untouched is kept as stored; a front proxy or
 // anything else Xray cannot express clears it. A stored "auto:xray"
-// becomes "auto" and a stored "xray" becomes "mihomo" when the outbound
-// is gone; an "xray" or "mihomo" the request asks for and cannot have is
+// becomes "auto" and a stored "xray" becomes "mihomo" when Xray can no
+// longer run the node; an "xray" or "mihomo" the request asks for and cannot have is
 // refused with the reason.
 func ResyncNode(e NodeEdit) (catalog.Config, string, error) {
 	xray := e.StoredXray
@@ -271,8 +271,12 @@ func ResyncNode(e NodeEdit) (catalog.Config, string, error) {
 		if xray == nil || frontProxyField(after) != "" || len(changedXrayFields(before, after)) > 0 {
 			xray, reason = XrayFor(after)
 		}
-	} else if e.MihomoSpec != nil && xray == nil {
-		_, reason = XrayFor(mergePatch(e.MihomoSpec, e.OldPatch))
+	}
+	runsOnXray := xray != nil
+	if e.MihomoSpec != nil && xray == nil {
+		var derived catalog.Config
+		derived, reason = XrayFor(mergePatch(e.MihomoSpec, e.NewPatch))
+		runsOnXray = derived != nil
 	}
 	mihomo := ""
 	if e.MihomoSpec == nil {
@@ -280,17 +284,17 @@ func ResyncNode(e NodeEdit) (catalog.Config, string, error) {
 	} else {
 		mihomo = mihomoBlocker(mergePatch(e.MihomoSpec, e.NewPatch))
 	}
-	if mihomo != "" && xray == nil {
+	if mihomo != "" && !runsOnXray {
 		return nil, "", fmt.Errorf("%w: %s；%s", ErrNoEngine, mihomo, reason)
 	}
 	engine := e.Engine
 	switch {
-	case engine == "xray" && xray == nil:
+	case engine == "xray" && !runsOnXray:
 		if e.EngineSet || mihomo != "" {
 			return nil, "", fmt.Errorf("%w: Xray 不能运行这个节点：%s", ErrNoEngine, reason)
 		}
 		engine = "mihomo"
-	case engine == "auto:xray" && xray == nil:
+	case engine == "auto:xray" && !runsOnXray:
 		engine = "auto"
 	case engine == "mihomo" && mihomo != "":
 		if e.EngineSet {

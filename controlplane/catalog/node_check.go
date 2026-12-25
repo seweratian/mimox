@@ -69,11 +69,17 @@ func checkNode(spec Config, runnable bool) error {
 		return err
 	}
 	switch proto {
-	case "vless", "vmess", "tuic":
-		if !uuidPattern.MatchString(configString(spec, "uuid")) {
-			return errors.New("uuid is not a UUID")
+	case "vless", "vmess":
+		return checkUUID(spec)
+	case "tuic":
+		// TUIC v4 signs in with a token alone, v5 with a UUID and a password.
+		if configString(spec, "token") != "" {
+			return nil
 		}
-		if proto == "tuic" && configString(spec, "password") == "" && configString(spec, "token") == "" {
+		if err := checkUUID(spec); err != nil {
+			return err
+		}
+		if configString(spec, "password") == "" {
 			return errors.New("password is required")
 		}
 	case "trojan", "anytls", "hysteria2":
@@ -101,6 +107,13 @@ var (
 	portSpecPart = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
 	bandwidth    = regexp.MustCompile(`(?i)^[0-9]+(?:\.[0-9]+)?\s*(?:[kmgt]?(?:bps|b)?)?$`)
 )
+
+func checkUUID(spec Config) error {
+	if !uuidPattern.MatchString(configString(spec, "uuid")) {
+		return errors.New("uuid is not a UUID")
+	}
+	return nil
+}
 
 func checkEndpoint(spec Config) error {
 	server, _ := spec["server"].(string)

@@ -441,6 +441,11 @@ jobs:
             if ($LASTEXITCODE -eq 0) { exit 0 }
           }
           throw 'the app did not bring its daemon up in a minute'
+      # Installs mimox-svc and changes this machine's proxy, routes and DNS.
+      - name: System proxy and TUN
+        run: |
+          Get-Process mimox, mimoxd, mihomo, xray -ErrorAction SilentlyContinue | Stop-Process -Force
+          python core/cmd/mimox-svc/windows_check.py build/windows/x64/runner/Release
 
   # The release APKs for the ABIs phones have, on the system the Android
   # build scripts run on. Signed with a key made here and thrown away: they
