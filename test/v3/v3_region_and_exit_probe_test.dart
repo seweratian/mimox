@@ -13,7 +13,10 @@ import 'package:mimox/v3/v3_node_place.dart';
 
 import 'v3_r5b_test.dart' show app;
 
-class _LocationTestApi implements V3Api, V3PolicyApi {
+class _LocationTestApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final calls = <String>[];
   Map<String, V3NodeLocation> cached = {};
   Map<String, V3NodeLocation> geoResponses = {};
@@ -177,13 +180,13 @@ class _LocationTestApi implements V3Api, V3PolicyApi {
       });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {
+  Future<ManagedSettings> settings() async => ManagedSettings({
     'mode': 'rule',
     'nodePlaces': {
       for (final e in places.entries)
         e.key: Map<String, dynamic>.of(e.value.toJson()),
     },
-  };
+  });
 
   @override
   Future<List<V3Snapshot>> watch(String instanceId, String after) async => [];
@@ -253,8 +256,8 @@ void main() {
     expect(c.lastError, isNull);
     expect(c.policy?.nodeIds, isNotEmpty);
     expect(api.calls, contains('geo:11'));
-    expect(c.resolvedRegionOf('opaque-relay')?.code, 'CN');
-    expect(c.locationOf('opaque-relay')?.isExit, isFalse);
+    expect(c.locations.regionOfNode('opaque-relay')?.code, 'CN');
+    expect(c.locations.of('opaque-relay')?.isExit, isFalse);
     expect(api.calls.any((e) => e.startsWith('exit:')), isFalse);
     // Already-named Japan node is never queried automatically.
     expect(api.calls.any((e) => e.contains(':10:')), isFalse);
@@ -264,10 +267,10 @@ void main() {
     await c.refreshSession();
     await Future<void>.delayed(const Duration(milliseconds: 40));
 
-    expect(c.resolvedRegionOf('opaque-relay')?.code, 'JP');
-    expect(c.locationOf('opaque-relay')?.isExit, isTrue);
-    expect(c.locationOf('opaque-relay')?.exitIp, '203.0.113.7');
-    expect(c.resolvedRegionOf('unknown-2')?.code, 'DE');
+    expect(c.locations.regionOfNode('opaque-relay')?.code, 'JP');
+    expect(c.locations.of('opaque-relay')?.isExit, isTrue);
+    expect(c.locations.of('opaque-relay')?.exitIp, '203.0.113.7');
+    expect(c.locations.regionOfNode('unknown-2')?.code, 'DE');
   });
 
   testWidgets(
@@ -320,8 +323,8 @@ void main() {
       await t.tap(find.byKey(const Key('v3-exit-probe-node-opaque-relay')));
       await t.pumpAndSettle();
 
-      expect(c.resolvedRegionOf('opaque-relay')?.code, 'SG');
-      expect(c.locationOf('opaque-relay')?.exitIp, '203.0.113.55');
+      expect(c.locations.regionOfNode('opaque-relay')?.code, 'SG');
+      expect(c.locations.of('opaque-relay')?.exitIp, '203.0.113.55');
       await t.ensureVisible(
         find.byKey(const Key('v3-exit-probe-node-opaque-relay')),
       );
@@ -418,23 +421,23 @@ void main() {
     c.selectedProfileId = '1';
     c.sessionSnapshot = await api.inspect();
 
-    final run = c.probeExitLocations([
+    final run = c.locations.probeExits([
       '🇯🇵 Japan-1',
       'opaque-relay',
       'unknown-2',
     ]);
     await pumpEventQueue();
     expect(api.exitGates, hasLength(2)); // two at a time
-    expect(c.exitBatch?.total, 3);
+    expect(c.locations.batch?.total, 3);
 
-    c.stopExitBatch();
+    c.locations.stopBatch();
     for (final g in api.exitGates) {
       g.complete();
     }
     final done = await run;
     expect(api.calls.where((e) => e.startsWith('exit:')), hasLength(2));
     expect((done?.done, done?.stopped), (2, true));
-    expect(c.exitBatch, isNull);
+    expect(c.locations.batch, isNull);
   });
 
   group('locations belong to a node, not to its name', () {
@@ -455,11 +458,11 @@ void main() {
       };
       await c.selectProfile('1');
       await pumpEventQueue();
-      expect(c.countryOf('opaque-relay'), 'US');
+      expect(c.locations.of('opaque-relay')?.country, 'US');
 
       await c.selectProfile('2');
       await pumpEventQueue();
-      expect(c.countryOf('opaque-relay'), isNull);
+      expect(c.locations.of('opaque-relay')?.country, isNull);
       expect(api.calls, contains('geo:21'));
     });
 
@@ -471,15 +474,15 @@ void main() {
         };
       await c.selectProfile('1');
       await pumpEventQueue();
-      final run = c.probeExitLocations(['opaque-relay']);
+      final run = c.locations.probeExits(['opaque-relay']);
       await pumpEventQueue();
-      expect(c.isLocating('opaque-relay'), isTrue);
+      expect(c.locations.isProbing('opaque-relay'), isTrue);
 
       await c.selectProfile('2');
-      expect(c.isLocating('opaque-relay'), isFalse);
+      expect(c.locations.isProbing('opaque-relay'), isFalse);
       api.exitGates.single.complete();
       expect((await run)?.found, 1);
-      expect(c.countryOf('opaque-relay'), isNull);
+      expect(c.locations.of('opaque-relay')?.country, isNull);
     });
 
     test('a switch during the automatic lookup still looks up', () async {
@@ -498,11 +501,11 @@ void main() {
       api.cached = {'11': const V3NodeLocation(country: 'JP', source: 'exit')};
       await c.selectProfile('1');
       await pumpEventQueue();
-      expect(c.countryOf('opaque-relay'), 'JP');
+      expect(c.locations.of('opaque-relay')?.country, 'JP');
       api.cached = {};
       await c.selectProfile('1');
       await pumpEventQueue();
-      expect(c.countryOf('opaque-relay'), isNull);
+      expect(c.locations.of('opaque-relay')?.country, isNull);
     });
 
     test('a batch counts what failed', () async {
@@ -513,7 +516,7 @@ void main() {
         };
       await c.selectProfile('1');
       await pumpEventQueue();
-      final done = await c.probeExitLocations([
+      final done = await c.locations.probeExits([
         '🇯🇵 Japan-1',
         'opaque-relay',
         'unknown-2',
@@ -540,7 +543,7 @@ void main() {
         api.cached = {'10': exit, '11': exit};
         await c.selectProfile('1');
         await pumpEventQueue();
-        final at = nodeCity(c, name, c.resolvedRegionOf(name)!);
+        final at = nodeCity(c, name, c.locations.regionOfNode(name)!);
         return at == null ? null : (at.city, at.basis);
       }
 
@@ -586,15 +589,15 @@ void main() {
         ('Nagano', '城市按出口 IP 定位'),
       );
 
-      await c.setNodePlace(
+      await c.locations.setPlace(
         node,
         const V3NodePlace('US', city: 'Boise', lat: 43.6, lon: -116.2),
       );
       expect(await city(tokyo), ('Boise', '手动设置'));
       // Only a country: its centre, whatever the probe saw.
-      await c.setNodePlace(node, const V3NodePlace('JP'));
+      await c.locations.setPlace(node, const V3NodePlace('JP'));
       expect(await city(tokyo), isNull);
-      await c.setNodePlace(node, null);
+      await c.locations.setPlace(node, null);
       expect(await city(tokyo), ('东京', '城市按出口 IP 定位'));
     },
   );

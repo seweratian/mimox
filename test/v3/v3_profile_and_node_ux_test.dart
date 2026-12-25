@@ -10,6 +10,9 @@ import 'package:mimox/v3/v3_profiles_page.dart';
 import 'package:mimox/v3/v3_settings_page.dart';
 
 class _UxApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final profileUpdates = <(String, Map<String, Object?>)>[];
   final nodePatches = <(String, Map<String, Object?>?)>[];
   final deletedNodes = <String>[];
@@ -220,17 +223,16 @@ class _UxApi implements V3Api {
   }
 
   @override
-  Future<Map<String, dynamic>> settings() async => {
-    'mode': 'rule',
-    'mixedPort': 7890,
-  };
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings({'mode': 'rule', 'mixedPort': 7890});
 
   @override
-  Future<Map<String, dynamic>> updateSettings(
-    Map<String, Object?> patch,
-  ) async {
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async {
     savedSettings.add(Map<String, Object?>.from(patch));
-    return {'mode': 'rule', 'mixedPort': patch['mixedPort'] ?? 7890};
+    return ManagedSettings({
+      'mode': 'rule',
+      'mixedPort': patch['mixedPort'] ?? 7890,
+    });
   }
 
   @override

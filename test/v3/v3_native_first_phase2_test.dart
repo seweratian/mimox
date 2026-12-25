@@ -13,7 +13,10 @@ import 'package:mimox/v3/v3_proxies_page.dart';
 import 'package:mimox/v3/v3_ui_prefs.dart';
 import 'package:mimox/v3/v3_rules_page.dart';
 
-class _Phase2Api implements V3Api, V3PolicyApi, V3DiagnosticsApi {
+class _Phase2Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   bool isServing = true;
 
   /// Phase 3: what the daemon reports and receives.
@@ -188,7 +191,7 @@ class _Phase2Api implements V3Api, V3PolicyApi, V3DiagnosticsApi {
       });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<List<V3ProxyGroup>> proxies() async =>
@@ -536,7 +539,7 @@ void main() {
     expect(c.exitNode, '香港 01');
     expect(find.text('香港 01'), findsOneWidget);
 
-    c.managedSettings = {...c.managedSettings, 'mode': 'direct'};
+    c.settings = c.settings.patched({'mode': 'direct'});
     await tester.pumpWidget(_app(Scaffold(body: V3ExitTile(c))));
     expect(c.exitNode, isNull);
     expect(c.chosenNode, '香港 01');
@@ -703,10 +706,10 @@ void main() {
       await c.start();
       expect(c.isLiveGroups, isTrue);
 
-      c.managedSettings = {'mode': 'global'};
+      c.settings = ManagedSettings({'mode': 'global'});
       expect(c.primaryGroup?.name, 'GLOBAL');
       expect(c.savedPrimaryGroupName, '手动切换');
-      c.managedSettings = {'mode': 'rule'};
+      c.settings = ManagedSettings({'mode': 'rule'});
       expect(c.primaryGroup?.name, '手动切换');
     },
   );

@@ -15,6 +15,9 @@ V3Snapshot _active(String deployment) => V3Snapshot.fromJson({
 });
 
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   String deployment = 'first';
   final selections = <String>[];
   final paths = <(String, String)>[];
@@ -145,7 +148,7 @@ void main() {
       expect(c.homeLeaves, ['us', 'vir jp']);
 
       // Global mode operates Mihomo's real GLOBAL group directly.
-      c.managedSettings = {'mode': 'global'};
+      c.settings = ManagedSettings({'mode': 'global'});
       expect(c.primaryGroup?.name, 'GLOBAL');
       expect(c.homeMembers, ['DIRECT', 'us', 'vir jp', 'Main', 'Domestic']);
       expect(c.homeLeaves, ['us', 'vir jp']);
@@ -265,31 +268,31 @@ void main() {
   test(
     'late traffic and connection responses cannot replace a new sample',
     () async {
-      final first = c.refreshTraffic(),
-          second = c.refreshTraffic(),
-          read = c.refreshConnections();
+      final first = c.telemetry.refreshTraffic(),
+          second = c.telemetry.refreshTraffic(),
+          read = c.telemetry.refreshConnections();
       api.samples.last.complete(const V3TrafficSnapshot(up: '42'));
       await second;
       api.samples.first.complete(const V3TrafficSnapshot(up: '1'));
       await first;
-      expect(c.trafficSnapshot?.up, '42');
+      expect(c.telemetry.traffic?.up, '42');
       c.sessionSnapshot = _active('second');
-      c.connectionsSnapshot = const V3ConnectionsSnapshot(
+      c.telemetry.connections = const V3ConnectionsSnapshot(
         deploymentId: 'second',
       );
       api.reads.single.complete(
         const V3ConnectionsSnapshot(deploymentId: 'first'),
       );
       await read;
-      expect(c.connectionsSnapshot?.deploymentId, 'second');
+      expect(c.telemetry.connections?.deploymentId, 'second');
     },
   );
   test('stale probe errors do not clear the new deployment', () async {
-    final first = c.testDelay('A');
+    final first = c.probes.test('A');
     c.sessionSnapshot = _active('second');
-    c.delays['A'] = 11;
+    c.probes.delays['A'] = 11;
     api.probes.single.completeError(const FormatException());
     await first;
-    expect(c.delays['A'], 11);
+    expect(c.probes.delays['A'], 11);
   });
 }

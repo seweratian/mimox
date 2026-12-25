@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 
 part 'v3_rule_wire.dart';
+part 'v3_settings_wire.dart';
 part 'v3_tool_wire.dart';
 part 'v3_cloud_wire.dart';
 
@@ -1091,6 +1092,11 @@ class V3Payload {
 /// Everything the controller needs from the daemon. [V3Client] is the real
 /// implementation; widget tests supply an in-memory one.
 abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
+  /// The catalog the IDs sent come from. After a restore replaced it the
+  /// daemon refuses requests (`StaleEpoch`) instead of applying them to
+  /// whatever has the ID now.
+  set catalogEpoch(String? value);
+
   Future<V3Hello> hello();
   Future<List<V3Profile>> profiles();
   Future<V3ProfileDetail> profileDetail(String profileId);
@@ -1104,6 +1110,13 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
   Future<void> updateProfile(String profileId, Map<String, Object?> fields);
   Future<void> deleteProfile(String profileId);
   Future<V3Preview> preview(String profileId);
+
+  /// What migrating a profile's relay groups would do.
+  Future<V3RelayMigration> previewRelayMigration(String profileId);
+
+  /// Saves the migrated source as a new profile once the engine's own check
+  /// passes; [profileId] itself is never changed.
+  Future<V3Profile> saveRelayMigration(String profileId, {String? name});
   Future<V3Snapshot> inspect();
 
   /// Submits a command against the latest generation and waits for its
@@ -1112,12 +1125,34 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
   Future<List<V3Snapshot>> watch(String instanceId, String after);
   Future<List<V3ProxyGroup>> proxies();
   Future<int> delay(String name, {String url, int timeoutMs});
+
+  /// Tests a node of a profile that is not running.
+  Future<int> offlineDelay(String profileId, String name);
+
+  /// Asks the daemon to test a node that failed through mihomo with Xray.
+  /// Its delay when the node now belongs to Xray, else null.
+  Future<int?> tryXray(String profileId, String nodeId);
+
+  /// Saves the choice of [group] in a profile that is not running.
+  Future<void> remember(
+    String profileId,
+    String group,
+    Map<String, String> member,
+  );
+
+  /// Saves the choices that make [nodeId] the exit of a profile that is not
+  /// running, through as many groups as it takes.
+  Future<void> rememberExit(String profileId, String nodeId);
+
+  /// The rules and the resolver of the running engine.
+  Future<List<V3RuntimeRule>> runtimeRules();
+  Future<V3DnsAnswer> dnsQuery(String name, String type);
   Future<V3ConnectionsSnapshot> connections();
   Future<void> closeConnection(String id);
   Future<void> closeAllConnections();
   Future<V3TrafficSnapshot> traffic();
-  Future<Map<String, dynamic>> settings();
-  Future<Map<String, dynamic>> updateSettings(Map<String, Object?> patch);
+  Future<ManagedSettings> settings();
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch);
 
   /// Saves the run mode and applies it to a running session in place.
   Future<V3ModeResult> setMode(String mode);
@@ -1191,9 +1226,6 @@ abstract interface class V3Api implements RuleApi, ToolApi, CloudApi {
   void close();
 }
 
-/// Local support for profile choices and standalone probes.
-/// Read-only views into the running engine, offered by daemons that
-/// advertise session.rules and session.dnsQuery.
 /// A relay group of a profile's source turned into a dialer-proxy chain:
 /// [exit], the last of [hops] dialed through the ones before, becomes the
 /// group's only member.
@@ -1232,50 +1264,8 @@ class V3RelayMigration {
   bool get savable => migrated.isNotEmpty && refused.isEmpty;
 }
 
-/// Relay migration: preview, then save as a new profile once the engine's
-/// own check passes. The original profile is never changed.
-abstract interface class V3RelayMigrationApi {
-  Future<V3RelayMigration> previewRelayMigration(String profileId);
-  Future<V3Profile> saveRelayMigration(String profileId, {String? name});
-}
-
-abstract interface class V3DiagnosticsApi {
-  Future<List<V3RuntimeRule>> runtimeRules();
-  Future<V3DnsAnswer> dnsQuery(String name, String type);
-}
-
-abstract interface class V3PolicyApi {
-  Future<void> remember(
-    String profileId,
-    String group,
-    Map<String, String> member,
-  );
-
-  /// Saves the choices that make [nodeId] the exit of a profile that is not
-  /// running, through as many groups as it takes.
-  Future<void> rememberExit(String profileId, String nodeId);
-
-  /// Asks the daemon to test a node that failed through mihomo with Xray.
-  /// Its delay when the node now belongs to Xray, else null.
-  Future<int?> tryXray(String profileId, String nodeId);
-  Future<int> offlineDelay(String profileId, String name);
-}
-
-/// A client that tells the daemon which catalog its IDs come from. After a
-/// restore replaced that catalog the daemon refuses its requests
-/// (`StaleEpoch`) instead of applying them to whatever has the ID now.
-abstract interface class V3CatalogEpochApi {
-  set catalogEpoch(String? value);
-}
-
 /// HTTP client for one discovered daemon.
-class V3Client
-    implements
-        V3Api,
-        V3PolicyApi,
-        V3DiagnosticsApi,
-        V3RelayMigrationApi,
-        V3CatalogEpochApi {
+class V3Client implements V3Api {
   V3Client(
     this.endpoint, {
     Duration pollInterval = const Duration(milliseconds: 100),
@@ -1834,14 +1824,14 @@ class V3Client
   );
 
   @override
-  Future<Map<String, dynamic>> settings() async =>
-      _object(await _json('GET', '/v1/settings'), 'settings');
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings(_object(await _json('GET', '/v1/settings'), 'settings'));
 
   @override
-  Future<Map<String, dynamic>> updateSettings(
-    Map<String, Object?> patch,
-  ) async =>
-      _object(await _json('PUT', '/v1/settings', body: patch), 'settings');
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async =>
+      ManagedSettings(
+        _object(await _json('PUT', '/v1/settings', body: patch), 'settings'),
+      );
 
   @override
   Future<V3ModeResult> setMode(String mode) async => V3ModeResult.fromJson(

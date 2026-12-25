@@ -110,6 +110,9 @@ class _Platform implements V3AndroidPlatform {
 /// The section never calls the daemon; a call is a test failure.
 class _Api implements V3Api {
   @override
+  set catalogEpoch(String? value) {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('${invocation.memberName}');
 }
@@ -117,6 +120,9 @@ class _Api implements V3Api {
 /// A daemon whose `hello` waits for [gate]; every call is counted and
 /// refused the way an unreachable daemon is.
 class _BlockingApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final gate = Completer<void>();
   var calls = 0;
 
@@ -152,7 +158,7 @@ V3Snapshot _serving() => V3Snapshot.fromJson({
 
 V3Controller _controller({bool serving = false, bool remote = false}) {
   final c = V3Controller(_Api(), remote: remote)
-    ..managedSettings = {'mixedPort': 43001};
+    ..settings = ManagedSettings({'mixedPort': 43001});
   if (serving) c.sessionSnapshot = _serving();
   return c;
 }

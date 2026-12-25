@@ -29,6 +29,9 @@ Map<String, dynamic> release() => {
 };
 
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final calls = <String>[];
   Map<String, dynamic> Function() releaseBuilder = release;
   @override
@@ -63,7 +66,8 @@ class _Api implements V3Api {
     'catalogEpoch': '2',
   });
   @override
-  Future<Map<String, dynamic>> settings() async => {'mixedPort': 9090};
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings({'mixedPort': 9090});
   @override
   Future<List<V3Profile>> profiles() async => [];
   @override
@@ -294,7 +298,7 @@ void main() {
     expect(api.calls.last, 'list');
     await tap('恢复');
     expect(api.calls.last, 'true cloud.mimoxbak');
-    expect(c.managedSettings['mixedPort'], 9090);
+    expect(c.settings.mixedPort, 9090);
     expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
   });
 }

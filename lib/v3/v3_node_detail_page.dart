@@ -12,6 +12,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart' show SettingsGroup;
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_errors.dart';
 import 'v3_node_builder_page.dart';
 import 'v3_node_draft.dart';
 import 'v3_node_qr.dart';
@@ -44,12 +45,12 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _load() async {
-    if (!c.canEditNodes) {
+    if (!c.editor.canEditNodes) {
       _loadError = tr('需要管理员在节点编辑器里确认');
       return;
     }
     try {
-      final d = await c.nodeDetail(widget.nodeId);
+      final d = await c.editor.nodeDetail(widget.nodeId);
       if (!mounted) return;
       setState(() {
         _detail = d;
@@ -63,7 +64,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   /// Runs a guarded change, then reads the node again; a refusal stays on
   /// this page.
   Future<void> _apply(Future<bool> Function() change) async {
-    if (!c.canEditNodes) return;
+    if (!c.editor.canEditNodes) return;
     final ok = await change();
     if (!mounted) return;
     setState(() => _actionError = ok ? null : c.displayError);
@@ -74,7 +75,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _editRemark(V3Node n) async {
-    if (!c.canEditNodes) return;
+    if (!c.editor.canEditNodes) return;
     final v = await promptText(
       context,
       tr('备注'),
@@ -84,13 +85,13 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     if (v == null || !mounted) return;
     await _apply(
       () => v.trim().isEmpty
-          ? c.updateNode(n.id, clearRemark: true)
-          : c.updateNode(n.id, remark: v.trim()),
+          ? c.editor.updateNode(n.id, clearRemark: true)
+          : c.editor.updateNode(n.id, remark: v.trim()),
     );
   }
 
   Future<void> _editParams(V3NodeDetail d) async {
-    if (!c.canEditNodes) return;
+    if (!c.editor.canEditNodes) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => V3NodeBuilderPage(c, editing: d)),
     );
@@ -101,7 +102,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _editChainProxy(V3NodeDetail d) async {
-    if (!c.canEditNodes || d.mihomoSpec == null) return;
+    if (!c.editor.canEditNodes || d.mihomoSpec == null) return;
     final edit = V3NodeEdit(d);
     final picked = await showV3ChainTargetPicker(
       context,
@@ -117,14 +118,14 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       ..legacyFrontProxy = null
       ..normalize();
     await _apply(
-      () => c.updateNode(d.node.id, userPatch: (value: edit.patch())),
+      () => c.editor.updateNode(d.node.id, userPatch: (value: edit.patch())),
     );
   }
 
   Future<void> _exportNode() async {
-    if (!c.canExportNodes) return;
+    if (!c.editor.canExportNodes) return;
     try {
-      final e = await c.exportNode(widget.nodeId);
+      final e = await c.editor.exportNode(widget.nodeId);
       if (!mounted) return;
       setState(() {
         _export = e;
@@ -142,7 +143,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
   }
 
   Future<void> _delete(V3Node n) async {
-    if (!c.canDeleteNodes) return;
+    if (!c.editor.canDeleteNodes) return;
     final yes = await confirm(
       context,
       tr('删除节点？'),
@@ -151,7 +152,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       danger: true,
     );
     if (!yes || !mounted) return;
-    if (await c.deleteNode(n.id)) {
+    if (await c.editor.deleteNode(n.id)) {
       if (!mounted) return;
       Navigator.pop(context, true);
       snack(context, tr('已删除节点：{0}', [n.label]));
@@ -238,9 +239,11 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
           ListTile(
             key: const Key('v3-node-remark'),
             title: Text(n.remark ?? tr('未设置（显示原名「{0}」）', [n.name])),
-            trailing: c.canEditNodes ? const Icon(Icons.edit_outlined) : null,
-            enabled: c.canEditNodes && !busy,
-            onTap: c.canEditNodes ? () => _editRemark(n) : null,
+            trailing: c.editor.canEditNodes
+                ? const Icon(Icons.edit_outlined)
+                : null,
+            enabled: c.editor.canEditNodes && !busy,
+            onTap: c.editor.canEditNodes ? () => _editRemark(n) : null,
           ),
         ],
       ),
@@ -258,8 +261,8 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
                   ? tr('直接修改节点')
                   : tr('修改会单独保存，订阅更新后依然生效'),
             ),
-            enabled: c.canEditNodes && d.mihomoSpec != null && !busy,
-            onTap: c.canEditNodes ? () => _editParams(d) : null,
+            enabled: c.editor.canEditNodes && d.mihomoSpec != null && !busy,
+            onTap: c.editor.canEditNodes ? () => _editParams(d) : null,
           ),
           ListTile(
             key: const Key('v3-node-front'),
@@ -272,19 +275,20 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
                             '${front['server']}:${front['port']}'
                       : tr('未使用；点击选择前置节点或策略组')),
             ),
-            enabled: c.canEditNodes && d.mihomoSpec != null && !busy,
-            onTap: c.canEditNodes && d.mihomoSpec != null && !busy
+            enabled: c.editor.canEditNodes && d.mihomoSpec != null && !busy,
+            onTap: c.editor.canEditNodes && d.mihomoSpec != null && !busy
                 ? () => _editChainProxy(d)
                 : null,
           ),
-          if (d.userPatch != null && c.canEditNodes)
+          if (d.userPatch != null && c.editor.canEditNodes)
             ListTile(
               key: const Key('v3-node-revert'),
               leading: const Icon(Icons.restore_rounded),
               title: Text(tr('还原为订阅原始值')),
               enabled: !busy,
-              onTap: () =>
-                  _apply(() => c.updateNode(n.id, userPatch: (value: null))),
+              onTap: () => _apply(
+                () => c.editor.updateNode(n.id, userPatch: (value: null)),
+              ),
             ),
         ],
       ),
@@ -293,7 +297,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
           d.userPatch?[chainDnsKey] != null)
         _chainDns(d),
       _engine(d),
-      if (c.canExportNodes) _exportGroup(m),
+      if (c.editor.canExportNodes) _exportGroup(m),
       if (n.stale && c.supports('node.archive'))
         SettingsGroup(
           children: [
@@ -304,7 +308,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
               subtitle: Text(tr('移入节点库，保留备注、收藏和自定义参数')),
               enabled: !busy,
               onTap: () async {
-                await c.archiveNode(n.id);
+                await c.editor.archiveNode(n.id);
                 if (!context.mounted) return;
                 if (c.displayError != null) {
                   setState(() => _actionError = c.displayError);
@@ -316,7 +320,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
             ),
           ],
         ),
-      if ((n.source == 'user' || n.stale) && c.canDeleteNodes)
+      if ((n.source == 'user' || n.stale) && c.editor.canDeleteNodes)
         SettingsGroup(
           children: [
             ListTile(
@@ -349,7 +353,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       _needsCredentials(d) ? tr('待补凭证') : tr('待确认');
 
   Widget _review(V3NodeDetail d) {
-    if (!c.canEditNodes) {
+    if (!c.editor.canEditNodes) {
       return SettingsGroup(
         title: _reviewLabel(d),
         children: [
@@ -386,8 +390,9 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
             leading: const Icon(Icons.check_circle_outline),
             title: Text(tr('确认无误')),
             enabled: !c.busy,
-            onTap: () =>
-                _apply(() => c.updateNode(d.node.id, needsReview: false)),
+            onTap: () => _apply(
+              () => c.editor.updateNode(d.node.id, needsReview: false),
+            ),
           ),
       ],
     );
@@ -417,8 +422,8 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
                           : tr('{0}（证书名称 {1}）', [u.url, u.tlsName]),
                   ].join('\n'),
           ),
-          enabled: c.canEditNodes && d.mihomoSpec != null && !c.busy,
-          onTap: c.canEditNodes && d.mihomoSpec != null
+          enabled: c.editor.canEditNodes && d.mihomoSpec != null && !c.busy,
+          onTap: c.editor.canEditNodes && d.mihomoSpec != null
               ? () => _editParams(d)
               : null,
         ),
@@ -435,8 +440,10 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
     return RadioGroup<String>(
       groupValue: current,
       onChanged: (v) {
-        if (!c.canEditNodes || c.busy || v == null || v == current) return;
-        _apply(() => c.updateNode(d.node.id, engine: v));
+        if (!c.editor.canEditNodes || c.busy || v == null || v == current) {
+          return;
+        }
+        _apply(() => c.editor.updateNode(d.node.id, engine: v));
       },
       child: SettingsGroup(
         title: tr('运行内核'),
@@ -446,7 +453,7 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
               key: Key('v3-node-engine-$e'),
               value: e,
               enabled:
-                  c.canEditNodes &&
+                  c.editor.canEditNodes &&
                   !c.busy &&
                   (e == 'auto' || d.usableEngines.contains(e)),
               title: Text(engineLabel(e)),

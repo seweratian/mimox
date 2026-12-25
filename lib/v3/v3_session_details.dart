@@ -43,7 +43,8 @@ class V3SessionDetails extends StatelessWidget {
                 ]),
               ),
               Text(tr('本机代理：127.0.0.1:{0}', [active.mixedPort])),
-              if (c.trafficSnapshot != null || c.connectionsSnapshot != null)
+              if (c.telemetry.traffic != null ||
+                  c.telemetry.connections != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Wrap(
@@ -53,17 +54,17 @@ class V3SessionDetails extends StatelessWidget {
                     children: [
                       Text(
                         tr('速率：↑ {0}  ↓ {1}', [
-                          v3FormatRate(c.trafficSnapshot?.upBytes ?? 0),
-                          v3FormatRate(c.trafficSnapshot?.downBytes ?? 0),
+                          v3FormatRate(c.telemetry.traffic?.upBytes ?? 0),
+                          v3FormatRate(c.telemetry.traffic?.downBytes ?? 0),
                         ]),
                       ),
                       Text(
                         tr('累计流量：↑ {0}  ↓ {1}', [
                           v3FormatBytes(
-                            c.connectionsSnapshot?.uploadTotalBytes ?? 0,
+                            c.telemetry.connections?.uploadTotalBytes ?? 0,
                           ),
                           v3FormatBytes(
-                            c.connectionsSnapshot?.downloadTotalBytes ?? 0,
+                            c.telemetry.connections?.downloadTotalBytes ?? 0,
                           ),
                         ]),
                       ),

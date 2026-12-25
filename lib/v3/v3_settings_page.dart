@@ -17,7 +17,7 @@ import '../ui/widgets.dart' show IconBadge, LogoMark, SettingsGroup;
 import 'v3_android_settings.dart';
 import 'v3_backup_page.dart';
 import 'v3_update_ui.dart';
-import 'v3_client.dart' show RuleSet, V3PrivilegedCapabilities;
+import 'v3_client.dart' show ManagedSettings, RuleSet, V3PrivilegedCapabilities;
 import 'v3_controller.dart';
 import 'v3_home_widgets.dart' show V3TakeoverModes;
 import 'v3_remote_ui.dart';
@@ -57,7 +57,7 @@ class V3SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<V3SettingsPage> {
   final _port = TextEditingController();
 
-  Map<String, dynamic>? _shown;
+  ManagedSettings? _shown;
 
   @override
   void dispose() {
@@ -75,7 +75,7 @@ class _SettingsPageState extends State<V3SettingsPage> {
   Future<void> _savePort() async {
     final text = _port.text.trim();
     final port = text.isEmpty ? 7890 : int.tryParse(text);
-    if (!validProxyPort(context, widget.c.managedSettings, 'mixedPort', port)) {
+    if (!validProxyPort(context, widget.c.settings, 'mixedPort', port)) {
       return;
     }
     await widget.c.saveSettings({'mixedPort': port});
@@ -85,25 +85,25 @@ class _SettingsPageState extends State<V3SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.c;
-    final s = c.managedSettings;
+    final s = c.settings;
     if (!identical(_shown, s)) {
       _shown = s;
-      final mp = s['mixedPort'];
-      _port.text = mp == null ? '7890' : '$mp';
+      _port.text = '${s.mixedPort}';
     }
     final m = Mimo.of(context);
     final note = TextStyle(fontSize: 12, color: m.muted);
     Widget icon(IconData i, [Color? color]) =>
         IconBadge(i, size: 32, color: color);
-    Widget toggle(String key, String title, IconData i) => SwitchListTile(
-      secondary: icon(i),
-      title: Text(title),
-      value: s[key] == true,
-      onChanged: c.busy || !c.allows('settings.set')
-          ? null
-          : (v) => c.saveSettings({key: v}),
-    );
-    final mode = s['mode'] is String ? s['mode'] as String : 'rule';
+    Widget toggle(String key, bool value, String title, IconData i) =>
+        SwitchListTile(
+          secondary: icon(i),
+          title: Text(title),
+          value: value,
+          onChanged: c.busy || !c.allows('settings.set')
+              ? null
+              : (v) => c.saveSettings({key: v}),
+        );
+    final mode = s.mode;
     final caps = c.localCapture;
 
     final general = SettingsGroup(
@@ -166,8 +166,13 @@ class _SettingsPageState extends State<V3SettingsPage> {
         ),
         if (c.allows('settings.set')) ...[
           LanSharingTile(c),
-          toggle('ipv6', 'IPv6', Icons.six_ft_apart_rounded),
-          toggle('sniffer', tr('域名嗅探'), Icons.travel_explore_rounded),
+          toggle('ipv6', s.ipv6, 'IPv6', Icons.six_ft_apart_rounded),
+          toggle(
+            'sniffer',
+            s.sniffer,
+            tr('域名嗅探'),
+            Icons.travel_explore_rounded,
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 8, 16, 12),
             child: Text(tr('代理模式立即生效，其他设置在下次连接或切换时生效'), style: note),

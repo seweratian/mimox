@@ -14,6 +14,9 @@ const _nodes = ['美国 洛杉矶 01', '美国 洛杉矶 02', '美国 纽约 01'
 
 /// A running session whose exit group selects what it is told to.
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   var current = '香港 01';
   final submitted = <String>[];
 
@@ -78,7 +81,8 @@ class _Api implements V3Api {
       });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mixedPort': 43001};
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings({'mixedPort': 43001});
 
   @override
   Future<List<V3ProxyGroup>> proxies() async => [

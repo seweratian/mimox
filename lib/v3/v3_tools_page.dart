@@ -79,7 +79,7 @@ class _ToolsState extends State<ToolsPage> {
     try {
       geo = await c.api.updateGeo();
       if (mounted) {
-        c.resetLocations();
+        c.locations.clear();
         snack(context, tr('GeoData 已更新'));
       }
     } catch (_) {
@@ -94,7 +94,7 @@ class _ToolsState extends State<ToolsPage> {
 
   Future<void> connections() async {
     final controller = c;
-    controller.setLiveTelemetry(connections: true);
+    controller.telemetry.watch(connections: true);
     try {
       await push(
         context,
@@ -107,7 +107,7 @@ class _ToolsState extends State<ToolsPage> {
         ),
       );
     } finally {
-      controller.setLiveTelemetry(connections: false);
+      controller.telemetry.watch(connections: false);
     }
   }
 

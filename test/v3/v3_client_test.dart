@@ -483,10 +483,10 @@ void main() {
           (200, {'deploymentId': 'd', 'name': b['name'], 'delayMs': 42});
 
       expect(
-        (await client.updateSettings({'mixedPort': 7891}))['mixedPort'],
+        (await client.updateSettings({'mixedPort': 7891})).mixedPort,
         7891,
       );
-      expect((await client.settings())['mixedPort'], 7890);
+      expect((await client.settings()).mixedPort, 7890);
       final preview = await client.preview(bigProfile);
       expect(
         (preview.planId, preview.nodeCount, preview.xrayRequired),

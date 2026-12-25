@@ -94,6 +94,9 @@ Uint8List _renderQrRgba(String text, {int scale = 6, bool inverted = false}) {
 }
 
 class _ImportApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final importedOwnTexts = <(String, bool)>[];
   final importedFiles = <(String?, String)>[];
   final importedUrls = <(String, String?)>[];
@@ -131,7 +134,7 @@ class _ImportApi implements V3Api {
   });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<V3OwnImport> importOwnNodes(

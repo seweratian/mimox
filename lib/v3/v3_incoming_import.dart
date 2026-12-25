@@ -194,7 +194,7 @@ Future<void> importV3OwnNodesWithFeedback(
         ],
       ),
       actions: [
-        if (controller.canEditNodes && r.nodeIds.length == 1)
+        if (controller.editor.canEditNodes && r.nodeIds.length == 1)
           TextButton(
             key: const Key('v3-import-warnings-edit'),
             onPressed: () => Navigator.pop(context, true),

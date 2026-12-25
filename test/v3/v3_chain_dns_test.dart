@@ -44,6 +44,9 @@ V3NodeDetail _detail({
 });
 
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _Api(this.detail);
 
   V3NodeDetail detail;
@@ -74,7 +77,7 @@ class _Api implements V3Api {
   Future<List<V3Profile>> profiles() async => const [];
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<V3NodeDetail> nodeDetail(String nodeId) async => detail;

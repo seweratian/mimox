@@ -234,7 +234,7 @@ class _Toolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final mode = switch (c.managedSettings['mode']) {
+    final mode = switch (c.settings.mode) {
       'global' => tr('全局'),
       'direct' => tr('直连'),
       _ => tr('规则'),
@@ -244,7 +244,7 @@ class _Toolbar extends StatelessWidget {
         for (final m in g.options)
           if (!builtinProxies.contains(m)) m,
     }..removeAll(c.proxyGroups.map((g) => g.name));
-    final testing = c.testing.isNotEmpty;
+    final testing = c.probes.testing.isNotEmpty;
     return Row(
       children: [
         Expanded(
@@ -308,7 +308,9 @@ class _Toolbar extends StatelessWidget {
         IconButton(
           key: const Key('v3-proxy-test-all'),
           tooltip: tr('全部测速'),
-          onPressed: testing || !c.canProbe ? null : () => c.testMany(names),
+          onPressed: testing || !c.probes.available
+              ? null
+              : () => c.testMany(names),
           icon: testing
               ? const SizedBox.square(
                   dimension: 18,
@@ -458,7 +460,7 @@ class _GroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final m = Mimo.of(context);
-    final testing = g.options.any(c.testing.contains);
+    final testing = g.options.any(c.probes.testing.contains);
     final canPick =
         !g.isLoadBalance &&
         !c.busy &&
@@ -570,7 +572,7 @@ class _GroupCard extends StatelessWidget {
                         tooltip: isBoundPrimary
                             ? tr('取消首页主组绑定')
                             : tr('设为首页控制组'),
-                        onPressed: () => c.setPrimaryGroup(
+                        onPressed: () => c.editor.setPrimaryGroup(
                           profile.id,
                           isBoundPrimary ? null : g.name,
                         ),
@@ -591,9 +593,9 @@ class _GroupCard extends StatelessWidget {
                     IconButton(
                       key: Key('v3-proxy-test-${g.name}'),
                       tooltip: tr('测速'),
-                      onPressed: testing || !c.canProbe
+                      onPressed: testing || !c.probes.available
                           ? null
-                          : () => c.testGroup(g),
+                          : () => c.probes.testGroup(g),
                       icon: testing
                           ? const SizedBox.square(
                               dimension: 18,
@@ -645,7 +647,7 @@ class _GroupCard extends StatelessWidget {
                                         !g.isLoadBalance && mem == g.current,
                                     isGroup: isGroup(mem),
                                     delay: c.delayOf(mem),
-                                    testing: c.testing.contains(mem),
+                                    testing: c.probes.testing.contains(mem),
                                     onTap:
                                         canPick &&
                                             (g.isAutoGroup
@@ -654,12 +656,12 @@ class _GroupCard extends StatelessWidget {
                                         ? () => c.selectProxy(g.name, mem)
                                         : null,
                                     onTest:
-                                        c.canProbe &&
+                                        c.probes.available &&
                                             (c.live ||
                                                 c.policy!.nodeIds.containsKey(
                                                   mem,
                                                 ))
-                                        ? () => c.testDelay(mem)
+                                        ? () => c.probes.test(mem)
                                         : null,
                                   ),
                                 ),

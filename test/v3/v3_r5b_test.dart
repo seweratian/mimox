@@ -11,6 +11,9 @@ import 'package:mimox/v3/v3_tools_page.dart';
 import 'package:mimox/v3/v3_logs_page.dart';
 
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final calls = <String>[];
   final settingsMap = <String, dynamic>{
     'delayConcurrency': 2,
@@ -37,14 +40,12 @@ class _Api implements V3Api {
   }
 
   @override
-  Future<Map<String, dynamic>> updateSettings(
-    Map<String, Object?> patch,
-  ) async {
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async {
     calls.add(patch.keys.join(','));
     if (patch.containsKey('dns')) lastDns = patch['dns'];
     if (refuseDns) throw V3ApiException(400, 'InvalidDNS', '');
     settingsMap.addAll(patch);
-    return {...settingsMap};
+    return ManagedSettings({...settingsMap});
   }
 
   @override
@@ -166,7 +167,7 @@ void main() {
           'geodata.update',
         ],
       })
-      ..managedSettings = api.settingsMap
+      ..settings = ManagedSettings(api.settingsMap)
       ..selectedProfileId = '1'
       ..profiles = [
         const V3Profile(id: '1', name: 'Sample', kind: 'subscription'),
@@ -175,15 +176,15 @@ void main() {
   tearDown(() => c.dispose());
 
   test('probe concurrency, busy retries and defaults', () async {
-    await c.testBatch(['A', 'B', 'C', 'B', 'D']);
+    await c.probes.testAll(['A', 'B', 'C', 'B', 'D']);
     expect(api.peak, 2);
     expect(api.calls, hasLength(5));
     expect(
       api.calls.every((s) => s.endsWith('https://example.org/ 1250')),
       isTrue,
     );
-    expect(c.delays.length, 4);
-    expect(c.testing, isEmpty);
+    expect(c.probes.delays.length, 4);
+    expect(c.probes.testing, isEmpty);
   });
   test('clipboard masks credentials, tokens and share URIs', () {
     for (final text in [
@@ -207,10 +208,10 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(flag);
     await t.pumpAndSettle();
-    expect(c.managedSettings['advanced']['unified-delay'], true);
+    expect(c.settings.advanced['unified-delay'], true);
     await t.longPress(flag);
     await t.pumpAndSettle();
-    expect(c.managedSettings['advanced'], {'unknown': 1});
+    expect(c.settings.advanced, {'unknown': 1});
   });
   testWidgets('DNS guard asks before probing, repair stays a draft', (t) async {
     await t.pumpWidget(app(DnsPage(c)));
@@ -236,7 +237,7 @@ void main() {
     await t.tap(find.text('保存 DNS'));
     await t.pumpAndSettle();
     expect(
-      c.managedSettings['dns']['proxy-server-nameserver'],
+      c.settings.dns!['proxy-server-nameserver'],
       contains('https://doh.pub/dns-query'),
     );
   });

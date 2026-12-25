@@ -10,6 +10,9 @@ import 'package:mimox/v3/v3_incoming_import.dart';
 import 'package:mimox/v3/v3_subscription_import.dart';
 
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final imports = <(String?, String?, String?)>[];
   final updates = <Map<String, Object?>>[];
   final probes = <(String, String?)>[];
@@ -128,7 +131,7 @@ class _Api implements V3Api {
   }
 
   @override
-  Future<Map<String, dynamic>> settings() async => {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

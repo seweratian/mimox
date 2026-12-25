@@ -8,50 +8,8 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../ui/adaptive.dart';
 import 'v3_dns_page.dart';
+import 'v3_client.dart';
 import 'v3_controller.dart';
-
-class _Prefs {
-  _Prefs(this.c);
-  final V3Controller c;
-  Map<String, dynamic> get data => c.managedSettings;
-  Map<String, dynamic> get advanced =>
-      data['advanced'] as Map<String, dynamic>? ?? const {};
-  int get mixedPort => data['mixedPort'] ?? 7890;
-  bool get ipv6 => data['ipv6'] != false;
-  int get testConcurrency => data['delayConcurrency'] ?? 8;
-  Object? advancedAt(String path) {
-    Object? cur = advanced;
-    for (final k in path.split('.')) {
-      if (cur is! Map) return null;
-      cur = cur[k];
-    }
-    return cur;
-  }
-
-  /// Sets (or, with null, removes) a value at a dotted path.
-  Map<String, Object?> updated(String path, Object? value) {
-    final root = Map<String, Object?>.from(advanced);
-    final keys = path.split('.');
-    final chain = <Map<String, Object?>>[root];
-    for (final k in keys.take(keys.length - 1)) {
-      final next = chain.last[k];
-      final m = next is Map
-          ? Map<String, Object?>.from(next)
-          : <String, Object?>{};
-      chain.last[k] = m;
-      chain.add(m);
-    }
-    if (value == null) {
-      chain.last.remove(keys.last);
-      for (var i = keys.length - 2; i >= 0; i--) {
-        if (chain[i + 1].isEmpty) chain[i].remove(keys[i]);
-      }
-    } else {
-      chain.last[keys.last] = value;
-    }
-    return root;
-  }
-}
 
 enum _K { flag, choice, number, text, list }
 
@@ -438,7 +396,7 @@ class AdvancedSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: c,
     builder: (context, _) {
-      final st = _Prefs(c);
+      final st = c.settings;
       final m = Mimo.of(context);
       Future<void> save(
         Map<String, Object?> patch, {
@@ -512,7 +470,7 @@ class AdvancedSettingsPage extends StatelessWidget {
                     );
                     if (v == null || !context.mounted) return;
                     final n = v.trim().isEmpty ? 7890 : int.tryParse(v.trim());
-                    if (!validProxyPort(context, st.data, 'mixedPort', n)) {
+                    if (!validProxyPort(context, st, 'mixedPort', n)) {
                       return;
                     }
                     await save({'mixedPort': n});
@@ -548,79 +506,80 @@ class AdvancedSettingsPage extends StatelessWidget {
                   for (final it in items) _tile(context, st, it, ic, save),
                 ],
               ),
-            if (st.data.containsKey('delayConcurrency'))
-              SettingsGroup(
-                title: tr('测速'),
-                children: [
-                  for (final key in ['delayTestUrl', 'delayTimeoutMs'])
-                    Builder(
-                      builder: (context) {
-                        final url = key == 'delayTestUrl';
-                        final title = url ? tr('测速地址') : tr('超时（毫秒）');
-                        final value = st.data[key].toString();
-                        return ListTile(
-                          leading: icon(
-                            url ? Icons.link : Icons.timer_outlined,
-                            Mimo.cyan,
-                          ),
-                          title: Text(title),
-                          subtitle: Text(value),
-                          onTap: () async {
-                            final input = (await promptText(
-                              context,
-                              title,
-                              initial: value,
-                            ))?.trim();
-                            if (input == null) return;
-                            final u = Uri.tryParse(input);
-                            final n = int.tryParse(input);
-                            if (url
-                                ? (u == null ||
-                                      !['https', 'http'].contains(u.scheme) ||
-                                      u.host.isEmpty ||
-                                      u.userInfo.isNotEmpty ||
-                                      u.hasFragment)
-                                : (n == null || n < 1 || n > 15000)) {
-                              if (context.mounted) {
-                                snack(
-                                  context,
-                                  url
-                                      ? tr('请输入不含账号密码的 HTTP 或 HTTPS 地址')
-                                      : tr('超时范围为 1–15000 毫秒'),
-                                );
-                              }
-                              return;
+            SettingsGroup(
+              title: tr('测速'),
+              children: [
+                for (final key in ['delayTestUrl', 'delayTimeoutMs'])
+                  Builder(
+                    builder: (context) {
+                      final url = key == 'delayTestUrl';
+                      final title = url ? tr('测速地址') : tr('超时（毫秒）');
+                      final value = url
+                          ? st.delayTestUrl
+                          : '${st.delayTimeoutMs}';
+                      return ListTile(
+                        leading: icon(
+                          url ? Icons.link : Icons.timer_outlined,
+                          Mimo.cyan,
+                        ),
+                        title: Text(title),
+                        subtitle: Text(value),
+                        onTap: () async {
+                          final input = (await promptText(
+                            context,
+                            title,
+                            initial: value,
+                          ))?.trim();
+                          if (input == null) return;
+                          final u = Uri.tryParse(input);
+                          final n = int.tryParse(input);
+                          if (url
+                              ? (u == null ||
+                                    !['https', 'http'].contains(u.scheme) ||
+                                    u.host.isEmpty ||
+                                    u.userInfo.isNotEmpty ||
+                                    u.hasFragment)
+                              : (n == null || n < 1 || n > 15000)) {
+                            if (context.mounted) {
+                              snack(
+                                context,
+                                url
+                                    ? tr('请输入不含账号密码的 HTTP 或 HTTPS 地址')
+                                    : tr('超时范围为 1–15000 毫秒'),
+                              );
                             }
-                            await save({key: url ? input : n}, probe: true);
-                          },
-                        );
-                      },
-                    ),
-
-                  ListTile(
-                    leading: icon(Icons.speed_rounded, Mimo.cyan),
-                    title: Text(tr('同时测速的节点数')),
-                    subtitle: Text(tr('地区和全部测速时同时进行的数量')),
-                    trailing: Text(
-                      '${st.testConcurrency}',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    onTap: () async {
-                      final v = await promptText(
-                        context,
-                        tr('同时测速的节点数'),
-                        initial: '${st.testConcurrency}',
+                            return;
+                          }
+                          await save({key: url ? input : n}, probe: true);
+                        },
                       );
-                      final n = int.tryParse(v ?? '');
-                      if (n != null && n >= 1 && n <= 64) {
-                        await save({'delayConcurrency': n}, probe: true);
-                      } else if (v != null && context.mounted) {
-                        snack(context, tr('请输入 1 到 64 之间的整数'));
-                      }
                     },
                   ),
-                ],
-              ),
+
+                ListTile(
+                  leading: icon(Icons.speed_rounded, Mimo.cyan),
+                  title: Text(tr('同时测速的节点数')),
+                  subtitle: Text(tr('地区和全部测速时同时进行的数量')),
+                  trailing: Text(
+                    '${st.delayConcurrency}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onTap: () async {
+                    final v = await promptText(
+                      context,
+                      tr('同时测速的节点数'),
+                      initial: '${st.delayConcurrency}',
+                    );
+                    final n = int.tryParse(v ?? '');
+                    if (n != null && n >= 1 && n <= 64) {
+                      await save({'delayConcurrency': n}, probe: true);
+                    } else if (v != null && context.mounted) {
+                      snack(context, tr('请输入 1 到 64 之间的整数'));
+                    }
+                  },
+                ),
+              ],
+            ),
           ],
         ),
       );
@@ -628,7 +587,7 @@ class AdvancedSettingsPage extends StatelessWidget {
   );
   Widget _tile(
     BuildContext context,
-    _Prefs st,
+    ManagedSettings st,
     _Item it,
     IconData ic,
     Future<void> Function(Map<String, Object?>, {bool reconnect, bool probe})
@@ -645,7 +604,7 @@ class AdvancedSettingsPage extends StatelessWidget {
     };
     Future<void> save(Object? nv) async {
       await apply({
-        'advanced': st.updated(it.path, nv),
+        'advanced': st.advancedWith(it.path, nv),
       }, reconnect: it.reconnect);
     }
 
@@ -711,8 +670,7 @@ class AdvancedSettingsPage extends StatelessWidget {
           }
           if (t.trim().isNotEmpty &&
               (it.path == 'port' || it.path == 'socks-port') &&
-              (!context.mounted ||
-                  !validProxyPort(context, st.data, it.path, n))) {
+              (!context.mounted || !validProxyPort(context, st, it.path, n))) {
             return;
           }
           await save(n);
@@ -771,7 +729,7 @@ class AdvancedSettingsPage extends StatelessWidget {
 
 bool validProxyPort(
   BuildContext context,
-  Map<String, dynamic> data,
+  ManagedSettings settings,
   String key,
   int? port,
 ) {
@@ -780,9 +738,12 @@ bool validProxyPort(
     snack(context, tr('端口应为 1 到 65535'));
     return false;
   }
-  final advanced = data['advanced'] as Map?;
-  for (final k in ['mixedPort', 'port', 'socks-port']) {
-    if (k != key && port == (k == 'mixedPort' ? data[k] : advanced?[k])) {
+  final used = {
+    'mixedPort': settings.mixedPort,
+    for (final k in ['port', 'socks-port']) k: settings.advanced[k],
+  };
+  for (final MapEntry(key: other, :value) in used.entries) {
+    if (other != key && value == port) {
       snack(context, tr('端口不能重复'));
       return false;
     }
@@ -796,8 +757,8 @@ class LanSharingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = c.managedSettings;
-    final enabled = s['allowLan'] == true;
+    final s = c.settings;
+    final enabled = s.allowLan;
     return SwitchListTile(
       secondary: IconBadge(
         Icons.wifi_tethering_rounded,
@@ -807,7 +768,7 @@ class LanSharingTile extends StatelessWidget {
       title: Text(tr('允许局域网连接')),
       subtitle: Text(
         enabled
-            ? '${s['lanAddress']} · ${s['lanUser']}'
+            ? '${s.lanAddress} · ${s.lanUser}'
             : tr('仅在可信网络开启，局域网 TCP 连接必须认证'),
       ),
       value: enabled,
@@ -839,10 +800,10 @@ class LanSharingTile extends StatelessWidget {
 
   Future<Map<String, Object?>?> _credentials(
     BuildContext context,
-    Map<String, dynamic> s,
+    ManagedSettings s,
   ) {
-    final ips = (s['lanAddresses'] as List? ?? []).whereType<String>().toList();
-    final saved = s['lanAddress'] as String?;
+    final ips = s.lanAddresses;
+    final saved = s.lanAddress;
     final form = GlobalKey<FormState>();
     final patch = <String, Object?>{'allowLan': true};
     String? credential(String? value) =>
@@ -890,7 +851,7 @@ class LanSharingTile extends StatelessWidget {
                 onSaved: (v) => patch['lanAddress'] = v!.trim(),
               ),
               TextFormField(
-                initialValue: s['lanUser'] as String?,
+                initialValue: s.lanUser,
                 decoration: InputDecoration(labelText: tr('用户名')),
                 validator: (v) =>
                     v!.contains(':') ? tr('用户名不能包含冒号') : credential(v),

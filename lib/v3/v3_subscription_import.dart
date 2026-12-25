@@ -305,7 +305,7 @@ Future<void> importSubscription(
   if (p == null || !context.mounted) return;
   final patch = importSettingsPatch(o);
   if (patch.isNotEmpty &&
-      !await c.saveImportedSettings(p.id, patch) &&
+      !await c.editor.saveImported(p.id, patch) &&
       context.mounted) {
     await showDialog<void>(
       context: context,

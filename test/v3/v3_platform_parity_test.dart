@@ -20,6 +20,9 @@ class _NoopHostBridge implements V3HostBridge {
 }
 
 class _ParityApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _ParityApi({required this.capsJson, this.connsJson = const []});
 
   final Map<String, dynamic> capsJson;
@@ -101,14 +104,14 @@ class _ParityApi implements V3Api {
       });
 
   @override
-  Future<Map<String, dynamic>> settings() async => {
+  Future<ManagedSettings> settings() async => ManagedSettings({
     'mixedPort': 7890,
     'ipv6': true,
     'sniffer': true,
     'tunStack': 'gvisor',
     'tunMtu': 1500,
     'advanced': <String, dynamic>{},
-  };
+  });
 
   @override
   Future<V3ConnectionsSnapshot> connections() async =>
@@ -232,7 +235,7 @@ void main() {
       );
       addTearDown(c.dispose);
       await c.start();
-      await c.refreshConnections();
+      await c.telemetry.refreshConnections();
 
       // Android keeps TUN endpoint-independent-nat / udp-timeout in AdvancedSettingsPage,
       // and hides desktop mimox-svc TUN stack/MTU in DnsPage.

@@ -12,6 +12,9 @@ import 'package:mimox/v3/v3_client.dart';
 import 'package:mimox/v3/v3_controller.dart';
 
 class _D4aFakeApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _D4aFakeApi({this.active = true});
 
   bool active;
@@ -197,13 +200,13 @@ class _D4aFakeApi implements V3Api {
   }
 
   @override
-  Future<Map<String, dynamic>> settings() async => {
+  Future<ManagedSettings> settings() async => ManagedSettings({
     'mixedPort': 7891,
     'mode': 'rule',
     'allowLan': false,
     'ipv6': false,
     'sniffer': false,
-  };
+  });
 
   @override
   Future<String> upsertOverride({
@@ -357,21 +360,21 @@ void main() {
       final c = await _pumpD4a(tester, api);
       addTearDown(() => desktopWindowHidden.value = false);
       expect(c.serving, isTrue);
-      expect(c.hasActiveTelemetryTimer, isTrue);
+      expect(c.telemetry.polling, isTrue);
       desktopWindowHidden.value = true;
       final counts = (api.trafficCalls, api.connectionsCalls);
       await tester.pump(const Duration(seconds: 12));
       expect((api.trafficCalls, api.connectionsCalls), counts);
-      expect(c.connectionsSnapshot, isNull);
-      expect(c.hasActiveTelemetryTimer, isFalse);
+      expect(c.telemetry.connections, isNull);
+      expect(c.telemetry.polling, isFalse);
       expect(c.hasRefreshTimer, isTrue);
       expect(c.serving, isTrue);
       desktopWindowHidden.value = false;
       await tester.pump();
-      expect(c.hasActiveTelemetryTimer, isTrue);
+      expect(c.telemetry.polling, isTrue);
       expect(api.trafficCalls, greaterThan(counts.$1));
       expect(api.connectionsCalls, greaterThan(counts.$2));
-      expect(c.connectionsSnapshot, isNotNull);
+      expect(c.telemetry.connections, isNotNull);
     },
   );
 
@@ -382,7 +385,7 @@ void main() {
       final controller = await _pumpD4a(tester, api);
 
       // Overview enables live telemetry and displays traffic + totals.
-      expect(controller.hasActiveTelemetryTimer, isTrue);
+      expect(controller.telemetry.polling, isTrue);
       expect(find.byKey(const Key('v3-overview-traffic')), findsOneWidget);
       // The rates also show in the hero and the sidebar card: read the
       // session details' own traffic card.
@@ -396,7 +399,7 @@ void main() {
       // Switch to Connections tab.
       await tester.tap(find.byKey(const Key('v3-nav-connections')));
       await tester.pumpAndSettle();
-      expect(controller.hasActiveTelemetryTimer, isTrue);
+      expect(controller.telemetry.polling, isTrue);
       expect(find.text('api.github.com:443'), findsOneWidget);
       expect(find.text('example.org:53'), findsOneWidget);
 
@@ -423,14 +426,14 @@ void main() {
       // Leaving to Settings stops telemetry polling timer.
       await tester.tap(find.byKey(const Key('v3-nav-settings')));
       await tester.pumpAndSettle();
-      expect(controller.hasActiveTelemetryTimer, isFalse);
+      expect(controller.telemetry.polling, isFalse);
 
       // Back to Overview, then dispose widget -> timer stops.
       await tester.tap(find.byKey(const Key('v3-nav-overview')));
       await tester.pumpAndSettle();
-      expect(controller.hasActiveTelemetryTimer, isTrue);
+      expect(controller.telemetry.polling, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
-      expect(controller.hasActiveTelemetryTimer, isFalse);
+      expect(controller.telemetry.polling, isFalse);
     },
   );
 

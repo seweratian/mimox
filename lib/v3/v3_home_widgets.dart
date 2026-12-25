@@ -263,8 +263,8 @@ class V3ExitTile extends StatelessWidget {
           if (leaf != null)
             DelayPill(
               c.delayOf(leaf),
-              testing: c.testing.contains(leaf),
-              onTap: c.canProbe ? () => c.testDelay(leaf) : null,
+              testing: c.probes.testing.contains(leaf),
+              onTap: c.probes.available ? () => c.probes.test(leaf) : null,
             ),
           const SizedBox(width: 4),
           Icon(Icons.chevron_right_rounded, color: m.muted),
@@ -370,7 +370,7 @@ Future<void> showV3PrimaryGroupPicker(
                         ),
                         onTap: canEdit
                             ? () async {
-                                final ok = await c.setPrimaryGroup(
+                                final ok = await c.editor.setPrimaryGroup(
                                   profile.id,
                                   g.name,
                                 );
@@ -394,7 +394,10 @@ Future<void> showV3PrimaryGroupPicker(
                       TextButton(
                         key: const Key('v3-clear-primary-group'),
                         onPressed: () async {
-                          final ok = await c.setPrimaryGroup(profile.id, null);
+                          final ok = await c.editor.setPrimaryGroup(
+                            profile.id,
+                            null,
+                          );
                           if (ok && context.mounted) Navigator.pop(context);
                         },
                         child: Text(tr('恢复自动')),
@@ -470,7 +473,7 @@ Future<void> showV3NodePicker(
                             ),
                           ),
                           TextButton.icon(
-                            onPressed: c.canProbe
+                            onPressed: c.probes.available
                                 ? () => c.testMany(nodes)
                                 : null,
                             icon: const Icon(Icons.bolt_rounded, size: 16),
@@ -507,8 +510,10 @@ Future<void> showV3NodePicker(
                             ),
                             trailing: DelayPill(
                               c.delayOf(n),
-                              testing: c.testing.contains(n),
-                              onTap: c.canProbe ? () => c.testDelay(n) : null,
+                              testing: c.probes.testing.contains(n),
+                              onTap: c.probes.available
+                                  ? () => c.probes.test(n)
+                                  : null,
                             ),
                             onTap: c.canSelectLeaf(n)
                                 ? () async {
@@ -624,7 +629,8 @@ Future<void> showV3NodePicker(
                             },
                           ),
                         TextButton.icon(
-                          onPressed: c.canProbe && probeTargets.isNotEmpty
+                          onPressed:
+                              c.probes.available && probeTargets.isNotEmpty
                               ? () => c.testMany(probeTargets)
                               : null,
                           icon: const Icon(Icons.bolt_rounded, size: 16),
@@ -695,9 +701,9 @@ Future<void> showV3NodePicker(
                               if (sub == null && !isBuiltin)
                                 DelayPill(
                                   c.delayOf(mem),
-                                  testing: c.testing.contains(mem),
-                                  onTap: c.canProbe
-                                      ? () => c.testDelay(mem)
+                                  testing: c.probes.testing.contains(mem),
+                                  onTap: c.probes.available
+                                      ? () => c.probes.test(mem)
                                       : null,
                                 ),
                               if (sub != null)

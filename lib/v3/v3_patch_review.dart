@@ -9,6 +9,7 @@ import '../ui/common.dart' show Tag;
 import '../ui/theme.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
+import 'v3_errors.dart';
 import 'v3_node_detail_page.dart';
 
 /// Shows the review for [nodes] of a refresh; returns when the user closes
@@ -39,8 +40,8 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
   V3Controller get c => widget.c;
 
   Future<void> _confirm(V3Node n) async {
-    if (!c.canEditNodes) return;
-    final ok = await c.updateNode(n.id, needsReview: false);
+    if (!c.editor.canEditNodes) return;
+    final ok = await c.editor.updateNode(n.id, needsReview: false);
     if (!mounted) return;
     setState(() {
       if (ok) _confirmed.add(n.id);
@@ -49,7 +50,7 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
   }
 
   Future<void> _edit(V3Node n) async {
-    if (!c.canEditNodes) return;
+    if (!c.editor.canEditNodes) return;
     await Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => V3NodeDetailPage(c, n.id)));
@@ -73,7 +74,7 @@ class _V3PatchReviewDialogState extends State<V3PatchReviewDialog> {
     final m = Mimo.of(context);
     final left = widget.nodes.where((n) => !_confirmed.contains(n.id)).length;
     // Confirming is an administrator's: anyone else only sees the list.
-    final canEdit = c.canEditNodes;
+    final canEdit = c.editor.canEditNodes;
     return AlertDialog(
       key: const Key('v3-patch-review'),
       title: Text(tr('保留你对节点的修改？')),

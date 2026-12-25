@@ -4,6 +4,7 @@ import '../l10n/l10n.dart';
 import '../ui/common.dart' show snack;
 import '../ui/earth/geo_region.dart';
 import 'v3_client.dart' show V3NodeLocation, V3Preview;
+import 'node_locations.dart';
 import 'v3_controller.dart';
 
 /// Which nodes a batch exit probe covers.
@@ -59,7 +60,7 @@ String exitProbeEstimate(int n) {
 }
 
 /// How many nodes of [batch] got a location and how many failed.
-String exitBatchSummary(V3ExitBatch batch) {
+String exitBatchSummary(ExitBatch batch) {
   final failed = batch.done - batch.found;
   return [
     tr('已识别落地 {0}/{1} 个节点', [batch.found, batch.done]),
@@ -105,12 +106,12 @@ class ExitProbeScopePicker extends StatelessWidget {
 Future<void> showExitBatch(
   BuildContext context,
   V3Controller c,
-  Future<V3ExitBatch?> Function() run,
+  Future<ExitBatch?> Function() run,
 ) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final started = run();
   // probeExitOf sets the batch before it first waits.
-  final batch = c.exitBatch;
+  final batch = c.locations.batch;
   if (messenger == null || batch == null) {
     await started;
     return;
@@ -127,7 +128,10 @@ Future<void> showExitBatch(
           builder: (_, _) =>
               Text(tr('正在检测落地 {0}/{1}', [batch.done, batch.total])),
         ),
-        action: SnackBarAction(label: tr('停止'), onPressed: c.stopExitBatch),
+        action: SnackBarAction(
+          label: tr('停止'),
+          onPressed: c.locations.stopBatch,
+        ),
       ),
     );
   await started;
@@ -173,7 +177,9 @@ Future<void> probeProfileExits(
   await showExitBatch(
     context,
     c,
-    () => c.probeExitOf(profileId, [for (final n in names) plan.nodeIds[n]!]),
+    () => c.locations.probeExitsOf(profileId, [
+      for (final n in names) plan.nodeIds[n]!,
+    ]),
   );
 }
 
@@ -196,7 +202,7 @@ void probeImportedNodes(
   if (!canProbe || nodeIds.length <= autoProbeLimit) {
     if (message != null) snack(context, message);
     if (!canProbe) return;
-    c.probeExitOf(libraryId, nodeIds).then((done) {
+    c.locations.probeExitsOf(libraryId, nodeIds).then((done) {
       if (done != null && done.found > 0 && context.mounted) {
         snack(context, exitBatchSummary(done));
       }
@@ -219,7 +225,7 @@ void probeImportedNodes(
               showExitBatch(
                 context,
                 c,
-                () => c.probeExitOf(libraryId, nodeIds),
+                () => c.locations.probeExitsOf(libraryId, nodeIds),
               );
             }
           },

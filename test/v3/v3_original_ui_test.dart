@@ -50,6 +50,9 @@ Map<String, dynamic> _snapshot(bool active) => {
 /// A daemon whose session follows start / stop, and whose mode follows
 /// settings updates.
 class _Api implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   _Api({this.remote = false});
 
   final bool remote;
@@ -132,15 +135,11 @@ class _Api implements V3Api {
   ];
 
   @override
-  Future<Map<String, dynamic>> settings() async => {
-    'mixedPort': 7891,
-    'mode': mode,
-  };
+  Future<ManagedSettings> settings() async =>
+      ManagedSettings({'mixedPort': 7891, 'mode': mode});
 
   @override
-  Future<Map<String, dynamic>> updateSettings(
-    Map<String, Object?> patch,
-  ) async {
+  Future<ManagedSettings> updateSettings(Map<String, Object?> patch) async {
     if (patch['mode'] case final String m) mode = m;
     return settings();
   }
@@ -414,7 +413,7 @@ void main() {
     await tester.tap(find.descendant(of: modes, matching: find.text(tr('全局'))));
     await tester.pumpAndSettle();
     expect(api.mode, 'global');
-    expect(c.managedSettings['mode'], 'global');
+    expect(c.settings.mode, 'global');
   });
 
   testWidgets('a router shows the remote banner, not local takeover', (
@@ -509,7 +508,7 @@ void main() {
       expect(find.byKey(const Key('v3-node-fav-1')), findsOneWidget);
 
       await open('connections');
-      await c.refreshConnections();
+      await c.telemetry.refreshConnections();
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('v3-conn-summary')), findsOneWidget);
       expect(find.text('api.github.com:443'), findsOneWidget);

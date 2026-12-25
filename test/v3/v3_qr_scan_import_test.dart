@@ -6,7 +6,10 @@ import 'package:mimox/v3/v3_profiles_page.dart';
 
 import 'v3_r5b_test.dart' show app;
 
-class _QrImportApi implements V3Api, V3PolicyApi {
+class _QrImportApi implements V3Api {
+  @override
+  set catalogEpoch(String? value) {}
+
   final importedUrls = <(String, String?)>[];
   final importedLinks = <(String, bool)>[];
 
@@ -55,7 +58,7 @@ class _QrImportApi implements V3Api, V3PolicyApi {
   }
 
   @override
-  Future<Map<String, dynamic>> settings() async => const {'mode': 'rule'};
+  Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
   Future<List<V3Snapshot>> watch(String instanceId, String after) async =>

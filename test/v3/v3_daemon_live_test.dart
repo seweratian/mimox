@@ -98,7 +98,7 @@ void main() {
         'delayConcurrency': 3,
         'delayTestUrl': 'https://example.com/check',
       });
-      expect(probes['delayConcurrency'], 3);
+      expect(probes.delayConcurrency, 3);
       await expectLater(
         api.logs('0'),
         throwsA(
@@ -184,7 +184,7 @@ void main() {
       await api.deleteProfile(other.id);
 
       final settings = await api.updateSettings({'mode': 'global'});
-      expect(settings['mode'], 'global');
+      expect(settings.mode, 'global');
       final backup = await api.exportBackup(passphrase: 'live-test');
       expect(backup, isNotEmpty);
       await api.deleteProfile(profile.id);
