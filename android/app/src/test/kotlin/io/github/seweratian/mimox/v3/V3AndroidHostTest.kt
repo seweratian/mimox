@@ -4,8 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import io.github.seweratian.mimox.core.ResourceStopState
-import io.github.seweratian.mimox.core.VpnLifecycleGuard
 import io.github.seweratian.mimox.core.VpnOwner
 import io.github.seweratian.mimox.core.VpnOwnership
 import org.junit.Test
@@ -255,22 +253,6 @@ class V3AndroidHostTest {
         assertEquals(emptyList<Int>(), platform.startedFds)
         assertEquals(0, platform.enterForegroundCalls)
         assertTrue(host.observe().allStopped)
-    }
-
-    @Test
-    fun startRefusesWhenLegacyCoreIsActive() {
-        val platform = FakeV3Platform()
-        val ownership = VpnOwnership().apply { assertTrue(claimLegacy()) }
-        var established = 0
-        platform.onEstablish = { established++ }
-        val host = V3AndroidHost(platform, ownership)
-
-        assertHostError("LegacyCoreActive") { host.start(startJson()) }
-        assertEquals(0, established)
-        assertEquals(emptyList<Int>(), platform.startedFds)
-        assertTrue(host.observe().allStopped)
-        // The refusal leaves the legacy claim alone.
-        assertEquals(VpnOwner.LEGACY_STARTING, ownership.owner)
     }
 
     @Test
@@ -908,93 +890,26 @@ class V3AndroidHostTest {
         assertTrue(host.observe().allStopped)
     }
 
-    // --- V3-R2 audit: one VPN owner for legacy and V3 (P1-01) ---
+    // --- V3-R2 audit: who holds the VPN (P1-01) ---
 
     @Test
-    fun legacyAndV3RacingForTheVpnNeverBothReachEstablish() {
-        var legacyWins = 0
-        var v3Wins = 0
-        repeat(400) {
-            val ownership = VpnOwnership()
-            val platform = FakeV3Platform()
-            val establishes = AtomicInteger()
-            platform.onEstablish = { establishes.incrementAndGet() }
-            val host = V3AndroidHost(platform, ownership)
-            val ready = CountDownLatch(2)
-            val go = CountDownLatch(1)
-            var legacyWon = false
-            var v3Error: V3HostException? = null // read after join()
-            val legacy = Thread {
-                ready.countDown()
-                go.await()
-                // The legacy path's claim, right before its establish().
-                if (ownership.claimLegacy()) {
-                    establishes.incrementAndGet()
-                    legacyWon = true
-                }
-            }
-            val v3 = Thread {
-                ready.countDown()
-                go.await()
-                try {
-                    host.start(startJson())
-                } catch (e: V3HostException) {
-                    v3Error = e
-                }
-            }
-            legacy.start()
-            v3.start()
-            assertTrue(ready.await(5, TimeUnit.SECONDS))
-            go.countDown()
-            legacy.join(5_000)
-            v3.join(5_000)
-
-            assertEquals(1, establishes.get())
-            if (legacyWon) {
-                legacyWins++
-                assertEquals("LegacyCoreActive", v3Error?.code)
-                assertEquals(VpnOwner.LEGACY_STARTING, ownership.owner)
-                assertTrue(platform.startedFds.isEmpty())
-                assertTrue(host.observe().allStopped)
-            } else {
-                v3Wins++
-                assertNull(v3Error)
-                assertEquals(VpnOwner.V3_RUNNING, ownership.owner)
-                assertTrue(host.isActive())
-            }
-        }
-        assertEquals(400, legacyWins + v3Wins)
-    }
-
-    @Test
-    fun aFailedOrStoppedOwnerHandsTheVpnToTheOtherPath() {
+    fun aFailedStartOrAStopGivesTheVpnBack() {
         val ownership = VpnOwnership()
         val platform = FakeV3Platform()
         val host = V3AndroidHost(platform, ownership)
+        platform.onEstablish = { assertEquals(VpnOwner.V3_STARTING, ownership.owner) }
 
-        // V3 fails late: everything is undone and the slot is free again.
+        // It fails late: everything is undone and the VPN is free again.
         platform.foregroundError = RuntimeException("no foreground")
         assertHostError("ForegroundFailed") { host.start(startJson()) }
         assertFalse(host.isActive())
         assertEquals(VpnOwner.NONE, ownership.owner)
 
-        // Legacy takes it; V3 is refused; legacy's release frees it.
-        assertTrue(ownership.claimLegacy())
-        assertTrue(ownership.legacyRunning())
         platform.foregroundError = null
-        assertHostError("LegacyCoreActive") { host.start(startJson()) }
-        assertFalse(ownership.releaseV3())
-        assertEquals(VpnOwner.LEGACY_RUNNING, ownership.owner)
-        assertTrue(ownership.releaseLegacy())
-
-        // V3 runs; legacy cannot claim nor release it; stop frees it.
         host.start(startJson())
         assertEquals(VpnOwner.V3_RUNNING, ownership.owner)
-        assertFalse(ownership.claimLegacy())
-        assertFalse(ownership.releaseLegacy())
         host.stop()
         assertEquals(VpnOwner.NONE, ownership.owner)
-        assertTrue(ownership.claimLegacy())
     }
 
     @Test
@@ -1072,28 +987,5 @@ class V3AndroidHostTest {
         // Within the limit still parses.
         val ok = "{\"a\":".repeat(V3JsonObject.MAX_DEPTH) + "1" + "}".repeat(V3JsonObject.MAX_DEPTH)
         V3JsonObject.parse(ok)
-    }
-
-    @Test
-    fun aLegacyStopLeftUnknownRefusesV3UntilItReallyStops() {
-        val ownership = VpnOwnership()
-        assertTrue(ownership.claimLegacy())
-        assertTrue(ownership.legacyRunning())
-        val platform = FakeV3Platform()
-        var established = 0
-        platform.onEstablish = { established++ }
-        val host = V3AndroidHost(platform, ownership)
-
-        // nativeStop failed, then the service was destroyed: the claim stays.
-        val unknown = ResourceStopState.UNKNOWN
-        assertFalse(VpnLifecycleGuard.releaseLegacyIfStopped(ownership, unknown, unknown))
-        assertHostError("LegacyCoreActive") { host.start(startJson()) }
-        assertEquals(0, established)
-
-        val stopped = ResourceStopState.STOPPED
-        assertTrue(VpnLifecycleGuard.releaseLegacyIfStopped(ownership, stopped, stopped))
-        host.start(startJson())
-        assertEquals(1, established)
-        assertEquals(VpnOwner.V3_RUNNING, ownership.owner)
     }
 }

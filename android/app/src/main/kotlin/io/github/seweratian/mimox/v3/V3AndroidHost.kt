@@ -99,10 +99,10 @@ interface V3Platform {
 /**
  * Android `:core` host implementation of [V3HostDelegate].
  *
- * Enforces R6 revocation precedence via [V3VpnGate], mutual exclusion with the
- * legacy core path through [VpnOwnership] (claimed before anything starts,
- * given back only once nothing is left), full resource cleanup on partial startup failures, and
- * independent three-resource readback ([observe]).
+ * Enforces R6 revocation precedence via [V3VpnGate], tells the rest of `:core`
+ * it holds the VPN through [VpnOwnership] (claimed before anything starts,
+ * given back only once nothing is left), full resource cleanup on partial
+ * startup failures, and independent three-resource readback ([observe]).
  *
  * Threading: Go calls [validate], [start], [stop] and [observe] synchronously
  * from Go threads; [onRevoked] may arrive concurrently on an Android Binder
@@ -119,7 +119,7 @@ interface V3Platform {
  */
 class V3AndroidHost(
     private val platform: V3Platform,
-    /** Shared with the legacy core in `:core`: only one path builds a VPN. */
+    /** Read by the tiles and the card in `:core`. */
     private val ownership: VpnOwnership = VpnOwnership(),
 ) : V3HostDelegate {
 
@@ -275,19 +275,13 @@ class V3AndroidHost(
         }
     }
 
-    /** Gives the VPN back to the legacy path only once nothing of V3 is left. Must hold [lifecycleLock]. */
+    /** Gives the VPN back only once nothing of V3 is left. Must hold [lifecycleLock]. */
     private fun releaseOwnershipIfIdle() {
         if (!isActive()) ownership.releaseV3()
     }
 
     private fun startLocked(req: V3StartRequest) {
-        // Atomic with the legacy path's claim: the loser never reaches establish().
-        if (!ownership.claimV3()) {
-            throw V3HostException(
-                "LegacyCoreActive",
-                "legacy VPN session is active; stop it before starting V3",
-            )
-        }
+        ownership.claimV3()
         if (!platform.hasVpnPermission()) {
             throw V3HostException("PermissionDenied", "VPN permission is not granted")
         }
@@ -620,7 +614,7 @@ class V3AndroidHost(
 }
 
 /**
- * Routes `CoreProtocol.ACTION_STOP` when legacy core is idle and V3 is active:
+ * Routes `CoreProtocol.ACTION_STOP` when V3 is active:
  * asks the Go control plane to submit a clean `"stop"` (settling to `Idle`),
  * and falls back to local [fallbackLocalStop] if the bridge fails or is absent.
  */

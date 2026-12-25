@@ -1,6 +1,6 @@
 // Package engine embeds mihomo as a library and exposes the small lifecycle API
 // MimoX needs on every platform (SPEC §8): Start / Reload / Stop / Validate /
-// Traffic / Version.
+// SetMode / CloseConnections.
 //
 // The engine enforces the "managed layer" (SPEC §3.9 step ⑥) for the parts it
 // owns: whatever the YAML says, the controller endpoints and the TUN file
@@ -512,18 +512,6 @@ func ResetWireGuardEndpoints() {
 	for _, w := range wgs {
 		w.ResetEndpoints()
 	}
-}
-
-// Traffic returns the current per-second rates and the totals since start.
-func Traffic() (up, down, upTotal, downTotal int64) {
-	up, down = statistic.DefaultManager.Now()
-	upTotal, downTotal = statistic.DefaultManager.Total()
-	return
-}
-
-// Version is the embedded mihomo version.
-func Version() string {
-	return C.Version
 }
 
 // SetLogLevel changes mihomo's log level at runtime ("debug", "info", ...).

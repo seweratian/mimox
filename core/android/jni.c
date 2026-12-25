@@ -81,13 +81,6 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring
     return take_cstring(env, err);
 }
 
-JNIEXPORT jstring JNICALL NATIVE(nativeReload)(JNIEnv *env, jobject thiz, jstring config) {
-    char *c = dup_jstring(env, config);
-    char *err = mimoxReload(c);
-    free(c);
-    return take_cstring(env, err);
-}
-
 JNIEXPORT jstring JNICALL NATIVE(nativeSetMode)(JNIEnv *env, jobject thiz, jstring mode) {
     char *m = dup_jstring(env, mode);
     char *err = mimoxSetMode(m);
@@ -106,15 +99,6 @@ JNIEXPORT jstring JNICALL NATIVE(nativeValidate)(JNIEnv *env, jobject thiz, jstr
     return take_cstring(env, err);
 }
 
-JNIEXPORT jlongArray JNICALL NATIVE(nativeTraffic)(JNIEnv *env, jobject thiz) {
-    int64_t vals[4] = {0, 0, 0, 0};
-    mimoxTraffic(vals);
-    jlongArray out = (*env)->NewLongArray(env, 4);
-    if (out == NULL) return NULL;
-    (*env)->SetLongArrayRegion(env, out, 0, 4, (const jlong *) vals);
-    return out;
-}
-
 JNIEXPORT void JNICALL NATIVE(nativeCloseConnections)(JNIEnv *env, jobject thiz) {
     mimoxCloseConnections();
 }
@@ -123,10 +107,6 @@ JNIEXPORT void JNICALL NATIVE(nativeUpdateSystemDns)(JNIEnv *env, jobject thiz, 
     char *s = dup_jstring(env, servers);
     mimoxUpdateSystemDns(s);
     free(s);
-}
-
-JNIEXPORT jstring JNICALL NATIVE(nativeVersion)(JNIEnv *env, jobject thiz) {
-    return take_cstring(env, mimoxVersion());
 }
 
 JNIEXPORT jstring JNICALL NATIVE(nativeCall)(JNIEnv *env, jobject thiz, jstring in, jstring out) {

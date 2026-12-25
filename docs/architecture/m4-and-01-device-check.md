@@ -1,5 +1,7 @@
 # M4-AND-01 真机/模拟器核对：UI 重新附着
 
+> **历史归档（2026-12-23 标注）。** 旧内核启动路径、`mimox/core` 与 `mimox/core/state` 通道及其会话事实帧已从 Android 端删除，本清单不能再执行。现行真机签收见 [V3 发布与真机验收清单](../V3-RELEASE-CHECKLIST.md)。
+
 本文件是 [M4-AND-01](implementation.md) 的人工验证清单。世代与实例的取舍（同一对象只收同代或更新的推送、换对象时世代取新帧自己的值、断开后旧对象迟到的推送丢弃）已由 `test/core_bridge/android_session_test.dart` 与 `android_core_session_test.dart` 覆盖，这里不再重复。真机要看的是**实际的 UI 重新附着**：UI 进程被杀或重开后，`MainActivity` 重新绑定 `:core`，从服务拿到的会话事实是否就是正在运行的那个服务对象和那一代，并且附着本身不启动、不停止、不重载 VPN。
 
 本片只读：没有任何入口按这些事实做决定，VPN 写权与 FD 移交没有改动。
