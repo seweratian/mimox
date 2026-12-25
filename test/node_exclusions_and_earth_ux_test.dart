@@ -117,7 +117,7 @@ Widget _app(Widget child) => MaterialApp(
 void main() {
   setUp(() => L10n.english = false);
 
-  group('1.0.15 node parameter mutual exclusions', () {
+  group('node parameter mutual exclusions', () {
     test('VMess/Trojan + XHTTP disables mihomo, insecure and dialer-proxy', () {
       final d = NodeDraft()
         ..proto = NodeProto.vmess
@@ -171,7 +171,7 @@ void main() {
       },
     );
 
-    test('Xray blockers match 1.0.15 for h2, SS plugin, AWG, low Hy2 bw', () {
+    test('Xray blockers for h2, SS plugin, AWG, low Hy2 bw', () {
       expect(
         (NodeDraft()
               ..proto = NodeProto.vless

@@ -1,4 +1,4 @@
-// Package proxifier is the process proxy without TUN (SPEC §6.5): Windows
+// Package proxifier is the process proxy without TUN: Windows
 // Packet Filter hands MimoX every outbound packet, and those of chosen
 // programs are reflected to a local listener in the service and from there
 // handed to the user's core like the TUN does.

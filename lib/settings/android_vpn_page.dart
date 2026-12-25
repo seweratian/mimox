@@ -1,6 +1,6 @@
-// 分应用代理 for the V3 VPN on Android: every app, the chosen apps direct
+// 分应用代理 for the VPN on Android: every app, the chosen apps direct
 // (bypass), or only the chosen apps through the VPN. Icons, search, system
-// apps, bulk choices and clipboard import / export, as 1.0.x had them. The
+// apps, bulk choices and clipboard import / export. The
 // choice is saved for `:core`; a live VPN takes it on its next connect.
 
 import 'dart:async';

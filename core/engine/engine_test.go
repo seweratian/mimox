@@ -81,8 +81,8 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// A subscription that tries to open its own controller must not get it
-// (SPEC §3.9 ⑥): only the app's controller and secret are honoured.
+// A subscription that tries to open its own controller must not get it:
+// only the app's controller and secret are honoured.
 func TestManagedControllerOverridesConfig(t *testing.T) {
 	hostilePort := freePort(t)
 	ourPort := freePort(t)

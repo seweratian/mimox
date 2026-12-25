@@ -12,7 +12,7 @@ var ErrLibraryProtected = errors.New("the node library cannot be deleted")
 
 // EnsureLibrary returns the node library, creating it on first use. The
 // library owns the user's own nodes and runs its picks; there is one per
-// catalog. Its default rules are the bypass-mainland template, as in 1.0.x.
+// catalog. Its default rules are the bypass-mainland template.
 func (s *Store) EnsureLibrary(ctx context.Context) (int64, error) {
 	var id int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {

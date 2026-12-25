@@ -7,7 +7,7 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** V3-R2 audit: nothing the card makes outlives the service's destroy (P2-05). */
+/** Nothing the card makes outlives the service's destroy. */
 class DestroyFenceTest {
 
     /** Stands for a MediaSession or the foreground: made, then released. */

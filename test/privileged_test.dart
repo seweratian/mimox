@@ -1,4 +1,4 @@
-// Widget tests for Windows privileged capture (TUN / Process proxy) in the V3 workbench.
+// Widget tests for Windows privileged capture (TUN / Process proxy) in the app.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

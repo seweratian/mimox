@@ -1,4 +1,4 @@
-// The proxies page, as 1.0.x drew it: a search, sort, filter and test bar,
+// The proxies page: a search, sort, filter and test bar,
 // then one card per policy group that unfolds into a grid of member tiles
 // with their protocol and engine tags and delay badges. Selections and
 // probes go to the daemon.
@@ -32,7 +32,7 @@ class ProxiesPage extends StatefulWidget {
   State<ProxiesPage> createState() => _ProxiesPageState();
 }
 
-/// How a group's members are ordered (1.0.x F-PRX-6).
+/// How a group's members are ordered.
 enum ProxySort { byDefault, byDelay, byName }
 
 class _ProxiesPageState extends State<ProxiesPage> {

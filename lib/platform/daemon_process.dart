@@ -1,4 +1,4 @@
-// Finds, launches and releases the local mimoxd for the V3 desktop app.
+// Finds, launches and releases the local mimoxd for the desktop app.
 
 import 'dart:async';
 import 'dart:convert';
@@ -21,7 +21,7 @@ class LaunchException implements Exception {
 }
 
 /// The executables mimoxd needs. Each is looked up, in order, from its
-/// environment variable, next to the running app, then in `build/v3/` under
+/// environment variable, next to the running app, then in `build/daemon/` under
 /// the working directory.
 class DaemonBinaries {
   const DaemonBinaries({required this.daemon, this.mihomo, this.xray});
@@ -36,7 +36,7 @@ class DaemonBinaries {
     final sep = Platform.pathSeparator;
     final app = appDir ?? File(Platform.resolvedExecutable).parent.path;
     final work = workDir ?? Directory.current.path;
-    return [app, '$work${sep}build${sep}v3'];
+    return [app, '$work${sep}build${sep}daemon'];
   }
 
   static String? _find(
@@ -114,7 +114,7 @@ class DaemonProcess {
     final bins = binaries ?? DaemonBinaries.locate();
     if (bins == null) {
       throw LaunchException(
-        'mimoxd not found; set MIMOX_DAEMON_BIN or run tools/build_v3_desktop.ps1',
+        'mimoxd not found; set MIMOX_DAEMON_BIN or run tools/build_desktop.ps1',
         detail: DaemonBinaries.searchDirs().join('\n'),
       );
     }

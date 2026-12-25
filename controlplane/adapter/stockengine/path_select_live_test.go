@@ -36,8 +36,8 @@ type trimSession struct {
 
 func newTrimSession(t *testing.T, rawYAML string) *trimSession {
 	t.Helper()
-	store, profileID := phase3Profile(t, rawYAML)
-	phase3Compile(t, store, profileID) // the catalog side runs without mihomo too
+	store, profileID := liveProfile(t, rawYAML)
+	liveCompile(t, store, profileID) // the catalog side runs without mihomo too
 	adapter, err := New(t.TempDir(), resolveStockMihomo(t), "", Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func newTrimSession(t *testing.T, rawYAML string) *trimSession {
 	l.Close()
 	coord, err := session.Open(t.Context(), statefile.New(filepath.Join(t.TempDir(), "state.json")), adapter, store.Epoch,
 		func(ctx context.Context, id int64) (session.Candidate, error) {
-			cand, _ := phase3Compile(t, store, id)
+			cand, _ := liveCompile(t, store, id)
 			cand.Inbounds = session.Inbounds{Mixed: mixed}
 			return cand, nil
 		}, api.NewSelectionPersister(store))
@@ -110,7 +110,7 @@ func (s *trimSession) saved() map[string]catalog.Selection {
 // switches the Selector and pins the Fallback and URLTest on the way, saves
 // each group, keeps the pins across a restart and carries a real request
 // through the node; unpinning the URLTest hands it back to the engine.
-func TestPhase3TrimStockEnginePathSelect(t *testing.T) {
+func TestStockEnginePathSelect(t *testing.T) {
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	defer probe.Close()
 	s := newTrimSession(t, `
@@ -214,7 +214,7 @@ rules:
 
 func (s *trimSession) nodeID(t *testing.T, name string) int64 {
 	t.Helper()
-	_, compiled := phase3Compile(t, s.store, s.profile)
+	_, compiled := liveCompile(t, s.store, s.profile)
 	id := compiled.NodeIDByName[name]
 	if id == 0 {
 		t.Fatalf("no node %q", name)
@@ -226,7 +226,7 @@ func (s *trimSession) nodeID(t *testing.T, name string) int64 {
 // without a provider and warned about, and the next start refuses to guess
 // between them; a name only one provider loads is saved with it and
 // restored.
-func TestPhase3TrimStockEngineProviderSources(t *testing.T) {
+func TestStockEngineProviderSources(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := "proxies:\n  - {name: JP-01, type: direct}\n"
 		if r.URL.Path == "/b.yaml" {
@@ -281,7 +281,7 @@ rules:
 // always means one that has not loaded. A name only the other provider
 // holds is saved without a provider, since the empty one may yet bring the
 // same name, and the next start reports it waiting instead of guessing.
-func TestPhase3TrimStockEngineEmptyProvider(t *testing.T) {
+func TestStockEngineEmptyProvider(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/b.yaml" {
 			w.Write([]byte("proxies:\n  - {name: HK-01, type: direct}\n"))

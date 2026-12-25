@@ -1,4 +1,4 @@
-// Command mimox-android builds libmimox_controlplane.so: the V3 control
+// Command mimox-android builds libmimox_controlplane.so: the control
 // plane as a library in the Android app's :core process.
 //
 // This file is plain Go so that the assembly is tested on every host. The C

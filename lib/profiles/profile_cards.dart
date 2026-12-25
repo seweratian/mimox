@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ui/theme.dart';
 
-/// A heading with an optional hint and action, as 1.0.x's sections.
+/// A heading with an optional hint and action.
 class PageSection extends StatelessWidget {
   const PageSection(this.title, {super.key, this.hint, this.action});
   final String title;

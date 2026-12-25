@@ -1,4 +1,4 @@
-// V3 workbench: the app, a thin UI over mimoxd. On desktop it starts
+// The app, a thin UI over mimoxd. On desktop it starts
 // mimoxd when none is serving; on Android it attaches to the control plane
 // the app's :core process serves.
 

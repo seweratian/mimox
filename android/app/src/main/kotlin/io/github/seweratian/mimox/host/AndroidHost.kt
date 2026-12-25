@@ -98,7 +98,7 @@ interface HostPlatform {
 /**
  * Android `:core` host implementation of [HostDelegate].
  *
- * Enforces R6 revocation precedence via [VpnGate], tells the rest of `:core`
+ * Enforces that a revocation wins via [VpnGate], tells the rest of `:core`
  * it holds the VPN through [VpnOwnership] (claimed before anything starts,
  * given back only once nothing is left), full resource cleanup on partial
  * startup failures, and independent three-resource readback ([observe]).
@@ -274,7 +274,7 @@ class AndroidHost(
         }
     }
 
-    /** Gives the VPN back only once nothing of V3 is left. Must hold [lifecycleLock]. */
+    /** Gives the VPN back only once nothing of the session is left. Must hold [lifecycleLock]. */
     private fun releaseOwnershipIfIdle() {
         if (!isActive()) ownership.release()
     }
@@ -299,7 +299,7 @@ class AndroidHost(
         }
         recordGrant(VpnGrant.GRANTED, epoch)
 
-        // Clean up any leftover V3 resources before establishing a fresh TUN.
+        // Clean up any leftover resources before establishing a fresh TUN.
         if (isActive()) {
             val stopErr = stopResources(forceStopCore = false)
             if (stopErr != null) {
@@ -599,7 +599,7 @@ class AndroidHost(
 }
 
 /**
- * Routes `CoreProtocol.ACTION_STOP` when V3 is active:
+ * Routes `CoreProtocol.ACTION_STOP` when the host is active:
  * asks the Go control plane to submit a clean `"stop"` (settling to `Idle`),
  * and falls back to local [fallbackLocalStop] if the bridge fails or is absent.
  */
@@ -616,11 +616,11 @@ internal fun routeActionStop(
 }
 
 /**
- * Routes a system VPN revocation for V3. An existing [host] takes the new
+ * Routes a system VPN revocation. An existing [host] takes the new
  * epoch at once, on the calling thread, even while idle, so a grant it
- * recorded earlier cannot admit a later start. Only when V3 is in use
+ * recorded earlier cannot admit a later start. Only when the host is in use
  * (control plane started or host active) does [release] run with that
- * epoch to stop resources and tell Go. Returns whether V3 was in use.
+ * epoch to stop resources and tell Go. Returns whether the host was in use.
  */
 internal fun routeRevoke(
     host: AndroidHost?,

@@ -1,4 +1,4 @@
-// The node a user fills in by hand (1.0.x F-PRX-7), as a mihomo spec for
+// The node a user fills in by hand, as a mihomo spec for
 // mimoxd: which protocol, transport and security choices go together, the
 // fields each needs, and the spec <-> form round trip that edits keep
 // fields the form does not show. mimoxd checks the whole protocol matrix
@@ -486,7 +486,7 @@ class NodeDraft {
   /// Skipping TLS certificate verification is only supported by mihomo (Xray
   /// removed allowInsecure and requires pinned SHA-256 instead). Hiding /
   /// clearing it whenever mihomo cannot run the node or a pin is set prevents
-  /// zero-core dead ends (matching 1.0.15).
+  /// zero-core dead ends.
   bool get insecureAllowed => usesTls && mihomoOk && pinSha256.trim().isEmpty;
 
   String get _echFallbackHost {
@@ -503,7 +503,7 @@ class NodeDraft {
       echQueryServerName.trim().isNotEmpty ||
       _echFallbackHost.isNotEmpty;
 
-  /// Why mihomo cannot run this draft, or null (matching 1.0.15).
+  /// Why mihomo cannot run this draft, or null.
   String? get mihomoBlocker {
     if ((proto == NodeProto.vmess || proto == NodeProto.trojan) &&
         net == NodeNet.xhttp) {
@@ -512,7 +512,7 @@ class NodeDraft {
     return null;
   }
 
-  /// Why Xray cannot run this draft, or null (matching 1.0.15 + policy/xray.go).
+  /// Why Xray cannot run this draft, or null (as policy/xray.go).
   String? get xrayBlocker {
     switch (proto) {
       case NodeProto.tuic || NodeProto.anytls || NodeProto.openvpn:
@@ -553,7 +553,7 @@ class NodeDraft {
   bool get mihomoOk => mihomoBlocker == null;
   bool get xrayOk => xrayBlocker == null;
 
-  /// The engine MimoX recommends (same rule as 1.0.15 / DecideEngine).
+  /// The engine MimoX recommends (same rule as DecideEngine).
   String get recommended {
     if (!mihomoOk) return 'xray';
     if (!xrayOk) return 'mihomo';

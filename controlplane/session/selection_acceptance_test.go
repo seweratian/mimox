@@ -174,7 +174,7 @@ func TestFallbackSelectTimeoutIsConfirmedByTheEngine(t *testing.T) {
 	}
 }
 
-// P1 audit: a select confirms its own group. A Fallback whose pin the
+// A select confirms its own group. A Fallback whose pin the
 // engine dropped by itself neither blocks it nor goes unreported: the new
 // choice is applied and saved, the deployment shows what the engine runs,
 // the Fallback carries a warning and its saved pin stays for the next start.

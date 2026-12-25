@@ -231,7 +231,7 @@ func extract(f *zip.File, dir string) error {
 }
 
 // mkdirIn creates p (inside dir) and its parents. A file standing where a
-// folder belongs — what the broken 0.7.0 setup left — is replaced.
+// folder belongs — what a broken setup left — is replaced.
 func mkdirIn(dir, p string) error {
 	rel, err := filepath.Rel(dir, p)
 	if err != nil || strings.HasPrefix(rel, "..") {
@@ -559,7 +559,7 @@ func uninstall() error {
 const manifestName = ".mimox-files"
 
 // legacyFiles: what a MimoX install contained before the list existed, plus
-// the V3 executables (mimoxd, mimoxctl and the stock mihomo) by name, so no
+// the executables (mimoxd, mimoxctl and the stock mihomo) by name, so no
 // folder without a list keeps them behind.
 var legacyFiles = []string{
 	"mimox.exe", "mimox-core.exe", "mimox-svc.exe", "xray.exe", "uninstall.exe", "native_assets.json",

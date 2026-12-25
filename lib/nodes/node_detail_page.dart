@@ -1,4 +1,4 @@
-// One node, as 1.0.x's node page showed it, on mimoxd's node API: what it
+// One node: what it
 // is and who runs it, its remark, its parameters (the editor), the engine
 // choice the daemon allows, the 待确认 flag, export as a share link and
 // YAML, and deletion of an own node.

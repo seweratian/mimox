@@ -58,8 +58,8 @@ jobs:
           CGO_ENABLED: '1'
         run: go test -race -count=1 ./...
 
-  v3-b-e2e:
-    name: V3-B stock engine end-to-end (Linux)
+  stock-engine-e2e:
+    name: Stock engine end-to-end (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -74,8 +74,8 @@ jobs:
       - name: Build clean pinned upstream binaries
         shell: bash
         env:
-          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
-          MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/stock-mihomo
+          MIMOX_XRAY_BIN: ${{ runner.temp }}/stock-xray
         run: |
           set -euo pipefail
           stock_build() {
@@ -92,50 +92,50 @@ jobs:
           }
           stock_build https://github.com/MetaCubeX/mihomo.git v1.19.34 0455d0d28c4526937380505153e65a843d8612e8 . "$MIMOX_MIHOMO_BIN"
           stock_build https://github.com/XTLS/Xray-core.git v1.260327.0 d2758a023cd7f4174a5a5fa4ff66e487d4342ba0 ./main "$MIMOX_XRAY_BIN"
-      - name: Run Native-First Phase 0-3 stock Mihomo tests
+      - name: Run the profile tests on stock mihomo
         working-directory: controlplane
         shell: bash
         env:
-          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/stock-mihomo
           CGO_ENABLED: '1' # the race detector needs cgo
         run: |
           set -euo pipefail
           # -race checks MimoX's side against the real engine process.
-          go test -race -count=1 -v -run '^(TestPhase0|TestPhase1|TestPhase2|TestPhase3|TestPhase4)' ./adapter/stockengine | tee "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase0FixturesMihomoValidation' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase0FixturesCatalogImportCompileAndRender' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase1NativeFirstInvariants' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase2StockEngineNativeGroupOrderAndTypes' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3StockEngineRulesAndDNSQuery' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3StockEngineProviderReconcile' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3StockEngineWaitsForSlowProviders' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3StockEngineSameProfileProviderCache' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3StockEngineSyntheticGlobalSelectionRestores' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3StockEngineFallbackReplayOfAnUnhealthyPin' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3TrimStockEnginePathSelect' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3TrimStockEngineProviderSources' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase3TrimStockEngineEmptyProvider' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase4StockEngineCheckErrorRedactsEndToEnd' "$RUNNER_TEMP/native-first-phase012.txt"
-          grep -q -- '^--- PASS: TestPhase4StockEngineRelayMigrationSavesARunningProfile' "$RUNNER_TEMP/native-first-phase012.txt"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/native-first-phase012.txt"; then
-            echo 'a Phase 0-4 stock mihomo test was skipped'
+          go test -race -count=1 -v -run '^(TestFixtures|TestStockEngine[A-Z])' ./adapter/stockengine | tee "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestFixturesMihomoValidation' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestFixturesCatalogImportCompileAndRender' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestFixturesKeepNativeSemantics' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineNativeGroupOrderAndTypes' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineRulesAndDNSQuery' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineProviderReconcile' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineWaitsForSlowProviders' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineSameProfileProviderCache' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineSyntheticGlobalSelectionRestores' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineFallbackReplayOfAnUnhealthyPin' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEnginePathSelect' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineProviderSources' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineEmptyProvider' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineRejectsWhatTheCompilerLeavesToIt' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineCheckErrorRedactsEndToEnd' "$RUNNER_TEMP/stock-mihomo.txt"
+          grep -q -- '^--- PASS: TestStockEngineRelayMigrationSavesARunningProfile' "$RUNNER_TEMP/stock-mihomo.txt"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/stock-mihomo.txt"; then
+            echo 'a stock mihomo test was skipped'
             exit 1
           fi
       - name: Run real local daemon and stock engines
         working-directory: controlplane
         shell: bash
         env:
-          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/v3-stock-mihomo
-          MIMOX_XRAY_BIN: ${{ runner.temp }}/v3-stock-xray
+          MIMOX_MIHOMO_BIN: ${{ runner.temp }}/stock-mihomo
+          MIMOX_XRAY_BIN: ${{ runner.temp }}/stock-xray
         run: |
           set -euo pipefail
           go test -count=1 -v -run '^(TestManagedListeners|TestStockProtocols)$' ./adapter/stockengine | tee "$RUNNER_TEMP/stock-protocols.txt"
           grep -q -- '^--- PASS: TestStockProtocols' "$RUNNER_TEMP/stock-protocols.txt"
-          go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E)$' ./cmd/mimoxd | tee "$RUNNER_TEMP/v3-b-e2e.txt"
-          grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
-          grep -q -- '^--- PASS: TestSystemProxyCaptureE2E' "$RUNNER_TEMP/v3-b-e2e.txt"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/v3-b-e2e.txt"; then
+          go test -count=1 -v -run '^(TestStockEnginesE2E|TestSystemProxyCaptureE2E)$' ./cmd/mimoxd | tee "$RUNNER_TEMP/stock-engine-e2e.txt"
+          grep -q -- '^--- PASS: TestStockEnginesE2E' "$RUNNER_TEMP/stock-engine-e2e.txt"
+          grep -q -- '^--- PASS: TestSystemProxyCaptureE2E' "$RUNNER_TEMP/stock-engine-e2e.txt"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/stock-engine-e2e.txt"; then
             exit 1
           fi
 
@@ -215,7 +215,7 @@ jobs:
       - name: Go test
         run: go test -count=1 ./engine ./tools ./svc ./procmatch
       # Windows-only desktop pieces: the process proxy, the installer and
-      # mimox-svc (same build tags as tools/build_v3_desktop.ps1).
+      # mimox-svc (same build tags as tools/build_desktop.ps1).
       - name: Go vet (Windows desktop)
         if: runner.os == 'Windows'
         shell: bash
@@ -256,12 +256,12 @@ jobs:
         with:
           go-version-file: controlplane/go.mod
           cache-dependency-path: controlplane/go.sum
-      # The V3 daemon where DaemonBinaries.locate finds it, for the live test.
-      - name: Build the V3 daemon
+      # The daemon where DaemonBinaries.locate finds it, for the live test.
+      - name: Build the daemon
         working-directory: controlplane
         run: |
-          CGO_ENABLED=0 go build -trimpath -o ../build/v3/mimoxd ./cmd/mimoxd
-          test -x ../build/v3/mimoxd
+          CGO_ENABLED=0 go build -trimpath -o ../build/daemon/mimoxd ./cmd/mimoxd
+          test -x ../build/daemon/mimoxd
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
@@ -270,16 +270,16 @@ jobs:
           set -o pipefail
           flutter test -r expanded 2>&1 | tee "$RUNNER_TEMP/flutter-test.txt"
           grep -i 'skip' "$RUNNER_TEMP/flutter-test.txt" || true
-      # V3-D2a: the Flutter client against the real mimoxd must run, not skip.
-      - name: flutter test (V3 daemon live)
+      # The Flutter client against the real mimoxd must run, not skip.
+      - name: flutter test (daemon live)
         run: |
           set -o pipefail
-          flutter test -r expanded test/daemon_live_test.dart 2>&1 | tee "$RUNNER_TEMP/v3-live.txt"
-          if grep -Eq ' ~[0-9]+|Skip:' "$RUNNER_TEMP/v3-live.txt"; then
-            echo 'the V3 daemon live test was skipped'
+          flutter test -r expanded test/daemon_live_test.dart 2>&1 | tee "$RUNNER_TEMP/daemon-live.txt"
+          if grep -Eq ' ~[0-9]+|Skip:' "$RUNNER_TEMP/daemon-live.txt"; then
+            echo 'the daemon live test was skipped'
             exit 1
           fi
-          grep -Eq ' \+[1-9][0-9]*: All tests passed' "$RUNNER_TEMP/v3-live.txt"
+          grep -Eq ' \+[1-9][0-9]*: All tests passed' "$RUNNER_TEMP/daemon-live.txt"
 
   # The Linux and macOS desktop app: packed as it ships, installed, started,
   # and its TUN service run for real.

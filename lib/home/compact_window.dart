@@ -8,7 +8,7 @@ import 'dart:io' show Platform;
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/legacy.dart';
 
-/// Compact mode (SPEC #46): a window small in both directions (or smaller
+/// Compact mode: a window small in both directions (or smaller
 /// than the card) becomes the card, gliding to the card size once the resize
 /// stops; pulled a little larger, it springs back to the pages size.
 /// The window that fits the card, until the card has been measured.
@@ -287,9 +287,9 @@ class _CompactSwitchState extends State<CompactSwitch>
                     // open over the compact panel, not over the hidden pages.
                     // No hero controller of its own: MaterialApp's belongs
                     // to the main navigator, and sharing it breaks every
-                    // push there once this navigator has been disposed
-                    // (0.6.8: settings pages would not open after the window
-                    // had been small once).
+                    // push there once this navigator has been disposed: the
+                    // settings pages would not open after the window had
+                    // been small once.
                     child: HeroControllerScope.none(
                       child: Navigator(
                         key: const ValueKey('compact-nav'),

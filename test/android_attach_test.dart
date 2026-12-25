@@ -1,4 +1,4 @@
-// V3-D3a: on Android the workbench only attaches to the control plane the
+// On Android the workbench only attaches to the control plane the
 // app's :core process serves; it never looks for or starts a mimoxd binary.
 // No testWidgets here: they would replace HttpClient for the whole file.
 

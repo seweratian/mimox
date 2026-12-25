@@ -10,8 +10,8 @@ import java.util.concurrent.Executors
 
 /**
  * The real network under the VPN (Wi-Fi, cellular). While watched, the core
- * gets its DNS servers, and a switch closes the connections of the old one
- * (SPEC F-RUN-9). [onChanged] tells the system which network the VPN uses.
+ * gets its DNS servers, and a switch closes the connections of the old one.
+ * [onChanged] tells the system which network the VPN uses.
  */
 internal class UnderlyingNetwork(
     private val cm: ConnectivityManager,
@@ -133,7 +133,7 @@ internal class UnderlyingNetwork(
                     active = network
                     onChanged(network)
                     val dns = dnsOf(network)
-                    // SPEC F-RUN-9 / §6.1: sync underlying DNS and close stale connections when switching networks.
+                    // Sync underlying DNS and close stale connections when switching networks.
                     worker.execute {
                         if (dns.isNotEmpty()) pushDnsIfNew(dns)
                         if (switched && coreRunning()) runCatching { NativeCore.nativeCloseConnections() }

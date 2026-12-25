@@ -1,4 +1,4 @@
-// MimoX's own shell (restored from 1.0.x) around one AppController. Desktop:
+// MimoX's own shell around one AppController. Desktop:
 // a sidebar with the brand, the navigation and a live status card. Phones:
 // large-title pages over a floating tab bar (Loon / Stash feel); on their
 // side, or in a mid-sized window, a slim rail.
@@ -134,7 +134,7 @@ class _HomeShellState extends State<HomeShell> {
     _syncTelemetry();
   }
 
-  /// The pages the interface mode shows, as 1.0.x: the globe with proxies,
+  /// The pages the interface mode shows: the globe with proxies,
   /// profiles and settings; 标准 the simple home and the same three; 高级
   /// the dashboard and every page, connections included.
   List<HomeDestination> _dests(HomeView mode) => [

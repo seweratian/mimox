@@ -111,7 +111,7 @@ func TestAdapterImportBoundaries(t *testing.T) {
 	}
 }
 
-// TestValidationLayers keeps the four validation layers of §5.3 apart. The
+// TestValidationLayers keeps the four validation layers apart. The
 // catalog checks storage integrity and never compiles (enforced above); the
 // compiler checks what MimoX generates and never decides an engine question
 // (TestCompilerLeavesTopologyToTheEngine in compiler); the coordinator

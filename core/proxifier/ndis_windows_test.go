@@ -134,7 +134,7 @@ func TestDecide(t *testing.T) {
 }
 
 // A flow that must be proxied is dropped when no NAT port is left, never
-// passed straight out (review 0.7.5 #5).
+// passed straight out.
 func TestNATFullDropsProxiedFlow(t *testing.T) {
 	game := Owner{PID: 10, Path: `E:\Game\game.exe`}
 	r := &Redirector{

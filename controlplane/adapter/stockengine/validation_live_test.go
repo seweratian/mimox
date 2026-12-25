@@ -20,10 +20,10 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-// §5.3 on real mihomo: the topology questions the compiler no longer
+// The topology questions the compiler no longer
 // answers (a missing member, an empty group, a cycle, a missing rule
 // target) are refused by the engine itself, as a structured check error.
-func TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt(t *testing.T) {
+func TestStockEngineRejectsWhatTheCompilerLeavesToIt(t *testing.T) {
 	for _, c := range []struct{ name, yaml, category string }{
 		{"missing member", "proxy-groups:\n  - {name: G, type: select, proxies: [DIRECT, Missing]}\nrules: [\"MATCH,G\"]\n", "group[0]"},
 		{"empty group", "proxy-groups:\n  - {name: G, type: select, proxies: []}\nrules: [\"MATCH,G\"]\n", "group[0]"},
@@ -33,7 +33,7 @@ func TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt(t *testing.T) {
 		{"empty member", "proxy-groups:\n  - {name: G, type: select, proxies: [\"\", DIRECT]}\nrules: [\"MATCH,G\"]\n", "group"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			adapter, cand := phase3Candidate(t, "proxies: []\n"+c.yaml, nil)
+			adapter, cand := liveCandidate(t, "proxies: []\n"+c.yaml, nil)
 			_, err := adapter.Prepare(t.Context(), cand)
 			var check *session.EngineCheckError
 			var exited *exec.ExitError
@@ -50,18 +50,18 @@ func TestPhase4StockEngineRejectsWhatTheCompilerLeavesToIt(t *testing.T) {
 
 // A member the source repeats reaches mihomo repeated, and mihomo accepts
 // it: the check refuses only what mihomo refuses.
-func TestPhase4StockEngineAcceptsARepeatedMember(t *testing.T) {
-	adapter, cand := phase3Candidate(t, "proxies: []\nproxy-groups:\n  - {name: G, type: select, proxies: [DIRECT, REJECT, DIRECT]}\nrules: [\"MATCH,G\"]\n", nil)
+func TestStockEngineAcceptsARepeatedMember(t *testing.T) {
+	adapter, cand := liveCandidate(t, "proxies: []\nproxy-groups:\n  - {name: G, type: select, proxies: [DIRECT, REJECT, DIRECT]}\nrules: [\"MATCH,G\"]\n", nil)
 	if _, err := adapter.Prepare(t.Context(), cand); err != nil {
 		t.Fatalf("prepare = %v", err)
 	}
 }
 
-// R8 end to end on real mihomo: the engine echoes a rule line as it was
+// Redaction end to end on real mihomo: the engine echoes a rule line as it was
 // written; whichever of the six credential kinds it holds is gone from the
 // check error, the receipt, the session snapshot and the journal on disk,
 // while the category and the engine's reason stay.
-func TestPhase4StockEngineCheckErrorRedactsEndToEnd(t *testing.T) {
+func TestStockEngineCheckErrorRedactsEndToEnd(t *testing.T) {
 	for _, c := range []struct{ kind, payload, secret string }{
 		{"uuid", "1b671a64-40d5-491e-99b0-da01ff1f3341", "1b671a64-40d5-491e-99b0-da01ff1f3341"},
 		{"password field", "password=hunter2-secret", "hunter2-secret"},
@@ -72,7 +72,7 @@ func TestPhase4StockEngineCheckErrorRedactsEndToEnd(t *testing.T) {
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			raw := "proxies: []\nproxy-groups:\n  - {name: G, type: select, proxies: [DIRECT]}\nrules:\n  - 'DOMAIN-KEYWORD," + c.payload + ",Nowhere'\n  - MATCH,G\n"
-			store, profileID := phase3Profile(t, raw)
+			store, profileID := liveProfile(t, raw)
 			adapter, err := New(t.TempDir(), resolveStockMihomo(t), "", Options{})
 			if err != nil {
 				t.Fatal(err)
@@ -81,7 +81,7 @@ func TestPhase4StockEngineCheckErrorRedactsEndToEnd(t *testing.T) {
 			journal := filepath.Join(t.TempDir(), "state.json")
 			coord, err := session.Open(t.Context(), statefile.New(journal), adapter, store.Epoch,
 				func(ctx context.Context, id int64) (session.Candidate, error) {
-					cand, _ := phase3Compile(t, store, id)
+					cand, _ := liveCompile(t, store, id)
 					return cand, nil
 				}, api.NewSelectionPersister(store))
 			if err != nil {
@@ -89,7 +89,7 @@ func TestPhase4StockEngineCheckErrorRedactsEndToEnd(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = coord.Shutdown(context.Background()) })
 
-			req := session.Request{ClientID: "phase4", RequestID: c.kind, Command: "start", Payload: session.Payload{ProfileID: session.Counter(profileID)}}
+			req := session.Request{ClientID: "check", RequestID: c.kind, Command: "start", Payload: session.Payload{ProfileID: session.Counter(profileID)}}
 			if _, err := coord.Submit(t.Context(), req); err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +146,7 @@ func faultText(f *session.Fault) string {
 // product API only after mihomo -t passes on what it renders to, nothing
 // of the check is left behind, and a migration mihomo refuses for another
 // reason is not kept.
-func TestPhase4StockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
+func TestStockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
 	root := t.TempDir()
 	adapter, err := New(root, resolveStockMihomo(t), "", Options{SeedGeo: func(dir string) error {
 		for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
@@ -177,12 +177,12 @@ func TestPhase4StockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(store, nil, settings, "phase4", adapter)
+	srv := api.New(store, nil, settings, "check", adapter)
 	post := func(path string, body any, status int, out any) string {
 		t.Helper()
 		data, _ := json.Marshal(body)
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(data))
-		req.Header.Set("Authorization", "Bearer phase4")
+		req.Header.Set("Authorization", "Bearer check")
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		if rec.Code != status {

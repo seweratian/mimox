@@ -94,7 +94,7 @@ func TestPolicyGroupsOfflineCurrentSource(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
-// P2 audit: a runtime proxy chosen from provider A never resolves to the
+// A runtime proxy chosen from provider A never resolves to the
 // proxy of the same name in provider B once its group draws from B; one
 // without a recorded provider resolves by name in its group.
 func TestRuntimeProxyKeepsItsProvider(t *testing.T) {

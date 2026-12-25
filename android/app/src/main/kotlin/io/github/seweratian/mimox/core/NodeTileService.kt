@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
  * Second Quick Settings tile ("切换节点"): shows the current node in its
  * subtitle and opens a lightweight native Android AlertDialog right over
  * the Control Center (via [TileService.showDialog]) listing the nodes of
- * the V3 session's primary policy group (the first selector, as the home
+ * the session's primary policy group (the first selector, as the home
  * page shows it). A pick is the control plane's `select` command.
  */
 class NodeTileService : MimoTileService() {

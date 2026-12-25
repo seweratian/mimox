@@ -1,5 +1,5 @@
-// Command mimox-svc is MimoX's restricted privileged Windows service
-// (SPEC §6.5.6, M5). It only runs a TUN in front of the user's own core;
+// Command mimox-svc is MimoX's restricted privileged Windows service.
+// It only runs a TUN in front of the user's own core;
 // see package svc.
 //
 //	mimox-svc setup             ask UAC to install for the calling user

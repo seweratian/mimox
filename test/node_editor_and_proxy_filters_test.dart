@@ -1,4 +1,4 @@
-// V3-R3b: the own-node builder, the node detail page (parameters as a
+// The own-node builder, the node detail page (parameters as a
 // userPatch, front proxy, engine, review, export, delete), the review after
 // a subscription update, the proxies page's sort and filter, and the
 // permissions that hide all of it from a lesser remote role, over a fake

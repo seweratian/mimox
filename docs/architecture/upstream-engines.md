@@ -12,16 +12,16 @@
 
 **变更纪律。** 每一项适配跟随上游公开接口；Go 包导出的符号仍可能在下次升级时发生变化，故仅链接适配器可以导入这些包。常规发布构建禁止应用补丁、改写模块缓存、引用私有 fork 或通过非公开符号注入产品策略。锁定版本缺少必要扩展点时，可在宿主或受支持的包流适配层补足；若确需上游新增接口，待上游发布后升级锁定版本。产品标记的支持范围随验收证据更新。
 
-## 2. 基线能力如何迁移
+## 2. 各项能力由谁负责
 
-基线 `7e6c43a` 通过 Go 库嵌入 mihomo，直接调用配置、执行器、监听器等包。Android 构建入口生成 MimoX 自己的共享库；Xray 构建入口已使用上游 main 包。此基线能证明已有特性在哪里，不能作为五平台全量通过的证据。[库集成](../../core/engine/engine.go) · [Android 构建](../../core/build_android.ps1) · [Xray 构建](../../plugins/xray/build.ps1)
+Android 的 `core/` 通过 Go 库嵌入 mihomo，直接调用配置、执行器、监听器等包。Android 构建入口生成 MimoX 自己的共享库；Xray 构建入口已使用上游 main 包。[库集成](../../core/engine/engine.go) · [Android 构建](../../core/build_android.ps1) · [Xray 构建](../../plugins/xray/build.ps1)
 
 | 当前行为 | 原版集成的职责与验收 |
 | --- | --- |
 | 配置检查、启动、热载与健康确认 | mihomo 使用锁版 CLI 校验、控制器加载及查询；Xray 使用其 CLI 测试配置与启动。控制面保存配置摘要、部署身份和资源凭据。校验退出码、控制器应答、实际监听归属和本机受控数据探针分别检查，单次 HTTP 成功只证明该调用结果。[mihomo 命令入口](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/main.go) · [控制 API](https://wiki.metacubex.one/en/api/) · [Xray 命令](https://xtls.github.io/en/document/command.html) |
-| `x-mimox-select`、永久 ID 与策略组 | 编译器保存稳定 ID → 本次名称映射，适配器在内核就绪后通过受支持接口恢复选择并回读。需要第一条流量即选中原节点的操作，在确认前保持外部接管未开放；默认监听的短暂暴露也须纳入验收。进行中会话必须声明切换窗口和允许的中断语义。[现有选择逻辑](../../core/engine/selections.go) |
+| `x-mimox-select`、永久 ID 与策略组 | 编译器保存稳定 ID → 本次名称映射，适配器在内核就绪后通过受支持接口恢复选择并回读。需要第一条流量即选中原节点的操作，在确认前保持外部接管未开放；默认监听的短暂暴露也须纳入验收。进行中会话必须声明切换窗口和允许的中断语义。[选择与回读](../../controlplane/adapter/shared/selections.go) |
 | `x-mimox-xray` 与双内核 | 宿主把逻辑计划物化为两份上游可接受的配置和私有的组合清单。只在需要时准备、验证并启动 Xray 出站，前置探活后放行主引擎，再验证真实链路。替换失败时按部署回执恢复前一组合；主故障及恢复故障分开记录。[Xray 监督](../../controlplane/adapter/stockengine/runtime.go) |
-| WireGuard 双栈、重解析及网络切换 | 当前生产路径会替换已解析的内存代理对象，另有独立的单 peer 原型。原版进程适配优先跑原生 WireGuard 并验证域名端点、内外地址族和网络切换；仅可用上游正常配置和已验证的宿主重部署补偿。对无法保持的语义标能力缺口，禁止借单 peer 原型推定其他场景等价。[现有双栈逻辑](../../core/engine/wg_dualstack.go) · [原型隔离测试](../../core/engine/prototype_isolation_test.go) |
+| WireGuard 双栈、重解析及网络切换 | 当前生产路径会替换已解析的内存代理对象。原版进程适配优先跑原生 WireGuard 并验证域名端点、内外地址族和网络切换；仅可用上游正常配置和已验证的宿主重部署补偿。对无法保持的语义标能力缺口。[现有双栈逻辑](../../core/engine/wg_dualstack.go) |
 | 系统 DNS 变动、网络状态与捕获 | 网络变更由平台上报，经编译器物化托管配置，按能力重载、重建或提示重新连接；验证查询路径、缓存、IPv4/IPv6 及旧连接。现有 Android 实现直接调用 mihomo DNS 包，须单独验证进程版的替代路径。[Android DNS 适配](../../core/engine/sysdns_android.go) |
 | 系统代理、进程规则、脚本、备份、订阅 | 权限和规则验证继续在 OS 适配层；脚本执行、口令封装、订阅等由 MimoX 的应用服务完成。Windows 提权进程只接受受限接管计划；其他平台以其实际系统机制验收。核心只消费适配器允许传入的本次引擎配置。[Windows 服务配置构造](../../core/svc/config.go) · [现有工具分派](../../core/tools/call.go) |
 
@@ -37,7 +37,7 @@
 
 ## 4. 构建清单与发布门槛
 
-基线锁文件中的版本是 mihomo `v1.19.34`、Xray Go 模块 `v1.260327.0`，仅作为当前对照组。V3 发行的原版内核以 [`controlplane/upstream-manifest.json`](../../controlplane/upstream-manifest.json) 为唯一来源：记录仓库、标签、不可变提交、构建参数、许可证和各目标制品的 SHA-256；CI 按同一来源构建，`TestUpstreamManifestMatchesCI` 检查两者一致，`tools/build_v3_desktop.ps1 -VerifyChecksums` 拒绝未锁定或不符的制品。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
+发行的原版内核（mihomo `v1.19.34`、Xray `v1.260327.0`）以 [`controlplane/upstream-manifest.json`](../../controlplane/upstream-manifest.json) 为唯一来源：记录仓库、标签、不可变提交、构建参数、许可证和各目标制品的 SHA-256；CI 按同一来源构建，`TestUpstreamManifestMatchesCI` 检查两者一致，`tools/build_desktop.ps1 -VerifyChecksums` 拒绝未锁定或不符的制品。每个候选制品固定来源 URL、不可变提交、源码／制品摘要、GOOS/GOARCH 与 CPU 最低特性、libc／ABI、工具链、编译 tags、形态、数据依赖、签名及匹配的平台包。离线签名清单携带支持能力与测试集合版本。设备据清单和本机条件选择已验证制品，核验失败沿用旧版本。遵循各上游及其依赖的许可证和分发要求。[当前内核依赖](../../core/go.mod) · [当前 Xray 依赖](../../plugins/xray/go.mod)
 
 OpenWrt 按受支持的固件系列、目标、架构和 libc 用匹配 SDK 产包。记录启动峰值 RSS、持续内存、必需规则数据、剩余存储及升级回退所需双份空间。资源紧张的型号可以选配 Xray；产品清单要求支持 Xray 的完整版设备必须为双内核及升级保留经过测量的预算。交叉编译成功、QEMU 启动、真实目标完成流量及恢复测试是三个独立结果。[OpenWrt SDK](https://openwrt.org/docs/guide-developer/toolchain/using_the_sdk)
 

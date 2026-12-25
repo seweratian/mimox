@@ -1,5 +1,4 @@
-// `clash://` and `mimox://` subscription links for the V3 app (SPEC
-// F-IMP-7), and `mimox://remote` router pairing links: a link only opens a
+// `clash://` and `mimox://` subscription links and `mimox://remote` router pairing links: a link only opens a
 // confirmation; nothing is downloaded, saved or contacted before the user
 // confirms.
 

@@ -261,7 +261,7 @@ func (p *fakeProxy) SetRules(r []Rule)        { p.sets++; p.rules = r }
 func (p *fakeProxy) Stop()                    { p.stops++ }
 func (p *fakeProxy) Stats() map[string]int64  { return map[string]int64{"misses": 0} }
 
-// The process proxy (M6a) and the TUN never run together; rules update in
+// The process proxy and the TUN never run together; rules update in
 // place; a new account or port restarts it.
 func TestHandlerProxify(t *testing.T) {
 	px := &fakeProxy{}
@@ -343,7 +343,7 @@ func (connProxy) Conns() []Conn {
 	return []Conn{{Process: "game.exe", Target: "core-7001", Network: "udp"}}
 }
 
-// While the process proxy runs, "conns" lists its flows (review 0.7.5 #10).
+// While the process proxy runs, "conns" lists its flows.
 func TestConnsFromProcessProxy(t *testing.T) {
 	px := &connProxy{}
 	h := &Handler{Engine: &fakeEngine{}, Proxy: px, Probe: func(TunRequest) error { return nil }}

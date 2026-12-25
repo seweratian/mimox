@@ -8,7 +8,7 @@ import (
 )
 
 // TestCompilerLeavesTopologyToTheEngine: an external profile's group
-// topology and rule targets are mihomo's to check (§5.3, v1.2 §3.3 ③④).
+// topology and rule targets are mihomo's to check.
 // The compiler passes them through as the source has them and keeps only
 // the checks about what MimoX itself generates.
 func TestCompilerLeavesTopologyToTheEngine(t *testing.T) {

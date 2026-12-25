@@ -9,7 +9,7 @@ import org.junit.Test
 import java.io.File
 import java.io.IOException
 
-/** V3-D3a: the Kotlin half of the androidhost contract, on the JVM. */
+/** The Kotlin half of the androidhost contract, on the JVM. */
 class HostContractTest {
     private val closed = mutableListOf<Int>()
     private val gate = VpnGate { fd -> closed += fd }
@@ -155,11 +155,11 @@ class HostContractTest {
 
     @Test
     fun hostCallsMapRefusalsAndFailuresToStructuredErrors() {
-        assertEquals("{\"state\":${HostState.IDLE.toJson()}}", HostCalls.dispatch(UnwiredHost, "observe", "{}"))
-        assertEquals("{}", HostCalls.dispatch(UnwiredHost, "stop", "{}"))
-        assertTrue(HostCalls.dispatch(UnwiredHost, "start", "{}").contains("\"code\":\"NotWired\""))
-        assertTrue(HostCalls.dispatch(UnwiredHost, "reboot", "{}").contains("\"code\":\"UnknownOperation\""))
-        val crashing = object : HostDelegate by UnwiredHost {
+        assertEquals("{\"state\":${HostState.IDLE.toJson()}}", HostCalls.dispatch(RefusingHost, "observe", "{}"))
+        assertEquals("{}", HostCalls.dispatch(RefusingHost, "stop", "{}"))
+        assertTrue(HostCalls.dispatch(RefusingHost, "start", "{}").contains("\"code\":\"NotWired\""))
+        assertTrue(HostCalls.dispatch(RefusingHost, "reboot", "{}").contains("\"code\":\"UnknownOperation\""))
+        val crashing = object : HostDelegate by RefusingHost {
             override fun observe(): HostState = throw IllegalStateException("binder died")
         }
         assertTrue(HostCalls.dispatch(crashing, "observe", "{}").contains("\"code\":\"HostFailed\""))
@@ -169,11 +169,24 @@ class HostContractTest {
     fun withoutThePackagedLibraryTheBridgeDegradesInsteadOfCrashing() {
         val files = File("files")
         assertEquals(File(File(files, "v3"), "mimoxd.sock"), ControlPlaneBridge.socket(files))
-        val result = ControlPlaneBridge.start(files, UnwiredHost, epoch = 0)
+        val result = ControlPlaneBridge.start(files, RefusingHost, epoch = 0)
         assertTrue(result.toString(), result is BridgeResult.Unavailable)
         assertTrue(ControlPlaneBridge.notifyVpnRevoked(epoch = 1) is BridgeResult.Unavailable)
         assertTrue(ControlPlaneBridge.notifyVpnState(VpnGrant.GRANTED, epoch = 2) is BridgeResult.Unavailable)
         assertNull(ControlPlaneBridge.version())
         assertNotNull((result as BridgeResult.Unavailable).reason)
     }
+}
+
+/** A host that runs nothing. */
+private object RefusingHost : HostDelegate {
+    private fun refuse(): Nothing =
+        throw HostException("NotWired", "nothing runs here")
+
+    override fun probe(request: String) = refuse()
+    override fun setMode(request: String) = refuse()
+    override fun validate(request: String) = refuse()
+    override fun start(request: String) = refuse()
+    override fun stop() = Unit
+    override fun observe() = HostState.IDLE
 }

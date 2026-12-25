@@ -1,4 +1,4 @@
-// MimoX's own visual building blocks (restored from 1.0.x): panels,
+// MimoX's own visual building blocks: panels,
 // badges, the brand mark, the connect orb and the live rate chart.
 
 import 'dart:io' show Platform;
@@ -101,7 +101,7 @@ class IconBadge extends StatelessWidget {
   }
 }
 
-/// Brand mark using the app icon (docs/M3.3.md R9).
+/// Brand mark using the app icon.
 class LogoMark extends StatelessWidget {
   const LogoMark({super.key, this.size = 36});
 
@@ -168,7 +168,7 @@ class StatusDot extends StatelessWidget {
   }
 }
 
-/// Delay as a coloured pill (F-PRX-2): -1 = timeout, null = not tested.
+/// Delay as a coloured pill: -1 = timeout, null = not tested.
 class DelayPill extends StatelessWidget {
   const DelayPill(this.ms, {super.key, this.testing = false, this.onTap});
   final int? ms;
@@ -376,7 +376,7 @@ class _OrbRing extends CustomPainter {
   bool shouldRepaint(covariant _OrbRing old) => true;
 }
 
-/// Smooth upload / download area chart (F-MON-1).
+/// Smooth upload / download area chart.
 class RateChart extends StatelessWidget {
   const RateChart(
     this.samples, {

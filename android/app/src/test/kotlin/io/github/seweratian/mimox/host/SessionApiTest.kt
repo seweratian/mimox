@@ -7,7 +7,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
 
-/** V3-R2: the product API calls `:core` makes for the tiles, the card and boot. */
+/** The product API calls `:core` makes for the tiles, the card and boot. */
 class SessionApiTest {
     private class FakeTransport(val answer: (String, String, String?) -> Pair<Int, String>) : HttpTransport {
         val calls = mutableListOf<Triple<String, String, String?>>()

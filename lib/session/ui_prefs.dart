@@ -1,7 +1,6 @@
 // Appearance preferences of the workbench: theme mode, palette, language,
 // which home the overview shows, and on Android light mode, background UI
-// sleep and the dynamic accent. Kept in SharedPreferences under the 1.0.x
-// keys where 1.0.x had them, so an earlier choice carries over.
+// sleep and the dynamic accent. Kept in SharedPreferences.
 
 import 'dart:async';
 import 'dart:convert';
@@ -19,7 +18,7 @@ enum HomeView {
 
   const HomeView(this.stored);
 
-  /// The 1.0.x value of `ui.mode`.
+  /// The stored value of `ui.mode`.
   final String stored;
 
   static HomeView parse(String? v) => switch (v) {
@@ -74,7 +73,7 @@ class UiPrefs extends ChangeNotifier {
             ThemeMode.values.asNameMap()[p.getString(themeKey)] ??
             ThemeMode.system,
         palette: p.getString(paletteKey) ?? 'aurora',
-        // A first run opens on the globe, as 1.0.x did.
+        // A first run opens on the globe.
         homeView: switch (p.getString(homeKey)) {
           null => HomeView.earth,
           final v => HomeView.parse(v),

@@ -25,7 +25,7 @@ object NativeCore {
 
     external fun nativeStop()
 
-    /** Closes active connections after a network switch (SPEC F-RUN-9 / §6.1). */
+    /** Closes active connections after a network switch. */
     external fun nativeCloseConnections()
 
     /** Pushes underlying network DNS servers (comma-separated IPs) into mihomo's system DNS resolver. */

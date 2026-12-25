@@ -11,7 +11,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** V3-D3b: JVM unit tests for [AndroidHost] and [StartRequest] (no Robolectric). */
+/** JVM unit tests for [AndroidHost] and [StartRequest] (no Robolectric). */
 class AndroidHostTest {
 
     private class FakePlatform : HostPlatform {
@@ -670,7 +670,7 @@ class AndroidHostTest {
         assertEquals(ResourceState.UNKNOWN, host.observe().core)
     }
 
-    // --- V3-F4b: one lifecycle operation at a time, and a destroyed host stays down ---
+    // --- one lifecycle operation at a time, and a destroyed host stays down ---
 
     /** A start blocked in nativeStart until [release]; [entered] once it is there. */
     private class BlockedStart(val host: AndroidHost, platform: FakePlatform, request: String) {
@@ -885,7 +885,7 @@ class AndroidHostTest {
         assertTrue(host.observe().allStopped)
     }
 
-    // --- V3-R2 audit: who holds the VPN (P1-01) ---
+    // --- who holds the VPN ---
 
     @Test
     fun aFailedStartOrAStopGivesTheVpnBack() {
@@ -918,7 +918,7 @@ class AndroidHostTest {
         assertEquals(VpnOwner.NONE, ownership.owner)
     }
 
-    // --- V3-R2 audit: a failed stop is not reported as stopped (P2-04) ---
+    // --- a failed stop is not reported as stopped ---
 
     private fun assertFailedStopStaysStoppable(
         xray: Boolean,
@@ -971,7 +971,7 @@ class AndroidHostTest {
         clear = { leaveForegroundError = null },
     )
 
-    // --- V3-R2 audit: bounded JSON (P2-02) ---
+    // --- bounded JSON ---
 
     @Test
     fun deeplyNestedJsonIsRefusedNotAStackOverflow() {

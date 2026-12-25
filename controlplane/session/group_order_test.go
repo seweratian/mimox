@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestPhase2OrderProxyGroups(t *testing.T) {
+func TestOrderProxyGroups(t *testing.T) {
 	groups := []ProxyGroup{
 		{Name: "GLOBAL", Type: "Selector"},
 		{Name: "B-Group", Type: "URLTest"},
@@ -37,7 +37,7 @@ func TestPhase2OrderProxyGroups(t *testing.T) {
 	}
 }
 
-func TestPhase2CopyDeploymentDeepClonesGroupOrder(t *testing.T) {
+func TestCopyDeploymentDeepClonesGroupOrder(t *testing.T) {
 	orig := &Deployment{
 		ID:         "d1",
 		GroupOrder: []string{"Z", "A"},

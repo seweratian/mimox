@@ -10,7 +10,7 @@
 
 [下载](https://github.com/seweratian/mimox/releases/latest) · [功能](#功能) · [截图](#截图) · [从源码构建](#从源码构建)
 
-<img src="docs/images/resize.gif" width="840" alt="窗口一步步缩小：地球跟着滑到新位置，最后变成简洁卡片，拉大后弹回完整界面">
+<img src="docs/images/resize.webp" width="840" alt="窗口一步步缩小：地球跟着滑到新位置，最后变成简洁卡片，拉大后弹回完整界面">
 
 </div>
 
@@ -101,17 +101,17 @@ Linux 版还没有正式发布，目前只有测试包。macOS 版为暂定，�
 
 需要：Flutter（stable）、Go 1.27+、Android SDK + NDK，Windows 上还需要 Visual Studio（C++ 桌面开发）。
 
-构建、打包、签名与真机签收步骤见 [V3 发布与真机验收清单](docs/V3-RELEASE-CHECKLIST.md)：Windows 用 `tools/build_v3_desktop.ps1` 与 `tools/build_installer.ps1`，Android 用 `tools/build_v3_android.ps1`（正式包加 `-Release`），Linux 与 macOS 在各自的系统上用 `tools/package_desktop.sh`。
+构建、打包、签名与真机签收步骤见 [发布与真机验收清单](docs/RELEASE-CHECKLIST.md)：Windows 用 `tools/build_desktop.ps1` 与 `tools/build_installer.ps1`，Android 用 `tools/build_android.ps1`（正式包加 `-Release`），Linux 与 macOS 在各自的系统上用 `tools/package_desktop.sh`。
 
 Windows 上请在不含中文等非 ASCII 字符的路径里构建（Android Gradle 插件不接受这样的路径）。
 
 测试：`flutter test`；`controlplane/` 与 `core/` 里运行 `go test ./...`。
 
-架构与开发入口：[五平台架构设计书](docs/ARCHITECTURE.md) · [原版内核集成](docs/architecture/upstream-engines.md) · [OpenWrt 独立版设计](docs/architecture/openwrt.md) · [工程与代码规范](docs/architecture/coding-standards.md)。设计书区分目标能力与已发布平台，Windows／Android 既有工单见[实施记录](docs/architecture/implementation.md)。
+架构与开发入口：[五平台架构设计书](docs/ARCHITECTURE.md) · [原版内核集成](docs/architecture/upstream-engines.md) · [OpenWrt 独立版设计](docs/architecture/openwrt.md) · [工程与代码规范](docs/architecture/coding-standards.md)。
 
 ## 发布
 
-版本号只写在 `pubspec.yaml`（`version: X.Y.Z+N`）。合入 `main` 后打 `vX.Y.Z` 标签并在 GitHub 创建 Release，附上安装包、APK 与各自的 SHA-256，步骤见[发布清单](docs/V3-RELEASE-CHECKLIST.md)。应用内更新读取最新的 Release，并按附带的校验值核对下载。
+版本号只写在 `pubspec.yaml`（`version: X.Y.Z+N`）。合入 `main` 后打 `vX.Y.Z` 标签并在 GitHub 创建 Release，附上安装包、APK 与各自的 SHA-256，步骤见[发布清单](docs/RELEASE-CHECKLIST.md)。应用内更新读取最新的 Release，并按附带的校验值核对下载。
 
 ## 许可
 

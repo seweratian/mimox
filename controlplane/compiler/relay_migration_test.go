@@ -22,7 +22,7 @@ func decodeYAML(t *testing.T, data []byte) map[string]any {
 
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "testdata", "native_first", name))
+	data, err := os.ReadFile(filepath.Join("..", "testdata", "profiles", name))
 	if err != nil {
 		t.Fatal(err)
 	}

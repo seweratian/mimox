@@ -1,5 +1,5 @@
-// Package svc is the restricted privileged service (SPEC §6.5.6, M5), on
-// Windows, Linux and macOS, that only runs a TUN in front of the user's own core.
+// Package svc is the restricted privileged service on
+// Windows, Linux and macOS that only runs a TUN in front of the user's own core.
 //
 // It never accepts a config or a path. The app sends whitelisted
 // parameters (loopback ports, a random account, per-program rules); the
@@ -31,7 +31,7 @@ import (
 // Administrators and the user who installed the service.
 const PipeName = `\\.\pipe\mimox-svc`
 
-// Programs that always go DIRECT from the TUN (anti-loop, SPEC §6.2).
+// Programs that always go DIRECT from the TUN (anti-loop).
 var selfPrograms = func() []string {
 	names := []string{"xray", "mimox", "mimox-svc", "mihomo", "mimoxd"}
 	if runtime.GOOS == "windows" {
@@ -42,7 +42,7 @@ var selfPrograms = func() []string {
 	return names
 }()
 
-// Rule is one per-program rule (SPEC §6.5.7).
+// Rule is one per-program rule.
 type Rule struct {
 	// Kind: "name" (exe name), "path" (full path), "name-wildcard",
 	// "path-wildcard".
@@ -50,8 +50,8 @@ type Rule struct {
 	Pattern string `json:"pattern"`
 	// Action: "core" (the user core's own rules), "direct", "reject".
 	Action string `json:"action"`
-	// Children: programs this one starts, and theirs, follow the same rule
-	// (SPEC §6.5.4). The service watches the process tree and adds their
+	// Children: programs this one starts, and theirs, follow the same rule.
+	// The service watches the process tree and adds their
 	// paths (Kids) after the rule.
 	Children bool `json:"children,omitempty"`
 	// Kids are filled by the service, never taken from the app.

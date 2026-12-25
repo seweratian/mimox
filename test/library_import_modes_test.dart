@@ -1,4 +1,4 @@
-// V3-R1: the node library, own nodes, subscription usage, the import menu,
+// The node library, own nodes, subscription usage, the import menu,
 // takeover chosen before connecting, and the interface mode, over a fake
 // daemon that keeps the library in memory.
 

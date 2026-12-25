@@ -12,7 +12,7 @@ import (
 // line or base64-wrapped like a subscription body. A bad line becomes a
 // warning naming its line number, without the link or its credentials, and
 // does not stop the others. Besides the subscription schemes it reads
-// anytls, WireGuard, SOCKS5 and HTTP(S) proxy links, as 1.0.x did for its
+// anytls, WireGuard, SOCKS5 and HTTP(S) proxy links, for its
 // own nodes; subscriptions keep their narrower set.
 func ParseShareLinks(text string) ([]SubscriptionNode, []string, error) {
 	text = strings.TrimSpace(strings.ToValidUTF8(strings.TrimPrefix(text, "\uFEFF"), "\uFFFD"))

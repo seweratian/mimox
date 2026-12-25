@@ -227,7 +227,7 @@ func verifyFile(path, want, sum string) error {
 }
 
 // Activate starts the host stack for d, then replays its selections. A start
-// that returns after a revocation is released at once and fails (R6).
+// that returns after a revocation is released at once and fails.
 func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (session.ActivateResult, error) {
 	if err := a.verify(d); err != nil {
 		return session.ActivateResult{}, err

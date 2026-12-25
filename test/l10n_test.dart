@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mimox/l10n/en.dart';
 import 'package:mimox/l10n/l10n.dart';
 
-/// F-SET-6: every string wrapped in tr(...) has an English entry, no entry
+/// Every string wrapped in tr(...) has an English entry, no entry
 /// is left over, and placeholders match.
 void main() {
   // Whitespace may follow `tr(` when the formatter breaks a long call.

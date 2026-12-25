@@ -1,6 +1,6 @@
 //go:build android
 
-// Command android builds libmimox_core.so for the Android app (SPEC §6.1).
+// Command android builds libmimox_core.so for the Android app.
 //
 // The JNI entry points live in jni.c and call the //export functions below.
 // Kotlin side: io.github.seweratian.mimox.core.NativeCore.

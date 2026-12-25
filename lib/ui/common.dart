@@ -6,7 +6,7 @@ import 'theme.dart';
 
 String fmtRate(int bps) => '${fmtBytes(bps)}/s';
 
-/// Null means "the subscription did not say" (F-PRO-1): never shown as 0.
+/// Null means "the subscription did not say": never shown as 0.
 String fmtBytes(int? b) {
   if (b == null) return tr('未提供');
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -150,7 +150,7 @@ class _PromptTextDialogState extends State<_PromptTextDialog> {
 Future<T?> push<T>(BuildContext context, Widget page) =>
     Navigator.push<T>(context, MaterialPageRoute(builder: (_) => page));
 
-/// Delay label + colour (F-PRX-2): -1 = timeout, null = not tested.
+/// Delay label + colour: -1 = timeout, null = not tested.
 class DelayText extends StatelessWidget {
   const DelayText(this.ms, {super.key, this.testing = false});
   final int? ms;

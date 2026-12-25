@@ -79,7 +79,7 @@ type Rule struct {
 	Children bool   `json:"children,omitempty"`
 }
 
-// SvcConn is one active flow reported by mimox-svc's "conns" command (F-PXF-5).
+// SvcConn is one active flow reported by mimox-svc's "conns" command.
 type SvcConn struct {
 	Process string    `json:"process"`
 	Path    string    `json:"path,omitempty"`

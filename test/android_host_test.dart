@@ -1,4 +1,4 @@
-// Widget & unit tests for the Android V3 client flow (V3-D3b):
+// Widget & unit tests for the Android client flow:
 // - ensureControlPlane() runs before attaching in attachOnly mode
 // - prepareVpn() granted vs declined branches
 // - Android connect/switch always sends systemProxy: true

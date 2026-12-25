@@ -1,6 +1,6 @@
 # 桌面与移动端的运行宿主
 
-本章规定第三版的目标宿主及能力放行条件。Windows、Android 以当前代码为兼容基线。macOS 和通用 Linux 的条目是设计与验收任务。Linux 无头服务器和 OpenWrt 网关共享 Go 控制面的业务用例；各自的设备权限、部署单元及恢复边界分别实现。[总设计](../ARCHITECTURE.md) · [路由器宿主](openwrt.md) · [上游内核契约](upstream-engines.md)
+本章规定各平台的宿主及能力放行条件。macOS 和通用 Linux 的条目是设计与验收任务。Linux 无头服务器和 OpenWrt 网关共享 Go 控制面的业务用例；各自的设备权限、部署单元及恢复边界分别实现。[总设计](../ARCHITECTURE.md) · [路由器宿主](openwrt.md) · [上游内核契约](upstream-engines.md)
 
 ## 1. 平台间真正能够共享的部分
 

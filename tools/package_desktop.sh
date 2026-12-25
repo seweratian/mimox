@@ -45,7 +45,7 @@ esac
 
 export CGO_ENABLED=0
 (cd controlplane && go build -mod=readonly -trimpath -ldflags '-s -w -buildid=' -o "$programs/" ./cmd/mimoxd ./cmd/mimoxctl)
-# Tags and version as in tools/build_v3_desktop.ps1.
+# Tags and version as in tools/build_desktop.ps1.
 (cd core && go build -trimpath -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp \
   -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=$(go list -m -f '{{.Version}}' github.com/metacubex/mihomo) -X github.com/seweratian/mimox/core/svc.BuildVersion=$version" \
   -o "$programs/mimox-svc" ./cmd/mimox-svc)

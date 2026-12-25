@@ -1,6 +1,6 @@
-# V3 发布与真机验收清单
+# 发布与真机验收清单
 
-本清单用于打包 V3.0.0 并记录真机签收。3.0.0 的构建号为 `3.0.0+319`。产品负责人试用 beta.19、beta.20 后于 2026-12-19 决定发布正式版；第 4 至 7 节未打钩的项当时尚未逐项签收，发布后继续补签，问题在后续版本修复。
+本清单用于打包发布 并记录真机签收。3.0.0 的构建号为 `3.0.0+319`。产品负责人试用 beta.19、beta.20 后于 2026-12-19 决定发布正式版；第 4 至 7 节未打钩的项当时尚未逐项签收，发布后继续补签，问题在后续版本修复。
 
 **3.0.0 发行范围**
 
@@ -8,7 +8,7 @@
 - **暂定，暂不发布**：macOS 桌面版。代码和 CI 作业保留，问题只记录在 [macOS 已知问题](MACOS-KNOWN-ISSUES.md)，不修复。
 - **不随 3.0.0 发行**：Linux 桌面版。代码、安装包和 CI 作业已有，真机签收（第 5b 节）之前只出测试包。Linux 无头控制面（`mimoxd`／`mimoxctl`）与 CI 端到端仍持续验证。
 
-V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/`、`lib/domain/`、`lib/m0/` 与旧页面），也移除了 `--dart-define=MIMOX_V3_DAEMON=false` 回退开关；应用只有 V3 入口。架构依据见[五平台架构设计书](ARCHITECTURE.md)、[运行时契约](architecture/runtime-contract.md)与[原版内核契约](architecture/upstream-engines.md)。
+架构依据见[五平台架构设计书](ARCHITECTURE.md)、[运行时契约](architecture/runtime-contract.md)与[原版内核契约](architecture/upstream-engines.md)。
 
 ## 1. 交付能力矩阵
 
@@ -20,7 +20,7 @@ V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/
 | Android | 正式发行（arm64-v8a、armeabi-v7a、x86_64） | Kotlin 编译与 JVM 单测（`android-kotlin`，ubuntu-latest）；控制面 android/arm64 vet（`go-controlplane`） | VpnService 授权、撤权、重建；APK 安装升级；分应用代理 | release APK 须用正式 keystore 签名（见第 2 节）；旧版 debug 签名的 APK 不能覆盖升级 |
 | Linux | 桌面版测试包与无头控制面，不随 3.0.0 发行 | 控制面 gofmt、vet、无 cgo 单测与竞态测试（`go-controlplane`，ubuntu-latest）；原版 mihomo、Xray 端到端 `TestStockEnginesE2E`、`TestSystemProxyCaptureE2E` 与双内核协议验收 `TestStockProtocols`，不允许跳过（`v3-b-e2e`）；`mimoxd`／`mimoxctl` linux/amd64、arm64 交叉编译（`go-controlplane-cross`）；core vet 与单测，WireGuard 双栈竞态测试（`go-core`，ubuntu-latest）；`.deb` 打包、安装、启动、真实 TUN、卸载（`desktop`，ubuntu-22.04） | 第 5b 节 | 无图形会话或会话总线时只提供本地代理端口 |
 | macOS | 暂定，暂不发布（Apple 芯片） | 控制面 darwin/arm64 vet（`go-controlplane`）；`mimoxd`／`mimoxctl` darwin/arm64 交叉编译（`go-controlplane-cross`）；`.dmg` 打包、安装、启动、真实 TUN、卸载（`desktop`，macos-15） | 恢复后再做第 5b 节 | 见 [macOS 已知问题](MACOS-KNOWN-ISSUES.md) |
-| 共享界面（Dart） | 随发行平台 | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `v3_daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
+| 共享界面（Dart） | 随发行平台 | `dart format` 检查、`flutter analyze`、`flutter test`，以及连真实 `mimoxd` 的 `daemon_live_test`，不允许跳过（`flutter`，ubuntu-latest） | 各平台界面走查 | — |
 | OpenWrt | 正式发行（x86_64、指定 ARM64 机型） | `packaging/openwrt/check.sh`：脚本语法、ACL JSON 与备份暂存路径校验、linux amd64／arm64 构建；私有网络命名空间内真实 nftables 规则（`openwrt-packaging`，ubuntu-latest） | 真实板卡安装、网关接管、断网冷启动、sysupgrade；远程控制配对与角色（第 6 节）；网关助手、自动重连、热插拔对账（第 7 节） | 仅 x86_64 与一款 ARM64 板为首批目标，见 [OpenWrt 独立版](architecture/openwrt.md) |
 
 上游内核只用 [`controlplane/upstream-manifest.json`](../controlplane/upstream-manifest.json) 锁定的原版：mihomo `v1.19.34`（GPL-3.0）、Xray-core `v1.260327.0`（MPL-2.0），零补丁。
@@ -36,7 +36,7 @@ V3-E2 已退役旧 Dart 业务层（`lib/app/`、`lib/core_bridge/`、`lib/data/
 开发运行：
 
 ```powershell
-powershell -File tools\build_v3_desktop.ps1 -Mihomo <mihomo.exe> -Xray <xray.exe>
+powershell -File tools\build_desktop.ps1 -Mihomo <mihomo.exe> -Xray <xray.exe>
 flutter run -d windows
 ```
 
@@ -44,7 +44,7 @@ flutter run -d windows
 
 ```powershell
 flutter build windows --release
-powershell -File tools\build_v3_desktop.ps1 -OutDir build\windows\x64\runner\Release -BuildSvc -Mihomo <mihomo.exe> -Xray <xray.exe> -VerifyChecksums
+powershell -File tools\build_desktop.ps1 -OutDir build\windows\x64\runner\Release -BuildSvc -Mihomo <mihomo.exe> -Xray <xray.exe> -VerifyChecksums
 powershell -File tools\build_installer.ps1
 ```
 
@@ -55,7 +55,7 @@ powershell -File tools\build_installer.ps1
 APK 内每个 ABI 含三个库，分三步构建，ABI 列表三步一致。本地或 Beta 单机型快测三步都传 `-Abis arm64-v8a`；开发用 debug APK 第 3 步不加 `-Release`：
 
 ```powershell
-pwsh tools/build_v3_android.ps1 -Abis arm64-v8a
+pwsh tools/build_android.ps1 -Abis arm64-v8a
 ```
 
 正式 release APK 先准备签名。首次发版生成 keystore，并与口令一起离线备份；丢失后已安装用户无法覆盖升级：
@@ -86,10 +86,10 @@ keytool -genkeypair -v -keystore mimox-release.jks -keyalg RSA -keysize 4096 -va
 3. 控制面 `libmimox_controlplane.so`，并打包正式签名的 APK：
 
    ```powershell
-   pwsh tools/build_v3_android.ps1 -Abis arm64-v8a,armeabi-v7a,x86_64 -Release
+   pwsh tools/build_android.ps1 -Abis arm64-v8a,armeabi-v7a,x86_64 -Release
    ```
 
-第 3 步校验 `app-release.apk` 中每个 ABI 的 `libmimox_core.so`、`libmimox_controlplane.so`、`libxray.so`（三 ABI 共 9 个 `.so`，缺一个即失败），并打印体积与 SHA-256。Gradle 在 release 打包任务（`assembleRelease`、`bundleRelease`、`packageRelease` 等）开始前检查：缺 `build/v3/android/jniLibs`、缺签名凭据或 keystore 文件不存在时直接失败，不会回退 debug 签名。debug 构建与单测不受影响。
+第 3 步校验 `app-release.apk` 中每个 ABI 的 `libmimox_core.so`、`libmimox_controlplane.so`、`libxray.so`（三 ABI 共 9 个 `.so`，缺一个即失败），并打印体积与 SHA-256。Gradle 在 release 打包任务（`assembleRelease`、`bundleRelease`、`packageRelease` 等）开始前检查：缺 `build/daemon/android/jniLibs`、缺签名凭据或 keystore 文件不存在时直接失败，不会回退 debug 签名。debug 构建与单测不受影响。
 
 改动 JNI 签名后须重编所有 ABI 的 `libmimox_controlplane.so`，避免旧库被打进 APK。
 
@@ -127,11 +127,11 @@ mimoxctl remote pair --role operator --name "test phone"
 
 ## 3. 升级与回退
 
-- **`mimox-svc` 必须升级到 v6。** V3 遇到其他版本一律报 `ProtocolMismatch`，不启动 TUN 或进程代理。安装新版后在概览页确认“服务状态：已连接（协议 v6）”。
-- **升级前的运行。** 旧回执没有 `run_id`；升级时若 TUN 正在运行，V3 报 `OwnershipUnverified`，且不会停止它。先在旧版里断开，或在升级后手动停一次服务。
+- **`mimox-svc` 必须升级到 v6。** MimoX 遇到其他版本一律报 `ProtocolMismatch`，不启动 TUN 或进程代理。安装新版后在概览页确认“服务状态：已连接（协议 v6）”。
+- **升级前的运行。** 旧回执没有 `run_id`；升级时若 TUN 正在运行，MimoX 报 `OwnershipUnverified`，且不会停止它。先在旧版里断开，或在升级后手动停一次服务。
 - **应急回退。** 源码已不含旧 UI，回退只能安装上一版（1.0.x）安装包或 APK。v6 服务拒绝不带 `expected_run_id` 的命令，而旧 UI 不发这个字段：回退后只能用系统代理；需要 TUN 或进程代理时，必须同时重装旧版 `mimox-svc`。
 - **Android 签名切换。** 1.0.x 用 debug 签名，3.0.0 起用正式 keystore，签名不同无法覆盖安装：首次升级须先卸载旧版（应用数据随之清除，先在旧版导出备份）。此后的版本用同一 keystore 覆盖升级。
-- **资料。** V3 使用独立的 `<应用数据>/v3`。首次启动不探测旧数据库，用户可主动导入资料或恢复备份。
+- **资料。** MimoX 使用独立的 `<应用数据>/v3`。首次启动不探测旧数据库，用户可主动导入资料或恢复备份。
 
 ## 4. Windows 真机签收
 
@@ -146,7 +146,7 @@ mimoxctl remote pair --role operator --name "test phone"
 - [ ] 系统代理：开启后浏览器生效；退出后恢复原值（含之前已有的 PAC／手动代理）
 - [ ] 异常退出：结束 `mimox.exe` 后重新启动，系统代理与进程状态被正确对账
 - [ ] `mimox-svc` v6 安装；TUN 开启与关闭；进程代理（NDIS）开启与关闭
-- [ ] 其他客户端占用 `mimox-svc` 时，V3 报外部接管且不停止它
+- [ ] 其他客户端占用 `mimox-svc` 时，MimoX 报外部接管且不停止它
 - [ ] 托盘：关闭到托盘、托盘菜单切换、退出时释放全部资源
 - [ ] `mimox://` 链接导入；安装器接管 `clash://` 前备份其他客户端的注册，卸载时还原；应用启动时自行补注册，但不抢占其他客户端的 `clash://`
 - [ ] 全新安装不扫描旧数据库，也不显示迁移提示。验证本地加密备份和 WebDAV 恢复。
@@ -159,7 +159,7 @@ mimoxctl remote pair --role operator --name "test phone"
 记录机型、Android 版本、APK 版本与 SHA-256：________
 
 - [ ] 安装、首次 VPN 授权、连接
-- [ ] 系统撤权（另一 VPN 应用接管）：V3 停止且不自行恢复
+- [ ] 系统撤权（另一 VPN 应用接管）：MimoX 停止且不自行恢复
 - [ ] 重新授权后连接
 - [ ] 网络切换（Wi-Fi ↔ 移动数据）后流量恢复
 - [ ] 分应用代理：允许名单与排除名单
@@ -244,7 +244,7 @@ macOS 为暂定平台，其中的 macOS 项等恢复后再签收。
    - `SHA256SUMS.txt` 与日志中每个 `go version -m` 的提交、`-trimpath` 一致。
 4. 用 `upstream-manifest.pinned.json` 替换 `controlplane/upstream-manifest.json`，单独提交（例如 `chore: pin upstream engine sha256`），经评审合入 `main`。
 5. 对合入后的 `main` 再运行一次 `Build upstream engines`，`require_pinned` 选 `true`。这次独立重建必须全部 `matches manifest`：任一平台为空或不一致，工作流都失败，就不能发版。
-6. 取本次产物的 `windows-amd64` 二进制（上传会丢失可执行位，Linux／macOS 使用前需 `chmod +x`），按第 2 节以 `-VerifyChecksums` 运行 `tools\build_v3_desktop.ps1`；空的或不一致的 `sha256` 都会让脚本拒绝。
+6. 取本次产物的 `windows-amd64` 二进制（上传会丢失可执行位，Linux／macOS 使用前需 `chmod +x`），按第 2 节以 `-VerifyChecksums` 运行 `tools\build_desktop.ps1`；空的或不一致的 `sha256` 都会让脚本拒绝。
 7. 经评审合入 `main`（不直接提交 `main`）。
 8. 在合入后的 `main` 提交上打标签并推送：
 

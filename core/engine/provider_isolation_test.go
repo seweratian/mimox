@@ -190,7 +190,7 @@ func matches(host string) bool {
 	return false
 }
 
-// P1 audit: deployment after deployment of the same profile. Deployment A
+// Deployment after deployment of the same profile. Deployment A
 // finishes a download late, after B of the same profile took over and
 // refreshed both providers. B's running providers and its cache keep B's
 // data, and an offline start of the profile afterwards reads B's data.

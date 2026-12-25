@@ -308,7 +308,7 @@ func TestRuntimeSourceDecidesByTheProvidersThatHoldTheName(t *testing.T) {
 	}
 }
 
-// P1-01: a runtime choice keeps its provider through a replay and through
+// A runtime choice keeps its provider through a replay and through
 // the wait for a provider, so a late provider that also holds the name
 // makes it ambiguous and a provider that lost it makes it missing; it is
 // never set by name alone.
@@ -368,7 +368,7 @@ func TestRuntimeChoiceKeepsItsProviderThroughTheProviderWait(t *testing.T) {
 	}
 }
 
-// P2-01: a group is set after the chosen groups it holds, so a Fallback
+// A group is set after the chosen groups it holds, so a Fallback
 // pinned on an inner group pins it once that group runs its choice.
 func TestReplaySetsInnerGroupsFirst(t *testing.T) {
 	c := &replayController{groups: map[string]session.ObservedGroup{

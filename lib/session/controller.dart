@@ -1,4 +1,4 @@
-// Read-only projection of mimoxd for the V3 workbench, plus the user's
+// Read-only projection of mimoxd for the pages, plus the user's
 // commands. Every write goes through the daemon; nothing is decided here.
 
 import 'dart:async';
@@ -38,7 +38,7 @@ class AppController extends ChangeNotifier {
   late final editor = CatalogEditor(this);
   late final telemetry = SessionTelemetry(this, telemetryEvery);
 
-  /// Optional Android V3 host bridge (`mimox/app`). Null on desktop.
+  /// Optional Android host bridge (`mimox/app`). Null on desktop.
   final HostBridge? hostBridge;
 
   /// When true (Android VPN mode), connect/switch always sends
@@ -598,7 +598,7 @@ class AppController extends ChangeNotifier {
   });
 
   /// Starts [profileId], or switches to it when a deployment is live.
-  /// On Android V3 ([hostBridge] set), requests VPN consent first and aborts
+  /// On Android ([hostBridge] set), requests VPN consent first and aborts
   /// without submitting when declined; [captureIsVpn] pins `systemProxy`
   /// to `true`.
   Future<void> connect(String profileId, {bool? capture, String? privileged}) =>
@@ -830,7 +830,7 @@ class AppController extends ChangeNotifier {
 
   /// Makes [member], which may sit in a nested group of [group], the exit of
   /// [group] on the running engine: the daemon switches every group on the
-  /// shortest path down to it, as the 1.0.15 globe did.
+  /// shortest path down to it.
   Future<void> selectThrough(String group, String member) => run(() async {
     if (!serving) return;
     await _submitCommand(

@@ -1,4 +1,4 @@
-// V3-UI1: the restored 1.0.x shell, themes and home views over a fake
+// The shell, themes and home views over a fake
 // daemon.
 
 import 'dart:io';
@@ -372,7 +372,7 @@ void main() {
   });
 
   testWidgets('the home view is saved and read back', (tester) async {
-    // A first run (no ui.mode yet) opens on the globe, as 1.0.x did.
+    // A first run (no ui.mode yet) opens on the globe.
     final prefs = await UiPrefs.load();
     expect(prefs.homeView, HomeView.earth);
     expect(prefs.space, isTrue);
@@ -475,7 +475,7 @@ void main() {
   }
 
   for (final size in const [Size(1280, 800), Size(390, 844)]) {
-    testWidgets('the four inner pages draw the 1.0.x cards at $size', (
+    testWidgets('the four inner pages draw their cards at $size', (
       tester,
     ) async {
       final (_, c) = await serving(tester, size);

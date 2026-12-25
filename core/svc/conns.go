@@ -10,7 +10,7 @@ import (
 )
 
 // Conn is one connection through the service's TUN, with the program that
-// made it (F-PXF-5): the user core only sees the service as its client, so
+// made it: the user core only sees the service as its client, so
 // the program is known here.
 type Conn struct {
 	Process string    `json:"process"`

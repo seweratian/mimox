@@ -18,7 +18,7 @@ Future<RegResult> runRegistry(List<String> args) async {
 }
 
 /// Keeps `HKCU\Software\Classes\mimox` and `...\clash` pointing at this
-/// app, under the rules the old app and mimox-setup follow:
+/// app, under the rules mimox-setup follows:
 ///
 /// * mimox:// always names the running mimox.exe;
 /// * clash:// is written only when nothing handles it yet or an (older)

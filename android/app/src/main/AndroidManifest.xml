@@ -86,7 +86,7 @@
             </intent-filter>
         </activity>
 
-        <!-- mihomo runs here, isolated from the UI process (SPEC §6.1). -->
+        <!-- mihomo runs here, isolated from the UI process. -->
         <service
             android:name=".core.CoreVpnService"
             android:process=":core"

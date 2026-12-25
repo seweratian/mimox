@@ -144,7 +144,7 @@ func TestUpstreamManifestMatchesCI(t *testing.T) {
 // The release build of the engines reads everything from the manifest: a
 // version, commit or Go release written into the workflow would let the
 // two drift. Pinned hashes are enforced by the workflow and by
-// tools/build_v3_desktop.ps1 -VerifyChecksums.
+// tools/build_desktop.ps1 -VerifyChecksums.
 func TestUpstreamEngineWorkflowBuildsFromTheManifest(t *testing.T) {
 	m := readUpstreamManifest(t)
 	for name, e := range m.Engines {
@@ -213,11 +213,11 @@ func TestUpstreamEngineWorkflowBuildsFromTheManifest(t *testing.T) {
 		}
 	}
 
-	script, err := os.ReadFile("../tools/build_v3_desktop.ps1")
+	script, err := os.ReadFile("../tools/build_desktop.ps1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(script), "if (($pin -and $pin -ne $hash) -or ($VerifyChecksums -and -not $pin)) { $bad += $artifact.file }") {
-		t.Error("build_v3_desktop.ps1 no longer refuses a mismatching pin, or an empty one under -VerifyChecksums")
+		t.Error("build_desktop.ps1 no longer refuses a mismatching pin, or an empty one under -VerifyChecksums")
 	}
 }

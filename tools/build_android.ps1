@@ -1,15 +1,15 @@
-# Builds libmimox_controlplane.so and packages the Android V3 APK. The build
-# passes -PmimoxV3ControlPlane=true so a missing control plane library fails
+# Builds libmimox_controlplane.so and packages the Android APK. The build
+# passes -PmimoxControlPlane=true so a missing control plane library fails
 # loudly.
 #
 # Usage:
-#   pwsh tools/build_v3_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-Version dev] [-SkipApk] [-Release]
+#   pwsh tools/build_android.ps1 [-Abis arm64-v8a] [-NdkDir <path>] [-MinSdk 26] [-Version dev] [-SkipApk] [-Release]
 #
 # -Release builds app-release.apk and individual ARM APKs for exactly the requested ABIs, signed with
 # the keystore from android/key.properties or the MIMOX_KEYSTORE_* variables
 # (see android/key.properties.example); Gradle refuses without them.
 #
-# Gradle packages build/v3/android/jniLibs automatically when it exists; plain
+# Gradle packages build/daemon/android/jniLibs automatically when it exists; plain
 # builds without it (CI's compileDebugKotlin / testDebugUnitTest) still pass.
 [CmdletBinding()]
 param(
@@ -27,7 +27,7 @@ Set-StrictMode -Version Latest
 
 $root = Split-Path $PSScriptRoot -Parent
 $controlPlaneBuild = Join-Path $root 'controlplane/build_android.ps1'
-$v3JniLibs = Join-Path $root 'build/v3/android/jniLibs'
+$jniLibs = Join-Path $root 'build/daemon/android/jniLibs'
 $mainJniLibs = Join-Path $root 'android/app/src/main/jniLibs'
 
 # 1. Verify legacy native libraries exist for every requested ABI so we never
@@ -49,12 +49,12 @@ if ($missing.Count -gt 0) {
     exit 1
 }
 
-# 2. Build libmimox_controlplane.so into build/v3/android/jniLibs/<abi>.
+# 2. Build libmimox_controlplane.so into build/daemon/android/jniLibs/<abi>.
 Write-Host "==> Building libmimox_controlplane.so for: $($Abis -join ', ')"
 $buildArgs = @{
     Abis    = $Abis
     MinSdk  = $MinSdk
-    OutDir  = $v3JniLibs
+    OutDir  = $jniLibs
     Version = $Version
 }
 if ($NdkDir) {
@@ -63,18 +63,18 @@ if ($NdkDir) {
 & $controlPlaneBuild @buildArgs
 
 foreach ($abi in $Abis) {
-    $cpLib = Join-Path (Join-Path $v3JniLibs $abi) 'libmimox_controlplane.so'
+    $cpLib = Join-Path (Join-Path $jniLibs $abi) 'libmimox_controlplane.so'
     if (-not (Test-Path -LiteralPath $cpLib -PathType Leaf)) {
         throw "Expected control plane library was not produced: $cpLib"
     }
 }
 
 if ($SkipApk) {
-    Write-Host "==> -SkipApk specified; control plane libraries ready under $v3JniLibs"
+    Write-Host "==> -SkipApk specified; control plane libraries ready under $jniLibs"
     exit 0
 }
 
-# 3. Package the V3 APK; mimoxV3ControlPlane=true makes the libraries mandatory.
+# 3. Package the APK; mimoxControlPlane=true makes the libraries mandatory.
 $mode = if ($Release) { 'release' } else { 'debug' }
 $flutterArgs = @('build', 'apk', "--$mode")
 if ($Release) {
@@ -86,18 +86,18 @@ if ($Release) {
 }
 $split = $Release -and $Abis.Count -gt 1
 if ($split) { $flutterArgs += '--split-per-abi' }
-$savedGradleProp = [Environment]::GetEnvironmentVariable('ORG_GRADLE_PROJECT_mimoxV3ControlPlane')
+$savedGradleProp = [Environment]::GetEnvironmentVariable('ORG_GRADLE_PROJECT_mimoxControlPlane')
 Push-Location -LiteralPath $root
 try {
-    $env:ORG_GRADLE_PROJECT_mimoxV3ControlPlane = 'true'
-    Write-Host "==> Packaging V3 $mode APK (-PmimoxV3ControlPlane=true): flutter $($flutterArgs -join ' ')"
+    $env:ORG_GRADLE_PROJECT_mimoxControlPlane = 'true'
+    Write-Host "==> Packaging $mode APK (-PmimoxControlPlane=true): flutter $($flutterArgs -join ' ')"
     & flutter @flutterArgs
     if ($LASTEXITCODE -ne 0) {
         throw "flutter build apk failed with exit code $LASTEXITCODE"
     }
 }
 finally {
-    [Environment]::SetEnvironmentVariable('ORG_GRADLE_PROJECT_mimoxV3ControlPlane', $savedGradleProp)
+    [Environment]::SetEnvironmentVariable('ORG_GRADLE_PROJECT_mimoxControlPlane', $savedGradleProp)
     Pop-Location
 }
 
@@ -146,7 +146,7 @@ finally {
     $zip.Dispose()
 }
 
-Write-Host "==> Built V3 $mode APK: $apk ($((Get-Item -LiteralPath $apk).Length) bytes)"
+Write-Host "==> Built $mode APK: $apk ($((Get-Item -LiteralPath $apk).Length) bytes)"
 Write-Host "    sha256 $((Get-FileHash -Algorithm SHA256 -LiteralPath $apk).Hash.ToLowerInvariant())"
 Write-Host "    Verified libmimox_core.so, libmimox_controlplane.so and libxray.so for: $($Abis -join ', ')"
 Write-Host "Install on device: adb install -r `"$apk`""

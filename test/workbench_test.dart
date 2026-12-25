@@ -1,4 +1,4 @@
-// Widget tests for the V3 workbench over an in-memory daemon.
+// Widget tests for the app over an in-memory daemon.
 
 import 'dart:io';
 
@@ -265,7 +265,7 @@ void main() {
     }
   });
 
-  // V3-D3a: Android attaches only; it never reports a missing mimoxd binary.
+  // Android attaches only; it never reports a missing mimoxd binary.
   testWidgets('the attach-only app explains readiness and offers a retry', (
     tester,
   ) async {

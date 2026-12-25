@@ -18,7 +18,7 @@ type Proc struct {
 	Path    string
 }
 
-// procKey identifies one process instance (SPEC §6.5.4: PID + creation time).
+// procKey identifies one process instance (PID + creation time).
 type procKey struct {
 	pid     uint32
 	created int64

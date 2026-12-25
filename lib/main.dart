@@ -5,7 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
 
-/// MimoX is the V3 workbench over mimoxd. On Android it attaches to the
+/// MimoX is a thin UI over mimoxd. On Android it attaches to the
 /// control plane its :core process serves.
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();

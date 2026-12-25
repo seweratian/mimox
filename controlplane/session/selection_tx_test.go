@@ -374,7 +374,7 @@ func TestAnUnsettledPendingChoiceStillDecidesTheStart(t *testing.T) {
 	}
 }
 
-// T18: entries written by the Phase 3 draft still decode. A delete settles
+// Entries in the draft format of the journal still decode. A delete settles
 // as a delete; a choice without a member to store is dropped, never written
 // as a delete.
 func TestPendingEntriesOfTheDraftJournal(t *testing.T) {
@@ -504,7 +504,7 @@ func TestConfirmRejectsPinOutsideMembers(t *testing.T) {
 	}
 }
 
-// P1-02: a path choice of a group with a pending choice is saved even when
+// A path choice of a group with a pending choice is saved even when
 // the engine already shows it, so the older pending choice never replaces
 // it in the catalog or at a restart.
 func TestAPathChoiceTheEngineShowsStillSettlesThePendingOne(t *testing.T) {
@@ -524,7 +524,7 @@ func TestAPathChoiceTheEngineShowsStillSettlesThePendingOne(t *testing.T) {
 	}
 }
 
-// P1-01: a runtime proxy chosen while the catalog cannot save it is
+// A runtime proxy chosen while the catalog cannot save it is
 // journaled as a runtime proxy with its one provider, or with none when two
 // hold the name, and a restart from that journal replays it that way, so
 // the replay checks its provider as it would for a saved choice.

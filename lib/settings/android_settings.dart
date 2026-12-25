@@ -1,4 +1,4 @@
-// 设置 → Android: the V3 VPN options v2rayNG / NekoBox have, the quick
+// 设置 → Android: the VPN options v2rayNG / NekoBox have, the quick
 // settings tiles with a guide per phone maker, the notification card,
 // connect, light mode, background UI sleep and the dynamic accent. Shown
 // only on Android and only for this device, never for a router.
