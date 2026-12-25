@@ -436,6 +436,38 @@ func (c Controller) TrafficSample(ctx context.Context) (session.TrafficSnapshot,
 	}
 }
 
+const memoryTimeout = 4 * time.Second
+
+// Memory reads the second frame of /memory, one a second: mihomo always
+// sends zero first.
+func (c Controller) Memory(ctx context.Context) (session.Counter, error) {
+	ctx, cancel := context.WithTimeout(ctx, memoryTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/memory", nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.secret)
+	res, err := c.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return 0, StatusError(res.StatusCode)
+	}
+	var frame struct {
+		InUse int64 `json:"inuse"`
+	}
+	frames := json.NewDecoder(io.LimitReader(res.Body, 64<<10))
+	for range 2 {
+		if err := frames.Decode(&frame); err != nil {
+			return 0, fmt.Errorf("read mihomo memory: %w", err)
+		}
+	}
+	return clampCounter(frame.InUse), nil
+}
+
 // ProxyGroups lists the controller's groups sorted by name.
 func (c Controller) ProxyGroups(ctx context.Context) ([]session.ProxyGroup, error) {
 	all, err := c.proxies(ctx)

@@ -182,6 +182,19 @@ func (a *Adapter) Traffic(ctx context.Context, deploymentID string) (session.Tra
 	return snap, err
 }
 
+// Memory returns what deploymentID's mihomo process holds.
+func (a *Adapter) Memory(ctx context.Context, deploymentID string) (session.MemorySnapshot, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return session.MemorySnapshot{}, err
+	}
+	inUse, err := shared.TCPController(r.deploy).Memory(ctx)
+	if a.active() != r || !r.primary.running() {
+		return session.MemorySnapshot{}, session.ErrDeploymentChanged
+	}
+	return session.MemorySnapshot{DeploymentID: deploymentID, InUse: inUse}, err
+}
+
 func (a *Adapter) runtimeRun(deploymentID string) (*run, error) {
 	r := a.active()
 	if r == nil || r.deploy.ID != deploymentID || !r.primary.running() ||

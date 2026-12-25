@@ -117,6 +117,19 @@
             </intent-filter>
         </receiver>
 
+        <!-- Home screen widget: the state, the node, connect / disconnect. -->
+        <receiver
+            android:name=".core.MimoWidget"
+            android:process=":core"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+
         <!-- Quick settings tile: connect / disconnect from the notification shade. -->
         <service
             android:name=".core.CoreTileService"

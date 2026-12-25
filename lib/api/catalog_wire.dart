@@ -10,6 +10,7 @@ class Profile {
     this.infoDownload,
     this.infoTotal,
     this.infoExpire,
+    this.webPage,
     this.lastUpdatedAt,
     this.lastError = '',
     this.primaryGroup,
@@ -24,6 +25,7 @@ class Profile {
       infoDownload = _optInt(j['infoDownload'], 'infoDownload'),
       infoTotal = _optInt(j['infoTotal'], 'infoTotal'),
       infoExpire = _optInt(j['infoExpire'], 'infoExpire'),
+      webPage = j['webPage'] as String?,
       lastUpdatedAt = _optInt(j['lastUpdatedAt'], 'lastUpdatedAt'),
       lastError = _string(j['lastError']),
       primaryGroup =
@@ -46,6 +48,9 @@ class Profile {
   /// The provider's usage in bytes and expiry in Unix seconds (0 = never),
   /// from the subscription's `Subscription-Userinfo`.
   final int? infoUpload, infoDownload, infoTotal, infoExpire;
+
+  /// The provider's website.
+  final String? webPage;
 
   /// Unix milliseconds of the last successful update.
   final int? lastUpdatedAt;
@@ -312,13 +317,21 @@ class ImportPreview {
         for (final n in _list(j['nodes']))
           ImportPreviewNode.fromJson(_object(n, 'node')),
       ],
-      failed = _list(j['failed']).whereType<String>().toList();
+      failed = _list(j['failed']).whereType<String>().toList(),
+      ignored = _list(j['ignored']).whereType<String>().toList();
 
   /// The daemon refused the text as a whole.
-  ImportPreview.refused(String reason) : nodes = const [], failed = [reason];
+  ImportPreview.refused(String reason)
+    : nodes = const [],
+      failed = [reason],
+      ignored = const [];
 
   final List<ImportPreviewNode> nodes;
   final List<String> failed;
+
+  /// What else the text configures and an import of nodes leaves out:
+  /// `routing`, `dns`, `freedom (direct)`…
+  final List<String> ignored;
 }
 
 class ImportPreviewNode {

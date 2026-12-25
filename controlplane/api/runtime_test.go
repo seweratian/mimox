@@ -110,6 +110,11 @@ type inspectorStub struct {
 	closeOne  func(context.Context, string, string) error
 	closeAll  func(context.Context, string) error
 	trafficFn func(context.Context, string) (session.TrafficSnapshot, error)
+	memoryFn  func(context.Context, string) (session.MemorySnapshot, error)
+}
+
+func (s inspectorStub) Memory(ctx context.Context, id string) (session.MemorySnapshot, error) {
+	return s.memoryFn(ctx, id)
 }
 
 func (s inspectorStub) Connections(ctx context.Context, id string) (session.ConnectionsSnapshot, error) {
@@ -155,6 +160,9 @@ func TestRuntimeConnectionsAndTrafficRoutes(t *testing.T) {
 		trafficFn: func(_ context.Context, id string) (session.TrafficSnapshot, error) {
 			return session.TrafficSnapshot{DeploymentID: id, Up: 1024, Down: 2048}, nil
 		},
+		memoryFn: func(_ context.Context, id string) (session.MemorySnapshot, error) {
+			return session.MemorySnapshot{DeploymentID: id, InUse: 64 << 20}, nil
+		},
 	}
 
 	var reject Error
@@ -188,6 +196,24 @@ func TestRuntimeConnectionsAndTrafficRoutes(t *testing.T) {
 		t.Fatalf("unexpected traffic snapshot: %+v", traffic)
 	}
 
+	var memory session.MemorySnapshot
+	call(t, srv, http.MethodGet, "/v1/session/memory", nil, http.StatusOK, &memory)
+	if memory.DeploymentID != ready.Active.ID || memory.InUse != 64<<20 {
+		t.Fatalf("unexpected memory snapshot: %+v", memory)
+	}
+
+	// Reading the days counts what the session has transferred so far, once.
+	for range 2 {
+		var days struct {
+			Today string       `json:"today"`
+			Days  []dayTraffic `json:"days"`
+		}
+		call(t, srv, http.MethodGet, "/v1/traffic/days", nil, http.StatusOK, &days)
+		if want := (dayTraffic{days.Today, 100, 200}); len(days.Days) != 1 || days.Days[0] != want {
+			t.Fatalf("daily traffic = %+v, want %+v", days, want)
+		}
+	}
+
 	for _, bad := range []string{"/v1/session/connections/", "/v1/session/connections/..", "/v1/session/connections/a%2Fb"} {
 		call(t, srv, http.MethodDelete, bad, nil, http.StatusBadRequest, &reject)
 		if reject.Code != "InvalidRequest" {
@@ -216,7 +242,7 @@ func TestRuntimeConnectionsAndTrafficRoutes(t *testing.T) {
 	for _, op := range hello.Operations {
 		ops[op] = true
 	}
-	for _, want := range []string{"session.connections", "session.closeConnection", "session.traffic"} {
+	for _, want := range []string{"session.connections", "session.closeConnection", "session.traffic", "session.memory", "traffic.days"} {
 		if !ops[want] {
 			t.Errorf("hello missing operation %q", want)
 		}

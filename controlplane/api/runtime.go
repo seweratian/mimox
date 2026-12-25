@@ -32,6 +32,7 @@ type RuntimeInspector interface {
 	CloseConnection(context.Context, string, string) error
 	CloseAllConnections(context.Context, string) error
 	Traffic(context.Context, string) (session.TrafficSnapshot, error)
+	Memory(context.Context, string) (session.MemorySnapshot, error)
 }
 
 // PrivilegedConnectionsReader returns per-application flows captured by a
@@ -344,6 +345,18 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap.DeploymentID = active.Active.ID
+	respond(w, http.StatusOK, snap)
+}
+
+func (s *Server) memory(w http.ResponseWriter, r *http.Request) {
+	active, inspector, ok := s.runtimeInspector(w, r)
+	if !ok {
+		return
+	}
+	snap, err := inspector.Memory(r.Context(), active.Active.ID)
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
 	respond(w, http.StatusOK, snap)
 }
 

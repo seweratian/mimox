@@ -241,8 +241,8 @@ func TestLibraryCannotBeDeleted(t *testing.T) {
 func TestProfilesListCarriesUsageExpiryAndNodeCount(t *testing.T) {
 	s, store := testAPI(t)
 	err := store.Write(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), `INSERT INTO profiles(id,kind,name,url,info_upload,info_download,info_total,info_expire,last_updated_at,last_error)
-            VALUES(9007199254740993,'subscription','Airport','https://example.invalid/s',1024,2048,9007199254740995,1893456000,1700000000000,'FetchFailed')`); err != nil {
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO profiles(id,kind,name,url,info_upload,info_download,info_total,info_expire,web_page_url,last_updated_at,last_error)
+            VALUES(9007199254740993,'subscription','Airport','https://example.invalid/s',1024,2048,9007199254740995,1893456000,'https://panel.invalid',1700000000000,'FetchFailed')`); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO nodes(owner_profile,source,type,upstream_name,fp_full,fp_core)
@@ -255,7 +255,7 @@ func TestProfilesListCarriesUsageExpiryAndNodeCount(t *testing.T) {
 	raw := call(t, s, http.MethodGet, "/v1/profiles", nil, http.StatusOK, nil)
 	for _, text := range []string{`"id":"9007199254740993"`, `"kind":"subscription"`, `"nodeCount":"2"`, `"infoUpload":"1024"`,
 		`"infoDownload":"2048"`, `"infoTotal":"9007199254740995"`, `"infoExpire":"1893456000"`, `"lastUpdatedAt":"1700000000000"`,
-		`"lastError":"FetchFailed"`, `"soloNode":null`} {
+		`"webPage":"https://panel.invalid"`, `"lastError":"FetchFailed"`, `"soloNode":null`} {
 		if !bytes.Contains(raw, []byte(text)) {
 			t.Fatalf("profile list lacks %s: %s", text, raw)
 		}
@@ -279,8 +279,31 @@ func TestHelloListsLibraryOperations(t *testing.T) {
 }
 
 type importPreview struct {
-	Nodes  []importPreviewNode `json:"nodes"`
-	Failed []string            `json:"failed"`
+	Nodes   []importPreviewNode `json:"nodes"`
+	Failed  []string            `json:"failed"`
+	Ignored []string            `json:"ignored"`
+}
+
+func TestImportPreviewListsWhatAConfigLoses(t *testing.T) {
+	s, _ := testAPI(t)
+	for name, c := range map[string]struct {
+		content string
+		want    []string
+	}{
+		"xray": {`{"routing":{"rules":[]},"dns":{},"outbounds":[
+			{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole"},
+			{"protocol":"socks","tag":"P","settings":{"servers":[{"address":"p.invalid","port":1080}]}}]}`,
+			[]string{"dns", "freedom (direct)", "blackhole", "routing"}},
+		"sing-box": {`{"route":{},"outbounds":[{"type":"direct","tag":"direct"},{"type":"socks","tag":"P","server":"p.invalid","server_port":1080}]}`,
+			[]string{"direct", "route"}},
+		"links": {"ss://aes-128-gcm:synthetic@own.invalid:8388#Own", nil},
+	} {
+		var p importPreview
+		call(t, s, http.MethodPost, "/v1/library/preview", map[string]any{"content": c.content}, http.StatusOK, &p)
+		if len(p.Nodes) != 1 || !slices.Equal(p.Ignored, c.want) {
+			t.Errorf("%s: %d nodes, ignored %q, want %q", name, len(p.Nodes), p.Ignored, c.want)
+		}
+	}
 }
 
 func TestImportPreviewNamesNewDuplicateAndFailedItems(t *testing.T) {

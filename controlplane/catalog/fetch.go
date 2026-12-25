@@ -28,6 +28,8 @@ type FetchResult struct {
 	FileName                        *string
 	IntervalMinutes                 *int64
 	Upload, Download, Total, Expire *int64
+	// WebPage is the provider's own website.
+	WebPage *string
 }
 
 // Fetcher downloads one subscription without using a catalog transaction.
@@ -115,6 +117,11 @@ func (f HTTPFetcher) Fetch(ctx context.Context, r FetchRequest) (FetchResult, er
 	if hours, err := strconv.ParseInt(strings.TrimSpace(response.Header.Get("Profile-Update-Interval")), 10, 64); err == nil && hours > 0 && hours <= (1<<63-1)/60 {
 		v := hours * 60
 		out.IntervalMinutes = &v
+	}
+	if page, err := url.Parse(strings.TrimSpace(response.Header.Get("Profile-Web-Page-Url"))); err == nil &&
+		(page.Scheme == "http" || page.Scheme == "https") && page.Hostname() != "" {
+		v := page.String()
+		out.WebPage = &v
 	}
 	for _, part := range strings.Split(response.Header.Get("Subscription-Userinfo"), ";") {
 		key, raw, ok := strings.Cut(part, "=")

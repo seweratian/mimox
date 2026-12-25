@@ -254,6 +254,20 @@ void main() {
     expect(api.imports, hasLength(1));
   });
 
+  testWidgets('what a config loses in the import is listed', (t) async {
+    final api = _Api();
+    api.previewed = {
+      ...api.previewed,
+      'ignored': ['dns', 'freedom (direct)'],
+    };
+    final c = await _start(api);
+    await _import(t, c);
+    expect(
+      find.text(tr('只导入节点，配置里的这些内容不会导入：{0}', ['dns、freedom (direct)'])),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('with the library in use the nodes join it by default', (
     t,
   ) async {

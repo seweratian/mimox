@@ -165,7 +165,7 @@ class CoreVpnService : VpnService() {
         override fun onStateChanged(running: Boolean) {
             if (!running) activeNode = null
             current = if (running) State.RUNNING else State.IDLE
-            refreshTiles(this@CoreVpnService)
+            refreshControls(this@CoreVpnService)
         }
     }
 
@@ -392,7 +392,7 @@ class CoreVpnService : VpnService() {
         }
         connecting = true
         current = State.STARTING
-        refreshTiles(this)
+        refreshControls(this)
         // Consent is held: the grant takes its epoch now, in event order with onRevoke.
         val epoch = getOrCreateHost().onGranted()
         worker.execute {
@@ -414,7 +414,7 @@ class CoreVpnService : VpnService() {
         if (error == null || hostInstance?.isActive() == true || hostInstance?.gate?.isDestroyed == true) return
         Log.w(TAG, "connect: $error")
         current = State.IDLE
-        refreshTiles(this)
+        refreshControls(this)
         card.dropForeground()
         if (!card.showIdle(error)) card.clear()
     }
@@ -443,7 +443,7 @@ class CoreVpnService : VpnService() {
             main.post {
                 if (!fence.destroyed && coreRunning()) {
                     card.update()
-                    refreshTiles(this)
+                    refreshControls(this)
                 }
             }
         }
@@ -456,13 +456,22 @@ class CoreVpnService : VpnService() {
         /** The release of the last destroyed instance. Main thread only. */
         private var lastRelease: Future<*>? = null
 
-        /** Read by the tiles (same :core process). */
+        /** Read by the tiles and the widget (same :core process). */
         @Volatile var current: State = State.IDLE
         @Volatile var activeNode: String? = null
 
-        fun refreshTiles(ctx: android.content.Context) {
+        /**
+         * Connected or connecting, or a session a failed stop left holding
+         * the VPN (a resource UNKNOWN): a tap stops, and so retries the stop.
+         */
+        val stoppable: Boolean
+            get() = current == State.RUNNING || current == State.STARTING || ownership.holds
+
+        /** Has the tiles and the widget show the state again. */
+        fun refreshControls(ctx: android.content.Context) {
             runCatching { TileService.requestListeningState(ctx, ComponentName(ctx, CoreTileService::class.java)) }
             runCatching { TileService.requestListeningState(ctx, ComponentName(ctx, NodeTileService::class.java)) }
+            runCatching { MimoWidget.refresh(ctx) }
         }
 
         private const val TAG = "MimoXCore"

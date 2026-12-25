@@ -19,7 +19,6 @@ DROP TABLE IF EXISTS mimox_selection_versions;
 UPDATE proxifier_rules SET enabled=0 WHERE protocols<>'tcp,udp';
 ALTER TABLE proxifier_rules DROP COLUMN protocols;
 
-ALTER TABLE profiles DROP COLUMN web_page_url;
 ALTER TABLE profiles DROP COLUMN is_active;
 ALTER TABLE nodes DROP COLUMN source_raw;
 ALTER TABLE nodes DROP COLUMN caps;

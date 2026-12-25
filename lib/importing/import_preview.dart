@@ -45,6 +45,7 @@ Future<NodeImport?> askNodeImport(
         for (final (i, p) in previews.indexed)
           for (final reason in p.failed) [?sources[i].file, reason].join(' · '),
       ],
+      ignored: {for (final p in previews) ...p.ignored},
     ),
   );
   if (target == null) return null;
@@ -66,6 +67,7 @@ class _ImportPreviewDialog extends StatefulWidget {
     required this.groups,
     required this.nodes,
     required this.failed,
+    required this.ignored,
   });
 
   /// The profile in use and its groups: the first target offered, unless it
@@ -74,6 +76,7 @@ class _ImportPreviewDialog extends StatefulWidget {
   final List<ProxyGroup> groups;
   final List<ImportPreviewNode> nodes;
   final List<String> failed;
+  final Set<String> ignored;
 
   @override
   State<_ImportPreviewDialog> createState() => _ImportPreviewDialogState();
@@ -126,6 +129,17 @@ class _ImportPreviewDialogState extends State<_ImportPreviewDialog> {
                     ]),
                   ),
                   const SizedBox(height: 8),
+                  if (widget.ignored.isNotEmpty) ...[
+                    Text(
+                      tr('只导入节点，配置里的这些内容不会导入：{0}', [widget.ignored.join('、')]),
+                      key: const Key('import-ignored'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Mimo.of(context).fair,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   if (widget.nodes.isNotEmpty) ...[
                     _where(),
                     const SizedBox(height: 8),

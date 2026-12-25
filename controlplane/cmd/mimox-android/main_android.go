@@ -5,6 +5,7 @@ package main
 /*
 #include <stdint.h>
 #include <stdlib.h>
+#include <sys/system_properties.h>
 
 // Implemented in jni_bridge.c: calls the Kotlin host synchronously and
 // returns a malloc'ed UTF-8 reply that the caller frees, or NULL when the
@@ -19,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 	"unsafe"
 
 	"github.com/seweratian/mimox/controlplane/adapter/androidhost"
@@ -26,6 +28,18 @@ import (
 )
 
 func main() {}
+
+// Go takes UTC for the local time on Android; days and the dates scripts
+// see are the phone's.
+func init() {
+	var name [C.PROP_VALUE_MAX]C.char
+	key := C.CString("persist.sys.timezone")
+	defer C.free(unsafe.Pointer(key))
+	C.__system_property_get(key, &name[0])
+	if zone, err := time.LoadLocation(C.GoString(&name[0])); err == nil {
+		time.Local = zone
+	}
+}
 
 // Every export returns NULL on success or a malloc'ed error that the C side
 // frees. A Go panic is turned into that error and never crosses the C ABI.

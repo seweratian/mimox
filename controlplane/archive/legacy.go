@@ -6,7 +6,7 @@ import "encoding/json"
 // keep schema 6 without them: every column left has the meaning it had, so
 // 3.0.x can restore a new archive and fills these with its defaults.
 var retiredColumns = map[string][]string{
-	"profiles":        {"webPageUrl", "isActive"},
+	"profiles":        {"isActive"},
 	"nodes":           {"sourceRaw", "caps", "lastDelayMs", "lastTestedAt"},
 	"providers":       {"cacheRelPath"},
 	"proxifier_rules": {"protocols"},

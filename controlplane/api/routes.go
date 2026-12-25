@@ -103,6 +103,8 @@ func (s *Server) routeTable() map[string]route {
 		"DELETE /v1/session/connections":         {"session.closeConnection", remote.Operator, s.closeConnections},
 		"DELETE /v1/session/connections/":        {"session.closeConnection", remote.Operator, s.closeConnectionByID},
 		"GET /v1/session/traffic":                {"session.traffic", remote.Readonly, s.traffic},
+		"GET /v1/session/memory":                 {"session.memory", remote.Readonly, s.memory},
+		"GET /v1/traffic/days":                   {"traffic.days", remote.Readonly, s.trafficDays},
 		"POST /v1/session/mode":                  {"session.mode", remote.Operator, s.sessionMode},
 		"GET /v1/session/rules":                  {"session.rules", remote.Readonly, s.sessionRules},
 		"GET /v1/session/rule-providers":         {"session.ruleProviders", remote.Readonly, s.sessionRuleProviders},

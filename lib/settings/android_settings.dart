@@ -325,6 +325,18 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => unawaited(showTileGuide(context, p)),
         ),
+        ListTile(
+          key: const Key('android-widget'),
+          leading: icon(Icons.widgets_outlined, Mimo.cyan),
+          title: Text(tr('桌面小组件')),
+          subtitle: Text(tr('在桌面上看连接状态和当前节点，点一下就能连接或断开')),
+          trailing: const Icon(Icons.add_rounded),
+          onTap: () async {
+            if (!await p.requestWidget() && context.mounted) {
+              snack(context, tr('这个桌面不支持直接添加：长按桌面空白处，在小组件里找到 MimoX'));
+            }
+          },
+        ),
       ],
     );
 

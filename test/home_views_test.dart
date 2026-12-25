@@ -68,6 +68,8 @@ class _Api implements DaemonApi {
   final bool remote;
   var active = false;
   var blocked = const <String>[];
+  var operations = const <String>[];
+  int? memoryBytes = 64 << 20;
   var mode = 'rule';
   var current = 'A';
   final submitted = <String>[];
@@ -84,7 +86,7 @@ class _Api implements DaemonApi {
             'session.mode',
             'settings.get',
           ]
-        : <String>[],
+        : operations,
     'capabilities': {'systemProxySupported': true},
     if (remote) 'remote': true,
     if (remote) 'role': 'operator',
@@ -161,6 +163,10 @@ class _Api implements DaemonApi {
     mode = m;
     return ModeResult(mode: m);
   }
+
+  @override
+  Future<int> memory() async =>
+      memoryBytes ?? (throw ApiException(503, 'RuntimeUnavailable', ''));
 
   @override
   Future<TrafficSnapshot> traffic() async =>
@@ -287,6 +293,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('appearance')), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the dashboard shows the memory mihomo holds', (tester) async {
+    _size(tester, const Size(1280, 800));
+    final api = _Api()
+      ..operations = ['session.memory']
+      ..active = true;
+    final c = await _start(api);
+    await _pump(tester, c, UiPrefs());
+    expect(find.textContaining(tr('内存 {0}', ['64.0 MB'])), findsOneWidget);
+    api.memoryBytes = null;
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('MB'), findsNothing);
   });
 
   for (final size in const [Size(1280, 800), Size(390, 844)]) {

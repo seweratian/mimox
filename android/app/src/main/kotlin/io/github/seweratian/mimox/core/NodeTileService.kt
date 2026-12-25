@@ -104,7 +104,7 @@ class NodeTileService : MimoTileService() {
                         runCatching {
                             startService(Intent(this, CoreVpnService::class.java).setAction(CoreProtocol.ACTION_REFRESH_NOTIFICATION))
                         }
-                        CoreVpnService.refreshTiles(this)
+                        CoreVpnService.refreshControls(this)
                         update()
                     }
                     runCatching {

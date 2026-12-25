@@ -87,6 +87,13 @@ func (h *Home) RefreshSubscriptions(ctx context.Context, product *api.Server, on
 	scheduler.New(h.Store, product.Refresh, onError).Run(ctx, ticker.C)
 }
 
+// CountTraffic adds up what the sessions transfer by day until ctx ends.
+func (h *Home) CountTraffic(ctx context.Context, product *api.Server, onError func(error)) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	product.CountTraffic(ctx, filepath.Join(h.Dir(), "traffic.json"), ticker.C, onError)
+}
+
 // NewServer serves handler; the end of ctx cancels its requests.
 func NewServer(ctx context.Context, handler http.Handler) *http.Server {
 	return &http.Server{
