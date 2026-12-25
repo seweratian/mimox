@@ -301,13 +301,12 @@ extension PolicyView on AppController {
     if (name != null && chosenNode != name) await selectLeaf(name);
   }
 
-  /// No traffic takes a node: direct mode, where the groups keep their
-  /// choices but carry nothing, or global mode with DIRECT as its exit.
-  bool get isDirect =>
-      runMode == 'direct' || runMode == 'global' && chosenNode == 'DIRECT';
+  /// Direct mode: the groups keep their choices but carry nothing.
+  bool get isDirect => runMode == 'direct';
 
   /// The node in use: [chosenNode], or null in direct mode and while
-  /// [primaryGroup] is on DIRECT, where many subscriptions start out.
+  /// [primaryGroup] is on DIRECT, where many subscriptions and global mode
+  /// start out.
   String? get exitNode =>
       isDirect || chosenNode == 'DIRECT' ? null : chosenNode;
 

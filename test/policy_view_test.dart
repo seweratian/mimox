@@ -158,7 +158,7 @@ void main() {
         group('Main', 'vir jp', ['us', 'vir jp']),
       ]);
       expect(c.exitNode, isNull);
-      expect(c.homePlaceholder, tr('直连 · 不经过节点'));
+      expect(c.homePlaceholder, tr('直连 · 未选择节点'));
       // In rule mode a group on DIRECT is only one of several exits; it says
       // that no node is chosen.
       c.settings = ManagedSettings({'mode': 'rule'});

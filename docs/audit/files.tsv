@@ -403,7 +403,7 @@ lib/session/exit_batch.dart	959b4c2848bd3757483d9bdf4cd4c5bb695f83ad	2026-12-24	
 lib/session/lan_follower.dart	8db9f2beea5bf4eb37d59f2725e59cabe9e28c5e	2026-12-25	read
 lib/session/node_locations.dart	bda3e2b2e989534fec0c8df8533679e1c9ecebd1	2026-12-24	read
 lib/session/node_probes.dart	75484160108fa6957db026f8dc3ccb6cd728c421	2026-12-24	read
-lib/session/policy_view.dart	61c9f5fd737179f8ae03ca993daa1338e8f38c04	2026-12-25	read
+lib/session/policy_view.dart	a466c562f08074c4662dcb5f8a09dca24de9d0f7	2026-12-25	read
 lib/session/remote_devices.dart	54726c3f8057d089a54ab7ca4360e8d13d0c642c	2026-12-24	read
 lib/session/session_telemetry.dart	7c95ab3ea19a386c30b9b0229198cb35df002ac9	2026-12-25	read
 lib/session/ui_prefs.dart	8b4cb0185727d22e2dd209d283701a6bf45b0235	2026-12-24	read
