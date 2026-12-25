@@ -28,15 +28,19 @@ const Loopback = "127.0.0.1"
 
 type Rendered struct {
 	Mihomo, Xray []byte
-	Mixed        int
-	excluded     []int
-	Controller   string
-	Secret       string
-	PrivPort     int
-	PrivUser     string
-	PrivPass     string
-	GroupPorts   map[string]int // forced policy group -> its listener
-	Probe        int            // ready probe listener, desktop and router only
+	// MihomoCheck is Mihomo for its configuration check: without the saved
+	// fake-ip table, which the running engine holds locked. The check would
+	// wait a second for it.
+	MihomoCheck []byte
+	Mixed       int
+	excluded    []int
+	Controller  string
+	Secret      string
+	PrivPort    int
+	PrivUser    string
+	PrivPass    string
+	GroupPorts  map[string]int // forced policy group -> its listener
+	Probe       int            // ready probe listener, desktop and router only
 	// ProviderCache is this deployment's provider cache generation,
 	// relative to the engine home.
 	ProviderCache string
@@ -289,12 +293,26 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 	if _, hasFakeIP := profile["store-fake-ip"]; !hasFakeIP {
 		profile["store-fake-ip"] = true
 	}
-	config["profile"] = profile
-	r.Mihomo, err = yaml.Marshal(config)
+	delete(config, "profile")
+	body, err := yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("encode mihomo configuration: %w", err)
 	}
-	return r, nil
+	if r.Mihomo, err = withProfile(body, profile); err != nil {
+		return nil, err
+	}
+	profile["store-fake-ip"] = false
+	r.MihomoCheck, err = withProfile(body, profile)
+	return r, err
+}
+
+// withProfile is the encoded configuration body with its profile section.
+func withProfile(body []byte, profile catalog.Config) ([]byte, error) {
+	section, err := yaml.Marshal(catalog.Config{"profile": profile})
+	if err != nil {
+		return nil, fmt.Errorf("encode mihomo profile section: %w", err)
+	}
+	return slices.Concat(body, section), nil
 }
 
 func (r *Rendered) reserve(ctx context.Context, udp bool) (int, error) {
