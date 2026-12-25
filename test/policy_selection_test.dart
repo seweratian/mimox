@@ -662,16 +662,6 @@ void main() {
     expect(inGroup('漏网之鱼'), findsOneWidget);
     expect(find.text('这个分组的节点'), findsOneWidget);
     expect(find.text('香港 01'), findsOneWidget);
-    expect(find.text('3 个分组走直连'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('home-direct-groups')));
-    await tester.pumpAndSettle();
-    expect(find.text('走直连的分组'), findsOneWidget);
-    expect(find.byKey(const Key('bind-primary-Google')), findsOneWidget);
-    expect(find.byKey(const Key('bind-primary-漏网之鱼')), findsNothing);
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
-
     await tester.tap(find.byKey(const Key('home-group')));
     await tester.pumpAndSettle();
     Finder inRow(String group, String text) => find.descendant(

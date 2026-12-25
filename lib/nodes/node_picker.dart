@@ -9,12 +9,11 @@ import '../ui/widgets.dart';
 
 /// Lets the user explicitly bind, rebind, or clear the profile's home
 /// `primary_group` (Selector groups only), with what each group uses now and
-/// how many others follow it. [directOnly] lists the ones that go direct.
+/// how many others follow it.
 Future<void> showPrimaryGroupPicker(
   BuildContext context,
-  AppController c, {
-  bool directOnly = false,
-}) => showDialog<void>(
+  AppController c,
+) => showDialog<void>(
   context: context,
   builder: (context) => ListenableBuilder(
     listenable: c,
@@ -23,13 +22,10 @@ Future<void> showPrimaryGroupPicker(
       final profile = c.currentProfile;
       final status = c.primaryGroupStatus;
       final saved = c.savedPrimaryGroupName;
-      final candidates = directOnly
-          ? c.directGroups
-          : c.selectablePrimaryGroups;
+      final candidates = c.selectablePrimaryGroups;
       final followers = c.groupFollowers;
       final canEdit = profile != null && !c.busy && c.allows('profile.update');
       final notice = switch (status) {
-        _ when directOnly => tr('这些分组现在不经过节点。有些本来就该直连，比如国内网站。'),
         'missing' => tr('原首页控制组「{0}」在当前配置中不存在，请重新选择或恢复自动。', [saved]),
         'invalid_type' => tr('原首页控制组「{0}」已不再是手动选择组（Selector），请重新选择。', [saved]),
         'bound' => tr('首页显示的是「{0}」。换分组只换显示哪一组，不改动已选的节点。', [saved]),
@@ -51,7 +47,7 @@ Future<void> showPrimaryGroupPicker(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      directOnly ? tr('走直连的分组') : tr('选择分组'),
+                      tr('选择分组'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 6),
