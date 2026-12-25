@@ -14,10 +14,10 @@ type Request struct {
 
 	// The proxy Target among Proxies (mihomo specs) is tested without a
 	// running core, dialling through the fronts it names there.
-	Proxies     []map[string]any `json:"proxies,omitempty"`
-	Target      string           `json:"target,omitempty"`
-	URL         string           `json:"url,omitempty"`
-	TimeoutMs   int              `json:"timeoutMs,omitempty"`
+	Proxies   []map[string]any `json:"proxies,omitempty"`
+	Target    string           `json:"target,omitempty"`
+	URL       string           `json:"url,omitempty"`
+	TimeoutMs int              `json:"timeoutMs,omitempty"`
 }
 
 // Response: Error is empty on success.

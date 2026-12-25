@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -361,29 +360,6 @@ func TestRepairDoesNotEnterIdleUntilRecordedEngineCleanupIsProven(t *testing.T) 
 }
 
 func (e *orderedEngine) CleanupStartup(context.Context, []Deployment) error { return nil }
-
-func TestOpenUpgradesPreCaptureJournalJSON(t *testing.T) {
-	// An early journal: no capabilities, no resources, one finished receipt.
-	const legacy = `{"generation":"2","status":"Idle","records":[{"digest":"d","receipt":{"clientId":"c","requestId":"r","command":"stop","status":"Succeeded","generation":"2","catalogEpoch":"0"}}]}`
-	var state State
-	if err := json.Unmarshal([]byte(legacy), &state); err != nil {
-		t.Fatal(err)
-	}
-	j, engine, capture := &memoryJournal{state: state}, &fakeEngine{}, newFakeCaptureAdapter()
-	var epoch atomic.Int64
-	c := openWithCapture(t, j, engine, capture, &epoch)
-	snapshot, err := c.Inspect(t.Context())
-	if err != nil || snapshot.Status != Idle || snapshot.Generation != 2 || !snapshot.Capabilities.CaptureSupported ||
-		snapshot.Resources.Core.Observed != ResourceOff || snapshot.Resources.Capture.Owner != OwnerNone {
-		t.Fatalf("legacy journal = %+v, %v", snapshot, err)
-	}
-	if got, err := c.Result(t.Context(), "c", "r", 0); err != nil || got.Status != Succeeded {
-		t.Fatalf("legacy receipt = %+v, %v", got, err)
-	}
-	if got := execute(t, c, captureCommand("start", "after-upgrade", 2, Payload{ProfileID: 1})); got.Status != Succeeded {
-		t.Fatalf("start after upgrade = %+v", got)
-	}
-}
 
 func TestSetSystemProxyTogglesWithoutTouchingEngine(t *testing.T) {
 	j, engine, capture := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter()

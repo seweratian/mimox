@@ -210,6 +210,15 @@ jobs:
         with:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
+      - name: Verify Go formatting
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
       - name: Go vet
         run: go vet ./engine ./tools ./svc ./procmatch
       - name: Go test

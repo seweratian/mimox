@@ -354,9 +354,9 @@ class CoreVpnService : VpnService() {
         super.onDestroy()
     }
 
-    // --- Entries of the tiles, the card and boot ---
+    // --- Entries of the tiles and the card ---
 
-    /** A connect from a tile, the card or boot is under way. Main thread. */
+    /** A connect from a tile or the card is under way. Main thread. */
     private var connecting = false
     /** The user's commands (connect, node steps): never queued behind the card's reads. */
     private val apiWorker = Executors.newSingleThreadExecutor()
@@ -392,7 +392,7 @@ class CoreVpnService : VpnService() {
     }
 
     /**
-     * Connects without the UI (tile, card, boot): the control plane
+     * Connects without the UI (tile, card): the control plane
      * starts the profile the last session ran, through the same `start`
      * command the UI submits. Without VPN consent or a profile, MimoX opens
      * to connect from the foreground instead. Main thread.

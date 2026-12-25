@@ -893,9 +893,6 @@ const en = <String, String>{
   "匹配内容": "Pattern",
   "动作": "Action",
   "编辑原始规则": "Edit raw rule",
-  "请检查匹配内容、长度和目标策略组": "Check the pattern, length and target group",
-  "请检查规则格式，端口范围为 1–65535":
-      "Check the rule syntax. Ports must be in the range 1–65535.",
   "安装或卸载服务与驱动": "Install or remove service and driver",
   "进程规则": "Process rules",
   "无法访问启动项": "Cannot access startup entry",
@@ -1497,6 +1494,9 @@ const en = <String, String>{
   '前置不是代理': 'Front is not a proxy',
   '节点 {0}': 'Node {0}',
   '前置：{0}': 'Front: {0}',
+  '这条规则只能用原始文本编辑': 'This rule can only be edited as text',
+  '设置没有保存，重新启动后会恢复原样':
+      'The setting was not saved and will be back after a restart.',
   '上游：{0}': 'Upstreams: {0}',
   '开启的节点：{0}': 'Turned on by: {0}',
   '也受影响的其他节点：{0}': 'Also affects: {0}',

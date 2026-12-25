@@ -28,8 +28,8 @@ data class NodeGroup(val name: String, val current: String, val options: List<St
 }
 
 /**
- * The few product API calls `:core` makes for its own entries (tiles, card,
- * boot), through the same `/v1` commands the UI uses. Every call blocks:
+ * The few product API calls `:core` makes for its own entries (tiles and
+ * card), through the same `/v1` commands the UI uses. Every call blocks:
  * run it on a worker, never on the main thread or inside a host delegate call.
  */
 class SessionApi(

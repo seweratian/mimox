@@ -51,7 +51,7 @@ func TestProcessRuleEdits(t *testing.T) {
 	if err := s.DeleteProcessRule(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteProcessRule(ctx, b.ID); !errors.Is(err, sql.ErrNoRows) {
+	if err := s.DeleteProcessRule(ctx, b.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
 	for _, v := range []string{"", " ", "a,b", "a'b", "a\"b", "a\n", "a\x7f", strings.Repeat("a", 513)} {
@@ -179,7 +179,7 @@ func TestCrossProfileAddition(t *testing.T) {
 	if err := s.DeleteGroupAddition(ctx, added.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteGroupAddition(ctx, added.ID); !errors.Is(err, sql.ErrNoRows) {
+	if err := s.DeleteGroupAddition(ctx, added.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
 }

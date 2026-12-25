@@ -45,7 +45,7 @@ class HomeShell extends StatefulWidget {
   /// This device's controller, or a router's ([AppController.remote]).
   final AppController controller;
   final bool showCloseToTray;
-  final FutureOr<void> Function(bool value)? onCloseToTrayChanged;
+  final Future<void> Function(bool value)? onCloseToTrayChanged;
 
   /// Saved routers. The target switcher appears only while there is one.
   final RemoteTargets? remoteTargets;

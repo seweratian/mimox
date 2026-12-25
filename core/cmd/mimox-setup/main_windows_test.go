@@ -176,7 +176,7 @@ func TestUninstallKeepsOtherFiles(t *testing.T) {
 	}
 }
 
-func TestLegacyInstallPreservesUnknownFiles(t *testing.T) {
+func TestInstallWithoutAListKeepsUnknownFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "MimoX")
 	if err := os.MkdirAll(filepath.Join(dir, "data"), 0755); err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestLegacyInstallPreservesUnknownFiles(t *testing.T) {
 	}
 	files, ok := installedFiles(dir)
 	if !ok {
-		t.Fatal("legacy detection failed")
+		t.Fatal("a MimoX folder without a list was refused")
 	}
 	if _, err := removeInstalledFiles(dir, files, "uninstall.exe"); err != nil {
 		t.Fatal(err)
@@ -314,14 +314,14 @@ func TestManifestHandlesUTF8BOMAndUnicode(t *testing.T) {
 	}
 }
 
-// Uninstalling a folder without a list still removes the executables
-// next to the old ones, and nothing else.
-func TestLegacyFilesCoverV3Executables(t *testing.T) {
+// Uninstalling a folder without a list still removes the executables, and
+// nothing else.
+func TestInstallWithoutAListLosesItsExecutables(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "MimoX")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	exes := []string{"mimox.exe", "mimoxd.exe", "mimoxctl.exe", "mihomo.exe", "xray.exe", "mimox-core.exe", "mimox-svc.exe"}
+	exes := []string{"mimox.exe", "mimoxd.exe", "mimoxctl.exe", "mihomo.exe", "xray.exe", "mimox-svc.exe"}
 	for _, f := range append(exes, "user.yaml") {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0644); err != nil {
 			t.Fatal(err)
@@ -329,7 +329,7 @@ func TestLegacyFilesCoverV3Executables(t *testing.T) {
 	}
 	files, ok := installedFiles(dir)
 	if !ok {
-		t.Fatal("legacy detection failed")
+		t.Fatal("a MimoX folder without a list was refused")
 	}
 	if _, err := removeInstalledFiles(dir, files, "uninstall.exe"); err != nil {
 		t.Fatal(err)

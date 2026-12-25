@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -614,7 +613,7 @@ func invalidEdit(w http.ResponseWriter, message string) {
 
 func editError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, catalog.ErrNotFound):
 		fail(w, http.StatusNotFound, "NotFound", "catalog item was not found")
 	case errors.Is(err, catalog.ErrInvalidEdit):
 		invalidEdit(w, err.Error())

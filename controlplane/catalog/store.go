@@ -99,6 +99,9 @@ func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 	return transaction(ctx, s.writer, nil, fn)
 }
 
+// ErrNotFound means a transaction asked for a row the catalog does not hold.
+var ErrNotFound = errors.New("not in the catalog")
+
 func transaction(ctx context.Context, db *sql.DB, opts *sql.TxOptions, fn func(*sql.Tx) error) (err error) {
 	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
@@ -110,6 +113,9 @@ func transaction(ctx context.Context, db *sql.DB, opts *sql.TxOptions, fn func(*
 		}
 	}()
 	if err := fn(tx); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %w", ErrNotFound, err)
+		}
 		return err
 	}
 	if err := tx.Commit(); err != nil {

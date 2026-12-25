@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,7 +41,7 @@ func (p selectionPersister) Write(ctx context.Context, profileID int64, group st
 	switch {
 	case errors.Is(err, catalog.ErrEpochMismatch):
 		return session.ErrEpochMismatch
-	case errors.Is(err, catalog.ErrInvalidEdit), errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, catalog.ErrInvalidEdit), errors.Is(err, catalog.ErrNotFound):
 		return fmt.Errorf("%w: %w", session.ErrSelectionRejected, err)
 	}
 	return err

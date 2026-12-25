@@ -199,8 +199,6 @@ func (c *Coordinator) recordDesired(op *operation, d Deployment) error {
 	return nil
 }
 
-// confirm proves dep is the running deployment and shows each of its
-// selections, then records what the engine actually replays.
 // confirm returns dep with the selections its engine runs, once the engine
 // shows every one of them, as a start or a rollback requires.
 func (c *Coordinator) confirm(ctx context.Context, dep *Deployment) (*Deployment, error) {
@@ -262,22 +260,7 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 	defer cancel()
 	if op.before != nil && !changed {
 		if actual, confirmErr := c.confirm(ctx, op.before); confirmErr == nil {
-			result.deployment = actual
-			fact, captureErr := c.reconcileCapture(ctx, actual, requested)
-			privFact, privErr := c.reconcilePrivileged(ctx, actual, prevPriv)
-			result.resources.Core = coreOn()
-			result.resources.Capture = fact
-			result.resources.Privileged = privFact
-			result.capabilities = c.capabilities(ctx)
-			if !c.proxySettled(fact, captureErr, requested, actual) {
-				result.status = Degraded
-				result.recovery = captureFailure(fact, captureErr, "rollback")
-			} else if !c.privilegedSettled(privFact, privErr, prevPriv, actual) {
-				result.status = Degraded
-				result.recovery = privilegedFailure(privFact, privErr, "rollback")
-			} else {
-				result.status = Active
-			}
+			c.resume(ctx, &result, actual, requested, prevPriv)
 			return result
 		}
 	}
@@ -311,16 +294,7 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 	}
 	replayed, activateErr := c.driver.Activate(ctx, *op.before)
 	if activateErr != nil {
-		cleanup := c.driver.Stop(ctx)
-		privFact, privErr := c.releasePrivileged(ctx)
-		fact, captureErr := c.releaseCapture(ctx)
-		result.status = Degraded
-		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(activateErr, cleanup, privErr, captureErr))
-		result.resources.Core = coreUnknown("restore", errors.Join(activateErr, cleanup))
-		result.resources.Capture = fact
-		result.resources.Privileged = privFact
-		result.privilegedIntent = nil
-		result.capabilities = c.capabilities(ctx)
+		c.abandon(ctx, &result, activateErr)
 		return result
 	}
 	restored := copyDeployment(op.before)
@@ -332,35 +306,38 @@ func (c *Coordinator) recover(op *operation, stage string, err error, changed bo
 	restored.Selections, restored.SelectionWarnings = replayed.AppliedSelections, append(kept, replayed.Warnings...)
 	actual, confirmErr := c.confirm(ctx, restored)
 	if confirmErr != nil {
-		cleanup := c.driver.Stop(ctx)
-		privFact, privErr := c.releasePrivileged(ctx)
-		fact, captureErr := c.releaseCapture(ctx)
-		result.status = Degraded
-		result.recovery = makeFault("RecoveryFailed", "restore", errors.Join(confirmErr, cleanup, privErr, captureErr))
-		result.resources.Core = coreUnknown("restore", errors.Join(confirmErr, cleanup))
-		result.resources.Capture = fact
-		result.resources.Privileged = privFact
-		result.privilegedIntent = nil
-		result.capabilities = c.capabilities(ctx)
+		c.abandon(ctx, &result, confirmErr)
 		return result
 	}
-	fact, captureErr := c.reconcileCapture(ctx, actual, requested)
-	privFact, privErr := c.reconcilePrivileged(ctx, actual, prevPriv)
-	result.deployment = actual
-	result.resources.Core = coreOn()
-	result.resources.Capture = fact
-	result.resources.Privileged = privFact
-	result.capabilities = c.capabilities(ctx)
-	if !c.proxySettled(fact, captureErr, requested, actual) {
-		result.status = Degraded
-		result.recovery = captureFailure(fact, captureErr, "rollback")
-	} else if !c.privilegedSettled(privFact, privErr, prevPriv, actual) {
-		result.status = Degraded
-		result.recovery = privilegedFailure(privFact, privErr, "rollback")
-	} else {
-		result.status = Active
-	}
+	c.resume(ctx, &result, actual, requested, prevPriv)
 	return result
+}
+
+// resume records dep as running again and gives it back the capture that
+// was requested before the failed command.
+func (c *Coordinator) resume(ctx context.Context, res *outcome, dep *Deployment, requested bool, intent *PrivilegedIntent) {
+	fact, captureErr := c.reconcileCapture(ctx, dep, requested)
+	privFact, privErr := c.reconcilePrivileged(ctx, dep, intent)
+	res.status, res.deployment = Active, dep
+	res.resources.Core, res.resources.Capture, res.resources.Privileged = coreOn(), fact, privFact
+	res.capabilities = c.capabilities(ctx)
+	if !c.proxySettled(fact, captureErr, requested, dep) {
+		res.status, res.recovery = Degraded, captureFailure(fact, captureErr, "rollback")
+	} else if !c.privilegedSettled(privFact, privErr, intent, dep) {
+		res.status, res.recovery = Degraded, privilegedFailure(privFact, privErr, "rollback")
+	}
+}
+
+// abandon releases everything after the previous deployment could not be
+// brought back either, for cause.
+func (c *Coordinator) abandon(ctx context.Context, res *outcome, cause error) {
+	engineErr := errors.Join(cause, c.driver.Stop(ctx))
+	privFact, privErr := c.releasePrivileged(ctx)
+	fact, captureErr := c.releaseCapture(ctx)
+	res.status, res.recovery = Degraded, makeFault("RecoveryFailed", "restore", errors.Join(engineErr, privErr, captureErr))
+	res.resources.Core, res.resources.Capture, res.resources.Privileged = coreUnknown("restore", engineErr), fact, privFact
+	res.privilegedIntent = nil
+	res.capabilities = c.capabilities(ctx)
 }
 
 func (c *Coordinator) setCapture(op *operation) outcome {
