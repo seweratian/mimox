@@ -109,22 +109,22 @@ func (s *Server) migrateRelays(w http.ResponseWriter, ctx context.Context, id ID
 		fail(w, http.StatusBadRequest, "InvalidRequest", "profileId must be a positive decimal string")
 		return compiler.RelayMigration{}, "", false
 	}
-	source, name, err := s.store.SourceText(ctx, int64(id))
+	source, err := s.store.ReadSource(ctx, int64(id))
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		fail(w, http.StatusNotFound, "NotFound", "no such subscription or local profile")
 		return compiler.RelayMigration{}, "", false
 	case errors.Is(err, catalog.ErrNoSource):
-		return compiler.RelayMigration{}, name, true
+		return compiler.RelayMigration{}, source.Name, true
 	case err != nil:
 		transportError(w, err)
 		return compiler.RelayMigration{}, "", false
 	}
-	m, err := compiler.MigrateRelays(source)
+	m, err := compiler.MigrateRelays(source.Text)
 	if err != nil { // a share-link list or other non-YAML source has no relay group
-		return compiler.RelayMigration{}, name, true
+		return compiler.RelayMigration{}, source.Name, true
 	}
-	return m, name, true
+	return m, source.Name, true
 }
 
 func nonNil[T any](s []T) []T {

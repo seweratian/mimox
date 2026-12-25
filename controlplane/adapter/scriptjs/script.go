@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -24,11 +25,12 @@ const (
 	maxSourceBytes = 1 << 20
 	maxConfigBytes = 16 << 20
 	maxErrorBytes  = 4 << 10
+	maxOutputBytes = 64 << 10 // of the console in one run
 )
 
 // Run calls main(config, profileName) with a detached JSON copy of config.
-// The host provides nothing but a console that prints nowhere. A script
-// rejection is reported in the outcome, while cancellation follows the
+// The host provides nothing but a console, whose lines are in the outcome. A
+// script rejection is reported there too, while cancellation follows the
 // caller's context.
 func Run(ctx context.Context, source string, config catalog.Config, profileName string) (out compiler.ScriptOutcome, err error) {
 	if err := ctx.Err(); err != nil {
@@ -66,7 +68,7 @@ func Run(ctx context.Context, source string, config catalog.Config, profileName 
 	if err := installMemoryGuards(vm); err != nil {
 		return out, err
 	}
-	if err := installConsole(vm); err != nil {
+	if err := installConsole(vm, stringify, &out.Output); err != nil {
 		return out, err
 	}
 	// Parsed before any script runs, so the input is not charged to it.
@@ -178,15 +180,51 @@ func yamlScalars(value any) any {
 	return value
 }
 
-// installConsole keeps scripts that log working; nothing shows their output.
-func installConsole(vm *goja.Runtime) error {
+// installConsole gives scripts a console that appends each call to lines, up
+// to maxOutputBytes in all.
+func installConsole(vm *goja.Runtime, stringify goja.Callable, lines *[]string) error {
+	left := maxOutputBytes
+	write := func(call goja.FunctionCall) goja.Value {
+		if left <= 0 {
+			return goja.Undefined()
+		}
+		words := make([]string, len(call.Arguments))
+		for i, value := range call.Arguments {
+			words[i] = consoleText(stringify, value)
+		}
+		line := truncateUTF8(strings.Join(words, " "))
+		if left -= len(line) + 1; left <= 0 {
+			line = "…"
+		}
+		*lines = append(*lines, line)
+		return goja.Undefined()
+	}
 	console := vm.NewObject()
 	for _, level := range []string{"log", "info", "debug", "warn", "error"} {
-		if err := console.Set(level, func(goja.FunctionCall) goja.Value { return goja.Undefined() }); err != nil {
+		if err := console.Set(level, write); err != nil {
 			return fmt.Errorf("set script console method: %w", err)
 		}
 	}
 	return vm.Set("console", console)
+}
+
+// consoleText is value as a console shows it: objects as JSON, anything
+// else, errors and functions included, as text.
+func consoleText(stringify goja.Callable, value goja.Value) string {
+	if object, ok := value.(*goja.Object); !ok || object.ClassName() == "Error" {
+		return jsText(value)
+	}
+	encoded, err := stringify(goja.Undefined(), value)
+	if err != nil {
+		if errors.As(err, new(*goja.Exception)) { // such as a circular object
+			return scriptError(err)
+		}
+		panic(err) // the script was stopped: no code of it may run on
+	}
+	if goja.IsUndefined(encoded) { // a function
+		return jsText(value)
+	}
+	return jsText(encoded)
 }
 
 // jsText is value as text, cut to maxErrorBytes.

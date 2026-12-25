@@ -186,7 +186,7 @@ func TestStockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
 		Name string `json:"name"`
 	}
 	post("/v1/profiles/import", api.ImportRequest{Name: "legacy", Content: readFixture(t, "06_legacy_relay.yaml")}, http.StatusCreated, &legacy)
-	before, _, err := store.SourceText(t.Context(), mustID(t, legacy.ID))
+	before, err := store.ReadSource(t.Context(), mustID(t, legacy.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestStockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
 	if err := adapter.Check(t.Context(), cand); err != nil {
 		t.Fatalf("the saved migration does not pass mihomo -t: %v", err)
 	}
-	if after, _, err := store.SourceText(t.Context(), mustID(t, legacy.ID)); err != nil || !bytes.Equal(after, before) {
+	if after, err := store.ReadSource(t.Context(), mustID(t, legacy.ID)); err != nil || !bytes.Equal(after.Text, before.Text) {
 		t.Fatal("the original source changed")
 	}
 

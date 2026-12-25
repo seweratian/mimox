@@ -3,8 +3,11 @@ import 'dart:convert' show JsonEncoder;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
+import '../api/errors.dart';
 import '../l10n/l10n.dart';
 import '../session/controller.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart' show Panel;
 
 /// Standalone overrides management page opened from 工具箱 → 覆写.
 class OverridesPage extends StatelessWidget {
@@ -120,20 +123,31 @@ Future<void> editOverride(
   String? profileId,
   ProfileOverride? existing,
 }) async {
+  // A script for every profile is tried on the one selected.
+  final tried = existing?.profileId ?? profileId ?? c.selectedProfileId;
+  // The daemon does not send the text of an override: empty keeps it.
+  String? changed(_Draft draft) =>
+      existing != null && draft.content.isEmpty ? null : draft.content;
   await showDialog<void>(
     context: context,
     builder: (_) => _OverrideEditorDialog(
       existing: existing,
+      test: tried == null || !c.allows('override.test')
+          ? null
+          : (draft) => c.api.testOverride(
+              profileId: tried,
+              id: existing?.id,
+              name: draft.name,
+              content: changed(draft),
+              priority: draft.priority,
+            ),
       save: (draft) async {
         final saved = await c.editor.saveOverride(
           id: existing?.id,
           profileId: existing == null ? profileId : existing.profileId,
           name: draft.name,
           kind: draft.kind,
-          // The daemon does not send the text of an override: empty keeps it.
-          content: existing != null && draft.content.isEmpty
-              ? null
-              : draft.content,
+          content: changed(draft),
           enabled: draft.enabled,
           priority: draft.priority,
         );
@@ -153,9 +167,12 @@ typedef _Draft = ({
 });
 
 class _OverrideEditorDialog extends StatefulWidget {
-  const _OverrideEditorDialog({required this.save, this.existing});
+  const _OverrideEditorDialog({required this.save, this.test, this.existing});
 
   final ProfileOverride? existing;
+
+  /// Runs a script draft without saving it; null when this client cannot.
+  final Future<ScriptRun> Function(_Draft draft)? test;
 
   /// Saves the draft; answers why it could not. The dialog closes only on
   /// success, so a refused text is not lost.
@@ -180,6 +197,8 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
   late bool _enabled;
   bool _saving = false;
   String? _error;
+  bool _testing = false;
+  ScriptRun? _tested;
 
   @override
   void initState() {
@@ -222,19 +241,67 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
       _saving = true;
       _error = null;
     });
-    final error = await widget.save((
-      name: name,
-      kind: _kind,
-      content: _kind == 'visual' ? _buildVisualContent() : _content.text,
-      enabled: _enabled,
-      priority: int.tryParse(_priority.text.trim()) ?? 0,
-    ));
+    final error = await widget.save(_draft());
     if (!mounted) return;
     if (error == null) return Navigator.pop(context);
     setState(() {
       _saving = false;
       _error = error;
     });
+  }
+
+  _Draft _draft() => (
+    name: _name.text.trim(),
+    kind: _kind,
+    content: _kind == 'visual' ? _buildVisualContent() : _content.text,
+    enabled: _enabled,
+    priority: int.tryParse(_priority.text.trim()) ?? 0,
+  );
+
+  Future<void> _test() async {
+    setState(() {
+      _testing = true;
+      _tested = null;
+    });
+    ScriptRun result;
+    try {
+      result = await widget.test!(_draft());
+    } on Exception catch (e) {
+      result = (output: const [], error: describeError('$e'));
+    }
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _tested = result;
+    });
+  }
+
+  /// What the last test run wrote to the console, and how it ended.
+  Widget _console(ScriptRun run) {
+    final m = Mimo.of(context);
+    const mono = TextStyle(fontFamily: 'monospace', fontSize: 12);
+    return Panel(
+      key: const Key('override-console'),
+      color: m.panelHigh,
+      child: SelectableText.rich(
+        TextSpan(
+          style: mono,
+          children: [
+            for (final line in run.output) TextSpan(text: '$line\n'),
+            if (run.error case final error?)
+              TextSpan(
+                text: error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              )
+            else
+              TextSpan(
+                text: run.output.isEmpty ? tr('运行成功，没有输出') : tr('运行成功'),
+                style: TextStyle(color: m.muted),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   String _buildVisualContent() {
@@ -420,6 +487,22 @@ class _OverrideEditorDialogState extends State<_OverrideEditorDialog> {
                     alignLabelWithHint: true,
                   ),
                 ),
+              if (_kind == 'script' && widget.test != null) ...[
+                const SizedBox(height: 8),
+                Tooltip(
+                  message: tr('用当前配置运行一次，不会保存'),
+                  child: OutlinedButton.icon(
+                    key: const Key('override-test'),
+                    onPressed: _testing ? null : _test,
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(tr('试运行')),
+                  ),
+                ),
+                if (_tested case final run?) ...[
+                  const SizedBox(height: 8),
+                  _console(run),
+                ],
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 8),
                 Text(

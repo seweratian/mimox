@@ -155,6 +155,14 @@ func (s *Store) SaveOverride(ctx context.Context, o OverrideSettings) (int64, er
 	return id, nil
 }
 
+// OverrideContent is the stored text of an override.
+func (s *Store) OverrideContent(ctx context.Context, id int64) (content string, err error) {
+	err = s.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT content FROM overrides WHERE id=?`, id).Scan(&content)
+	})
+	return content, err
+}
+
 // DeleteOverride removes the stored override.
 func (s *Store) DeleteOverride(ctx context.Context, id int64) error {
 	return s.Write(ctx, func(tx *sql.Tx) error { return changeRow(ctx, tx, `DELETE FROM overrides WHERE id=?`, id) })

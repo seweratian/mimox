@@ -42,6 +42,9 @@ class ApiException implements Exception {
       reason.isEmpty ? '$code: $message' : '$code ($reason): $message';
 }
 
+/// What a test run of a script override did.
+typedef ScriptRun = ({List<String> output, String? error});
+
 final _decimal = RegExp(r'^(0|[1-9][0-9]{0,18})$');
 
 /// Reads a 64-bit protocol value; it must be a nonnegative decimal string.
@@ -245,6 +248,17 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
     bool enabled = true,
     int priority = 0,
   });
+
+  /// Compiles a profile with a script as it is being edited, without saving
+  /// it: what it wrote to the console, and why the profile was refused.
+  /// Without [content] the stored text of override [id] runs.
+  Future<ScriptRun> testOverride({
+    required String profileId,
+    String? id,
+    required String name,
+    String? content,
+    int priority = 0,
+  });
   Future<void> deleteOverride(String id);
   Future<void> setBorrow({
     required String profileId,
@@ -305,6 +319,13 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
 
   /// The whole subscription address of a profile.
   Future<String> profileSource(String profileId);
+
+  /// The text of a local YAML profile, and the revision an edit of it names.
+  Future<({String text, String revision})> profileYaml(String profileId);
+
+  /// Replaces the text read at [revision]; `409 SourceChanged` when it is no
+  /// longer the profile's.
+  Future<void> saveProfileYaml(String profileId, String revision, String text);
   void close();
 }
 
@@ -989,6 +1010,34 @@ class DaemonClient implements DaemonApi {
   }
 
   @override
+  Future<ScriptRun> testOverride({
+    required String profileId,
+    String? id,
+    required String name,
+    String? content,
+    int priority = 0,
+  }) async {
+    final r = _object(
+      await _json(
+        'POST',
+        '/v1/overrides/test',
+        body: {
+          ..._profile(profileId),
+          if (id != null) 'id': _counter(id, 'id'),
+          'name': name,
+          'content': ?content,
+          'priority': '$priority',
+        },
+      ),
+      'script run',
+    );
+    return (
+      output: [for (final line in _list(r['output'])) _string(line)],
+      error: r['error'] as String?,
+    );
+  }
+
+  @override
   Future<String> upsertOverride({
     String? id,
     String? profileId,
@@ -1254,6 +1303,35 @@ class DaemonClient implements DaemonApi {
       'source',
     )['url'],
   );
+
+  @override
+  Future<({String text, String revision})> profileYaml(String profileId) async {
+    final r = _object(
+      await _json('POST', '/v1/profiles/yaml', body: _profile(profileId)),
+      'source',
+    );
+    return (
+      text: utf8.decode(base64Decode(_string(r['content']))),
+      revision: _string(r['revision']),
+    );
+  }
+
+  @override
+  Future<void> saveProfileYaml(
+    String profileId,
+    String revision,
+    String text,
+  ) async {
+    await _json(
+      'POST',
+      '/v1/profiles/yaml/save',
+      body: {
+        ..._profile(profileId),
+        'revision': revision,
+        'content': base64Encode(utf8.encode(text)),
+      },
+    );
+  }
 
   @override
   Future<NodeExport> exportNode(String nodeId) async => NodeExport.fromJson(

@@ -39,12 +39,9 @@ func (s *Store) createSource(ctx context.Context, p ProfileSettings, res FetchRe
 	if err := validateProfile(&p); err != nil {
 		return 0, RefreshReport{}, err
 	}
-	sub, incoming, err := parseContent(res.Body)
+	sub, incoming, err := parseContent(p.Kind, res.Body)
 	if err != nil {
 		return 0, RefreshReport{}, err
-	}
-	if p.Kind == "local_yaml" && sub.Format != FormatClashYAML {
-		return 0, RefreshReport{}, rejected(errors.New("local YAML source requires Clash YAML"))
 	}
 	release, err := opts.beforeCommit(ctx)
 	if err != nil {
@@ -78,6 +75,20 @@ func (s *Store) createSource(ctx context.Context, p ProfileSettings, res FetchRe
 		return 0, RefreshReport{}, err
 	}
 	return id, report, nil
+}
+
+// ReplaceLocalYAML gives a local YAML profile the content of an edit to
+// revision (Source). Nodes keep their identity as in a refresh, and with it
+// the user's choices and changes. ErrSourceChanged: revision is no longer
+// the profile's source.
+func (s *Store) ReplaceLocalYAML(ctx context.Context, id int64, revision string, content []byte, opts RefreshOptions) (RefreshReport, error) {
+	return s.applyContent(ctx, id, "local_yaml", FetchResult{Body: content}, opts, func(ctx context.Context, tx *sql.Tx) (refreshSource, error) {
+		src, err := readRefreshSource(ctx, tx, id)
+		if err == nil && (src.kind != "local_yaml" || src.rawPath == nil || *src.rawPath != revision) {
+			err = ErrSourceChanged
+		}
+		return src, err
+	})
 }
 
 // recoverSources removes what a stopped process left behind, before the
@@ -164,26 +175,34 @@ func (d diskDir) Sync(dir string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 
-// SourceText returns the source a subscription or local profile was last
-// imported from, as stored, and the profile's name.
-func (s *Store) SourceText(ctx context.Context, id int64) ([]byte, string, error) {
+// Source is what a subscription or local profile was last imported from.
+type Source struct {
+	Name, Kind string
+	Text       []byte
+	Revision   string // of the text: each one stored has its own
+}
+
+// ReadSource returns the stored source of a profile; with ErrNoSource only
+// its name and kind.
+func (s *Store) ReadSource(ctx context.Context, id int64) (Source, error) {
+	var out Source
 	var path *string
-	var name string
 	if err := s.Read(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT raw_rel_path,name FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id).Scan(&path, &name)
+		return tx.QueryRowContext(ctx, `SELECT name,kind,raw_rel_path FROM profiles WHERE id=? AND kind IN ('subscription','local_yaml')`, id).Scan(&out.Name, &out.Kind, &path)
 	}); err != nil {
-		return nil, "", err
+		return Source{}, err
 	}
 	if path == nil {
-		return nil, name, ErrNoSource
+		return out, ErrNoSource
 	}
 	root, err := os.OpenRoot(s.dataDir)
 	if err != nil {
-		return nil, "", fmt.Errorf("open catalog data root: %w", err)
+		return Source{}, fmt.Errorf("open catalog data root: %w", err)
 	}
 	defer root.Close()
-	data, err := fs.ReadFile(root.FS(), *path)
-	return data, name, err
+	out.Revision = *path
+	out.Text, err = fs.ReadFile(root.FS(), *path)
+	return out, err
 }
 
 // ErrNoSource is a profile that has no stored source yet.

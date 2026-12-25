@@ -19,12 +19,14 @@ type ScriptRunner func(ctx context.Context, script string, config catalog.Config
 type ScriptOutcome struct {
 	Config catalog.Config
 	Error  *string
+	Output []string // what it wrote to the console, one entry a call
 }
 
 // OverrideResult is the candidate after all overrides, before managed fields.
 type OverrideResult struct {
 	Config catalog.Config
 	Notes  []string
+	Output map[int64][]string // of each script, by the override's ID
 }
 
 // OverrideError identifies the stored override that failed.
@@ -47,13 +49,13 @@ func applyOverrides(ctx context.Context, config catalog.Config, items []catalog.
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	out := OverrideResult{Config: copyOverrideConfig(config)}
+	out := OverrideResult{Config: copyOverrideConfig(config), Output: map[int64][]string{}}
 	for _, item := range sorted {
 		if err := ctx.Err(); err != nil {
 			return OverrideResult{}, err
 		}
 		if err := out.apply(ctx, item, profileName, runner); err != nil {
-			return OverrideResult{}, &OverrideError{Item: item, Err: err}
+			return OverrideResult{Output: out.Output}, &OverrideError{Item: item, Err: err}
 		}
 	}
 	return out, nil
@@ -79,6 +81,7 @@ func (out *OverrideResult) apply(ctx context.Context, item catalog.Override, pro
 		if err != nil {
 			return err
 		}
+		out.Output[item.ID] = result.Output
 		if result.Error != nil {
 			return errors.New(*result.Error)
 		}

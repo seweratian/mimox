@@ -38,6 +38,8 @@ func (s *Server) routeTable() map[string]route {
 		"POST /v1/profiles/import":                {"profile.import", remote.Admin, s.importProfile},
 		"POST /v1/profiles/refresh":               {"profile.refresh", remote.Operator, s.refreshProfile},
 		"POST /v1/profiles/source":                {"profile.source", remote.Admin, s.profileSource},
+		"POST /v1/profiles/yaml":                  {"profile.yaml", remote.Admin, s.profileYAML},
+		"POST /v1/profiles/yaml/save":             {"profile.yaml", remote.Admin, s.saveProfileYAML},
 		"POST /v1/profiles/update":                {"profile.update", remote.Admin, s.updateProfile},
 		"POST /v1/profiles/delete":                {"profile.delete", remote.Admin, s.deleteProfile},
 		"POST /v1/profiles/migrate-relay/preview": {"profile.migrateRelay", remote.Admin, s.previewRelayMigration},
@@ -68,6 +70,7 @@ func (s *Server) routeTable() map[string]route {
 		"POST /v1/selections/set":   {"selection.set", remote.Operator, s.setSelection},
 		"POST /v1/selections/exit":  {"selection.exit", remote.Operator, s.setExit},
 		"POST /v1/overrides/upsert": {"override.upsert", remote.Admin, s.upsertOverride},
+		"POST /v1/overrides/test":   {"override.test", remote.Admin, s.testOverride},
 		"POST /v1/overrides/delete": {"override.delete", remote.Admin, s.deleteOverride},
 		"POST /v1/borrow/set":       {"borrow.set", remote.Admin, s.setBorrow},
 

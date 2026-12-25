@@ -11,6 +11,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart' show IconBadge, menuEntry;
 import 'profile_cards.dart';
 import 'relay_migration.dart';
+import 'yaml_editor.dart';
 
 /// A subscription or local file: its usage, expiry and last update; tap
 /// to use it, open to see its nodes and star them into the library.
@@ -146,6 +147,18 @@ class SubscriptionCard extends StatelessWidget {
                         onEdit,
                         Icons.edit_outlined,
                         tr('编辑信息'),
+                      ),
+                    if (local && c.allows('profile.yaml'))
+                      menuEntry(
+                        key: Key('profile-yaml-${p.id}'),
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => YamlEditorPage(c, p),
+                          ),
+                        ),
+                        Icons.code_rounded,
+                        tr('编辑源文件'),
                       ),
                     if (!local && c.allows('profile.refresh'))
                       menuEntry(onRefresh, Icons.refresh_rounded, tr('立即更新')),

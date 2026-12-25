@@ -396,6 +396,90 @@ jobs:
           fi
           if pgrep -x mimox-svc; then exit 1; fi
 
+  # The installer as docs/RELEASE-CHECKLIST.md builds it, and the app in it.
+  windows-package:
+    name: Windows installer
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            controlplane/go.sum
+      - name: Upstream engines
+        shell: bash
+        run: |
+          bash tools/build_engine.sh mihomo windows/amd64 "$RUNNER_TEMP/mihomo.exe"
+          bash tools/build_engine.sh xray windows/amd64 "$RUNNER_TEMP/xray.exe"
+      - name: App
+        run: flutter build windows --release
+      - name: Daemon, service and engines
+        run: ./tools/build_desktop.ps1 -OutDir build/windows/x64/runner/Release -BuildSvc -Mihomo "$env:RUNNER_TEMP/mihomo.exe" -Xray "$env:RUNNER_TEMP/xray.exe" -VerifyChecksums
+      - name: Installer
+        run: ./tools/build_installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mimox-Windows
+          path: dist/*-setup.exe
+          if-no-files-found: error
+      - name: Start the app
+        run: |
+          $release = Resolve-Path build/windows/x64/runner/Release
+          $env:MIMOX_DATA_DIR = "$env:RUNNER_TEMP/v3"
+          $app = Start-Process "$release/mimox.exe" -PassThru
+          foreach ($i in 1..60) {
+            Start-Sleep 1
+            if ($app.HasExited) { throw "the app ended with $($app.ExitCode)" }
+            & "$release/mimoxctl.exe" --data-dir $env:MIMOX_DATA_DIR session inspect
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+          }
+          throw 'the app did not bring its daemon up in a minute'
+
+  # The release APKs for the ABIs phones have, on the system the Android
+  # build scripts run on. Signed with a key made here and thrown away: they
+  # cannot update an installed MimoX, so they are not kept.
+  android-package:
+    name: Android release APK
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            controlplane/go.sum
+            plugins/xray/go.sum
+      - name: Core library
+        run: ./core/build_android.ps1 -Abis arm64-v8a,armeabi-v7a
+      - name: Xray
+        run: ./plugins/xray/build.ps1 -Abis arm64-v8a,armeabi-v7a
+      - name: Control plane library and APKs
+        run: |
+          $env:MIMOX_KEYSTORE_PATH = "$env:RUNNER_TEMP/throwaway.jks"
+          $env:MIMOX_KEYSTORE_PASSWORD = $env:MIMOX_KEY_PASSWORD = [guid]::NewGuid().ToString()
+          $env:MIMOX_KEY_ALIAS = 'ci'
+          keytool -genkeypair -keystore $env:MIMOX_KEYSTORE_PATH -storepass $env:MIMOX_KEYSTORE_PASSWORD -keypass $env:MIMOX_KEY_PASSWORD -alias ci -keyalg RSA -keysize 2048 -validity 1 -dname CN=ci
+          if ($LASTEXITCODE) { throw 'keytool failed' }
+          ./tools/build_android.ps1 -Abis arm64-v8a,armeabi-v7a -Release
+
   # What no test sees: code nothing uses, files nobody has read, and
   # features without code or a test (tools/audit.py).
   audit:

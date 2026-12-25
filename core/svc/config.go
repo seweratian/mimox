@@ -77,10 +77,8 @@ type TunRequest struct {
 }
 
 var (
-	accountRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
-	// A rule pattern goes into "PROCESS-NAME,<pattern>,<target>": no comma,
-	// no control characters, no quotes.
-	patternBad = regexp.MustCompile("[,\"'\\x00-\\x1f\\x7f]")
+	accountRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	controlChar = regexp.MustCompile(`[\x00-\x1f\x7f]`)
 )
 
 func validPort(p int) bool { return p > 0 && p < 65536 }
@@ -111,7 +109,7 @@ func (r *TunRequest) Validate() error {
 			return fmt.Errorf("rule %d: kind %q", i, x.Kind)
 		}
 		p := strings.TrimSpace(x.Pattern)
-		if p == "" || len(p) > 512 || patternBad.MatchString(p) {
+		if p == "" || len(p) > 512 || controlChar.MatchString(p) {
 			return fmt.Errorf("rule %d: pattern %q", i, x.Pattern)
 		}
 		switch x.Action {
@@ -137,6 +135,20 @@ func ruleType(kind string) string {
 		return "PROCESS-PATH-WILDCARD"
 	}
 	return "PROCESS-NAME"
+}
+
+// processRule is a rule for the programs of kind that match pattern. mihomo
+// splits a rule at its commas, except for a regular expression: a pattern
+// with a comma is written as one that matches the same programs.
+func processRule(kind, pattern, target string) string {
+	if !strings.Contains(pattern, ",") {
+		return ruleType(kind) + "," + pattern + "," + target
+	}
+	expr := strings.ReplaceAll(regexp.QuoteMeta(pattern), ",", `\x2C`)
+	if name, ok := strings.CutSuffix(kind, "-wildcard"); ok {
+		kind, expr = name, strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(expr)
+	}
+	return ruleType(kind) + "-REGEX,^" + expr + "$," + target
 }
 
 // BuildTunConfig is the only config the service ever runs.
@@ -165,10 +177,10 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 				upstreams = append(upstreams, upstream(target, x.Port))
 			}
 		}
-		rules = append(rules, ruleType(x.Kind)+","+strings.TrimSpace(x.Pattern)+","+target)
+		rules = append(rules, processRule(x.Kind, strings.TrimSpace(x.Pattern), target))
 		for _, k := range x.Kids {
-			if k != "" && len(k) <= 1024 && !patternBad.MatchString(k) {
-				rules = append(rules, "PROCESS-PATH,"+k+","+target)
+			if k != "" && len(k) <= 1024 && !controlChar.MatchString(k) {
+				rules = append(rules, processRule("path", k, target))
 			}
 		}
 	}

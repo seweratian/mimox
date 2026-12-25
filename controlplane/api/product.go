@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -510,6 +512,49 @@ func (s *Server) upsertOverride(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, struct {
 		ID ID `json:"id"`
 	}{ID(id)})
+}
+
+// testOverride serves POST /v1/overrides/test: it compiles a profile with a
+// script as the editor holds it, stores nothing, and answers with what the
+// script wrote to the console and why the profile was refused, if it was.
+// Without content the stored text of override id runs.
+func (s *Server) testOverride(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProfileRequest
+		ID       ID      `json:"id"`
+		Name     string  `json:"name"`
+		Content  *string `json:"content"`
+		Priority int64   `json:"priority,string"`
+	}
+	if !readJSON(w, r, &req, maxJSON) {
+		return
+	}
+	if req.ProfileID <= 0 || req.ID < 0 || req.ID == 0 && req.Content == nil {
+		invalidEdit(w, "a profile and a script are required")
+		return
+	}
+	draft := catalog.Override{ID: int64(req.ID), Name: req.Name, Kind: "script", Priority: req.Priority}
+	if draft.ID == 0 {
+		draft.ID = math.MaxInt64 // a new override runs after the others
+	}
+	if req.Content != nil {
+		draft.Content = *req.Content
+	} else {
+		stored, err := s.store.OverrideContent(r.Context(), draft.ID)
+		if err != nil {
+			editError(w, err)
+			return
+		}
+		draft.Content = stored
+	}
+	result, _, ok := s.runCompile(w, r, req.ProfileID, func(snap *catalog.Snapshot) {
+		snap.Overrides = slices.DeleteFunc(snap.Overrides, func(o catalog.Override) bool { return o.ID == draft.ID })
+		snap.Overrides = append(snap.Overrides, draft)
+	})
+	if !ok {
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{"output": nonNil(result.ScriptOutput[draft.ID]), "error": result.Error})
 }
 
 func (s *Server) deleteOverride(w http.ResponseWriter, r *http.Request) {

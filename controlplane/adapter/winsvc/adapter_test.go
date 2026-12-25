@@ -381,7 +381,7 @@ func TestValidateIntentRejectsUnsafeInputs(t *testing.T) {
 		{Mode: session.PrivilegedTun, Stack: "bad"},
 		{Mode: session.PrivilegedTun, MTU: 500},
 		{Mode: session.PrivilegedTun, Rules: []session.PrivilegedRule{{Kind: "geoip", Pattern: "cn", Action: "direct"}}},
-		{Mode: session.PrivilegedTun, Rules: []session.PrivilegedRule{{Kind: "name", Pattern: "a.exe,DIRECT", Action: "direct"}}},
+		{Mode: session.PrivilegedTun, Rules: []session.PrivilegedRule{{Kind: "name", Pattern: "a\nexe", Action: "direct"}}},
 		{Mode: session.PrivilegedTun, Rules: []session.PrivilegedRule{{Kind: "name", Pattern: "a.exe", Action: "listener"}}},
 	}
 	for i, tc := range cases {

@@ -95,6 +95,18 @@ class CatalogEditor {
     await _c.reapply(profileId);
   }
 
+  /// Replaces the text of a local YAML profile; whether it was saved. What
+  /// followed, such as applying it to the session, can still have failed.
+  Future<bool> saveYaml(String profileId, String revision, String text) async {
+    var saved = false;
+    await _c.run(() async {
+      await _api.saveProfileYaml(profileId, revision, text);
+      saved = true;
+      await _reloadRunning(profileId);
+    });
+    return saved;
+  }
+
   /// What migrating [id]'s relay groups would do; null when the preview
   /// failed.
   Future<RelayMigration?> previewRelayMigration(String id) async {

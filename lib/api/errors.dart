@@ -56,6 +56,10 @@ String describeError(String error) {
     'InvalidDNS' => tr('请检查 DNS 格式，必须为键值对且不能禁用 DNS'),
     'InvalidRequest' || 'invalidEdit' => tr('输入参数有误，请检查后重试。'),
     'InvalidResponse' => tr('后台返回的数据异常，请刷新重试。'),
+    'InvalidSource' => tr('内容无法使用：{0}', [
+      error.substring(head!.end).replaceFirst(': ', ''),
+    ]),
+    'SourceChanged' => tr('内容已在别处修改，请重新打开后再试。'),
     'FetchFailed' => tr('无法下载订阅，请检查网址和网络。'),
     'DeployFailed' => tr('内核部署失败，请检查内核文件、端口和目录权限。'),
     'CompileFailed' || 'PrepareFailed' => tr('配置校验失败，请检查节点和规则。'),
