@@ -279,6 +279,24 @@ void main() {
       expect(p.calls, contains('openVpnSettings'));
     });
 
+    testWidgets('the app list opens on the switches just flipped', (
+      tester,
+    ) async {
+      final p = _Platform()..saving = Completer();
+      final c = _controller();
+      addTearDown(c.dispose);
+      await _pump(tester, c, p);
+      await tester.tap(find.byKey(const Key('android-bypass-lan')));
+      await tester.tap(find.byKey(const Key('android-http-proxy')));
+      await tester.tap(find.text(tr('分应用代理')));
+      await tester.pump();
+      p.saving!.complete();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('perapp-save')));
+      await tester.pumpAndSettle();
+      expect((p.vpn.bypassLan, p.vpn.appendHttpProxy), (true, true));
+    });
+
     testWidgets('switches flipped while one is being saved all stay', (
       tester,
     ) async {

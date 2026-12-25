@@ -116,6 +116,9 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
   }
 
   Future<void> _openPerApp() async {
+    // The page reads all the VPN options and saves them back.
+    await _saved;
+    if (!mounted) return;
     await push<void>(
       context,
       AndroidVpnPage(controller: widget.controller, platform: _platform!),
