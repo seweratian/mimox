@@ -88,24 +88,6 @@ class ManagedSettings {
     }
     return at;
   }
-
-  /// [advanced] with [value] at a dotted [path]; null removes it, and the
-  /// maps this leaves empty.
-  Map<String, Object?> advancedWith(String path, Object? value) {
-    Map<String, Object?> put(Object? node, List<String> keys) {
-      final out = {if (node is Map) ...node.cast<String, Object?>()};
-      final key = keys.first;
-      final next = keys.length == 1 ? value : put(out[key], keys.sublist(1));
-      if (next == null || (keys.length > 1 && (next as Map).isEmpty)) {
-        out.remove(key);
-      } else {
-        out[key] = next;
-      }
-      return out;
-    }
-
-    return put(advanced, path.split('.'));
-  }
 }
 
 T _setting<T>(Map<String, dynamic> json, String key, T absent) =>

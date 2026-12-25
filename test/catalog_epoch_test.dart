@@ -21,6 +21,10 @@ class _Api implements DaemonApi {
   final deleted = <(String?, String)>[];
 
   @override
+  Future<String> importBackup(List<int> data, {String passphrase = ''}) async =>
+      '${++epoch}';
+
+  @override
   String? catalogEpoch;
 
   String get name => epoch == 1 ? 'Before' : 'Restored';
@@ -123,6 +127,16 @@ void main() {
     await c.refreshSession();
     expect((c.profiles.single.name, c.lastError), ('Restored', null));
     expect(c.catalogReplacements, 1);
+  });
+
+  test('a restore whose reading back fails is still a restore', () async {
+    final (c, api) = await _started();
+    api.failReads = true;
+    expect(await c.importBackup(const [1]), isTrue);
+    expect(c.lastError, isNull);
+    api.failReads = false;
+    await c.refreshSession();
+    expect(c.profiles.single.name, 'Restored');
   });
 
   test('an edit from the old catalog is refused and reloads', () async {

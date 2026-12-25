@@ -302,6 +302,10 @@ func (c *Coordinator) Reconcile(ctx context.Context) error {
 	return nil
 }
 
+// observeStage marks what only a read outside a command found: the next good
+// read clears it.
+const observeStage = "inspect"
+
 func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 	// Start the observation under the same gate ordering, but leave before I/O.
 	if err := c.enter(ctx); err != nil {
@@ -376,14 +380,27 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 	}
 
 	next := current
+	settled := !coreLost
+	// found marks a fault of this read. One that replaces the fault of a
+	// command, or of a core that ended, keeps its stage: no read clears it.
+	found := func(fault *Fault) *Fault {
+		fault.Stage = observeStage
+		if next.Fault != nil {
+			fault.Stage = next.Fault.Stage
+		}
+		return fault
+	}
+	if reason := current.Resources.Core.Reason; next.Active != nil && !coreLost && reason != nil && reason.Stage == observeStage {
+		next.Resources.Core = coreOn()
+	}
 	if coreLost && next.Active != nil {
 		next.Status = Degraded
-		next.Fault = makeFault("ObservationFailed", "inspect", errors.Join(engineErr, errors.New("active deployment no longer observable")))
-		switch {
-		case engineErr != nil || obs.Running:
-			next.Resources.Core = coreUnknown("inspect", errors.Join(engineErr, errors.New("active deployment is not confirmed")))
-		case !obs.Running:
-			next.Active = nil
+		fault := makeFault("ObservationFailed", "engine", errors.Join(engineErr, errors.New("active deployment no longer observable")))
+		if engineErr != nil || obs.Running {
+			next.Fault = found(fault)
+			next.Resources.Core = coreUnknown(observeStage, errors.Join(engineErr, errors.New("active deployment is not confirmed")))
+		} else {
+			next.Active, next.Fault = nil, fault
 			next.Resources.Core = coreOff()
 		}
 	}
@@ -392,10 +409,11 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 		next.Resources.Capture = fact
 		unsupported := fact.Reason != nil && fact.Reason.Code == "Unsupported"
 		bad := !c.proxySettled(fact, captureErr, requested, next.Active) || fact.Reason != nil && !unsupported
+		settled = settled && !bad
 		if bad && next.Status != Recovering {
 			next.Status = Degraded
 			if next.Fault == nil || fact.Reason != nil || captureErr != nil {
-				next.Fault = captureFailure(fact, captureErr, "observe")
+				next.Fault = found(captureFailure(fact, captureErr, observeStage))
 			}
 		}
 	}
@@ -405,11 +423,18 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 		informational := privFact.Reason != nil && privilegedInformationalReason(privFact.Reason.Code)
 		bad := !c.privilegedSettled(privFact, privErr, current.PrivilegedIntent, next.Active) ||
 			(privFact.Reason != nil && !informational)
+		settled = settled && !bad
 		if bad && next.Status != Recovering {
 			next.Status = Degraded
 			if next.Fault == nil || privFact.Reason != nil || privErr != nil {
-				next.Fault = privilegedFailure(privFact, privErr, "observe")
+				next.Fault = found(privilegedFailure(privFact, privErr, observeStage))
 			}
+		}
+	}
+	if settled && next.Status == Degraded && next.Fault != nil && next.Fault.Stage == observeStage {
+		next.Status, next.Fault = Active, nil
+		if next.Active == nil {
+			next.Status = Idle
 		}
 	}
 	if reflect.DeepEqual(current.Resources, next.Resources) && current.Status == next.Status &&

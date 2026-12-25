@@ -353,6 +353,14 @@ jobs:
           sudo "$app/mimox-svc" install -user "$(id -u)"
       - name: TUN
         run: python3 core/cmd/mimox-svc/tun_check.py "$APP/mihomo"
+      # What the core sends out itself stays out of the TUN, on a network
+      # made for the test.
+      - name: TUN with IPv6, UDP and a UDP node
+        if: runner.os == 'Linux'
+        run: |
+          (cd core && go test -c -tags with_gvisor,no_tailscale,no_easytier,no_zerotier,no_fake_tcp -o "$RUNNER_TEMP/svc.test" ./cmd/mimox-svc)
+          sudo env MIMOX_MIHOMO_BIN="$APP/mihomo" "$RUNNER_TEMP/svc.test" -test.v -test.run '^TestTunCarriesTheCore$' | tee "$RUNNER_TEMP/tun.txt"
+          grep -q '^--- PASS: TestTunCarriesTheCore' "$RUNNER_TEMP/tun.txt"
       - name: Start the app
         if: ${{ !cancelled() && env.APP != '' }}
         run: |

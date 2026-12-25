@@ -663,10 +663,6 @@ func applyManaged(cfg catalog.Config, m ManagedSettings, plugin catalog.Config) 
 		switch v := m.Advanced[key].(type) {
 		case int, int64:
 			out[key] = v
-		case json.Number:
-			if _, err := v.Int64(); err == nil {
-				out[key] = v
-			}
 		}
 	}
 	profile := catalog.Config{"store-fake-ip": true}

@@ -543,3 +543,25 @@ func TestRestartSettlesPendingAndFencesUnknownResources(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// One status read that fails, as when the engine is slow to answer, ends
+// with the next one that finds the same deployment running.
+func TestAReadThatFailedOnceIsRecovered(t *testing.T) {
+	engine := &fakeEngine{}
+	c, _ := newSession(t, &memoryJournal{}, engine, &atomic.Int64{})
+	if got := execute(t, c, command("start", "first", 0, 0, 1)); got.Status != Succeeded {
+		t.Fatalf("start = %+v", got)
+	}
+	observeFails := func(err error) Snapshot {
+		engine.mu.Lock()
+		engine.observeErr = err
+		engine.mu.Unlock()
+		return status(t, c)
+	}
+	if got := observeFails(errors.New("timeout")); got.Status != Degraded || got.Resources.Core.Observed != ResourceUnknown {
+		t.Fatalf("while unreadable: %+v", got)
+	}
+	if got := observeFails(nil); got.Status != Active || got.Fault != nil || got.Resources.Core.Observed != ResourceOn || got.Resources.Core.Reason != nil {
+		t.Fatalf("after a good read: %+v", got)
+	}
+}

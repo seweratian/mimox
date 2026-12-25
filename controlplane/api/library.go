@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/policy"
 )
 
 type libraryView struct {
@@ -45,7 +48,7 @@ func (s *Server) importOwnNodes(w http.ResponseWriter, r *http.Request) {
 		invalidEdit(w, "groups go with the profileId they belong to")
 		return
 	}
-	nodes, warnings, err := catalog.ParseNodeImport(req.Content, xrayOf)
+	nodes, warnings, err := parseOwnNodes(req.Content)
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, "SourceRejected", err.Error())
 		return
@@ -124,6 +127,30 @@ type importPreviewNode struct {
 	NeedsReview bool    `json:"needsReview"`
 }
 
+// parseOwnNodes reads text as own nodes, leaving out with a warning each node
+// only Xray could run and the pinned Xray refuses.
+func parseOwnNodes(text string) ([]catalog.SubscriptionNode, []string, error) {
+	nodes, warnings, err := catalog.ParseNodeImport(text, xrayOf)
+	if err != nil {
+		return nil, warnings, err
+	}
+	kept := nodes[:0]
+	for _, n := range nodes {
+		if n.Spec == nil {
+			if reason := policy.XrayRefusal(n.XrayOutbound); reason != "" {
+				err = errors.New(reason)
+				warnings = append(warnings, fmt.Sprintf("node %q: %v", n.Name, err))
+				continue
+			}
+		}
+		kept = append(kept, n)
+	}
+	if len(kept) > 0 {
+		err = nil
+	}
+	return kept, warnings, err
+}
+
 // previewOwnNodes reports what importOwnNodes would do with the same
 // content, item by item, and stores nothing.
 func (s *Server) previewOwnNodes(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +160,7 @@ func (s *Server) previewOwnNodes(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req, maxJSON) {
 		return
 	}
-	nodes, failed, err := catalog.ParseNodeImport(req.Content, xrayOf)
+	nodes, failed, err := parseOwnNodes(req.Content)
 	if err != nil && len(failed) == 0 {
 		fail(w, http.StatusUnprocessableEntity, "SourceRejected", err.Error())
 		return

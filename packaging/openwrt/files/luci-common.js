@@ -863,12 +863,9 @@ function listeners(s) {
 		share.onchange();
 	}
 	function save() {
-		var advanced = Object.assign({}, saved.advanced);
-		delete advanced.port;
-		delete advanced['socks-port'];
-		if (http.value) advanced.port = Number(http.value);
-		if (socks.value) advanced['socks-port'] = Number(socks.value);
-		var patch = { mixedPort: Number(mixed.value), advanced: advanced, allowLan: share.checked,
+		var patch = { mixedPort: Number(mixed.value), allowLan: share.checked,
+			'advanced.port': http.value ? Number(http.value) : null,
+			'advanced.socks-port': socks.value ? Number(socks.value) : null,
 			lanAddress: addr.value.trim(), lanUser: user.value.trim() };
 		if (!share.checked || pass.value) patch.lanPassword = share.checked ? pass.value : null;
 		return callSettingsSet(JSON.stringify(patch)).then(result).then(function() {

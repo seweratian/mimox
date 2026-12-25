@@ -105,9 +105,16 @@ func PrepareRestore(data []byte, passphrase string) (*PreparedRestore, error) {
 // Settings returns the archive's settings document, for its owner to read.
 func (p *PreparedRestore) Settings() json.RawMessage { return p.contents.settings }
 
+// Target is the catalog a restore replaces, a *catalog.Store.
+type Target interface {
+	DataDir() string
+	Epoch(context.Context) (int64, error)
+	Write(context.Context, func(*sql.Tx) error) error
+}
+
 // Apply replaces portable catalog rows and files using the prepared archive.
 // committed with an error means SQLite committed but cleanup failed after it.
-func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts Options) (committed bool, err error) {
+func (p *PreparedRestore) Apply(ctx context.Context, store Target, opts Options) (committed bool, err error) {
 	if err := lockArchive(ctx); err != nil {
 		return false, err
 	}
@@ -126,8 +133,11 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 		return false, err
 	}
 	files.onStep = opts.OnStep
-	defer func() { err = errors.Join(err, files.finish(committed)) }()
-	err = store.Write(ctx, func(tx *sql.Tx) error {
+	before, err := store.Epoch(ctx)
+	if err != nil {
+		return false, errors.Join(err, files.finish(false))
+	}
+	writeErr := store.Write(ctx, func(tx *sql.Tx) error {
 		if err := restoreRows(ctx, tx, c.tables); err != nil {
 			return err
 		}
@@ -139,11 +149,19 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 		}
 		return files.publishCaches(ctx)
 	})
-	if err != nil {
-		return false, err
+	if writeErr != nil {
+		// A commit can take effect and still report an error: the epoch says
+		// which side the files belong to. Unread, both sides stay on disk.
+		epoch, err := store.Epoch(context.WithoutCancel(ctx))
+		if err != nil {
+			return false, errors.Join(ErrStageSettleFailed, writeErr, err, files.close())
+		}
+		if epoch == before {
+			return false, errors.Join(writeErr, files.finish(false))
+		}
 	}
 	files.step("committed")
-	return true, nil
+	return true, files.finish(true)
 }
 
 func dumpRows(ctx context.Context, tx *sql.Tx, table string) ([]map[string]any, error) {

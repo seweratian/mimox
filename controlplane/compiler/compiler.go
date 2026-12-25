@@ -423,11 +423,11 @@ func compose(s catalog.Snapshot, m ManagedSettings, anyEngine bool) input {
 					lenderNodes[displayName(n)], lenderNodes[n.UpstreamName] = true, true
 				}
 			}
-			groups, rules, warnings := policy.Borrow(l.Groups, rules, own, s.BorrowMap, lenderNodes)
+			groups, rules, sub, warnings := policy.Borrow(l.Groups, rules, asMap(s.Lender.BaseExtra["sub-rules"]), own, s.BorrowMap, lenderNodes)
 			in.layers.Groups, in.layers.Rules = groups, rules
 			in.layers.ProxyProviders, in.layers.RuleProviders = nil, l.RuleProviders
 			in.baseExtra = catalog.Config{}
-			if sub := s.Lender.BaseExtra["sub-rules"]; sub != nil {
+			if sub != nil {
 				in.baseExtra["sub-rules"] = sub
 			}
 			in.notes = append([]catalog.Issue{{Layer: "借用", Message: fmt.Sprintf("规则借用自「%s」", s.Lender.Name)}}, warnings...)

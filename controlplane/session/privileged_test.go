@@ -259,6 +259,66 @@ func TestPrivilegedDriftDegradesRunningSession(t *testing.T) {
 	}
 }
 
+// A read that failed says nothing once a later one is good. The fault of a
+// core that ended stays.
+func TestReadsThatFailedAreRecovered(t *testing.T) {
+	j, eng, cap, priv := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter(), newFakePrivilegedAdapter()
+	var ep atomic.Int64
+	c := openWithPrivileged(t, j, eng, cap, priv, &ep)
+	unread := &ResourceReason{Code: "ObserveFailed", Stage: "observe", Message: "timeout"}
+	read := func(engineErr error, reason, privReason *ResourceReason) Snapshot {
+		t.Helper()
+		eng.mu.Lock()
+		eng.observeErr = engineErr
+		eng.mu.Unlock()
+		cap.mu.Lock()
+		cap.fact.Reason = reason
+		cap.mu.Unlock()
+		priv.mu.Lock()
+		priv.fact.Reason = privReason
+		priv.mu.Unlock()
+		snap, err := c.Inspect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	if got := read(nil, unread, nil); got.Status != Degraded {
+		t.Fatalf("idle, unreadable: %+v", got)
+	}
+	idle := read(nil, nil, nil)
+	if idle.Status != Idle || idle.Fault != nil {
+		t.Fatalf("idle, read again: %+v", idle)
+	}
+	on := true
+	if got := execute(t, c, captureCommand("start", "start", idle.Generation, Payload{
+		ProfileID: 1, Capture: &on, Privileged: &PrivilegedChoice{Mode: PrivilegedTun},
+	})); got.Status != Succeeded {
+		t.Fatalf("start = %+v", got)
+	}
+	timeout := errors.New("timeout")
+	for name, failed := range map[string]func() Snapshot{
+		"system proxy": func() Snapshot { return read(nil, unread, nil) },
+		"TUN":          func() Snapshot { return read(nil, nil, unread) },
+		"all":          func() Snapshot { return read(timeout, unread, unread) },
+		"one by one":   func() Snapshot { read(timeout, unread, nil); return read(nil, unread, nil) },
+	} {
+		if got := failed(); got.Status != Degraded || got.Fault == nil {
+			t.Fatalf("%s, unreadable: %+v", name, got)
+		}
+		if got := read(nil, nil, nil); got.Status != Active || got.Fault != nil {
+			t.Fatalf("%s, read again: status %s, fault %+v", name, got.Status, got.Fault)
+		}
+	}
+	eng.mu.Lock()
+	eng.active = nil
+	eng.mu.Unlock()
+	read(nil, unread, nil)
+	if got := read(nil, nil, nil); got.Status != Degraded || got.Fault == nil {
+		t.Fatalf("the core ended: %+v", got)
+	}
+}
+
 func TestSetPrivilegedFailureDoesNotPoisonNextSwitch(t *testing.T) {
 	j, eng, cap, priv := &memoryJournal{}, &fakeEngine{}, newFakeCaptureAdapter(), newFakePrivilegedAdapter()
 	priv.caps = PrivilegedCapabilities{ServiceAvailable: false, Reason: "ServiceNotInstalled"}

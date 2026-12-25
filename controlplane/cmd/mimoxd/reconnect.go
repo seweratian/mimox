@@ -56,7 +56,7 @@ func autoReconnect(ctx context.Context, coordinator *session.Coordinator, store 
 		return
 	}
 	requested := intent.Capture
-	request := session.Request{ClientID: reconnectClient, RequestID: rand.Text(), CatalogEpoch: snapshot.CatalogEpoch,
+	request := session.Request{ClientID: reconnectClient, RequestID: rand.Text(), CatalogEpoch: intent.CatalogEpoch,
 		ExpectedGeneration: snapshot.Generation, Command: "start",
 		Payload: session.Payload{ProfileID: session.Counter(intent.ProfileID), Capture: &requested}}
 	receipt, err := coordinator.Run(ctx, request)

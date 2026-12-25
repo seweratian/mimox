@@ -77,24 +77,28 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
 
   /// Saves one VPN option over those set before it, which may still be on
   /// their way: the host takes the whole of them each time.
-  void _setVpn(AndroidVpnPrefs Function(AndroidVpnPrefs now) change) =>
-      _saved = _saved.then((_) => _saveVpn(change));
+  void _setVpn(AndroidVpnPrefs Function(AndroidVpnPrefs now) change) {
+    final platform = _platform!;
+    _saved = _saved.then((_) => _saveVpn(platform, change));
+  }
 
-  /// A live VPN takes an option of its tunnel when rebuilt, so offer that.
+  /// Saves also once the page is left. A live VPN takes an option of its
+  /// tunnel when rebuilt, so offer that.
   Future<void> _saveVpn(
+    AndroidPlatform platform,
     AndroidVpnPrefs Function(AndroidVpnPrefs now) change,
   ) async {
-    if (!mounted) return;
-    final next = change(_vpn!);
+    final before = _vpn!, next = change(before);
     try {
-      await _platform!.setVpnPrefs(next);
+      await platform.setVpnPrefs(next);
     } on Object catch (e) {
       if (mounted) snack(context, tr('保存失败：{0}', ['$e']));
       return;
     }
+    _vpn = next;
     if (!mounted) return;
-    final tunnel = next.startOnBoot == _vpn!.startOnBoot;
-    setState(() => _vpn = next);
+    setState(() {});
+    final tunnel = next.startOnBoot == before.startOnBoot;
     final c = widget.controller;
     if (!c.serving || !tunnel) return;
     ScaffoldMessenger.of(context)
@@ -112,6 +116,9 @@ class _AndroidSettingsSectionState extends State<AndroidSettingsSection> {
   }
 
   Future<void> _openPerApp() async {
+    // The page reads all the VPN options and saves them back.
+    await _saved;
+    if (!mounted) return;
     await push<void>(
       context,
       AndroidVpnPage(controller: widget.controller, platform: _platform!),

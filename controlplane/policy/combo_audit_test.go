@@ -346,7 +346,7 @@ func TestComboAudit(t *testing.T) {
 		}
 		legal++
 		xray, reason := XrayFor(c.spec)
-		mihomo := mihomoBlocker(c.spec) == ""
+		mihomo := mihomoBlocker(c.spec, xray) == ""
 		if !mihomo && xray == nil {
 			t.Errorf("%s: legal, but no engine runs it (%s)", c.label, reason)
 		}

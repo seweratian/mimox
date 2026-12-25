@@ -571,7 +571,18 @@ class AppController extends ChangeNotifier {
   Future<void> showNewProfile(String id) async {
     selectedProfileId = id;
     selectedProfileDetail = null;
-    await loadProfiles();
+    await _readBack(loadProfiles);
+  }
+
+  /// Shows what a finished change left. A [read] that fails does not undo the
+  /// change, so it is not the user's to repeat: the next refresh reads again.
+  Future<void> _readBack(Future<void> Function() read) async {
+    _catalogStale = true;
+    try {
+      await read();
+    } on ApiException {
+      // _catalogStale asks the next refresh for it.
+    }
   }
 
   /// Imports the subscription at [url]; null when it failed ([lastError]
@@ -803,7 +814,7 @@ class AppController extends ChangeNotifier {
         }
       }
       if (result != null) {
-        await loadProfiles();
+        await _readBack(loadProfiles);
         if (target.pick) await _followLibrary();
         if (target.groups.isNotEmpty) await reapply(target.profileId!);
       }
@@ -1029,7 +1040,7 @@ class AppController extends ChangeNotifier {
       await restore();
       locations.clear();
       selectedProfileId = null;
-      await _loadAll();
+      await _readBack(_loadAll);
       ok = true;
     });
     return ok;

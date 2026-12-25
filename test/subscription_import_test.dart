@@ -41,11 +41,20 @@ class _Api implements DaemonApi {
     'catalogEpoch': '1',
   });
 
+  /// How many of the next profile lists fail to arrive.
+  var failLists = 0;
+
   @override
-  Future<List<Profile>> profiles() async => [
-    for (final id in profileIds)
-      Profile(id: id, name: 'P$id', kind: 'subscription', nodeCount: 3),
-  ];
+  Future<List<Profile>> profiles() async {
+    if (failLists > 0) {
+      failLists--;
+      throw ApiException(0, 'Transport', 'lost');
+    }
+    return [
+      for (final id in profileIds)
+        Profile(id: id, name: 'P$id', kind: 'subscription', nodeCount: 3),
+    ];
+  }
 
   @override
   Future<ProfileDetail> profileDetail(String profileId) async =>
@@ -221,6 +230,29 @@ void main() {
       {'updateIntervalMin': '360', 'useProxyUpdate': true},
     ]);
     expect(api.probes, isEmpty);
+  });
+
+  testWidgets('an import whose reading back fails keeps its settings', (
+    t,
+  ) async {
+    final api = _Api();
+    final c = await _controller(api);
+    addTearDown(c.dispose);
+    await _pump(
+      t,
+      (ctx) => importSubscription(ctx, c, url: 'https://sub.example/x'),
+    );
+    api.failLists = 1;
+    await t.tap(find.byKey(const Key('sub-import-auto')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('sub-import-ok')));
+    await t.pumpAndSettle();
+
+    expect(api.imports, hasLength(1));
+    expect(api.updates, [
+      {'autoUpdate': false},
+    ]);
+    expect((c.lastError, c.selectedProfileId), (null, '2'));
   });
 
   testWidgets('a failed settings save keeps the subscription and says so', (

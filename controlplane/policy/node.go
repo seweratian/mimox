@@ -79,7 +79,7 @@ func XrayFor(spec catalog.Config) (catalog.Config, string) {
 	if out == nil {
 		return nil, "Xray 不能表达这个节点当前的参数"
 	}
-	if reason := xrayRefusal(out); reason != "" {
+	if reason := XrayRefusal(out); reason != "" {
 		return nil, reason
 	}
 	return out, ""
@@ -241,10 +241,15 @@ func hysteriaBytesPerSecond(v any) (float64, bool) {
 }
 
 // mihomoBlocker says why mihomo cannot run a native spec, "" when it can.
-func mihomoBlocker(spec catalog.Config) string {
+// xray is the node's Xray outbound, if it runs there: a Trojan link without
+// TLS was once stored with a spec too, which cannot say so and dials TLS.
+func mihomoBlocker(spec, xray catalog.Config) string {
 	proto, network := textValue(spec["type"]), textValue(spec["network"])
 	if (proto == "vmess" || proto == "trojan") && network == "xhttp" {
 		return "mihomo 的 " + proto + " 不支持 XHTTP"
+	}
+	if proto == "trojan" && xray != nil && nonempty(textValue(mapValue(xray["streamSettings"])["security"]), "none") == "none" {
+		return "mihomo 的 trojan 必须使用 TLS"
 	}
 	return ""
 }
@@ -280,7 +285,7 @@ func ResyncNode(e NodeEdit) (catalog.Config, string, error) {
 	// Xray alone keeps it: its edits change nothing Xray reads.
 	runsOnXray := xray != nil
 	if e.MihomoSpec != nil && runsOnXray {
-		reason = xrayRefusal(xray)
+		reason = XrayRefusal(xray)
 		runsOnXray = reason == ""
 	}
 	if e.MihomoSpec != nil && xray == nil {
@@ -288,11 +293,13 @@ func ResyncNode(e NodeEdit) (catalog.Config, string, error) {
 		derived, reason = XrayFor(mergePatch(e.MihomoSpec, e.NewPatch))
 		runsOnXray = derived != nil
 	}
-	mihomo := ""
-	if e.MihomoSpec == nil {
-		mihomo = "节点没有 mihomo 配置"
-	} else {
-		mihomo = mihomoBlocker(mergePatch(e.MihomoSpec, e.NewPatch))
+	mihomo := "节点没有 mihomo 配置"
+	if e.MihomoSpec != nil {
+		runnable := xray
+		if !runsOnXray {
+			runnable = nil
+		}
+		mihomo = mihomoBlocker(mergePatch(e.MihomoSpec, e.NewPatch), runnable)
 	}
 	if mihomo != "" && !runsOnXray {
 		return nil, "", fmt.Errorf("%w: %s；%s", ErrNoEngine, mihomo, reason)

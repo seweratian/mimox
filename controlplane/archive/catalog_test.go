@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
@@ -189,6 +190,29 @@ func revision(t *testing.T, s *catalog.Store) (rev string) {
 	return rev
 }
 
+// Linux keeps two files whose names differ only in case, and so does its
+// backup. Elsewhere they are one file.
+func TestRestoreTakesNamesThatDifferInCase(t *testing.T) {
+	s := archiveStore(t)
+	files := map[string][]byte{"mihomo/A.yaml": []byte("upper"), "mihomo/a.yaml": []byte("lower")}
+	data, err := buildZIP(backupContents{tables: fixtureTables(), settings: json.RawMessage(`{}`), files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restore(t.Context(), s, data, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A.yaml": "upper", "a.yaml": "lower"}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		want["a.yaml"] = "upper"
+	}
+	for name, body := range want {
+		if got, err := os.ReadFile(filepath.Join(s.DataDir(), "mihomo", name)); err != nil || string(got) != body {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, body)
+		}
+	}
+}
+
 func TestRestoreRollsBackEarlierCacheReplacements(t *testing.T) {
 	ctx := t.Context()
 	s := archiveStore(t)
@@ -250,6 +274,58 @@ func TestPrepareRestoreChecksTheLibraryAndItsSingleNode(t *testing.T) {
 		_, err := PrepareRestore(legacyZIP(t, tables, nil), "")
 		if (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// ambiguousStore reports an error for a commit that took effect, and then
+// cannot tell the epoch while unread is set.
+type ambiguousStore struct {
+	*catalog.Store
+	unread bool
+	wrote  bool
+}
+
+var errAmbiguous = errors.New("injected")
+
+func (s *ambiguousStore) Write(ctx context.Context, fn func(*sql.Tx) error) error {
+	s.wrote = true
+	return errors.Join(s.Store.Write(ctx, fn), errAmbiguous)
+}
+
+func (s *ambiguousStore) Epoch(ctx context.Context) (int64, error) {
+	if s.unread && s.wrote {
+		return 0, errAmbiguous
+	}
+	return s.Store.Epoch(ctx)
+}
+
+// A restore whose commit took effect but reported an error is a restore: the
+// catalog names the restored source files, so they must stay. They stay too
+// while nobody can tell.
+func TestAmbiguousCommitKeepsTheRestoredSource(t *testing.T) {
+	from := archiveStore(t)
+	id := catalogtest.LocalYAML(t, from, "kept")
+	want, err := from.ReadSource(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := Export(t.Context(), from, Options{Settings: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := PrepareRestore(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unread := range []bool{false, true} {
+		to := &ambiguousStore{Store: archiveStore(t), unread: unread}
+		committed, err := prepared.Apply(t.Context(), to, Options{})
+		if committed == unread || errors.Is(err, ErrStageSettleFailed) != unread {
+			t.Errorf("epoch unread %v: restore = %v, %v", unread, committed, err)
+		}
+		if got, err := to.ReadSource(t.Context(), id); err != nil || string(got.Text) != string(want.Text) {
+			t.Errorf("epoch unread %v: restored source = %q, %v", unread, got.Text, err)
 		}
 	}
 }

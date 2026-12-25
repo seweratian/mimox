@@ -3,6 +3,7 @@ package catalog
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -198,5 +199,22 @@ func TestSingleNodeMustBeTheUsersOwn(t *testing.T) {
 	solo := &node
 	if err := s.PatchProfile(t.Context(), lib, ProfilePatch{SoloNode: &solo}); !errors.Is(err, ErrInvalidEdit) {
 		t.Fatalf("a library node not from the user runs alone: %v", err)
+	}
+}
+
+func TestShareLinksOfAddressesAndUDPReadBack(t *testing.T) {
+	key := "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	wg := Config{"name": "W", "type": "wireguard", "server": "w.invalid", "port": int64(51820), "private-key": key, "public-key": key, "ip": "10.0.0.2/32", "ipv6": "fd00::2/128", "udp": true}
+	exported := ExportShareLink(wg)
+	nodes, _, err := ParseShareLinks(exported.Link)
+	if err != nil || nodes[0].Spec["ip"] != "10.0.0.2/32" && nodes[0].Spec["ip"] != "10.0.0.2" {
+		t.Errorf("%s = %v, %v", exported.Link, nodes, err)
+	}
+	// A link turns UDP on, so one that is off is not carried.
+	for udp, lost := range map[bool][]string{false: {"udp"}, true: {}} {
+		socks := Config{"name": "S", "type": "socks5", "server": "s.invalid", "port": int64(1080), "udp": udp}
+		if got := ExportShareLink(socks).LostFields; !slices.Equal(got, lost) {
+			t.Errorf("udp %v: lost %v", udp, got)
+		}
 	}
 }

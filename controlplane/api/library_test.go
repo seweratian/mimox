@@ -380,3 +380,26 @@ func TestImportIntoGroupsIsAllOrNothing(t *testing.T) {
 		t.Fatalf("a refused import kept the node: %+v", p)
 	}
 }
+
+// Trojan without TLS never runs on mihomo, and Xray takes it only inside a
+// private network: the import says so rather than keeping a dead node.
+func TestImportRefusesPlainTrojanOnThePublicInternet(t *testing.T) {
+	s, _ := testAPI(t)
+	link := func(host string) string { return "trojan://synthetic@" + host + ":443?security=none&type=tcp#T" }
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": link("203.0.113.7")}, http.StatusUnprocessableEntity, nil)
+	var preview struct {
+		Nodes  []struct{ Name string }
+		Failed []string
+	}
+	call(t, s, http.MethodPost, "/v1/library/preview", map[string]any{"content": link("203.0.113.7") + "\n" + link("192.168.1.2")}, http.StatusOK, &preview)
+	if len(preview.Nodes) != 1 || len(preview.Failed) != 1 || !strings.Contains(preview.Failed[0], "Trojan") {
+		t.Fatalf("preview = %+v", preview)
+	}
+	var imported struct {
+		LibraryID ID `json:"libraryId"`
+	}
+	call(t, s, http.MethodPost, "/v1/library/import", map[string]any{"content": link("192.168.1.2"), "pick": true}, http.StatusOK, &imported)
+	if got := previewNames(t, s, imported.LibraryID); len(got) != 1 || got[0] != "T" {
+		t.Fatalf("nodes that run = %v", got)
+	}
+}

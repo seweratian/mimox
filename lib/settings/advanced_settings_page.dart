@@ -652,9 +652,7 @@ class AdvancedSettingsPage extends StatelessWidget {
       _ => '$v',
     };
     Future<void> save(Object? nv) async {
-      await apply({
-        'advanced': st.advancedWith(it.path, nv),
-      }, reconnect: it.reconnect);
+      await apply({'advanced.${it.path}': nv}, reconnect: it.reconnect);
     }
 
     Future<void> edit() async {

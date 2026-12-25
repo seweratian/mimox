@@ -67,7 +67,7 @@ data class AndroidVpnPrefs(
 
     companion object {
         const val MAX_PACKAGES = 4096
-        private const val MAX_PACKAGE_LENGTH = 255
+        const val MAX_PACKAGE_LENGTH = 255
         private val PACKAGE = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
 
         fun isPackageName(s: String): Boolean = s.length <= MAX_PACKAGE_LENGTH && PACKAGE.matches(s)
@@ -164,8 +164,8 @@ object HostFiles {
     /** The profile the last session ran, for the tiles and the card. */
     fun lastProfileFile(filesDir: File) = File(dir(filesDir), "android-last-profile")
 
-    /** Far above what [AndroidVpnPrefs.MAX_PACKAGES] names need; a larger file is not ours. */
-    const val VPN_PREFS_LIMIT = 64 * 1024
+    /** The longest names in the largest number, quoted, and the other fields; a larger file is not ours. */
+    const val VPN_PREFS_LIMIT = AndroidVpnPrefs.MAX_PACKAGES * (AndroidVpnPrefs.MAX_PACKAGE_LENGTH + 3) + 1024
     const val LAST_PROFILE_LIMIT = 4 * 1024
 
     fun readVpnPrefs(filesDir: File): AndroidVpnPrefs =

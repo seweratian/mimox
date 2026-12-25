@@ -21,13 +21,6 @@ type EngineIssue struct {
 // Refused reports a node only Xray could run and Xray no longer accepts.
 func (e EngineIssue) Refused() bool { return e.Code == "no_runnable_backend" && e.Field != nil }
 
-func deref(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
-}
-
 func mapValue(v any) catalog.Config {
 	m, _ := v.(map[string]any)
 	return m
@@ -121,7 +114,7 @@ func xrayForEdits(n catalog.Node) (catalog.Config, *string) {
 	if xray == nil {
 		return nil, refused
 	}
-	if reason := xrayRefusal(xray); reason != "" {
+	if reason := XrayRefusal(xray); reason != "" {
 		return nil, &reason
 	}
 	return xray, nil
@@ -170,10 +163,11 @@ func editedOutbound(n catalog.Node) (catalog.Config, *string) {
 // the order DecideEngine considers them.
 func UsableEngines(n catalog.Node) []string {
 	usable := []string{}
-	if n.MihomoSpec != nil && mihomoBlocker(EffectiveSpec(n)) == "" {
+	xray, _ := xrayForEdits(n)
+	if n.MihomoSpec != nil && mihomoBlocker(EffectiveSpec(n), xray) == "" {
 		usable = append(usable, "mihomo")
 	}
-	if xray, _ := xrayForEdits(n); xray != nil {
+	if xray != nil {
 		usable = append(usable, "xray")
 	}
 	return usable
@@ -199,7 +193,7 @@ func DecideEngine(n catalog.Node) (catalog.Config, *EngineIssue) {
 		}
 		return xray, nil
 	}
-	if !mihomo || n.Engine == "auto:xray" || xray != nil && mihomoBlocker(EffectiveSpec(n)) != "" || n.Engine == "auto" && mapValue(n.XrayOutbound["streamSettings"])["network"] == "xhttp" {
+	if !mihomo || n.Engine == "auto:xray" || xray != nil && mihomoBlocker(EffectiveSpec(n), xray) != "" || n.Engine == "auto" && mapValue(n.XrayOutbound["streamSettings"])["network"] == "xhttp" {
 		return xray, nil
 	}
 	return nil, nil

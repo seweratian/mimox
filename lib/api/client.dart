@@ -573,6 +573,8 @@ class DaemonClient implements DaemonApi {
     Object? body,
     Map<String, String>? query,
   }) async {
+    // The catalog the caller's IDs come from, not one read while connecting.
+    final epoch = catalogEpoch;
     final request = await _http.openUrl(method, _uri(path, query));
     request.followRedirects = false;
     if (endpoint.token.isNotEmpty) {
@@ -581,7 +583,6 @@ class DaemonClient implements DaemonApi {
         'Bearer ${endpoint.token}',
       );
     }
-    final epoch = catalogEpoch;
     if (epoch != null) request.headers.set('X-Mimox-Catalog-Epoch', epoch);
     if (body != null) {
       request.headers.contentType = ContentType.json;

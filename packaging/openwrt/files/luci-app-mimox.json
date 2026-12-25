@@ -23,13 +23,19 @@
 	},
 	"luci-app-mimox-backup": {
 		"description": "Export and restore MimoX backups, which contain subscription credentials",
+		"read": {
+			"cgi-io": [ "download" ],
+			"file": {
+				"/var/run/mimox/backup/transfer.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]": [ "read" ]
+			}
+		},
 		"write": {
 			"ubus": {
 				"mimox": [ "backup_prepare", "backup_export", "backup_import" ]
 			},
-			"cgi-io": [ "download", "upload" ],
+			"cgi-io": [ "upload" ],
 			"file": {
-				"/var/run/mimox/backup/transfer.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]": [ "read", "write" ]
+				"/var/run/mimox/backup/transfer.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]": [ "write" ]
 			}
 		}
 	},

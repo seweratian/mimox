@@ -148,12 +148,20 @@ class AndroidVpnPrefsTest {
     @Test
     fun anOversizedPrefsFileFallsBackWithoutBeingRead() {
         val good = AndroidVpnPrefs(perAppMode = PerAppMode.BYPASS, packages = listOf("com.tencent.mm")).toJson()
-        // Valid JSON padded past 64 KiB: still refused, by its size alone.
+        // Valid JSON padded past the limit: still refused, by its size alone.
         write("android-vpn.json", good + " ".repeat(HostFiles.VPN_PREFS_LIMIT))
         assertEquals(AndroidVpnPrefs(), HostFiles.readVpnPrefs(tmp.root))
         // At the limit it is read.
         write("android-vpn.json", good.padEnd(HostFiles.VPN_PREFS_LIMIT))
         assertEquals(PerAppMode.BYPASS, HostFiles.readVpnPrefs(tmp.root).perAppMode)
+    }
+
+    @Test
+    fun theLargestListThatCanBeSavedIsReadBack() {
+        val names = List(AndroidVpnPrefs.MAX_PACKAGES) { "a.b$it".padEnd(AndroidVpnPrefs.MAX_PACKAGE_LENGTH, 'x') }
+        val saved = AndroidVpnPrefs(perAppMode = PerAppMode.ONLY, packages = names)
+        HostFiles.writeVpnPrefs(tmp.root, saved)
+        assertEquals(saved, HostFiles.readVpnPrefs(tmp.root))
     }
 
     @Test

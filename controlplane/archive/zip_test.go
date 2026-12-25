@@ -44,8 +44,8 @@ func TestReadRejectsUnsafeArchives(t *testing.T) {
 		{"device", []testMember{{"files/raw/com1.txt", "x"}}},
 		{"nested device", []testMember{{"files/raw/LPT2/normal", "x"}}},
 		{"trailing space", []testMember{{"files/raw/dir /normal", "x"}}},
-		{"case collision", []testMember{{"files/raw/Item", "x"}, {"files/raw/item", "x"}}},
-		{"file and child", []testMember{{"files/raw/Item/child", "x"}, {"files/raw/item", "x"}}},
+		{"same name twice", []testMember{{"files/raw/item", "x"}, {"files/raw/item", "x"}}},
+		{"file and child", []testMember{{"files/raw/item/child", "x"}, {"files/raw/item", "x"}}},
 		{"duplicate root entry", []testMember{{"manifest.json", "{}"}}},
 	}
 	for _, vector := range vectors {

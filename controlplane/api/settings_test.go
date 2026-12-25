@@ -2,12 +2,17 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -49,7 +54,7 @@ func TestMigrateSettingsV1(t *testing.T) {
 		t.Errorf("flat settings leaked into managed: %+v", m)
 	}
 	m = get(catalog.Config{"adv.json": `{"port":8080,"keep":1,"global-client-fingerprint":"chrome"}`, "dns.yaml": "enable: true", "ui.nodePlaces": `{"5":{"country":"JP","city":"Osaka","lat":34.7,"lon":135.5}}`, "webdav.pass": "secret"})
-	if m.Advanced["port"] != nil || m.Advanced["global-client-fingerprint"] != nil || m.Advanced["keep"] != json.Number("1") || m.DNS["enable"] != true || m.NodePlaces[5].City != "Osaka" {
+	if m.Advanced["port"] != nil || m.Advanced["global-client-fingerprint"] != nil || m.Advanced["keep"] != int64(1) || m.DNS["enable"] != true || m.NodePlaces[5].City != "Osaka" {
 		t.Errorf("flat documents: %+v", m)
 	}
 
@@ -124,5 +129,60 @@ func TestOpenSettingsRefusesWhatItCannotRead(t *testing.T) {
 		if data, err := os.ReadFile(path); err != nil || string(data) != doc {
 			t.Errorf("%s was replaced by %s", doc, data)
 		}
+	}
+}
+
+// A number the user sets reaches the engine's YAML as a number: mihomo
+// refuses a quoted one.
+func TestSettingNumbersStayNumbersInTheEngineConfig(t *testing.T) {
+	srv, store := testAPI(t)
+	call(t, srv, http.MethodPut, "/v1/settings", json.RawMessage(`{"advanced":{"keep-alive-interval":45,"routing-mark":6666,"port":18080,"tun":{"udp-timeout":300}},
+		"dns":{"enable":true,"nameserver":["223.5.5.5"],"cache-max-size":4096}}`), http.StatusOK, nil)
+	reopened, err := OpenSettings(filepath.Dir(srv.settings.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := catalogtest.LocalYAML(t, store, "numbers")
+	for name, settings := range map[string]*Settings{"saved": srv.settings, "reopened": reopened} {
+		candidate, err := settings.Plan(t.Context(), store, id)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := candidate.Bindings["managed.port"]; got != int64(18080) {
+			t.Errorf("%s: port is %T", name, got)
+		}
+		text, err := yaml.Marshal(candidate.Plan)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range []string{"keep-alive-interval: 45\n", "routing-mark: 6666\n", "udp-timeout: 300\n", "cache-max-size: 4096\n"} {
+			if !strings.Contains(string(text), want) {
+				t.Errorf("%s: no %q in\n%s", name, want, text)
+			}
+		}
+	}
+}
+
+// Clients that change different advanced values keep each other's.
+func TestAdvancedValuesAreChangedOneByOne(t *testing.T) {
+	srv, _ := testAPI(t)
+	set := func(patch string, code int) {
+		t.Helper()
+		call(t, srv, http.MethodPut, "/v1/settings", json.RawMessage(patch), code, nil)
+	}
+	set(`{"advanced":{"port":18080,"tun":{"strict-route":true}}}`, http.StatusOK)
+	set(`{"advanced.tun.udp-timeout":300}`, http.StatusOK)
+	set(`{"advanced.sniffer.sniff.TLS.ports":[443],"advanced.port":null}`, http.StatusOK)
+	set(`{"advanced.port":"text"}`, http.StatusBadRequest)
+	want := catalog.Config{"tun": catalog.Config{"strict-route": true, "udp-timeout": int64(300)},
+		"sniffer": catalog.Config{"sniff": catalog.Config{"TLS": catalog.Config{"ports": []any{int64(443)}}}}}
+	if got := srv.settings.snapshot().managed.Advanced; !reflect.DeepEqual(got, want) {
+		t.Fatalf("advanced = %#v", got)
+	}
+	// The mappings a removal leaves empty go with it.
+	set(`{"advanced.sniffer.sniff.TLS.ports":null,"advanced.tun.none.x":null}`, http.StatusOK)
+	delete(want, "sniffer")
+	if got := srv.settings.snapshot().managed.Advanced; !reflect.DeepEqual(got, want) {
+		t.Fatalf("advanced = %#v", got)
 	}
 }
