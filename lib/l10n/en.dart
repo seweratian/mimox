@@ -1565,7 +1565,26 @@ const en = <String, String>{
       'Traffic through the MimoX engine, direct connections included.',
   '桌面小组件': 'Home screen widget',
   '在桌面上看连接状态和当前节点，点一下就能连接或断开': 'See the connection and the current node on the home screen, and connect or disconnect with a tap',
-  '这个桌面不支持直接添加：长按桌面空白处，在小组件里找到 MimoX': 'This launcher cannot add it directly: long-press an empty spot of the home screen and find MimoX among the widgets',
+  '这个桌面不支持直接添加，请按下面的步骤手动添加':
+      'This launcher cannot add it directly. Add it with the steps below.',
+  '已请桌面添加。如果没有弹出确认框，请先允许「桌面快捷方式」再点一次，或按下面的步骤手动添加': 'The launcher was asked. If no prompt appears, allow Home screen shortcuts and tap again, or follow the steps below.',
+  '已请桌面添加。如果没有弹出确认框，请按下面的步骤手动添加':
+      'The launcher was asked. If no prompt appears, follow the steps below.',
+  '在桌面双指捏合，或长按空白处': 'Pinch the home screen, or long-press an empty spot',
+  '点「小部件」或「添加小组件」': 'Tap Widgets or Add widgets',
+  '搜索 MimoX；找不到时，在「安卓小部件」里找':
+      'Search for MimoX; if it is not there, look under Android widgets',
+  '点「卡片」或「插件」；在「卡片」里要划到底部再点「插件」':
+      'Tap Cards or Widgets; within Cards, scroll to the end and tap Widgets',
+  '找到 MimoX，点它或拖到桌面': 'Find MimoX, then tap it or drag it to the home screen',
+  '点「组件」或「原子组件」': 'Tap Widgets or Atomic widgets',
+  '点「服务卡片」，划到底部，点「窗口小工具」或「经典小工具」':
+      'Tap Service widgets, scroll to the end and tap Classic widgets',
+  '长按桌面空白处': 'Long-press an empty spot of the home screen',
+  '点「小部件」或「小组件」': 'Tap Widgets',
+  '添加到桌面': 'Add to home screen',
+  '这类系统要先允许 MimoX 的「桌面快捷方式」权限，否则桌面会忽略添加请求。它在应用设置的权限管理里，有的系统放在「其他权限」下。': "These systems ignore the request until MimoX has the Home screen shortcuts permission. It is among the app's permissions, on some systems under Other permissions.",
+  '打开权限设置': 'Open permission settings',
   '覆盖订阅的嗅探开关': "Override the subscription's sniffing",
   '订阅自带嗅探设置时，也按这里开或关':
       'Applies even when the subscription has its own sniffer settings',

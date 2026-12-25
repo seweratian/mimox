@@ -101,6 +101,12 @@ class _Platform implements AndroidPlatform {
   }
 
   @override
+  Future<bool> openShortcutPermission() async {
+    calls.add('openShortcutPermission');
+    return true;
+  }
+
+  @override
   Future<bool> openLink(String url) async {
     calls.add(url);
     return true;
@@ -340,24 +346,43 @@ void main() {
       expect(find.widgetWithText(SnackBarAction, tr('重新连接')), findsOneWidget);
     });
 
-    testWidgets('the home screen widget is asked for, or explained', (
-      tester,
-    ) async {
-      final p = _Platform();
-      final c = _controller();
-      addTearDown(c.dispose);
-      await _pump(tester, c, p);
-      final add = find.byKey(const Key('android-widget'));
-      await tester.ensureVisible(add);
-      await tester.tap(add);
-      await tester.pump();
-      expect(p.calls, contains('requestWidget'));
-      expect(find.textContaining('长按桌面空白处'), findsNothing);
-      p.pins = false;
-      await tester.tap(add);
-      await tester.pump();
-      expect(find.textContaining('长按桌面空白处'), findsOneWidget);
-    });
+    for (final (brand, step) in [
+      ('xiaomi', '搜索 MimoX；找不到时，在「安卓小部件」里找'),
+      ('oppo', '点「卡片」或「插件」；在「卡片」里要划到底部再点「插件」'),
+      ('vivo', '点「组件」或「原子组件」'),
+      ('huawei', '点「服务卡片」，划到底部，点「窗口小工具」或「经典小工具」'),
+      ('other', '点「小部件」或「小组件」'),
+    ]) {
+      testWidgets('widget guide for $brand', (tester) async {
+        final p = _Platform(brand: brand);
+        final c = _controller();
+        addTearDown(c.dispose);
+        await _pump(tester, c, p);
+        await tester.ensureVisible(find.byKey(const Key('android-widget')));
+        await tester.tap(find.byKey(const Key('android-widget')));
+        await tester.pumpAndSettle();
+        expect(find.text(tr(step)), findsOneWidget);
+
+        // A launcher that took the request may still have shown nothing.
+        await tester.tap(find.byKey(const Key('widget-add')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('如果没有弹出确认框'), findsOneWidget);
+        p.pins = false;
+        await tester.tap(find.byKey(const Key('widget-add')));
+        await tester.pumpAndSettle();
+        expect(find.text(tr('这个桌面不支持直接添加，请按下面的步骤手动添加')), findsOneWidget);
+
+        final permission = find.byKey(const Key('widget-permission'));
+        final vendor = brand != 'other';
+        expect(permission, vendor ? findsOne : findsNothing);
+        if (vendor) await tester.tap(permission);
+        expect(p.calls, [
+          'requestWidget',
+          'requestWidget',
+          if (vendor) 'openShortcutPermission',
+        ]);
+      });
+    }
 
     test('only web pages are opened', () async {
       final p = _Platform();

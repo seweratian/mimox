@@ -464,13 +464,7 @@ class MainActivity : FlutterActivity() {
             openChannel() || openAppNotify()
         }
         if (primaryOk) return true
-        return runCatching {
-            startActivity(
-                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    .setData(android.net.Uri.fromParts("package", packageName, null))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }.isSuccess
+        return openAppDetails()
     }
 
     /** Vendor family, for the steps the app shows: xiaomi | oppo | vivo | huawei | samsung | other. */
@@ -486,9 +480,33 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Has the launcher ask where to put the widget; false when it cannot. */
-    private fun requestWidget(): Boolean = getSystemService(AppWidgetManager::class.java)
-        ?.requestPinAppWidget(ComponentName(this, MimoWidget::class.java), null, null) == true
+    private fun openAppDetails(): Boolean = runCatching {
+        startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(android.net.Uri.fromParts("package", packageName, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }.isSuccess
+
+    /** Where the user allows home screen shortcuts: Xiaomi's permission list, else the app's settings. */
+    private fun openShortcutPermission(): Boolean = vendor() == "xiaomi" && runCatching {
+        startActivity(
+            Intent("miui.intent.action.APP_PERM_EDITOR")
+                .setPackage("com.miui.securitycenter")
+                .putExtra("extra_pkgname", packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }.isSuccess || openAppDetails()
+
+    /**
+     * Has the launcher ask where to put the widget; false when it cannot.
+     * True says only that the launcher took the request: those of Chinese
+     * phone makers then show nothing without the shortcut permission.
+     */
+    private fun requestWidget(): Boolean = runCatching {
+        getSystemService(AppWidgetManager::class.java)
+            ?.requestPinAppWidget(ComponentName(this, MimoWidget::class.java), null, null) == true
+    }.getOrDefault(false)
 
     /**
      * The vendor's auto-start / background page, where MimoX must be allowed
@@ -520,13 +538,7 @@ class MainActivity : FlutterActivity() {
             }.isSuccess
             if (ok) return true
         }
-        return runCatching {
-            startActivity(
-                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    .setData(android.net.Uri.fromParts("package", packageName, null))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }.isSuccess
+        return openAppDetails()
     }
 
     /** An app's launcher icon as a small PNG, for the per-app list. */
@@ -744,6 +756,7 @@ class MainActivity : FlutterActivity() {
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }.isSuccess,
             )
             "requestWidget" -> result.success(requestWidget())
+            "openShortcutPermission" -> result.success(openShortcutPermission())
             "openLink" -> result.success(
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String))) }.isSuccess,
             )
