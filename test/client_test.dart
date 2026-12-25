@@ -497,8 +497,9 @@ void main() {
       expect(detail.nodes.single.id, '5');
       expect(detail.groups, ['Main']);
       expect((await client.refreshProfile('1')).inserted, 2);
-      final groups = await client.proxies();
-      expect(groups.single.selectable, isTrue);
+      final live = await client.proxies();
+      expect(live.groups.single.selectable, isTrue);
+      expect(live.primary, isNull); // a 3.0.x daemon does not say
       expect(await client.delay('A'), 42);
       expect(
         daemon.requests['/v1/session/delay']!.single['url'],

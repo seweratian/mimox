@@ -164,7 +164,7 @@ class _D4aFakeApi implements DaemonApi {
   });
 
   @override
-  Future<List<ProxyGroup>> proxies() async => const [];
+  Future<LiveGroups> proxies() async => const LiveGroups([]);
 
   @override
   Future<ConnectionsSnapshot> connections() async {

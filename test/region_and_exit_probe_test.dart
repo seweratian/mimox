@@ -60,14 +60,14 @@ class _LocationTestApi implements DaemonApi {
   });
 
   @override
-  Future<List<ProxyGroup>> proxies() async => [
+  Future<LiveGroups> proxies() async => LiveGroups([
     ProxyGroup.fromJson({
       'name': 'Proxy',
       'type': 'Selector',
       'current': '🇯🇵 Japan-1',
       'options': ['🇯🇵 Japan-1', 'opaque-relay', 'unknown-2'],
     }),
-  ];
+  ]);
 
   @override
   Future<CompilePreview> preview(String profileId) async {
@@ -303,7 +303,7 @@ void main() {
       c.profiles = await api.profiles();
       c.selectedProfileId = '1';
       c.sessionSnapshot = await api.inspect();
-      c.proxyGroups = await api.proxies();
+      c.liveGroups = await api.proxies();
 
       t.view.physicalSize = const Size(420, 820);
       t.view.devicePixelRatio = 1.0;
@@ -669,7 +669,7 @@ void main() {
     c.profiles = await api.profiles();
     c.selectedProfileId = '1';
     c.sessionSnapshot = await api.inspect();
-    c.proxyGroups = await api.proxies();
+    c.liveGroups = await api.proxies();
 
     t.view.physicalSize = const Size(420, 820);
     t.view.devicePixelRatio = 1.0;

@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -153,6 +155,83 @@ func TestUpgradeFromV300(t *testing.T) {
 	}
 	if version, retired := schemaVersionOf(t, filepath.Join(dir, "catalog.v6.db")); version != 6 || retired != 1 {
 		t.Errorf("the copy for 3.0.0 is at schema %d with %d retired tables", version, retired)
+	}
+}
+
+// Going back to 3.0.x as the data contract describes it finds every source,
+// though the upgraded catalog has dropped its own.
+func TestRollbackCopyKeepsTheSources(t *testing.T) {
+	dir := oldDataDir(t)
+	// One source lies where restoring an archive puts it.
+	const flat, nested = "raw/local-5a6153c2ff7e1e4f3ee8b2e2dbf3058a.txt", "raw/restore-00000000000000000000000000000000/a.txt"
+	if err := os.Mkdir(filepath.Join(dir, filepath.Dir(nested)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, flat), filepath.Join(dir, nested)); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec("UPDATE profiles SET raw_rel_path=? WHERE raw_rel_path=?", nested, flat)
+	if err := errors.Join(err, old.Close()); err != nil {
+		t.Fatal(err)
+	}
+	// An upgrade that stopped half way left a part of the copy.
+	if err := os.MkdirAll(filepath.Join(dir, "catalog.v6.raw", "stale"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, store := upgradedAPI(t, dir)
+	var list []struct{ ID ID }
+	call(t, srv, "GET", "/v1/profiles", nil, 200, &list)
+	for _, p := range list {
+		if err := store.DeleteProfile(t.Context(), int64(p.ID)); err != nil && !errors.Is(err, catalog.ErrLibraryProtected) {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	kept, err := sql.Open("sqlite", filepath.Join(dir, "catalog.v6.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kept.Close()
+	rows, err := kept.Query("SELECT raw_rel_path FROM profiles WHERE raw_rel_path IS NOT NULL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	sources := 0
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			t.Fatal(err)
+		}
+		sources++
+		original := path
+		if path == nested {
+			original = flat
+		} else if _, err := os.Stat(filepath.Join(dir, path)); !os.IsNotExist(err) {
+			t.Errorf("the upgraded catalog kept %s, so this proves nothing: %v", path, err)
+		}
+		want, err := os.ReadFile(filepath.Join(upgradeFixture, original))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "catalog.v6.raw", strings.TrimPrefix(path, "raw/")))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("the copy of %s: %v", path, err)
+		}
+	}
+	if err := rows.Err(); err != nil || sources != 2 {
+		t.Errorf("%d sources, %v", sources, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "catalog.v6.raw", "stale")); !os.IsNotExist(err) {
+		t.Errorf("the interrupted copy is still there: %v", err)
 	}
 }
 

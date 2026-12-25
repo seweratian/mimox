@@ -30,7 +30,7 @@ class _Api implements DaemonApi {
   @override
   Future<SessionSnapshot> inspect() async => _active(deployment);
   @override
-  Future<List<ProxyGroup>> proxies() async => [
+  Future<LiveGroups> proxies() async => LiveGroups([
     for (final g in choices.keys)
       ProxyGroup.fromJson({
         'name': g,
@@ -38,7 +38,7 @@ class _Api implements DaemonApi {
         'current': choices[g],
         'options': g == 'root' ? ['auto', 'manual'] : ['A', 'B'],
       }),
-  ];
+  ]);
   @override
   Future<CommandReceipt> submit(
     String command, [
@@ -106,7 +106,7 @@ void main() {
     api = _Api();
     c = AppController(api)
       ..sessionSnapshot = _active(api.deployment)
-      ..proxyGroups = await api.proxies();
+      ..liveGroups = await api.proxies();
   });
   tearDown(() => c.dispose());
   test(
@@ -121,11 +121,11 @@ void main() {
           });
       c.profiles = [const Profile(id: '1', name: 'Sub', kind: 'subscription')];
       c.selectedProfileId = '1';
-      c.proxyGroups = [
+      c.liveGroups = LiveGroups([
         group('Domestic', 'DIRECT', ['DIRECT', 'Main']),
         group('GLOBAL', 'Main', ['DIRECT', 'us', 'vir jp', 'Main', 'Domestic']),
         group('Main', 'vir jp', ['us', 'vir jp']),
-      ];
+      ]);
       // Unbound rule mode never guesses from GLOBAL or first Selector.
       expect(c.primaryGroup, isNull);
       expect(c.primaryGroupStatus, 'unset');
@@ -170,11 +170,11 @@ void main() {
           'current': options.first,
           'options': options,
         });
-    c.proxyGroups = [
+    c.liveGroups = LiveGroups([
       group('Main', 'Selector', ['pick', 'spread']),
       group('pick', 'Selector', ['A', 'B']),
       group('spread', 'LoadBalance', ['B', 'C']),
-    ];
+    ]);
     expect(c.homeLeaves, ['A', 'B', 'C']);
     expect(c.canSelectLeaf('B'), isTrue);
     expect(c.canSelectLeaf('C'), isFalse);

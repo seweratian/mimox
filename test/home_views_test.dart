@@ -126,14 +126,14 @@ class _Api implements DaemonApi {
   }
 
   @override
-  Future<List<ProxyGroup>> proxies() async => [
+  Future<LiveGroups> proxies() async => LiveGroups([
     ProxyGroup.fromJson({
       'name': 'Main',
       'type': 'Selector',
       'current': current,
       'options': ['A', 'B'],
     }),
-  ];
+  ]);
 
   @override
   Future<ManagedSettings> settings() async =>

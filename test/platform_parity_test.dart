@@ -127,7 +127,7 @@ class _ParityApi implements DaemonApi {
       TrafficSnapshot.fromJson({'up': '0', 'down': '0'});
 
   @override
-  Future<List<ProxyGroup>> proxies() async => const [];
+  Future<LiveGroups> proxies() async => const LiveGroups([]);
 
   @override
   Future<List<CatalogRule>> rules(RuleSet set, {String? profileId}) async =>

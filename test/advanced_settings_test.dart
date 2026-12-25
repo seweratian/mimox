@@ -1,4 +1,5 @@
 import 'package:mimox/ui/desktop_visibility.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mimox/ui/theme.dart';
@@ -92,6 +93,7 @@ class _Api implements DaemonApi {
           {'id': '6', 'name': 'IP node', 'ipFamily': 'v6'},
         ],
       });
+  String firstLog = 'sample';
   @override
   Future<LogPage> logs(String after) async {
     calls.add('log $after');
@@ -103,7 +105,7 @@ class _Api implements DaemonApi {
         {
           'level': 'info',
           'timeMs': '1',
-          'message': after == '0' ? 'sample' : 'replacement',
+          'message': after == '0' ? firstLog : 'replacement',
         },
       ],
     });
@@ -289,6 +291,44 @@ void main() {
     await t.pump();
     expect(find.textContaining('sample'), findsNothing);
     expect(find.textContaining('replacement'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('a copied log hides what a 3.0.x router leaves in', (t) async {
+    String? copied;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    const secret = 'c3ludGhldGljLXNlY3JldA==';
+    api.firstLog = [
+      'dial vmess://$secret failed',
+      'dial ss://$secret#name failed',
+      'dial ssr://$secret failed',
+      'pwd=$secret',
+      '"api-key": "$secret"',
+      'presharedkey: $secret',
+      'Cookie: a=1; sid=$secret',
+      'dial example.com:443 timeout',
+    ].join('\n');
+    c.sessionSnapshot = snapshot();
+    await t.pumpWidget(app(LogsPage(c)));
+    await t.pump();
+    await t.tap(find.byTooltip('复制（已脱敏）'));
+    await t.pump();
+    expect(copied, isNot(contains(secret)));
+    expect(copied, contains('dial vmess://<redacted> failed'));
+    expect(copied, contains('dial example.com:443 timeout'));
     await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('raw config starts masked and remasks on demand', (t) async {

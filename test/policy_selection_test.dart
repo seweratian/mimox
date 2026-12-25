@@ -195,8 +195,13 @@ class _SelectionApi implements DaemonApi {
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
 
   @override
-  Future<List<ProxyGroup>> proxies() async =>
-      isServing ? buildGroups(includeRuntimeGlobal: true) : const [];
+  Future<LiveGroups> proxies() async => LiveGroups(
+    isServing ? buildGroups(includeRuntimeGlobal: true) : const [],
+    primary: livePrimary,
+  );
+
+  /// Null as from a 3.0.x daemon.
+  String? livePrimary;
 
   @override
   Future<CompilePreview> preview(String profileId) async {
@@ -254,6 +259,7 @@ class _SelectionApi implements DaemonApi {
         savedPrimaryGroup = v;
         previewPrimaryGroup = v;
         previewStatus = 'bound';
+        if (livePrimary != null) livePrimary = v;
       }
     }
   }
@@ -393,6 +399,38 @@ void main() {
       expect(api.updatedPatches.last, {'primaryGroup': '地区组'});
     },
   );
+
+  test('the running primary group is the one the daemon names', () async {
+    final api = _SelectionApi()
+      ..savedPrimaryGroup = '手动切换'
+      ..previewPrimaryGroup = '手动切换'
+      ..previewStatus = 'bound'
+      ..livePrimary = '手动切换';
+    final c = AppController(api, refreshEvery: const Duration(hours: 1));
+    addTearDown(c.dispose);
+    await c.start();
+    expect(c.primaryGroup?.name, '手动切换');
+
+    // Another device binds another group: one refresh shows it, with the
+    // binding the pages explain.
+    api
+      ..savedPrimaryGroup = '地区组'
+      ..previewPrimaryGroup = '地区组'
+      ..livePrimary = '地区组';
+    await c.refreshSession();
+    expect(c.primaryGroup?.name, '地区组');
+    expect(c.savedPrimaryGroupName, '地区组');
+    expect(c.currentProfile?.primaryGroup, '地区组');
+
+    // This device's own binding shows at once.
+    expect(await c.editor.setPrimaryGroup('1', '手动切换'), isTrue);
+    expect(c.primaryGroup?.name, '手动切换');
+
+    // None in the running deployment, whatever is saved.
+    api.livePrimary = '';
+    await c.refreshSession();
+    expect(c.primaryGroup, isNull);
+  });
 
   testWidgets(
     'unbound subscription never guesses and opens PrimaryGroupPicker with Selectors only',

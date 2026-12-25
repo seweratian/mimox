@@ -76,8 +76,17 @@ func (s *Server) processRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveProcessRule(w http.ResponseWriter, r *http.Request) {
-	p := processRuleView{Enabled: true}
+	p := struct {
+		processRuleView
+		// A 3.0.x caller may name one protocol. Saved without it, the rule
+		// would take more traffic than asked for.
+		Protocols string `json:"protocols"`
+	}{processRuleView: processRuleView{Enabled: true}}
 	if !readJSON(w, r, &p, maxJSON) {
+		return
+	}
+	if p.Protocols != "" && p.Protocols != "tcp,udp" {
+		invalidEdit(w, "a process rule takes both TCP and UDP")
 		return
 	}
 	if p.ID < 0 {

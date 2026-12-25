@@ -210,7 +210,7 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   /// durable terminal receipt.
   Future<CommandReceipt> submit(String command, [CommandPayload payload]);
   Future<List<SessionSnapshot>> watch(String instanceId, String after);
-  Future<List<ProxyGroup>> proxies();
+  Future<LiveGroups> proxies();
   Future<int> delay(String name, {String url, int timeoutMs});
 
   /// Tests a node of a profile that is not running.
@@ -785,13 +785,9 @@ class DaemonClient implements DaemonApi {
   ];
 
   @override
-  Future<List<ProxyGroup>> proxies() async {
-    final body = _object(await _json('GET', '/v1/session/proxies'), 'proxies');
-    return [
-      for (final g in _list(body['groups']))
-        ProxyGroup.fromJson(_object(g, 'group')),
-    ];
-  }
+  Future<LiveGroups> proxies() async => LiveGroups.fromJson(
+    _object(await _json('GET', '/v1/session/proxies'), 'proxies'),
+  );
 
   @override
   Future<void> remember(

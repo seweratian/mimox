@@ -26,6 +26,16 @@ func TestRuleRoutes(t *testing.T) {
 	p := map[string]any{"matchKind": "path_glob", "pattern": " C:/Games/* ", "action": "follow_rules"}
 	var saved processRuleView
 	call(t, srv, "POST", "/v1/proxifier-rules/upsert", map[string]any{"matchKind": "exe_name", "pattern": "a", "action": "force_group"}, 400, nil)
+	for protocols, status := range map[string]int{"tcp": 400, "udp": 400, "tcp,udp": 201, "": 201} { // as 3.0.x sends them
+		var old processRuleView
+		call(t, srv, "POST", "/v1/proxifier-rules/upsert", map[string]any{"matchKind": "exe_name", "pattern": "a", "action": "direct", "protocols": protocols}, status, &old)
+		if status == 201 {
+			call(t, srv, "POST", "/v1/proxifier-rules/delete", map[string]ID{"id": old.ID}, 200, nil)
+		}
+	}
+	if left, err := store.ProcessRules(t.Context()); err != nil || len(left) != 0 {
+		t.Fatal("a refused rule was saved", left, err)
+	}
 	call(t, srv, "POST", "/v1/proxifier-rules/upsert", p, 201, &saved)
 	if saved.ID == 0 || saved.Pattern != "C:/Games/*" || !saved.Enabled {
 		t.Fatal(saved)

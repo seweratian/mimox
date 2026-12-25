@@ -273,7 +273,7 @@ class _Api implements DaemonApi {
   }
 
   @override
-  Future<List<ProxyGroup>> proxies() async => const [];
+  Future<LiveGroups> proxies() async => const LiveGroups([]);
 
   @override
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
@@ -454,8 +454,9 @@ class _PolicyFixture extends _Api {
   }
 
   @override
-  Future<List<ProxyGroup>> proxies() async =>
-      active ? (await preview(activeProfile)).policyGroups : const [];
+  Future<LiveGroups> proxies() async => LiveGroups(
+    active ? (await preview(activeProfile)).policyGroups : const [],
+  );
 
   @override
   Future<CommandReceipt> submit(

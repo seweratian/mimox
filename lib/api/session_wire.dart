@@ -398,6 +398,23 @@ const builtinProxies = {
   'COMPATIBLE',
 };
 
+/// The groups of the running deployment.
+class LiveGroups {
+  const LiveGroups(this.groups, {this.primary});
+  LiveGroups.fromJson(Map<String, dynamic> j)
+    : groups = [
+        for (final g in _list(j['groups']))
+          ProxyGroup.fromJson(_object(g, 'group')),
+      ],
+      primary = j['primary'] as String?;
+
+  final List<ProxyGroup> groups;
+
+  /// The group the home page controls, empty when there is none; null from a
+  /// 3.0.x daemon, which does not say.
+  final String? primary;
+}
+
 class ProxyGroup {
   ProxyGroup.fromJson(Map<String, dynamic> j)
     : name = _string(j['name']),

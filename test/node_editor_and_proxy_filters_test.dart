@@ -288,7 +288,7 @@ class _Api implements DaemonApi {
   });
 
   @override
-  Future<List<ProxyGroup>> proxies() async => [
+  Future<LiveGroups> proxies() async => LiveGroups([
     if (active)
       ProxyGroup.fromJson({
         'name': 'Proxy',
@@ -296,7 +296,7 @@ class _Api implements DaemonApi {
         'current': 'Osaka',
         'options': ['Tokyo', 'Osaka', 'Paris', 'Berlin'],
       }),
-  ];
+  ]);
 
   @override
   Future<ManagedSettings> settings() async => ManagedSettings({'mode': 'rule'});
