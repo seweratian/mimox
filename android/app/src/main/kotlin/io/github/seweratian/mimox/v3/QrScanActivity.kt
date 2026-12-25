@@ -37,7 +37,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import java.util.Locale
+import io.github.seweratian.mimox.R
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -66,9 +66,6 @@ class QrScanActivity : Activity() {
     private val decoding = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
     private var lastDecodeMs = 0L
-
-    private val isZh: Boolean
-        get() = Locale.getDefault().language.startsWith("zh")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,14 +102,14 @@ class QrScanActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_CAMERA) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            statusText.text = if (isZh) "将节点分享或订阅二维码放入框内" else "Place a node or subscription QR code in the frame"
+            statusText.text = getString(R.string.scan_hint)
             if (textureView.isAvailable) {
                 openCamera(textureView.width, textureView.height)
             } else {
                 textureView.surfaceTextureListener = surfaceListener
             }
         } else {
-            statusText.text = if (isZh) "未授予相机权限，可使用右上角「相册」识别二维码" else "Camera permission denied. Use Gallery to scan an image."
+            statusText.text = getString(R.string.scan_no_permission)
         }
     }
 
@@ -161,19 +158,19 @@ class QrScanActivity : Activity() {
             setPadding(dp(12), dp(36), dp(12), dp(12))
         }
 
-        val backBtn = makeActionChip(if (isZh) "返回" else "Back") {
+        val backBtn = makeActionChip(getString(R.string.scan_back)) {
             setResult(RESULT_CANCELED)
             finish()
         }
         val title = TextView(this).apply {
-            text = if (isZh) "扫码导入" else "Scan QR"
+            text = getString(R.string.scan_title)
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        torchButton = makeActionChip(if (isZh) "手电筒" else "Torch") { toggleTorch() }
-        val galleryBtn = makeActionChip(if (isZh) "相册" else "Gallery") { openGallery() }
+        torchButton = makeActionChip(getString(R.string.scan_torch)) { toggleTorch() }
+        val galleryBtn = makeActionChip(getString(R.string.scan_gallery)) { openGallery() }
 
         topBar.addView(backBtn)
         topBar.addView(title)
@@ -190,7 +187,7 @@ class QrScanActivity : Activity() {
         )
 
         statusText = TextView(this).apply {
-            text = if (isZh) "将节点分享或订阅二维码放入框内" else "Place a node or subscription QR code in the frame"
+            text = getString(R.string.scan_hint)
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             gravity = Gravity.CENTER
@@ -253,7 +250,7 @@ class QrScanActivity : Activity() {
         if (cameraDevice != null) return
         val manager = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
         val cameraId = selectBackCamera(manager) ?: run {
-            statusText.text = if (isZh) "未检测到可用后置相机，请使用相册识别" else "No camera found. Use Gallery to scan."
+            statusText.text = getString(R.string.scan_no_camera)
             return
         }
         val chars = manager.getCameraCharacteristics(cameraId)
@@ -328,7 +325,7 @@ class QrScanActivity : Activity() {
                 cameraHandler,
             )
         }.onFailure {
-            statusText.text = if (isZh) "无法打开相机，可使用相册识别二维码" else "Cannot open camera. Use Gallery."
+            statusText.text = getString(R.string.scan_camera_failed)
         }
     }
 
@@ -377,11 +374,7 @@ class QrScanActivity : Activity() {
             if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
         )
         runCatching { session.setRepeatingRequest(builder.build(), null, cameraHandler) }
-        torchButton.text = if (isZh) {
-            if (torchOn) "关灯" else "手电筒"
-        } else {
-            if (torchOn) "Torch On" else "Torch"
-        }
+        torchButton.text = getString(if (torchOn) R.string.scan_torch_on else R.string.scan_torch)
     }
 
     private fun openGallery() {
@@ -395,7 +388,7 @@ class QrScanActivity : Activity() {
         }.onFailure {
             Toast.makeText(
                 this,
-                if (isZh) "无法打开相册" else "Cannot open gallery",
+                getString(R.string.scan_gallery_failed),
                 Toast.LENGTH_SHORT,
             ).show()
         }
@@ -429,7 +422,7 @@ class QrScanActivity : Activity() {
                 } else {
                     Toast.makeText(
                         this,
-                        if (isZh) "图片里没有找到二维码" else "No QR code found in the image",
+                        getString(R.string.scan_no_code),
                         Toast.LENGTH_SHORT,
                     ).show()
                 }

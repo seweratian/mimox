@@ -23,4 +23,15 @@
     <string name="node_tile_open_app">打开 MimoX</string>
     <string name="node_tile_switched">已切换至 %1$s</string>
     <string name="node_tile_switch_failed">切换节点失败</string>
+    <string name="scan_hint">将节点分享或订阅二维码放入框内</string>
+    <string name="scan_no_permission">未授予相机权限，可使用右上角「相册」识别二维码</string>
+    <string name="scan_back">返回</string>
+    <string name="scan_title">扫码导入</string>
+    <string name="scan_torch">手电筒</string>
+    <string name="scan_gallery">相册</string>
+    <string name="scan_no_camera">未检测到可用后置相机，请使用相册识别</string>
+    <string name="scan_camera_failed">无法打开相机，可使用相册识别二维码</string>
+    <string name="scan_gallery_failed">无法打开相册</string>
+    <string name="scan_no_code">图片里没有找到二维码</string>
+    <string name="scan_torch_on">关灯</string>
 </resources>
