@@ -12,6 +12,7 @@ import (
 
 	"github.com/seweratian/mimox/controlplane/adapter/remote"
 	"github.com/seweratian/mimox/controlplane/api/wire"
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 	"github.com/seweratian/mimox/controlplane/session"
 )
@@ -19,6 +20,7 @@ import (
 // RuntimeReader is the narrow, private controller capability used by v1.
 type RuntimeReader interface {
 	ProxyGroups(context.Context, string) ([]session.ProxyGroup, error)
+	ProviderMembers(context.Context) (map[string][]string, error)
 	Delay(context.Context, string, string, string, time.Duration) (int, error)
 }
 
@@ -90,6 +92,12 @@ func (s *Server) runtimeResult(w http.ResponseWriter, old session.Snapshot, err 
 		fail(w, http.StatusNotFound, "ProxyNotFound", "named proxy is not present")
 	case errors.Is(err, session.ErrConnectionNotFound):
 		fail(w, http.StatusNotFound, "ConnectionNotFound", "connection is not present")
+	case errors.Is(err, session.ErrProviderNotFound):
+		fail(w, http.StatusNotFound, "ProviderNotFound", "provider is not present")
+	case errors.Is(err, catalog.ErrProviderNode):
+		fail(w, http.StatusUnprocessableEntity, "ProviderNodeRefused", err.Error())
+	case errors.Is(err, session.ErrUpdateInFlight):
+		fail(w, http.StatusConflict, "ProviderUpdateRunning", "the provider update is still running")
 	case errors.Is(err, context.DeadlineExceeded):
 		fail(w, http.StatusGatewayTimeout, "ProbeTimeout", "runtime probe timed out")
 	case errors.Is(err, context.Canceled):
@@ -107,6 +115,10 @@ func (s *Server) proxies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groups, err := s.runtime.ProxyGroups(r.Context(), active.Active.ID)
+	var loaded map[string][]string
+	if err == nil {
+		loaded, err = s.runtime.ProviderMembers(r.Context())
+	}
 	if !s.runtimeResult(w, active, err) {
 		return
 	}
@@ -118,11 +130,21 @@ func (s *Server) proxies(w http.ResponseWriter, r *http.Request) {
 		transportError(w, err)
 		return
 	}
+	providers := map[string]string{}
+	for provider, members := range loaded {
+		for _, member := range members {
+			if other, ok := providers[member]; !ok || provider < other {
+				providers[member] = provider
+			}
+		}
+	}
 	respond(w, http.StatusOK, struct {
 		DeploymentID string               `json:"deploymentId"`
 		Primary      string               `json:"primary"`
 		Groups       []session.ProxyGroup `json:"groups"`
-	}{active.Active.ID, primary, groups})
+		// Providers names the proxy provider of each node that came from one.
+		Providers map[string]string `json:"providers"`
+	}{active.Active.ID, primary, groups, providers})
 }
 
 // livePrimary is the group the home page controls: GLOBAL in global mode,
@@ -366,6 +388,7 @@ func mergePrivilegedConnections(coreConns, svcConns []session.ConnectionInfo) []
 			byKey[k] = list[1:]
 			used[idx] = true
 			out[i].ProcessPath = svcConns[idx].ProcessPath
+			out[i].ProcessProxy = svcConns[idx].ProcessProxy
 			if out[i].Rule == "" { // a forced policy group: the process rule chose it
 				out[i].Rule, out[i].RulePayload = svcConns[idx].Rule, svcConns[idx].RulePayload
 			}

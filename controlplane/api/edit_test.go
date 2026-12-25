@@ -32,7 +32,10 @@ func localProfile(t *testing.T, store *catalog.Store) (int64, map[string]any) {
 func TestProfileYAMLEdit(t *testing.T) {
 	s, store := testAPI(t)
 	id, body := localProfile(t, store)
-	var source profileYAMLView
+	var source struct {
+		profileYAMLView
+		UnreachableRules int `json:"unreachableRules"`
+	}
 	call(t, s, http.MethodPost, "/v1/profiles/yaml", body, http.StatusOK, &source)
 	if string(source.Content) != editedYAML || source.Revision == "" {
 		t.Fatalf("source = %+v", source)
@@ -82,8 +85,13 @@ func TestProfileYAMLEdit(t *testing.T) {
 		t.Errorf("an edit of the replaced text: %s", got)
 	}
 	call(t, s, http.MethodPost, "/v1/profiles/yaml", body, http.StatusOK, &source)
-	if string(source.Content) != edited {
-		t.Errorf("saved source = %s", source.Content)
+	if string(source.Content) != edited || source.UnreachableRules != 0 {
+		t.Errorf("saved source = %s, %d unreachable", source.Content, source.UnreachableRules)
+	}
+	// Rules after MATCH are saved, and counted for the editor.
+	late := strings.Replace(edited, `"MATCH,Main"`, `"MATCH,Main", "DOMAIN,late.example,DIRECT"`, 1)
+	if got := save(late, http.StatusOK); got != `{"unreachableRules":1}`+"\n" {
+		t.Errorf("saving a rule after MATCH = %q", got)
 	}
 }
 

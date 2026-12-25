@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -66,6 +68,21 @@ type diagnosticsStub struct {
 func (s diagnosticsStub) Rules(ctx context.Context, id string) ([]session.RuleInfo, error) {
 	return s.rules(ctx, id)
 }
+func (s diagnosticsStub) RuleProviders(context.Context, string) ([]session.RuleProvider, error) {
+	return []session.RuleProvider{{Name: "gfw", VehicleType: "http", RuleCount: 3}}, nil
+}
+func (s diagnosticsStub) UpdateRuleProvider(_ context.Context, _, name string) error {
+	return map[string]error{"gone": session.ErrProviderNotFound, "slow": session.ErrUpdateInFlight, "down": errors.New("dial 10.9.8.7")}[name]
+}
+func (s diagnosticsStub) ProviderMembers(context.Context) (map[string][]string, error) {
+	return map[string][]string{"b": {"HK", "US"}, "a": {"HK"}}, nil
+}
+func (s diagnosticsStub) ProviderSource(_, name string) (catalog.Config, []byte, error) {
+	if name != "a" {
+		return nil, nil, session.ErrProviderNotFound
+	}
+	return catalog.Config{"type": "http"}, []byte("proxies:\n  - {name: HK, type: socks5, server: hk.example, port: 1080}\n"), nil
+}
 func (s diagnosticsStub) DNSQuery(ctx context.Context, id, name, qtype string) (session.DNSResult, error) {
 	return s.dns(ctx, id, name, qtype)
 }
@@ -107,6 +124,52 @@ func TestSessionRulesAndDNSQueryRoutes(t *testing.T) {
 	call(t, srv, http.MethodGet, "/v1/session/rules", nil, http.StatusOK, &rules)
 	if rules.DeploymentID != ready.Active.ID || len(rules.Rules) != 1 || rules.Rules[0].Proxy != "Main" {
 		t.Fatalf("rules = %+v", rules)
+	}
+
+	var sets struct {
+		Providers []map[string]any `json:"providers"`
+	}
+	call(t, srv, http.MethodGet, "/v1/session/rule-providers", nil, http.StatusOK, &sets)
+	if len(sets.Providers) != 1 || sets.Providers[0]["name"] != "gfw" || sets.Providers[0]["updatedAt"] != nil {
+		t.Fatalf("rule providers = %+v", sets)
+	}
+	for name, want := range map[string]struct {
+		status int
+		code   string
+	}{"gfw": {200, ""}, "": {400, "InvalidRequest"}, "gone": {404, "ProviderNotFound"}, "slow": {409, "ProviderUpdateRunning"}, "down": {502, "RuntimeQueryFailed"}} {
+		var got Error
+		body := call(t, srv, http.MethodPost, "/v1/session/rule-providers/update", map[string]string{"name": name}, want.status, &got)
+		if got.Code != want.code || strings.Contains(string(body), "10.9.8.7") {
+			t.Errorf("update %q = %s", name, body)
+		}
+	}
+
+	// A node a provider loaded says so, and is copied into the library.
+	var live struct {
+		Providers map[string]string `json:"providers"`
+	}
+	call(t, srv, http.MethodGet, "/v1/session/proxies", nil, http.StatusOK, &live)
+	if !maps.Equal(live.Providers, map[string]string{"HK": "a", "US": "b"}) {
+		t.Fatalf("nodes of providers = %v", live.Providers)
+	}
+	var copied struct{ LibraryID, NodeID ID }
+	for range 2 { // the second finds the first
+		call(t, srv, http.MethodPost, "/v1/library/provider-node", map[string]string{"provider": "a", "name": "HK"}, http.StatusOK, &copied)
+	}
+	library, err := store.Detail(t.Context(), int64(copied.LibraryID))
+	if err != nil || len(library.Nodes) != 1 || library.Nodes[0].ID != int64(copied.NodeID) || library.Nodes[0].Name != "HK" {
+		t.Fatalf("library = %+v, %v", library.Nodes, err)
+	}
+	for _, c := range []struct {
+		provider, name string
+		status         int
+		code           string
+	}{{"gone", "HK", 404, "ProviderNotFound"}, {"a", "gone", 422, "ProviderNodeRefused"}} {
+		var got Error
+		call(t, srv, http.MethodPost, "/v1/library/provider-node", map[string]string{"provider": c.provider, "name": c.name}, c.status, &got)
+		if got.Code != c.code {
+			t.Errorf("copy %q of %q = %+v", c.name, c.provider, got)
+		}
 	}
 
 	var answer map[string]any

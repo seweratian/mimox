@@ -269,7 +269,7 @@ func pxRules(rs []msvc.Rule) []proxifier.Rule {
 }
 
 func (p *realProxy) Start(r msvc.TunRequest) error {
-	cfg := proxifier.Config{CorePort: r.CorePort, User: r.User, Pass: r.Pass, Rules: pxRules(r.Rules)}
+	cfg := proxifier.Config{CorePort: r.CorePort, User: r.User, Pass: r.Pass, Rules: pxRules(r.Rules), SkipLAN: r.SkipLAN}
 	e, err := proxifier.StartNdis(cfg)
 	if err != nil {
 		return err

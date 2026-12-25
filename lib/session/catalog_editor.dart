@@ -95,16 +95,16 @@ class CatalogEditor {
     await _c.reapply(profileId);
   }
 
-  /// Replaces the text of a local YAML profile; whether it was saved. What
-  /// followed, such as applying it to the session, can still have failed.
-  Future<bool> saveYaml(String profileId, String revision, String text) async {
-    var saved = false;
+  /// Replaces the text of a local YAML profile; how many of its rules come
+  /// after MATCH, null when it was not saved. What followed, such as applying
+  /// it to the session, can still have failed.
+  Future<int?> saveYaml(String profileId, String revision, String text) async {
+    int? unreachable;
     await _c.run(() async {
-      await _api.saveProfileYaml(profileId, revision, text);
-      saved = true;
+      unreachable = await _api.saveProfileYaml(profileId, revision, text);
       await _reloadRunning(profileId);
     });
-    return saved;
+    return unreachable;
   }
 
   /// What migrating [id]'s relay groups would do; null when the preview

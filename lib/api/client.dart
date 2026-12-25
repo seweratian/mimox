@@ -224,6 +224,10 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
 
   /// The rules and the resolver of the running engine.
   Future<List<RuntimeRule>> runtimeRules();
+  Future<List<RuleProvider>> ruleProviders();
+
+  /// Has the running core fetch one rule set now.
+  Future<void> updateRuleProvider(String name);
   Future<DnsAnswer> dnsQuery(String name, String type);
   Future<ConnectionsSnapshot> connections();
   Future<void> closeConnection(String id);
@@ -276,6 +280,12 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   /// Stores share links as own nodes; [pick] also adds them to the library.
   Future<OwnImport> importOwnNodes(String content, ImportTarget target);
 
+  /// Copies node [name] of the running [provider] into the library.
+  Future<({String libraryId, String nodeId})> copyProviderNode(
+    String provider,
+    String name,
+  );
+
   /// What [importOwnNodes] would do with [content]; stores nothing.
   Future<ImportPreview> previewOwnNodes(String content);
   Future<void> addLibraryPick(String nodeId);
@@ -321,11 +331,13 @@ abstract interface class DaemonApi implements RuleApi, ToolApi, CloudApi {
   Future<String> profileSource(String profileId);
 
   /// The text of a local YAML profile, and the revision an edit of it names.
-  Future<({String text, String revision})> profileYaml(String profileId);
+  Future<({String text, String revision, int unreachableRules})> profileYaml(
+    String profileId,
+  );
 
   /// Replaces the text read at [revision]; `409 SourceChanged` when it is no
-  /// longer the profile's.
-  Future<void> saveProfileYaml(String profileId, String revision, String text);
+  /// longer the profile's. How many of its rules come after MATCH.
+  Future<int> saveProfileYaml(String profileId, String revision, String text);
   void close();
 }
 
@@ -438,6 +450,25 @@ class DaemonClient implements DaemonApi {
     ))
       RuntimeRule.fromJson(_object(r, 'rule')),
   ];
+  @override
+  Future<List<RuleProvider>> ruleProviders() async => [
+    for (final p in _list(
+      _object(
+        await _json('GET', '/v1/session/rule-providers'),
+        'rule providers',
+      )['providers'],
+    ))
+      RuleProvider.fromJson(_object(p, 'rule provider')),
+  ];
+  @override
+  Future<void> updateRuleProvider(String name) async {
+    await _json(
+      'POST',
+      '/v1/session/rule-providers/update',
+      body: {'name': name},
+    );
+  }
+
   @override
   Future<DnsAnswer> dnsQuery(String name, String type) async =>
       DnsAnswer.fromJson(
@@ -1305,7 +1336,9 @@ class DaemonClient implements DaemonApi {
   );
 
   @override
-  Future<({String text, String revision})> profileYaml(String profileId) async {
+  Future<({String text, String revision, int unreachableRules})> profileYaml(
+    String profileId,
+  ) async {
     final r = _object(
       await _json('POST', '/v1/profiles/yaml', body: _profile(profileId)),
       'source',
@@ -1313,24 +1346,29 @@ class DaemonClient implements DaemonApi {
     return (
       text: utf8.decode(base64Decode(_string(r['content']))),
       revision: _string(r['revision']),
+      unreachableRules: (r['unreachableRules'] as num).toInt(),
     );
   }
 
   @override
-  Future<void> saveProfileYaml(
+  Future<int> saveProfileYaml(
     String profileId,
     String revision,
     String text,
   ) async {
-    await _json(
-      'POST',
-      '/v1/profiles/yaml/save',
-      body: {
-        ..._profile(profileId),
-        'revision': revision,
-        'content': base64Encode(utf8.encode(text)),
-      },
+    final r = _object(
+      await _json(
+        'POST',
+        '/v1/profiles/yaml/save',
+        body: {
+          ..._profile(profileId),
+          'revision': revision,
+          'content': base64Encode(utf8.encode(text)),
+        },
+      ),
+      'saved source',
     );
+    return (r['unreachableRules'] as num).toInt();
   }
 
   @override
@@ -1346,6 +1384,25 @@ class DaemonClient implements DaemonApi {
     _object(await _json('POST', '/v1/library/ensure'), 'library')['libraryId'],
     'libraryId',
   );
+
+  @override
+  Future<({String libraryId, String nodeId})> copyProviderNode(
+    String provider,
+    String name,
+  ) async {
+    final copy = _object(
+      await _json(
+        'POST',
+        '/v1/library/provider-node',
+        body: {'provider': provider, 'name': name},
+      ),
+      'copied node',
+    );
+    return (
+      libraryId: _counter(copy['libraryId'], 'libraryId'),
+      nodeId: _counter(copy['nodeId'], 'nodeId'),
+    );
+  }
 
   @override
   Future<OwnImport> importOwnNodes(String content, ImportTarget target) async =>

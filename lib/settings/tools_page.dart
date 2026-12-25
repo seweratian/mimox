@@ -19,6 +19,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'connections_page.dart';
 import 'logs_page.dart';
+import 'rule_sets_page.dart';
 
 bool hasTools(AppController c) => [
   'system.versions',
@@ -173,6 +174,14 @@ class _ToolsState extends State<ToolsPage> {
                     tr('规则'),
                     tr('自定义规则'),
                     () => push(context, RulesPage(c)),
+                  ),
+                if (c.supports('session.ruleProviders'))
+                  tile(
+                    Icons.dataset_outlined,
+                    null,
+                    tr('规则集'),
+                    tr('每个规则集的条数和更新时间，可手动更新'),
+                    () => push(context, RuleSetsPage(c)),
                   ),
                 if (c.supports('override.upsert'))
                   tile(

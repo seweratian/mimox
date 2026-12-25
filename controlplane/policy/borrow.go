@@ -32,6 +32,15 @@ func Terminal(rule string) bool {
 	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(rule)), "MATCH,")
 }
 
+// Unreachable counts the rules after the first terminal rule: they never
+// match.
+func Unreachable(rules []string) int {
+	if i := slices.IndexFunc(rules, Terminal); i >= 0 {
+		return len(rules) - i - 1
+	}
+	return 0
+}
+
 // AppendRules inserts appended immediately before the first terminal rule.
 func AppendRules(base, appended []string) []string {
 	index := slices.IndexFunc(base, Terminal)

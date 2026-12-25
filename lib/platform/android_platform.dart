@@ -31,6 +31,7 @@ class AndroidVpnPrefs {
     this.bypassLan = false,
     this.appendHttpProxy = false,
     this.ipv6 = true,
+    this.startOnBoot = false,
   });
 
   factory AndroidVpnPrefs.fromMap(Map<Object?, Object?> m) => AndroidVpnPrefs(
@@ -43,6 +44,7 @@ class AndroidVpnPrefs {
     bypassLan: m['bypassLan'] == true,
     appendHttpProxy: m['appendHttpProxy'] == true,
     ipv6: m['ipv6'] != false,
+    startOnBoot: m['startOnBoot'] == true,
   );
 
   final PerAppMode perAppMode;
@@ -56,6 +58,9 @@ class AndroidVpnPrefs {
   /// IPv6 in the TUN; only when the profile's config enables it too.
   final bool ipv6;
 
+  /// Connects the last profile once the phone has started.
+  final bool startOnBoot;
+
   Map<String, Object> toMap() => {
     'perAppMode': perAppMode.name,
     'packages': packages,
@@ -63,6 +68,7 @@ class AndroidVpnPrefs {
     'bypassLan': bypassLan,
     'appendHttpProxy': appendHttpProxy,
     'ipv6': ipv6,
+    'startOnBoot': startOnBoot,
   };
 
   AndroidVpnPrefs copyWith({
@@ -72,6 +78,7 @@ class AndroidVpnPrefs {
     bool? bypassLan,
     bool? appendHttpProxy,
     bool? ipv6,
+    bool? startOnBoot,
   }) => AndroidVpnPrefs(
     perAppMode: perAppMode ?? this.perAppMode,
     packages: packages ?? this.packages,
@@ -79,6 +86,7 @@ class AndroidVpnPrefs {
     bypassLan: bypassLan ?? this.bypassLan,
     appendHttpProxy: appendHttpProxy ?? this.appendHttpProxy,
     ipv6: ipv6 ?? this.ipv6,
+    startOnBoot: startOnBoot ?? this.startOnBoot,
   );
 }
 

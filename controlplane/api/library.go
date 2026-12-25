@@ -78,6 +78,44 @@ func (s *Server) importOwnNodes(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, out)
 }
 
+// copyProviderNode stores a node the engine loaded from a proxy provider
+// as an own node in the library.
+func (s *Server) copyProviderNode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Provider string `json:"provider"`
+		Name     string `json:"name"`
+	}
+	if !readJSON(w, r, &req, 4<<10) {
+		return
+	}
+	active, diagnostics, ok := s.runtimeDiagnostics(w, r)
+	if !ok {
+		return
+	}
+	provider, source, err := diagnostics.ProviderSource(active.Active.ID, req.Provider)
+	var node catalog.SubscriptionNode
+	if err == nil {
+		node, err = catalog.ProviderNode(provider, source, req.Name, xrayOf)
+	}
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
+	if err := s.acquire(r.Context()); err != nil {
+		transportError(w, err)
+		return
+	}
+	defer s.release()
+	lib, ids, err := s.store.ImportOwnNodes(r.Context(), []catalog.SubscriptionNode{node}, catalog.ImportTarget{Pick: true})
+	if err != nil {
+		editError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		libraryView
+		NodeID ID `json:"nodeId"`
+	}{libraryView{ID(lib)}, ID(ids[0])})
+}
+
 type importPreviewNode struct {
 	Name string `json:"name"`
 	Type string `json:"type"`

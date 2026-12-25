@@ -812,6 +812,21 @@ class AppController extends ChangeNotifier {
     return result;
   }
 
+  /// Copies a node of a running provider into the library; null when it
+  /// could not.
+  Future<({String libraryId, String nodeId})?> copyProviderNode(
+    String provider,
+    String name,
+  ) async {
+    ({String libraryId, String nodeId})? copy;
+    await run(() async {
+      copy = await api.copyProviderNode(provider, name);
+      await loadProfiles();
+      await _followLibrary();
+    });
+    return copy;
+  }
+
   /// Applies a change of [profileId] where it is what runs.
   Future<void> reapply(String profileId) async {
     if (sessionSnapshot?.active?.profileId == profileId &&

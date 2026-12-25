@@ -20,6 +20,8 @@ type Config struct {
 	User     string
 	Pass     string
 	Rules    []Rule
+	// SkipLAN passes connections to private addresses.
+	SkipLAN bool
 }
 
 // relay is the half of a process proxy that does not depend on the
@@ -57,6 +59,7 @@ func newRelay(cfg Config) (*relay, error) {
 		NAT:     NewNAT(50000, 59999),
 		OwnerOf: r.procs.OwnerOf,
 		Rules:   func() []Rule { return r.rules.Load().([]Rule) },
+		SkipLAN: cfg.SkipLAN,
 		TCPPort: uint16(r.tcpL.Addr().(*net.TCPAddr).Port),
 		UDPPort: uint16(r.udpL.LocalAddr().(*net.UDPAddr).Port),
 	}

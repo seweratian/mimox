@@ -42,18 +42,22 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     final snap = c.telemetry.connections;
     final all = snap?.connections ?? const <EngineConnection>[];
     final q = _query.trim().toLowerCase();
-    final filtered = q.isEmpty
-        ? all
-        : all.where((conn) {
-            return conn.host.toLowerCase().contains(q) ||
-                conn.destinationIP.toLowerCase().contains(q) ||
-                conn.rule.toLowerCase().contains(q) ||
-                conn.rulePayload.toLowerCase().contains(q) ||
-                conn.chains.any((ch) => ch.toLowerCase().contains(q)) ||
-                conn.processPath.toLowerCase().contains(q);
-          }).toList();
     final showPrograms = !c.remote && c.hostBridge == null;
     final activeView = showPrograms ? view : 'all';
+    final filtered = [
+      for (final conn in all)
+        if ((activeView != 'processProxy' || conn.processProxy) &&
+            (q.isEmpty ||
+                [
+                  conn.host,
+                  conn.destinationIP,
+                  conn.rule,
+                  conn.rulePayload,
+                  conn.processPath,
+                  ...conn.chains,
+                ].any((text) => text.toLowerCase().contains(q))))
+          conn,
+    ];
     final byPath = <String, List<EngineConnection>>{};
     if (activeView == 'programs') {
       for (final conn in filtered) {
@@ -96,6 +100,11 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
               segments: [
                 Segment('all', tr('全部连接'), icon: Icons.link),
                 Segment('programs', tr('按程序'), icon: Icons.apps_rounded),
+                Segment(
+                  'processProxy',
+                  tr('进程代理'),
+                  icon: Icons.filter_alt_rounded,
+                ),
               ],
               selected: activeView,
               onChanged: (v) => setState(() => view = v),

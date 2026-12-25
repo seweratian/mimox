@@ -53,6 +53,7 @@ String describeError(String error) {
     'StaleEpoch' ||
     'Conflict' => tr('连接状态已变化，请刷新后重试。'),
     'SessionBusy' || 'Busy' => tr('正在切换连接，请稍后重试。'),
+    'ProviderNodeRefused' => tr('这个动态节点不能单独复制：它要经过别的节点，或者它的来源 MimoX 读不了。'),
     'InvalidDNS' => tr('请检查 DNS 格式，必须为键值对且不能禁用 DNS'),
     'InvalidRequest' || 'invalidEdit' => tr('输入参数有误，请检查后重试。'),
     'InvalidResponse' => tr('后台返回的数据异常，请刷新重试。'),

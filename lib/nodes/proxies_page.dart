@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/client.dart';
 import '../l10n/l10n.dart';
 import '../session/controller.dart';
+import '../session/exit_batch.dart';
 import '../session/policy_view.dart';
 import '../session/ui_prefs.dart';
 import '../ui/common.dart' show Empty, Tag, groupTypeLabel;
@@ -120,6 +121,11 @@ class _ProxiesPageState extends State<ProxiesPage> {
                 null || '' => null,
                 final e => engineLabel(e),
               },
+              providerOf: (m) =>
+                  groupNames.contains(m) ||
+                      (c.policy?.nodeIds.containsKey(m) ?? false)
+                  ? null
+                  : c.liveGroups.providers[m],
               isGroup: groupNames.contains,
               open: _open.contains(g.name) || q.isNotEmpty,
               onToggle: () => _toggle(g.name),
@@ -440,6 +446,7 @@ class _GroupCard extends StatelessWidget {
     required this.members,
     required this.typeOf,
     required this.engineOf,
+    required this.providerOf,
     required this.familyOf,
     required this.isGroup,
     required this.open,
@@ -452,9 +459,21 @@ class _GroupCard extends StatelessWidget {
 
   /// Who runs a member node (its engine choice); null when unknown.
   final String? Function(String member) engineOf;
+
+  /// The provider the running engine loaded a member from; null for a node
+  /// of the configuration itself.
+  final String? Function(String member) providerOf;
   final bool Function(String member) isGroup;
   final bool open;
   final VoidCallback onToggle;
+
+  Future<void> copy(BuildContext context, String provider, String name) async {
+    final node = await c.copyProviderNode(provider, name);
+    if (node == null || !context.mounted) return;
+    probeImportedNodes(context, c, node.libraryId, [
+      node.nodeId,
+    ], message: tr('已把「{0}」复制到节点库', [name]));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -655,6 +674,16 @@ class _GroupCard extends StatelessWidget {
                                                 : mem != g.current)
                                         ? () => c.selectProxy(g.name, mem)
                                         : null,
+                                    fromProvider: providerOf(mem) != null,
+                                    onCopy: switch (providerOf(mem)) {
+                                      final from?
+                                          when !c.busy &&
+                                              c.allows(
+                                                'library.copyProviderNode',
+                                              ) =>
+                                        () => copy(context, from, mem),
+                                      _ => null,
+                                    },
                                     onTest:
                                         c.probes.available &&
                                             (c.live ||
@@ -689,14 +718,19 @@ class _MemberTile extends StatelessWidget {
     required this.isGroup,
     required this.delay,
     required this.testing,
+    required this.fromProvider,
     required this.onTap,
+    required this.onCopy,
     required this.onTest,
   });
   final String name, type, family;
   final String? engine;
   final bool selected, isGroup, testing;
+
+  /// The engine loaded this node from a provider.
+  final bool fromProvider;
   final int? delay;
-  final VoidCallback? onTap, onTest;
+  final VoidCallback? onTap, onCopy, onTest;
 
   @override
   Widget build(BuildContext context) {
@@ -750,6 +784,7 @@ class _MemberTile extends StatelessWidget {
                             children: [
                               if (type.isNotEmpty)
                                 Tag(type, color: isGroup ? cs.tertiary : null),
+                              if (fromProvider) Tag(tr('动态')),
                               if (family.isNotEmpty) ...[
                                 const SizedBox(width: 4),
                                 Tag(family, color: cs.primary),
@@ -767,6 +802,15 @@ class _MemberTile extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (onCopy != null)
+                      IconButton(
+                        key: Key('proxy-copy-$name'),
+                        tooltip: tr('复制为本地节点'),
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 16,
+                        onPressed: onCopy,
+                        icon: const Icon(Icons.copy_rounded),
+                      ),
                     if (!isGroup) ...[
                       const SizedBox(width: 6),
                       DelayPill(delay, testing: testing, onTap: onTest),

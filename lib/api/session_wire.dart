@@ -256,6 +256,24 @@ class RuntimeRule {
   final bool disabled;
 }
 
+/// One rule set (规则集) of the running engine.
+class RuleProvider {
+  RuleProvider.fromJson(Map<String, dynamic> j)
+    : name = _string(j['name']),
+      vehicleType = _string(j['vehicleType']),
+      ruleCount = (j['ruleCount'] as num?)?.toInt() ?? 0,
+      updatedAt = DateTime.tryParse(_string(j['updatedAt']))?.toLocal();
+
+  final String name;
+
+  /// `http`, `file` or `inline`.
+  final String vehicleType;
+  final int ruleCount;
+
+  /// When its rules were last loaded; null when they never were.
+  final DateTime? updatedAt;
+}
+
 /// The engine resolver's answer; [dnsDisabled] when the running profile
 /// has no DNS section.
 class DnsAnswer {
@@ -359,15 +377,25 @@ const builtinProxies = {
 
 /// The groups of the running deployment.
 class LiveGroups {
-  const LiveGroups(this.groups, {this.primary});
+  const LiveGroups(this.groups, {this.primary, this.providers = const {}});
   LiveGroups.fromJson(Map<String, dynamic> j)
     : groups = [
         for (final g in _list(j['groups']))
           ProxyGroup.fromJson(_object(g, 'group')),
       ],
-      primary = j['primary'] as String?;
+      primary = j['primary'] as String?,
+      providers = {
+        for (final e in _object(
+          j['providers'] ?? const <String, dynamic>{},
+          'providers',
+        ).entries)
+          e.key: _string(e.value),
+      };
 
   final List<ProxyGroup> groups;
+
+  /// The proxy provider of each node that the engine loaded from one.
+  final Map<String, String> providers;
 
   /// The group the home page controls, empty when there is none; null from a
   /// 3.0.x daemon, which does not say.
@@ -423,6 +451,7 @@ class EngineConnection {
     this.rulePayload = '',
     this.upload = '0',
     this.download = '0',
+    this.processProxy = false,
   });
 
   EngineConnection.fromJson(Map<String, dynamic> j)
@@ -437,7 +466,8 @@ class EngineConnection {
       rule = _string(j['rule']),
       rulePayload = _string(j['rulePayload']),
       upload = _counter(j['upload'] ?? '0', 'upload'),
-      download = _counter(j['download'] ?? '0', 'download');
+      download = _counter(j['download'] ?? '0', 'download'),
+      processProxy = j['processProxy'] == true;
 
   final String id;
   final String network;
@@ -451,6 +481,9 @@ class EngineConnection {
   final String rulePayload;
   final String upload;
   final String download;
+
+  /// One of the user's program rules decided this connection.
+  final bool processProxy;
 
   int get uploadBytes => int.tryParse(upload) ?? 0;
   int get downloadBytes => int.tryParse(download) ?? 0;

@@ -248,6 +248,8 @@ type Redirector struct {
 	// (GetExtendedTcpTable / GetExtendedUdpTable).
 	OwnerOf func(k FlowKey) (Owner, bool)
 	Rules   func() []Rule
+	// SkipLAN passes packets to private addresses.
+	SkipLAN bool
 	// Listener ports in the service (the reflection targets).
 	TCPPort, UDPPort uint16
 	Stats            Stats
@@ -329,7 +331,7 @@ func (r *Redirector) Decide(p *Packet, final bool) Action {
 		p.Rewrite(e.Key.Remote.Addr(), e.Key.Remote.Port(), e.Key.Local.Addr(), e.Key.Local.Port())
 		return Reflect
 	}
-	if isNonRoutableDst(p.Dst) {
+	if isNonRoutableDst(p.Dst) || r.SkipLAN && p.Dst.Unmap().IsPrivate() {
 		r.Stats.Passed.Add(1)
 		return Pass
 	}

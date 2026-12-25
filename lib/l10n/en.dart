@@ -1,6 +1,20 @@
 // English UI strings. Keys are the Chinese source strings
 // exactly as written in tr(...); test/l10n_test.dart keeps them in sync.
 const en = <String, String>{
+  '在 MATCH 之后，永远不会命中': 'After MATCH, never matches',
+  'MATCH 之后还有 {0} 条规则，它们永远不会命中': '{0} rules come after MATCH and never match',
+  '规则集': 'Rule sets',
+  '每个规则集的条数和更新时间，可手动更新': 'Rules and last update of each set; update by hand',
+  '连接后才能查看规则集': 'Connect to see the rule sets',
+  '当前配置没有规则集': 'This profile has no rule sets',
+  '规则集已更新': 'Rule sets updated',
+  '{0}：仍在后台更新，稍后刷新查看':
+      '{0}: still updating in the background, look again later',
+  '{0}：更新失败，仍使用原来的规则。请检查网络和规则集地址': '{0}: update failed, the previous rules stay in use. Check the network and the rule set address',
+  '{0} 条规则': '{0} rules',
+  '写在配置里': 'written in the profile',
+  '更新于 {0}': 'updated {0}',
+  '还没有加载成功': 'never loaded',
   '内容无法使用：{0}': 'The content cannot be used: {0}',
   '内容已在别处修改，请重新打开后再试。':
       'The content was changed elsewhere. Open it again and retry.',
@@ -325,8 +339,9 @@ const en = <String, String>{
   '通知与快捷开关': 'Notification and tiles',
   '通知栏控制卡片': 'Notification control card',
   '固定在通知栏媒体区，⏮ ⏭ 切换节点、中间按钮连接 / 断开（会与音乐播放器共用位置）': 'Pinned in the media player slot with ⏮ ⏭ node buttons and connect / disconnect (shares space with music players)',
-  '仅显示实时网速的精简通知，断开即消失':
-      'Minimal speed-only notification that disappears on disconnect',
+  '显示当前节点和实时网速的精简通知，断开即消失': 'A minimal notification with the current node and live speed; gone when disconnected',
+  '开机后自动连接': 'Connect after the phone starts',
+  '手机重启并解锁后，自动连上次的配置。小米、OPPO、vivo、华为等手机默认会拦截，还要在系统的应用设置里允许 MimoX「自启动」': 'Connects the last profile once the phone has restarted and is unlocked. Xiaomi, OPPO, vivo, Huawei and others block this by default: also allow MimoX to auto-start in the system app settings',
   '标准系统通知按钮（不抢占音乐播放器、不每秒刷新防折叠），支持断开和切换节点': 'Standard system notification actions (does not hijack media player or spam 1s updates to avoid folding); supports disconnect and node switching',
   '原生卡片': 'Native card',
   '媒体卡片': 'Media card',
@@ -923,7 +938,6 @@ const en = <String, String>{
   "自定义规则": "Custom rules",
   "这个系统不支持扫描程序": "Listing programs is not supported on this system",
   "扫描失败，请重试": "Scan failed. Try again.",
-  "按顺序匹配，第一条命中的规则生效。": "Rules run in order. The first match wins.",
   "重新应用当前配置": "Reapply current profile",
   "已应用": "Applied",
   "应用失败，请检查配置": "Could not apply. Check your profile.",
@@ -1542,5 +1556,13 @@ const en = <String, String>{
   '不看配置规则；换了配置或这个组没了，就停止联网，不会直连': 'Ignores the profile rules. If you switch profiles or the group is gone, the program goes offline; it never connects directly',
   '策略组「{0}」不在当前配置，已停止联网，点此重选': 'Policy group "{0}" is not in this profile, so this cannot go online. Tap to choose again',
   '{0} 条程序规则的策略组不在当前配置，这些程序已停止联网，点此重选': 'Program rules whose policy group is not in this profile: {0}. Those programs are offline. Tap to choose again',
-  '已安装的 mimox-svc 太旧，不能强制策略组，请更新服务': 'The installed mimox-svc is too old to force a policy group; please update the service',
+  '已安装的 mimox-svc 太旧，不支持现在的进程代理设置，请更新服务': 'The installed mimox-svc is too old for the current process proxy settings; please update the service',
+  '进程代理': 'Process proxy',
+  '动态': 'Dynamic',
+  '复制为本地节点': 'Copy as an own node',
+  '已把「{0}」复制到节点库': 'Copied “{0}” to the node library',
+  '这个动态节点不能单独复制：它要经过别的节点，或者它的来源 MimoX 读不了。': 'This dynamic node cannot be copied by itself: it goes through another node, or MimoX cannot read its source.',
+  '不代理局域网': 'Leave the local network out',
+  '打印机、NAS 和局域网联机不经过进程代理': 'Printers, NAS and LAN games skip the process proxy',
+  '按顺序匹配，第一条命中的规则生效。UDP（多数游戏在用）要走代理，节点本身得支持 UDP。': 'Matched in order; the first match wins. UDP, which most games use, needs a node that supports UDP.',
 };

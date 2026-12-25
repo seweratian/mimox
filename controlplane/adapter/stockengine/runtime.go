@@ -5,6 +5,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -91,6 +92,41 @@ func (a *Adapter) Rules(ctx context.Context, deploymentID string) ([]session.Rul
 		return nil, session.ErrDeploymentChanged
 	}
 	return rules, err
+}
+
+// RuleProviders lists the rule providers of deploymentID.
+func (a *Adapter) RuleProviders(ctx context.Context, deploymentID string) ([]session.RuleProvider, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	providers, err := shared.RuleProviders(ctx, shared.TCPController(r.deploy))
+	if a.active() != r || !r.primary.running() {
+		return nil, session.ErrDeploymentChanged
+	}
+	return providers, err
+}
+
+// ProviderSource implements the API's RuntimeDiagnostics.
+func (a *Adapter) ProviderSource(deploymentID, name string) (catalog.Config, []byte, error) {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return shared.ProviderSource(r.deploy, name)
+}
+
+// UpdateRuleProvider fetches one rule provider of deploymentID now.
+func (a *Adapter) UpdateRuleProvider(ctx context.Context, deploymentID, name string) error {
+	r, err := a.runtimeRun(deploymentID)
+	if err != nil {
+		return err
+	}
+	err = shared.UpdateRuleProvider(ctx, shared.TCPController(r.deploy), &a.flights, deploymentID, name)
+	if a.active() != r || !r.primary.running() {
+		return session.ErrDeploymentChanged
+	}
+	return err
 }
 
 // DNSQuery asks the resolver of deploymentID.

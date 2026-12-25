@@ -24,6 +24,7 @@ func (p probeStub) ProxyGroups(_ context.Context, _ string) ([]session.ProxyGrou
 	}
 	return []session.ProxyGroup{{Name: "Main", Type: "Selector", Current: "DIRECT", Options: []string{"DIRECT", "Fixture"}}}, nil
 }
+func (p probeStub) ProviderMembers(context.Context) (map[string][]string, error) { return nil, nil }
 func (p probeStub) Delay(ctx context.Context, id, name, target string, max time.Duration) (int, error) {
 	return p.delay(ctx, id, name, target, max)
 }

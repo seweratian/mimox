@@ -205,6 +205,11 @@ func allowedDirectImport(source, imported string) bool {
 	if imported == "golang.org/x/net/idna" {
 		return source == "api/diagnostics.go"
 	}
+	// mihomo's own regular expressions, for the names a provider gives its
+	// nodes, and nowhere else.
+	if withinPackage(imported, "github.com/dlclark/regexp2/v2") {
+		return source == "catalog/provider_node.go"
+	}
 	if layer == "adapter" && (withinPackage(imported, "golang.org/x/sys/windows") || withinPackage(imported, "golang.org/x/sys/unix")) {
 		return true
 	}

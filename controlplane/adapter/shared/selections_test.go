@@ -230,15 +230,15 @@ func TestFlightsReleaseOnlyOnAControllerAnswer(t *testing.T) {
 	var f Flights
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := f.Update(gone, c, "dep", "proxy", "a"); !errors.Is(err, ErrUpdateInFlight) {
+	if err := f.Update(gone, c, "dep", "proxy", "a"); !errors.Is(err, session.ErrUpdateInFlight) {
 		t.Fatalf("a caller giving up = %v", err)
 	}
 	<-c.calls
-	if err := f.Update(gone, c, "dep", "proxy", "a"); !errors.Is(err, ErrUpdateInFlight) || len(c.calls) != 0 {
+	if err := f.Update(gone, c, "dep", "proxy", "a"); !errors.Is(err, session.ErrUpdateInFlight) || len(c.calls) != 0 {
 		t.Fatalf("a second update did not join the flight: %v", err)
 	}
 	c.answer <- errors.New("EOF") // the socket closed: no answer
-	for f.Update(gone, c, "dep", "proxy", "a") == ErrUpdateInFlight {
+	for f.Update(gone, c, "dep", "proxy", "a") == session.ErrUpdateInFlight {
 	}
 	if err := f.Update(t.Context(), c, "dep", "proxy", "a"); err == nil || len(c.calls) != 0 {
 		t.Fatalf("a dropped connection released the flight: %v", err)

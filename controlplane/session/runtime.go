@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ErrDeploymentChanged indicates a runtime query crossed a deployment change.
@@ -28,6 +29,21 @@ type RuleInfo struct {
 	Disabled bool   `json:"disabled,omitempty"`
 	HitCount uint64 `json:"hitCount,omitempty"`
 }
+
+// RuleProvider is one rule set (规则集) the engine matches with.
+type RuleProvider struct {
+	Name        string `json:"name"`
+	VehicleType string `json:"vehicleType"` // "http", "file" or "inline"
+	RuleCount   int    `json:"ruleCount"`
+	// UpdatedAt is when its rules were last loaded; zero when they never were.
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+}
+
+// ErrProviderNotFound is a provider the live deployment does not have.
+var ErrProviderNotFound = errors.New("provider is not present in the live deployment")
+
+// ErrUpdateInFlight is a manual provider update that has not answered yet.
+var ErrUpdateInFlight = errors.New("the provider update is still running")
 
 // DNSRecord is one resource record of a DNS answer.
 type DNSRecord struct {
@@ -109,6 +125,8 @@ type ConnectionInfo struct {
 	Upload          Counter  `json:"upload"`
 	Download        Counter  `json:"download"`
 	Start           string   `json:"start"`
+	// ProcessProxy: one of the user's program rules decided this flow.
+	ProcessProxy bool `json:"processProxy,omitempty"`
 }
 
 // ConnectionsSnapshot is a point-in-time list of active connections and byte totals.

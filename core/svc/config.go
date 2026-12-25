@@ -74,6 +74,9 @@ type TunRequest struct {
 	// Only: the process proxy on the TUN — programs without a rule go
 	// DIRECT instead of to the user core (no driver besides the TUN's).
 	Only bool `json:"only,omitempty"`
+	// SkipLAN: the process proxy leaves connections to the local network
+	// alone, whatever rule their program has.
+	SkipLAN bool `json:"skip_lan,omitempty"`
 }
 
 var (
@@ -159,6 +162,9 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 	var rules []string
 	for _, p := range selfPrograms {
 		rules = append(rules, "PROCESS-NAME,"+p+",DIRECT")
+	}
+	if r.SkipLAN {
+		rules = append(rules, "GEOIP,LAN,DIRECT,no-resolve")
 	}
 	upstream := func(name string, port int) map[string]any {
 		return map[string]any{

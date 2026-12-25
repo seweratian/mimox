@@ -5,6 +5,10 @@ import '../api/errors.dart';
 import '../l10n/l10n.dart';
 import '../session/controller.dart';
 import '../ui/common.dart' show confirm, snack;
+import '../ui/theme.dart';
+
+String _unreachableText(int rules) =>
+    tr('MATCH 之后还有 {0} 条规则，它们永远不会命中', [rules]);
 
 /// The source text of a local YAML profile. Saving imports it again: nodes
 /// that stay keep the user's changes, and a running profile follows.
@@ -21,7 +25,7 @@ class _YamlEditorPageState extends State<YamlEditorPage> {
   final _text = TextEditingController();
 
   /// As read; null until then.
-  ({String text, String revision})? _source;
+  ({String text, String revision, int unreachableRules})? _source;
   String? _error;
   bool _saving = false;
 
@@ -55,20 +59,27 @@ class _YamlEditorPageState extends State<YamlEditorPage> {
   Future<void> _save() async {
     final c = widget.c;
     setState(() => _saving = true);
-    final saved = await c.editor.saveYaml(
+    final unreachable = await c.editor.saveYaml(
       widget.profile.id,
       _source!.revision,
       _text.text,
     );
     if (!mounted) return;
-    if (!saved) {
+    if (unreachable == null) {
       setState(() {
         _saving = false;
         _error = c.displayError ?? tr('正在处理其他操作，请稍后再保存');
       });
       return;
     }
-    snack(context, c.displayError ?? tr('已保存源文件'));
+    snack(
+      context,
+      c.displayError ??
+          [
+            tr('已保存源文件'),
+            if (unreachable > 0) _unreachableText(unreachable),
+          ].join('\n'),
+    );
     Navigator.pop(context);
   }
 
@@ -111,6 +122,15 @@ class _YamlEditorPageState extends State<YamlEditorPage> {
                   error,
                   key: const Key('yaml-error'),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            if (_source case final source? when source.unreachableRules > 0)
+              Padding(
+                key: const Key('yaml-unreachable'),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  _unreachableText(source.unreachableRules),
+                  style: TextStyle(color: Mimo.of(context).fair),
                 ),
               ),
             Expanded(

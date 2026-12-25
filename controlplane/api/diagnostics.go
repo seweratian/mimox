@@ -10,12 +10,19 @@ import (
 
 	"golang.org/x/net/idna"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
-// RuntimeDiagnostics reads the engine's live rules and asks its resolver.
+// RuntimeDiagnostics reads the engine's live rules and providers, updates
+// its rule sets and asks its resolver.
 type RuntimeDiagnostics interface {
 	Rules(ctx context.Context, deploymentID string) ([]session.RuleInfo, error)
+	RuleProviders(ctx context.Context, deploymentID string) ([]session.RuleProvider, error)
+	UpdateRuleProvider(ctx context.Context, deploymentID, name string) error
+	// ProviderSource is a proxy provider and what it last loaded, for
+	// catalog.ProviderNode.
+	ProviderSource(deploymentID, name string) (catalog.Config, []byte, error)
 	DNSQuery(ctx context.Context, deploymentID, name, qtype string) (session.DNSResult, error)
 }
 
@@ -104,6 +111,42 @@ func (s *Server) sessionRules(w http.ResponseWriter, r *http.Request) {
 		DeploymentID string             `json:"deploymentId"`
 		Rules        []session.RuleInfo `json:"rules"`
 	}{active.Active.ID, rules})
+}
+
+func (s *Server) sessionRuleProviders(w http.ResponseWriter, r *http.Request) {
+	active, diagnostics, ok := s.runtimeDiagnostics(w, r)
+	if !ok {
+		return
+	}
+	providers, err := diagnostics.RuleProviders(r.Context(), active.Active.ID)
+	if !s.runtimeResult(w, active, err) {
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		Providers []session.RuleProvider `json:"providers"`
+	}{append([]session.RuleProvider{}, providers...)})
+}
+
+// updateRuleProvider fetches one rule set now. The engine keeps matching
+// with the rules it has when the fetch fails.
+func (s *Server) updateRuleProvider(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req, 4<<10) {
+		return
+	}
+	if req.Name == "" {
+		fail(w, http.StatusBadRequest, "InvalidRequest", "name is required")
+		return
+	}
+	active, diagnostics, ok := s.runtimeDiagnostics(w, r)
+	if !ok {
+		return
+	}
+	if s.runtimeResult(w, active, diagnostics.UpdateRuleProvider(r.Context(), active.Active.ID, req.Name)) {
+		editResult(w, nil)
+	}
 }
 
 func (s *Server) sessionDNSQuery(w http.ResponseWriter, r *http.Request) {

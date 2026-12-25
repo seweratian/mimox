@@ -93,6 +93,8 @@ type PrivilegedIntent struct {
 	MTU   int              `json:"mtu,omitempty"`
 	IPv6  bool             `json:"ipv6,omitempty"`
 	Rules []PrivilegedRule `json:"rules,omitempty"`
+	// SkipLAN leaves the local network out of a process proxy.
+	SkipLAN bool `json:"skipLan,omitempty"`
 }
 
 type CaptureAdapter interface {

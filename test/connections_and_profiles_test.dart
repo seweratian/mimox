@@ -236,12 +236,14 @@ class _D4aFakeApi implements DaemonApi {
   ApiException? refuseYaml;
   final savedYaml = <(String, String, String)>[];
   @override
-  Future<({String text, String revision})> profileYaml(String id) async =>
-      (text: yaml, revision: 'r1');
+  Future<({String text, String revision, int unreachableRules})> profileYaml(
+    String id,
+  ) async => (text: yaml, revision: 'r1', unreachableRules: 3);
   @override
-  Future<void> saveProfileYaml(String id, String revision, String text) async {
+  Future<int> saveProfileYaml(String id, String revision, String text) async {
     if (refuseYaml != null) throw refuseYaml!;
     savedYaml.add((id, revision, text));
+    return 1;
   }
 
   bool refuseOverride = false;
@@ -563,13 +565,17 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildMimoTheme(Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => YamlEditorPage(c, local)),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => YamlEditorPage(c, local),
+                ),
+              ),
+              child: const Text('open'),
             ),
-            child: const Text('open'),
           ),
         ),
       ),
@@ -578,6 +584,7 @@ void main() {
     await tester.pumpAndSettle();
     final text = find.byKey(const Key('yaml-text'));
     expect(find.text('rules: []\n'), findsOneWidget);
+    expect(find.text('MATCH 之后还有 3 条规则，它们永远不会命中'), findsOneWidget);
     await tester.enterText(text, 'rules: [');
     await tester.pump();
 
@@ -602,6 +609,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.savedYaml, [('2', 'r1', 'rules: [a]')]);
     expect(find.byType(YamlEditorPage), findsNothing);
+    expect(find.text('已保存源文件\nMATCH 之后还有 1 条规则，它们永远不会命中'), findsOneWidget);
   });
 
   testWidgets('profile page edits overrides, borrow/rule source, and nodes', (

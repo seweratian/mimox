@@ -4,11 +4,74 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/session"
 )
+
+func TestRuleProvidersAreListedAndUpdated(t *testing.T) {
+	var updated []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /providers/rules":
+			w.Write([]byte(`{"providers":{"b/x":{"name":"b/x","vehicleType":"HTTP","ruleCount":7,"updatedAt":"2026-12-01T08:00:00Z"},"a":{"name":"a","vehicleType":"File","updatedAt":"0001-01-01T00:00:00Z"}}}`))
+		case "PUT /providers/rules/b/x":
+			updated = append(updated, r.URL.EscapedPath())
+			w.WriteHeader(http.StatusNoContent)
+		case "PUT /providers/rules/a":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	c := Controller{client: server.Client(), base: server.URL}
+
+	got, err := RuleProviders(t.Context(), c)
+	want := []session.RuleProvider{{Name: "a", VehicleType: "file"}, {Name: "b/x", VehicleType: "http", RuleCount: 7, UpdatedAt: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("rule providers = %+v, %v", got, err)
+	}
+	var flights Flights
+	if err := UpdateRuleProvider(t.Context(), c, &flights, "dep", "b/x"); err != nil || !slices.Equal(updated, []string{"/providers/rules/b%2Fx"}) {
+		t.Errorf("update = %v, asked for %v", err, updated)
+	}
+	if err := UpdateRuleProvider(t.Context(), c, &flights, "dep", "a"); err == nil || errors.Is(err, session.ErrProviderNotFound) {
+		t.Errorf("a failed fetch = %v", err)
+	}
+	if err := UpdateRuleProvider(t.Context(), c, &flights, "dep", "gone"); !errors.Is(err, session.ErrProviderNotFound) {
+		t.Errorf("an unknown provider = %v", err)
+	}
+}
+
+func TestProviderSourceIsWhatTheEngineLoaded(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, "mihomo.yaml")
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(home, "a.yaml"), []byte("loaded"), 0o600),
+		os.WriteFile(config, []byte(`proxy-providers:
+  a: {type: http, path: ./a.yaml, override: {udp: true}}
+  late: {type: http, path: ./late.yaml, payload: [{name: x}]}
+  in: {type: inline, payload: [{name: x}]}
+`), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	d := session.Deployment{ConfigPath: config, WorkDir: home}
+	for name, want := range map[string]string{"a": "loaded", "late": "", "in": ""} {
+		provider, source, err := ProviderSource(d, name)
+		if err != nil || string(source) != want || (source == nil) != (want == "") || provider["type"] == nil {
+			t.Errorf("%s = %v, %q, %v", name, provider, source, err)
+		}
+	}
+	if _, _, err := ProviderSource(d, "gone"); !errors.Is(err, session.ErrProviderNotFound) {
+		t.Errorf("an unknown provider = %v", err)
+	}
+}
 
 func TestControllerRulesAndDNSQuery(t *testing.T) {
 	var dns func(w http.ResponseWriter, r *http.Request)

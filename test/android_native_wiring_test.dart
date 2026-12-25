@@ -237,7 +237,6 @@ void main() {
       expect(_switch(tester, 'android-bypass-lan'), isTrue);
       expect(_switch(tester, 'android-http-proxy'), isFalse);
       expect(_switch(tester, 'android-ipv6'), isTrue);
-      expect(find.byKey(const Key('android-boot')), findsNothing);
       expect(
         find.textContaining('127.0.0.1:43001', findRichText: true),
         findsOneWidget,
@@ -292,6 +291,22 @@ void main() {
       await tester.pump();
       expect(find.text(tr('这个设置在下次连接时生效')), findsOneWidget);
       expect(find.widgetWithText(SnackBarAction, tr('重新连接')), findsOneWidget);
+    });
+
+    testWidgets('connecting at boot is a choice that needs no reconnect', (
+      tester,
+    ) async {
+      final p = _Platform();
+      final c = _controller(serving: true);
+      addTearDown(c.dispose);
+      await _pump(tester, c, p);
+      expect(_switch(tester, 'android-boot'), isFalse);
+      expect(find.textContaining('允许 MimoX「自启动」'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('android-boot')));
+      await tester.tap(find.byKey(const Key('android-boot')));
+      await tester.pump();
+      expect(p.vpn.startOnBoot, isTrue);
+      expect(find.byType(SnackBarAction), findsNothing);
     });
 
     testWidgets('notification card mode', (tester) async {
