@@ -106,6 +106,8 @@ const en = <String, String>{
   '正在切换连接，请稍后重试。': 'Switching connections. Try again shortly.',
   '输入参数有误，请检查后重试。': 'Check your input and try again.',
   '后台返回的数据异常，请刷新重试。': 'Invalid service response. Refresh and retry.',
+  '订阅更新失败，请检查网址、网络和订阅内容。':
+      'The subscription update failed. Check the URL, network and contents.',
   '无法下载订阅，请检查网址和网络。':
       'Could not download the subscription. Check the URL and network.',
   '配置检查超时，请检查地理数据库和远程规则集能否下载。': 'Configuration check timed out. Check access to geographic databases and remote rule sets.',

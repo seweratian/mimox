@@ -541,6 +541,10 @@ void main() {
   });
   test('desktop preflight timeout has an actionable message', () {
     expect(
+      describeError('RefreshFailed: subscription download failed'),
+      tr('订阅更新失败，请检查网址、网络和订阅内容。'),
+    );
+    expect(
       describeError('DeployFailed (check-timeout): context deadline exceeded'),
       tr('配置检查超时，请检查地理数据库和远程规则集能否下载。'),
     );
