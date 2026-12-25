@@ -19,7 +19,6 @@ import 'v3_backup_page.dart';
 import 'v3_update_ui.dart';
 import 'v3_client.dart' show ManagedSettings, RuleSet, V3PrivilegedCapabilities;
 import 'v3_controller.dart';
-import 'v3_home_widgets.dart' show V3TakeoverModes;
 import 'v3_remote_ui.dart';
 import 'v3_ui_prefs.dart';
 import 'v3_rules_page.dart';
@@ -28,6 +27,7 @@ import 'v3_login_start.dart';
 import 'v3_startup.dart';
 import 'v3_advanced_settings_page.dart';
 import 'v3_tools_page.dart';
+import 'takeover_modes.dart';
 import 'v3_dns_page.dart';
 
 class V3SettingsPage extends StatefulWidget {

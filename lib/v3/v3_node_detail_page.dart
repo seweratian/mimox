@@ -10,6 +10,7 @@ import '../ui/adaptive.dart';
 import '../ui/common.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart' show SettingsGroup;
+import 'node_actions.dart';
 import 'v3_client.dart';
 import 'v3_controller.dart';
 import 'v3_errors.dart';
@@ -135,35 +136,23 @@ class _V3NodeDetailPageState extends State<V3NodeDetailPage> {
       if (!mounted) return;
       setState(() {
         _export = null;
-        _exportError = e.notExportable
-            ? tr('这个节点只有 Xray 出站，没有 mihomo 参数，不能导出为分享链接或 YAML')
-            : v3ErrorText(e.toString());
+        _exportError = nodeExportError(e);
       });
     }
   }
 
   Future<void> _delete(V3Node n) async {
-    if (!c.editor.canDeleteNodes) return;
-    final yes = await confirm(
+    final deleted = await confirmDeleteNode(
       context,
-      tr('删除节点？'),
-      tr('删除节点「{0}」，它在节点库和各个策略组里的引用也会删除。', [n.label]),
-      ok: tr('删除'),
-      danger: true,
+      c,
+      n,
+      onError: (error) {
+        if (mounted) setState(() => _actionError = error);
+      },
     );
-    if (!yes || !mounted) return;
-    if (await c.editor.deleteNode(n.id)) {
-      if (!mounted) return;
-      Navigator.pop(context, true);
-      snack(context, tr('已删除节点：{0}', [n.label]));
-      return;
-    }
-    if (!mounted) return;
-    setState(
-      () => _actionError = c.lastErrorCode == 'ProfileInUse'
-          ? tr('这个节点正被连接使用，或当前部署还没重新加载：先断开连接，或重新应用配置后再删除。')
-          : c.displayError,
-    );
+    if (!deleted || !mounted) return;
+    Navigator.pop(context, true);
+    snack(context, tr('已删除节点：{0}', [n.label]));
   }
 
   @override

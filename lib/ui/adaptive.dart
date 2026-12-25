@@ -13,18 +13,6 @@ const kReadableWidth = 760.0;
 /// True when the space given is wide enough for two columns.
 bool twoColumns(double width) => width >= kTwoColumnWidth;
 
-/// Marks the start of a section for [AdaptiveListView] (groups,
-/// [SettingsGroup], [SectionTitle] and radio groups already are).
-class AdaptiveSection extends StatelessWidget {
-  const AdaptiveSection({super.key, required this.child, this.weight = 3});
-  final Widget child;
-
-  /// Rough height in list rows, for balancing the two columns.
-  final double weight;
-  @override
-  Widget build(BuildContext context) => child;
-}
-
 /// A drop-in for `ListView(children: …)` on pages made of setting groups.
 /// Narrow: the same list. Wide: the sections (a group plus the notes right
 /// after it) split into two columns in reading order, the split chosen so
@@ -42,16 +30,12 @@ class AdaptiveListView extends StatelessWidget {
   final ScrollController? controller;
 
   static bool _starts(Widget w) =>
-      w is SettingsGroup ||
-      w is SectionTitle ||
-      w is RadioGroup ||
-      w is AdaptiveSection;
+      w is SettingsGroup || w is SectionTitle || w is RadioGroup;
 
   static double _weight(Widget w) => switch (w) {
     SettingsGroup g => 1.5 + g.children.length,
     RadioGroup r when r.child is SettingsGroup =>
       1.5 + (r.child as SettingsGroup).children.length,
-    AdaptiveSection a => a.weight,
     _ => 1,
   };
 

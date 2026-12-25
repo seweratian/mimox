@@ -482,6 +482,34 @@ class _RatePainter extends CustomPainter {
   bool shouldRepaint(covariant _RatePainter old) => true;
 }
 
+/// The small muted caption over a rounded group.
+class GroupCaption extends StatelessWidget {
+  const GroupCaption(this.title, {super.key, this.trailing});
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title.toUpperCase(),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.6,
+              color: Mimo.of(context).muted,
+            ),
+          ),
+        ),
+        ?trailing,
+      ],
+    ),
+  );
+}
+
 /// iOS-style inset group (Stash): a title above one rounded panel whose
 /// children are separated by hairlines.
 class SettingsGroup extends StatelessWidget {
@@ -508,19 +536,7 @@ class SettingsGroup extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (title != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-              child: Text(
-                title!.toUpperCase(),
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
-                  color: m.muted,
-                ),
-              ),
-            ),
+          if (title != null) GroupCaption(title!),
           Container(
             decoration: BoxDecoration(
               color: m.panel,
@@ -629,3 +645,21 @@ class Metric extends StatelessWidget {
     );
   }
 }
+
+/// A popup menu row: an icon and a title.
+PopupMenuItem<T> menuEntry<T>(
+  T value,
+  IconData icon,
+  String title, {
+  Key? key,
+  Color? color,
+}) => PopupMenuItem(
+  key: key,
+  value: value,
+  child: ListTile(
+    dense: true,
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(icon, size: 18, color: color),
+    title: Text(title, style: TextStyle(color: color)),
+  ),
+);

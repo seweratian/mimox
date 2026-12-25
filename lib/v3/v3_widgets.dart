@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../ui/theme.dart';
-import '../ui/widgets.dart' show Panel;
+import '../ui/widgets.dart' show GroupCaption, Panel;
 import 'v3_client.dart';
 import 'v3_controller.dart';
 
@@ -62,18 +62,6 @@ String v3OwnerLabel(String owner) => switch (owner) {
   _ => tr('无法确认'),
 };
 
-String v3FormatBytes(int bytes) {
-  if (bytes < 0) bytes = 0;
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-}
-
-String v3FormatRate(int bytesPerSec) => '${v3FormatBytes(bytesPerSec)}/s';
-
 /// A titled group of controls, drawn like the 1.0.x setting groups: a
 /// small muted caption over a rounded panel.
 class V3Section extends StatelessWidget {
@@ -92,31 +80,12 @@ class V3Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final m = Mimo.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.6,
-                      color: m.muted,
-                    ),
-                  ),
-                ),
-                ?trailing,
-              ],
-            ),
-          ),
+          GroupCaption(title, trailing: trailing),
           Panel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

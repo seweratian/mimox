@@ -17,7 +17,7 @@ import 'v3_controller.dart';
 import 'v3_widgets.dart' show v3StatusLabel;
 import 'v3_logs_page.dart';
 import 'v3_rules_page.dart';
-import 'v3_profiles_page.dart';
+import 'overrides.dart';
 import 'v3_connections_page.dart';
 
 bool hasTools(V3Controller c) => [
