@@ -76,6 +76,7 @@ type reconnectRig struct {
 	store   *catalog.Store
 	engine  *reconnectEngine
 	profile int64
+	epoch   func(context.Context) (int64, error)
 }
 
 func newReconnectRig(t *testing.T) *reconnectRig {
@@ -87,14 +88,14 @@ func newReconnectRig(t *testing.T) *reconnectRig {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	id := catalogtest.LocalYAML(t, store, "router")
-	return &reconnectRig{t: t, dir: dir, store: store, engine: &reconnectEngine{}, profile: id}
+	return &reconnectRig{t: t, dir: dir, store: store, engine: &reconnectEngine{}, profile: id, epoch: store.Epoch}
 }
 
 // open is one daemon lifetime over the same journal, as across a reboot.
 func (r *reconnectRig) open() *session.Coordinator {
 	r.t.Helper()
 	c, err := session.Open(r.t.Context(), statefile.New(filepath.Join(r.dir, "session", "state.json")), r.engine,
-		r.store.Epoch, func(_ context.Context, id int64) (session.Candidate, error) {
+		r.epoch, func(_ context.Context, id int64) (session.Candidate, error) {
 			return session.Candidate{PlanID: "plan", Selections: map[string]session.SelectionIntent{}}, nil
 		}, nopPersister{}, nil, nil, nil)
 	if err != nil {
@@ -185,6 +186,30 @@ func TestAutoReconnectNeverCrossesACatalogChange(t *testing.T) {
 	})
 	if rig.status(next) != session.Idle || !strings.Contains(log, "profiles changed") || rig.engine.started() != 1 {
 		t.Fatalf("reconnected across a restore: %s, log %q", rig.status(next), log)
+	}
+}
+
+// A restore may also land after the checks, just before the start itself.
+func TestAutoReconnectStartsOnlyInItsOwnCatalog(t *testing.T) {
+	rig := newReconnectRig(t)
+	first := rig.open()
+	rig.submit(first, "start")
+	rig.shutdown(first)
+	// reads counts the epoch reads of the next daemon: the last one before
+	// the start is the snapshot's.
+	reads := 0
+	rig.epoch = func(ctx context.Context) (int64, error) {
+		if reads++; reads == 1 {
+			catalogtest.BumpEpoch(t, rig.store)
+		}
+		return rig.store.Epoch(ctx)
+	}
+	next := rig.open()
+	reads = 0
+	var log bytes.Buffer
+	autoReconnect(t.Context(), next, rig.store, &log)
+	if rig.engine.started() != 1 {
+		t.Fatalf("started a profile of another catalog, log %q", log.String())
 	}
 }
 

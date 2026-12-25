@@ -243,3 +243,30 @@ func mustID(t *testing.T, id string) int64 {
 	}
 	return int64(n)
 }
+
+// Numbers of the product's settings pass mihomo's own check, which refuses
+// them as text.
+func TestStockEngineTakesTheSettingNumbers(t *testing.T) {
+	store, id := liveProfile(t, "proxies: []\nproxy-groups:\n  - {name: G, type: select, proxies: [DIRECT]}\nrules: [\"MATCH,G\"]\n")
+	root := t.TempDir()
+	document := `{"version":2,"managed":{"mixedPort":0,"advanced":{"keep-alive-interval":45,"keep-alive-idle":600,"routing-mark":6666,"geo-update-interval":24,"tun":{"udp-timeout":300}},
+		"dns":{"enable":true,"enhanced-mode":"fake-ip","nameserver":["223.5.5.5"],"cache-max-size":4096,"fake-ip-ttl":1}}}`
+	if err := os.WriteFile(filepath.Join(root, "settings.json"), []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := api.OpenSettings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := New(root, resolveStockMihomo(t), "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := settings.Plan(t.Context(), store, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.Check(t.Context(), candidate); err != nil {
+		t.Fatal(err)
+	}
+}

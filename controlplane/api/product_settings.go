@@ -5,13 +5,20 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"strings"
 
+	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/compiler"
 )
 
 func (s *Server) managedSettings(w http.ResponseWriter, _ *http.Request) {
 	settingsView(w, s.settings.snapshot().managed)
 }
+
+// advancedKey starts a field that names one advanced value by its dotted path,
+// such as advanced.tun.udp-timeout; null removes it. Clients that change
+// different values this way keep each other's.
+const advancedKey = "advanced."
 
 func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {
 	var patch map[string]json.RawMessage
@@ -28,6 +35,9 @@ func (s *Server) updateManagedSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for key, val := range patch {
+		if strings.HasPrefix(key, advancedKey) {
+			continue
+		}
 		if _, ok := known[key]; !ok {
 			invalidEdit(w, "unknown managed settings field")
 			return
@@ -69,11 +79,20 @@ var errInvalidSetting = errors.New("invalid managed setting")
 // patchManaged merges known fields into the managed settings and persists
 // them. The caller holds the server gate.
 func (s *Server) patchManaged(patch map[string]json.RawMessage) (productSettings, error) {
-	fields, err := settingsFields(s.settings.snapshot().managed)
+	managed := s.settings.snapshot().managed
+	changed := make(map[string]json.RawMessage, len(patch))
+	for key, value := range patch {
+		if path, ok := strings.CutPrefix(key, advancedKey); ok {
+			managed.Advanced = withValue(managed.Advanced, strings.Split(path, "."), value)
+		} else {
+			changed[key] = value
+		}
+	}
+	fields, err := settingsFields(managed)
 	if err != nil {
 		return productSettings{}, err
 	}
-	maps.Copy(fields, patch)
+	maps.Copy(fields, changed)
 	encoded, err := json.Marshal(fields)
 	if err != nil {
 		return productSettings{}, err
@@ -90,6 +109,28 @@ func (s *Server) patchManaged(patch map[string]json.RawMessage) (productSettings
 		return productSettings{}, err
 	}
 	return next.managed, nil
+}
+
+// withValue is a copy of config with value at path. A null value removes it,
+// and the mappings this leaves empty.
+func withValue(config catalog.Config, path []string, value json.RawMessage) catalog.Config {
+	out := maps.Clone(config)
+	if out == nil {
+		out = catalog.Config{}
+	}
+	if len(path) > 1 {
+		sub, _ := out[path[0]].(catalog.Config)
+		if sub = withValue(sub, path[1:], value); len(sub) > 0 {
+			out[path[0]] = sub
+		} else {
+			delete(out, path[0])
+		}
+	} else if string(value) == "null" {
+		delete(out, path[0])
+	} else {
+		out[path[0]] = value
+	}
+	return out
 }
 
 func settingsFields(settings productSettings) (map[string]json.RawMessage, error) {

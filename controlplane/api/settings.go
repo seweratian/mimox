@@ -181,6 +181,12 @@ func decodeProductSettings(data []byte) (productSettings, error) {
 // newPreferences is the one check of the settings, on every path that reads
 // or changes them.
 func newPreferences(m productSettings) (preferences, error) {
+	// A json.Number would reach the engine's YAML as text, which it refuses.
+	for _, config := range []catalog.Config{m.Advanced, m.DNS} {
+		if err := catalog.NormalizeNumbers(config); err != nil {
+			return preferences{}, err
+		}
+	}
 	if !validTunMTU(m.TunMtu) {
 		return preferences{}, errors.New("invalid TUN MTU")
 	}
@@ -231,12 +237,8 @@ func inboundSettings(m productSettings) (session.Inbounds, error) {
 		if !ok {
 			continue
 		}
-		number, ok := value.(json.Number)
-		if !ok {
-			return in, errors.New("invalid listener port")
-		}
-		n, err := number.Int64()
-		if err != nil || n < 1 || n > 65535 || used[int(n)] {
+		n, ok := value.(int64)
+		if !ok || n < 1 || n > 65535 || used[int(n)] {
 			return in, errors.New("listener ports must be distinct and within 1-65535")
 		}
 		*dest = int(n)

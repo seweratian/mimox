@@ -150,14 +150,23 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		OnStep: s.onRestoreStep,
 	})
 	if applyErr != nil && !committed && errors.Is(applyErr, archive.ErrStageSettleFailed) {
-		// The catalog was not replaced but some files may not be back:
-		// one more go from the journal, which removes it; failing that, the
-		// journal stays for the next start and nothing may run meanwhile.
+		// Some files may not be on the catalog's side, or it could not be
+		// told: one more go from the journal, which removes it; failing that,
+		// the journal stays for the next start and nothing may run meanwhile.
 		if err := RecoverRestore(ctx, s.store, s.settings); err != nil {
-			s.quarantine(w, "archive was not restored and its staged files could not be put back")
+			s.quarantine(w, "the restore stopped halfway and its staged files could not be settled")
 			return
 		}
-		fail(w, http.StatusUnprocessableEntity, "RestoreFailed", "archive was not restored")
+		epoch, err := s.store.Epoch(ctx)
+		if err != nil {
+			transportError(w, err)
+			return
+		}
+		if epoch == beforeEpoch {
+			fail(w, http.StatusUnprocessableEntity, "RestoreFailed", "archive was not restored")
+			return
+		}
+		restored(w, epoch)
 		return
 	}
 	if applyErr != nil && !committed {
@@ -190,6 +199,10 @@ func (s *Server) restoreBackup(w http.ResponseWriter, ctx context.Context, input
 		transportError(w, err)
 		return
 	}
+	restored(w, epoch)
+}
+
+func restored(w http.ResponseWriter, epoch int64) {
 	respond(w, http.StatusOK, struct {
 		CatalogEpoch ID `json:"catalogEpoch"`
 	}{ID(epoch)})

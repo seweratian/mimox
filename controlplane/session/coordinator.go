@@ -302,6 +302,9 @@ func (c *Coordinator) Reconcile(ctx context.Context) error {
 	return nil
 }
 
+// observeStage marks what a failed read outside a command left unknown.
+const observeStage = "inspect"
+
 func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 	// Start the observation under the same gate ordering, but leave before I/O.
 	if err := c.enter(ctx); err != nil {
@@ -376,12 +379,19 @@ func (c *Coordinator) recheck(ctx context.Context, epoch Counter) {
 	}
 
 	next := current
+	if reason := current.Resources.Core.Reason; next.Active != nil && !coreLost && reason != nil && reason.Stage == observeStage {
+		// An earlier read here failed; this one confirms the same deployment.
+		next.Resources.Core = coreOn()
+		if next.Fault != nil && next.Fault.Code == "ObservationFailed" {
+			next.Status, next.Fault = Active, nil
+		}
+	}
 	if coreLost && next.Active != nil {
 		next.Status = Degraded
-		next.Fault = makeFault("ObservationFailed", "inspect", errors.Join(engineErr, errors.New("active deployment no longer observable")))
+		next.Fault = makeFault("ObservationFailed", observeStage, errors.Join(engineErr, errors.New("active deployment no longer observable")))
 		switch {
 		case engineErr != nil || obs.Running:
-			next.Resources.Core = coreUnknown("inspect", errors.Join(engineErr, errors.New("active deployment is not confirmed")))
+			next.Resources.Core = coreUnknown(observeStage, errors.Join(engineErr, errors.New("active deployment is not confirmed")))
 		case !obs.Running:
 			next.Active = nil
 			next.Resources.Core = coreOff()

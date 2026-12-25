@@ -59,6 +59,9 @@ func TestRecordedCompiles(t *testing.T) {
 				t.Run(c.Name, func(t *testing.T) {
 					ctx := context.Background()
 					snap := goldenSnapshot(t, filepath.Join(path, "catalog.db"), c.ProfileID)
+					if err := errors.Join(catalog.NormalizeNumbers(c.Managed.Advanced), catalog.NormalizeNumbers(c.Managed.DNS)); err != nil {
+						t.Fatal(err)
+					}
 					tape := replay{records: c.Scripts}
 					out, err := Compile(ctx, snap, Options{Managed: &c.Managed, Script: tape.run})
 					if err != nil {
