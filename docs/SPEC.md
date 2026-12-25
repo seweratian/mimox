@@ -279,7 +279,9 @@ rules:
   - MATCH,节点选择
 ```
 
-- 其他模板：全局代理、去广告 + 绕过大陆、仅代理 GFW 列表。
+- 其他模板：全局代理、去广告 + 绕过大陆、仅代理 GFW 列表、精细分流。
+- 去广告 + 绕过大陆：在绕过大陆的规则里，先拒绝 `GEOSITE,category-ads-all`。
+- 仅代理 GFW 列表：`GEOSITE,gfw`、Google（含 Play 商店）和 Telegram 的 IP 走「节点选择」，其余 `MATCH,DIRECT`。兜底是直连，所以首页控制组固定取模板的「节点选择」，不从 MATCH 推断。
 - 规则集要内置一份初始文件，避免第一次启动时还没下载到规则集，导致无法启动。
 - ⚠ 待核实：meta-rules-dat 的路径，以及 mrs 格式对 behavior 字段的要求。
 

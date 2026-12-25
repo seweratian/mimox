@@ -4,6 +4,7 @@ import '../api/client.dart';
 import '../l10n/l10n.dart';
 import '../session/controller.dart';
 import '../ui/common.dart';
+import 'rule_templates.dart';
 
 class CompositionPage extends StatefulWidget {
   const CompositionPage(this.c, this.detail, {super.key, this.borrow = false});
@@ -232,17 +233,8 @@ class _CompositionState extends State<CompositionPage> {
         padding: const EdgeInsets.only(bottom: 32),
         children: [
           heading(tr('内置模板')),
-          choice(
-            'template:bypass_cn',
-            tr('绕过大陆'),
-            tr('内置官方 GeoSite/GeoIP 离线直连，零外部依赖，完整覆盖 Google / 翻译 / Play 商店'),
-          ),
-          choice(
-            'template:fine',
-            tr('精细分流（DustinWin）'),
-            tr('每日更新 .mrs 规则集，独立分组控制 AI 服务、谷歌服务、国际流媒体、电报消息与国内直连'),
-          ),
-          choice('template:global', tr('全局代理'), tr('全部走「节点选择」')),
+          for (final (source, name, desc) in ruleTemplates())
+            choice(source, name, desc),
           heading(tr('套用机场规则')),
           if (eligible.isEmpty)
             ListTile(

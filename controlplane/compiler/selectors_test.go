@@ -156,6 +156,22 @@ func TestLibraryTemplateSetsKnownTemplatePrimaryOnly(t *testing.T) {
 	}
 }
 
+// The GFW-list template ends in DIRECT, so no MATCH target names the group
+// that chooses the exit: a subscription of bare nodes gets it from the
+// template, as the library does.
+func TestSubscriptionOnATemplateHasItsPrimaryGroup(t *testing.T) {
+	snap := frontSnapshot(socksNode(1, "JP", false))
+	source := "template:gfw"
+	snap.Profile.Kind, snap.Profile.SoloNode, snap.Profile.RuleSource = "subscription", nil, &source
+	r, err := Compile(t.Context(), snap, Options{})
+	if err != nil || r.Error != nil {
+		t.Fatal(err, r.Error)
+	}
+	if r.Rules[len(r.Rules)-1] != "MATCH,DIRECT" || r.ControlGroup() != policy.TemplatePrimaryGroup || r.AutoGroup != policy.TemplatePrimaryGroup {
+		t.Fatalf("rules %v, primary %q (%s), automatic %q", r.Rules, r.PrimaryGroup, r.PrimaryGroupStatus, r.AutoGroup)
+	}
+}
+
 func TestSubscriptionDNSVerbatimNoAutoDoH(t *testing.T) {
 	origDNS := catalog.Config{
 		"enable":        true,

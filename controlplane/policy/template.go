@@ -8,9 +8,9 @@ import (
 
 const (
 	// TemplatePrimaryGroup is the single known entry select group emitted by
-	// MimoX's built-in rule templates (template:bypass_cn, template:global,
-	// template:fine). Never used for airport subscriptions, local YAML, or
-	// borrow:* profiles.
+	// MimoX's built-in rule templates (catalog.IsRuleTemplate), the group
+	// that chooses their exit. Profiles with their own or borrowed rules
+	// never have it from MimoX.
 	TemplatePrimaryGroup = mainName
 
 	mainName     = "节点选择"
@@ -45,6 +45,9 @@ func Template(source string, nodes []catalog.Node) ([]catalog.Group, []string, m
 			catalog.Group{Name: autoName, Spec: catalog.Config{"type": "url-test", "url": testURL, "interval": 300, "tolerance": 50, "lazy": true}, Members: live},
 			catalog.Group{Name: fallbackName, Spec: catalog.Config{"type": "fallback", "url": testURL, "interval": 300}, Members: live})
 	}
+	private := []string{"GEOSITE,private,DIRECT", "GEOIP,private,DIRECT,no-resolve"}
+	google := []string{"DOMAIN-SUFFIX,google.cn," + mainName, "DOMAIN-SUFFIX,g.cn," + mainName, "GEOSITE,google," + mainName}
+	var ads []string
 	switch source {
 	case "template:global":
 		return groups, []string{"MATCH," + mainName}, nil
@@ -86,17 +89,20 @@ func Template(source string, nodes []catalog.Node) ([]catalog.Group, []string, m
 			"RULE-SET,dw_cnip," + directName,
 			"MATCH," + mainName,
 		}, providers
-	default:
-		return groups, []string{
-			"GEOSITE,private,DIRECT",
-			"GEOIP,private,DIRECT,no-resolve",
-			"DOMAIN-SUFFIX,google.cn," + mainName,
-			"DOMAIN-SUFFIX,g.cn," + mainName,
-			"GEOSITE,google," + mainName,
-			"GEOSITE,geolocation-!cn," + mainName,
-			"GEOSITE,cn,DIRECT",
-			"GEOIP,cn,DIRECT",
-			"MATCH," + mainName,
-		}, nil
+	case "template:gfw":
+		// Telegram connects to bare addresses, which no domain list has.
+		return groups, slices.Concat(private, google, []string{
+			"GEOSITE,gfw," + mainName,
+			"GEOIP,telegram," + mainName + ",no-resolve",
+			"MATCH,DIRECT",
+		}), nil
+	case "template:bypass_cn_adblock":
+		ads = []string{"GEOSITE,category-ads-all,REJECT"}
 	}
+	return groups, slices.Concat(private, ads, google, []string{
+		"GEOSITE,geolocation-!cn," + mainName,
+		"GEOSITE,cn,DIRECT",
+		"GEOIP,cn,DIRECT",
+		"MATCH," + mainName,
+	}), nil
 }

@@ -148,21 +148,7 @@ func faultText(f *session.Fault) string {
 // reason is not kept.
 func TestStockEngineRelayMigrationSavesARunningProfile(t *testing.T) {
 	root := t.TempDir()
-	adapter, err := New(root, resolveStockMihomo(t), "", Options{SeedGeo: func(dir string) error {
-		for _, name := range []string{"GeoSite.dat", "geoip.metadb"} {
-			data, err := os.ReadFile(filepath.Join("..", "..", "cmd", "mimoxd", "geo", name))
-			if err != nil {
-				return err
-			}
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
-				return err
-			}
-		}
-		return nil
-	}})
+	adapter, err := New(root, resolveStockMihomo(t), "", Options{SeedGeo: seedBundledGeo})
 	if err != nil {
 		t.Fatal(err)
 	}

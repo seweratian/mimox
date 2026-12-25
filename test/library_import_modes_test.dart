@@ -1363,7 +1363,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the rule source offers DustinWin fine routing', (tester) async {
+  testWidgets('the rule source offers the built-in templates', (tester) async {
     final api = _Api();
     final c = await _start(api);
     await c.selectProfile(_sub);
@@ -1373,5 +1373,13 @@ void main() {
     expect(find.text(tr('精细分流（DustinWin）')), findsWidgets);
     await _tap(tester, find.text(tr('精细分流（DustinWin）')).last);
     expect(api.calls, contains('rule template:fine'));
+    for (final (name, source) in [
+      ('去广告 + 绕过大陆', 'template:bypass_cn_adblock'),
+      ('仅代理 GFW 列表', 'template:gfw'),
+    ]) {
+      await _tap(tester, find.byKey(const Key('rule-source-dropdown')));
+      await _tap(tester, find.text(tr(name)).last);
+      expect(api.calls, contains('rule $source'));
+    }
   });
 }
