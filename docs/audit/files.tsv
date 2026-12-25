@@ -345,7 +345,7 @@ lib/home/home_parts.dart	b9506f2bc0def5f6af254a042e053c0c02bcb256	2026-12-24	rea
 lib/home/home_phone.dart	0daccbb07b5cde4625d38371c8cd6a3332935f38	2026-12-24	read
 lib/home/home_shell.dart	316c3aa185d95c54725824ea88460df994cddbbe	2026-12-24	read
 lib/home/home_stats.dart	1d9a9306267a05aac4b6ba3faff1ccba512a0369	2026-12-25	read
-lib/home/home_widgets.dart	40a40f4d01e6736b824250c5ce28cb945eeb90a0	2026-12-25	read
+lib/home/home_widgets.dart	55b67457627c8d08f889946ee99e110ae42a7505	2026-12-25	read
 lib/home/session_details.dart	07d1053a7bf8568269324aec63a5813b6eeceefa	2026-12-25	read
 lib/home/status_widgets.dart	d7c216bc3f9c475ca9cd9abb094f895299166347	2026-12-24	read
 lib/home/takeover_modes.dart	396300e8ceca2ffc46cec7e72db329f0ba1103b9	2026-12-24	read

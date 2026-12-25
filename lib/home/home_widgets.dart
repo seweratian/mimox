@@ -333,7 +333,7 @@ class ExitTile extends StatelessWidget {
         ? const <String>[]
         : [
             if (!c.showsHomeGroup) g.name,
-            ...leaf == null ? chain : chain.take(chain.length - 1),
+            ...c.chosenNode == null ? chain : chain.take(chain.length - 1),
             if (!c.isLiveGroups) tr('离线预览'),
           ];
     final heading = c.runMode == 'global'
