@@ -14,7 +14,11 @@ import (
 	"github.com/seweratian/mimox/controlplane/policy"
 )
 
-var managedKeys = strings.Fields("external-controller external-controller-tls external-controller-unix external-controller-pipe external-controller-cors external-ui external-ui-url external-ui-name external-doh-server secret port socks-port redir-port tproxy-port mixed-port listeners tunnels allow-lan bind-address authentication skip-auth-prefixes lan-allowed-ips lan-disallowed-ips tun profile ipv6 mode " + xrayKey + " x-mimox-select")
+// reservedPrefix marks the keys MimoX adds to a configuration itself; those a
+// source, an override or a script brings are dropped.
+const reservedPrefix = "x-mimox-"
+
+var managedKeys = strings.Fields("external-controller external-controller-tls external-controller-unix external-controller-pipe external-controller-cors external-ui external-ui-url external-ui-name external-doh-server secret port socks-port redir-port tproxy-port mixed-port listeners tunnels allow-lan bind-address authentication skip-auth-prefixes lan-allowed-ips lan-disallowed-ips tun profile ipv6 mode")
 
 type generation struct {
 	out            *Result
@@ -597,7 +601,7 @@ func applyManaged(cfg catalog.Config, m ManagedSettings, plugin catalog.Config) 
 func withoutManaged(cfg catalog.Config) catalog.Config {
 	out := make(catalog.Config, len(cfg))
 	for k, v := range cfg {
-		if !slices.Contains(managedKeys, strings.ToLower(k)) {
+		if name := strings.ToLower(k); !slices.Contains(managedKeys, name) && !strings.HasPrefix(name, reservedPrefix) {
 			out[k] = v
 		}
 	}

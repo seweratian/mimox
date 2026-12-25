@@ -144,9 +144,9 @@ class _ProfilesPageState extends State<ProfilesPage> {
         detail = null;
       }
     }
-    // Null when it is not known: from an older daemon, or on an error.
+    // Null when it could not be read.
     String? url;
-    if (p.kind == 'subscription' && c.supports('profile.source')) {
+    if (p.kind == 'subscription') {
       try {
         url = await c.api.profileSource(p.id);
       } on Object {

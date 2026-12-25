@@ -116,16 +116,15 @@ func TestCreateLocalYAMLFailuresLeaveNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	injected := errors.New("injected")
-	steps := []string{"create", "write", "sync", "rename", "syncdir"}
-	for _, step := range steps {
-		failpoint = func(at string) error {
+	for _, step := range []string{"create", "write", "sync", "rename", "sync raw"} {
+		injectFaults(s, func(at string) error {
 			if at == step {
 				return injected
 			}
 			return nil
-		}
+		})
 		_, _, err := s.CreateLocalYAML(t.Context(), "New", []byte(localSource), RefreshOptions{})
-		failpoint = func(string) error { return nil }
+		s.openDir = openDiskDir
 		if !errors.Is(err, injected) {
 			t.Errorf("%s: %v", step, err)
 		}
@@ -162,14 +161,13 @@ func TestCreateLocalYAMLSyncsTheRawDirectoryItMakes(t *testing.T) {
 	defer s.Close()
 	injected := errors.New("injected")
 	var synced int
-	failpoint = func(at string) error {
-		if at == "syncparent" {
+	injectFaults(s, func(at string) error {
+		if at == "sync ." {
 			synced++
 			return injected
 		}
 		return nil
-	}
-	defer func() { failpoint = func(string) error { return nil } }()
+	})
 	if _, _, err := s.CreateLocalYAML(t.Context(), "First", []byte(localSource), RefreshOptions{}); !errors.Is(err, injected) || synced != 1 {
 		t.Fatalf("first import = %v, %d parent syncs", err, synced)
 	}
@@ -177,12 +175,12 @@ func TestCreateLocalYAMLSyncsTheRawDirectoryItMakes(t *testing.T) {
 	if got := profileIDs(t, s); len(got) != 0 || !os.IsNotExist(err) {
 		t.Fatalf("profiles = %v, raw/ %v", got, err)
 	}
-	failpoint = func(at string) error {
-		if at == "syncparent" {
+	injectFaults(s, func(at string) error {
+		if at == "sync ." {
 			synced++
 		}
 		return nil
-	}
+	})
 	for range 2 {
 		if _, _, err := s.CreateLocalYAML(t.Context(), "Next", []byte(localSource), RefreshOptions{}); err != nil {
 			t.Fatal(err)
@@ -196,8 +194,8 @@ func TestCreateLocalYAMLSyncsTheRawDirectoryItMakes(t *testing.T) {
 // T16 crash points, as a stopped process leaves them, recovered by the
 // next OpenStore: ① a staged temporary file, ② a published file no
 // committed profile refers to, ③ a committed profile whose answer never
-// reached the client, ④ a file two profiles share; and the empty shell
-// of the old two-step import. Only what is MimoX's and unreferenced goes.
+// reached the client, ④ a file two profiles share. Only what is MimoX's and
+// unreferenced goes.
 func TestOpenStoreRecoversAnInterruptedLocalImport(t *testing.T) {
 	root := t.TempDir()
 	s := openAt(t, root)
@@ -209,7 +207,7 @@ func TestOpenStoreRecoversAnInterruptedLocalImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dataRoot, err := os.OpenRoot(root)
+	dataRoot, err := openDiskDir(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,14 +216,8 @@ func TestOpenStoreRecoversAnInterruptedLocalImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var shell, borrower, sharer int64
+	var sharer int64
 	if err := s.Write(t.Context(), func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(t.Context(), `INSERT INTO profiles(kind,name) VALUES('local_yaml','shell') RETURNING id`).Scan(&shell); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(t.Context(), `INSERT INTO profiles(kind,name,rule_source,last_updated_at) VALUES('local_yaml','borrower',?,1) RETURNING id`, "borrow:"+strconv.FormatInt(shell, 10)).Scan(&borrower); err != nil {
-			return err
-		}
 		// ④: a second profile refers to A's file (as a restore can leave it).
 		return tx.QueryRowContext(t.Context(), `INSERT INTO profiles(kind,name,url,raw_rel_path,last_updated_at) VALUES('subscription','sharer','https://s.invalid',?,1) RETURNING id`, aReport.RawRelPath).Scan(&sharer)
 	}); err != nil {
@@ -271,17 +263,13 @@ func TestOpenStoreRecoversAnInterruptedLocalImport(t *testing.T) {
 		if got := rawFiles(t, root); !slices.Equal(got, want) {
 			t.Fatalf("raw after recovery = %v\nwant %v", got, want)
 		}
-		if got := profileIDs(t, s); !slices.Equal(got, []int64{a, c, borrower, sharer}) {
-			t.Fatalf("profiles = %v (shell %d)", got, shell)
+		if got := profileIDs(t, s); !slices.Equal(got, []int64{a, c, sharer}) {
+			t.Fatalf("profiles = %v", got)
 		}
 		for _, id := range []int64{a, c, sharer} {
 			if _, err := s.Snapshot(t.Context(), id); err != nil {
 				t.Fatalf("profile %d after recovery: %v", id, err)
 			}
-		}
-		snap, err := s.Snapshot(t.Context(), borrower)
-		if err != nil || snap.Profile.RuleSource == nil || *snap.Profile.RuleSource != "template:bypass_cn" {
-			t.Fatalf("borrower of the deleted shell: %+v %v", snap.Profile.RuleSource, err)
 		}
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
@@ -397,22 +385,18 @@ func TestAmbiguousCommitKeepsTheReferencedSource(t *testing.T) {
 	root := t.TempDir()
 	s := openAt(t, root)
 	injected := errors.New("injected")
+	var fault error
+	ambiguousCommits(t, s, filepath.Join(root, "catalog.db"), &fault)
 	fetched := localSource
 	fetch := fetchFunc(func(context.Context, FetchRequest) (FetchResult, error) {
 		// Past the admission, whose own commit must succeed.
-		failpoint = func(at string) error {
-			if at == "committed" {
-				return injected
-			}
-			return nil
-		}
+		fault = injected
 		return FetchResult{Body: []byte(fetched)}, nil
 	})
-	defer func() { failpoint = func(string) error { return nil } }()
 	url := "https://s.invalid/sub"
 	body, _ := fetch(t.Context(), FetchRequest{})
 	_, _, err := s.CreateSubscription(t.Context(), ProfileSettings{URL: &url, AutoUpdate: true}, body, RefreshOptions{})
-	failpoint = func(string) error { return nil }
+	fault = nil
 	if !errors.Is(err, injected) {
 		t.Fatalf("import = %v", err)
 	}
@@ -429,7 +413,7 @@ func TestAmbiguousCommitKeepsTheReferencedSource(t *testing.T) {
 	check("import")
 	fetched += "# changed\n"
 	_, err = s.RefreshSubscription(t.Context(), ids[0], fetch, RefreshOptions{})
-	failpoint = func(string) error { return nil }
+	fault = nil
 	if !errors.Is(err, injected) {
 		t.Fatalf("refresh = %v", err)
 	}

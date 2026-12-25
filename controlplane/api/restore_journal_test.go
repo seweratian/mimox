@@ -64,6 +64,49 @@ func restart(t *testing.T, srv *Server, store *catalog.Store) (*Settings, error)
 	return settings, RecoverRestore(t.Context(), store, settings)
 }
 
+// killedAt restores in srv and returns a copy of the data directory as a
+// process killed at step leaves it.
+func killedAt(t *testing.T, srv *Server, step string, restore func()) (dir string) {
+	t.Helper()
+	dir = filepath.Join(t.TempDir(), "killed")
+	taken := false
+	srv.onRestoreStep = func(at string) {
+		if at == step {
+			taken = true
+			if err := os.CopyFS(dir, os.DirFS(srv.store.DataDir())); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	restore()
+	srv.onRestoreStep = nil
+	if !taken {
+		t.Fatalf("the restore never reached %q", step)
+	}
+	if _, err := os.Stat(filepath.Join(dir, restoreJournalName)); err != nil {
+		t.Fatalf("no restore journal at %q: %v", step, err)
+	}
+	return dir
+}
+
+// startAt opens dir as a new process does, recovery included.
+func startAt(t *testing.T, dir string) (*catalog.Store, *Settings) {
+	t.Helper()
+	store, err := catalog.OpenStore(t.Context(), filepath.Join(dir, "catalog.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	settings, err := OpenSettings(dir)
+	if err == nil {
+		err = RecoverRestore(t.Context(), store, settings)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, settings
+}
+
 func assertRestoreState(t *testing.T, store *catalog.Store, settings *Settings, port, profiles int, epoch int64) {
 	t.Helper()
 	if got := settings.snapshot().managed.MixedPort; got != port {
@@ -105,31 +148,18 @@ func TestRestoreCrashRecoversWholeState(t *testing.T) {
 		{"settings", 21212, 1, true},   // after settings.json, before the journal is removed
 	} {
 		t.Run(c.stage, func(t *testing.T) {
-			srv, store, backup, before := restoreFixture(t)
-			restoreCrashPoint = func(stage string) bool { return stage == c.stage }
-			t.Cleanup(func() { restoreCrashPoint = nil })
-			var crash Error
-			call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusServiceUnavailable, &crash)
-			if crash.Code != "TestCrash" {
-				t.Fatalf("restore did not stop at %s: %+v", c.stage, crash)
-			}
-			if _, err := os.Stat(srv.settings.journalPath()); err != nil {
-				t.Fatalf("no restore journal at the crash: %v", err)
-			}
-			settings, err := restart(t, srv, store)
-			if err != nil {
-				t.Fatal(err)
-			}
+			srv, _, backup, before := restoreFixture(t)
+			dir := killedAt(t, srv, c.stage, func() {
+				call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusOK, nil)
+			})
 			want := before
 			if c.advanced {
 				want = before + 1
 			}
-			assertRestoreState(t, store, settings, c.port, c.profiles, want)
-			// Recovery is idempotent: a second start changes nothing.
-			if settings, err = restart(t, srv, store); err != nil {
-				t.Fatal(err)
+			for range 2 { // the second start must change nothing
+				store, settings := startAt(t, dir)
+				assertRestoreState(t, store, settings, c.port, c.profiles, want)
 			}
-			assertRestoreState(t, store, settings, c.port, c.profiles, want)
 		})
 	}
 }

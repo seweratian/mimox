@@ -67,9 +67,9 @@ func leftovers(t *testing.T, dir, prefix string) []string {
 	return out
 }
 
-func journalStage(t *testing.T, srv *Server) archive.RestoreStage {
+func journalStage(t *testing.T, dir string) archive.RestoreStage {
 	t.Helper()
-	data, err := os.ReadFile(srv.settings.journalPath())
+	data, err := os.ReadFile(filepath.Join(dir, restoreJournalName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,16 +97,12 @@ func TestRestoreCrashWhileMovingCachesRecoversTheFiles(t *testing.T) {
 		{"committed, c still staged", "committed", true, "c.yaml"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			srv, cacheDir, backup, before := cacheFixture(t)
-			restoreCrashPoint = func(point string) bool { return point == c.point }
-			t.Cleanup(func() { restoreCrashPoint = nil })
-			var crash Error
-			call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusServiceUnavailable, &crash)
-			if crash.Code != "TestCrash" {
-				t.Fatalf("restore did not stop at %s: %+v", c.point, crash)
-			}
-			restoreCrashPoint = nil
-			stage := journalStage(t, srv)
+			srv, _, backup, before := cacheFixture(t)
+			dir := killedAt(t, srv, c.point, func() {
+				call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusOK, nil)
+			})
+			cacheDir := filepath.Join(dir, "mihomo")
+			stage := journalStage(t, dir)
 			if !slices.Equal(stage.Caches, []string{"a.yaml", "c.yaml"}) || stage.RawPrefix == "" {
 				t.Fatalf("journal stage %+v", stage)
 			}
@@ -116,12 +112,9 @@ func TestRestoreCrashWhileMovingCachesRecoversTheFiles(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rawDir := filepath.Join(srv.store.DataDir(), "raw")
+			rawDir := filepath.Join(dir, "raw")
 			for run := 1; run <= 2; run++ { // the second start must change nothing
-				settings, err := restart(t, srv, srv.store)
-				if err != nil {
-					t.Fatalf("recovery %d: %v", run, err)
-				}
+				store, settings := startAt(t, dir)
 				want, port, profiles, epoch := previous, 23333, 2, before
 				if c.committed {
 					want, port, profiles, epoch = restored, 21212, 1, before+1
@@ -136,7 +129,7 @@ func TestRestoreCrashWhileMovingCachesRecoversTheFiles(t *testing.T) {
 				if c.committed != (len(raw) == 1 && "raw/"+raw[0] == stage.RawPrefix) {
 					t.Fatalf("recovery %d: raw stage %v (committed %v)", run, raw, c.committed)
 				}
-				assertRestoreState(t, srv.store, settings, port, profiles, epoch)
+				assertRestoreState(t, store, settings, port, profiles, epoch)
 			}
 		})
 	}
@@ -213,31 +206,29 @@ func TestRestoreRollbackFailureKeepsTheJournal(t *testing.T) {
 	// Once a.yaml is published, a directory takes its place, so the
 	// rollback cannot move the live a.yaml back, and another at c.yaml
 	// fails the publish, so the restore rolls back.
-	restoreCrashPoint = func(point string) bool {
-		if point == "cache:a.yaml:published" {
+	srv.onRestoreStep = func(step string) {
+		if step == "cache:a.yaml:published" {
 			if err := os.Remove(filepath.Join(cacheDir, "a.yaml")); err != nil {
 				t.Error(err)
 			}
 			block("a.yaml")
 			block("c.yaml")
 		}
-		return false
 	}
-	t.Cleanup(func() { restoreCrashPoint = nil })
 	var refused Error
 	call(t, srv, http.MethodPost, "/v1/backup/import", BackupImportRequest{Data: backup}, http.StatusServiceUnavailable, &refused)
-	restoreCrashPoint = nil
+	srv.onRestoreStep = nil
 	if refused.Code != "RecoveryRequired" {
 		t.Fatalf("import = %+v, want RecoveryRequired", refused)
 	}
-	stage := journalStage(t, srv)
+	stage := journalStage(t, srv.store.DataDir())
 	if _, err := os.Stat(filepath.Join(cacheDir, stage.CacheStage, "old", "a.yaml")); err != nil {
 		t.Fatalf("the saved a.yaml is gone with the journal kept: %v", err)
 	}
 	if _, err := restart(t, srv, srv.store); err == nil {
 		t.Fatal("a restart with the obstacle in place reported success")
 	}
-	journalStage(t, srv) // still there
+	journalStage(t, srv.store.DataDir()) // still there
 
 	for _, name := range []string{"a.yaml", "c.yaml"} {
 		if err := os.RemoveAll(filepath.Join(cacheDir, name)); err != nil {
@@ -282,13 +273,11 @@ func TestAndroidCacheRecovery(t *testing.T) {
 	write("archive")
 	backup := call(t, srv, "POST", "/v1/backup/export", BackupExportRequest{}, 200, nil)
 	write("local")
-	restoreCrashPoint = func(p string) bool { return p == "cache:provider.yaml:published" }
-	t.Cleanup(func() { restoreCrashPoint = nil })
-	call(t, srv, "POST", "/v1/backup/import", BackupImportRequest{Data: backup}, 503, nil)
-	if _, err := restart(t, srv, store); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(path); err != nil || string(b) != "local" {
+	killed := killedAt(t, srv, "cache:provider.yaml:published", func() {
+		call(t, srv, "POST", "/v1/backup/import", BackupImportRequest{Data: backup}, 200, nil)
+	})
+	startAt(t, killed)
+	if b, err := os.ReadFile(filepath.Join(killed, "engine", "provider.yaml")); err != nil || string(b) != "local" {
 		t.Fatalf("rollback: %q %v", b, err)
 	}
 }

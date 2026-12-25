@@ -75,10 +75,6 @@ func (s *Server) restorePending(w http.ResponseWriter) bool {
 	return true
 }
 
-// restoreCrashPoint, when set by a test, ends a restore at the named stage
-// as a killed process would: nothing after it runs.
-var restoreCrashPoint func(stage string) bool
-
 // A journal may select only the two fixed host directories. Older
 // journals always used the default, including on Android.
 func (j restoreJournal) cacheHome(root string) string {

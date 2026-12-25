@@ -35,10 +35,8 @@ type Options struct {
 	// creates any of them; an error ends the restore with nothing changed.
 	// The caller records them for RecoverStage after a crash.
 	OnStage func(RestoreStage) error
-	// CrashPoint is for tests: when it returns true for a point, Apply
-	// ends there with ErrSimulatedCrash as a killed process would, with
-	// no rollback or cleanup.
-	CrashPoint func(point string) bool
+	// OnStep, when set, is told each step a restore completed on disk.
+	OnStep func(step string)
 }
 
 // Cache writes during restore share this gate with backup reads. Source files
@@ -127,14 +125,8 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 	if err != nil {
 		return false, err
 	}
-	files.crash = opts.CrashPoint
-	defer func() {
-		if errors.Is(err, ErrSimulatedCrash) {
-			err = errors.Join(err, files.close()) // killed: nothing is settled
-			return
-		}
-		err = errors.Join(err, files.finish(committed))
-	}()
+	files.onStep = opts.OnStep
+	defer func() { err = errors.Join(err, files.finish(committed)) }()
 	err = store.Write(ctx, func(tx *sql.Tx) error {
 		if err := restoreRows(ctx, tx, c.tables); err != nil {
 			return err
@@ -150,9 +142,7 @@ func (p *PreparedRestore) Apply(ctx context.Context, store *catalog.Store, opts 
 	if err != nil {
 		return false, err
 	}
-	if files.crashed("committed") {
-		return true, ErrSimulatedCrash
-	}
+	files.step("committed")
 	return true, nil
 }
 

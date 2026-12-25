@@ -63,6 +63,25 @@ func TestMigratedSchemaIsTheNewSchema(t *testing.T) {
 	}
 }
 
+// An import 3.0.x never finished goes, and its borrower gets the default
+// rules; a subscription that has not been fetched yet stays.
+func TestMigrationDropsEmptyImports(t *testing.T) {
+	dir, path := schema6(t, `INSERT INTO profiles(id,kind,name,rule_source,last_updated_at) VALUES
+		(1,'local_yaml','empty',NULL,NULL),(2,'local_yaml','borrower','borrow:1',1),(3,'subscription','new',NULL,NULL);`)
+	s, err := OpenStore(t.Context(), path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := profileIDs(t, s); !slices.Equal(got, []int64{2, 3}) {
+		t.Fatalf("profiles = %v", got)
+	}
+	snap, err := s.Snapshot(t.Context(), 2)
+	if err != nil || snap.Profile.RuleSource == nil || *snap.Profile.RuleSource != "template:bypass_cn" {
+		t.Fatalf("borrower: %v %v", snap.Profile.RuleSource, err)
+	}
+}
+
 func TestFailedMigrationLeavesSchema6(t *testing.T) {
 	// A node patch that is no JSON object stops the last step.
 	dir, path := schema6(t, `INSERT INTO profiles(id,kind,name) VALUES(1,'library','L');

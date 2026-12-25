@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"maps"
 	"reflect"
 	"slices"
@@ -374,34 +373,6 @@ func TestAnUnsettledPendingChoiceStillDecidesTheStart(t *testing.T) {
 	}
 }
 
-// Entries in the draft format of the journal still decode. A delete settles
-// as a delete; a choice without a member to store is dropped, never written
-// as a delete.
-func TestPendingEntriesOfTheDraftJournal(t *testing.T) {
-	var s State
-	draft := `{"generation":"0","status":"Idle","records":[],"pendingSelectionSync":{
-		"1:Main":{"profileId":"1","group":"Main","deploymentId":"d","generation":"4","catalogEpoch":"0","catalogRevision":"r","baseSelectionVersion":2,"intent":{"member":"HK"},"delete":true,"updatedAtUnixMs":"1"},
-		"1:Auto":{"profileId":"1","group":"Auto","deploymentId":"d","generation":"4","catalogEpoch":"0","catalogRevision":"r","baseSelectionVersion":1,"intent":{"member":"JP","fixed":true},"updatedAtUnixMs":"1"}}}`
-	if err := json.Unmarshal([]byte(draft), &s); err != nil {
-		t.Fatal(err)
-	}
-	p := &fakePersister{saved: map[string]SelectionIntent{"1:Main": {Member: "US"}, "1:Auto": {Member: "US", Fixed: true}}}
-	j := &memoryJournal{state: s}
-	var logged strings.Builder
-	defer log.SetOutput(log.Writer())
-	log.SetOutput(&logged)
-	openTx(t, j, &fakeEngine{}, p)
-	if want := []string{"1:Main="}; !slices.Equal(p.writes, want) {
-		t.Fatalf("writes = %v, want %v", p.writes, want)
-	}
-	if !strings.Contains(logged.String(), `dropped the pending choice "JP" of group "Auto" in profile 1: no member to save`) {
-		t.Fatalf("log = %q", logged.String())
-	}
-	if saved, ok := p.savedOf(1, "Auto"); !ok || saved.Member != "US" || len(j.state.PendingSelectionSync) != 0 {
-		t.Fatalf("auto %+v, journal %+v", saved, j.state.PendingSelectionSync)
-	}
-}
-
 // T4b: killed after the engine switched and before anything was saved, the
 // choice is lost and the earlier one stays.
 func TestKilledBeforeTheSaveLosesOnlyTheNewChoice(t *testing.T) {
@@ -477,17 +448,6 @@ func TestASettledEntryLeftInTheJournalIsHarmless(t *testing.T) {
 	}
 }
 
-func TestLegacyJournalSelectionString(t *testing.T) {
-	var d Deployment
-	if err := json.Unmarshal([]byte(`{"selections":{"Main":"HK","Auto":{"member":"JP"}}}`), &d); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]SelectionIntent{"Main": {Member: "HK", Fixed: true}, "Auto": {Member: "JP"}}
-	if !reflect.DeepEqual(d.Selections, want) {
-		t.Fatalf("selections = %+v", d.Selections)
-	}
-}
-
 func TestConfirmRejectsPinOutsideMembers(t *testing.T) {
 	g := ObservedGroup{Type: "Fallback", Now: "HK", Fixed: "Gone", All: []string{"HK", "JP"}}
 	if confirmed(g, SelectionIntent{Member: "Gone", Fixed: true}) {
@@ -500,7 +460,7 @@ func TestConfirmRejectsPinOutsideMembers(t *testing.T) {
 		t.Fatal("a load balance group was confirmed")
 	}
 	if !confirmed(ObservedGroup{Type: "Selector", Now: "HK", All: []string{"HK"}}, SelectionIntent{Member: "HK", Fixed: true}) {
-		t.Fatal("a legacy fixed Selector choice was refused")
+		t.Fatal("a fixed Selector choice was refused")
 	}
 }
 

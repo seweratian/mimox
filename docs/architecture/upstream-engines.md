@@ -19,7 +19,7 @@ Android 的 `core/` 通过 Go 库嵌入 mihomo，直接调用配置、执行器�
 | 当前行为 | 原版集成的职责与验收 |
 | --- | --- |
 | 配置检查、启动、热载与健康确认 | mihomo 使用锁版 CLI 校验、控制器加载及查询；Xray 使用其 CLI 测试配置与启动。控制面保存配置摘要、部署身份和资源凭据。校验退出码、控制器应答、实际监听归属和本机受控数据探针分别检查，单次 HTTP 成功只证明该调用结果。[mihomo 命令入口](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/main.go) · [控制 API](https://wiki.metacubex.one/en/api/) · [Xray 命令](https://xtls.github.io/en/document/command.html) |
-| `x-mimox-select`、永久 ID 与策略组 | 编译器保存稳定 ID → 本次名称映射，适配器在内核就绪后通过受支持接口恢复选择并回读。需要第一条流量即选中原节点的操作，在确认前保持外部接管未开放；默认监听的短暂暴露也须纳入验收。进行中会话必须声明切换窗口和允许的中断语义。[选择与回读](../../controlplane/adapter/shared/selections.go) |
+| 永久 ID 与策略组 | 编译器保存稳定 ID → 本次名称映射，适配器在内核就绪后通过受支持接口恢复选择并回读。需要第一条流量即选中原节点的操作，在确认前保持外部接管未开放；默认监听的短暂暴露也须纳入验收。进行中会话必须声明切换窗口和允许的中断语义。[选择与回读](../../controlplane/adapter/shared/selections.go) |
 | `x-mimox-xray` 与双内核 | 宿主把逻辑计划物化为两份上游可接受的配置和私有的组合清单。只在需要时准备、验证并启动 Xray 出站，前置探活后放行主引擎，再验证真实链路。替换失败时按部署回执恢复前一组合；主故障及恢复故障分开记录。[Xray 监督](../../controlplane/adapter/stockengine/runtime.go) |
 | WireGuard 双栈、重解析及网络切换 | 当前生产路径会替换已解析的内存代理对象。原版进程适配优先跑原生 WireGuard 并验证域名端点、内外地址族和网络切换；仅可用上游正常配置和已验证的宿主重部署补偿。对无法保持的语义标能力缺口。[现有双栈逻辑](../../core/engine/wg_dualstack.go) |
 | 系统 DNS 变动、网络状态与捕获 | 网络变更由平台上报，经编译器物化托管配置，按能力重载、重建或提示重新连接；验证查询路径、缓存、IPv4/IPv6 及旧连接。现有 Android 实现直接调用 mihomo DNS 包，须单独验证进程版的替代路径。[Android DNS 适配](../../core/engine/sysdns_android.go) |

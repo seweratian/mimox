@@ -218,9 +218,6 @@ func TestCompilerOmitsXMimoxSelectAndForcesStoreSelectedFalse(t *testing.T) {
 	if err != nil || r.Error != nil {
 		t.Fatalf("compile: %v %v", err, r.Error)
 	}
-	if _, hasDeadKey := r.Config["x-mimox-select"]; hasDeadKey {
-		t.Fatalf("dead field x-mimox-select must not be emitted: %v", r.Config["x-mimox-select"])
-	}
 	prof := asMap(r.Config["profile"])
 	if prof["store-selected"] != false {
 		t.Fatalf("profile.store-selected must be forced false even when advanced sets true, got %v", prof["store-selected"])

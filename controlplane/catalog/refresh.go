@@ -337,9 +337,9 @@ func (s *Store) applyContent(ctx context.Context, t refreshTicket, res FetchResu
 		return RefreshReport{}, err
 	}
 	defer release()
-	root, err := os.OpenRoot(s.dataDir)
+	root, err := s.openDir(s.dataDir)
 	if err != nil {
-		return RefreshReport{}, fmt.Errorf("open catalog data root: %w", err)
+		return RefreshReport{}, err
 	}
 	// Closing the directory handle cannot lose data (stageRaw synced it), and an
 	// error there must not turn a committed import into a failure.
@@ -448,7 +448,7 @@ func (s *Store) discardRaw(ctx context.Context, previous *string) {
 // it has to make is synced into the data directory first. On error nothing
 // of it is left; once it returns, the file outlives a crash, and until a
 // committed profile refers to it OpenStore removes it.
-func stageRaw(root *os.Root, owner string, data []byte) (_ string, err error) {
+func stageRaw(root sourceDir, owner string, data []byte) (_ string, err error) {
 	// A raw directory made now must itself outlive a crash before a
 	// profile refers to a file in it: its entry in the data directory is
 	// synced too.
@@ -456,10 +456,7 @@ func stageRaw(root *os.Root, owner string, data []byte) (_ string, err error) {
 		if err := root.Mkdir("raw", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return "", fmt.Errorf("create raw directory: %w", err)
 		}
-		if err = failpoint("syncparent"); err == nil {
-			err = syncDir(root, ".")
-		}
-		if err != nil {
+		if err := root.Sync("."); err != nil {
 			// Taken away again, so the next import makes and syncs it anew.
 			return "", errors.Join(fmt.Errorf("sync data directory: %w", err), root.Remove("raw"))
 		}
@@ -472,10 +469,7 @@ func stageRaw(root *os.Root, owner string, data []byte) (_ string, err error) {
 	}
 	dest := "raw/" + owner + "-" + hex.EncodeToString(nonce[:]) + ".txt"
 	temp := dest + ".tmp"
-	if err := failpoint("create"); err != nil {
-		return "", fmt.Errorf("stage source: %w", err)
-	}
-	f, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := root.Create(temp)
 	if err != nil {
 		return "", fmt.Errorf("stage source: %w", err)
 	}
@@ -491,28 +485,17 @@ func stageRaw(root *os.Root, owner string, data []byte) (_ string, err error) {
 			}
 		}
 	}()
-	if err = failpoint("write"); err == nil {
-		_, err = f.Write(data)
-	}
-	if err == nil {
-		if err = failpoint("sync"); err == nil {
-			err = f.Sync()
-		}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return "", fmt.Errorf("write staged source: %w", err)
 	}
-	if err = failpoint("rename"); err == nil {
-		err = root.Rename(temp, dest)
-	}
-	if err != nil {
+	if err = root.Rename(temp, dest); err != nil {
 		return "", fmt.Errorf("publish staged source: %w", err)
 	}
 	published = true
-	if err = failpoint("syncdir"); err == nil {
-		err = syncDir(root, "raw")
-	}
-	if err != nil {
+	if err = root.Sync("raw"); err != nil {
 		return "", fmt.Errorf("sync raw directory: %w", err)
 	}
 	return dest, nil

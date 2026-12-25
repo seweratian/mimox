@@ -127,7 +127,7 @@ func refreshErrorCode(message string) string {
 	case "", "ProxyUnavailable", "ProxyChanged", "FetchFailed", "SourceRejected":
 		return message
 	default:
-		// Clients before 3.0 stored free-form errors in this column.
+		// A restored archive can hold any text here.
 		return "RefreshFailed"
 	}
 }

@@ -54,8 +54,8 @@ class AppController extends ChangeNotifier {
   bool allows(String operation) =>
       !remote || (hello?.operations.contains(operation) ?? false);
 
-  /// Whether the daemon offers [operation] to this client at all: a newer
-  /// operation that an older daemon or a lesser remote role lacks.
+  /// Whether the daemon offers [operation] to this client at all: its
+  /// platform, version or the client's remote role may lack it.
   bool supports(String operation) =>
       hello?.operations.contains(operation) ?? false;
 
@@ -457,7 +457,7 @@ class AppController extends ChangeNotifier {
     try {
       settings = await api.updateSettings(patch);
     } on ApiException {
-      // An older daemon has no lastProfileId: only this client remembers it.
+      // Not worth failing a start over: this client still remembers it.
     }
   }
 

@@ -198,6 +198,16 @@ class _LocationTestApi implements DaemonApi {
 }
 
 void main() {
+  test('a new GeoIP lookup is answered without a time', () {
+    final loc = NodeLocation.fromJson({
+      'nodeId': '10',
+      'country': '',
+      'source': 'geoip',
+      'ipFamily': 'v4',
+    });
+    expect((loc.source, loc.checkedAt), ('geoip', null));
+  });
+
   test('country picker ordering follows regional major countries first and covers all regions', () {
     final codes = [for (final r in orderedPickerRegions) r.code];
     expect(codes.take(18).toList(), [

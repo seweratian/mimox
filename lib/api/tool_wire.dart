@@ -94,7 +94,7 @@ class NodeLocation {
   final String source;
   final bool cached;
 
-  /// When it was looked up, unix ms; null from an older daemon.
+  /// When it was looked up, unix ms; null in the reply to a new GeoIP lookup.
   final int? checkedAt;
 
   /// An exit result the daemon no longer serves for a new probe: the

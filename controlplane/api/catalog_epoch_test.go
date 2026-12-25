@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/api/wire"
 	"github.com/seweratian/mimox/controlplane/internal/catalogtest"
@@ -117,6 +120,20 @@ func TestOldCatalogIDsAreRefusedAfterRestore(t *testing.T) {
 	}
 }
 
+// awaitGateWaiter returns once a goroutine waits for a server's gate.
+func awaitGateWaiter(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		stacks := make([]byte, 1<<20)
+		for stack := range strings.SplitSeq(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			if strings.Contains(stack, "[select") && strings.Contains(stack, "(*Server).takeGate(") {
+				return
+			}
+		}
+	}
+	t.Error("nothing waits for the gate")
+}
+
 // An edit that was already waiting while the restore ran is checked once it
 // gets its turn, not when it arrived.
 func TestEditWaitingBehindRestoreIsRefused(t *testing.T) {
@@ -129,8 +146,6 @@ func TestEditWaitingBehindRestoreIsRefused(t *testing.T) {
 	if err := srv.acquire(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	waiting := make(chan struct{})
-	srv.onGateWait = func() { close(waiting) }
 	type answer struct {
 		status int
 		code   string
@@ -140,7 +155,7 @@ func TestEditWaitingBehindRestoreIsRefused(t *testing.T) {
 		status, code := sendFrom(srv, strconv.FormatInt(before, 10), http.MethodPost, "/v1/profiles/update", map[string]any{"profileId": id, "name": "Late"})
 		done <- answer{status, code}
 	}()
-	<-waiting
+	awaitGateWaiter(t)
 	catalogtest.BumpEpoch(t, store)
 	srv.release()
 	if got := <-done; got != (answer{http.StatusConflict, "StaleEpoch"}) {

@@ -176,20 +176,16 @@ func TestWebDAVEncryptedRoundTrip(t *testing.T) {
 func TestWebDAVRestoreCrash(t *testing.T) {
 	for _, point := range []string{"journaled", "committed"} {
 		t.Run(point, func(t *testing.T) {
-			srv, store, plain, before := restoreFixture(t)
+			srv, _, plain, before := restoreFixture(t)
 			in := cloudInput()
 			sealed, err := archive.Seal(plain, in.Passphrase)
 			if err != nil {
 				t.Fatal(err)
 			}
 			srv.transferTransport = transferStub(func(*http.Request) *http.Response { return upstream(200, string(sealed)) })
-			restoreCrashPoint = func(stage string) bool { return stage == point }
-			t.Cleanup(func() { restoreCrashPoint = nil })
-			call(t, srv, "POST", "/v1/webdav/restore", in, 503, nil)
-			settings, err := restart(t, srv, store)
-			if err != nil {
-				t.Fatal(err)
-			}
+			store, settings := startAt(t, killedAt(t, srv, point, func() {
+				call(t, srv, "POST", "/v1/webdav/restore", in, 200, nil)
+			}))
 			if point == "journaled" {
 				assertRestoreState(t, store, settings, 23333, 2, before)
 			} else {

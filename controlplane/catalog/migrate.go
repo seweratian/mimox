@@ -73,7 +73,31 @@ func migrateSchema6(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, migrateV6); err != nil {
 		return fmt.Errorf("migrate schema 6: %w", err)
 	}
+	if err := deleteEmptyImports(ctx, tx); err != nil {
+		return err
+	}
 	return SettleChainDNS(ctx, tx)
+}
+
+// deleteEmptyImports drops the local YAML profiles that never got their
+// content: 3.0.x made the profile first, and could stop before the rest.
+func deleteEmptyImports(ctx context.Context, tx *sql.Tx) error {
+	var empty []int64
+	if err := each(ctx, tx, "empty local profiles", `SELECT id FROM profiles
+        WHERE kind='local_yaml' AND raw_rel_path IS NULL AND last_updated_at IS NULL`, nil, func(r *sql.Rows) error {
+		var id int64
+		err := r.Scan(&id)
+		empty = append(empty, id)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, id := range empty {
+		if _, err := deleteProfile(ctx, tx, id); err != nil {
+			return fmt.Errorf("delete empty local profile %d: %w", id, err)
+		}
+	}
+	return nil
 }
 
 func createSchema(ctx context.Context, tx *sql.Tx) error {
