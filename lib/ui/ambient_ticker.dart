@@ -25,9 +25,6 @@ class AmbientTicker {
   Duration _last = Duration.zero;
   Timer? _timer;
 
-  bool get smooth => _ticker.isActive;
-  bool get slow => _timer != null;
-
   static bool get _desktop => switch (defaultTargetPlatform) {
     TargetPlatform.windows ||
     TargetPlatform.linux ||

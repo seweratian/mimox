@@ -100,15 +100,22 @@ void main() {
   }
 
   testWidgets('it changes between the two without stopping', (tester) async {
-    final t = AmbientTicker(tester, (_) {});
+    var n = 0;
+    final t = AmbientTicker(tester, (_) => n++);
     addTearDown(t.dispose);
-    t.run(smooth: false, ambient: true);
-    expect((t.slow, t.smooth), (true, false));
-    t.run(smooth: true, ambient: true);
-    expect((t.slow, t.smooth), (false, true));
-    t.run(smooth: false, ambient: true);
-    expect((t.slow, t.smooth), (true, false));
-    t.run(smooth: false, ambient: false);
-    expect((t.slow, t.smooth), (false, false));
+    Future<int> second({required bool smooth, required bool ambient}) async {
+      t.run(smooth: smooth, ambient: ambient);
+      n = 0;
+      for (var i = 0; i < 160; i++) {
+        await tester.pump(const Duration(microseconds: 6250));
+      }
+      return n;
+    }
+
+    final slow = inInclusiveRange(29, 31), every = inInclusiveRange(155, 161);
+    expect(await second(smooth: false, ambient: true), slow);
+    expect(await second(smooth: true, ambient: true), every);
+    expect(await second(smooth: false, ambient: true), slow);
+    expect(await second(smooth: false, ambient: false), 0);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 }
