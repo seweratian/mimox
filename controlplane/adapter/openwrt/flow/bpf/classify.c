@@ -252,7 +252,23 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
             return -1;
     }
     if (slot && slot <= 8) {
-        int native = enable_native && (local || routed(skb,&k)) && forward(skb,&k,slot);
+        int ready = enable_native && (local || routed(skb,&k));
+        // Only helper-verified transparent loopback listeners enter this map.
+        // A close removes the entry. Miss or failed assignment uses the
+        // normal lookup, preserving the original TPROXY fallback.
+        if (enable_native == 2 && ready && proto == 17) {
+            __u32 index = (slot-1) + (k.protocol >= 256 ? 8 : 0);
+            struct bpf_sock *listener = lookup((void *)0x4d58000500000005ULL, &index);
+            if (listener) {
+                long ok = assign(skb,listener,0);
+                release(listener);
+                if (!ok) {
+                    skb->priority = 0x4d5e0000 | slot;
+                    return -1;
+                }
+            }
+        }
+        int native = ready && forward(skb,&k,slot);
         if (native && syn) {
             struct entry *saved = lookup(FLOWS,&k);
             if (saved && saved->slot==slot) saved->assigned=1;
@@ -262,6 +278,8 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
     return -1; // TCX_NEXT, never drop or steal packets from other filters
 }
 
+__attribute__((section("tcx/listeners")))
+int cached(struct __sk_buff *skb) { return classify(skb, 2, 1); }
 __attribute__((section("tcx/ingress")))
 int steer(struct __sk_buff *skb) { return classify(skb, 1, 1); }
 __attribute__((section("tcx/hints")))

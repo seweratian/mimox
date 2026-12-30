@@ -114,9 +114,19 @@ func render(spec GatewaySpec) string {
 				line(2, "meta priority 4d5b:1 meta priority set 0")
 			}
 			if spec.Native {
+				// Only Native TCP SYNs that passed our LAN checks and received
+				// the reserved policy mark can use the proxy-specific fw4 budget.
+				line(2, `iifname != "lo" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 tcp flags & (fin | syn | rst | ack) == syn meta priority set 4d5d:1`)
+				line(2, "meta priority 4d5e:1-4d5e:8 meta priority set 0")
 				line(2, "meta priority 4d5a:1-4d5a:8 meta priority set 0")
 				line(2, "meta priority 4d5c:1-4d5c:8 meta priority set 0")
 			}
+			line(1, "}")
+		}
+		if spec.Flow && spec.Native {
+			line(1, "chain finish_input {")
+			line(2, "type filter hook input priority 1; policy accept;")
+			line(2, "meta priority 4d5d:1 meta priority set 0")
 			line(1, "}")
 		}
 		if len(spec.Processes) > 0 {
@@ -145,6 +155,7 @@ func render(spec GatewaySpec) string {
 		if len(spec.Processes) > 0 {
 			line(1, "chain deliver_apps {")
 			if spec.Native {
+				line(2, `iifname "lo" meta mark 0x4d5801 meta priority 4d5e:1-4d5e:8 meta l4proto udp accept`)
 				line(2, "iifname \"lo\" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 accept")
 				line(2, "meta priority 4d5c:1-4d5c:8 meta l4proto tcp ct state established accept")
 				for i := 1; i <= 8; i++ {
@@ -188,6 +199,14 @@ func render(spec GatewaySpec) string {
 		bypass(2)
 		filter("udp", spec.BypassUDP, "")
 		filter("udp", spec.OnlyUDP, "!= ")
+		if spec.Flow && spec.Native {
+			if len(lan4) > 0 {
+				line(2, "meta priority 4d5e:1-4d5e:8 ip saddr @lan_v4 meta l4proto udp meta mark set 0x4d5801 accept")
+			}
+			if len(lan6) > 0 {
+				line(2, "meta priority 4d5e:1-4d5e:8 ip6 saddr @lan_v6 meta l4proto udp meta mark set 0x4d5801 accept")
+			}
+		}
 		filter("tcp", spec.BypassTCP, "")
 		filter("tcp", spec.OnlyTCP, "!= ")
 		// Do not scan the UDP slot list for a TCP socket already assigned by TCX.

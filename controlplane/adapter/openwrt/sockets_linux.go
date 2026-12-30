@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"bufio"
+	"bytes"
 	"golang.org/x/sys/unix"
 	"io"
 	"net"
@@ -42,11 +43,25 @@ func childSockets(conn net.Conn) map[int][]string {
 			return nil
 		}
 	}
+	if len(listeners) == 0 {
+		return nil
+	}
 	count := 0
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil {
 			continue
+		}
+		// Cheap prefilter only. Authority always comes from the status
+		// read through the pinned directory below.
+		stat, e := os.ReadFile("/proc/" + entry.Name() + "/stat")
+		if e == nil {
+			if tail := bytes.LastIndexByte(stat, ')'); tail >= 0 && len(stat) > tail+4 {
+				parent, _, _ := bytes.Cut(stat[tail+4:], []byte(" "))
+				if string(parent) != strconv.Itoa(int(cred.Pid)) {
+					continue
+				}
+			}
 		}
 		dir, err := os.OpenRoot("/proc/" + entry.Name())
 		if err != nil {
@@ -56,6 +71,7 @@ func childSockets(conn net.Conn) map[int][]string {
 		if err == nil && childOf(string(status), int(cred.Pid), int(cred.Uid)) {
 			fd, err := dir.Open("fd")
 			if err == nil {
+				seen := map[string]bool{}
 				names, _ := fd.Readdirnames(8192)
 				// Use the already pinned fd directory. Resolve only numeric
 				// entries from this same kernel directory, never follow a link.
@@ -71,15 +87,19 @@ func childSockets(conn net.Conn) map[int][]string {
 					target := string(buf[:n])
 					if strings.HasPrefix(target, "socket:[") && strings.HasSuffix(target, "]") {
 						inode := target[8 : len(target)-1]
-						if !listeners[inode] {
+						if !listeners[inode] || seen[inode] {
 							continue
 						}
 						out[pid] = append(out[pid], inode)
+						seen[inode] = true
 						count++
 						if count > 2048 {
 							fd.Close()
 							dir.Close()
 							return nil
+						}
+						if len(seen) == len(listeners) {
+							break
 						}
 					}
 				}
@@ -107,6 +127,10 @@ func childOf(status string, parent, uid int) bool {
 func collectListeners(reader io.Reader, uid string, out map[string]bool) bool {
 	scan := bufio.NewScanner(reader)
 	for scan.Scan() {
+		// Ignore established flows without allocating their field slices.
+		if !bytes.Contains(scan.Bytes(), []byte(" 0A ")) {
+			continue
+		}
 		fields := strings.Fields(scan.Text())
 		if len(fields) >= 10 && fields[3] == "0A" && fields[7] == uid && fields[9] != "0" {
 			out[fields[9]] = true
