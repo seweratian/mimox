@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -55,13 +56,23 @@ func OpenSettings(dataDir string) (*Settings, error) {
 }
 
 // OpenDesktopSettings is OpenSettings where mimox-svc runs the TUN: a new
-// installation starts with the faster stack and MTU. A saved document keeps
+// installation starts with a faster stack and MTU. A saved document keeps
 // what it says, or did without saying: it does not tell a choice from an
 // old default.
 func OpenDesktopSettings(dataDir string) (*Settings, error) {
 	m := defaultProductSettings()
-	m.TunStack, m.TunMtu = "mixed", 9000
+	m.TunStack, m.TunMtu = desktopTunStack(runtime.GOOS), 9000
 	return openSettings(dataDir, m)
+}
+
+// desktopTunStack is the fastest stack that works out of the box. The mixed
+// one takes TCP in through the system, where a Linux firewall that denies
+// incoming connections, such as ufw, drops it.
+func desktopTunStack(goos string) string {
+	if goos == "linux" {
+		return "gvisor"
+	}
+	return "mixed"
 }
 
 func openSettings(dataDir string, initial productSettings) (*Settings, error) {

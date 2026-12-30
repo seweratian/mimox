@@ -71,7 +71,8 @@ IPv6、hysteria2 节点均通且不回环；重载配置后仍通；内核重启
 
 ## 默认协议栈与 MTU
 
-全新的桌面安装用 `mixed` 和 MTU 9000（`api.OpenDesktopSettings`）。已有的设置文件、旧版迁移和
+全新的桌面安装用 MTU 9000，协议栈在 Windows 和 macOS 上为 `mixed`，在 Linux 上为 `gvisor`
+（`api.OpenDesktopSettings`，原因见下面的限制）。已有的设置文件、旧版迁移和
 备份恢复保留原值：文件存有全部字段，分不出用户的选择和旧默认值。手机和路由器仍为 `gvisor` 和 1500；
 Android 引擎的 MTU 固定为网卡的 1500，桌面备份恢复到手机也不受影响。
 
@@ -86,7 +87,7 @@ Android 引擎的 MTU 固定为网卡的 1500，桌面备份恢复到手机也�
 
 **限制。** `mixed` 和 `system` 的 TCP 由系统协议栈接收，须过本机防火墙的入站规则。Windows 由
 sing-tun 自动加放行规则。Linux 不会：入站默认拒绝时（如启用 ufw）经 TUN 的 TCP 全部超时，UDP 正常，
-`gvisor` 不受影响（已实测）。Windows 和 macOS 的真实 TUN 未测。
+`gvisor` 不受影响（已实测），所以 Linux 默认用它；没有这类防火墙的用户可在设置里改成 `mixed`。Windows 和 macOS 的真实 TUN 未测。
 
 ## 测量
 
