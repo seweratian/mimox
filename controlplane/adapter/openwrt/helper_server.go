@@ -77,6 +77,7 @@ func (s *HelperServer) Release(ctx context.Context) (session.ResourceFact, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clearFlow()
+	s.table = tableSnapshot{}
 	return ReleaseOwned(ctx, s.stateDir, s.runner)
 }
 
@@ -134,17 +135,19 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest, peer ...ne
 	default:
 		return invalid("unknown gateway helper operation")
 	}
-	// New normalizes the spec again: the helper trusts nothing it is sent.
-	adapter, err := prepare(s.stateDir, req.Spec, s.runner, req.Schedule == nil)
+	// Always normalize untrusted input. Render only when loading rules.
+	adapter, err := prepare(s.stateDir, req.Spec, s.runner, req.Schedule == nil && req.Op != opCapabilities && req.Op != opObserve)
 	if err != nil {
 		return invalid(err.Error())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Only read-only observations share the last parsed response, under s.mu.
+	// The coordinator also asks for capabilities after each observation.
+	// This neither reads nor mutates the table. Keep the generation guard
+	// intact for publication. Mutating commands still get a fresh read.
 	if req.Schedule != nil || req.Op == opObserve {
 		adapter.snapshot = &s.table
-	} else {
+	} else if req.Op != opCapabilities {
 		s.table = tableSnapshot{}
 	}
 	if req.Schedule != nil {

@@ -225,6 +225,11 @@ func (a *Adapter) Apply(ctx context.Context, deployment session.Deployment) (ses
 // applyLocked checks, records, loads and reads back the ruleset. before is
 // the live table, absent or owned according to its receipt previous.
 func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tableState) (session.ResourceFact, error) {
+	// An observation can become a reconciliation after a firewall reload.
+	// Its normalized spec is available even when rendering was deferred.
+	if a.ruleset == "" {
+		a.ruleset = render(a.spec)
+	}
 	script := []byte(a.ruleset)
 	if _, err := a.runner.Run(ctx, a.nft, []string{"-c", "-f", "-"}, script); err != nil {
 		fact := a.fact(true, previous, before)
