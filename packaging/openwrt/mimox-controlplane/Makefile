@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-controlplane
 PKG_VERSION:=3.1.1
-PKG_RELEASE:=8
+PKG_RELEASE:=10
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=MimoX maintainers

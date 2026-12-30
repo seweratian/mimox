@@ -225,9 +225,9 @@ func TestFlowRequestGuards(t *testing.T) {
 		slot     uint8
 		reason   string
 	}{
-		{2, 20, 1, "version"}, {3, 121, 1, "invalid flow"}, {3, 0, 1, "invalid flow"}, {3, 20, 9, "invalid flow"}, {3, 20, 1, "stale flow"},
+		{2, 20, 1, "version"}, {5, 121, 1, "invalid flow"}, {5, 0, 1, "invalid flow"}, {5, 20, 9, "invalid flow"}, {5, 20, 1, "stale flow"},
 	} {
-		req := helperRequest{Version: tc.v, Spec: spec, Op: opApply, Deployment: strings.Repeat("e", 32), Schedule: &flow.Schedule{Lease: tc.lease, TCP: [64]uint8{tc.slot}}}
+		req := helperRequest{Version: tc.v, Spec: spec, Op: opApply, Deployment: strings.Repeat("e", 32), Schedule: &flow.Schedule{Lease: tc.lease, TCP: [128]uint8{tc.slot}}}
 		if r := server.answer(context.Background(), req); r.Kind != "invalid" || !strings.Contains(r.Error, tc.reason) {
 			t.Fatalf("unexpected reply %+v", r)
 		}
@@ -243,14 +243,14 @@ func TestFlowScopeContract(t *testing.T) {
 	s.Flow = true
 	s.TProxyTCP = true
 	s.TProxyPort = 7893
-	if s.protocol() != 3 {
+	if s.protocol() != 5 {
 		t.Fatal("changed plain flow protocol")
 	}
 	s.Interfaces = []string{"lan", "iot_2"}
 	s.Processes = []string{"fetch"}
 	s.Native = true
 	n, err := s.Normalize()
-	if err != nil || n.protocol() != 4 {
+	if err != nil || n.protocol() != 5 {
 		t.Fatalf("typed scope: %v", err)
 	}
 	rules := render(n)
@@ -268,5 +268,31 @@ func TestFlowScopeContract(t *testing.T) {
 	s.Native = false
 	if strings.Contains(render(s), "local_apps") {
 		t.Fatal("unexpected router traffic")
+	}
+}
+
+func TestProcessAndDeviceSelectors(t *testing.T) {
+	s := testSpec()
+	s.RouterSelf = false
+	s.TProxyPort = 7893
+	s.Flow = true
+	s.TProxyTCP = true
+	s.Interfaces = []string{"@br-lan", "iot"}
+	s.Processes = []string{"app=1", "app2=8", "weighted"}
+	if _, err := s.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"a=0"}, {"a=9"}, {"a=11"}, {"a=3", "a"}, {"a=2", "a=4"}, {"mihomo=2"}, {"@bad"}} {
+		s.Processes = bad
+		if _, err := s.Normalize(); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	s.Processes = nil
+	for _, bad := range []string{"@lo", "@mx-tun", "@../wan", "@", "@dev;ip"} {
+		s.Interfaces = []string{bad}
+		if _, err := s.Normalize(); err == nil {
+			t.Fatal(bad)
+		}
 	}
 }

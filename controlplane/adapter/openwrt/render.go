@@ -118,7 +118,7 @@ func render(spec GatewaySpec) string {
 		if len(spec.Processes) > 0 {
 			line(1, "chain local_apps {")
 			line(2, "type route hook output priority -150; policy accept;")
-			line(2, "meta priority != 4d59:1 return")
+			line(2, "meta priority != 4d59:1-4d59:10 return")
 			line(2, "meta skuid 4269 return")
 			line(2, "meta mark != 0 return")
 			line(2, "fib daddr type local return")
@@ -138,9 +138,8 @@ func render(spec GatewaySpec) string {
 			}
 			line(1, "}")
 		}
-		line(1, "chain transparent {")
-		line(2, "type filter hook prerouting priority -98; policy accept;")
 		if len(spec.Processes) > 0 {
+			line(1, "chain deliver_apps {")
 			if spec.Native {
 				line(2, "iifname \"lo\" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 accept")
 			}
@@ -157,6 +156,12 @@ func render(spec GatewaySpec) string {
 				}
 				line(2, "iifname \"lo\" meta mark 0x4d5801 meta l4proto { tcp, udp } tproxy %s to :%d accept", family, spec.TProxyPort)
 			}
+			line(1, "}")
+		}
+		line(1, "chain transparent {")
+		line(2, "type filter hook prerouting priority -98; policy accept;")
+		if len(spec.Processes) > 0 {
+			line(2, "iifname \"lo\" meta mark 0x4d5801 goto deliver_apps")
 		}
 		line(2, "meta mark != 0 return")
 		line(2, "fib daddr type local return")
@@ -170,6 +175,15 @@ func render(spec GatewaySpec) string {
 		filter("udp", spec.OnlyUDP, "!= ")
 		filter("tcp", spec.BypassTCP, "")
 		filter("tcp", spec.OnlyTCP, "!= ")
+		// Do not scan the UDP slot list for a TCP socket already assigned by TCX.
+		if spec.Flow && spec.Native {
+			if len(lan4) > 0 {
+				line(2, "meta priority 4d5a:1-4d5a:8 ip saddr @lan_v4 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
+			}
+			if len(lan6) > 0 {
+				line(2, "meta priority 4d5a:1-4d5a:8 ip6 saddr @lan_v6 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
+			}
+		}
 		for _, proto := range []string{"udp", "tcp"} {
 			if proto == "tcp" && !spec.TProxyTCP && !spec.Tun {
 				continue
@@ -182,14 +196,6 @@ func render(spec GatewaySpec) string {
 				return mark
 			}
 			if spec.Flow {
-				if spec.Native {
-					if len(lan4) > 0 {
-						line(2, "ip saddr @lan_v4 meta l4proto %s meta priority 4d5a:1-4d5a:8 meta mark set 0x4d5801 accept", proto)
-					}
-					if len(lan6) > 0 {
-						line(2, "ip6 saddr @lan_v6 meta l4proto %s meta priority 4d5a:1-4d5a:8 meta mark set 0x4d5801 accept", proto)
-					}
-				}
 				for slot := 1; slot <= 8; slot++ {
 					if len(lan4) > 0 {
 						line(2, "ip saddr @lan_v4 meta l4proto %s meta priority 4d58:%d tproxy ip to 127.0.0.1:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
@@ -208,7 +214,7 @@ func render(spec GatewaySpec) string {
 		}
 		line(1, "}")
 	}
-	if len(lan4)+len(lan6) != 0 {
+	if len(lan4)+len(lan6) != 0 && (!spec.Flow || spec.DNSRedirect) {
 		line(1, "chain prerouting {")
 		line(2, "type nat hook prerouting priority %d; policy accept;", natPriority)
 		line(2, "fib daddr type local tcp dport { %s } return", strings.Join(management, ", "))

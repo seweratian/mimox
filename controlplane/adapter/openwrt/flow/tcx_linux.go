@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -19,6 +20,7 @@ import (
 // File descriptors are never pinned. Closing the link (including process
 // exit) detaches only our classifier and frees its anonymous maps.
 type link struct {
+	masks   [16]uint8
 	native  bool
 	filters uint32
 	fds     []int
@@ -41,10 +43,14 @@ func makeMap(kind, key, value, count uint32) (int, error) {
 	return bpf(unix.BPF_MAP_CREATE, unsafe.Pointer(&a), unsafe.Sizeof(a))
 }
 
-func load(policy, flows, acl int, process bool) (int, error) {
+func load(policy, flows, acl int, process, native bool) (int, error) {
 	ins := slices.Clone(hintCode[:])
 	if acl >= 0 {
-		ins = slices.Clone(code[:])
+		if native {
+			ins = slices.Clone(code[:])
+		} else {
+			ins = slices.Clone(scopeCode[:])
+		}
 	}
 	kind, hook := uint32(unix.BPF_PROG_TYPE_SCHED_CLS), uint32(unix.BPF_TCX_INGRESS)
 	if process {
@@ -111,17 +117,17 @@ func init() {
 			}
 			ids = []int{dev.Index}
 		}
-		p, err := makeMap(unix.BPF_MAP_TYPE_ARRAY, 4, 144, 1)
+		p, err := makeMap(unix.BPF_MAP_TYPE_ARRAY, 4, 4368, 1)
 		if err != nil {
 			return nil, err
 		}
 		l := &link{policy: p}
 		acl := -1
-		if scope.Native {
+		if len(scope.LAN) > 0 {
 			fd, flags, e := rules(scope)
 			if e == nil {
 				acl = fd
-				l.native = true
+				l.native = scope.Native
 				l.filters = flags
 				defer unix.Close(fd)
 			}
@@ -132,15 +138,15 @@ func init() {
 				l.Close()
 			}
 		}()
-		f, err := makeMap(unix.BPF_MAP_TYPE_LRU_HASH, 44, 16, 16384)
+		f, err := makeMap(unix.BPF_MAP_TYPE_LRU_HASH, 52, 16, 16384)
 		if err != nil {
 			return nil, err
 		}
 		defer unix.Close(f)
-		prog, err := load(p, f, acl, false)
+		prog, err := load(p, f, acl, false, l.native)
 		if err != nil && l.Native() {
 			l.native = false
-			prog, err = load(p, f, -1, false)
+			prog, err = load(p, f, acl, false, false)
 		}
 		if err != nil {
 			return nil, err
@@ -181,10 +187,22 @@ func (l *link) creators(names []string) error {
 		return e
 	}
 	defer unix.Close(m)
-	for _, name := range names {
+	if len(names) > 16 {
+		return errors.New("too many process selectors")
+	}
+	for i, name := range names {
 		var key [16]byte
-		copy(key[:], name)
-		one := uint32(1)
+		comm, slot, fixed := strings.Cut(name, "=")
+		copy(key[:], comm)
+		one := uint32(i + 1)
+		if fixed {
+			for _, ch := range slot {
+				if ch < '1' || ch > '8' {
+					return errors.New("invalid slot")
+				}
+				l.masks[i] |= 1 << (ch - '1')
+			}
+		}
 		var pin runtime.Pinner
 		pin.Pin(&key)
 		pin.Pin(&one)
@@ -195,7 +213,7 @@ func (l *link) creators(names []string) error {
 			return e
 		}
 	}
-	prog, e := load(l.policy, m, -1, true)
+	prog, e := load(l.policy, m, -1, true, false)
 	if e != nil {
 		return e
 	}
@@ -224,10 +242,15 @@ func (l *link) Update(s Schedule) error {
 	}
 	value := struct {
 		Until    int64
-		UDP, TCP [64]uint8
+		UDP, TCP [128]uint8
 		Filters  uint32
 		Pad      uint32
-	}{ts.Nano() + int64(s.Lease)*1e9, s.UDP, s.TCP, l.filters, 0}
+		Apps     [16][2][128]uint8
+	}{Until: ts.Nano() + int64(s.Lease)*1e9, UDP: s.UDP, TCP: s.TCP, Filters: l.filters}
+	for i, mask := range l.masks {
+		value.Apps[i][0] = appBuckets(s.UDP, mask)
+		value.Apps[i][1] = appBuckets(s.TCP, mask)
+	}
 	var key uint32
 	var pin runtime.Pinner
 	defer pin.Unpin()

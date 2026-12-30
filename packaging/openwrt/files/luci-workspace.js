@@ -1616,7 +1616,12 @@ function build(mx) {
                     else output.appendChild(label(tr('本轮选择')+' '+data.Current+'  →  '+tr('建议出口')+' '+data.Preferred));
 					if(data.Forward)output.appendChild(text('p','mx-hint',data.Forward==='native'?'内核套接字交付已启用':'通过 TPROXY 交付'));
                     data.Samples.forEach(function(x){
-						if(data.Flow)return output.appendChild(row([label(x.Node),label('TCP '+(x.TCP?x.TCP+' ms':'—')+(data.Flow==='active'?' · '+x.TCPShare+'/64':'')),label('UDP '+(x.RTT?x.RTT+' ms':'—')+(data.Flow==='active'?' · '+x.UDPShare+'/64':''))]));
+						if(data.Flow){
+                            function metric(proto,ms,share){return label(proto+' '+(ms?ms+' ms':'—')+(data.Flow==='active'?' · '+share+'/64':''));}
+                            output.appendChild(row([label(x.Node+' · IPv4'),metric('TCP',x.TCP,x.TCPShare),metric('UDP',x.RTT,x.UDPShare)]));
+                            if(data.Resolver6)output.appendChild(row([label(x.Node+' · IPv6'),metric('TCP',x.TCP6,x.TCP6Share),metric('UDP',x.UDP6,x.UDP6Share)]));
+                            return;
+                        }
                         output.appendChild(row([label(x.Node),label(x.RTT?x.RTT+' ms · '+tr('平滑延迟')+' '+x.Average+' ms':tr('超时或响应无效')+' · '+tr('连续失败')+' '+x.Failures)]));
 					});
 				});

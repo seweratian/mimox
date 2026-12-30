@@ -19,7 +19,7 @@ import (
 const FlowBase = 19880
 
 type UDPPolicy struct {
-	Flow               bool
+	Flow, IPv6         bool
 	Group              string
 	Members            []string
 	Resolver, Strategy string
@@ -64,6 +64,7 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 			return errors.New("UDP probe group no longer matches local override")
 		}
 		listeners, _ := cfg["listeners"].([]any)
+		p.IPv6 = g != nil && g.IPv6
 		p.Flow = p.Strategy == "flow" && g != nil && g.FlowUpdate != nil
 		var routes []any
 		if p.Flow {

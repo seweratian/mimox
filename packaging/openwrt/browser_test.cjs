@@ -146,6 +146,12 @@ for(const page of ['panel','status']){
  await flow.check();
  await p.locator('.mx-field').filter({hasText:'按逻辑接口调度'}).locator('textarea').fill('lan');
  await p.locator('.mx-field').filter({hasText:'本机进程名'}).locator('textarea').fill('example');
+ await p.getByPlaceholder('本机进程名',{exact:true}).fill('curl');
+ const prefs=p.locator('.mx-actions').filter({hasText:'优先节点序号'}).last();
+ await prefs.locator('input').nth(0).check();
+ await prefs.locator('input').nth(2).check();
+ await click('添加进程策略');
+ assert.match(await p.locator('.mx-field').filter({hasText:'本机进程名'}).locator('textarea').inputValue(),/curl=13/);
  await p.locator('label.mx-check').filter({hasText:'启用内核套接字交付'}).locator('input').check();
  await p.locator('.mx-field').filter({hasText:'本机进程名'}).locator('textarea').fill('');
  await p.locator('.mx-field').filter({hasText:'按逻辑接口调度'}).locator('textarea').fill('');
