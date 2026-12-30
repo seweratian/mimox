@@ -82,6 +82,11 @@ func parseOptions(args []string, stderr io.Writer) (*options, error) {
 	return o, err
 }
 
+// desktop reports whether mimox-svc may run the TUN here, unlike on a router.
+func (o *options) desktop() bool {
+	return winsvc.DefaultPipeName != "" && !o.disablePrivileged && o.captureMode == "auto"
+}
+
 // openRemote opens the HTTPS listener for remote control; none by default.
 func openRemote(dir string, o *options) (net.Listener, remote.Status, error) {
 	if o.remoteListen == "" {
@@ -114,7 +119,7 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	if err != nil {
 		return err
 	}
-	home, err := daemon.Open(ctx, o.dataDir)
+	home, err := daemon.Open(ctx, o.dataDir, o.desktop())
 	if err != nil {
 		return err
 	}
@@ -145,7 +150,7 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		}
 	}
 	privilegedAdapter := injectedPrivileged
-	if privilegedAdapter == nil && winsvc.DefaultPipeName != "" && !o.disablePrivileged && o.captureMode == "auto" && injected == nil {
+	if privilegedAdapter == nil && o.desktop() && injected == nil {
 		privilegedAdapter, err = winsvc.New(home.Dir(), o.privilegedPipe)
 		if err != nil {
 			return err

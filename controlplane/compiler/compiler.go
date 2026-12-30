@@ -41,7 +41,8 @@ type ManagedSettings struct {
 	Advanced    catalog.Config `json:"advanced"`
 }
 
-// DefaultManagedSettings are the settings of a new installation.
+// DefaultManagedSettings are the settings of a new installation; a desktop's
+// TUN differs (api.OpenDesktopSettings).
 func DefaultManagedSettings() ManagedSettings {
 	return ManagedSettings{MixedPort: 7890, IPv6: true, Mode: "rule", TunStack: "gvisor", TunMtu: 1500, Sniffer: true, Advanced: catalog.Config{}}
 }

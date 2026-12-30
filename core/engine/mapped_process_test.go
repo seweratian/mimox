@@ -6,18 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/metacubex/mihomo/component/process"
 	C "github.com/metacubex/mihomo/constant"
 )
-
-// lookup is the helper mihomo's tunnel gives its rules for m.
-func lookup(m *C.Metadata) C.RuleMatchHelper {
-	return C.RuleMatchHelper{FindProcess: func() {
-		if _, path, err := process.FindProcessName(m.NetWork.String(), m.SrcIP, int(m.SrcPort)); err == nil {
-			m.ProcessPath = path
-		}
-	}}
-}
 
 func TestTheProgramOfIPv4OnAnIPv6SocketIsFound(t *testing.T) {
 	self, err := os.Executable()
@@ -41,7 +31,7 @@ func TestTheProgramOfIPv4OnAnIPv6SocketIsFound(t *testing.T) {
 		m := &C.Metadata{NetWork: C.UDP, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: uint16(socket.LocalAddr().(*net.UDPAddr).Port)}
 		target := ""
 		for _, rule := range cfg.Rules {
-			if ok, adapter := rule.Match(m, lookup(m)); ok {
+			if ok, adapter := rule.Match(m, C.RuleMatchHelper{}); ok {
 				target = adapter
 				break
 			}

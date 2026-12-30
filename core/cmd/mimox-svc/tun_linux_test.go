@@ -30,6 +30,7 @@ const (
 
 	echo4, echo6         = "198.51.100.10", "2001:db8:2::10"
 	directPort, hy2Port  = "7001", "7002"
+	endlessPort          = "7003"
 	coreUser, corePass   = "tun-test-user", "tun-test-pass"
 	corePort, serverPort = 17891, 8443
 )
@@ -97,7 +98,8 @@ func startMihomo(t *testing.T, bin string, config map[string]any) string {
 	return log.Name()
 }
 
-func tunClient(t *testing.T, mihomo string) {
+// startOutside runs the server role and connects this network to it.
+func startOutside(t *testing.T) {
 	server := onOwnNetwork(t, "server")
 	stdin, err := server.StdinPipe()
 	if err != nil {
@@ -110,7 +112,7 @@ func tunClient(t *testing.T, mihomo string) {
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = stdin.Close(); _ = server.Wait() }()
+	t.Cleanup(func() { _ = stdin.Close(); _ = server.Wait() })
 
 	ip(t, "link set lo up")
 	ip(t, "link add c0 type veth peer name s0")
@@ -128,7 +130,10 @@ func tunClient(t *testing.T, mihomo string) {
 		t.Log("server:", lines.Text())
 	}
 	go func() { _, _ = io.Copy(io.Discard, stdout) }()
+}
 
+func tunClient(t *testing.T, mihomo string) {
+	startOutside(t)
 	log := startMihomo(t, mihomo, map[string]any{
 		"socks-port": corePort, "bind-address": "127.0.0.1", "ipv6": true, "log-level": "info",
 		"authentication": []string{coreUser + ":" + corePass}, "skip-auth-prefixes": []string{},
@@ -278,6 +283,24 @@ func tunServer(t *testing.T, mihomo string) {
 			}()
 		}
 	}
+	endless, err := net.Listen("tcp", net.JoinHostPort(echo4, endlessPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := endless.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				for buf := make([]byte, 256<<10); err == nil; {
+					_, err = c.Write(buf)
+				}
+			}()
+		}
+	}()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)

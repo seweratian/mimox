@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -112,6 +113,52 @@ func TestOpenSettingsMigratesOnce(t *testing.T) {
 			first = data
 		} else if string(first) != string(data) {
 			t.Fatal("a second start rewrote the settings")
+		}
+	}
+}
+
+func TestANewDesktopStartsWithTheFasterTun(t *testing.T) {
+	type tun struct {
+		stack string
+		mtu   int
+	}
+	read := func(open func(string) (*Settings, error), dir string) tun {
+		t.Helper()
+		s, err := open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := s.snapshot().managed
+		return tun{m.TunStack, m.TunMtu}
+	}
+	for goos, want := range map[string]tun{"windows": {"mixed", 1500}, "darwin": {"mixed", 9000}, "linux": {"gvisor", 9000}} {
+		if stack, mtu := desktopTun(goos); (tun{stack, mtu}) != want {
+			t.Errorf("%s starts with %s and %d", goos, stack, mtu)
+		}
+	}
+	stack, mtu := desktopTun(runtime.GOOS)
+	fast, compatible := tun{stack, mtu}, tun{"gvisor", 1500}
+	desktop, other := t.TempDir(), t.TempDir()
+	for range 2 {
+		if got := read(OpenDesktopSettings, desktop); got != fast {
+			t.Errorf("new desktop: %+v", got)
+		}
+		if got := read(OpenSettings, other); got != compatible {
+			t.Errorf("new phone or router: %+v", got)
+		}
+	}
+	for doc, want := range map[string]tun{
+		`{"version":2,"managed":{"tunStack":"gvisor","tunMtu":1500}}`: compatible,
+		`{"version":2,"managed":{"tunStack":"system","tunMtu":1400}}`: {"system", 1400},
+		`{"version":2,"managed":{}}`:                                  compatible,
+		`{"tun.mtu":1400}`:                                            {"gvisor", 1400},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(OpenDesktopSettings, dir); got != want {
+			t.Errorf("%s became %+v", doc, got)
 		}
 	}
 }

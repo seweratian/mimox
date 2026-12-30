@@ -136,7 +136,7 @@ listeners:
 	// Not t.TempDir: mihomo keeps its cache file open after Stop.
 	home, _ := os.MkdirTemp("", "mimox-chain-")
 	defer os.RemoveAll(home)
-	if err := engine.Start(engine.Options{HomeDir: home}, svcCfg("reject")); err != nil {
+	if err := engine.Start(engine.Options{HomeDir: home, AllowConfigTun: true}, svcCfg("reject")); err != nil {
 		t.Fatal(err)
 	}
 	defer engine.Stop()

@@ -265,6 +265,9 @@ func parse(configYAML []byte) (*config.Config, error) {
 	return cfg, nil
 }
 
+// androidTunMTU must match MTU in TunConfig.kt.
+const androidTunMTU = 1500
+
 // applyManaged overwrites everything the app owns.
 func applyManaged(cfg *config.Config, opts Options) {
 	if cfg.Controller == nil {
@@ -296,6 +299,9 @@ func applyManaged(cfg *config.Config, opts Options) {
 		tun.AutoDetectInterface = false
 		tun.StrictRoute = false
 		tun.Inet4Address = []netip.Prefix{androidTunPrefix}
+		// The interface has this MTU whatever the settings say, which may
+		// come from a desktop's backup.
+		tun.MTU = androidTunMTU
 		// Match the Android VpnService builder: only attach IPv6 when ipv6 is enabled.
 		if cfg.General.IPv6 {
 			tun.Inet6Address = []netip.Prefix{androidTun6Prefix}

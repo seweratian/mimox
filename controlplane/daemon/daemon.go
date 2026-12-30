@@ -27,8 +27,8 @@ type Home struct {
 }
 
 // Open locks and opens dataDir. A restore a crash interrupted is finished
-// first.
-func Open(ctx context.Context, dataDir string) (_ *Home, err error) {
+// first. desktop is a host whose TUN mimox-svc runs.
+func Open(ctx context.Context, dataDir string, desktop bool) (_ *Home, err error) {
 	owner, err := localhost.Acquire(dataDir)
 	if err != nil {
 		return nil, err
@@ -42,7 +42,11 @@ func Open(ctx context.Context, dataDir string) (_ *Home, err error) {
 	if h.Store, err = catalog.OpenStore(ctx, filepath.Join(owner.Dir(), "catalog.db"), owner.Dir()); err != nil {
 		return nil, err
 	}
-	if h.Settings, err = api.OpenSettings(owner.Dir()); err != nil {
+	openSettings := api.OpenSettings
+	if desktop {
+		openSettings = api.OpenDesktopSettings
+	}
+	if h.Settings, err = openSettings(owner.Dir()); err != nil {
 		return nil, err
 	}
 	if err = api.RecoverRestore(ctx, h.Store, h.Settings); err != nil {
