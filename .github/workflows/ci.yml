@@ -188,6 +188,13 @@ jobs:
           cache-dependency-path: controlplane/go.sum
       - name: Shell syntax, ACL JSON and linux amd64/arm64 builds
         run: sh packaging/openwrt/check.sh
+      - name: Go vet and test with the OpenWrt tag
+        working-directory: controlplane
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet -tags mimox_openwrt ./...
+          go test -count=1 -tags mimox_openwrt ./...
       - name: Gateway ruleset against real nft in a private network namespace
         working-directory: controlplane
         run: |
