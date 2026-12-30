@@ -145,10 +145,17 @@ successful SYN assignment. The nftables established check gates reuse.
 UDP still requires per-packet delivery. Reserve 4d5b:1 for direct traffic.
 
 Configure up to 32 dedicated host=address pins and 32 exact:, suffix:
-or keyword: matchers, optionally prefixed with ! for exclusion. Exclusions
+keyword: or wildcard:*.example.org matchers, optionally prefixed with ! for exclusion. Exclusions
 win. Use only addresses dedicated to the allowed service. All names on
 a permitted address share its forwarding decision. The daemon checks
-the local DNS answer before publishing a short-lived permission. Ambiguous
+the local DNS answer before publishing a short-lived permission. A wildcard
+requires at least one subdomain. Multiple addresses and up to eight ordered
+CNAMEs in one reply are accepted, but only an exact preconfigured address
+is eligible. A denied alias invalidates the chain. Use the lowest TTL
+across the answer set, capped at 120 seconds. The LRU holds a pin index,
+never a cached permission. The deadline is checked on every packet.
+InspectMS, ProbeMS and PublishMS separate coordinator checks, health
+measurements and publication (including DNS and helper validation). Ambiguous
 answers, DNS failure or expiry cannot authorize new bypass entries. A
 previous permission may last until refresh or expiry. The helper checks
 scope and nftables independently restricts destinations. DNS and policy

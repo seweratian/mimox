@@ -1617,7 +1617,8 @@ function build(mx) {
 					output.appendChild(label(data.Group+' · '+data.Resolver+' · '+new Date(data.Time*1000).toLocaleTimeString()));
 					if(data.Flow)output.appendChild(text('p','mx-hint',data.Flow==='active'?'已下发调度表，显示各协议的权重份额':data.Flow==='expired'?'调度租约已过期，正在等待重新验证':data.Flow==='fallback'?'未启用网关调度，使用普通策略组':'无法挂载或更新 TCX，使用普通策略组'));
                     else output.appendChild(label(tr('本轮选择')+' '+data.Current+'  →  '+tr('建议出口')+' '+data.Preferred));
-					if(data.ValidUntil && data.Flow==='active')output.appendChild(label(tr('调度租约有效至')+' '+new Date(data.ValidUntil*1000).toLocaleTimeString()));
+					if(data.InspectMS!=null)output.appendChild(label(tr('会话检查 / 健康探测 / 调度发布')+' · '+[data.InspectMS,data.ProbeMS,data.PublishMS].join(' / ')+' ms'));
+                    if(data.ValidUntil && data.Flow==='active')output.appendChild(label(tr('调度租约有效至')+' '+new Date(data.ValidUntil*1000).toLocaleTimeString()));
                     if(data.Forward)output.appendChild(text('p','mx-hint',data.Forward==='native'?'内核套接字交付已启用':'通过 TPROXY 交付'));
                     data.Samples.forEach(function(x){
 						if(data.Flow){

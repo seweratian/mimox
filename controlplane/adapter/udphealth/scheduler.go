@@ -80,6 +80,7 @@ type Sample struct {
 	RTT, Average, Failures, Successes int
 }
 type Report struct {
+	InspectMS, ProbeMS, PublishMS                  int64
 	LeaseSeconds                                   int
 	ValidUntil                                     int64
 	Forward                                        string
@@ -288,6 +289,7 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 		if p.Group == "" || time.Now().Before(due) {
 			continue
 		}
+		roundStart := time.Now()
 		snap, err := c.Inspect(ctx)
 		if err != nil || snap.Status != session.Active || snap.Active == nil || snap.Active.ID != id {
 			continue
@@ -295,11 +297,14 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 		current := snap.Active.Selections[p.Group]
 		// Bound the refresh period from the start of measurement. Long
 		// resolver round trips should not accumulate across renewals.
-		due = time.Now().Add(time.Duration(p.Interval) * time.Second)
+		due = roundStart.Add(time.Duration(p.Interval) * time.Second)
+		probeStart := time.Now()
 		samples = measure(ctx, p, samples)
 		if ctx.Err() != nil {
 			return
 		}
+		probeEnd := time.Now()
+		var publishMS int64
 		best := choose(samples, current, p.Margin, p.Strategy)
 		forward, state := "", ""
 		var expires time.Time
@@ -307,11 +312,15 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 		if p.Strategy == "flow" {
 			state = "fallback"
 			best = current
-			now, e := c.Inspect(ctx)
-			if e != nil || now.Active == nil || now.Active.ID != id || now.Status != session.Active {
+			// Inspect verified the coordinator and child sockets immediately
+			// before probing. Reject a replaced run. The helper still checks
+			// deployment, receipt, live nft digest and devices under its lock
+			// on every publication. Never issue another reconcile from here.
+			currentID, _ := active()
+			if currentID != id {
 				continue
 			}
-			if p.Flow && m.Publish != nil && now.Resources.Capture.Observed == session.ResourceOn && now.Resources.Capture.Owner == session.OwnerMimoX {
+			if p.Flow && m.Publish != nil && snap.Resources.Capture.Observed == session.ResourceOn && snap.Resources.Capture.Owner == session.OwnerMimoX {
 				udp, tcp := families(samples, false), families(samples, true)
 				// Two missed rounds plus a bounded inspection/probe budget.
 				// The conservative local deadline begins before RPC, never after it.
@@ -324,12 +333,13 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 				} else {
 					state = "unavailable"
 				}
+				publishMS = time.Since(start).Milliseconds()
 			}
 		}
 		m.mu.Lock()
 		m.id = id
 		m.expires = expires
-		m.report = Report{Forward: forward, Flow: state, Group: p.Group, Resolver: p.Resolver, Resolver6: resolver6(p), Current: current, Preferred: best, Time: time.Now().Unix(), Samples: samples}
+		m.report = Report{InspectMS: probeStart.Sub(roundStart).Milliseconds(), ProbeMS: probeEnd.Sub(probeStart).Milliseconds(), PublishMS: publishMS, Forward: forward, Flow: state, Group: p.Group, Resolver: p.Resolver, Resolver6: resolver6(p), Current: current, Preferred: best, Time: time.Now().Unix(), Samples: samples}
 		if !expires.IsZero() {
 			m.report.LeaseSeconds = lease
 			m.report.ValidUntil = expires.Unix()
