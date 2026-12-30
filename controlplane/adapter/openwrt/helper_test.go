@@ -309,3 +309,35 @@ func TestProcessAndDeviceSelectors(t *testing.T) {
 		}
 	}
 }
+
+func TestCapabilitiesKeepsSnapshotAndReconcileRenders(t *testing.T) {
+	runner := &fakeNft{}
+	server := &HelperServer{stateDir: t.TempDir(), runner: runner}
+	spec := testSpec()
+	call := func(op string) helperResponse {
+		resp := server.answer(context.Background(), helperRequest{Version: spec.protocol(), Op: op, Spec: spec, Deployed: true, Requested: true})
+		if resp.Kind != "" {
+			t.Fatalf("%s: %v", op, resp)
+		}
+		return resp
+	}
+	call(opApply)
+	call(opObserve)
+	if !server.table.state.present {
+		t.Fatal("no table observation")
+	}
+	server.table.generation = 42
+	call(opCapabilities)
+	if server.table.generation != 42 {
+		t.Fatal("capabilities invalidated observation")
+	}
+	runner.dropTable()
+	call(opObserve)
+	if !runner.present || len(runner.rules) == 0 {
+		t.Fatal("empty reconciliation")
+	}
+	call(opRelease)
+	if server.table.state.present || runner.present {
+		t.Fatal("stale state on release")
+	}
+}
