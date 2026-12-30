@@ -39,7 +39,12 @@ func validDNS(reply, query []byte) bool {
 func probe(ctx context.Context, e shared.SOCKSEndpoint, resolver string, stream bool) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
-	ip := net.ParseIP(resolver).To4()
+	ip := net.ParseIP(resolver)
+	atyp := byte(4)
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+		atyp = 1
+	}
 	if ip == nil {
 		return 0, invalid
 	}
@@ -80,7 +85,7 @@ func probe(ctx context.Context, e shared.SOCKSEndpoint, resolver string, stream 
 	}
 	if stream {
 		start := time.Now()
-		req := append([]byte{5, 1, 0, 1}, ip...)
+		req := append([]byte{5, 1, 0, atyp}, ip...)
 		if err = exchange(append(req, 0, 53), []byte{5, 0, 0, 1}); err != nil {
 			return 0, err
 		}
@@ -127,7 +132,7 @@ func probe(ctx context.Context, e shared.SOCKSEndpoint, resolver string, stream 
 	if int(binary.BigEndian.Uint16(bound[4:])) != e.Port {
 		return 0, invalid
 	}
-	header := append([]byte{0, 0, 0, 1}, ip...)
+	header := append([]byte{0, 0, 0, atyp}, ip...)
 	header = append(header, 0, 53)
 	start := time.Now()
 	if _, err = udp.Write(append(header, query...)); err != nil {

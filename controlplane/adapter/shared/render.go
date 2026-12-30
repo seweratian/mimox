@@ -520,7 +520,7 @@ func VerifyLAN(ctx context.Context, d session.Deployment) error {
 // Gateway adds the inbound a router gateway redirects to. The same values
 // configure the firewall adapter, so both sides agree without a handshake.
 type Gateway struct {
-	FlowUpdate    func(context.Context, string, [64]uint8, [64]uint8, int) (string, error) `json:"-"`
+	FlowUpdate    func(context.Context, string, [128]uint8, [128]uint8, int) (string, error) `json:"-"`
 	EngineSockets func(int) []string                                                       `json:"-"`
 	// RedirPort receives TCP redirected by the firewall (all addresses).
 	RedirPort       int

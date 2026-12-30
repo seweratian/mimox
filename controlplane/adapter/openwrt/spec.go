@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // RequiredManagementPorts stay reachable on the router itself: SSH and LuCI.
@@ -82,11 +83,31 @@ func (s GatewaySpec) Normalize() (GatewaySpec, error) {
 	if len(s.Interfaces) > 8 || len(s.Processes) > 16 || (!s.Flow && len(s.Interfaces)+len(s.Processes) > 0) {
 		return s, errors.New("invalid TCX scope")
 	}
-	for _, group := range [][]string{s.Interfaces, s.Processes} {
-		for i, name := range group {
-			if !selectorName.MatchString(name) || slices.Contains(group[:i], name) || slices.Contains([]string{"lo", "loopback", "mihomo", "xray", "mimoxd", "mimox-gateway"}, name) {
+	for g, group := range [][]string{s.Interfaces, s.Processes} {
+		seen := map[string]bool{}
+		for _, item := range group {
+			name := item
+			if g == 0 {
+				name = strings.TrimPrefix(name, "@")
+			} else {
+				var slot string
+				var fixed bool
+				name, slot, fixed = strings.Cut(item, "=")
+				if fixed {
+					if len(slot) == 0 || len(slot) > 8 {
+						return s, errors.New("invalid preferred slots")
+					}
+					for j, ch := range slot {
+						if ch < '1' || ch > '8' || strings.ContainsRune(slot[:j], ch) {
+							return s, errors.New("invalid preferred slot")
+						}
+					}
+				}
+			}
+			if !selectorName.MatchString(name) || seen[name] || slices.Contains([]string{"lo", "loopback", "mihomo", "xray", "mimoxd", "mimox-gateway", "mx-tun"}, name) {
 				return s, errors.New("invalid or reserved TCX selector")
 			}
+			seen[name] = true
 		}
 	}
 	if s.Flow && (!s.TProxyTCP || s.RouterSelf || s.Tun || len(s.LanSubnets) == 0) {

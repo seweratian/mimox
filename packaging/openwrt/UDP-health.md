@@ -19,7 +19,7 @@ example.com through one candidate. It accepts a matching, non-truncated DNS
 response with the echoed question and an initial IPv4 answer. CNAME-first
 answers and non-standard proxy replies count as failures. No system resolver
 or TCP fallback is used. The probe is specific to DNS reachability through an
-IPv4 endpoint. It cannot establish reachability of every UDP service.
+resolver endpoint. The A question is the same on both address families. It cannot establish reachability of every UDP service.
 
 Selection is a recommendation until the session coordinator accepts a select
 request with the inspected generation and catalog epoch. Manual edits and
@@ -67,13 +67,24 @@ is active after a successful publication, fallback without an active gateway,
 unavailable on a rejected update, and empty for ordinary groups. A successful
 publication does not guarantee that a packet matches the gateway policy.
 
-Protocol 3 is retained for basic flow scheduling. Protocol 4 adds bounded
-netifd names, socket-creator names and native assignment to the structured
-scope. No device index, executable path, arbitrary rule text or bytecode
-is accepted from a caller. Every publication rechecks deployment and
-gateway ownership. The helper resolves the configured logical interfaces
-(default lan) through the netifd dump on each lease. A down or unresolved
-interface releases the complete link set. Binding is retried at the next
+Flow scheduling requires helper protocol 5. Install the matching daemon
+and helper together. Earlier flow protocols cannot represent the four
+independent schedules. Ordinary and non-flow advanced capture keep their
+existing protocol numbers. For each transport the first 64 slots apply
+to IPv4 and the second 64 apply to IPv6. No weights cross families.
+The local report adds Resolver6 and per-member TCP6, UDP6, TCP6Share and
+UDP6Share. The paired resolver uses the same provider as IPv4. IPv6
+probing is enabled for an IPv6 flow gateway. This measures reachability
+of a literal IPv6 destination through the node, regardless of the
+underlying address family used to establish the proxy connection.
+
+No device index, executable path, arbitrary rule text or bytecode is
+accepted from a caller. Every publication rechecks deployment and gateway
+ownership. The helper resolves up to eight interfaces through netifd
+(default lan) or directly by explicit @device on each lease. A down or
+unresolved interface releases the complete link set. Loopback and mx-tun
+are reserved. Binding a bridge and its member ports together is redundant.
+Binding is retried at the next
 publication. An interface list selects scheduling, not the ordinary
 gateway's subnet capture. Keep WAN-facing devices out of the LAN scope.
 
@@ -98,11 +109,29 @@ never an authorization mechanism. Clients behind a router expose no
 process identity. An unavailable cgroup hook disables the requested link
 set rather than silently claiming local classification.
 
-Reserved priorities are 4d58:1 through 4d58:8 for hints, 4d59:1 for local
+Each process may have a distinct preferred subset written by the LuCI
+checkboxes. For example curl=13 prefers group slots 1 and 3. Positions
+refer to the ordered flow group, not stable node IDs. Check preferences
+after reordering. Each pool resamples the corresponding 64 weighted
+buckets independently. If no preferred member is available, it uses the
+healthy pool for that transport and family. This is not a strict pin.
+Only new flows are affected by weight updates.
+
+The scope trie applies to both native and scoped hint programs. Negative
+decisions for LAN flows retain ordinary kernel forwarding with no socket
+assignment or proxy mark. The nft filters independently enforce bypass.
+Never redirect directly to an egress device around fw4. DNS capture and
+ordinary gateway exclusions retain their own semantics. The anonymous
+LRU belongs to an immutable scope. Its key also includes source MAC when
+filtered and the local creator policy index. Scope replacement closes
+the old link set. A direct decision here covers explicit gateway filters,
+not arbitrary subscription rules evaluated inside the proxy engine.
+
+Reserved priorities are 4d58:1 through 4d58:8 for hints, 4d59:1 through 4d59:10 (hex) for local
 socket selection and 4d5a:1 through 4d5a:8 for assigned sockets. Do not
 combine with conflicting QoS handles. IPv4 fragments, IPv6 extension
 headers and unparsed L2 encapsulation use ordinary rules. The 16,384-entry
-LRU includes ingress ifindex and keeps five-tuples for 180 idle seconds.
+LRU includes ingress ifindex and keeps five-tuples for about 180 idle seconds (one second timestamp granularity).
 Eviction, lease expiry, topology changes and restarts end affinity.
 Existing flows are not migrated. Anonymous map and link descriptors
 close on release or process exit. Lease expiry after twice the probe

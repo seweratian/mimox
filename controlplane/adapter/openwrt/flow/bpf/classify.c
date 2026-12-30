@@ -12,13 +12,16 @@ struct key {
     __u32 ports;
     __u32 protocol;
     __u32 ingress;
+    __u8 mac[6];
+    __u16 preference;
 };
 struct entry { __u64 seen; __u32 slot; __u32 pad; };
 struct policy {
     __u64 until;
-    __u8 udp[64], tcp[64];
+    __u8 udp[128], tcp[128];
     __u32 filters;
     __u32 pad;
+    __u8 apps[16][2][128];
 };
 static void *(*lookup)(void *, void *) = (void *)BPF_FUNC_map_lookup_elem;
 static long (*update)(void *, void *, void *, __u64) = (void *)BPF_FUNC_map_update_elem;
@@ -37,7 +40,7 @@ static inline __attribute__((always_inline)) int eligible(struct __sk_buff *skb,
     int v6 = k->protocol >= 256;
     struct rule q = { .bits = 160, .tag = 1 + v6 };
     __builtin_memcpy(q.data,k->addr,16);
-    if (!lookup(SCOPE,&q)) return 0;
+    if (!lookup(SCOPE,&q)) return -1;
     q.tag += 2;
     if ((flags & 1) && lookup(SCOPE,&q)) return 0;
     q.tag += 2;
@@ -132,9 +135,9 @@ static inline __attribute__((always_inline)) int forward(struct __sk_buff *skb, 
     return ok == 0;
 }
 
-static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb, int enable_native)
+static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb, int enable_native, int scope)
 {
-    int local = skb->mark == 0x4d5801 && skb->priority == 0x4d590001;
+    int local = skb->mark == 0x4d5801 && skb->priority >= 0x4d590001 && skb->priority <= 0x4d590010;
     if ((!local && (skb->mark || skb->priority || skb->ifindex == 1)) || (local && skb->ifindex != 1))
         return -1;
     __u32 zero = 0;
@@ -169,16 +172,35 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
     if ((proto != 6 && proto != 17) || l4 + 4 > end)
         return -1;
     __builtin_memcpy(&k.ports, l4, 4);
-    if (enable_native && !local && !eligible(skb,&k,p->filters,l3 != (void *)(long)skb->data))
-        return -1;
+    int ethernet = l3 != (void *)(long)skb->data;
+    // Scope is immutable for the lifetime of this map. Include every
+    // variable ACL input in the key. A new link gets a new map.
+    if (scope && !local && (p->filters & 6)) {
+        struct ethhdr *eth = (void *)(long)skb->data;
+        if (!ethernet || (void *)(eth+1) > end) return -1;
+        __builtin_memcpy(k.mac,eth->h_source,6);
+    }
+    if (local) k.preference = skb->priority - 0x4d590000;
     __u32 slot = 0;
     struct entry *e = lookup(FLOWS, &k);
     if (e && e->slot && ts - e->seen < 180000000000ULL) {
         slot = e->slot;
-        e->seen = ts;
+        if (ts - e->seen >= 1000000000ULL) e->seen = ts;
     } else {
-        __u32 idx = hash(skb) & 63;
+        // Cache a negative decision too. No socket lookup, proxy mark,
+        // or redirect: the kernel retains normal fw4, forwarding and NAT.
+        int match = (scope && !local) ? eligible(skb,&k,p->filters,ethernet) : 1;
+        if (match < 0) return -1;
+        if (!match) {
+            struct entry direct = { .seen = ts, .slot = 9 };
+            update(FLOWS, &k, &direct, BPF_ANY);
+            return -1;
+        }
+        __u32 family = k.protocol >= 256;
+        __u32 idx = (hash(skb) & 63) | (family << 6);
         slot = proto == 6 ? p->tcp[idx] : p->udp[idx];
+        if (local)
+            slot = p->apps[(k.preference - 1) & 15][proto == 6][idx];
         struct entry v = { .seen = ts, .slot = slot };
         if (!slot || update(FLOWS, &k, &v, BPF_ANY))
             return -1;
@@ -191,9 +213,11 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
 }
 
 __attribute__((section("tcx/ingress")))
-int steer(struct __sk_buff *skb) { return classify(skb, 1); }
+int steer(struct __sk_buff *skb) { return classify(skb, 1, 1); }
 __attribute__((section("tcx/hints")))
-int hints(struct __sk_buff *skb) { return classify(skb, 0); }
+int hints(struct __sk_buff *skb) { return classify(skb, 0, 0); }
+__attribute__((section("tcx/scoped")))
+int scoped(struct __sk_buff *skb) { return classify(skb, 0, 1); }
 
 // Match the creating task, never the kernel worker sending a later packet.
 // This is a routing preference, not a process identity for access control.
@@ -209,7 +233,8 @@ int creator(struct bpf_sock *sk)
         return 1;
     __u32 zero = 0;
     struct policy *p = lookup(POLICY, &zero);
-    if (p && now() < p->until && lookup(NAMES, name))
-        sk->priority = 0x4d590001;
+    __u32 *choice = lookup(NAMES,name);
+    if (p && choice && now() < p->until)
+        sk->priority = 0x4d590000 | *choice;
     return 1;
 }

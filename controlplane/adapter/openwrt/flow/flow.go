@@ -5,8 +5,8 @@ package flow
 import "errors"
 
 type Schedule struct {
-	UDP   [64]uint8
-	TCP   [64]uint8
+	UDP   [128]uint8
+	TCP   [128]uint8
 	Lease int
 }
 
@@ -45,4 +45,29 @@ func Bind(indices []int, processes []string) (Link, error) {
 
 func BindScope(ids []int, names []string, scope Scope) (Link, error) {
 	return attach(ids, names, scope)
+}
+
+// appBuckets restricts each family and transport independently to a
+// process's preferred members. Preserve relative health weights. An empty
+// preference or a fully unhealthy subset uses the ordinary healthy pool.
+func appBuckets(table [128]uint8, mask uint8) [128]uint8 {
+	if mask == 0 {
+		return table
+	}
+	for base := 0; base < 128; base += 64 {
+		var eligible [64]uint8
+		n := 0
+		for _, slot := range table[base : base+64] {
+			if slot > 0 && mask&(1<<(slot-1)) != 0 {
+				eligible[n] = slot
+				n++
+			}
+		}
+		if n > 0 {
+			for j := 0; j < 64; j++ {
+				table[base+j] = eligible[j*n/64]
+			}
+		}
+	}
+	return table
 }

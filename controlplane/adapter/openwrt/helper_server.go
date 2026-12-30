@@ -8,6 +8,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/adapter/openwrt/flow"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -237,10 +238,7 @@ func (s *HelperServer) interfaces(ctx context.Context, names []string) ([]int, e
 	if len(names) == 0 {
 		names = []string{"lan"}
 	}
-	data, err := s.runner.Run(ctx, "ubus", []string{"call", "network.interface", "dump"}, nil)
-	if err != nil {
-		return nil, err
-	}
+
 	var dump struct {
 		Interface []struct {
 			Interface, Device string
@@ -248,19 +246,28 @@ func (s *HelperServer) interfaces(ctx context.Context, names []string) ([]int, e
 			Up                bool
 		}
 	}
-	if err = json.Unmarshal(data, &dump); err != nil {
-		return nil, err
+	if slices.ContainsFunc(names, func(n string) bool { return !strings.HasPrefix(n, "@") }) {
+		data, err := s.runner.Run(ctx, "ubus", []string{"call", "network.interface", "dump"}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(data, &dump); err != nil {
+			return nil, err
+		}
 	}
 	var ids []int
 	for _, name := range names {
-		dev := ""
-		for _, n := range dump.Interface {
-			if n.Interface == name && n.Up {
-				dev = n.L3
-				if dev == "" {
-					dev = n.Device
+		dev, raw := strings.CutPrefix(name, "@")
+		if !raw {
+			dev = ""
+			for _, n := range dump.Interface {
+				if n.Interface == name && n.Up {
+					dev = n.L3
+					if dev == "" {
+						dev = n.Device
+					}
+					break
 				}
-				break
 			}
 		}
 		d, e := net.InterfaceByName(dev)

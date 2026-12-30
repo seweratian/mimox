@@ -98,3 +98,18 @@ func TestFlowShares(t *testing.T) {
 		t.Fatal("no UDP targets should defer to ordinary rules")
 	}
 }
+
+func TestFamilyIsolation(t *testing.T) {
+	samples := []Sample{{TCP: 10, UDP6: 12}, {TCP6: 19, RTT: 2}}
+	tcp, udp := families(samples, true), families(samples, false)
+	for i := 0; i < 64; i++ {
+		if tcp[i] != 1 || udp[i] != 2 || tcp[i+64] != 2 || udp[i+64] != 1 {
+			t.Fatal("cross-family leak", i)
+		}
+	}
+	samples[1].TCP6 = 0
+	tcp = families(samples, true)
+	if tcp[64] != 0 || tcp[0] != 1 || samples[1].TCP6Share != 0 {
+		t.Fatal("failed family borrowed IPv4")
+	}
+}

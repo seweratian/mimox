@@ -39,3 +39,20 @@ func TestLimits(t *testing.T) {
 		t.Fatal()
 	}
 }
+
+func TestAppPool(t *testing.T) {
+	var a [128]uint8
+	for i := 0; i < 64; i++ {
+		a[i] = uint8(i%4 + 1)
+		a[i+64] = 2
+	}
+	out := appBuckets(a, 5)
+	for i := 0; i < 64; i++ {
+		if out[i] != 1 && out[i] != 3 || out[64+i] != 2 {
+			t.Fatal(out)
+		}
+	}
+	if appBuckets(a, 0) != a || appBuckets(a, 128) != a {
+		t.Fatal("unavailable app pool must defer")
+	}
+}
