@@ -131,12 +131,13 @@ func TestANewDesktopStartsWithTheFasterTun(t *testing.T) {
 		m := s.snapshot().managed
 		return tun{m.TunStack, m.TunMtu}
 	}
-	for goos, want := range map[string]string{"windows": "mixed", "darwin": "mixed", "linux": "gvisor"} {
-		if got := desktopTunStack(goos); got != want {
-			t.Errorf("%s starts with %s", goos, got)
+	for goos, want := range map[string]tun{"windows": {"mixed", 1500}, "darwin": {"mixed", 9000}, "linux": {"gvisor", 9000}} {
+		if stack, mtu := desktopTun(goos); (tun{stack, mtu}) != want {
+			t.Errorf("%s starts with %s and %d", goos, stack, mtu)
 		}
 	}
-	fast, compatible := tun{desktopTunStack(runtime.GOOS), 9000}, tun{"gvisor", 1500}
+	stack, mtu := desktopTun(runtime.GOOS)
+	fast, compatible := tun{stack, mtu}, tun{"gvisor", 1500}
 	desktop, other := t.TempDir(), t.TempDir()
 	for range 2 {
 		if got := read(OpenDesktopSettings, desktop); got != fast {
