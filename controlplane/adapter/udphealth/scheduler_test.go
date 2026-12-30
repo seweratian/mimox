@@ -142,3 +142,54 @@ func TestIndependentGroups(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestNativeLanePoolAndFailover(t *testing.T) {
+	root := shared.UDPPolicy{Group: "main", Strategy: "flow", Members: []string{"East", "West"}, Interval: 10}
+	lane := shared.UDPPolicy{Group: "voice", Strategy: "flow-udp4", Members: []string{"North", "East"}, Interval: 10}
+	root.Additional = []shared.UDPPolicy{lane}
+	nodes, err := root.FlowNodes()
+	if err != nil || strings.Join(nodes, ",") != "East,West,North" {
+		t.Fatal(nodes, err)
+	}
+	var tcp, udp [128]uint8
+	for i := range tcp {
+		tcp[i] = 1
+		udp[i] = 2
+	}
+	a := []Sample{{Node: "North", RTT: 5}, {Node: "East"}}
+	mergeLane(lane, a, nodes, &udp, &tcp)
+	for i, v := range udp {
+		if i < 64 && v != 3 || i >= 64 && v != 2 || tcp[i] != 1 {
+			t.Fatalf("cross-lane mutation at %d", i)
+		}
+	}
+	a[0].RTT = 0
+	mergeLane(lane, a, nodes, &udp, &tcp)
+	for _, v := range udp[:64] {
+		if v != 0 {
+			t.Fatal("unhealthy lane retained slot")
+		}
+	}
+	root.Additional = append(root.Additional, lane)
+	if _, e := root.FlowNodes(); e == nil {
+		t.Fatal("duplicate lane accepted")
+	}
+	root.Additional = root.Additional[:1]
+	root.Additional[0].Interval = 11
+	if _, e := root.FlowNodes(); e == nil {
+		t.Fatal("mismatched period")
+	}
+	root.Additional[0].Interval = 10
+	root.Additional[0].Members = []string{"1", "2", "3", "4", "5", "6", "7"}
+	if _, e := root.FlowNodes(); e == nil {
+		t.Fatal("exceeded port budget")
+	}
+}
+
+func TestExpiredNativeLanesAreNotActive(t *testing.T) {
+	m := Monitor{id: "a", report: Report{Flow: "active", Additional: []Report{{Flow: "active", Forward: "native"}, {Group: "other"}}}}
+	r := m.Read("a").(Report)
+	if r.Additional[0].Flow != "expired" || r.Additional[0].Forward != "" || r.Additional[1].Flow != "" || m.report.Additional[0].Flow != "active" {
+		t.Fatal(r)
+	}
+}

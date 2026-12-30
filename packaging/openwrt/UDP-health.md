@@ -10,7 +10,16 @@ fragment selects moving, latest, priority or flow. The resolver is restricted to
 the four literals listed in the form. Disabling or changing an override takes
 effect on the next deployment. Up to four groups can be active per profile. Each group uses its own
 members, probe endpoints, resolver, history, interval and selection strategy.
-At most one group owns the TCX flow schedule. Other groups use ordinary
+One default flow group owns the TCX attachment and publishes one lease.
+Up to three additional groups may each own one distinct protocol and family
+(flow-tcp4, flow-tcp6, flow-udp4 or flow-udp6). They need the same interval
+as the default group and support up to eight distinct nodes across the
+combined listener pool. The default group's order comes first. Extra
+nodes are appended in group order. A lane probes only its assigned family
+and transport, then replaces the corresponding 64 buckets before publication.
+If no lane member is healthy that lane falls back to ordinary policy.
+Flow preferences on local processes can further narrow these weights.
+Ordinary moving, latest and priority groups use ordinary
 coordinator selection and require matching rules to receive traffic. The
 panel shows the primary report and the additional reports in Additional.
 A deployment change discards all previous samples. Due groups share one
@@ -242,8 +251,10 @@ and verification path.
 
 IPv4 and IPv6 rule, route and link changes invalidate the helper's verified
 policy snapshot. The subscription precedes readback. Any unread message,
-overflow, unavailable subscription, changed policy or 30-second age forces
-full readback. Every mutation still performs full ownership checks. This
+overflow, unavailable subscription or changed policy forces full ip readback.
+Every 30 seconds, compare fresh kernel rule and route dumps against the
+verified baseline. Unavailable or interrupted dumps, changes and timeouts
+require the original ip-full inspection. Every mutation still performs full ownership checks. This
 does not change the 10-second health interval or lease calculation.
 
 Transparent TCP listeners occupy indices 16 through 31 of the optional
