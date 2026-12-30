@@ -15,7 +15,7 @@ struct key {
     __u8 mac[6];
     __u16 preference;
 };
-struct entry { __u64 seen; __u32 slot; __u16 assigned; __u16 pin; };
+struct entry { __u64 seen; __u32 isn; __u8 slot; __u8 assigned; __u16 pin; };
 struct policy {
     __u64 until;
     __u8 udp[128], tcp[128];
@@ -203,15 +203,17 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
     }
     if (local) k.preference = skb->priority - 0x4d590000;
     int syn = 0;
+    __u32 isn = 0;
     if (proto == 6) {
         if (l4 + 20 > end) return -1;
         syn = *((__u8 *)l4 + 13) & 2;
+        if (syn) __builtin_memcpy(&isn, l4 + 4, sizeof(isn));
     }
     // Pin membership is immutable for the lifetime of this attachment.
     // Cache the index (or absence), never the DNS permission or its TTL.
     struct entry *e = lookup(FLOWS, &k);
     __u32 pin_id = 0;
-    if (scope && !local && (p->filters & 128) &&
+    if (scope && !local && (!e || e->pin) && (p->filters & 128) &&
         (k.ports >> 16) != __builtin_bswap16(53)) {
         if (e) {
             pin_id = e->pin;
@@ -232,7 +234,9 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
         }
     }
     __u32 slot = 0;
-    if (e && e->slot && ts - e->seen < 180000000000ULL) {
+    // A new TCP incarnation can reuse a four-tuple before LRU expiry.
+    // Only retransmissions with the same ISN retain the old choice.
+    if (e && e->slot && (!syn || e->isn == isn) && ts - e->seen < 180000000000ULL) {
         slot = e->slot;
         // The successful SYN entered a transparent listener. Allow
         // normal TCP demultiplexing for subsequent established packets.
@@ -258,7 +262,7 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
         slot = proto == 6 ? p->tcp[idx] : p->udp[idx];
         if (local)
             slot = p->apps[(k.preference - 1) & 15][proto == 6][idx];
-        struct entry v = { .seen = ts, .slot = slot, .pin = pin_id };
+        struct entry v = { .seen = ts, .isn = isn, .slot = slot, .pin = pin_id };
         if (!slot || update(FLOWS, &k, &v, BPF_ANY))
             return -1;
     }

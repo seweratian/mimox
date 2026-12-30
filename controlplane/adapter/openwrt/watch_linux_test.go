@@ -3,6 +3,7 @@
 package openwrt
 
 import (
+	"context"
 	"golang.org/x/sys/unix"
 	"testing"
 	"time"
@@ -54,5 +55,26 @@ func TestLiveGenerationNeedsQuietContinuousWatch(t *testing.T) {
 	snap.invalidate()
 	if snap.current(0) {
 		t.Fatal("failed readback must never validate")
+	}
+}
+
+func TestRouteReadbackCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if d := dumpDigest(ctx, routePolicy{V4: true, V6: true}); d != "" {
+		t.Fatal("canceled read must require full ownership verification")
+	}
+}
+
+func TestRouteReadbackFamilies(t *testing.T) {
+	ctx := context.Background()
+	v4 := dumpDigest(ctx, routePolicy{V4: true})
+	v6 := dumpDigest(ctx, routePolicy{V6: true})
+	dual := dumpDigest(ctx, routePolicy{V4: true, V6: true})
+	if v4 == "" || v6 == "" || dual == "" {
+		t.Skip("kernel route dumps unavailable, using ip-full")
+	}
+	if dual == v4 || dual == v6 || v4 == v6 {
+		t.Fatal("missing family separation")
 	}
 }

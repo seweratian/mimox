@@ -32,6 +32,41 @@ type UDPPolicy struct {
 
 const binding = "managed.router-udp-probes"
 
+// A lane replaces exactly one transport and family in the single atomic
+// schedule. Only the root owns the lease and the TCX attachment.
+func (p UDPPolicy) Lane() bool {
+	switch p.Strategy {
+	case "flow-tcp4", "flow-tcp6", "flow-udp4", "flow-udp6":
+		return true
+	}
+	return false
+}
+
+// FlowNodes defines the stable port order for all groups. The default
+// group remains first to preserve existing process preference indices.
+func (p UDPPolicy) FlowNodes() ([]string, error) {
+	var nodes []string
+	seen := map[string]bool{}
+	for i, g := range append([]UDPPolicy{p}, p.Additional...) {
+		if g.Strategy != "flow" && !g.Lane() {
+			continue
+		}
+		if p.Strategy != "flow" || (i > 0 && g.Strategy == "flow") || seen[g.Strategy] || g.Interval != p.Interval {
+			return nil, errors.New("native lanes require one default flow group, unique protocols and matching intervals")
+		}
+		seen[g.Strategy] = true
+		for _, n := range g.Members {
+			if !slices.Contains(nodes, n) {
+				nodes = append(nodes, n)
+			}
+		}
+	}
+	if len(nodes) > 8 {
+		return nil, errors.New("native groups exceed eight distinct listener slots")
+	}
+	return nodes, nil
+}
+
 func DecodePolicy(d session.Deployment) (p UDPPolicy) {
 	raw, _ := d.Bindings[binding].(string)
 	if raw == "" || json.Unmarshal([]byte(raw), &p) != nil || len(p.Endpoints) != len(p.Members) {
@@ -41,9 +76,12 @@ func DecodePolicy(d session.Deployment) (p UDPPolicy) {
 		return UDPPolicy{}
 	}
 	for _, q := range p.Additional {
-		if q.Flow || q.Strategy == "flow" || len(q.Additional) > 0 || len(q.Endpoints) != len(q.Members) {
+		if (q.Flow && !q.Lane()) || q.Strategy == "flow" || len(q.Additional) > 0 || len(q.Endpoints) != len(q.Members) {
 			return UDPPolicy{}
 		}
+	}
+	if _, err := p.FlowNodes(); err != nil {
+		return UDPPolicy{}
 	}
 	return p
 }
@@ -71,6 +109,10 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 		if len(groups) > MaxHealthGroups {
 			return errors.New("too many health groups")
 		}
+		nodes, err := p.FlowNodes()
+		if err != nil {
+			return err
+		}
 		for i := range groups {
 			p := &groups[i]
 			if i > 0 && p.Strategy == "flow" {
@@ -86,9 +128,12 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 				return errors.New("UDP probe group no longer matches local override")
 			}
 			p.IPv6 = g != nil && g.IPv6
-			p.Flow = p.Strategy == "flow" && g != nil && g.FlowUpdate != nil
-			if p.Flow {
-				for i := range p.Members {
+			p.Flow = (p.Strategy == "flow" || p.Lane()) && g != nil && g.FlowUpdate != nil
+			if p.Lane() && (!p.Flow || strings.HasSuffix(p.Strategy, "6") && !p.IPv6) {
+				return errors.New("native lane requires gateway support for its IP family")
+			}
+			if p.Flow && i == 0 {
+				for i := range nodes {
 					port := FlowBase + i
 					if slices.Contains(r.excluded, port) {
 						return errors.New("flow listener port conflict")
@@ -96,8 +141,8 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 					r.excluded = append(r.excluded, port)
 				}
 			}
-			for idx, member := range p.Members {
-				if p.Flow {
+			if p.Flow && i == 0 {
+				for idx, member := range nodes {
 					if strings.ContainsAny(member, ",\r\n") || strings.TrimSpace(member) != member {
 						return errors.New("invalid flow target name")
 					}
@@ -111,6 +156,8 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 						routes = append(routes, "IN-NAME,"+name+","+member)
 					}
 				}
+			}
+			for _, member := range p.Members {
 				ok := false
 				for _, proxy := range out.Proxies {
 					if proxy.Name == member {

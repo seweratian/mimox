@@ -26,6 +26,7 @@ type HelperServer struct {
 	policyWatch      policyWatch
 	link             flow.Link
 	flowID, flowSpec string
+	pinMask          [128]bool
 	indices          []int
 	stateDir         string
 	runner           CommandRunner
@@ -198,7 +199,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest, peer ...ne
 		if err == nil {
 			schedule := *req.Schedule
 			// Unprivileged publications cannot authorize denied or ambiguous pins.
-			for i, ok := range permittedPins(req.Spec) {
+			for i, ok := range s.pinMask {
 				if !ok {
 					schedule.Pins[i] = 0
 				}
@@ -245,6 +246,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest, peer ...ne
 		if err == nil && fact.Observed == session.ResourceOn && fact.Owner == session.OwnerMimoX && req.Deployment != "" && (req.Op == opApply || req.Requested) {
 			if s.flowID != req.Deployment || s.flowSpec != adapter.comment {
 				s.clearFlow()
+				s.pinMask = permittedPins(req.Spec)
 			}
 			s.flowID = req.Deployment
 			s.flowSpec = adapter.comment

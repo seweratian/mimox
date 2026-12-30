@@ -221,6 +221,19 @@ for(const page of ['panel','status']){
  const flowPolicy=JSON.parse(JSON.parse((await check('override_save'))[1]).content);
  assert.equal(flowPolicy['append-proxy-groups'][0].url,'dns://1.1.1.1#flow');
  assert.deepEqual(flowPolicy['prepend-rules'],['NETWORK,UDP,Auto-LAN','NETWORK,TCP,Auto-LAN']);
+ for(const lane of ['flow-tcp4','flow-udp4','flow-tcp6','flow-udp6']){
+  await field('切换方式').selectOption('udp');
+  await field('新策略组名称').fill(lane);
+  for(const node of ['West','East'])await p.locator('label.mx-check').filter({hasText:node}).locator('input').check();
+  await field('UDP 选点依据').selectOption(lane);
+  await click('创建自动策略');
+  const doc=JSON.parse(JSON.parse((await check('override_save'))[1]).content);
+  const group=doc['append-proxy-groups'][0];
+  assert.equal(group.url,'dns://1.1.1.1#'+lane);
+  assert.equal(group.interval,10);
+  assert.deepEqual(group.proxies,['West','East']);
+  assert.equal(doc['prepend-rules'],undefined);
+ }
  await click('查看 UDP 探测结果');
  await p.getByText(/39 ms/).filter({visible:true}).first().waitFor();
  await p.goto(root.replace('state=active','state=readonly'));

@@ -36,8 +36,14 @@ func (a *Adapter) routes(ctx context.Context, p routePolicy, owned, change bool)
 	if _, real := a.runner.(ExecRunner); !real || w == nil || !owned || !change || watchRoutes == nil || !(p.V4 || p.V6) {
 		return a.syncPolicy(ctx, p, owned, change, false)
 	}
-	if w.events != nil && w.policy == p && time.Since(w.checked) < 30*time.Second && w.events.quiet() {
-		return ctx.Err()
+	if w.events != nil && w.policy == p && w.events.quiet() {
+		if time.Since(w.checked) < 30*time.Second {
+			return ctx.Err()
+		}
+		if w.digest != "" && routeDigest != nil && routeDigest(ctx, p) == w.digest && w.events.quiet() {
+			w.checked = time.Now()
+			return ctx.Err()
+		}
 	}
 	w.reset()
 	// Subscribe before readback. A concurrent change, including a repair
@@ -45,8 +51,12 @@ func (a *Adapter) routes(ctx context.Context, p routePolicy, owned, change bool)
 	events := watchRoutes()
 	err := a.syncPolicy(ctx, p, true, true, false)
 	if events != nil {
+		var digest string
+		if err == nil && routeDigest != nil {
+			digest = routeDigest(ctx, p)
+		}
 		if err == nil && events.quiet() {
-			*w = policyWatch{events, p, time.Now()}
+			*w = policyWatch{events, p, time.Now(), digest}
 		} else {
 			events.close()
 		}
@@ -167,6 +177,7 @@ type policyEvents interface {
 	close()
 }
 
+var routeDigest func(context.Context, routePolicy) string
 var watchRoutes func() policyEvents
 
 // Owned exclusively by HelperServer under mu. No receipts, mutations or
@@ -175,6 +186,7 @@ type policyWatch struct {
 	events  policyEvents
 	policy  routePolicy
 	checked time.Time
+	digest  string
 }
 
 func (w *policyWatch) reset() {

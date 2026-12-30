@@ -50,7 +50,7 @@ func Policy(ctx context.Context, s *catalog.Store, id int64) (shared.UDPPolicy, 
 		}
 
 		resolver, strategy, _ := strings.Cut(g.URL, "#")
-		if strategy != "" && strategy != "moving" && strategy != "latest" && strategy != "priority" && strategy != "flow" {
+		if strategy != "" && strategy != "moving" && strategy != "latest" && strategy != "priority" && strategy != "flow" && !(shared.UDPPolicy{Strategy: strategy}).Lane() {
 			return p, errors.New("unknown UDP selection strategy")
 		}
 		switch resolver {
@@ -71,7 +71,8 @@ func Policy(ctx context.Context, s *catalog.Store, id int64) (shared.UDPPolicy, 
 			return shared.UDPPolicy{}, err
 		}
 	}
-	return p, nil
+	_, err = p.FlowNodes()
+	return p, err
 }
 
 // One TCX attachment owns the gateway. Independent selection groups have
@@ -134,6 +135,13 @@ func (m *Monitor) Read(id string) any {
 	}
 	r := m.report // published slices are immutable
 	if r.Flow == "active" && !time.Now().Before(m.expires) {
+		r.Additional = slices.Clone(r.Additional)
+		for i := range r.Additional {
+			if r.Additional[i].Flow == "active" {
+				r.Additional[i].Flow = "expired"
+				r.Additional[i].Forward = ""
+			}
+		}
 		r.Flow = "expired"
 		r.Forward = ""
 	}
@@ -255,11 +263,59 @@ func families(a []Sample, tcp bool) (out [128]uint8) {
 	return
 }
 
+// Compose lane-local member numbers into the one validated listener map.
+// Empty buckets remain empty, so failed lanes use normal policy fallback.
+func mergeLane(p shared.UDPPolicy, a []Sample, nodes []string, udp, tcp *[128]uint8) {
+	table := udp
+	isTCP := strings.HasPrefix(p.Strategy, "flow-tcp")
+	if isTCP {
+		table = tcp
+	}
+	start := 0
+	if strings.HasSuffix(p.Strategy, "6") {
+		start = 64
+	}
+	own := families(a, isTCP)
+	for i := start; i < start+64; i++ {
+		table[i] = 0
+		if slot := own[i]; slot != 0 {
+			table[i] = uint8(1 + slices.Index(nodes, a[slot-1].Node))
+		}
+	}
+}
+
 func measure(ctx context.Context, p shared.UDPPolicy, last []Sample) []Sample {
 	a := make([]Sample, len(p.Members))
 	copy(a, last)
 	var tasks sync.WaitGroup
 	for i, node := range p.Members {
+		if p.Lane() {
+			tasks.Go(func() {
+				x := Sample{Node: node}
+				target := p.Resolver
+				if strings.HasSuffix(p.Strategy, "6") {
+					target = resolver6(p)
+				}
+				ms, e := probe(ctx, p.Endpoints[i], target, strings.HasPrefix(p.Strategy, "flow-tcp"))
+				if e != nil {
+					x.Failures = a[i].Failures + 1
+				} else {
+					x.Successes = a[i].Successes + 1
+				}
+				switch p.Strategy {
+				case "flow-tcp4":
+					x.TCP = ms
+				case "flow-tcp6":
+					x.TCP6 = ms
+				case "flow-udp4":
+					x.RTT = ms
+				case "flow-udp6":
+					x.UDP6 = ms
+				}
+				a[i] = x
+			})
+			continue
+		}
 		if p.Strategy == "flow" {
 			if target := resolver6(p); target != "" {
 				tasks.Go(func() { a[i].TCP6, _ = probe(ctx, p.Endpoints[i], target, true) })
@@ -330,7 +386,7 @@ rounds:
 		var inspectMS int64
 		for i, p := range groups {
 			h := &histories[i]
-			if roundStart.Before(h.due) {
+			if p.Lane() || roundStart.Before(h.due) {
 				continue
 			}
 			if !inspected {
@@ -343,10 +399,23 @@ rounds:
 				inspected = true
 			}
 			current := snap.Active.Selections[p.Group]
-			h.due = roundStart.Add(time.Duration(p.Interval) * time.Second)
+			period := time.Duration(p.Interval) * time.Second
+			if h.due.IsZero() || roundStart.Sub(h.due) >= period {
+				h.due = roundStart
+			}
+			h.due = h.due.Add(period)
 			samples := h.samples
 			probeStart := time.Now()
+			var pending sync.WaitGroup
+			if i == 0 && p.Flow {
+				for j, q := range groups {
+					if q.Lane() {
+						pending.Go(func() { hist := &histories[j]; hist.samples = measure(ctx, q, hist.samples) })
+					}
+				}
+			}
 			samples = measure(ctx, p, samples)
+			pending.Wait()
 			if ctx.Err() != nil {
 				return
 			}
@@ -369,6 +438,24 @@ rounds:
 				}
 				if p.Flow && m.Publish != nil && snap.Resources.Capture.Observed == session.ResourceOn && snap.Resources.Capture.Owner == session.OwnerMimoX {
 					udp, tcp := families(samples, false), families(samples, true)
+					nodes, _ := p.FlowNodes()
+					for j, q := range groups {
+						if q.Lane() {
+							mergeLane(q, histories[j].samples, nodes, &udp, &tcp)
+							for n := range samples {
+								switch q.Strategy {
+								case "flow-udp4":
+									samples[n].UDPShare = 0
+								case "flow-tcp4":
+									samples[n].TCPShare = 0
+								case "flow-udp6":
+									samples[n].UDP6Share = 0
+								case "flow-tcp6":
+									samples[n].TCP6Share = 0
+								}
+							}
+						}
+					}
 					// Two missed rounds plus a bounded inspection/probe budget.
 					// The conservative local deadline begins before RPC, never after it.
 					lease = min(120, 3*p.Interval+10)
@@ -399,6 +486,17 @@ rounds:
 			h.samples = samples
 			m.report = histories[0].report
 			for j := 1; j < len(groups); j++ {
+				if i == 0 && groups[j].Lane() {
+					lane := &histories[j]
+					lane.due = h.due
+					lane.report = h.report
+					lane.report.Group = groups[j].Group
+					lane.report.Resolver = groups[j].Resolver
+					lane.report.Resolver6 = resolver6(groups[j])
+					lane.report.Samples = lane.samples
+					lane.report.Current = ""
+					lane.report.Preferred = groups[j].Strategy
+				}
 				if histories[j].report.Group != "" {
 					m.report.Additional = append(m.report.Additional, histories[j].report)
 				}
