@@ -108,7 +108,7 @@ func rebuildOutbound(p catalog.Config) catalog.Config {
 		if len(headers) > 0 {
 			header["headers"] = headers
 		}
-		if method := value(h["method"]); method != "" && proto != "vmess" {
+		if method := value(h["method"]); method != "" {
 			header["method"] = method
 		}
 		transport["tcpSettings"] = catalog.Config{"header": catalog.Config{"type": "http", "request": header}}

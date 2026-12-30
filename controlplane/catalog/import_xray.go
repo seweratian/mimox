@@ -184,16 +184,24 @@ func nativeStream(proto string, stream, spec Config) bool {
 				opts["path"] = paths
 			}
 			copyNonempty(opts, "method", configString(request, "method"))
-			if headers, ok := request["headers"].(Config); ok && headers["Host"] != nil {
-				opts["headers"] = Config{"Host": headers["Host"]}
+			if headers, ok := request["headers"].(Config); ok && len(headers) != 0 {
+				opts["headers"] = maps.Clone(headers)
 			}
 			spec["network"], spec["http-opts"] = "http", opts
 		}
 	case "ws", "httpupgrade":
 		data := sub(network + "Settings")
 		opts := Config{"path": data["path"]}
+		headers, _ := data["headers"].(Config)
+		headers = maps.Clone(headers)
 		if host := configString(data, "host"); host != "" {
-			opts["headers"] = Config{"Host": host}
+			if headers == nil {
+				headers = Config{}
+			}
+			headers["Host"] = host
+		}
+		if len(headers) != 0 {
+			opts["headers"] = headers
 		}
 		if network == "httpupgrade" {
 			opts["v2ray-http-upgrade"] = true
