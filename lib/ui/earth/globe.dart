@@ -7,9 +7,9 @@ import 'dart:ui' show PointMode;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, ValueListenable, defaultTargetPlatform;
-import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ambient_ticker.dart';
 import '../desktop_visibility.dart';
 import '../theme.dart';
 import '../widgets.dart'
@@ -217,8 +217,7 @@ class _Move {
 class GlobeState extends State<Globe>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final _v = _View();
-  late final Ticker _ticker;
-  Duration _last = Duration.zero;
+  late final AmbientTicker _ticker;
   bool _dragging = false;
   double _idleFor = 10; // seconds since the last interaction
   double _spinLon = 0; // inertia after a fling, degrees per second
@@ -261,7 +260,7 @@ class GlobeState extends State<Globe>
       _v.lon = f.lon;
       _v.lat = f.lat.clamp(-50.0, 50.0) * 0.6;
     }
-    _ticker = createTicker(_onTick);
+    _ticker = AmbientTicker(this, _onTick);
     ambientMotionEnabled.addListener(_syncTicker);
     _syncTicker();
     WidgetsBinding.instance.addObserver(this);
@@ -407,13 +406,8 @@ class GlobeState extends State<Globe>
   /// a fling or a focus change animates in light mode too, then it stops.
   void _syncTicker() {
     final moving = _dragging || _move != null || _spinLon.abs() > 0.5;
-    final want = _active && motionAllowed && (ambientMotion || moving);
-    if (want && !_ticker.isActive) {
-      _last = Duration.zero;
-      _ticker.start();
-    } else if (!want && _ticker.isActive) {
-      _ticker.stop();
-    }
+    final run = _active && motionAllowed;
+    _ticker.run(smooth: run && moving, ambient: run && ambientMotion);
   }
 
   @override
@@ -453,9 +447,7 @@ class GlobeState extends State<Globe>
     _syncTicker();
   }
 
-  void _onTick(Duration now) {
-    final dt = ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.1);
-    _last = now;
+  void _onTick(double dt) {
     _v.t += dt;
     if (_move != null) {
       if (!_move!.step(dt)) {
@@ -472,7 +464,7 @@ class GlobeState extends State<Globe>
       }
     }
     _v.tick();
-    if (!ambientMotion) _syncTicker();
+    _syncTicker(); // a move that ended leaves the drift, or nothing
   }
 
   @override
