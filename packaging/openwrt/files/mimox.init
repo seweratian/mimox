@@ -208,6 +208,17 @@ start_service() {
 	if [ "$gateway_enabled" = 1 ]; then
 		procd_append_param command --capture-mode openwrt-gateway --gateway-helper "$HELPER_SOCKET"
 		gateway_args
+		# Busy UDP gateways can exhaust procd's 4096 inherited fds.
+		# Raise only this service's limit, preserving larger site limits.
+		local hard ceiling
+		hard="$(ulimit -Hn 2>/dev/null)"
+		ceiling="$(cat /proc/sys/fs/nr_open 2>/dev/null)"
+		case "$hard" in
+			''|*[!0-9]*) ;;
+			*) if [ "$hard" -lt 16384 ] && [ "$ceiling" -ge 16384 ] 2>/dev/null; then
+				procd_set_param limits nofile="16384 16384"
+			fi ;;
+		esac
 	else
 		procd_append_param command --capture-mode none
 	fi
