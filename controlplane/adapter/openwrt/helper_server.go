@@ -15,6 +15,7 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
+var nativeListeners func(net.Conn) (map[uint32]int, func())
 var observeSockets func(net.Conn) map[int][]string
 
 // HelperServer is mimox-gateway: the only privileged process of the router
@@ -100,7 +101,7 @@ func (s *HelperServer) handle(ctx context.Context, conn net.Conn) {
 		_ = writeMessage(conn, helperResponse{Version: req.Version, Sockets: observeSockets(conn)})
 		return
 	}
-	_ = writeMessage(conn, s.answer(ctx, req))
+	_ = writeMessage(conn, s.answer(ctx, req, conn))
 }
 
 func (s *HelperServer) clearFlow() {
@@ -113,7 +114,7 @@ func (s *HelperServer) clearFlow() {
 	s.flowSpec = ""
 }
 
-func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResponse {
+func (s *HelperServer) answer(ctx context.Context, req helperRequest, peer ...net.Conn) helperResponse {
 	invalid := func(message string) helperResponse {
 		return helperResponse{Version: req.Spec.protocol(), Kind: "invalid", Error: message}
 	}
@@ -134,7 +135,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 		return invalid("unknown gateway helper operation")
 	}
 	// New normalizes the spec again: the helper trusts nothing it is sent.
-	adapter, err := New(s.stateDir, req.Spec, s.runner)
+	adapter, err := prepare(s.stateDir, req.Spec, s.runner, req.Schedule == nil)
 	if err != nil {
 		return invalid(err.Error())
 	}
@@ -168,8 +169,14 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 		}
 		if s.link == nil {
 			sp := req.Spec
+			var listeners map[uint32]int
+			if sp.Native && nativeListeners != nil && len(peer) == 1 {
+				sockets, closeAll := nativeListeners(peer[0])
+				defer closeAll()
+				listeners = sockets
+			}
 			s.link, err = flow.BindScope(indices, sp.Processes, flow.Scope{
-				Pins: pinAddresses(sp), Native: sp.Native, LAN: sp.LanSubnets, Bypass: sp.BypassClients,
+				Listeners: listeners, Pins: pinAddresses(sp), Native: sp.Native, LAN: sp.LanSubnets, Bypass: sp.BypassClients,
 				Exclude:   slices.Concat(bypassV4, bypassV6, sp.ExcludeSubnets),
 				BypassMAC: sp.BypassMAC, OnlyMAC: sp.OnlyMAC, BypassTCP: sp.BypassTCP, OnlyTCP: sp.OnlyTCP, BypassUDP: sp.BypassUDP, OnlyUDP: sp.OnlyUDP})
 			if err == nil {

@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-gateway
 PKG_VERSION:=3.1.1
-PKG_RELEASE:=17
+PKG_RELEASE:=18
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=MimoX maintainers
@@ -65,6 +65,8 @@ define Package/mimox-gateway/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimox-gateway $(1)/usr/libexec/mimox/mimox-gateway
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimox-netexec $(1)/usr/libexec/mimox/mimox-netexec
 	$(INSTALL_BIN) $(CURDIR)/../files/mimox-gateway-cleanup $(1)/usr/libexec/mimox/gateway-cleanup
+	$(INSTALL_DIR) $(1)/usr/share/nftables.d/ruleset-post
+	$(INSTALL_DATA) $(CURDIR)/../files/75-mimox-syn.nft $(1)/usr/share/nftables.d/ruleset-post/75-mimox-syn.nft
 	$(INSTALL_DIR) $(1)/usr/share/nftables.d/chain-pre/input $(1)/usr/share/nftables.d/chain-pre/forward
 	$(INSTALL_DATA) $(CURDIR)/../files/75-mimox-input.nft $(1)/usr/share/nftables.d/chain-pre/input/75-mimox.nft
 	$(INSTALL_DATA) $(CURDIR)/../files/75-mimox-forward.nft $(1)/usr/share/nftables.d/chain-pre/forward/75-mimox.nft

@@ -254,6 +254,16 @@ func TestFlowScopeContract(t *testing.T) {
 		t.Fatalf("typed scope: %v", err)
 	}
 	rules := render(n)
+	for _, required := range []string{
+		`iifname != "lo" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 tcp flags & (fin | syn | rst | ack) == syn meta priority set 4d5d:1`,
+		"meta priority 4d5d:1 meta priority set 0",
+		"meta priority 4d5e:1-4d5e:8 ip saddr @lan_v4 meta l4proto udp",
+		"meta priority 4d5e:1-4d5e:8 meta priority set 0",
+	} {
+		if !strings.Contains(rules, required) {
+			t.Fatal("missing native scope guard", required)
+		}
+	}
 	if strings.Contains(rules, "fetch") || strings.Contains(rules, "iot_2") || strings.Contains(rules, "br-lan") || !strings.Contains(rules, "4d5a:1") || !strings.Contains(rules, "chain local_apps") {
 		t.Fatal("unexpected device or process text in nft")
 	}
@@ -266,6 +276,9 @@ func TestFlowScopeContract(t *testing.T) {
 	s.Interfaces = nil
 	s.Processes = nil
 	s.Native = false
+	if strings.Contains(render(s), "4d5d:") || strings.Contains(render(s), "4d5e:") {
+		t.Fatal("native hint outside native mode")
+	}
 	if strings.Contains(render(s), "local_apps") {
 		t.Fatal("unexpected router traffic")
 	}

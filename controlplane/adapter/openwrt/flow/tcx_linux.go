@@ -44,11 +44,14 @@ func makeMap(kind, key, value, count uint32) (int, error) {
 	return bpf(unix.BPF_MAP_CREATE, unsafe.Pointer(&a), unsafe.Sizeof(a))
 }
 
-func load(policy, flows, acl int, process, native bool) (int, error) {
+func load(policy, flows, acl, sockets int, process, native bool) (int, error) {
 	ins := slices.Clone(hintCode[:])
 	if acl >= 0 {
 		if native {
 			ins = slices.Clone(code[:])
+			if sockets >= 0 {
+				ins = slices.Clone(listenerCode[:])
+			}
 		} else {
 			ins = slices.Clone(scopeCode[:])
 		}
@@ -67,6 +70,8 @@ func load(policy, flows, acl int, process, native bool) (int, error) {
 		v := ins[i]>>32 | (ins[i+1] & 0xffffffff00000000)
 		var fd int
 		switch v {
+		case 0x4d58000500000005:
+			fd = sockets
 		case 0x4d58000400000004:
 			fd = acl
 			refs |= 4
@@ -144,10 +149,34 @@ func init() {
 			return nil, err
 		}
 		defer unix.Close(f)
-		prog, err := load(p, f, acl, false, l.native)
+		listeners := -1
+		if l.native && len(scope.Listeners) > 0 {
+			if m, e := makeMap(unix.BPF_MAP_TYPE_SOCKMAP, 4, 4, 16); e == nil {
+				defer unix.Close(m)
+				for idx, socket := range scope.Listeners {
+					if idx >= 16 {
+						continue
+					}
+					key, value := idx, uint32(socket)
+					var pin runtime.Pinner
+					pin.Pin(&key)
+					pin.Pin(&value)
+					attr := [4]uint64{uint64(m), uint64(uintptr(unsafe.Pointer(&key))), uint64(uintptr(unsafe.Pointer(&value))), 0}
+					_, e = bpf(unix.BPF_MAP_UPDATE_ELEM, unsafe.Pointer(&attr), unsafe.Sizeof(attr))
+					pin.Unpin()
+					if e == nil {
+						listeners = m
+					}
+				}
+			}
+		}
+		prog, err := load(p, f, acl, listeners, false, l.native)
+		if err != nil && listeners >= 0 {
+			prog, err = load(p, f, acl, -1, false, true)
+		}
 		if err != nil && l.Native() {
 			l.native = false
-			prog, err = load(p, f, acl, false, false)
+			prog, err = load(p, f, acl, -1, false, false)
 		}
 		if err != nil {
 			return nil, err
@@ -214,7 +243,7 @@ func (l *link) creators(names []string) error {
 			return e
 		}
 	}
-	prog, e := load(l.policy, m, -1, true, false)
+	prog, e := load(l.policy, m, -1, -1, true, false)
 	if e != nil {
 		return e
 	}

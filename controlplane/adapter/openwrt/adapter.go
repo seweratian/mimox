@@ -96,6 +96,9 @@ var (
 // New validates spec and binds the adapter to the service's data directory.
 // A missing nft binary is not an error: the adapter reports unavailable.
 func New(dataDir string, spec GatewaySpec, runner CommandRunner) (*Adapter, error) {
+	return prepare(dataDir, spec, runner, true)
+}
+func prepare(dataDir string, spec GatewaySpec, runner CommandRunner, withRules bool) (*Adapter, error) {
 	normal, err := spec.Normalize()
 	if err != nil {
 		return nil, fmt.Errorf("gateway spec: %w", err)
@@ -104,7 +107,10 @@ func New(dataDir string, spec GatewaySpec, runner CommandRunner) (*Adapter, erro
 	if err != nil {
 		return nil, err
 	}
-	a.spec, a.ruleset, a.comment = normal, render(normal), tableComment(normal)
+	a.spec, a.comment = normal, tableComment(normal)
+	if withRules {
+		a.ruleset = render(normal)
+	}
 	return a, nil
 }
 

@@ -101,3 +101,18 @@ func TestWildcardAliasAndAddressSet(t *testing.T) {
 		t.Fatal("compression loop")
 	}
 }
+
+func TestRecursiveLabelScope(t *testing.T) {
+	for host, want := range map[string]bool{"edge-12.lab.test": true, "edge-xy.a.b.lab.test": true, "edge-xy.lab.test.evil": false, "edge-x.lab.test": false, "a.edge-xy.lab.test": false} {
+		if matchesDomain(host, "tree:edge-??.**.lab.test") != want {
+			t.Fatal(host)
+		}
+	}
+	spec := GatewaySpec{Flow: true, IPv4: true, DomainPins: []string{"a.b.lab.test=198.51.100.3", "deny.a.lab.test=198.51.100.4"}, DomainRules: []string{"tree:**.lab.test", "!tree:deny.**.lab.test"}}
+	if validateDomains(spec) != nil || permittedPins(spec) != [32]bool{true} {
+		t.Fatal("recursive exclusion")
+	}
+	if matchesDomain("a.b.lab.test", "glob:**.lab.test") {
+		t.Fatal("legacy glob expanded")
+	}
+}

@@ -30,6 +30,7 @@ type Link interface {
 }
 
 type Scope struct {
+	Listeners                              map[uint32]int
 	Pins                                   []string
 	Native                                 bool
 	LAN, Bypass, Exclude                   []string

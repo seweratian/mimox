@@ -54,8 +54,8 @@ func validateDomains(s GatewaySpec) error {
 			if !validHost(value) {
 				return bad
 			}
-		case "glob":
-			if !validHost(strings.NewReplacer("*", "a", "?", "a").Replace(value)) {
+		case "glob", "tree":
+			if !validHost(strings.ReplaceAll(strings.ReplaceAll(value, "*", "a"), "?", "a")) {
 				return bad
 			}
 		case "wildcard":
@@ -274,6 +274,30 @@ func pinTTL(reply, q []byte, ip netip.Addr, rules ...string) uint32 {
 
 func matchesDomain(host, rule string) bool {
 	kind, v, _ := strings.Cut(rule, ":")
+	if kind == "tree" {
+		// Explicit opt-in recursive labels. One DP row, bounded by the
+		// validated DNS name lengths. No backtracking over ** combinations.
+		labels := strings.Split(host, ".")
+		row := make([]bool, len(labels)+1)
+		row[0] = true
+		for _, part := range strings.Split(v, ".") {
+			if part == "**" {
+				for j := 1; j < len(row); j++ {
+					row[j] = row[j] || row[j-1]
+				}
+				continue
+			}
+			for j := len(labels); j > 0; j-- {
+				match := false
+				if row[j-1] {
+					match, _ = path.Match(part, labels[j-1])
+				}
+				row[j] = match
+			}
+			row[0] = false
+		}
+		return row[len(labels)]
+	}
 	if kind == "glob" {
 		// DNS labels become path components. * and ? cannot cross them.
 		ok, err := path.Match(strings.ReplaceAll(v, ".", "/"), strings.ReplaceAll(host, ".", "/"))

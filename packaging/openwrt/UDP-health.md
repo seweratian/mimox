@@ -183,6 +183,33 @@ scope and nftables independently restricts destinations. DNS and policy
 compilation run in userspace. Data packets stay in the kernel on a hit.
 This does not bypass firewall4 or replace NAT.
 
+## Native listener and firewall scope
+
+The OpenWrt helper can populate an anonymous UDP SOCKMAP on attachment.
+It only considers same-user direct children of the authenticated non-root
+peer. pidfd_getfd and getsockopt verify the socket, protocol, loopback
+binding, port 19880 through 19887, UID and transparency. The temporary
+duplicates close after binding. No process ID, map or descriptor arrives
+in a request. Unsupported kernels, lookup misses and failed assignments
+keep the existing lookup and TPROXY paths. Priority 4d5e:1 through 4d5e:8
+identifies successful UDP map delivery. Every packet still needs a live
+policy, routing checks for LAN traffic, socket delivery and firewall checks.
+
+Reserve 4d5d:1 for Native LAN SYNs with the gateway policy mark after
+scope checks. The packaged fw4 ruleset-post include uses a separate
+512 SYN/s bucket with a 128-packet burst for this class. Excess packets
+drop. Allowed SYNs return to the remaining input rules, including zones.
+All other traffic keeps fw4's configured limiter. If the firmware omits
+the hook, the normal input path continues. Reload firewall4 after a
+package change and verify the MimoX comments in the syn_flood chain.
+No UCI firewall defaults are changed. Disabled SYN protection leaves
+the chain unreferenced.
+
+Use tree:edge-??.**.example.org for a recursive label pattern. Only a
+standalone ** label matches zero or more full labels. The earlier glob
+matcher remains single-label. Prefix either with ! to exclude matches
+including CNAME targets. This never expands the dedicated IP list.
+
 ## SDK builds
 
 Use a separate unpacked official SDK per target. Set MIMOX_SOURCE_DIR to
