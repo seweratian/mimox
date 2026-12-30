@@ -15,7 +15,7 @@ struct key {
     __u8 mac[6];
     __u16 preference;
 };
-struct entry { __u64 seen; __u32 slot; __u32 assigned; };
+struct entry { __u64 seen; __u32 slot; __u16 assigned; __u16 pin; };
 struct policy {
     __u64 until;
     __u8 udp[128], tcp[128];
@@ -187,21 +187,31 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
         if (l4 + 20 > end) return -1;
         syn = *((__u8 *)l4 + 13) & 2;
     }
-    // A trusted DNS pin authorizes only this destination until its
-    // monotonic expiry. Never cache this decision in the flow LRU.
+    // Pin membership is immutable for the lifetime of this attachment.
+    // Cache the index (or absence), never the DNS permission or its TTL.
+    struct entry *e = lookup(FLOWS, &k);
+    __u32 pin_id = 0;
     if (scope && !local && (p->filters & 128) &&
         (k.ports >> 16) != __builtin_bswap16(53)) {
-        struct rule q = { .bits=160, .tag=13+(k.protocol>=256) };
-        if (k.protocol >= 256) __builtin_memcpy(q.data,&k.addr[4],16);
-        else q.data[0]=k.addr[1];
-        __u32 *pin = lookup(SCOPE, &q);
-        if (pin && ts < p->expires[*pin & 31]) {
+        if (e) {
+            pin_id = e->pin;
+        } else {
+            struct rule q = { .bits=160, .tag=13+(k.protocol>=256) };
+            if (k.protocol >= 256) __builtin_memcpy(q.data,&k.addr[4],16);
+            else q.data[0]=k.addr[1];
+            __u32 *pin = lookup(SCOPE, &q);
+            if (pin) pin_id = 1 + (*pin & 31);
+        }
+        if (pin_id && ts < p->expires[(pin_id - 1) & 31]) {
+            if (!e) {
+                struct entry pending = { .pin = pin_id };
+                update(FLOWS, &k, &pending, BPF_NOEXIST);
+            }
             skb->priority = 0x4d5b0001;
             return -1;
         }
     }
     __u32 slot = 0;
-    struct entry *e = lookup(FLOWS, &k);
     if (e && e->slot && ts - e->seen < 180000000000ULL) {
         slot = e->slot;
         // The successful SYN entered a transparent listener. Allow
@@ -219,7 +229,7 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
         int match = (scope && !local) ? eligible(skb,&k,p->filters,ethernet) : 1;
         if (match < 0) return -1;
         if (!match) {
-            struct entry direct = { .seen = ts, .slot = 9 };
+            struct entry direct = { .seen = ts, .slot = 9, .pin = pin_id };
             update(FLOWS, &k, &direct, BPF_ANY);
             return -1;
         }
@@ -228,7 +238,7 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
         slot = proto == 6 ? p->tcp[idx] : p->udp[idx];
         if (local)
             slot = p->apps[(k.preference - 1) & 15][proto == 6][idx];
-        struct entry v = { .seen = ts, .slot = slot };
+        struct entry v = { .seen = ts, .slot = slot, .pin = pin_id };
         if (!slot || update(FLOWS, &k, &v, BPF_ANY))
             return -1;
     }

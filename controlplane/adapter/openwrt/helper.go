@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/openwrt/flow"
@@ -254,7 +255,7 @@ func (c *HelperClient) change(ctx context.Context, req helperRequest, requested 
 
 // EngineSockets reads only peer-child socket facts.
 func (c *HelperClient) EngineSockets(pid int) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	reply, err := c.call(ctx, helperRequest{Op: opObserve, Sockets: true})
 	if err != nil || reply.Kind != "" {
@@ -266,7 +267,9 @@ func (c *HelperClient) EngineSockets(pid int) []string {
 // FlowUpdate can only refresh a lease for the current applied deployment.
 // Slot numbers are fixed; no executable, program, ifindex or port crosses RPC.
 func (c *HelperClient) FlowUpdate(ctx context.Context, id string, udp, tcp [128]uint8, lease int) (string, error) {
-	pins := resolvePins(ctx, c.spec, queryPin)
+	pins := resolvePins(ctx, c.spec, func(ctx context.Context, host string, ip netip.Addr) int64 {
+		return queryPin(ctx, host, ip, c.spec.DomainRules)
+	})
 	resp, err := c.call(ctx, helperRequest{Op: opApply, Deployment: id, Schedule: &flow.Schedule{UDP: udp, TCP: tcp, Lease: lease, Pins: pins}})
 	if err != nil {
 		return "", err

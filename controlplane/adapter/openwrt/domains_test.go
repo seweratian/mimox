@@ -56,3 +56,32 @@ func TestPinRequiresExactAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestWildcardAliasAndAddressSet(t *testing.T) {
+	ip := netip.MustParseAddr("198.51.100.3")
+	spec := GatewaySpec{Flow: true, IPv4: true, DomainPins: []string{"a.lab.test=198.51.100.3", "lab.test=198.51.100.4", "deny.lab.test=198.51.100.5"}, DomainRules: []string{"wildcard:*.lab.test", "!keyword:deny"}}
+	if validateDomains(spec) != nil || permittedPins(spec) != [32]bool{true} {
+		t.Fatal("wildcard or exclusions")
+	}
+	q := pinQuestion("a.lab.test", ip)
+	data := append([]byte{}, q...)
+	data[2] = 129
+	data[7] = 3
+	alias := len(data) + 12
+	data = append(data, 192, 12, 0, 5, 0, 1, 0, 0, 0, 17, 0, 7, 4, 'e', 'd', 'g', 'e', 192, 14)
+	for _, n := range []byte{4, 3} {
+		data = append(data, 192, byte(alias), 0, 1, 0, 1, 0, 0, 0, 35, 0, 4, 198, 51, 100, n)
+	}
+	if pinTTL(data, q, ip) != 17 || pinTTL(data, q, ip, "!exact:edge.lab.test") != 0 || pinTTL(data, q, netip.MustParseAddr("198.51.100.6")) != 0 {
+		t.Fatal("alias scope or TTL")
+	}
+	for n := range data {
+		if pinTTL(data[:n], q, ip) != 0 {
+			t.Fatal(n)
+		}
+	}
+	data[alias+6] = byte(alias)
+	if pinTTL(data, q, ip) != 0 {
+		t.Fatal("compression loop")
+	}
+}

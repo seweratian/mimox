@@ -1,6 +1,7 @@
 package openwrt
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -10,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"bytes"
 )
 
 // These bindings are an explicit LAN gateway exception, not an inference
@@ -54,6 +53,10 @@ func validateDomains(s GatewaySpec) error {
 			if !validHost(value) {
 				return bad
 			}
+		case "wildcard":
+			if !strings.HasPrefix(value, "*.") || !validHost(value[2:]) {
+				return bad
+			}
 		case "keyword":
 			if !validHost("k." + value) {
 				return bad
@@ -88,8 +91,7 @@ func permittedPins(s GatewaySpec) (allow [32]bool) {
 		host, _, _ := strings.Cut(pair, "=")
 		for _, r := range s.DomainRules {
 			rule, deny := strings.CutPrefix(r, "!")
-			kind, v, _ := strings.Cut(rule, ":")
-			if kind == "suffix" && (host == v || strings.HasSuffix(host, "."+v)) || kind == "exact" && host == v || kind == "keyword" && strings.Contains(host, v) {
+			if matchesDomain(host, rule) {
 				allow[i] = !deny
 				if deny {
 					break
@@ -120,7 +122,7 @@ func resolvePins(ctx context.Context, s GatewaySpec, query func(context.Context,
 
 // Query only the explicitly configured router's local DNS service. Use
 // the actual wire TTL. No search domain, external fallback or fake-IP.
-func queryPin(ctx context.Context, host string, ip netip.Addr) int64 {
+func queryPin(ctx context.Context, host string, ip netip.Addr, rules []string) int64 {
 	data := pinQuestion(host, ip)
 	if _, err := rand.Read(data[:2]); err != nil {
 		return 0
@@ -142,15 +144,14 @@ func queryPin(ctx context.Context, host string, ip netip.Addr) int64 {
 	if err != nil {
 		return 0
 	}
-	ttl := pinTTL(buf[:n], data, ip)
+	ttl := pinTTL(buf[:n], data, ip, rules...)
 	if ttl == 0 {
 		return 0
 	}
 	return time.Now().Add(time.Duration(ttl) * time.Second).UnixMilli()
 }
 
-// Only validated ASCII hosts reach the local DNS client. Require one
-// IN answer for the original name. Do not follow CNAME or pointer chains.
+// Only validated ASCII hosts reach the local DNS client.
 func pinQuestion(host string, ip netip.Addr) []byte {
 	q := []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}
 	for _, part := range strings.Split(host, ".") {
@@ -163,23 +164,97 @@ func pinQuestion(host string, ip netip.Addr) []byte {
 	}
 	return append(q, 0, 0, typ, 0, 1)
 }
-func pinTTL(reply, q []byte, ip netip.Addr) uint32 {
-	if len(q) < 17 || len(reply) < len(q) || !bytes.Equal(reply[:2], q[:2]) || reply[2]&0xfa != 0x80 || reply[3]&0x0f != 0 ||
-		binary.BigEndian.Uint16(reply[4:]) != 1 || binary.BigEndian.Uint16(reply[6:]) != 1 || !bytes.Equal(reply[12:len(q)], q[12:]) {
+
+// dnsName decodes backward DNS compression references with bounded work.
+func dnsName(msg []byte, pos int) (string, int) {
+	var name strings.Builder
+	next := -1
+	for hops := 0; hops < 128 && pos >= 12 && pos < len(msg); hops++ {
+		n := int(msg[pos])
+		pos++
+		if n == 0 {
+			if next < 0 {
+				next = pos
+			}
+			return strings.ToLower(name.String()), next
+		}
+		if n&192 == 192 && pos < len(msg) {
+			to := (n&63)<<8 | int(msg[pos])
+			if to >= pos-1 {
+				break
+			}
+			if next < 0 {
+				next = pos + 1
+			}
+			pos = to
+			continue
+		}
+		if n > 63 || pos+n > len(msg) || name.Len()+n > 253 || bytes.IndexByte(msg[pos:pos+n], '.') >= 0 {
+			break
+		}
+		if name.Len() > 0 {
+			name.WriteByte('.')
+		}
+		name.Write(msg[pos : pos+n])
+		pos += n
+	}
+	return "", -1
+}
+
+// Only the configured address can be granted. Follow an ordered CNAME
+// chain within this response, never issue a second lookup for an alias.
+func pinTTL(reply, q []byte, ip netip.Addr, rules ...string) uint32 {
+	if len(q) < 17 || len(reply) < len(q) || !bytes.Equal(reply[:2], q[:2]) || reply[2]&0xfa != 0x80 || reply[3]&15 != 0 || binary.BigEndian.Uint16(reply[4:]) != 1 || !bytes.Equal(reply[12:len(q)], q[12:]) {
 		return 0
 	}
-	answer := reply[len(q):]
-	name := q[12 : len(q)-4]
-	if bytes.HasPrefix(answer, []byte{192, 12}) {
-		answer = answer[2:]
-	} else if bytes.HasPrefix(answer, name) {
-		answer = answer[len(name):]
-	} else {
+	count := int(binary.BigEndian.Uint16(reply[6:]))
+	if count < 1 || count > 64 {
 		return 0
 	}
-	size := ip.BitLen() / 8
-	if len(answer) < 10+size || !bytes.Equal(answer[:4], q[len(q)-4:]) || int(binary.BigEndian.Uint16(answer[8:])) != size || !bytes.Equal(answer[10:10+size], ip.AsSlice()) {
+	want, _ := dnsName(q, 12)
+	seen := map[string]bool{want: true}
+	ttl := uint32(120)
+	pos := len(q)
+	found, addresses := false, false
+	for i := 0; i < count; i++ {
+		owner, off := dnsName(reply, pos)
+		if off < 0 || off+10 > len(reply) || owner != want || binary.BigEndian.Uint16(reply[off+2:]) != 1 {
+			return 0
+		}
+		kind := binary.BigEndian.Uint16(reply[off:])
+		ttl = min(ttl, binary.BigEndian.Uint32(reply[off+4:]))
+		start := off + 10
+		pos = start + int(binary.BigEndian.Uint16(reply[off+8:]))
+		if pos > len(reply) {
+			return 0
+		}
+		if kind == 5 {
+			alias, end := dnsName(reply, start)
+			if addresses || end != pos || !validHost(alias) || seen[alias] || len(seen) > 8 {
+				return 0
+			}
+			for _, rule := range rules {
+				if strings.HasPrefix(rule, "!") && matchesDomain(alias, rule[1:]) {
+					return 0
+				}
+			}
+			want = alias
+			seen[alias] = true
+			continue
+		}
+		if kind != binary.BigEndian.Uint16(q[len(q)-4:]) || pos-start != ip.BitLen()/8 {
+			return 0
+		}
+		addresses = true
+		found = found || bytes.Equal(reply[start:pos], ip.AsSlice())
+	}
+	if !found {
 		return 0
 	}
-	return min(120, binary.BigEndian.Uint32(answer[4:8]))
+	return ttl
+}
+
+func matchesDomain(host, rule string) bool {
+	kind, v, _ := strings.Cut(rule, ":")
+	return kind == "wildcard" && strings.HasSuffix(host, v[1:]) || kind == "suffix" && (host == v || strings.HasSuffix(host, "."+v)) || kind == "exact" && host == v || kind == "keyword" && strings.Contains(host, v)
 }
