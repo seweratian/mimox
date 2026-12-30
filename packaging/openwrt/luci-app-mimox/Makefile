@@ -7,8 +7,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-mimox
-PKG_VERSION:=3.0.0
-PKG_RELEASE:=3
+PKG_VERSION:=3.1.1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=MimoX maintainers
 
@@ -34,6 +34,9 @@ define Package/luci-app-mimox/install
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-menu.json $(1)/usr/share/luci/menu.d/luci-app-mimox.json
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-status.js $(1)/www/luci-static/resources/view/mimox/status.js
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-common.js $(1)/www/luci-static/resources/view/mimox/common.js
+	$(INSTALL_DATA) $(CURDIR)/../files/luci-qr.js $(1)/www/luci-static/resources/view/mimox/qr.js
+	$(INSTALL_DATA) $(CURDIR)/../files/luci-formats.js $(1)/www/luci-static/resources/view/mimox/formats.js
+	$(INSTALL_DATA) $(CURDIR)/../files/luci-workspace.js $(1)/www/luci-static/resources/view/mimox/workspace.js
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-panel.js $(1)/www/luci-static/resources/view/mimox/panel.js
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-globe.js $(1)/www/luci-static/resources/view/mimox/globe.js
 	$(INSTALL_DATA) $(CURDIR)/../files/luci-earth.js $(1)/www/luci-static/resources/view/mimox/earth.js

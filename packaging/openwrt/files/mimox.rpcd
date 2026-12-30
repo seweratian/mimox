@@ -156,7 +156,11 @@ case "$1" in
 list)
 	cat <<-'EOF'
 	{
+		"gateway_features": {},
 		"inspect": {},
+		"udp_health": {},
+		"watch": { "instance": "str", "after": "str" },
+		"additions": { "id": "str", "epoch": "str" },
 		"profiles": {},
 		"proxies": {},
 		"traffic": {},
@@ -177,6 +181,69 @@ list)
 		"place": { "node": "str", "country": "str", "city": "str", "lat": "str", "lon": "str", "epoch": "str" },
 		"locate": { "profile": "str", "node": "str", "refresh": false, "epoch": "str" },
 		"try_xray": { "profile": "str", "node": "str", "epoch": "str" },
+		"dns_settings": { "epoch": "str" },
+		"connections": { "epoch": "str" },
+		"logs": { "epoch": "str" },
+		"runtime_rules": { "epoch": "str" },
+		"providers": { "epoch": "str" },
+		"traffic_days": { "epoch": "str" },
+		"versions": { "epoch": "str" },
+		"geo_status": { "epoch": "str" },
+		"rules": { "epoch": "str" },
+		"preview": { "id": "str", "epoch": "str" },
+		"dns_query": { "body": "str", "epoch": "str" },
+		"import_content": { "body": "str", "epoch": "str" },
+		"library_preview": { "body": "str", "epoch": "str" },
+		"library_import": { "body": "str", "epoch": "str" },
+		"library_node": { "body": "str", "epoch": "str" },
+		"profile_update": { "body": "str", "epoch": "str" },
+		"node_update": { "body": "str", "epoch": "str" },
+		"rule_save": { "body": "str", "epoch": "str" },
+		"rule_delete": { "body": "str", "epoch": "str" },
+		"override_save": { "body": "str", "epoch": "str" },
+		"override_test": { "body": "str", "epoch": "str" },
+		"override_delete": { "body": "str", "epoch": "str" },
+		"update_check": { "body": "str", "epoch": "str" },
+		"geo_update": { "body": "str", "epoch": "str" },
+		"provider_update": { "body": "str", "epoch": "str" },
+		"library_pick": { "body": "str", "epoch": "str" },
+		"borrow_set": { "body": "str", "epoch": "str" },
+		"addition_add": { "body": "str", "epoch": "str" },
+		"addition_delete": { "body": "str", "epoch": "str" },
+		"profile_delete": { "id": "str", "epoch": "str" },
+		"node_delete": { "id": "str", "epoch": "str" },
+		"node_cleanup": { "id": "str", "epoch": "str" },
+		"mode": { "mode": "str", "epoch": "str" },
+		"close_connection": { "epoch": "str" },
+		"override_content": { "body": "str", "epoch": "str" },
+		"profile_yaml": { "body": "str", "epoch": "str" },
+		"yaml_save": { "body": "str", "epoch": "str" },
+		"node_detail": { "body": "str", "epoch": "str" },
+		"node_export": { "body": "str", "epoch": "str" },
+		"dav_test": { "body": "str", "epoch": "str" },
+		"dav_list": { "body": "str", "epoch": "str" },
+		"dav_upload": { "body": "str", "epoch": "str" },
+		"dav_restore": { "body": "str", "epoch": "str" },
+		"rule_order": { "body": "str", "epoch": "str" },
+		"library_order": { "body": "str", "epoch": "str" },
+		"memory": { "epoch": "str" },
+		"dns_guard": { "epoch": "str" },
+		"hello": { "epoch": "str" },
+		"raw_preview": { "id": "str", "epoch": "str" },
+		"diagnostics": { "epoch": "str" },
+		"locations": { "epoch": "str" },
+		"provider_copy": { "body": "str", "epoch": "str" },
+		"exit_pick": { "body": "str", "epoch": "str" },
+		"unpick": { "id": "str", "epoch": "str" },
+		"relay_preview": { "body": "str", "epoch": "str" },
+		"relay_save": { "body": "str", "epoch": "str" },
+		"library_ensure": { "body": "str", "epoch": "str" },
+		"dns_probe": { "id": "str", "epoch": "str" },
+		"close_one": { "connection": "str", "epoch": "str" },
+		"profile_source": { "body": "str", "epoch": "str" },
+		"raw_full": { "id": "str", "epoch": "str" },
+		"unpin": { "id": "str", "group": "str", "epoch": "str" },
+		"select_path": { "id": "str", "group": "str", "member": "str", "epoch": "str" },
 		"settings": {},
 		"settings_set": { "patch": "str" },
 		"backup_prepare": {},
@@ -199,6 +266,18 @@ call)
 	[ -z "$epoch" ] || is_epoch "$epoch" || fail "invalid catalog epoch"
 	case "$2" in
 	inspect) ctl session inspect --json ;;
+	udp_health) ctl panel udp-health ;;
+	watch)
+		json_get_var instance instance
+		json_get_var after after
+		is_epoch "$after" && is_name "$instance" || fail "invalid cursor"
+		ctl panel watch "$instance" "$after"
+		;;
+	additions)
+		json_get_var id id
+		is_id "$id" || fail "invalid profile"
+		ctl panel additions "$id"
+		;;
 	profiles) ctl profile list ;;
 	proxies) ctl session proxies ;;
 	traffic) ctl session traffic --json ;;
@@ -227,6 +306,40 @@ call)
 		json_get_var profile profile
 		is_id "$profile" || fail "invalid profile id"
 		ctl profile groups "$profile"
+		;;
+	gateway_features)
+		json_init
+		json_add_object result
+		feature() {
+			local flag=0
+			"$@" >/dev/null 2>&1 && flag=1
+			json_add_boolean "$name" "$flag"
+		}
+		name=helper; feature test -x /usr/libexec/mimox/mimox-gateway
+		name=fw4; feature command -v fw4
+		name=nft; feature nft -j list tables
+		name=policy; feature ip -j rule show
+		name=tproxy; feature test -d /sys/module/nft_tproxy
+		name=tun; feature test -c /dev/net/tun
+		chain_has() { nft list chain inet fw4 "$1" 2>/dev/null | grep -q "$2"; }
+		name=forward; feature chain_has forward 'MimoX LAN to TUN'
+		name=input; feature chain_has input 'MimoX TUN local TCP'
+		engine="$(uci -q get mimox.main.mihomo_bin)"
+		engine="${engine:-/usr/bin/mihomo}"
+		launch_ready() {
+			local launcher=/usr/libexec/mimox/mimox-netexec
+			[ "$engine" = /usr/bin/mihomo ] && [ ! -L "$engine" ] && [ -x "$engine" ] &&
+				[ -x "$launcher" ] && [ ! -L "$launcher" ] &&
+				command -v getcap && command -v setcap
+		}
+		tun_ready() {
+			launch_ready &&
+				[ "$(ls -l /dev/net/tun | awk '{print $4 ":" $1}')" = mimox:crw-rw---- ]
+		}
+		name=tunEngine; feature tun_ready
+		name=tpEngine; feature launch_ready
+		json_close_object
+		json_dump
 		;;
 	delay)
 		json_get_var profile profile
@@ -320,6 +433,262 @@ call)
 		json_get_var node node
 		is_id "$profile" && is_id "$node" || fail "invalid profile or node id"
 		ctl node try-xray "$profile" "$node"
+		;;
+	dns_settings)
+		ctl panel dns-settings
+		;;
+	connections)
+		ctl session connections --json
+		;;
+	logs)
+		ctl panel logs
+		;;
+	runtime_rules)
+		ctl panel runtime-rules
+		;;
+	providers)
+		ctl panel providers
+		;;
+	traffic_days)
+		ctl panel traffic-days
+		;;
+	versions)
+		ctl panel versions
+		;;
+	geo_status)
+		ctl panel geo-status
+		;;
+	rules)
+		ctl panel rules
+		;;
+	preview)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl compile preview "$id"
+		;;
+	dns_query)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel dns-query
+		;;
+	import_content)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel import-content
+		;;
+	library_preview)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel library-preview
+		;;
+	library_import)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel library-import
+		;;
+	library_node)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel library-node
+		;;
+	profile_update)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel profile-update
+		;;
+	node_update)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel node-update
+		;;
+	rule_save)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel rule-save
+		;;
+	rule_delete)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel rule-delete
+		;;
+	override_save)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel override-save
+		;;
+	override_test)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel override-test
+		;;
+	override_delete)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel override-delete
+		;;
+	update_check)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel update-check
+		;;
+	geo_update)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel geo-update
+		;;
+	provider_update)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel provider-update
+		;;
+	library_pick)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel library-pick
+		;;
+	borrow_set)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel borrow-set
+		;;
+	addition_add)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel addition-add
+		;;
+	addition_delete)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel addition-delete
+		;;
+	profile_delete)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl profile delete "$id"
+		;;
+	node_delete)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl node delete "$id"
+		;;
+	node_cleanup)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl node cleanup "$id"
+		;;
+	mode)
+		json_get_var mode mode
+		case "$mode" in rule|global|direct) ;; *) fail "invalid mode" ;; esac
+		ctl session mode "$mode"
+		;;
+	close_connection)
+		ctl session close-connection --all
+		;;
+	override_content)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel override-content
+		;;
+	profile_yaml)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel profile-yaml
+		;;
+	yaml_save)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel yaml-save
+		;;
+	node_detail)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel node-detail
+		;;
+	node_export)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel node-export
+		;;
+	dav_test)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel dav-test
+		;;
+	dav_list)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel dav-list
+		;;
+	dav_upload)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel dav-upload
+		;;
+	dav_restore)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel dav-restore
+		;;
+	rule_order)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel rule-order
+		;;
+	library_order)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel library-order
+		;;
+	memory)
+		ctl panel memory
+		;;
+	dns_guard)
+		ctl panel dns-guard
+		;;
+	hello)
+		ctl panel hello
+		;;
+	raw_preview)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl panel raw-preview "$id"
+		;;
+	diagnostics)
+		ctl panel diagnostics
+		;;
+	locations)
+		ctl panel locations
+		;;
+	provider_copy)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel provider-copy
+		;;
+	exit_pick)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel exit-pick
+		;;
+	unpick)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl panel unpick "$id"
+		;;
+	relay_preview)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel relay-preview
+		;;
+	relay_save)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel relay-save
+		;;
+	library_ensure)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel library-ensure
+		;;
+	dns_probe)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl panel dns-probe "$id"
+		;;
+	close_one)
+		json_get_var connection connection
+		is_name "$connection" || fail "invalid connection"
+		[ "$connection" != --all ] || fail "invalid connection"
+		ctl panel close-one "$connection"
+		;;
+	profile_source)
+		json_get_var body body
+		printf '%s' "$body" | ctl panel profile-source
+		;;
+	raw_full)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		ctl panel raw-full "$id"
+		;;
+	unpin)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		json_get_var group group
+		is_name "$group" || fail "invalid group"
+		ctl panel unpin "$id" "$group"
+		;;
+	select_path)
+		json_get_var id id
+		is_id "$id" || fail "invalid id"
+		json_get_var group group
+		is_name "$group" || fail "invalid group"
+		json_get_var member member
+		is_name "$member" || fail "invalid member"
+		ctl panel select-path "$id" "$group" "$member"
 		;;
 	settings) ctl settings get ;;
 	settings_set)
