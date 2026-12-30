@@ -3,6 +3,11 @@
 
 // Shared by the compact LuCI view and the full-screen panel.
 var en = {
+	'独立调度 · UDP IPv6': "Separate steering · UDP IPv6",
+	'独立调度 · UDP IPv4': "Separate steering · UDP IPv4",
+	'独立调度 · TCP IPv6': "Separate steering · TCP IPv6",
+	'独立调度 · TCP IPv4': "Separate steering · TCP IPv4",
+	'先建默认 eBPF 组，再按协议和地址族添加独立组。共用默认组的周期，最多 4 组、8 个不同节点。每个协议和地址族只可指定一次。独立组不改写普通分流规则。': "Create the default eBPF group first, then add a separate group per protocol and address family. They share its interval. Up to 4 groups and 8 different nodes, one group per protocol and family. Separate groups leave ordinary rules unchanged.",
 	'内核套接字交付已启用': "Native socket assignment enabled",
 	'调度租约已过期，正在等待重新验证': "Lease expired. Waiting for revalidation.",
 	'调度租约有效至': "Lease valid until",
