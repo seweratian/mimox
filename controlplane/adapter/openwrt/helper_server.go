@@ -162,7 +162,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 		if s.link == nil {
 			sp := req.Spec
 			s.link, err = flow.BindScope(indices, sp.Processes, flow.Scope{
-				Native: sp.Native, LAN: sp.LanSubnets, Bypass: sp.BypassClients,
+				Pins: pinAddresses(sp), Native: sp.Native, LAN: sp.LanSubnets, Bypass: sp.BypassClients,
 				Exclude:   slices.Concat(bypassV4, bypassV6, sp.ExcludeSubnets),
 				BypassMAC: sp.BypassMAC, OnlyMAC: sp.OnlyMAC, BypassTCP: sp.BypassTCP, OnlyTCP: sp.OnlyTCP, BypassUDP: sp.BypassUDP, OnlyUDP: sp.OnlyUDP})
 			if err == nil {
@@ -170,7 +170,14 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 			}
 		}
 		if err == nil {
-			err = s.link.Update(*req.Schedule)
+			schedule := *req.Schedule
+			// Unprivileged publications cannot authorize denied or ambiguous pins.
+			for i, ok := range permittedPins(req.Spec) {
+				if !ok {
+					schedule.Pins[i] = 0
+				}
+			}
+			err = s.link.Update(schedule)
 		}
 		if err != nil {
 			if s.link != nil {

@@ -50,15 +50,17 @@ type GatewaySpec struct {
 	RedirectPort int  `json:"redirectPort"`
 	DNSPort      int  `json:"dnsPort"`
 	// Optional LAN capture. TUN and transparent sockets are exclusive.
-	Tun        bool     `json:"tun,omitempty"`
-	Native     bool     `json:"native,omitempty"`
-	Interfaces []string `json:"interfaces,omitempty"`
-	Processes  []string `json:"processes,omitempty"`
-	Flow       bool     `json:"flow,omitempty"`
-	TProxyTCP  bool     `json:"tproxyTCP,omitempty"`
-	OnlyUDP    []int    `json:"onlyUDP,omitempty"`
-	BypassUDP  []int    `json:"bypassUDP,omitempty"`
-	TProxyPort int      `json:"tproxyPort"`
+	Tun         bool     `json:"tun,omitempty"`
+	DomainPins  []string `json:"domainPins,omitempty"`
+	DomainRules []string `json:"domainRules,omitempty"`
+	Native      bool     `json:"native,omitempty"`
+	Interfaces  []string `json:"interfaces,omitempty"`
+	Processes   []string `json:"processes,omitempty"`
+	Flow        bool     `json:"flow,omitempty"`
+	TProxyTCP   bool     `json:"tproxyTCP,omitempty"`
+	OnlyUDP     []int    `json:"onlyUDP,omitempty"`
+	BypassUDP   []int    `json:"bypassUDP,omitempty"`
+	TProxyPort  int      `json:"tproxyPort"`
 	// RoutingMark is set on the engine's own sockets; marked traffic is
 	// never redirected, so the proxy cannot capture itself.
 	RoutingMark uint32 `json:"routingMark"`
@@ -76,6 +78,9 @@ func (s GatewaySpec) Normalize() (GatewaySpec, error) {
 	}
 	if s.TProxyPort != 0 && (!validPort(s.TProxyPort) || s.TProxyPort == s.RedirectPort || s.TProxyPort == s.DNSPort || s.Tun) {
 		return s, errors.New("TPROXY needs a distinct port and cannot be combined with TUN")
+	}
+	if err := validateDomains(s); err != nil {
+		return s, err
 	}
 	if s.Native && !s.Flow {
 		return s, errors.New("native steering requires TCX")

@@ -225,7 +225,7 @@ func TestFlowRequestGuards(t *testing.T) {
 		slot     uint8
 		reason   string
 	}{
-		{2, 20, 1, "version"}, {5, 121, 1, "invalid flow"}, {5, 0, 1, "invalid flow"}, {5, 20, 9, "invalid flow"}, {5, 20, 1, "stale flow"},
+		{2, 20, 1, "version"}, {6, 121, 1, "invalid flow"}, {6, 0, 1, "invalid flow"}, {6, 20, 9, "invalid flow"}, {6, 20, 1, "stale flow"},
 	} {
 		req := helperRequest{Version: tc.v, Spec: spec, Op: opApply, Deployment: strings.Repeat("e", 32), Schedule: &flow.Schedule{Lease: tc.lease, TCP: [128]uint8{tc.slot}}}
 		if r := server.answer(context.Background(), req); r.Kind != "invalid" || !strings.Contains(r.Error, tc.reason) {
@@ -243,14 +243,14 @@ func TestFlowScopeContract(t *testing.T) {
 	s.Flow = true
 	s.TProxyTCP = true
 	s.TProxyPort = 7893
-	if s.protocol() != 5 {
+	if s.protocol() != 6 {
 		t.Fatal("changed plain flow protocol")
 	}
 	s.Interfaces = []string{"lan", "iot_2"}
 	s.Processes = []string{"fetch"}
 	s.Native = true
 	n, err := s.Normalize()
-	if err != nil || n.protocol() != 5 {
+	if err != nil || n.protocol() != 6 {
 		t.Fatalf("typed scope: %v", err)
 	}
 	rules := render(n)

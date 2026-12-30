@@ -11,6 +11,8 @@ func init() {
 		flags.StringVar(&g.onlyMAC, "gateway-only-mac", "", "limit capture to these client MAC addresses")
 		flags.StringVar(&g.onlyTCP, "gateway-only-tcp", "", "limit forwarded TCP capture to these destination ports")
 		flags.StringVar(&g.bypassTCP, "gateway-bypass-tcp", "", "exclude these forwarded destination TCP ports")
+		flags.StringVar(&g.pins, "gateway-pins", "", "approved DNS host and dedicated address pairs")
+		flags.StringVar(&g.matchers, "gateway-matchers", "", "domain pin filters")
 		flags.StringVar(&g.interfaces, "gateway-interfaces", "", "netifd logical interface names")
 		flags.StringVar(&g.processes, "gateway-processes", "", "router socket creator names")
 		flags.BoolVar(&g.native, "gateway-native", false, "enable TCX socket delivery")

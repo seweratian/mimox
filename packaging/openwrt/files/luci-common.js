@@ -142,6 +142,20 @@ function can(method) {
 // the tables in step with the Chinese texts in use.
 var en = {
 	'加入调度接口': "Add to steering",
+	'域名与专用地址': "Domain and dedicated address",
+	'域名旁路条件': "DNS bypass filters",
+	'精确域名': "Exact host",
+	'域名后缀匹配': "Domain suffix",
+	'名称包含': "Contains",
+	'禁止旁路': "Never bypass",
+	'允许旁路': "Allow bypass",
+	'加入绑定': "Add binding",
+	'添加旁路条件': "Add filter",
+	'专用 IPv4 或 IPv6': "Dedicated IPv4 or IPv6",
+	'输入域名': "Enter host name",
+	'仅用于独占地址，同一地址的全部流量均可能直连。按路由器本地 DNS 校验，排除优先。禁止填写共享 CDN 或 Fake-IP。': "Dedicated addresses only. All traffic to a verified IP may go direct. Local router DNS is required. Exclusions win. Never use shared CDNs or fake IPs.",
+	'请检查域名和专用地址': "Check the host and dedicated IP address",
+
 	'加入设备': "Add device",
 	'添加进程策略': "Add process policy",
 	'可多选，留空按全部健康节点分流': "Select multiple slots or leave blank for all healthy nodes",
@@ -2049,7 +2063,11 @@ function deviceSettings() {
 								value = Array.from(new Set(value.split(/[\s,]+/).filter(Boolean)));
 								if (value.length > (/(tcp|udp)$/.test(key) ? 256 : 64)) throw new Error(tr('条目过多'));
 								value = value.map(function(v) {
-									if(key==='interfaces'||key==='processes'){
+									if(key==='pins'||key==='matchers'){
+                                        if(value.length>32||!(key==='pins'?validPin(v):validMatcher(v)))throw Error(tr('请检查域名和专用地址'));
+                                        return v;
+                                    }
+                                    if(key==='interfaces'||key==='processes'){
                                         if(value.length>(key==='interfaces'?8:16)||!(key==='interfaces'?/^@?[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$/:/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}(=[1-8]{1,8})?$/).test(v)||(v.includes('=')&&new Set(v.split('=')[1]).size!==v.split('=')[1].length)||['lo','loopback','mihomo','xray','mimoxd','mimox-gateway','mx-tun'].includes(v.replace(/^@/,'').split('=')[0])||value.filter(function(y){return y.replace(/^@/,'').split('=')[0]===v.replace(/^@/,'').split('=')[0];}).length>1)throw Error(tr('请检查接口或进程名'));
                                         return v;
                                     }
@@ -2091,7 +2109,7 @@ function deviceSettings() {
 					[ 'dns_port','DNS 端口（0 关闭）','number' ], [ 'redirect_port','重定向端口','number' ], [ 'mark','路由标记','text' ] ]);
 				var advanced = section('gateway', [
 					[ 'tproxy_port','TPROXY 监听端口','number',null,'0' ], [ 'tproxy_tcp','TCP 也使用 TPROXY' ], [ 'flow','启用 eBPF 逐连接调度' ],
-                    ['interfaces','按逻辑接口调度','list'],['processes','本机进程名','list'],['native','启用内核套接字交付'],
+                    ['interfaces','按逻辑接口调度','list'],['processes','本机进程名','list'],['native','启用内核套接字交付'],['pins','域名与专用地址','list'],['matchers','域名旁路条件','list'],
 					[ 'tun','局域网 TUN 接管' ], [ 'stack','TUN 协议栈','choice',[ ['system','system'],['mixed','mixed'],['gvisor','gVisor'] ],'system' ],
 					[ 'mtu','MTU','number',null,'1500' ]
 				]);
@@ -2116,12 +2134,48 @@ function deviceSettings() {
                     fields.processes.value=list.join('\n');
                     appName.value='';slotChecks.forEach(function(c){c.checked=false;});
                 })]);
+                function hostOK(s){
+                    return s.length<=253 && s.includes('.')&&!/^[\d.]+$/.test(s)&&s.split('.').every(function(v){return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(v);});
+                }
+                function validPin(s){
+                    var a=s.split('='),ip=a[1];
+                    if(a.length!==2||!hostOK(a[0])||!ip)return false;
+                    if(ip.includes(':')){
+                        try{return /^[a-f0-9:]+$/i.test(ip)&&!!new URL('http://['+ip+']/').hostname;}catch(e){return false;}
+                    }
+                    return ip.split('.').length===4&&ip.split('.').every(function(n){return /^(0|[1-9]\d{0,2})$/.test(n)&&+n<=255;});
+                }
+                function validMatcher(s){
+                    var parts=s.replace(/^!/,'').split(':');
+                    return parts.length===2&&['exact','suffix','keyword'].includes(parts[0])&&hostOK((parts[0]==='keyword'?'k.':'')+parts[1]);
+                }
+                var host=input('text','输入域名'),address=input('text','专用 IPv4 或 IPv6'),pattern=input('text','匹配内容');
+                var mode=selectOf([['exact','精确域名'],['suffix','域名后缀匹配'],['keyword','名称包含']],'exact');
+                var action=selectOf([['','允许旁路'],['!','禁止旁路']],'');
+                var warning=text('p','mx-hint','仅用于独占地址，同一地址的全部流量均可能直连。按路由器本地 DNS 校验，排除优先。禁止填写共享 CDN 或 Fake-IP。');
+                function addRule(key,val,ok,ctrl){
+                    ctrl.setCustomValidity(ok?'':tr('请检查域名和专用地址'));
+                    if(!ok){ctrl.reportValidity();return;}
+                    var lines=fields[key].value.split(/[\s,]+/).filter(Boolean);
+                    if(!lines.includes(val))lines.push(val);
+                    fields[key].value=lines.join('\n');
+                    ctrl.value='';
+                }
+                address.oninput=pattern.oninput=function(){this.setCustomValidity('');};
+                var domainBox=E('div',{'class':'mx-fields'},[warning,row([host,address,button('加入绑定',function(){
+                    var val=host.value.trim().toLowerCase()+'='+address.value.trim();
+                    addRule('pins',val,validPin(val),address);
+                })]),row([action,mode,pattern,button('添加旁路条件',function(){
+                    var val=action.value+mode.value+':'+pattern.value.trim().toLowerCase();
+                    addRule('matchers',val,validMatcher(val),pattern);
+                })])]);
+                advanced.appendChild(domainBox);
                 advanced.appendChild(policies);
                 advanced.appendChild(flowHelp);advanced.appendChild(nativeHelp);
                 function flowFields(){
                     var active=fields.flow.checked&&fields.tproxy_tcp.checked;
-                    ['interfaces','processes','native'].forEach(function(key){show(fields[key].parentNode,active);});
-                    show(policies,active);show(flowHelp,active);show(nativeHelp,active&&fields.native.checked);
+                    ['interfaces','processes','native','pins','matchers'].forEach(function(key){show(fields[key].parentNode,active);});
+                    show(domainBox,active);show(policies,active);show(flowHelp,active);show(nativeHelp,active&&fields.native.checked);
                 }
                 fields.flow.onchange=flowFields;fields.native.onchange=flowFields;
                 function choose(index,update) {

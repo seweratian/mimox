@@ -33,7 +33,7 @@ gateway_args() {
         procd_append_param command --gateway-flow
         config_get_bool value gateway native 0
         [ "$value" = 1 ] && procd_append_param command --gateway-native
-        for option in interfaces processes; do
+        for option in interfaces processes pins matchers; do
             csv=''
             config_list_foreach gateway "$option" append_csv
             [ -z "$csv" ] || procd_append_param command "--gateway-$option" "$csv"

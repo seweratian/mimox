@@ -110,8 +110,12 @@ func render(spec GatewaySpec) string {
 			line(1, "chain clear_hint {")
 			line(2, "type filter hook prerouting priority -97; policy accept;")
 			line(2, "meta priority 4d58:1-4d58:8 meta priority set 0")
+			if len(spec.DomainPins) > 0 {
+				line(2, "meta priority 4d5b:1 meta priority set 0")
+			}
 			if spec.Native {
 				line(2, "meta priority 4d5a:1-4d5a:8 meta priority set 0")
+				line(2, "meta priority 4d5c:1-4d5c:8 meta priority set 0")
 			}
 			line(1, "}")
 		}
@@ -142,6 +146,10 @@ func render(spec GatewaySpec) string {
 			line(1, "chain deliver_apps {")
 			if spec.Native {
 				line(2, "iifname \"lo\" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 accept")
+				line(2, "meta priority 4d5c:1-4d5c:8 meta l4proto tcp ct state established accept")
+				for i := 1; i <= 8; i++ {
+					line(2, "meta priority 4d5c:%d meta priority set 4d58:%d", i, i)
+				}
 			}
 			for _, family := range []string{"ip", "ip6"} {
 				if family == "ip" && !spec.IPv4 || family == "ip6" && !spec.IPv6 {
@@ -155,6 +163,13 @@ func render(spec GatewaySpec) string {
 					line(2, "iifname \"lo\" meta mark 0x4d5801 meta l4proto { tcp, udp } meta priority 4d58:%d tproxy %s to %s:%d accept", slot, family, addr, 19879+slot)
 				}
 				line(2, "iifname \"lo\" meta mark 0x4d5801 meta l4proto { tcp, udp } tproxy %s to :%d accept", family, spec.TProxyPort)
+			}
+			line(1, "}")
+		}
+		if spec.Native {
+			line(1, "chain retry_slot {")
+			for i := 1; i <= 8; i++ {
+				line(2, "meta priority 4d5c:%d meta priority set 4d58:%d return", i, i)
 			}
 			line(1, "}")
 		}
@@ -175,8 +190,33 @@ func render(spec GatewaySpec) string {
 		filter("udp", spec.OnlyUDP, "!= ")
 		filter("tcp", spec.BypassTCP, "")
 		filter("tcp", spec.OnlyTCP, "!= ")
+		if len(spec.DomainPins) > 0 {
+			allowed := permittedPins(spec)
+			for i, addr := range pinAddresses(spec) {
+				if !allowed[i] {
+					continue
+				}
+				family, set := "ip", "lan_v4"
+				if netip.MustParseAddr(addr).Is6() {
+					if len(lan6) == 0 {
+						continue
+					}
+					family, set = "ip6", "lan_v6"
+				} else if len(lan4) == 0 {
+					continue
+				}
+				line(2, "meta priority 4d5b:1 %s saddr @%s %s daddr %s meta l4proto { tcp, udp } th dport != 53 return", family, set, family, addr)
+			}
+		}
 		// Do not scan the UDP slot list for a TCP socket already assigned by TCX.
 		if spec.Flow && spec.Native {
+			if len(lan4) > 0 {
+				line(2, "meta priority 4d5c:1-4d5c:8 ip saddr @lan_v4 meta l4proto tcp ct state established meta mark set 0x4d5801 accept")
+			}
+			if len(lan6) > 0 {
+				line(2, "meta priority 4d5c:1-4d5c:8 ip6 saddr @lan_v6 meta l4proto tcp ct state established meta mark set 0x4d5801 accept")
+			}
+			line(2, "meta priority 4d5c:1-4d5c:8 jump retry_slot")
 			if len(lan4) > 0 {
 				line(2, "meta priority 4d5a:1-4d5a:8 ip saddr @lan_v4 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
 			}
