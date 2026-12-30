@@ -32,7 +32,7 @@ type controlPlane struct {
 // epoch is the host gate's current grant epoch, the one starts are issued under.
 func startControlPlane(dataDir string, bridge androidhost.HostBridge, epoch uint64) (_ *controlPlane, err error) {
 	ctx := context.Background()
-	home, err := daemon.Open(ctx, dataDir)
+	home, err := daemon.Open(ctx, dataDir, false)
 	if err != nil {
 		return nil, err
 	}

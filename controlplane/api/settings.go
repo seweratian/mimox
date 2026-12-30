@@ -51,10 +51,24 @@ type preferences struct {
 
 // OpenSettings loads settings.json or publishes the default preferences.
 func OpenSettings(dataDir string) (*Settings, error) {
+	return openSettings(dataDir, defaultProductSettings())
+}
+
+// OpenDesktopSettings is OpenSettings where mimox-svc runs the TUN: a new
+// installation starts with the faster stack and MTU. A saved document keeps
+// what it says, or did without saying: it does not tell a choice from an
+// old default.
+func OpenDesktopSettings(dataDir string) (*Settings, error) {
+	m := defaultProductSettings()
+	m.TunStack, m.TunMtu = "mixed", 9000
+	return openSettings(dataDir, m)
+}
+
+func openSettings(dataDir string, initial productSettings) (*Settings, error) {
 	s := &Settings{path: filepath.Join(dataDir, "settings.json")}
 	f, err := os.Open(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		p, err := newPreferences(defaultProductSettings())
+		p, err := newPreferences(initial)
 		if err != nil {
 			return nil, err
 		}
