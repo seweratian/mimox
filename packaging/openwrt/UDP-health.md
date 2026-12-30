@@ -138,18 +138,39 @@ close on release or process exit. New assignments stop on expiry. A publication 
 intervals plus ten seconds, capped at 120 seconds. The read API reports
 ValidUntil in Unix seconds. Packet checks use a monotonic clock.
 
-## Native TCP and DNS bypass
+## Observation cost under load
+
+For the current deployment the helper reads the receipt and checks the
+static firewall table. A Linux helper can reuse a parsed table for up to
+30 seconds when the kernel reports the same nftables generation as before
+and after the dump. A failed generation read falls back to nft. Identical
+live JSON can reuse the digest. The helper accepts no netlink input.
+Policy observations batch the two fixed ip-full queries per family, with
+separate commands on unsupported systems. Interface indices remain live.
+
+When child fd inspection requires privileges, the response contains only
+TCP LISTEN inodes for the authenticated UID held by same-UID direct
+children. The observer examines at most 8192 descriptors per child and
+returns at most 2048 listeners. Established connections and UDP sockets
+do not count toward the reply limit. Ownership still requires an inode
+match in the engine's TCP table.
+
+## Native TCP, UDP and DNS bypass
 
 Reserve 4d5c:1 through 4d5c:8 for cached TCP handoffs. Only cache a
 successful SYN assignment. The nftables established check gates reuse.
-UDP still requires per-packet delivery. Reserve 4d5b:1 for direct traffic.
+Native UDP builds a listener tuple from the client endpoint. Every
+datagram still needs routing validation for LAN traffic and socket
+delivery. An assigned packet skips the TCP retry and DNS pin rules. Reserve 4d5b:1 for direct traffic.
 
 Configure up to 32 dedicated host=address pins and 32 exact:, suffix:
-keyword: or wildcard:*.example.org matchers, optionally prefixed with ! for exclusion. Exclusions
+keyword:, wildcard:*.example.org or glob:edge-??.cdn*.example.org matchers, optionally prefixed with ! for exclusion. Exclusions
 win. Use only addresses dedicated to the allowed service. All names on
 a permitted address share its forwarding decision. The daemon checks
 the local DNS answer before publishing a short-lived permission. A wildcard
-requires at least one subdomain. Multiple addresses and up to eight ordered
+requires at least one subdomain. In a glob each ? matches one character
+and * matches zero or more characters within a single label.
+Multiple addresses and up to eight connected, possibly reordered
 CNAMEs in one reply are accepted, but only an exact preconfigured address
 is eligible. A denied alias invalidates the chain. Use the lowest TTL
 across the answer set, capped at 120 seconds. The LRU holds a pin index,

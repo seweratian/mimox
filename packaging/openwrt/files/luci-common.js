@@ -2149,12 +2149,13 @@ function deviceSettings() {
                 }
                 function validMatcher(s){
                     var parts=s.replace(/^!/,'').split(':');
+                    if(parts.length===2&&parts[0]==='glob')return hostOK(parts[1].replace(/[?*]/g,'a'));
                     if(parts.length===2&&parts[0]==='wildcard')return parts[1].startsWith('*.')&&hostOK(parts[1].slice(2));
                     return parts.length===2&&['exact','suffix','keyword'].includes(parts[0])&&hostOK((parts[0]==='keyword'?'k.':'')+parts[1]);
                 }
                 var host=input('text','输入域名'),address=input('text','专用 IPv4 或 IPv6'),pattern=input('text','匹配内容');
-                var mode=selectOf([['exact','精确域名'],['suffix','域名后缀匹配'],['keyword','名称包含'],['wildcard','子域名通配符']],'exact');
-                mode.addEventListener('change',function(){pattern.placeholder=mode.value==='wildcard'?'*.example.com':tr('匹配内容');});
+                var mode=selectOf([['exact','精确域名'],['suffix','域名后缀匹配'],['keyword','名称包含'],['wildcard','子域名通配符'],['glob','逐段通配（* 多字符，? 单字符）']],'exact');
+                mode.addEventListener('change',function(){pattern.placeholder=mode.value==='wildcard'?'*.example.com':mode.value==='glob'?'edge-??.cdn*.example.com':tr('匹配内容');});
                 var action=selectOf([['','允许旁路'],['!','禁止旁路']],'');
                 var warning=text('p','mx-hint','仅用于独占地址，同一地址的全部流量均可能直连。按路由器本地 DNS 校验，排除优先。禁止填写共享 CDN 或 Fake-IP。');
                 function addRule(key,val,ok,ctrl){

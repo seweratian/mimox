@@ -80,6 +80,22 @@ func TestWildcardAliasAndAddressSet(t *testing.T) {
 			t.Fatal(n)
 		}
 	}
+	back := append([]byte{}, data[:len(q)]...)
+	for _, n := range []byte{4, 3} {
+		back = append(back, 4, 'e', 'd', 'g', 'e', 192, 14, 0, 1, 0, 1, 0, 0, 0, 35, 0, 4, 198, 51, 100, n)
+	}
+	back = append(back, data[len(q):alias+7]...)
+	if pinTTL(back, q, ip) != 17 || pinTTL(back, q, ip, "!glob:e?g*.lab.test") != 0 {
+		t.Fatal("unordered response")
+	}
+	back[len(q)+1] = 'x'
+	if pinTTL(back, q, ip) != 0 {
+		t.Fatal("multiple owners")
+	}
+	spec.DomainRules = []string{"glob:*.la?.test", "!glob:d*y.lab.test"}
+	if validateDomains(spec) != nil || permittedPins(spec) != [32]bool{true} || matchesDomain("a.b.lab.test", spec.DomainRules[0]) {
+		t.Fatal("label scope")
+	}
 	data[alias+6] = byte(alias)
 	if pinTTL(data, q, ip) != 0 {
 		t.Fatal("compression loop")

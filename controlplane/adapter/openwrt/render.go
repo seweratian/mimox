@@ -190,26 +190,14 @@ func render(spec GatewaySpec) string {
 		filter("udp", spec.OnlyUDP, "!= ")
 		filter("tcp", spec.BypassTCP, "")
 		filter("tcp", spec.OnlyTCP, "!= ")
-		if len(spec.DomainPins) > 0 {
-			allowed := permittedPins(spec)
-			for i, addr := range pinAddresses(spec) {
-				if !allowed[i] {
-					continue
-				}
-				family, set := "ip", "lan_v4"
-				if netip.MustParseAddr(addr).Is6() {
-					if len(lan6) == 0 {
-						continue
-					}
-					family, set = "ip6", "lan_v6"
-				} else if len(lan4) == 0 {
-					continue
-				}
-				line(2, "meta priority 4d5b:1 %s saddr @%s %s daddr %s meta l4proto { tcp, udp } th dport != 53 return", family, set, family, addr)
-			}
-		}
 		// Do not scan the UDP slot list for a TCP socket already assigned by TCX.
 		if spec.Flow && spec.Native {
+			if len(lan4) > 0 {
+				line(2, "meta priority 4d5a:1-4d5a:8 ip saddr @lan_v4 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
+			}
+			if len(lan6) > 0 {
+				line(2, "meta priority 4d5a:1-4d5a:8 ip6 saddr @lan_v6 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
+			}
 			if len(lan4) > 0 {
 				line(2, "meta priority 4d5c:1-4d5c:8 ip saddr @lan_v4 meta l4proto tcp ct state established meta mark set 0x4d5801 accept")
 			}
@@ -217,11 +205,34 @@ func render(spec GatewaySpec) string {
 				line(2, "meta priority 4d5c:1-4d5c:8 ip6 saddr @lan_v6 meta l4proto tcp ct state established meta mark set 0x4d5801 accept")
 			}
 			line(2, "meta priority 4d5c:1-4d5c:8 jump retry_slot")
-			if len(lan4) > 0 {
-				line(2, "meta priority 4d5a:1-4d5a:8 ip saddr @lan_v4 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
-			}
-			if len(lan6) > 0 {
-				line(2, "meta priority 4d5a:1-4d5a:8 ip6 saddr @lan_v6 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
+		}
+
+		if len(spec.DomainPins) > 0 {
+			allowed := permittedPins(spec)
+			addresses := pinAddresses(spec)
+			for _, family := range []string{"ip", "ip6"} {
+				v6 := family == "ip6"
+				if v6 && len(lan6) == 0 || !v6 && len(lan4) == 0 {
+					continue
+				}
+				set := "lan_v4"
+				if v6 {
+					set = "lan_v6"
+				}
+				var ips []string
+				for i, addr := range addresses {
+					if allowed[i] && netip.MustParseAddr(addr).Is6() == v6 {
+						ips = append(ips, addr)
+					}
+				}
+				if len(ips) == 0 {
+					continue
+				}
+				match := ips[0]
+				if len(ips) > 1 {
+					match = "{ " + strings.Join(ips, ", ") + " }"
+				}
+				line(2, "meta priority 4d5b:1 %s saddr @%s %s daddr %s meta l4proto { tcp, udp } th dport != 53 return", family, set, family, match)
 			}
 		}
 		for _, proto := range []string{"udp", "tcp"} {

@@ -99,7 +99,16 @@ static inline __attribute__((always_inline)) int forward(struct __sk_buff *skb, 
     struct bpf_sock_tuple t = {};
     int v6 = k->protocol >= 256;
     __u8 proto = k->protocol;
-    if (v6) {
+    // UDP needs the client endpoint only. Build the listener tuple directly.
+    if (proto == 17) {
+        if (v6) {
+            __builtin_memcpy(t.ipv6.saddr,k->addr,16);
+            t.ipv6.sport = (__u16)k->ports;
+        } else {
+            t.ipv4.saddr = k->addr[0];
+            t.ipv4.sport = (__u16)k->ports;
+        }
+    } else if (v6) {
         __builtin_memcpy(&t.ipv6, k->addr, 32);
         __builtin_memcpy(&t.ipv6.sport, &k->ports, 4);
     } else {

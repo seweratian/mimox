@@ -734,3 +734,32 @@ func TestCorruptReceiptIsNotTrusted(t *testing.T) {
 		t.Fatal("loaded with an untrusted receipt")
 	}
 }
+
+func TestSnapshotReadsLiveTable(t *testing.T) {
+	f := &fakeNft{present: true, comment: "old", rules: []string{"first"}}
+	a := &Adapter{runner: f, nft: "/usr/sbin/nft", snapshot: &tableSnapshot{}}
+	read := func() tableState {
+		state, err := a.inspect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	original := read()
+	f.handle--
+	if read() != original || len(f.calls) != 3 {
+		t.Fatal("identical dump needs one live read")
+	}
+	f.rules = []string{"changed"}
+	if read().digest == original.digest {
+		t.Fatal("missed rule drift")
+	}
+	f.comment = "foreign"
+	if read().comment != "foreign" {
+		t.Fatal("missed ownership change")
+	}
+	f.dropTable()
+	if read().present {
+		t.Fatal("missed deletion")
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -77,6 +78,7 @@ func (r *receipt) attribute(state tableState) ownership {
 // Adapter implements session.CaptureAdapter for the router gateway. The
 // session's "system proxy" resource is the gateway takeover on OpenWrt.
 type Adapter struct {
+	snapshot    *tableSnapshot
 	spec        GatewaySpec
 	ruleset     string
 	comment     string
@@ -388,8 +390,51 @@ func (a *Adapter) fact(requested bool, r *receipt, state tableState) session.Res
 	return fact
 }
 
-// inspect lists tables first so that an absent table is a fact, not an error.
+var readGeneration func() (uint32, bool)
+
+// A byte-identical live nft dump permits reusing its canonical digest.
+// Never cache the ownership decision, receipt, or any failed observation.
+type tableSnapshot struct {
+	generation uint32
+	checked    time.Time
+	raw        []byte
+	state      tableState
+}
+
 func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
+	// Only a static table between identical kernel generations is reusable.
+	// Keep live receipt and policy checks and bound reuse even on a quiet router.
+	if _, real := a.runner.(ExecRunner); real && a.snapshot != nil && readGeneration != nil {
+		if gen, ok := readGeneration(); ok {
+			snap := a.snapshot
+			if snap.state.present && snap.generation == gen && time.Since(snap.checked) < 30*time.Second {
+				return snap.state, nil
+			}
+			snap.generation = 0
+			state, err := a.readTable(ctx)
+			if err == nil && state.present {
+				if end, ok := readGeneration(); ok && gen == end {
+					snap.generation = gen
+					snap.checked = time.Now()
+				}
+			}
+			return state, err
+		}
+	}
+	return a.readTable(ctx)
+}
+func (a *Adapter) readTable(ctx context.Context) (tableState, error) {
+	if snap := a.snapshot; snap != nil && snap.state.present {
+		raw, err := a.runner.Run(ctx, a.nft, []string{"-j", "list", "table", TableFamily, TableName}, nil)
+		if err == nil {
+			if bytes.Equal(raw, snap.raw) {
+				return snap.state, nil
+			}
+			return a.parseTable(raw)
+		}
+		// Distinguish a removed table from a failed read.
+	}
+
 	out, err := a.runner.Run(ctx, a.nft, []string{"-j", "list", "tables"}, nil)
 	if err != nil {
 		return tableState{}, err
@@ -405,7 +450,11 @@ func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
 	if err != nil {
 		return tableState{}, err
 	}
-	if objects, err = decodeObjects(out); err != nil {
+	return a.parseTable(out)
+}
+func (a *Adapter) parseTable(out []byte) (tableState, error) {
+	objects, err := decodeObjects(out)
+	if err != nil {
 		return tableState{}, err
 	}
 	table, found := findTable(objects)
@@ -417,7 +466,11 @@ func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
 	if err != nil {
 		return tableState{}, err
 	}
-	return tableState{present: true, comment: comment, digest: digest}, nil
+	state := tableState{present: true, comment: comment, digest: digest}
+	if a.snapshot != nil {
+		*a.snapshot = tableSnapshot{raw: bytes.Clone(out), state: state}
+	}
+	return state, nil
 }
 
 func decodeObjects(data []byte) ([]map[string]any, error) {

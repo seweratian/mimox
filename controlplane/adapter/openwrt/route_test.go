@@ -113,3 +113,14 @@ func TestAdvancedCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPolicyBatchRejectsPartialOrExtraReplies(t *testing.T) {
+	for _, raw := range []string{"[]", "[] null", "[] [] []", "{} []", "[] []oops"} {
+		if r, d := policyBatch([]byte(raw)); r != nil || d != nil {
+			t.Fatal(raw)
+		}
+	}
+	if r, d := policyBatch([]byte("[{}]\n[]")); len(r) != 1 || d == nil {
+		t.Fatal("batch")
+	}
+}

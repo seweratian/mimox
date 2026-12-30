@@ -1,9 +1,11 @@
 package openwrt
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -54,13 +56,24 @@ func (a *Adapter) syncPolicy(ctx context.Context, p routePolicy, owned, change, 
 			}
 			return rows, nil
 		}
-		rules, err := list("rule show")
-		if err != nil {
-			return err
+		// ip-full accepts multiple read-only operations in one process.
+		// Older versions can still use the separate commands.
+		var rules, routes []map[string]any
+		if _, real := a.runner.(ExecRunner); real && a.snapshot != nil {
+			raw, e := a.runner.Run(ctx, ip, []string{fam, "-j", "-batch", "-"}, []byte("rule show\nroute show table all\n"))
+			if e == nil {
+				rules, routes = policyBatch(raw)
+			}
 		}
-		routes, err := list("route show table all")
-		if err != nil {
-			return err
+		if rules == nil || routes == nil {
+			rules, err = list("rule show")
+			if err != nil {
+				return err
+			}
+			routes, err = list("route show table all")
+			if err != nil {
+				return err
+			}
 		}
 		rule, route := false, false
 		for _, r := range rules {
@@ -119,4 +132,12 @@ func (a *Adapter) syncPolicy(ctx context.Context, p routePolicy, owned, change, 
 		}
 	}
 	return nil
+}
+
+func policyBatch(raw []byte) (rules, routes []map[string]any) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if d.Decode(&rules) != nil || d.Decode(&routes) != nil || d.Decode(new(any)) != io.EOF || rules == nil || routes == nil {
+		return nil, nil
+	}
+	return rules, routes
 }

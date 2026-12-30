@@ -21,17 +21,17 @@ if [ -f /etc/apk/arch ]; then
  arch="$(cat /etc/apk/arch)"
  case "$arch" in x86_64|aarch64_generic) ;; *) echo "没有匹配的软件包 $arch"; exit 1;; esac
  install_set() {
-  apk --keys-dir "$PWD/keys" --repositories-file /dev/null --no-network --force-non-repository add "$@"    "./mimox-controlplane-3.1.1-r13.apk" "./mimox-gateway-3.1.1-r13.apk" "./luci-app-mimox-3.1.1-r13.apk"
+  apk --keys-dir "$PWD/keys" --repositories-file /dev/null --no-network --force-non-repository add "$@"    "./mimox-controlplane-3.1.1-r16.apk" "./mimox-gateway-3.1.1-r16.apk" "./luci-app-mimox-3.1.1-r16.apk"
  }
  for name in mimox-controlplane mimox-gateway luci-app-mimox; do
-  apk --keys-dir "$PWD/keys" verify "./$name-3.1.1-r13.apk"
+  apk --keys-dir "$PWD/keys" verify "./$name-3.1.1-r16.apk"
  done
  install_set --simulate
 else
  case "$(uname -m)" in x86_64) arch=x86_64;; aarch64) arch=aarch64_generic;; *) exit 1;; esac
  opkg print-architecture | grep -q "^arch $arch " || exit 1
  install_set() {
-  opkg "$@" install "./mimox-controlplane_3.1.1-r13_$arch.ipk" "./mimox-gateway_3.1.1-r13_$arch.ipk" "./luci-app-mimox_3.1.1-r13_all.ipk"
+  opkg "$@" install "./mimox-controlplane_3.1.1-r16_$arch.ipk" "./mimox-gateway_3.1.1-r16_$arch.ipk" "./luci-app-mimox_3.1.1-r16_all.ipk"
  }
  install_set --noaction
 fi
