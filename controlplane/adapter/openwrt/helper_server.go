@@ -21,6 +21,7 @@ var observeSockets func(net.Conn) map[int][]string
 // gateway. It answers peers whose user is allowed, one request per
 // connection, one request at a time, and keeps the receipt in StateDir.
 type HelperServer struct {
+	table            tableSnapshot
 	link             flow.Link
 	flowID, flowSpec string
 	indices          []int
@@ -139,6 +140,12 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Only read-only observations share the last parsed response, under s.mu.
+	if req.Schedule != nil || req.Op == opObserve {
+		adapter.snapshot = &s.table
+	} else {
+		s.table = tableSnapshot{}
+	}
 	if req.Schedule != nil {
 		if req.Deployment != s.flowID || adapter.comment != s.flowSpec {
 			return invalid("stale flow lease")

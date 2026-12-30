@@ -33,6 +33,6 @@ done
 if grep -qx CONFIG_USE_APK=y .config; then
  mkdir -p tmp/mimox-public
  cp public-key.pem tmp/mimox-public/
- staging_dir/host/bin/apk --keys-dir "$PWD/tmp/mimox-public" verify bin/packages/*/base/*mimox*3.1.1-r13.apk
+ staging_dir/host/bin/apk --keys-dir "$PWD/tmp/mimox-public" verify bin/packages/*/base/*mimox*3.1.1-r16.apk
 fi
-find bin/packages -name '*mimox*3.1.1-r13*'
+find bin/packages -name '*mimox*3.1.1-r16*'

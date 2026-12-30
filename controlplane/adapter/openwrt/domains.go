@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,10 @@ func validateDomains(s GatewaySpec) error {
 		switch kind {
 		case "exact", "suffix":
 			if !validHost(value) {
+				return bad
+			}
+		case "glob":
+			if !validHost(strings.NewReplacer("*", "a", "?", "a").Replace(value)) {
 				return bad
 			}
 		case "wildcard":
@@ -215,10 +220,12 @@ func pinTTL(reply, q []byte, ip netip.Addr, rules ...string) uint32 {
 	seen := map[string]bool{want: true}
 	ttl := uint32(120)
 	pos := len(q)
-	found, addresses := false, false
+	aliases := map[string]string{}
+	terminal := ""
+	found := false
 	for i := 0; i < count; i++ {
 		owner, off := dnsName(reply, pos)
-		if off < 0 || off+10 > len(reply) || owner != want || binary.BigEndian.Uint16(reply[off+2:]) != 1 {
+		if off < 0 || off+10 > len(reply) || !validHost(owner) || binary.BigEndian.Uint16(reply[off+2:]) != 1 {
 			return 0
 		}
 		kind := binary.BigEndian.Uint16(reply[off:])
@@ -230,7 +237,7 @@ func pinTTL(reply, q []byte, ip netip.Addr, rules ...string) uint32 {
 		}
 		if kind == 5 {
 			alias, end := dnsName(reply, start)
-			if addresses || end != pos || !validHost(alias) || seen[alias] || len(seen) > 8 {
+			if end != pos || !validHost(alias) || aliases[owner] != "" || len(aliases) >= 8 {
 				return 0
 			}
 			for _, rule := range rules {
@@ -238,17 +245,28 @@ func pinTTL(reply, q []byte, ip netip.Addr, rules ...string) uint32 {
 					return 0
 				}
 			}
-			want = alias
-			seen[alias] = true
+			aliases[owner] = alias
 			continue
 		}
 		if kind != binary.BigEndian.Uint16(q[len(q)-4:]) || pos-start != ip.BitLen()/8 {
 			return 0
 		}
-		addresses = true
+		if terminal != "" && terminal != owner {
+			return 0
+		}
+		terminal = owner
 		found = found || bytes.Equal(reply[start:pos], ip.AsSlice())
 	}
-	if !found {
+	// Resolve after reading the complete answer. Require one connected,
+	// acyclic chain and a single terminal owner, regardless of RR order.
+	for aliases[want] != "" {
+		want = aliases[want]
+		if seen[want] {
+			return 0
+		}
+		seen[want] = true
+	}
+	if !found || terminal != want || len(seen) != len(aliases)+1 {
 		return 0
 	}
 	return ttl
@@ -256,5 +274,10 @@ func pinTTL(reply, q []byte, ip netip.Addr, rules ...string) uint32 {
 
 func matchesDomain(host, rule string) bool {
 	kind, v, _ := strings.Cut(rule, ":")
+	if kind == "glob" {
+		// DNS labels become path components. * and ? cannot cross them.
+		ok, err := path.Match(strings.ReplaceAll(v, ".", "/"), strings.ReplaceAll(host, ".", "/"))
+		return err == nil && ok
+	}
 	return kind == "wildcard" && strings.HasSuffix(host, v[1:]) || kind == "suffix" && (host == v || strings.HasSuffix(host, "."+v)) || kind == "exact" && host == v || kind == "keyword" && strings.Contains(host, v)
 }
