@@ -1,0 +1,97 @@
+//go:build mimox_openwrt
+
+package shared
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+
+	"github.com/seweratian/mimox/controlplane/catalog"
+	"github.com/seweratian/mimox/controlplane/session"
+)
+
+// UDPPolicy comes only from an explicit, profile-scoped product override.
+// Inbound addresses, ports and credentials are never taken from the profile.
+type UDPPolicy struct {
+	Group              string
+	Members            []string
+	Resolver, Strategy string
+	Interval, Margin   int
+	Endpoints          []SOCKSEndpoint
+}
+
+const binding = "managed.router-udp-probes"
+
+func DecodePolicy(d session.Deployment) (p UDPPolicy) {
+	raw, _ := d.Bindings[binding].(string)
+	if raw == "" || json.Unmarshal([]byte(raw), &p) != nil || len(p.Endpoints) != len(p.Members) {
+		return UDPPolicy{}
+	}
+	return p
+}
+
+func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv bool, p UDPPolicy) (*Rendered, error) {
+	return render(ctx, c, g, false, priv, func(r *Rendered, cfg catalog.Config) error {
+		// A missing or modified group must not authorize a probe through DIRECT.
+		var out struct {
+			Groups []struct {
+				Name, Type string
+				Proxies    []string
+			} `json:"proxy-groups"`
+			Proxies []struct{ Name string }
+		}
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			return err
+		}
+		if err = json.Unmarshal(data, &out); err != nil {
+			return err
+		}
+		valid := false
+		for _, group := range out.Groups {
+			if group.Name == p.Group && group.Type == "select" && slices.Equal(group.Proxies, p.Members) {
+				valid = true
+			}
+		}
+		if !valid {
+			return errors.New("UDP probe group no longer matches local override")
+		}
+		listeners, _ := cfg["listeners"].([]any)
+		for _, member := range p.Members {
+			ok := false
+			for _, proxy := range out.Proxies {
+				if proxy.Name == member {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return errors.New("UDP probe requires a concrete profile node")
+			}
+			port, err := r.reserve(ctx, true)
+			if err != nil {
+				return err
+			}
+			user, err := RandomToken(12)
+			if err != nil {
+				return err
+			}
+			pass, err := RandomToken(18)
+			if err != nil {
+				return err
+			}
+			p.Endpoints = append(p.Endpoints, SOCKSEndpoint{Port: port, User: user, Password: pass})
+			listeners = append(listeners, catalog.Config{"name": "mimox-udp-" + strconv.Itoa(port), "type": "socks", "listen": Loopback, "port": port, "udp": true, "proxy": member, "users": []any{catalog.Config{"username": user, "password": pass}}})
+		}
+		cfg["listeners"] = listeners
+		private, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		r.Bindings[binding] = string(private)
+		return nil
+	})
+}

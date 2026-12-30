@@ -78,10 +78,73 @@ func render(spec GatewaySpec) string {
 		}
 	}
 
+	clientFilters := func() {
+		// nft interval sets reject overlapping prefixes. Separate return
+		// rules allow an individual host and its subnet to coexist.
+		for _, cidr := range spec.BypassClients {
+			family := "ip"
+			if netip.MustParsePrefix(cidr).Addr().Is6() {
+				family = "ip6"
+			}
+			line(2, "%s saddr %s return", family, cidr)
+		}
+		if len(spec.BypassMAC) > 0 {
+			line(2, "ether saddr { %s } return", strings.Join(spec.BypassMAC, ", "))
+		}
+		if len(spec.OnlyMAC) > 0 {
+			line(2, "ether saddr != { %s } return", strings.Join(spec.OnlyMAC, ", "))
+		}
+	}
+	filter := func(proto string, ports []int, op string) {
+		if len(ports) == 0 {
+			return
+		}
+		items := make([]string, len(ports))
+		for i, p := range ports {
+			items[i] = strconv.Itoa(p)
+		}
+		line(2, "%s dport %s{ %s } return", proto, op, strings.Join(items, ", "))
+	}
+	if spec.TProxyPort != 0 || spec.Tun {
+		line(1, "chain transparent {")
+		line(2, "type filter hook prerouting priority -98; policy accept;")
+		line(2, "meta mark != 0 return")
+		line(2, "fib daddr type local return")
+		line(2, "ct status dnat return")
+		if spec.DNSRedirect {
+			line(2, "meta l4proto { tcp, udp } th dport 53 return")
+		}
+		clientFilters()
+		bypass(2)
+		filter("udp", spec.BypassUDP, "")
+		filter("udp", spec.OnlyUDP, "!= ")
+		filter("tcp", spec.BypassTCP, "")
+		filter("tcp", spec.OnlyTCP, "!= ")
+		for _, proto := range []string{"udp", "tcp"} {
+			if proto == "tcp" && !spec.TProxyTCP && !spec.Tun {
+				continue
+			}
+			action := func(family string) string {
+				mark := "meta mark set 0x4d5801 accept"
+				if !spec.Tun {
+					return fmt.Sprintf("tproxy %s to :%d ", family, spec.TProxyPort) + mark
+				}
+				return mark
+			}
+			if len(lan4) > 0 {
+				line(2, "ip saddr @lan_v4 meta l4proto %s %s", proto, action("ip"))
+			}
+			if len(lan6) > 0 {
+				line(2, "ip6 saddr @lan_v6 meta l4proto %s %s", proto, action("ip6"))
+			}
+		}
+		line(1, "}")
+	}
 	if len(lan4)+len(lan6) != 0 {
 		line(1, "chain prerouting {")
 		line(2, "type nat hook prerouting priority %d; policy accept;", natPriority)
 		line(2, "fib daddr type local tcp dport { %s } return", strings.Join(management, ", "))
+		clientFilters()
 		if spec.DNSRedirect {
 			if len(lan4) != 0 {
 				line(2, "ip saddr @lan_v4 meta l4proto { tcp, udp } th dport 53 redirect to :%d", spec.DNSPort)
@@ -92,11 +155,15 @@ func render(spec GatewaySpec) string {
 		}
 		line(2, "fib daddr type local return")
 		bypass(2)
-		if len(lan4) != 0 {
-			line(2, "ip saddr @lan_v4 meta l4proto tcp redirect to :%d", spec.RedirectPort)
-		}
-		if len(lan6) != 0 {
-			line(2, "ip6 saddr @lan_v6 meta l4proto tcp redirect to :%d", spec.RedirectPort)
+		if !spec.Tun && !spec.TProxyTCP {
+			filter("tcp", spec.BypassTCP, "")
+			filter("tcp", spec.OnlyTCP, "!= ")
+			if len(lan4) != 0 {
+				line(2, "ip saddr @lan_v4 meta l4proto tcp redirect to :%d", spec.RedirectPort)
+			}
+			if len(lan6) != 0 {
+				line(2, "ip6 saddr @lan_v6 meta l4proto tcp redirect to :%d", spec.RedirectPort)
+			}
 		}
 		line(1, "}")
 	}

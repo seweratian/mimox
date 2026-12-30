@@ -1,0 +1,122 @@
+package openwrt
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// Use only the reserved mark and table. Never flush the table or
+// adopt existing routes unless a saved receipt confirms ownership.
+type routePolicy struct{ V4, V6, Tun bool }
+
+func (s GatewaySpec) policy() routePolicy {
+	if !s.Tun && s.TProxyPort == 0 {
+		return routePolicy{}
+	}
+	p := routePolicy{Tun: s.Tun}
+	for _, src := range s.LanSubnets {
+		if strings.Contains(src, ":") {
+			p.V6 = true
+		} else {
+			p.V4 = true
+		}
+	}
+	return p
+}
+func (a *Adapter) unroute(ctx context.Context, p routePolicy) error {
+	return a.syncPolicy(ctx, p, true, true, true)
+}
+func (a *Adapter) routes(ctx context.Context, p routePolicy, owned, change bool) error {
+	return a.syncPolicy(ctx, p, owned, change, false)
+}
+func (a *Adapter) syncPolicy(ctx context.Context, p routePolicy, owned, change, remove bool) error {
+	if !p.V4 && !p.V6 {
+		return nil
+	}
+	ip, err := a.runner.LookPath("ip")
+	if err != nil {
+		return err
+	}
+	for _, fam := range []string{"-4", "-6"} {
+		if fam == "-4" && !p.V4 || fam == "-6" && !p.V6 {
+			continue
+		}
+		list := func(args string) ([]map[string]any, error) {
+			raw, err := a.runner.Run(ctx, ip, strings.Fields("-j "+fam+" "+args), nil)
+			if err != nil {
+				return nil, err
+			}
+			var rows []map[string]any
+			if err = json.Unmarshal(raw, &rows); err != nil {
+				return nil, fmt.Errorf("ip-full required: %w", err)
+			}
+			return rows, nil
+		}
+		rules, err := list("rule show")
+		if err != nil {
+			return err
+		}
+		routes, err := list("route show table all")
+		if err != nil {
+			return err
+		}
+		rule, route := false, false
+		for _, r := range rules {
+			if fmt.Sprint(r["table"]) != "19876" && r["priority"] != float64(19876) && r["fwmark"] != "0x4d5801" {
+				continue
+			}
+			if !owned || rule || r["priority"] != float64(19876) || r["fwmark"] != "0x4d5801" || r["src"] != "all" || fmt.Sprint(r["table"]) != "19876" || fmt.Sprint(r["protocol"]) != "201" || len(r) != 5 {
+				return fmt.Errorf("%w: %s routing rule 19876", ErrConflict, fam)
+			}
+			rule = true
+		}
+		for _, r := range routes {
+			if fmt.Sprint(r["table"]) != "19876" {
+				continue
+			}
+			match := r["dev"] == "lo" && r["type"] == "local"
+			if p.Tun {
+				match = r["dev"] == "mx-tun" && (r["type"] == nil || r["type"] == "unicast")
+			}
+			if !owned || route || !match || r["gateway"] != nil || r["dst"] != "default" || fmt.Sprint(r["protocol"]) != "201" {
+				return fmt.Errorf("%w: %s routing table 19876", ErrConflict, fam)
+			}
+			route = true
+		}
+		if !change {
+			continue
+		}
+		op := "add"
+		if remove {
+			op = "del"
+		}
+		dest := "local default dev lo"
+		if p.Tun {
+			dest = "default dev mx-tun"
+		}
+		routeArgs := "route " + op + " " + dest + " table 19876 proto 201"
+		ruleArgs := "rule " + op + " pref 19876 fwmark 0x4d5801 lookup 19876 protocol 201"
+		run := func(args string) error {
+			_, err := a.runner.Run(ctx, ip, strings.Fields(fam+" "+args), nil)
+			return err
+		}
+		if !remove && !route {
+			if err = run(routeArgs); err != nil {
+				return err
+			}
+		}
+		if rule == remove {
+			if err = run(ruleArgs); err != nil {
+				return err
+			}
+		}
+		if remove && route {
+			if err = run(routeArgs); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

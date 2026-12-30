@@ -62,7 +62,7 @@ func (r *Rendered) Close() error {
 // loopback controller. The returned reservations hold every allocated port
 // until Close.
 func Render(ctx context.Context, candidate session.Candidate, gateway *Gateway, privilegedUpstream bool) (*Rendered, error) {
-	return render(ctx, candidate, gateway, false, privilegedUpstream)
+	return render(ctx, candidate, gateway, false, privilegedUpstream, nil)
 }
 
 // Hosted is a deployment rendered for a platform host that runs the stock
@@ -81,7 +81,7 @@ type Hosted struct {
 // at start, as the stock engine's managed options allow. The loopback ports
 // are released on return, as Prepare releases them before Activate.
 func RenderHosted(ctx context.Context, candidate session.Candidate) (Hosted, error) {
-	r, err := render(ctx, candidate, nil, true, false)
+	r, err := render(ctx, candidate, nil, true, false, nil)
 	if err != nil {
 		return Hosted{}, err
 	}
@@ -91,7 +91,7 @@ func RenderHosted(ctx context.Context, candidate session.Candidate) (Hosted, err
 	return Hosted{Mihomo: r.Mihomo, Xray: r.Xray, MixedPort: r.Mixed, Secret: r.Secret, ProviderCache: r.ProviderCache, Bindings: r.Bindings}, nil
 }
 
-func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted, privilegedUpstream bool) (_ *Rendered, err error) {
+func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, hosted, privilegedUpstream bool, decorate func(*Rendered, catalog.Config) error) (_ *Rendered, err error) {
 	if candidate.PlanID == "" || len(candidate.Unbound) != 0 {
 		return nil, errors.New("semantic plan has missing or conflicting runtime bindings")
 	}
@@ -108,11 +108,11 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 	r.excluded = []int{in.Mixed, in.HTTP, in.SOCKS}
 	if gateway != nil {
 		for _, port := range r.excluded {
-			if port != 0 && (port == gateway.RedirPort || port == gateway.DNSPort) {
+			if port != 0 && (port == gateway.RedirPort || port == gateway.DNSPort || port == gateway.TProxyPort) {
 				return nil, errors.New("proxy port conflicts with gateway")
 			}
 		}
-		r.excluded = append(r.excluded, gateway.RedirPort, gateway.DNSPort)
+		r.excluded = append(r.excluded, gateway.RedirPort, gateway.DNSPort, gateway.TProxyPort)
 	}
 	r.Mixed = in.Mixed
 	if r.Mixed == 0 {
@@ -274,6 +274,11 @@ func render(ctx context.Context, candidate session.Candidate, gateway *Gateway, 
 		}
 		listeners, _ := config["listeners"].([]any)
 		config["listeners"] = append(listeners, ReadyListener("mimox-probe-"+token, r.Probe))
+	}
+	if decorate != nil {
+		if err := decorate(r, config); err != nil {
+			return nil, err
+		}
 	}
 	generation, err := RandomToken(8)
 	if err != nil {
@@ -515,8 +520,12 @@ func VerifyLAN(ctx context.Context, d session.Deployment) error {
 // Gateway adds the inbound a router gateway redirects to. The same values
 // configure the firewall adapter, so both sides agree without a handshake.
 type Gateway struct {
+	EngineSockets func(int) []string `json:"-"`
 	// RedirPort receives TCP redirected by the firewall (all addresses).
-	RedirPort int
+	RedirPort       int
+	TProxyPort, MTU int
+	Tun, IPv6       bool
+	Stack           string
 	// DNSPort, when set, serves the profile's DNS on all addresses.
 	DNSPort int
 	// RoutingMark tags mihomo's and Xray's own outbound sockets so the
@@ -534,6 +543,12 @@ func (g Gateway) Validate() error {
 	if g.RedirPort < 1 || g.RedirPort > 65535 || g.DNSPort < 0 || g.DNSPort > 65535 || g.DNSPort == g.RedirPort {
 		return errors.New("gateway ports must be distinct and within 1-65535")
 	}
+	if g.TProxyPort != 0 && (g.TProxyPort < 1 || g.TProxyPort > 65535 || g.TProxyPort == g.RedirPort || g.TProxyPort == g.DNSPort || g.Tun) {
+		return errors.New("invalid TPROXY port")
+	}
+	if g.Tun && (g.MTU < 1280 || g.MTU > 9000 || g.Stack != "mixed" && g.Stack != "system" && g.Stack != "gvisor") {
+		return errors.New("invalid TUN stack or MTU")
+	}
 	if g.RoutingMark > 1<<31-1 {
 		return errors.New("gateway routing mark must be within 0-2147483647")
 	}
@@ -545,9 +560,20 @@ func renderGateway(config catalog.Config, g *Gateway) error {
 	if g == nil {
 		return nil
 	}
+	// mihomo enables IPV6_RECVORIGDSTADDR only for an IPv6 listen address.
+	listen := "0.0.0.0"
+	if g.IPv6 {
+		listen = "::"
+	}
 	config["listeners"] = []any{catalog.Config{
-		"name": "mimox-gateway", "type": "redir", "port": g.RedirPort, "listen": "0.0.0.0",
+		"name": "mimox-gateway", "type": "redir", "port": g.RedirPort, "listen": listen,
 	}}
+	if g.TProxyPort != 0 {
+		config["listeners"] = append(config["listeners"].([]any), catalog.Config{"name": "mimox-transparent", "type": "tproxy", "udp": true, "port": g.TProxyPort, "listen": listen})
+	}
+	if g.Tun {
+		config["tun"] = catalog.Config{"enable": true, "device": "mx-tun", "stack": g.Stack, "mtu": g.MTU, "auto-route": false, "auto-redirect": false, "auto-detect-interface": false, "dns-hijack": []any{}}
+	}
 	// The gateway owns the mark: a profile's own would need privileges too.
 	delete(config, "routing-mark")
 	if g.RoutingMark != 0 {
@@ -561,7 +587,7 @@ func renderGateway(config catalog.Config, g *Gateway) error {
 		return errors.New("gateway DNS redirect requires the profile to define dns.nameserver")
 	}
 	dns["enable"] = true
-	dns["listen"] = fmt.Sprintf("0.0.0.0:%d", g.DNSPort)
+	dns["listen"] = net.JoinHostPort(listen, fmt.Sprint(g.DNSPort))
 	return nil
 }
 
