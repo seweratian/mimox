@@ -141,7 +141,11 @@ for(const page of ['panel','status']){
  assert.match(await p.locator('.mx-field').filter({hasText:'局域网网段'}).locator('textarea').first().inputValue(),/192\.168\.20\.1/);
  await click('混合接管');
  assert.equal(await field('TPROXY 监听端口').inputValue(),'7893');
+ await click('TPROXY');
+ const flow=p.locator('label.mx-check').filter({hasText:'启用 eBPF'}).locator('input');
+ await flow.check();
  await click('TUN');
+ assert.equal(await flow.isChecked(),false);
  assert.equal(await field('MTU').inputValue(),'1500');
  await click('仅 TCP 重定向');
  await field('重定向端口').fill('7999');
@@ -189,6 +193,13 @@ for(const page of ['panel','status']){
  assert.equal(udp.name,'UDP-DNS · Auto-LAN');
  assert.equal(JSON.parse(udp.content)['append-proxy-groups'][0].url,'dns://1.1.1.1#moving');
  assert.equal(JSON.parse(udp.content)['prepend-rules'][0],'NETWORK,UDP,Auto-LAN');
+ await field('切换方式').selectOption('udp');
+ for(const node of ['East','West'])await p.locator('label.mx-check').filter({hasText:node}).locator('input').check();
+ await field('UDP 选点依据').selectOption('flow');
+ await click('创建自动策略');
+ const flowPolicy=JSON.parse(JSON.parse((await check('override_save'))[1]).content);
+ assert.equal(flowPolicy['append-proxy-groups'][0].url,'dns://1.1.1.1#flow');
+ assert.deepEqual(flowPolicy['prepend-rules'],['NETWORK,UDP,Auto-LAN','NETWORK,TCP,Auto-LAN']);
  await click('查看 UDP 探测结果');
  await p.getByText(/39 ms/).filter({visible:true}).first().waitFor();
  await p.goto(root.replace('state=active','state=readonly'));

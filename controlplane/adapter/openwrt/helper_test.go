@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/seweratian/mimox/controlplane/adapter/openwrt/flow"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -205,5 +206,33 @@ func TestHelperRejectsCrossVersionBeforeMutation(t *testing.T) {
 		if resp := server.answer(context.Background(), req); resp.Kind != "invalid" || !strings.Contains(resp.Error, "version") {
 			t.Fatalf("unexpected reply: %+v", resp)
 		}
+	}
+}
+
+func TestFlowRequestGuards(t *testing.T) {
+	spec := testSpec()
+	spec.RouterSelf = false
+	spec.Flow = true
+	spec.TProxyTCP = true
+	spec.TProxyPort = 7893
+	if _, err := spec.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	nft := &fakeNft{}
+	server := &HelperServer{stateDir: t.TempDir(), runner: nft}
+	for _, tc := range []struct {
+		v, lease int
+		slot     uint8
+		reason   string
+	}{
+		{2, 20, 1, "version"}, {3, 121, 1, "invalid flow"}, {3, 0, 1, "invalid flow"}, {3, 20, 9, "invalid flow"}, {3, 20, 1, "stale flow"},
+	} {
+		req := helperRequest{Version: tc.v, Spec: spec, Op: opApply, Deployment: strings.Repeat("e", 32), Schedule: &flow.Schedule{Lease: tc.lease, TCP: [64]uint8{tc.slot}}}
+		if r := server.answer(context.Background(), req); r.Kind != "invalid" || !strings.Contains(r.Error, tc.reason) {
+			t.Fatalf("unexpected reply %+v", r)
+		}
+	}
+	if len(nft.calls) != 0 {
+		t.Fatal("invalid schedule reached nft")
 	}
 }

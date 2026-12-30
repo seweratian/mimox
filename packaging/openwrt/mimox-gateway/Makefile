@@ -10,14 +10,16 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-gateway
 PKG_VERSION:=3.1.1
-PKG_RELEASE:=2
+PKG_RELEASE:=5
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=MimoX maintainers
 
 MIMOX_SOURCE_DIR ?= $(CURDIR)/../../..
 
+ifndef MIMOX_VENDOR
 PKG_BUILD_DEPENDS:=golang/host
+endif
 PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -27,7 +29,11 @@ GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/mimox-gateway $(GO_PKG)/cmd/mimox-netexec
 GO_PKG_LDFLAGS:=-s -w
 
 include $(INCLUDE_DIR)/package.mk
+ifdef MIMOX_VENDOR
+include $(CURDIR)/../go-offline.mk
+else
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
+endif
 
 GO_PKG_TARGET_VARS:=$(filter-out CGO_ENABLED=%,$(GO_PKG_TARGET_VARS)) CGO_ENABLED=0
 
@@ -65,11 +71,24 @@ define Package/mimox-gateway/install
 	$(INSTALL_DATA) $(CURDIR)/../files/mimox.hotplug $(1)/etc/hotplug.d/iface/95-mimox
 endef
 
+# apk can start the control service before replacing the helper. Re-evaluate
+# capabilities on the final launcher inode, only for an enabled gateway.
+define Package/mimox-gateway/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+if [ "$$(uci -q get mimox.main.enabled)" = 1 ] && [ "$$(uci -q get mimox.main.gateway_enabled)" = 1 ]; then
+    /etc/init.d/mimox restart || exit 1
+fi
+exit 0
+endef
+
 # Turning the gateway off restarts the service without the helper, which
 # releases the table; the cleanup then removes only a MimoX-marked leftover.
 define Package/mimox-gateway/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
+[ "$$PKG_UPGRADE" = 1 ] && exit 0
+[ "$$1" = upgrade ] && exit 0
 if [ "$$(uci -q get mimox.main.gateway_enabled)" = 1 ]; then
 	uci set mimox.main.gateway_enabled=0
 	uci commit mimox
@@ -79,5 +98,7 @@ fi
 exit 0
 endef
 
+ifndef MIMOX_VENDOR
 $(eval $(call GoBinPackage,mimox-gateway))
+endif
 $(eval $(call BuildPackage,mimox-gateway))

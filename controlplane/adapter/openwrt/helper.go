@@ -11,6 +11,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/seweratian/mimox/controlplane/adapter/openwrt/flow"
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
@@ -35,9 +36,11 @@ const (
 )
 
 type helperRequest struct {
-	Version int         `json:"v"`
-	Op      string      `json:"op"`
-	Spec    GatewaySpec `json:"spec"`
+	Deployment string         `json:"deployment,omitempty"`
+	Schedule   *flow.Schedule `json:"schedule,omitempty"`
+	Version    int            `json:"v"`
+	Op         string         `json:"op"`
+	Spec       GatewaySpec    `json:"spec"`
 	// Deployed and Requested are Observe's arguments: whether a deployment
 	// is active (so a dropped table is reloaded) and whether it is wanted.
 	Sockets   bool `json:"sockets,omitempty"`
@@ -140,6 +143,9 @@ var errHelperDown = errors.New("the MimoX gateway helper is not reachable")
 // Keep the exact v1 handshake for basic redirection. Never downgrade
 // a policy-routing request to a helper that cannot confirm ownership.
 func (s GatewaySpec) protocol() int {
+	if s.Flow {
+		return 3
+	}
 	if s.Tun || s.TProxyPort != 0 {
 		return advancedProtocol
 	}
@@ -202,7 +208,11 @@ func (c *HelperClient) CaptureTarget(session.Deployment) string {
 }
 
 func (c *HelperClient) Observe(ctx context.Context, deployment *session.Deployment, requested bool) (session.ResourceFact, error) {
-	resp, err := c.call(ctx, helperRequest{Op: opObserve, Deployed: deployment != nil, Requested: requested})
+	var id string
+	if c.spec.Flow && deployment != nil {
+		id = deployment.ID
+	}
+	resp, err := c.call(ctx, helperRequest{Op: opObserve, Deployment: id, Deployed: deployment != nil, Requested: requested})
 	if errors.Is(err, errHelperDown) {
 		return helperDown(requested), nil
 	}
@@ -212,8 +222,12 @@ func (c *HelperClient) Observe(ctx context.Context, deployment *session.Deployme
 	return result(resp)
 }
 
-func (c *HelperClient) Apply(ctx context.Context, _ session.Deployment) (session.ResourceFact, error) {
-	return c.change(ctx, helperRequest{Op: opApply}, true)
+func (c *HelperClient) Apply(ctx context.Context, d session.Deployment) (session.ResourceFact, error) {
+	var id string
+	if c.spec.Flow {
+		id = d.ID
+	}
+	return c.change(ctx, helperRequest{Op: opApply, Deployment: id}, true)
 }
 
 func (c *HelperClient) Release(ctx context.Context) (session.ResourceFact, error) {
@@ -246,4 +260,11 @@ func (c *HelperClient) EngineSockets(pid int) []string {
 		return nil
 	}
 	return reply.Sockets[pid]
+}
+
+// FlowUpdate can only refresh a lease for the current applied deployment.
+// Slot numbers are fixed; no executable, program, ifindex or port crosses RPC.
+func (c *HelperClient) FlowUpdate(ctx context.Context, id string, udp, tcp [64]uint8, lease int) error {
+	_, err := c.change(ctx, helperRequest{Op: opApply, Deployment: id, Schedule: &flow.Schedule{UDP: udp, TCP: tcp, Lease: lease}}, true)
+	return err
 }

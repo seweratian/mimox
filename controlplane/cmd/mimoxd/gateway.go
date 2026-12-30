@@ -21,7 +21,7 @@ type gatewayFlags struct {
 	lan, exclude, management                              string
 	bypassClients, bypassMAC, onlyMAC, onlyTCP, bypassTCP string
 	routerSelf, ipv4, ipv6                                bool
-	tun, tproxyTCP                                        bool
+	flow, tun, tproxyTCP                                  bool
 	onlyUDP, bypassUDP                                    string
 	tproxyPort, mtu                                       int
 	stack                                                 string
@@ -85,7 +85,7 @@ func (g *gatewayFlags) spec() (openwrt.GatewaySpec, error) {
 	return openwrt.GatewaySpec{
 		RouterSelf: g.routerSelf, LanSubnets: list(g.lan), ExcludeSubnets: list(g.exclude),
 		BypassClients: list(g.bypassClients), BypassMAC: list(g.bypassMAC), OnlyMAC: list(g.onlyMAC),
-		Tun: g.tun, TProxyPort: g.tproxyPort, TProxyTCP: g.tproxyTCP, OnlyUDP: onlyUDP, BypassUDP: bypassUDP, OnlyTCP: only, BypassTCP: bypass,
+		Flow: g.flow, Tun: g.tun, TProxyPort: g.tproxyPort, TProxyTCP: g.tproxyTCP, OnlyUDP: onlyUDP, BypassUDP: bypassUDP, OnlyTCP: only, BypassTCP: bypass,
 		ManagementPorts: management, IPv4: g.ipv4, IPv6: g.ipv6,
 		DNSRedirect: g.dnsPort != 0, DNSPort: g.dnsPort, RedirectPort: g.redirectPort, RoutingMark: uint32(g.mark),
 	}.Normalize()
@@ -150,6 +150,9 @@ func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags) (session
 			adapter, err := openwrt.NewHelperClient(g.helper, spec)
 			if err == nil && !spec.RouterSelf && (spec.Tun || spec.TProxyPort != 0) {
 				inbounds.EngineSockets = adapter.EngineSockets
+				if spec.Flow {
+					inbounds.FlowUpdate = adapter.FlowUpdate
+				}
 			}
 			return adapter, &inbounds, err
 		}

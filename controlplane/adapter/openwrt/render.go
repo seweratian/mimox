@@ -106,6 +106,12 @@ func render(spec GatewaySpec) string {
 		line(2, "%s dport %s{ %s } return", proto, op, strings.Join(items, ", "))
 	}
 	if spec.TProxyPort != 0 || spec.Tun {
+		if spec.Flow {
+			line(1, "chain clear_hint {")
+			line(2, "type filter hook prerouting priority -97; policy accept;")
+			line(2, "iifname \"br-lan\" meta priority 4d58:1-4d58:8 meta priority set 0")
+			line(1, "}")
+		}
 		line(1, "chain transparent {")
 		line(2, "type filter hook prerouting priority -98; policy accept;")
 		line(2, "meta mark != 0 return")
@@ -130,6 +136,16 @@ func render(spec GatewaySpec) string {
 					return fmt.Sprintf("tproxy %s to :%d ", family, spec.TProxyPort) + mark
 				}
 				return mark
+			}
+			if spec.Flow {
+				for slot := 1; slot <= 8; slot++ {
+					if len(lan4) > 0 {
+						line(2, "iifname \"br-lan\" ip saddr @lan_v4 meta l4proto %s meta priority 4d58:%d tproxy ip to 127.0.0.1:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
+					}
+					if len(lan6) > 0 {
+						line(2, "iifname \"br-lan\" ip6 saddr @lan_v6 meta l4proto %s meta priority 4d58:%d tproxy ip6 to [::1]:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
+					}
+				}
 			}
 			if len(lan4) > 0 {
 				line(2, "ip saddr @lan_v4 meta l4proto %s %s", proto, action("ip"))

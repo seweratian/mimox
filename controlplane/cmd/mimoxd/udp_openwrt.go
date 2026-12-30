@@ -14,6 +14,9 @@ import (
 func init() {
 	routerTasks = func(home *daemon.Home, opt *stockengine.Options) func(context.Context, *session.Coordinator, *stockengine.Adapter) {
 		monitor := new(udphealth.Monitor)
+		if opt.Gateway != nil {
+			monitor.Publish = opt.Gateway.FlowUpdate
+		}
 		opt.EnableUDP(monitor.Read, func(ctx context.Context, id int64) (shared.UDPPolicy, error) {
 			return udphealth.Policy(ctx, home.Store, id)
 		})

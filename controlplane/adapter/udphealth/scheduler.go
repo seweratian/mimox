@@ -52,7 +52,7 @@ func Policy(ctx context.Context, s *catalog.Store, id int64) (shared.UDPPolicy, 
 			return p, errors.New("only one UDP-DNS policy per profile may be enabled")
 		}
 		resolver, strategy, _ := strings.Cut(g.URL, "#")
-		if strategy != "" && strategy != "moving" && strategy != "latest" && strategy != "priority" {
+		if strategy != "" && strategy != "moving" && strategy != "latest" && strategy != "priority" && strategy != "flow" {
 			return p, errors.New("unknown UDP selection strategy")
 		}
 		switch resolver {
@@ -60,7 +60,7 @@ func Policy(ctx context.Context, s *catalog.Store, id int64) (shared.UDPPolicy, 
 		default:
 			return p, errors.New("unsupported UDP health resolver")
 		}
-		if len(g.Proxies) < 2 || len(g.Proxies) > 8 || g.Interval < 10 || g.Interval > 3600 || g.Tolerance < 0 || g.Tolerance > 1000 {
+		if len(g.Proxies) < 2 || len(g.Proxies) > 8 || g.Interval < 10 || g.Interval > 3600 || strategy == "flow" && g.Interval > 60 || g.Tolerance < 0 || g.Tolerance > 1000 {
 			return p, errors.New("invalid UDP health settings")
 		}
 		for i, n := range g.Proxies {
@@ -75,17 +75,20 @@ func Policy(ctx context.Context, s *catalog.Store, id int64) (shared.UDPPolicy, 
 
 type Sample struct {
 	Node                              string
+	TCP, TCPShare, UDPShare           int
 	RTT, Average, Failures, Successes int
 }
 type Report struct {
+	Flow                                string
 	Group, Resolver, Current, Preferred string
 	Time                                int64
 	Samples                             []Sample
 }
 type Monitor struct {
-	mu     sync.Mutex
-	id     string
-	report Report
+	Publish func(context.Context, string, [64]uint8, [64]uint8, int) error
+	mu      sync.Mutex
+	id      string
+	report  Report
 }
 
 func (m *Monitor) Read(id string) any {
@@ -128,15 +131,66 @@ func choose(samples []Sample, current string, margin int, strategy string) strin
 	return best.Node
 }
 
+// budget apportions 64 hash buckets independently per transport. Guarantee
+// every responsive member a bucket, then smooth the inverse latency weights.
+func budget(a []Sample, tcp bool) (out [64]uint8) {
+	var weights, credit [8]int
+	sum, n := 0, 0
+	for i, s := range a {
+		ms := s.RTT
+		if tcp {
+			ms = s.TCP
+			a[i].TCPShare = 0
+		} else {
+			a[i].UDPShare = 0
+		}
+		if ms <= 0 {
+			continue
+		}
+		weights[i] = max(1, 10000/(20+ms))
+		sum += weights[i]
+		out[n] = uint8(i + 1)
+		n++
+	}
+	if sum == 0 {
+		return
+	}
+	for ; n < len(out); n++ {
+		best := -1
+		for i, w := range weights {
+			if w == 0 {
+				continue
+			}
+			credit[i] += w
+			if best < 0 || credit[i] > credit[best] {
+				best = i
+			}
+		}
+		out[n] = uint8(best + 1)
+		credit[best] -= sum
+	}
+	for _, slot := range out {
+		if tcp {
+			a[slot-1].TCPShare++
+		} else {
+			a[slot-1].UDPShare++
+		}
+	}
+	return
+}
+
 func measure(ctx context.Context, p shared.UDPPolicy, last []Sample) []Sample {
 	a := make([]Sample, len(p.Members))
 	copy(a, last)
 	var tasks sync.WaitGroup
 	for i, node := range p.Members {
+		if p.Strategy == "flow" {
+			tasks.Go(func() { a[i].TCP, _ = probe(ctx, p.Endpoints[i], p.Resolver, true) })
+		}
 		tasks.Go(func() {
 			s := &a[i]
 			s.Node = node
-			ms, err := probe(ctx, p.Endpoints[i], p.Resolver)
+			ms, err := probe(ctx, p.Endpoints[i], p.Resolver, false)
 			if err != nil {
 				s.RTT = 0
 				s.Failures++
@@ -195,9 +249,26 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 			return
 		}
 		best := choose(samples, current, p.Margin, p.Strategy)
+		state := ""
+		if p.Strategy == "flow" {
+			state = "fallback"
+			best = current
+			now, e := c.Inspect(ctx)
+			if e != nil || now.Active == nil || now.Active.ID != id || now.Status != session.Active {
+				continue
+			}
+			if p.Flow && m.Publish != nil && now.Resources.Capture.Observed == session.ResourceOn && now.Resources.Capture.Owner == session.OwnerMimoX {
+				udp, tcp := budget(samples, false), budget(samples, true)
+				if m.Publish(ctx, id, udp, tcp, 2*p.Interval) == nil {
+					state = "active"
+				} else {
+					state = "unavailable"
+				}
+			}
+		}
 		m.mu.Lock()
 		m.id = id
-		m.report = Report{p.Group, p.Resolver, current, best, time.Now().Unix(), samples}
+		m.report = Report{state, p.Group, p.Resolver, current, best, time.Now().Unix(), samples}
 		m.mu.Unlock()
 		if best == current {
 			continue
