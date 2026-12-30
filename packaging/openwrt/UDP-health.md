@@ -67,19 +67,46 @@ is active after a successful publication, fallback without an active gateway,
 unavailable on a rejected update, and empty for ordinary groups. A successful
 publication does not guarantee that a packet matches the gateway policy.
 
-Protocol 3 sends only two bounded arrays and a lease for an applied deployment
-to the authenticated helper. The helper checks its ownership receipt and owns
-the TCX link on br-lan. The fixed classifier handles unmarked IPv4 and IPv6
-TCP/UDP with no preexisting priority. Fragmented IPv4, extension headers and
-unparsed encapsulations use ordinary rules. The classifier reserves priority
-4d58:1 through 4d58:8. Avoid using these handles for other QoS rules.
-The owned nft table enforces exclusions and removes the hints. A 16,384-entry
-LRU tracks five-tuples with 180 seconds of idle retention. A reused tuple
-can retain its slot. Eviction, lease expiry, link removal and gateway changes
-end the affinity guarantee. Lease expiry after twice the probe interval
-stops classification. Stopping capture releases the link and private maps.
-Existing connections are not migrated. No daemon-supplied bytecode, raw nft
-language or executable path is accepted by this protocol.
+Protocol 3 is retained for basic flow scheduling. Protocol 4 adds bounded
+netifd names, socket-creator names and native assignment to the structured
+scope. No device index, executable path, arbitrary rule text or bytecode
+is accepted from a caller. Every publication rechecks deployment and
+gateway ownership. The helper resolves the configured logical interfaces
+(default lan) through the netifd dump on each lease. A down or unresolved
+interface releases the complete link set. Binding is retried at the next
+publication. An interface list selects scheduling, not the ordinary
+gateway's subnet capture. Keep WAN-facing devices out of the LAN scope.
+
+Native assignment is opt-in. The helper creates a private LPM trie from
+the normalized LAN prefixes, bypass destinations, client exceptions, MAC
+and TCP/UDP port policies. The TCX classifier checks that scope, performs
+a forwarding lookup and assigns a transparent socket without replacing
+the destination tuple. A missing route or socket uses normal TPROXY.
+Device ACLs, management, DNS, firewall and policy routing still apply.
+A kernel without the native helpers can use TCX hints. Forward is native
+or tcx for the two paths, and empty without a current publication or on
+legacy protocol 3. Native reports a loaded program, not per-packet success.
+
+Optional local process selection uses cgroup v2 socket creation, with
+exact Linux comm names, up to 15 ASCII bytes each. The name belongs to
+the creating task and may differ from a program's file name. The output
+chain excludes already marked traffic, the packaged service UID, local
+destinations, port 53, reserved management TCP response ports and the
+configured exclusions. Eligible packets return via lo to a TCX link.
+The creator tag does not apply retroactively. It is a routing preference,
+never an authorization mechanism. Clients behind a router expose no
+process identity. An unavailable cgroup hook disables the requested link
+set rather than silently claiming local classification.
+
+Reserved priorities are 4d58:1 through 4d58:8 for hints, 4d59:1 for local
+socket selection and 4d5a:1 through 4d5a:8 for assigned sockets. Do not
+combine with conflicting QoS handles. IPv4 fragments, IPv6 extension
+headers and unparsed L2 encapsulation use ordinary rules. The 16,384-entry
+LRU includes ingress ifindex and keeps five-tuples for 180 idle seconds.
+Eviction, lease expiry, topology changes and restarts end affinity.
+Existing flows are not migrated. Anonymous map and link descriptors
+close on release or process exit. Lease expiry after twice the probe
+interval stops new assignments.
 
 ## SDK builds
 

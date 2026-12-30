@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-gateway
 PKG_VERSION:=3.1.1
-PKG_RELEASE:=5
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=MimoX maintainers
@@ -77,7 +77,11 @@ define Package/mimox-gateway/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 if [ "$$(uci -q get mimox.main.enabled)" = 1 ] && [ "$$(uci -q get mimox.main.gateway_enabled)" = 1 ]; then
-    /etc/init.d/mimox restart || exit 1
+    if [ -x /usr/libexec/mimox/refresh ]; then
+        /usr/libexec/mimox/refresh gateway || exit 1
+    else
+        /etc/init.d/mimox start || exit 1
+    fi
 fi
 exit 0
 endef

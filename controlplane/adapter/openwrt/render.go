@@ -109,11 +109,55 @@ func render(spec GatewaySpec) string {
 		if spec.Flow {
 			line(1, "chain clear_hint {")
 			line(2, "type filter hook prerouting priority -97; policy accept;")
-			line(2, "iifname \"br-lan\" meta priority 4d58:1-4d58:8 meta priority set 0")
+			line(2, "meta priority 4d58:1-4d58:8 meta priority set 0")
+			if spec.Native {
+				line(2, "meta priority 4d5a:1-4d5a:8 meta priority set 0")
+			}
+			line(1, "}")
+		}
+		if len(spec.Processes) > 0 {
+			line(1, "chain local_apps {")
+			line(2, "type route hook output priority -150; policy accept;")
+			line(2, "meta priority != 4d59:1 return")
+			line(2, "meta skuid 4269 return")
+			line(2, "meta mark != 0 return")
+			line(2, "fib daddr type local return")
+			line(2, "meta l4proto != { tcp, udp } return")
+			line(2, "th dport 53 return")
+			line(2, "tcp sport { %s } return", strings.Join(management, ", "))
+			bypass(2)
+			filter("udp", spec.BypassUDP, "")
+			filter("udp", spec.OnlyUDP, "!= ")
+			filter("tcp", spec.BypassTCP, "")
+			filter("tcp", spec.OnlyTCP, "!= ")
+			if spec.IPv4 {
+				line(2, "meta nfproto ipv4 meta mark set 0x4d5801")
+			}
+			if spec.IPv6 {
+				line(2, "meta nfproto ipv6 meta mark set 0x4d5801")
+			}
 			line(1, "}")
 		}
 		line(1, "chain transparent {")
 		line(2, "type filter hook prerouting priority -98; policy accept;")
+		if len(spec.Processes) > 0 {
+			if spec.Native {
+				line(2, "iifname \"lo\" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 accept")
+			}
+			for _, family := range []string{"ip", "ip6"} {
+				if family == "ip" && !spec.IPv4 || family == "ip6" && !spec.IPv6 {
+					continue
+				}
+				addr := "127.0.0.1"
+				if family == "ip6" {
+					addr = "[::1]"
+				}
+				for slot := 1; slot <= 8; slot++ {
+					line(2, "iifname \"lo\" meta mark 0x4d5801 meta l4proto { tcp, udp } meta priority 4d58:%d tproxy %s to %s:%d accept", slot, family, addr, 19879+slot)
+				}
+				line(2, "iifname \"lo\" meta mark 0x4d5801 meta l4proto { tcp, udp } tproxy %s to :%d accept", family, spec.TProxyPort)
+			}
+		}
 		line(2, "meta mark != 0 return")
 		line(2, "fib daddr type local return")
 		line(2, "ct status dnat return")
@@ -138,12 +182,20 @@ func render(spec GatewaySpec) string {
 				return mark
 			}
 			if spec.Flow {
-				for slot := 1; slot <= 8; slot++ {
+				if spec.Native {
 					if len(lan4) > 0 {
-						line(2, "iifname \"br-lan\" ip saddr @lan_v4 meta l4proto %s meta priority 4d58:%d tproxy ip to 127.0.0.1:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
+						line(2, "ip saddr @lan_v4 meta l4proto %s meta priority 4d5a:1-4d5a:8 meta mark set 0x4d5801 accept", proto)
 					}
 					if len(lan6) > 0 {
-						line(2, "iifname \"br-lan\" ip6 saddr @lan_v6 meta l4proto %s meta priority 4d58:%d tproxy ip6 to [::1]:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
+						line(2, "ip6 saddr @lan_v6 meta l4proto %s meta priority 4d5a:1-4d5a:8 meta mark set 0x4d5801 accept", proto)
+					}
+				}
+				for slot := 1; slot <= 8; slot++ {
+					if len(lan4) > 0 {
+						line(2, "ip saddr @lan_v4 meta l4proto %s meta priority 4d58:%d tproxy ip to 127.0.0.1:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
+					}
+					if len(lan6) > 0 {
+						line(2, "ip6 saddr @lan_v6 meta l4proto %s meta priority 4d58:%d tproxy ip6 to [::1]:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
 					}
 				}
 			}

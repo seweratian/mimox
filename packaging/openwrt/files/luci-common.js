@@ -141,7 +141,15 @@ function can(method) {
 // the panel shows are in its own table, added by strings(). check.sh keeps
 // the tables in step with the Chinese texts in use.
 var en = {
-	'启用 eBPF 逐连接调度（br-lan）': "Enable eBPF flow steering (br-lan)",
+	'加入调度接口': "Add to steering",
+	'按逻辑接口调度': "Logical interfaces",
+	'本机进程名': "Router process names",
+	'启用内核套接字交付': "Enable eBPF socket assignment",
+	'请检查接口或进程名': "Check interface or process name",
+	'从设备列表加入逻辑接口，留空使用 lan。每行一个名称，最多 8 个接口、16 个本机进程。按创建套接字时的名称匹配，无法识别下游应用。进程名留空不接管本机。': "Pick logical interfaces from the device list. Default is lan. One per line, up to 8 interfaces and 16 router socket creator names. Leave process names empty for no router capture. Downstream apps cannot be identified.",
+	'直接交付按网段、MAC 和端口过滤。无法确认路由或内核不支持时使用 TPROXY。请先在自动策略中选择 eBPF。': "Socket assignment applies subnet, MAC and port filters. Missing routes or kernel support use TPROXY. Select eBPF in the automatic group first.",
+
+	'启用 eBPF 逐连接调度': "Enable eBPF flow steering",
 	'逐连接调度仅适用于局域网，需保留端口 19880 至 19887': "Flow steering requires LAN only and ports 19880 through 19887",
 
 	'读取设备与接口': "Load hosts and interfaces",
@@ -1985,7 +1993,9 @@ function inventory(fields, destinations, saveRule) {
 				entries.push(E('div',{'class':'mx-tree'},[E('strong',{},[title]),row(actions)]));
 			});
 			((res[1]||{}).interface||[]).forEach(function(net){
-				if(!net.up || /^(loopback|wan[0-9]*)$/i.test(net.interface))return;
+				if(!net.up || net.interface==='loopback')return;
+                if(fields && fields.flow.checked)entries.push(row([E('strong',{},[net.interface+' · '+(net.l3_device||net.device||'')]),button('加入调度接口',function(){append('interfaces',net.interface);})]));
+                if(/^wan[0-9]*$/i.test(net.interface))return;
 				[].concat(net['ipv4-address']||[],net['ipv6-address']||[],net['ipv6-prefix-assignment']||[]).forEach(function(item){
 					if(!valid(item.address)||!Number.isInteger(item.mask)||item.mask<=0)return;
 					var cidr=item.address+'/'+item.mask, desc=net.interface+' · '+(net.l3_device||net.device||'')+' · '+cidr;
@@ -2034,7 +2044,11 @@ function deviceSettings() {
 								value = Array.from(new Set(value.split(/[\s,]+/).filter(Boolean)));
 								if (value.length > (/(tcp|udp)$/.test(key) ? 256 : 64)) throw new Error(tr('条目过多'));
 								value = value.map(function(v) {
-									if (/_mac$/.test(key)) {
+									if(key==='interfaces'||key==='processes'){
+                                        if(value.length>(key==='interfaces'?8:16)||!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$/.test(v)||['lo','loopback','mihomo','xray','mimoxd','mimox-gateway'].includes(v))throw Error(tr('请检查接口或进程名'));
+                                        return v;
+                                    }
+                                    if (/_mac$/.test(key)) {
 										if (!/^[\da-f][02468ace](:[\da-f]{2}){5}$/i.test(v) || v === '00:00:00:00:00:00') throw new Error(tr('请检查设备 MAC 地址'));
 										return v.toLowerCase();
 									}
@@ -2071,7 +2085,8 @@ function deviceSettings() {
 					[ 'lan','局域网网段','list' ], [ 'exclude','排除网段','list' ], [ 'management_port','管理端口','list' ],
 					[ 'dns_port','DNS 端口（0 关闭）','number' ], [ 'redirect_port','重定向端口','number' ], [ 'mark','路由标记','text' ] ]);
 				var advanced = section('gateway', [
-					[ 'tproxy_port','TPROXY 监听端口','number',null,'0' ], [ 'tproxy_tcp','TCP 也使用 TPROXY' ], [ 'flow','启用 eBPF 逐连接调度（br-lan）' ],
+					[ 'tproxy_port','TPROXY 监听端口','number',null,'0' ], [ 'tproxy_tcp','TCP 也使用 TPROXY' ], [ 'flow','启用 eBPF 逐连接调度' ],
+                    ['interfaces','按逻辑接口调度','list'],['processes','本机进程名','list'],['native','启用内核套接字交付'],
 					[ 'tun','局域网 TUN 接管' ], [ 'stack','TUN 协议栈','choice',[ ['system','system'],['mixed','mixed'],['gvisor','gVisor'] ],'system' ],
 					[ 'mtu','MTU','number',null,'1500' ]
 				]);
@@ -2080,7 +2095,15 @@ function deviceSettings() {
 					['TPROXY','TCP 和 UDP 都保留原始目标地址。',capable && caps.policy && caps.tproxy],
 					['TUN','TCP 和 UDP 通过 mx-tun 转发。优先使用 system，其他协议栈需要内核支持 gVisor。',capable && caps.policy && caps.tun && caps.forward && caps.input] ];
 				var note=E('p',{'class':'mx-hint'}),lastPort=fields.tproxy_port.value;
-				function choose(index,update) {
+				var flowHelp=text('p','mx-hint','从设备列表加入逻辑接口，留空使用 lan。每行一个名称，最多 8 个接口、16 个本机进程。按创建套接字时的名称匹配，无法识别下游应用。进程名留空不接管本机。'),nativeHelp=text('p','mx-hint','直接交付按网段、MAC 和端口过滤。无法确认路由或内核不支持时使用 TPROXY。请先在自动策略中选择 eBPF。');
+                advanced.appendChild(flowHelp);advanced.appendChild(nativeHelp);
+                function flowFields(){
+                    var active=fields.flow.checked&&fields.tproxy_tcp.checked;
+                    ['interfaces','processes','native'].forEach(function(key){show(fields[key].parentNode,active);});
+                    show(flowHelp,active);show(nativeHelp,active&&fields.native.checked);
+                }
+                fields.flow.onchange=flowFields;fields.native.onchange=flowFields;
+                function choose(index,update) {
 					if (update) {
 						if (+fields.tproxy_port.value) lastPort=fields.tproxy_port.value;
 						fields.tun.checked=index===3;
@@ -2090,7 +2113,7 @@ function deviceSettings() {
 					}
 					modes.forEach(function(b,j){b.setAttribute('aria-pressed',String(j===index));});
 					note.textContent=tr(choices[index][1]);
-					show(fields.flow.parentNode,index===2);
+					show(fields.flow.parentNode,index===2);flowFields();
 					show(fields.tun.parentNode,false);show(fields.tproxy_tcp.parentNode,false);
 					show(fields.tproxy_port.parentNode,index===1 || index===2);
 					show(fields.mtu.parentNode,index===3);show(fields.stack.parentNode,index===3);

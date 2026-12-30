@@ -3,8 +3,11 @@
 
 // Shared by the compact LuCI view and the full-screen panel.
 var en = {
+	'内核套接字交付已启用': "Native socket assignment enabled",
+	'通过 TPROXY 交付': "Using TPROXY for socket delivery",
+
 	'eBPF 逐连接调度': "eBPF flow steering",
-	'在路由器设置中选择 TPROXY 并开启 eBPF。规则模式下，br-lan 接管范围内的新连接按节点延迟分配。每 10 至 60 秒分别通过 TCP 和 UDP 查询 DNS 的 53 端口。该协议全部探测失败或系统不支持 TCX 时使用普通策略组。': "Enable TPROXY and eBPF in router settings. Rule mode distributes new captured br-lan flows by latency. DNS port 53 is tested over TCP and UDP separately every 10–60 s. If a transport has no healthy targets or TCX is unavailable the normal group applies.",
+	'在路由器设置中选择 TPROXY 并开启 eBPF。规则模式下，所选接口接管范围内的新连接按节点延迟分配。每 10 至 60 秒分别通过 TCP 和 UDP 查询 DNS 的 53 端口。该协议全部探测失败或系统不支持 TCX 时使用普通策略组。': "Enable TPROXY and eBPF in router settings. Rule mode distributes new captured interface flows by latency. DNS port 53 is tested over TCP and UDP separately every 10–60 s. If a transport has no healthy targets or TCX is unavailable the normal group applies.",
 	'已下发调度表，显示各协议的权重份额': "Schedule installed. Transport weights below",
 	'未启用网关调度，使用普通策略组': "Gateway steering disabled. Using the normal group",
 	'无法挂载或更新 TCX，使用普通策略组': "TCX unavailable. Using the normal group",
@@ -1571,7 +1574,7 @@ function build(mx) {
 		var resolver=select(['1.1.1.1','8.8.8.8','223.5.5.5','119.29.29.29'].map(function(x){return [x,x];}));
 		var strategy=select([['moving','近期加权平均'],['latest','最近一次延迟'],['priority','按勾选顺序优先'],['flow','eBPF 逐连接调度']]);
 		var metric=field('UDP 选点依据',strategy);
-		var flowHelp=text('p','mx-hint','在路由器设置中选择 TPROXY 并开启 eBPF。规则模式下，br-lan 接管范围内的新连接按节点延迟分配。每 10 至 60 秒分别通过 TCP 和 UDP 查询 DNS 的 53 端口。该协议全部探测失败或系统不支持 TCX 时使用普通策略组。');
+		var flowHelp=text('p','mx-hint','在路由器设置中选择 TPROXY 并开启 eBPF。规则模式下，所选接口接管范围内的新连接按节点延迟分配。每 10 至 60 秒分别通过 TCP 和 UDP 查询 DNS 的 53 端口。该协议全部探测失败或系统不支持 TCX 时使用普通策略组。');
         strategy.onchange=function(){
             var udp=kind.value==='udp',flow=udp&&strategy.value==='flow';
             show(flowHelp,flow);show(help,udp&&!flow);show(range,kind.value!=='fallback'&&(!udp||strategy.value!=='priority'&&!flow));
@@ -1611,7 +1614,8 @@ function build(mx) {
 					output.appendChild(label(data.Group+' · '+data.Resolver+' · '+new Date(data.Time*1000).toLocaleTimeString()));
 					if(data.Flow)output.appendChild(text('p','mx-hint',data.Flow==='active'?'已下发调度表，显示各协议的权重份额':data.Flow==='fallback'?'未启用网关调度，使用普通策略组':'无法挂载或更新 TCX，使用普通策略组'));
                     else output.appendChild(label(tr('本轮选择')+' '+data.Current+'  →  '+tr('建议出口')+' '+data.Preferred));
-					data.Samples.forEach(function(x){
+					if(data.Forward)output.appendChild(text('p','mx-hint',data.Forward==='native'?'内核套接字交付已启用':'通过 TPROXY 交付'));
+                    data.Samples.forEach(function(x){
 						if(data.Flow)return output.appendChild(row([label(x.Node),label('TCP '+(x.TCP?x.TCP+' ms':'—')+(data.Flow==='active'?' · '+x.TCPShare+'/64':'')),label('UDP '+(x.RTT?x.RTT+' ms':'—')+(data.Flow==='active'?' · '+x.UDPShare+'/64':''))]));
                         output.appendChild(row([label(x.Node),label(x.RTT?x.RTT+' ms · '+tr('平滑延迟')+' '+x.Average+' ms':tr('超时或响应无效')+' · '+tr('连续失败')+' '+x.Failures)]));
 					});

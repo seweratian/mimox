@@ -79,13 +79,14 @@ type Sample struct {
 	RTT, Average, Failures, Successes int
 }
 type Report struct {
+	Forward                             string
 	Flow                                string
 	Group, Resolver, Current, Preferred string
 	Time                                int64
 	Samples                             []Sample
 }
 type Monitor struct {
-	Publish func(context.Context, string, [64]uint8, [64]uint8, int) error
+	Publish func(context.Context, string, [64]uint8, [64]uint8, int) (string, error)
 	mu      sync.Mutex
 	id      string
 	report  Report
@@ -249,7 +250,7 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 			return
 		}
 		best := choose(samples, current, p.Margin, p.Strategy)
-		state := ""
+		forward, state := "", ""
 		if p.Strategy == "flow" {
 			state = "fallback"
 			best = current
@@ -259,7 +260,8 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 			}
 			if p.Flow && m.Publish != nil && now.Resources.Capture.Observed == session.ResourceOn && now.Resources.Capture.Owner == session.OwnerMimoX {
 				udp, tcp := budget(samples, false), budget(samples, true)
-				if m.Publish(ctx, id, udp, tcp, 2*p.Interval) == nil {
+				if mode, e := m.Publish(ctx, id, udp, tcp, 2*p.Interval); e == nil {
+					forward = mode
 					state = "active"
 				} else {
 					state = "unavailable"
@@ -268,7 +270,7 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 		}
 		m.mu.Lock()
 		m.id = id
-		m.report = Report{state, p.Group, p.Resolver, current, best, time.Now().Unix(), samples}
+		m.report = Report{forward, state, p.Group, p.Resolver, current, best, time.Now().Unix(), samples}
 		m.mu.Unlock()
 		if best == current {
 			continue

@@ -3,9 +3,11 @@ package openwrt
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"github.com/seweratian/mimox/controlplane/adapter/openwrt/flow"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +22,7 @@ var observeSockets func(net.Conn) map[int][]string
 type HelperServer struct {
 	link             flow.Link
 	flowID, flowSpec string
+	indices          []int
 	stateDir         string
 	runner           CommandRunner
 	allowed          func(uid uint32) bool
@@ -103,6 +106,7 @@ func (s *HelperServer) clearFlow() {
 		s.link.Close()
 		s.link = nil
 	}
+	s.indices = nil
 	s.flowID = ""
 	s.flowSpec = ""
 }
@@ -143,8 +147,26 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 			s.clearFlow()
 			return invalid("gateway ownership lost")
 		}
+		indices, e := s.interfaces(ctx, req.Spec.Interfaces)
+		if e != nil || !slices.Equal(indices, s.indices) {
+			if s.link != nil {
+				s.link.Close()
+				s.link = nil
+			}
+			s.indices = nil
+		}
+		if e != nil {
+			return helperResponse{Version: req.Version, Kind: "unsupported", Error: "logical interface not ready"}
+		}
 		if s.link == nil {
-			s.link, err = flow.Open()
+			sp := req.Spec
+			s.link, err = flow.BindScope(indices, sp.Processes, flow.Scope{
+				Native: sp.Native, LAN: sp.LanSubnets, Bypass: sp.BypassClients,
+				Exclude:   slices.Concat(bypassV4, bypassV6, sp.ExcludeSubnets),
+				BypassMAC: sp.BypassMAC, OnlyMAC: sp.OnlyMAC, BypassTCP: sp.BypassTCP, OnlyTCP: sp.OnlyTCP, BypassUDP: sp.BypassUDP, OnlyUDP: sp.OnlyUDP})
+			if err == nil {
+				s.indices = indices
+			}
 		}
 		if err == nil {
 			err = s.link.Update(*req.Schedule)
@@ -156,7 +178,14 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 			}
 			return helperResponse{Version: req.Version, Kind: "unsupported", Error: err.Error()}
 		}
-		return helperResponse{Version: req.Version, Fact: fact}
+		mode := ""
+		if req.Version >= 4 {
+			mode = "tcx"
+		}
+		if s.link.Native() {
+			mode = "native"
+		}
+		return helperResponse{Version: req.Version, Fact: fact, Forward: mode}
 	}
 	if req.Op == opRelease || req.Op == opRepair || req.Op == opApply {
 		s.clearFlow()
@@ -200,4 +229,47 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 		}
 	}
 	return resp
+}
+
+// Resolve names afresh at every lease. The caller cannot choose a device
+// index or a command. Bind the whole requested set or release it.
+func (s *HelperServer) interfaces(ctx context.Context, names []string) ([]int, error) {
+	if len(names) == 0 {
+		names = []string{"lan"}
+	}
+	data, err := s.runner.Run(ctx, "ubus", []string{"call", "network.interface", "dump"}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var dump struct {
+		Interface []struct {
+			Interface, Device string
+			L3                string `json:"l3_device"`
+			Up                bool
+		}
+	}
+	if err = json.Unmarshal(data, &dump); err != nil {
+		return nil, err
+	}
+	var ids []int
+	for _, name := range names {
+		dev := ""
+		for _, n := range dump.Interface {
+			if n.Interface == name && n.Up {
+				dev = n.L3
+				if dev == "" {
+					dev = n.Device
+				}
+				break
+			}
+		}
+		d, e := net.InterfaceByName(dev)
+		if e != nil || d.Flags&net.FlagLoopback != 0 || d.Flags&net.FlagUp == 0 || d.Name == "mx-tun" {
+			return nil, errors.New("interface not ready")
+		}
+		if !slices.Contains(ids, d.Index) {
+			ids = append(ids, d.Index)
+		}
+	}
+	return ids, nil
 }

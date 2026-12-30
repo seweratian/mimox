@@ -29,7 +29,16 @@ gateway_args() {
 	config_get_bool value gateway tun 0
 	[ "$value" = 1 ] && procd_append_param command --gateway-tun
 	config_get_bool value gateway flow 0
-	[ "$value" = 1 ] && procd_append_param command --gateway-flow
+	if [ "$value" = 1 ]; then
+        procd_append_param command --gateway-flow
+        config_get_bool value gateway native 0
+        [ "$value" = 1 ] && procd_append_param command --gateway-native
+        for option in interfaces processes; do
+            csv=''
+            config_list_foreach gateway "$option" append_csv
+            [ -z "$csv" ] || procd_append_param command "--gateway-$option" "$csv"
+        done
+    fi
 	config_get_bool value gateway tproxy_tcp 0
 	[ "$value" = 1 ] && procd_append_param command --gateway-tproxy-tcp
 	for option in redirect_port dns_port mark tproxy_port mtu stack; do

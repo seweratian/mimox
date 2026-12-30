@@ -51,6 +51,7 @@ type helperRequest struct {
 }
 
 type helperResponse struct {
+	Forward   string               `json:"forward,omitempty"`
 	Version   int                  `json:"v"`
 	Sockets   map[int][]string     `json:"sockets,omitempty"`
 	Supported bool                 `json:"supported,omitempty"`
@@ -143,6 +144,9 @@ var errHelperDown = errors.New("the MimoX gateway helper is not reachable")
 // Keep the exact v1 handshake for basic redirection. Never downgrade
 // a policy-routing request to a helper that cannot confirm ownership.
 func (s GatewaySpec) protocol() int {
+	if s.Native || len(s.Interfaces)+len(s.Processes) > 0 {
+		return 4
+	}
 	if s.Flow {
 		return 3
 	}
@@ -264,7 +268,11 @@ func (c *HelperClient) EngineSockets(pid int) []string {
 
 // FlowUpdate can only refresh a lease for the current applied deployment.
 // Slot numbers are fixed; no executable, program, ifindex or port crosses RPC.
-func (c *HelperClient) FlowUpdate(ctx context.Context, id string, udp, tcp [64]uint8, lease int) error {
-	_, err := c.change(ctx, helperRequest{Op: opApply, Deployment: id, Schedule: &flow.Schedule{UDP: udp, TCP: tcp, Lease: lease}}, true)
-	return err
+func (c *HelperClient) FlowUpdate(ctx context.Context, id string, udp, tcp [64]uint8, lease int) (string, error) {
+	resp, err := c.call(ctx, helperRequest{Op: opApply, Deployment: id, Schedule: &flow.Schedule{UDP: udp, TCP: tcp, Lease: lease}})
+	if err != nil {
+		return "", err
+	}
+	_, err = result(resp)
+	return resp.Forward, err
 }

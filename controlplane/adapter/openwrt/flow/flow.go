@@ -1,5 +1,5 @@
-// Package flow owns the fixed TCX classifier. Its only variable input is
-// a short-lived distribution over eight locally reserved listener slots.
+// Package flow owns fixed TCX and socket-creator programs. Only validated
+// scope filters and short-lived schedules for eight local slots are loaded.
 package flow
 
 import "errors"
@@ -23,10 +23,26 @@ func (s Schedule) Valid() bool {
 }
 
 type Link interface {
+	Native() bool
 	Update(Schedule) error
 	Close()
 }
 
-var attach = func() (Link, error) { return nil, errors.New("TCX unavailable for this target") }
+type Scope struct {
+	Native                                 bool
+	LAN, Bypass, Exclude                   []string
+	BypassMAC, OnlyMAC                     []string
+	BypassTCP, OnlyTCP, BypassUDP, OnlyUDP []int
+}
 
-func Open() (Link, error) { return attach() }
+var attach = func([]int, []string, Scope) (Link, error) { return nil, errors.New("TCX unavailable for this target") }
+
+func Open() (Link, error) { return Bind(nil, nil) }
+
+func Bind(indices []int, processes []string) (Link, error) {
+	return attach(indices, processes, Scope{})
+}
+
+func BindScope(ids []int, names []string, scope Scope) (Link, error) {
+	return attach(ids, names, scope)
+}

@@ -236,3 +236,37 @@ func TestFlowRequestGuards(t *testing.T) {
 		t.Fatal("invalid schedule reached nft")
 	}
 }
+
+func TestFlowScopeContract(t *testing.T) {
+	s := testSpec()
+	s.RouterSelf = false
+	s.Flow = true
+	s.TProxyTCP = true
+	s.TProxyPort = 7893
+	if s.protocol() != 3 {
+		t.Fatal("changed plain flow protocol")
+	}
+	s.Interfaces = []string{"lan", "iot_2"}
+	s.Processes = []string{"fetch"}
+	s.Native = true
+	n, err := s.Normalize()
+	if err != nil || n.protocol() != 4 {
+		t.Fatalf("typed scope: %v", err)
+	}
+	rules := render(n)
+	if strings.Contains(rules, "fetch") || strings.Contains(rules, "iot_2") || strings.Contains(rules, "br-lan") || !strings.Contains(rules, "4d5a:1") || !strings.Contains(rules, "chain local_apps") {
+		t.Fatal("unexpected device or process text in nft")
+	}
+	for _, bad := range [][]string{{"lo"}, {"wan;reboot"}, {"lan", "lan"}, {"/tmp/ip"}, {"mihomo"}, {"0123456789012345"}} {
+		s.Interfaces = bad
+		if _, e := s.Normalize(); e == nil {
+			t.Fatalf("accepted selector %q", bad)
+		}
+	}
+	s.Interfaces = nil
+	s.Processes = nil
+	s.Native = false
+	if strings.Contains(render(s), "local_apps") {
+		t.Fatal("unexpected router traffic")
+	}
+}
