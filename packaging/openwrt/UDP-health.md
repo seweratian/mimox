@@ -67,7 +67,7 @@ is active after a successful publication, fallback without an active gateway,
 unavailable on a rejected update, and empty for ordinary groups. A successful
 publication does not guarantee that a packet matches the gateway policy.
 
-Flow scheduling requires helper protocol 5. Install the matching daemon
+Flow scheduling requires helper protocol 6. Install the matching daemon
 and helper together. Earlier flow protocols cannot represent the four
 independent schedules. Ordinary and non-flow advanced capture keep their
 existing protocol numbers. For each transport the first 64 slots apply
@@ -134,8 +134,26 @@ headers and unparsed L2 encapsulation use ordinary rules. The 16,384-entry
 LRU includes ingress ifindex and keeps five-tuples for about 180 idle seconds (one second timestamp granularity).
 Eviction, lease expiry, topology changes and restarts end affinity.
 Existing flows are not migrated. Anonymous map and link descriptors
-close on release or process exit. Lease expiry after twice the probe
-interval stops new assignments.
+close on release or process exit. New assignments stop on expiry. A publication lasts three probe
+intervals plus ten seconds, capped at 120 seconds. The read API reports
+ValidUntil in Unix seconds. Packet checks use a monotonic clock.
+
+## Native TCP and DNS bypass
+
+Reserve 4d5c:1 through 4d5c:8 for cached TCP handoffs. Only cache a
+successful SYN assignment. The nftables established check gates reuse.
+UDP still requires per-packet delivery. Reserve 4d5b:1 for direct traffic.
+
+Configure up to 32 dedicated host=address pins and 32 exact:, suffix:
+or keyword: matchers, optionally prefixed with ! for exclusion. Exclusions
+win. Use only addresses dedicated to the allowed service. All names on
+a permitted address share its forwarding decision. The daemon checks
+the local DNS answer before publishing a short-lived permission. Ambiguous
+answers, DNS failure or expiry cannot authorize new bypass entries. A
+previous permission may last until refresh or expiry. The helper checks
+scope and nftables independently restricts destinations. DNS and policy
+compilation run in userspace. Data packets stay in the kernel on a hit.
+This does not bypass firewall4 or replace NAT.
 
 ## SDK builds
 

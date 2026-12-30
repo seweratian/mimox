@@ -144,6 +144,16 @@ for(const page of ['panel','status']){
  await click('TPROXY');
  const flow=p.locator('label.mx-check').filter({hasText:'启用 eBPF'}).locator('input');
  await flow.check();
+ await p.getByPlaceholder('输入域名',{exact:true}).fill('edge.example.com');
+ await p.getByPlaceholder('专用 IPv4 或 IPv6').fill('198.51.100.2');
+ await click('加入绑定');
+ await p.getByPlaceholder('匹配内容',{exact:true}).fill('edge.example.com');
+ await click('添加旁路条件');
+ for (const [key,val] of [['域名与专用地址','edge.example.com=198.51.100.2'],['域名旁路条件','exact:edge.example.com']]){
+ const box=p.locator('.mx-field').filter({hasText:key}).locator('textarea');
+ assert.equal(await box.inputValue(),val);
+ await box.fill('');
+ }
  await p.locator('.mx-field').filter({hasText:'按逻辑接口调度'}).locator('textarea').fill('lan');
  await p.locator('.mx-field').filter({hasText:'本机进程名'}).locator('textarea').fill('example');
  await p.getByPlaceholder('本机进程名',{exact:true}).fill('curl');

@@ -5,6 +5,7 @@ package flow
 import "errors"
 
 type Schedule struct {
+	Pins  [32]int64
 	UDP   [128]uint8
 	TCP   [128]uint8
 	Lease int
@@ -29,6 +30,7 @@ type Link interface {
 }
 
 type Scope struct {
+	Pins                                   []string
 	Native                                 bool
 	LAN, Bypass, Exclude                   []string
 	BypassMAC, OnlyMAC                     []string

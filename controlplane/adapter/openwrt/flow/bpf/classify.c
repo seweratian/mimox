@@ -15,13 +15,14 @@ struct key {
     __u8 mac[6];
     __u16 preference;
 };
-struct entry { __u64 seen; __u32 slot; __u32 pad; };
+struct entry { __u64 seen; __u32 slot; __u32 assigned; };
 struct policy {
     __u64 until;
     __u8 udp[128], tcp[128];
     __u32 filters;
     __u32 pad;
     __u8 apps[16][2][128];
+    __u64 expires[32];
 };
 static void *(*lookup)(void *, void *) = (void *)BPF_FUNC_map_lookup_elem;
 static long (*update)(void *, void *, void *, __u64) = (void *)BPF_FUNC_map_update_elem;
@@ -181,10 +182,36 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
         __builtin_memcpy(k.mac,eth->h_source,6);
     }
     if (local) k.preference = skb->priority - 0x4d590000;
+    int syn = 0;
+    if (proto == 6) {
+        if (l4 + 20 > end) return -1;
+        syn = *((__u8 *)l4 + 13) & 2;
+    }
+    // A trusted DNS pin authorizes only this destination until its
+    // monotonic expiry. Never cache this decision in the flow LRU.
+    if (scope && !local && (p->filters & 128) &&
+        (k.ports >> 16) != __builtin_bswap16(53)) {
+        struct rule q = { .bits=160, .tag=13+(k.protocol>=256) };
+        if (k.protocol >= 256) __builtin_memcpy(q.data,&k.addr[4],16);
+        else q.data[0]=k.addr[1];
+        __u32 *pin = lookup(SCOPE, &q);
+        if (pin && ts < p->expires[*pin & 31]) {
+            skb->priority = 0x4d5b0001;
+            return -1;
+        }
+    }
     __u32 slot = 0;
     struct entry *e = lookup(FLOWS, &k);
     if (e && e->slot && ts - e->seen < 180000000000ULL) {
         slot = e->slot;
+        // The successful SYN entered a transparent listener. Allow
+        // normal TCP demultiplexing for subsequent established packets.
+        // nft checks conntrack and retains a per-slot TPROXY fallback.
+        if (enable_native && proto==6 && !syn && e->assigned && slot<=8) {
+            if (ts - e->seen >= 1000000000ULL) e->seen = ts;
+            skb->priority = 0x4d5c0000 | slot;
+            return -1;
+        }
         if (ts - e->seen >= 1000000000ULL) e->seen = ts;
     } else {
         // Cache a negative decision too. No socket lookup, proxy mark,
@@ -207,6 +234,10 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
     }
     if (slot && slot <= 8) {
         int native = enable_native && (local || routed(skb,&k)) && forward(skb,&k,slot);
+        if (native && syn) {
+            struct entry *saved = lookup(FLOWS,&k);
+            if (saved && saved->slot==slot) saved->assigned=1;
+        }
         skb->priority = (native ? 0x4d5a0000 : 0x4d580000) | slot;
     }
     return -1; // TCX_NEXT, never drop or steal packets from other filters

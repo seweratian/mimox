@@ -80,6 +80,8 @@ type Sample struct {
 	RTT, Average, Failures, Successes int
 }
 type Report struct {
+	LeaseSeconds                                   int
+	ValidUntil                                     int64
 	Forward                                        string
 	Flow                                           string
 	Group, Resolver, Resolver6, Current, Preferred string
@@ -91,6 +93,7 @@ type Monitor struct {
 	mu      sync.Mutex
 	id      string
 	report  Report
+	expires time.Time
 }
 
 func (m *Monitor) Read(id string) any {
@@ -99,7 +102,12 @@ func (m *Monitor) Read(id string) any {
 	if id == "" || id != m.id {
 		return Report{}
 	}
-	return m.report // published slices are immutable
+	r := m.report // published slices are immutable
+	if r.Flow == "active" && !time.Now().Before(m.expires) {
+		r.Flow = "expired"
+		r.Forward = ""
+	}
+	return r
 }
 
 // Failed samples are never included in latency. Require two consecutive
@@ -285,13 +293,17 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 			continue
 		}
 		current := snap.Active.Selections[p.Group]
-		samples = measure(ctx, p, samples)
+		// Bound the refresh period from the start of measurement. Long
+		// resolver round trips should not accumulate across renewals.
 		due = time.Now().Add(time.Duration(p.Interval) * time.Second)
+		samples = measure(ctx, p, samples)
 		if ctx.Err() != nil {
 			return
 		}
 		best := choose(samples, current, p.Margin, p.Strategy)
 		forward, state := "", ""
+		var expires time.Time
+		lease := 0
 		if p.Strategy == "flow" {
 			state = "fallback"
 			best = current
@@ -301,7 +313,12 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 			}
 			if p.Flow && m.Publish != nil && now.Resources.Capture.Observed == session.ResourceOn && now.Resources.Capture.Owner == session.OwnerMimoX {
 				udp, tcp := families(samples, false), families(samples, true)
-				if mode, e := m.Publish(ctx, id, udp, tcp, 2*p.Interval); e == nil {
+				// Two missed rounds plus a bounded inspection/probe budget.
+				// The conservative local deadline begins before RPC, never after it.
+				lease = min(120, 3*p.Interval+10)
+				start := time.Now()
+				if mode, e := m.Publish(ctx, id, udp, tcp, lease); e == nil {
+					expires = start.Add(time.Duration(lease) * time.Second)
 					forward = mode
 					state = "active"
 				} else {
@@ -311,7 +328,15 @@ func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func()
 		}
 		m.mu.Lock()
 		m.id = id
-		m.report = Report{forward, state, p.Group, p.Resolver, resolver6(p), current, best, time.Now().Unix(), samples}
+		m.expires = expires
+		m.report = Report{Forward: forward, Flow: state, Group: p.Group, Resolver: p.Resolver, Resolver6: resolver6(p), Current: current, Preferred: best, Time: time.Now().Unix(), Samples: samples}
+		if !expires.IsZero() {
+			m.report.LeaseSeconds = lease
+			m.report.ValidUntil = expires.Unix()
+		}
+		if state == "unavailable" {
+			due = time.Now().Add(3 * time.Second)
+		}
 		m.mu.Unlock()
 		if best == current {
 			continue

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -117,7 +118,7 @@ func init() {
 			}
 			ids = []int{dev.Index}
 		}
-		p, err := makeMap(unix.BPF_MAP_TYPE_ARRAY, 4, 4368, 1)
+		p, err := makeMap(unix.BPF_MAP_TYPE_ARRAY, 4, 4624, 1)
 		if err != nil {
 			return nil, err
 		}
@@ -246,7 +247,14 @@ func (l *link) Update(s Schedule) error {
 		Filters  uint32
 		Pad      uint32
 		Apps     [16][2][128]uint8
+		Expires  [32]uint64
 	}{Until: ts.Nano() + int64(s.Lease)*1e9, UDP: s.UDP, TCP: s.TCP, Filters: l.filters}
+	wall := time.Now().UnixMilli()
+	for i, until := range s.Pins {
+		if left := until - wall; until > wall && left > 0 && left <= 120000 {
+			value.Expires[i] = uint64(ts.Nano() + left*1000000)
+		}
+	}
 	for i, mask := range l.masks {
 		value.Apps[i][0] = appBuckets(s.UDP, mask)
 		value.Apps[i][1] = appBuckets(s.TCP, mask)
@@ -274,12 +282,12 @@ func rules(scope Scope) (int, uint32, error) {
 			unix.Close(fd)
 		}
 	}()
+	value := uint32(1)
 	insert := func(tag, bits int, data []byte) error {
 		var key [24]byte
 		binary.LittleEndian.PutUint32(key[:], uint32(32+bits))
 		binary.LittleEndian.PutUint32(key[4:], uint32(tag))
 		copy(key[8:], data)
-		value := uint32(1)
 		var pin runtime.Pinner
 		defer pin.Unpin()
 		pin.Pin(&key)
@@ -289,8 +297,24 @@ func rules(scope Scope) (int, uint32, error) {
 		return e
 	}
 	var flags uint32
+	for i, raw := range scope.Pins {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || i >= 32 {
+			return -1, 0, errors.New("bad DNS pin")
+		}
+		tag := 13
+		if addr.Is6() {
+			tag++
+		}
+		value = uint32(i)
+		if e := insert(tag, addr.BitLen(), addr.AsSlice()); e != nil {
+			return -1, 0, e
+		}
+		flags |= 128
+	}
+	value = 1
 	if len(scope.Bypass) > 0 {
-		flags = 1
+		flags |= 1
 	}
 	for i, list := range [][]string{scope.LAN, scope.Bypass, scope.Exclude} {
 		for _, cidr := range list {

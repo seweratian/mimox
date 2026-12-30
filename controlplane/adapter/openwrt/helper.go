@@ -145,7 +145,7 @@ var errHelperDown = errors.New("the MimoX gateway helper is not reachable")
 // a policy-routing request to a helper that cannot confirm ownership.
 func (s GatewaySpec) protocol() int {
 	if s.Flow {
-		return 5
+		return 6
 	}
 	if s.Tun || s.TProxyPort != 0 {
 		return advancedProtocol
@@ -266,7 +266,8 @@ func (c *HelperClient) EngineSockets(pid int) []string {
 // FlowUpdate can only refresh a lease for the current applied deployment.
 // Slot numbers are fixed; no executable, program, ifindex or port crosses RPC.
 func (c *HelperClient) FlowUpdate(ctx context.Context, id string, udp, tcp [128]uint8, lease int) (string, error) {
-	resp, err := c.call(ctx, helperRequest{Op: opApply, Deployment: id, Schedule: &flow.Schedule{UDP: udp, TCP: tcp, Lease: lease}})
+	pins := resolvePins(ctx, c.spec, queryPin)
+	resp, err := c.call(ctx, helperRequest{Op: opApply, Deployment: id, Schedule: &flow.Schedule{UDP: udp, TCP: tcp, Lease: lease, Pins: pins}})
 	if err != nil {
 		return "", err
 	}

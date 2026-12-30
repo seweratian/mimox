@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSelectionHysteresis(t *testing.T) {
@@ -111,5 +112,19 @@ func TestFamilyIsolation(t *testing.T) {
 	tcp = families(samples, true)
 	if tcp[64] != 0 || tcp[0] != 1 || samples[1].TCP6Share != 0 {
 		t.Fatal("failed family borrowed IPv4")
+	}
+}
+
+func TestExpiredLeaseIsNotPublishedAsActive(t *testing.T) {
+	m := Monitor{id: "live", expires: time.Now().Add(-time.Second), report: Report{Flow: "active", Forward: "native"}}
+	if r := m.Read("live").(Report); r.Flow != "expired" || r.Forward != "" {
+		t.Fatal(r)
+	}
+	if r := m.Read("other").(Report); r.Flow != "" {
+		t.Fatal(r)
+	}
+	m.expires = time.Now().Add(time.Minute)
+	if r := m.Read("live").(Report); r.Flow != "active" || r.Forward != "native" {
+		t.Fatal(r)
 	}
 }

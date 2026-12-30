@@ -4,6 +4,9 @@
 // Shared by the compact LuCI view and the full-screen panel.
 var en = {
 	'内核套接字交付已启用': "Native socket assignment enabled",
+	'调度租约已过期，正在等待重新验证': "Lease expired. Waiting for revalidation.",
+	'调度租约有效至': "Lease valid until",
+
 	'通过 TPROXY 交付': "Using TPROXY for socket delivery",
 
 	'eBPF 逐连接调度': "eBPF flow steering",
@@ -1612,9 +1615,10 @@ function build(mx) {
 					output.replaceChildren();
 					if(!data||!data.Group||!data.Samples)return output.appendChild(text('p','mx-hint','当前连接没有可用的 UDP 样本'));
 					output.appendChild(label(data.Group+' · '+data.Resolver+' · '+new Date(data.Time*1000).toLocaleTimeString()));
-					if(data.Flow)output.appendChild(text('p','mx-hint',data.Flow==='active'?'已下发调度表，显示各协议的权重份额':data.Flow==='fallback'?'未启用网关调度，使用普通策略组':'无法挂载或更新 TCX，使用普通策略组'));
+					if(data.Flow)output.appendChild(text('p','mx-hint',data.Flow==='active'?'已下发调度表，显示各协议的权重份额':data.Flow==='expired'?'调度租约已过期，正在等待重新验证':data.Flow==='fallback'?'未启用网关调度，使用普通策略组':'无法挂载或更新 TCX，使用普通策略组'));
                     else output.appendChild(label(tr('本轮选择')+' '+data.Current+'  →  '+tr('建议出口')+' '+data.Preferred));
-					if(data.Forward)output.appendChild(text('p','mx-hint',data.Forward==='native'?'内核套接字交付已启用':'通过 TPROXY 交付'));
+					if(data.ValidUntil && data.Flow==='active')output.appendChild(label(tr('调度租约有效至')+' '+new Date(data.ValidUntil*1000).toLocaleTimeString()));
+                    if(data.Forward)output.appendChild(text('p','mx-hint',data.Forward==='native'?'内核套接字交付已启用':'通过 TPROXY 交付'));
                     data.Samples.forEach(function(x){
 						if(data.Flow){
                             function metric(proto,ms,share){return label(proto+' '+(ms?ms+' ms':'—')+(data.Flow==='active'?' · '+share+'/64':''));}
