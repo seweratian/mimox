@@ -20,7 +20,7 @@ func TestLive(t *testing.T) {
 		}
 		cl.Close()
 	}
-	l, err := Open()
+	l, err := BindScope(nil, nil, Scope{})
 	if err != nil {
 		t.Fatal(err)
 	}
