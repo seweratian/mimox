@@ -62,43 +62,41 @@ void main() {
     ('the power button', PowerOrb(on: true, busy: false, onTap: () {})),
     ('the globe', const Globe(pins: [], home: (lat: 31, lon: 121))),
   ]) {
-    testWidgets(
-      '$name draws 30 frames a second, and none while the window rests',
-      (tester) async {
-        motionAllowed = true;
-        addTearDown(() {
-          motionAllowed = false;
-          ambientMotionEnabled.value = true;
-        });
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildMimoTheme(Brightness.dark, space: true),
-            home: SizedBox.square(dimension: 300, child: child),
-          ),
-        );
-        Future<int> frames() async {
-          var n = 0;
-          for (var i = 0; i < 160; i++) {
-            // One screen refresh: timers run, then the frame asked for, if any.
-            await tester.binding.delayed(const Duration(microseconds: 6250));
-            if (!tester.binding.hasScheduledFrame) continue;
-            n++;
-            await tester.pump();
-          }
-          return n;
-        }
-
-        await frames(); // the first page's own transitions
-        expect(await frames(), inInclusiveRange(28, 32));
-        ambientMotionEnabled.value = false;
-        await frames();
-        expect(await frames(), 0);
+    testWidgets('$name draws 30 frames a second, and none when switched off', (
+      tester,
+    ) async {
+      motionAllowed = true;
+      addTearDown(() {
+        motionAllowed = false;
         ambientMotionEnabled.value = true;
-        expect(await frames(), inInclusiveRange(28, 33));
-        await tester.pumpWidget(const SizedBox.shrink());
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.windows),
-    );
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildMimoTheme(Brightness.dark, space: true),
+          home: SizedBox.square(dimension: 300, child: child),
+        ),
+      );
+      Future<int> frames() async {
+        var n = 0;
+        for (var i = 0; i < 160; i++) {
+          // One screen refresh: timers run, then the frame asked for, if any.
+          await tester.binding.delayed(const Duration(microseconds: 6250));
+          if (!tester.binding.hasScheduledFrame) continue;
+          n++;
+          await tester.pump();
+        }
+        return n;
+      }
+
+      await frames(); // the first page's own transitions
+      expect(await frames(), inInclusiveRange(28, 32));
+      ambientMotionEnabled.value = false;
+      await frames();
+      expect(await frames(), 0);
+      ambientMotionEnabled.value = true;
+      expect(await frames(), inInclusiveRange(28, 33));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   }
 
   testWidgets('it changes between the two without stopping', (tester) async {

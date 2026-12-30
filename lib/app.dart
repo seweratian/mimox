@@ -33,7 +33,6 @@ import 'settings/update_ui.dart';
 import 'ui/desktop_frame.dart';
 import 'ui/desktop_visibility.dart';
 import 'ui/theme.dart';
-import 'ui/widgets.dart' show ambientMotionEnabled;
 
 export 'home/home_shell.dart' show HomeShell;
 
@@ -167,9 +166,6 @@ class _MimoAppState extends State<MimoApp> {
               state == AppLifecycleState.inactive) {
             desktopWindowHidden.value = false;
           }
-          // Decoration rests while another window is in use; the pages and
-          // their data stay live.
-          ambientMotionEnabled.value = state == AppLifecycleState.resumed;
         }
       },
     );

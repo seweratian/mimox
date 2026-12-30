@@ -90,30 +90,31 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
-  testWidgets('decoration rests while another desktop window is in use', (
-    tester,
-  ) async {
-    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
-    addTearDown(() {
+  testWidgets(
+    'decoration keeps moving while another desktop window is in use',
+    (tester) async {
+      final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+      addTearDown(() {
+        lifecycle(AppLifecycleState.resumed);
+        ambientMotionEnabled.value = true;
+        desktopWindowHidden.value = false;
+      });
       lifecycle(AppLifecycleState.resumed);
-      ambientMotionEnabled.value = true;
-      desktopWindowHidden.value = false;
-    });
-    lifecycle(AppLifecycleState.resumed);
-    await tester.pumpWidget(
-      MimoApp(
-        dataDir: '/tmp/test',
-        daemonLauncher: (_) => Completer<DaemonProcess>().future,
-        enableDesktopShell: true,
-        desktopShellFactory: (_, _) => _Shell(true),
-      ),
-    );
-    lifecycle(AppLifecycleState.inactive);
-    expect(ambientMotionEnabled.value, isFalse);
-    expect(desktopWindowHidden.value, isFalse, reason: 'it is still visible');
-    lifecycle(AppLifecycleState.resumed);
-    expect(ambientMotionEnabled.value, isTrue);
-  });
+      await tester.pumpWidget(
+        MimoApp(
+          dataDir: '/tmp/test',
+          daemonLauncher: (_) => Completer<DaemonProcess>().future,
+          enableDesktopShell: true,
+          desktopShellFactory: (_, _) => _Shell(true),
+        ),
+      );
+      lifecycle(AppLifecycleState.inactive);
+      expect(ambientMotionEnabled.value, isTrue);
+      expect(desktopWindowHidden.value, isFalse, reason: 'it is still visible');
+      lifecycle(AppLifecycleState.hidden);
+      expect(desktopWindowHidden.value, isTrue);
+    },
+  );
 
   testWidgets('a failed shell init shuts down its daemon; Retry keeps one', (
     tester,

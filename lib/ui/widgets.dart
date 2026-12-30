@@ -19,8 +19,8 @@ typedef RateSample = ({int up, int down});
 /// of the motion itself may turn it on.
 bool motionAllowed = !Platform.environment.containsKey('FLUTTER_TEST');
 
-/// The app's switch for endless ambient motion: off in light mode, while the
-/// app is in the background and while a desktop window lacks the focus. Widgets with such motion listen to it.
+/// The app's switch for endless ambient motion: off in light mode and while
+/// the app is in the background. Widgets with such motion listen to it.
 final ambientMotionEnabled = ValueNotifier<bool>(true);
 
 /// Endless ambient motion (the orb's glow and arc, the globe's drift) runs
