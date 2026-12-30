@@ -1,0 +1,32 @@
+#!/bin/sh
+# The SDK may already have started the new service. Never restart an
+# up-to-date procd instance. An asynchronous stop followed immediately by
+# start can leave the old TERM timer targeting the replacement on 24.10.
+set -eu
+old=""
+helper=0
+for pid in $(pidof mimoxd mimox-gateway || :); do
+    case "$(readlink "/proc/$pid/exe" || :)" in
+        "/usr/bin/mimoxd (deleted)"|"/usr/libexec/mimox/mimox-gateway (deleted)") old="$old $pid" ;;
+        /usr/libexec/mimox/mimox-gateway) helper=1 ;;
+    esac
+done
+if [ -n "$old" ]; then
+    /etc/init.d/mimox stop
+    left=35
+    while :; do
+        busy=0
+        for pid in $old; do
+            [ ! -e "/proc/$pid" ] || busy=1
+        done
+        [ "$busy" = 1 ] || break
+        [ "$left" -gt 0 ] || exit 1
+        left=$((left-1))
+        sleep 1
+    done
+    # The control package's default_postinst calls start itself.
+    [ "${1:-}" = gateway ] || exit 0
+elif [ "${1:-}" != gateway ] || [ "$helper" = 1 ]; then
+    exit 0
+fi
+/etc/init.d/mimox start

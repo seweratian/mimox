@@ -144,6 +144,11 @@ for(const page of ['panel','status']){
  await click('TPROXY');
  const flow=p.locator('label.mx-check').filter({hasText:'启用 eBPF'}).locator('input');
  await flow.check();
+ await p.locator('.mx-field').filter({hasText:'按逻辑接口调度'}).locator('textarea').fill('lan');
+ await p.locator('.mx-field').filter({hasText:'本机进程名'}).locator('textarea').fill('example');
+ await p.locator('label.mx-check').filter({hasText:'启用内核套接字交付'}).locator('input').check();
+ await p.locator('.mx-field').filter({hasText:'本机进程名'}).locator('textarea').fill('');
+ await p.locator('.mx-field').filter({hasText:'按逻辑接口调度'}).locator('textarea').fill('');
  await click('TUN');
  assert.equal(await flow.isChecked(),false);
  assert.equal(await field('MTU').inputValue(),'1500');

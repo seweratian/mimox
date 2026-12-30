@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"slices"
 )
 
@@ -18,6 +19,8 @@ import (
 var RequiredManagementPorts = []int{22, 80, 443}
 
 const maxSubnets = 64
+
+var selectorName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$`)
 
 // GatewaySpec is the whole takeover intent. The same RedirectPort, DNSPort
 // and RoutingMark configure the engine's gateway inbound.
@@ -46,12 +49,15 @@ type GatewaySpec struct {
 	RedirectPort int  `json:"redirectPort"`
 	DNSPort      int  `json:"dnsPort"`
 	// Optional LAN capture. TUN and transparent sockets are exclusive.
-	Tun        bool  `json:"tun,omitempty"`
-	Flow       bool  `json:"flow,omitempty"`
-	TProxyTCP  bool  `json:"tproxyTCP,omitempty"`
-	OnlyUDP    []int `json:"onlyUDP,omitempty"`
-	BypassUDP  []int `json:"bypassUDP,omitempty"`
-	TProxyPort int   `json:"tproxyPort"`
+	Tun        bool     `json:"tun,omitempty"`
+	Native     bool     `json:"native,omitempty"`
+	Interfaces []string `json:"interfaces,omitempty"`
+	Processes  []string `json:"processes,omitempty"`
+	Flow       bool     `json:"flow,omitempty"`
+	TProxyTCP  bool     `json:"tproxyTCP,omitempty"`
+	OnlyUDP    []int    `json:"onlyUDP,omitempty"`
+	BypassUDP  []int    `json:"bypassUDP,omitempty"`
+	TProxyPort int      `json:"tproxyPort"`
 	// RoutingMark is set on the engine's own sockets; marked traffic is
 	// never redirected, so the proxy cannot capture itself.
 	RoutingMark uint32 `json:"routingMark"`
@@ -69,6 +75,19 @@ func (s GatewaySpec) Normalize() (GatewaySpec, error) {
 	}
 	if s.TProxyPort != 0 && (!validPort(s.TProxyPort) || s.TProxyPort == s.RedirectPort || s.TProxyPort == s.DNSPort || s.Tun) {
 		return s, errors.New("TPROXY needs a distinct port and cannot be combined with TUN")
+	}
+	if s.Native && !s.Flow {
+		return s, errors.New("native steering requires TCX")
+	}
+	if len(s.Interfaces) > 8 || len(s.Processes) > 16 || (!s.Flow && len(s.Interfaces)+len(s.Processes) > 0) {
+		return s, errors.New("invalid TCX scope")
+	}
+	for _, group := range [][]string{s.Interfaces, s.Processes} {
+		for i, name := range group {
+			if !selectorName.MatchString(name) || slices.Contains(group[:i], name) || slices.Contains([]string{"lo", "loopback", "mihomo", "xray", "mimoxd", "mimox-gateway"}, name) {
+				return s, errors.New("invalid or reserved TCX selector")
+			}
+		}
 	}
 	if s.Flow && (!s.TProxyTCP || s.RouterSelf || s.Tun || len(s.LanSubnets) == 0) {
 		return s, errors.New("TCX requires LAN-only TCP+UDP TPROXY")

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// TCX ingress: annotate only unclassified LAN packets. The owned nft chain
-// still decides scope, destination exclusions, DNS and management bypass.
+// TCX assigns eligible flows to transparent sockets. The owned nft chain
+// still enforces scope, destination exclusions, DNS and management bypass.
 #include <linux/bpf.h>
 #include <linux/pkt_cls.h>
 #include <linux/if_ether.h>
@@ -11,9 +11,15 @@ struct key {
     __u32 addr[8];
     __u32 ports;
     __u32 protocol;
+    __u32 ingress;
 };
 struct entry { __u64 seen; __u32 slot; __u32 pad; };
-struct policy { __u64 until; __u8 udp[64]; __u8 tcp[64]; };
+struct policy {
+    __u64 until;
+    __u8 udp[64], tcp[64];
+    __u32 filters;
+    __u32 pad;
+};
 static void *(*lookup)(void *, void *) = (void *)BPF_FUNC_map_lookup_elem;
 static long (*update)(void *, void *, void *, __u64) = (void *)BPF_FUNC_map_update_elem;
 static __u64 (*now)(void) = (void *)BPF_FUNC_ktime_get_ns;
@@ -22,10 +28,114 @@ static __u32 (*hash)(struct __sk_buff *) = (void *)BPF_FUNC_get_hash_recalc;
 #define POLICY ((void *)0x4d58000100000001ULL)
 #define FLOWS ((void *)0x4d58000200000002ULL)
 
-__attribute__((section("tcx/ingress")))
-int classify(struct __sk_buff *skb)
+// LPM keys begin with a class tag, so source and destination exceptions
+// cannot shadow each other. The nft chain remains the final scope check.
+#define SCOPE ((void *)0x4d58000400000004ULL)
+struct rule { __u32 bits, tag; __u32 data[4]; };
+static inline __attribute__((always_inline)) int eligible(struct __sk_buff *skb, struct key *k, __u32 flags, int ethernet)
 {
-    if (skb->mark || skb->priority)
+    int v6 = k->protocol >= 256;
+    struct rule q = { .bits = 160, .tag = 1 + v6 };
+    __builtin_memcpy(q.data,k->addr,16);
+    if (!lookup(SCOPE,&q)) return 0;
+    q.tag += 2;
+    if ((flags & 1) && lookup(SCOPE,&q)) return 0;
+    q.tag += 2;
+    if (v6) __builtin_memcpy(q.data,&k->addr[4],16);
+    else q.data[0] = k->addr[1];
+    if (lookup(SCOPE,&q)) return 0;
+    if (flags & 6) {
+        struct ethhdr *eth = (void *)(long)skb->data;
+        if (!ethernet || (void *)(eth+1) > (void *)(long)skb->data_end)
+            return 0;
+        __builtin_memcpy(q.data,eth->h_source,6);
+        q.tag = 7;
+        if ((flags & 2) && lookup(SCOPE,&q)) return 0;
+        q.tag = 8;
+        if ((flags & 4) && !lookup(SCOPE,&q)) return 0;
+    }
+    int udp = (__u8)k->protocol == 17;
+    q.data[0] = k->ports >> 16;
+    q.tag = udp ? 11 : 9;
+    if ((flags & (udp ? 32 : 8)) && lookup(SCOPE,&q)) return 0;
+    q.tag++;
+    if ((flags & (udp ? 64 : 16)) && !lookup(SCOPE,&q)) return 0;
+    return 1;
+}
+
+static long (*fib)(void *, struct bpf_fib_lookup *, int, __u32) = (void *)BPF_FUNC_fib_lookup;
+static struct bpf_sock *(*tcp_sock)(void *, struct bpf_sock_tuple *, __u32, __u64, __u64) = (void *)BPF_FUNC_sk_lookup_tcp;
+static struct bpf_sock *(*udp_sock)(void *, struct bpf_sock_tuple *, __u32, __u64, __u64) = (void *)BPF_FUNC_sk_lookup_udp;
+static long (*assign)(void *, struct bpf_sock *, __u64) = (void *)BPF_FUNC_sk_assign;
+static long (*release)(struct bpf_sock *) = (void *)BPF_FUNC_sk_release;
+
+static inline __attribute__((always_inline)) int routed(struct __sk_buff *skb, struct key *k)
+{
+    struct bpf_fib_lookup route = { .ifindex=skb->ifindex, .l4_protocol=k->protocol };
+    if (k->ports >> 16 == __builtin_bswap16(53))
+        return 0;
+    if (k->protocol < 256) {
+        route.family = 2;
+        route.ipv4_src = k->addr[0]; route.ipv4_dst = k->addr[1];
+    } else {
+        #pragma unroll
+        for (int i=0;i<4;i++) {
+            route.ipv6_src[i] = k->addr[i]; route.ipv6_dst[i] = k->addr[i+4];
+        }
+        route.family = 10;
+    }
+    // Normal policy lookup. Never override local delivery, missing routes,
+    // policy rejects or a route back to the input device.
+    return fib(skb, &route, sizeof(route), BPF_FIB_LOOKUP_SKIP_NEIGH) == BPF_FIB_LKUP_RET_SUCCESS &&
+        route.ifindex != skb->ifindex;
+}
+
+static inline __attribute__((always_inline)) int forward(struct __sk_buff *skb, struct key *k, __u32 slot)
+{
+    struct bpf_sock_tuple t = {};
+    int v6 = k->protocol >= 256;
+    __u8 proto = k->protocol;
+    if (v6) {
+        __builtin_memcpy(&t.ipv6, k->addr, 32);
+        __builtin_memcpy(&t.ipv6.sport, &k->ports, 4);
+    } else {
+        __builtin_memcpy(&t.ipv4, k->addr, 8);
+        __builtin_memcpy(&t.ipv4.sport, &k->ports, 4);
+    }
+    struct bpf_sock *sk = 0;
+    if (proto == 6) {
+        sk = v6 ? tcp_sock(skb,&t,36,BPF_F_CURRENT_NETNS,0) : tcp_sock(skb,&t,12,BPF_F_CURRENT_NETNS,0);
+        if (sk) {
+            // Do not redirect a pre-existing local listener.
+            if (sk->state == 10) {release(sk); return 0;}
+            long ok = assign(skb,sk,0);
+            release(sk);
+            return ok == 0;
+        }
+    }
+    __u16 port = __builtin_bswap16((__u16)(19879 + slot));
+    if (v6) {
+        __builtin_memset(t.ipv6.daddr,0,16);
+        t.ipv6.daddr[3] = __builtin_bswap32(1);
+        t.ipv6.dport = port;
+        sk = proto == 6 ? tcp_sock(skb,&t,36,BPF_F_CURRENT_NETNS,0) : udp_sock(skb,&t,36,BPF_F_CURRENT_NETNS,0);
+    } else {
+        t.ipv4.daddr = __builtin_bswap32(0x7f000001);
+        t.ipv4.dport = port;
+        sk = proto == 6 ? tcp_sock(skb,&t,12,BPF_F_CURRENT_NETNS,0) : udp_sock(skb,&t,12,BPF_F_CURRENT_NETNS,0);
+    }
+    if (!sk) return 0;
+    long ok = -1;
+    if (sk->src_port == 19879 + slot && (proto != 6 || sk->state == 10))
+        ok = assign(skb,sk,0);
+    release(sk);
+    return ok == 0;
+}
+
+static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb, int enable_native)
+{
+    int local = skb->mark == 0x4d5801 && skb->priority == 0x4d590001;
+    if ((!local && (skb->mark || skb->priority || skb->ifindex == 1)) || (local && skb->ifindex != 1))
         return -1;
     __u32 zero = 0;
     struct policy *p = lookup(POLICY, &zero);
@@ -33,23 +143,23 @@ int classify(struct __sk_buff *skb)
     if (!p || ts >= p->until)
         return -1;
     void *end = (void *)(long)skb->data_end;
-    struct ethhdr *eth = (void *)(long)skb->data;
-    if ((void *)(eth + 1) > end)
-        return -1;
-    struct key k = {};
+    void *l3 = (void *)(long)skb->data;
+    if (skb->len >= 14 && l3 + 14 <= end && skb->protocol == ((struct ethhdr *)l3)->h_proto)
+        l3 += 14;
+    struct key k = { .ingress = skb->ifindex };
     void *l4;
-    if (eth->h_proto == __builtin_bswap16(ETH_P_IP)) {
-        struct iphdr *ip = (void *)(eth + 1);
-        if ((void *)(ip + 1) > end || ip->ihl < 5 ||
+    if (skb->protocol == __builtin_bswap16(ETH_P_IP)) {
+        struct iphdr *ip = l3;
+        if ((void *)(ip + 1) > end || ip->version != 4 || ip->ihl < 5 ||
             (ip->frag_off & __builtin_bswap16(0x3fff)))
             return -1;
         k.addr[0] = ip->saddr;
         k.addr[1] = ip->daddr;
         k.protocol = ip->protocol;
         l4 = (void *)ip + ip->ihl * 4;
-    } else if (eth->h_proto == __builtin_bswap16(ETH_P_IPV6)) {
-        struct ipv6hdr *ip = (void *)(eth + 1);
-        if ((void *)(ip + 1) > end)
+    } else if (skb->protocol == __builtin_bswap16(ETH_P_IPV6)) {
+        struct ipv6hdr *ip = l3;
+        if ((void *)(ip + 1) > end || ip->version != 6)
             return -1;
         __builtin_memcpy(k.addr, &ip->saddr, 32);
         k.protocol = ip->nexthdr | 256;
@@ -59,19 +169,47 @@ int classify(struct __sk_buff *skb)
     if ((proto != 6 && proto != 17) || l4 + 4 > end)
         return -1;
     __builtin_memcpy(&k.ports, l4, 4);
+    if (enable_native && !local && !eligible(skb,&k,p->filters,l3 != (void *)(long)skb->data))
+        return -1;
     __u32 slot = 0;
     struct entry *e = lookup(FLOWS, &k);
-    if (e && ts - e->seen < 180000000000ULL) {
+    if (e && e->slot && ts - e->seen < 180000000000ULL) {
         slot = e->slot;
         e->seen = ts;
     } else {
         __u32 idx = hash(skb) & 63;
         slot = proto == 6 ? p->tcp[idx] : p->udp[idx];
         struct entry v = { .seen = ts, .slot = slot };
-        if (update(FLOWS, &k, &v, BPF_ANY))
+        if (!slot || update(FLOWS, &k, &v, BPF_ANY))
             return -1;
     }
-    if (slot && slot <= 8)
-        skb->priority = 0x4d580000 | slot;
+    if (slot && slot <= 8) {
+        int native = enable_native && (local || routed(skb,&k)) && forward(skb,&k,slot);
+        skb->priority = (native ? 0x4d5a0000 : 0x4d580000) | slot;
+    }
     return -1; // TCX_NEXT, never drop or steal packets from other filters
+}
+
+__attribute__((section("tcx/ingress")))
+int steer(struct __sk_buff *skb) { return classify(skb, 1); }
+__attribute__((section("tcx/hints")))
+int hints(struct __sk_buff *skb) { return classify(skb, 0); }
+
+// Match the creating task, never the kernel worker sending a later packet.
+// This is a routing preference, not a process identity for access control.
+#define NAMES ((void *)0x4d58000300000003ULL)
+static long (*comm)(void *, __u32) = (void *)BPF_FUNC_get_current_comm;
+__attribute__((section("cgroup/sock_create")))
+int creator(struct bpf_sock *sk)
+{
+    if (sk->priority || sk->mark || (sk->protocol != 6 && sk->protocol != 17))
+        return 1;
+    char name[16] = {};
+    if (comm(name, sizeof(name)))
+        return 1;
+    __u32 zero = 0;
+    struct policy *p = lookup(POLICY, &zero);
+    if (p && now() < p->until && lookup(NAMES, name))
+        sk->priority = 0x4d590001;
+    return 1;
 }

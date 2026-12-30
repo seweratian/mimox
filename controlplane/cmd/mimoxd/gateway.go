@@ -21,7 +21,8 @@ type gatewayFlags struct {
 	lan, exclude, management                              string
 	bypassClients, bypassMAC, onlyMAC, onlyTCP, bypassTCP string
 	routerSelf, ipv4, ipv6                                bool
-	flow, tun, tproxyTCP                                  bool
+	interfaces, processes                                 string
+	native, flow, tun, tproxyTCP                          bool
 	onlyUDP, bypassUDP                                    string
 	tproxyPort, mtu                                       int
 	stack                                                 string
@@ -85,7 +86,7 @@ func (g *gatewayFlags) spec() (openwrt.GatewaySpec, error) {
 	return openwrt.GatewaySpec{
 		RouterSelf: g.routerSelf, LanSubnets: list(g.lan), ExcludeSubnets: list(g.exclude),
 		BypassClients: list(g.bypassClients), BypassMAC: list(g.bypassMAC), OnlyMAC: list(g.onlyMAC),
-		Flow: g.flow, Tun: g.tun, TProxyPort: g.tproxyPort, TProxyTCP: g.tproxyTCP, OnlyUDP: onlyUDP, BypassUDP: bypassUDP, OnlyTCP: only, BypassTCP: bypass,
+		Native: g.native, Interfaces: list(g.interfaces), Processes: list(g.processes), Flow: g.flow, Tun: g.tun, TProxyPort: g.tproxyPort, TProxyTCP: g.tproxyTCP, OnlyUDP: onlyUDP, BypassUDP: bypassUDP, OnlyTCP: only, BypassTCP: bypass,
 		ManagementPorts: management, IPv4: g.ipv4, IPv6: g.ipv6,
 		DNSRedirect: g.dnsPort != 0, DNSPort: g.dnsPort, RedirectPort: g.redirectPort, RoutingMark: uint32(g.mark),
 	}.Normalize()

@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-controlplane
 PKG_VERSION:=3.1.1
-PKG_RELEASE:=5
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=MimoX maintainers
@@ -76,6 +76,7 @@ define Package/mimox-controlplane/install
 	$(INSTALL_CONF) $(CURDIR)/../files/mimox.config $(1)/etc/config/mimox
 	$(INSTALL_DIR) $(1)/usr/libexec/mimox
 	$(INSTALL_BIN) $(CURDIR)/../files/mimox.init $(1)/etc/init.d/mimox
+	$(INSTALL_BIN) $(CURDIR)/../files/mimox-refresh $(1)/usr/libexec/mimox/refresh
 endef
 
 # The service starts only once the admin sets enabled=1 in UCI.
@@ -83,26 +84,11 @@ define Package/mimox-controlplane/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 /etc/init.d/mimox enable
-# apk post-upgrade can leave procd supervising the previous executable.
-# Reopen the service only when an installed executable was replaced.
-for pid in $$(pidof mimoxd); do
-    if [ "$$(readlink /proc/$$pid/exe)" = "/usr/bin/mimoxd (deleted)" ]; then
-        /etc/init.d/mimox restart || exit 1
-        break
-    fi
-done
+/usr/libexec/mimox/refresh || exit 1
 exit 0
 endef
 
-# Stopping lets mimoxd release the gateway and engines it owns. The data
-# directory stays: it holds the user's profiles.
-define Package/mimox-controlplane/prerm
-#!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] && exit 0
-/etc/init.d/mimox stop
-/etc/init.d/mimox disable
-exit 0
-endef
+# The SDK's default_prerm stops init scripts and preserves conffiles.
 
 ifndef MIMOX_VENDOR
 $(eval $(call GoBinPackage,mimox-controlplane))
