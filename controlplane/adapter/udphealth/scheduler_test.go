@@ -79,3 +79,22 @@ func TestDifferentStrategies(t *testing.T) {
 		}
 	}
 }
+
+func TestFlowShares(t *testing.T) {
+	a := []Sample{{RTT: 8}, {TCP: 5}, {RTT: 200, TCP: 300}, {TCPShare: 12, UDPShare: 2}}
+	udp, tcp := budget(a, false), budget(a, true)
+	for i, slot := range udp {
+		if slot != 1 && slot != 3 || tcp[i] != 2 && tcp[i] != 3 {
+			t.Fatal("scheduled an unhealthy node")
+		}
+	}
+	if a[0].UDPShare <= 32 || a[1].TCPShare <= 32 || a[2].UDPShare == 0 || a[2].TCPShare == 0 || a[3].UDPShare+a[3].TCPShare != 0 {
+		t.Fatal(a)
+	}
+	for i := range a {
+		a[i].RTT = 0
+	}
+	if budget(a, false) != [64]uint8{} {
+		t.Fatal("no UDP targets should defer to ordinary rules")
+	}
+}

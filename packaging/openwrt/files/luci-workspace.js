@@ -3,6 +3,12 @@
 
 // Shared by the compact LuCI view and the full-screen panel.
 var en = {
+	'eBPF 逐连接调度': "eBPF flow steering",
+	'在路由器设置中选择 TPROXY 并开启 eBPF。规则模式下，br-lan 接管范围内的新连接按节点延迟分配。每 10 至 60 秒分别通过 TCP 和 UDP 查询 DNS 的 53 端口。该协议全部探测失败或系统不支持 TCX 时使用普通策略组。': "Enable TPROXY and eBPF in router settings. Rule mode distributes new captured br-lan flows by latency. DNS port 53 is tested over TCP and UDP separately every 10–60 s. If a transport has no healthy targets or TCX is unavailable the normal group applies.",
+	'已下发调度表，显示各协议的权重份额': "Schedule installed. Transport weights below",
+	'未启用网关调度，使用普通策略组': "Gateway steering disabled. Using the normal group",
+	'无法挂载或更新 TCX，使用普通策略组': "TCX unavailable. Using the normal group",
+
 	'UDP 选点依据': "UDP selection metric",
 	'近期加权平均': "Recent weighted average",
 	'最近一次延迟': "Latest latency",
@@ -1563,20 +1569,25 @@ function build(mx) {
 		});
 		var range=field('切换容差（毫秒）',tolerance);
 		var resolver=select(['1.1.1.1','8.8.8.8','223.5.5.5','119.29.29.29'].map(function(x){return [x,x];}));
-		var strategy=select([['moving','近期加权平均'],['latest','最近一次延迟'],['priority','按勾选顺序优先']]);
+		var strategy=select([['moving','近期加权平均'],['latest','最近一次延迟'],['priority','按勾选顺序优先'],['flow','eBPF 逐连接调度']]);
 		var metric=field('UDP 选点依据',strategy);
-		strategy.onchange=function(){show(range,strategy.value!=='priority');};
+		var flowHelp=text('p','mx-hint','在路由器设置中选择 TPROXY 并开启 eBPF。规则模式下，br-lan 接管范围内的新连接按节点延迟分配。每 10 至 60 秒分别通过 TCP 和 UDP 查询 DNS 的 53 端口。该协议全部探测失败或系统不支持 TCX 时使用普通策略组。');
+        strategy.onchange=function(){
+            var udp=kind.value==='udp',flow=udp&&strategy.value==='flow';
+            show(flowHelp,flow);show(help,udp&&!flow);show(range,kind.value!=='fallback'&&(!udp||strategy.value!=='priority'&&!flow));
+            if(udp)scope.value=flow?'MATCH':'UDP';
+        };
 		var dns=field('UDP 探测服务器',resolver),testURL=field('测速地址',url),output=box('stack');
 		var help=text('p','mx-hint','UDP 策略每个配置限一组，选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。');
 		kind.onchange=function(){
 			var udp=kind.value==='udp';
 			show(range,kind.value!=='fallback'&&(!udp||strategy.value!=='priority'));show(testURL,!udp);show(dns,udp);show(metric,udp);show(help,udp);
-			scope.value=udp?'UDP':'';scope.disabled=udp;period.value=udp?30:300;
+			scope.value=udp?'UDP':'';scope.disabled=udp;period.value=udp?30:300;strategy.onchange();
 		};
 		kind.onchange();
 		return box('stack',[text('p','mx-hint','保存为当前配置的覆写，重新连接后由内核持续检测。关闭浏览器不影响检测。选择流量范围会添加前置规则。'),
 			box('fields',[field('新策略组名称',name),field('切换方式',kind),testURL,dns,metric,field('检测周期（秒）',period),range,field('应用范围',scope)]),
-			help,text('p','mx-hint','候选节点按勾选顺序排列'),optionsBox,seq,
+			help,flowHelp,text('p','mx-hint','候选节点按勾选顺序排列'),optionsBox,seq,
 			button('创建自动策略',function(){
 				var udp=kind.value==='udp',title=name.value.trim(), sec=Number(period.value), diff=Number(tolerance.value);
 				if(!title||/[,\r\n]/.test(title)||choices.includes(title)||['DIRECT','GLOBAL','REJECT','PASS'].includes(title)||
@@ -1586,20 +1597,23 @@ function build(mx) {
 				var group={name:title,type:kind.value,proxies:Array.from(selected),url:url.value,interval:sec,lazy:false};
 				if(kind.value==='url-test')group.tolerance=diff;
 				if(udp){
-					if(selected.size>8||sec>3600||diff>1000||(detail.overrides||[]).some(function(o){return o.enabled&&o.name.indexOf('UDP-DNS · ')===0;}))throw Error(tr('请检查 UDP 周期、容差、组数及候选数量'));
+					if(selected.size>8||sec>3600||strategy.value==='flow'&&sec>60||diff>1000||(detail.overrides||[]).some(function(o){return o.enabled&&o.name.indexOf('UDP-DNS · ')===0;}))throw Error(tr('请检查 UDP 周期、容差、组数及候选数量'));
 					group.type='select';group.url='dns://'+resolver.value+'#'+strategy.value;group.tolerance=diff;delete group.lazy;
 				}
 				var obj={'append-proxy-groups':[group]};
-				if(scope.value)obj['prepend-rules']=[(scope.value==='MATCH'?'MATCH':'NETWORK,'+scope.value)+','+title];
+				if(udp&&strategy.value==='flow')obj['prepend-rules']=['NETWORK,UDP,'+title,'NETWORK,TCP,'+title];
+				else if(scope.value)obj['prepend-rules']=[(scope.value==='MATCH'?'MATCH':'NETWORK,'+scope.value)+','+title];
 				return request('override_save',{profileId:id,name:udp?'UDP-DNS · '+title:title,kind:'yaml_merge',content:pretty(obj),priority:'0',enabled:true}).then(changed);
 			}),button('查看 UDP 探测结果',function(){
 				return request('udp_health').then(function(data){
 					output.replaceChildren();
 					if(!data||!data.Group||!data.Samples)return output.appendChild(text('p','mx-hint','当前连接没有可用的 UDP 样本'));
 					output.appendChild(label(data.Group+' · '+data.Resolver+' · '+new Date(data.Time*1000).toLocaleTimeString()));
-					output.appendChild(label(tr('本轮选择')+' '+data.Current+'  →  '+tr('建议出口')+' '+data.Preferred));
+					if(data.Flow)output.appendChild(text('p','mx-hint',data.Flow==='active'?'已下发调度表，显示各协议的权重份额':data.Flow==='fallback'?'未启用网关调度，使用普通策略组':'无法挂载或更新 TCX，使用普通策略组'));
+                    else output.appendChild(label(tr('本轮选择')+' '+data.Current+'  →  '+tr('建议出口')+' '+data.Preferred));
 					data.Samples.forEach(function(x){
-						output.appendChild(row([label(x.Node),label(x.RTT?x.RTT+' ms · '+tr('平滑延迟')+' '+x.Average+' ms':tr('超时或响应无效')+' · '+tr('连续失败')+' '+x.Failures)]));
+						if(data.Flow)return output.appendChild(row([label(x.Node),label('TCP '+(x.TCP?x.TCP+' ms':'—')+(data.Flow==='active'?' · '+x.TCPShare+'/64':'')),label('UDP '+(x.RTT?x.RTT+' ms':'—')+(data.Flow==='active'?' · '+x.UDPShare+'/64':''))]));
+                        output.appendChild(row([label(x.Node),label(x.RTT?x.RTT+' ms · '+tr('平滑延迟')+' '+x.Average+' ms':tr('超时或响应无效')+' · '+tr('连续失败')+' '+x.Failures)]));
 					});
 				});
 			}),output]);

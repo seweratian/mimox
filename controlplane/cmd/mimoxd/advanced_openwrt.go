@@ -11,6 +11,7 @@ func init() {
 		flags.StringVar(&g.onlyMAC, "gateway-only-mac", "", "limit capture to these client MAC addresses")
 		flags.StringVar(&g.onlyTCP, "gateway-only-tcp", "", "limit forwarded TCP capture to these destination ports")
 		flags.StringVar(&g.bypassTCP, "gateway-bypass-tcp", "", "exclude these forwarded destination TCP ports")
+		flags.BoolVar(&g.flow, "gateway-flow", false, "enable profile opt-in br-lan TCX flow scheduling")
 		flags.BoolVar(&g.tun, "gateway-tun", false, "capture LAN TCP and UDP with mihomo TUN")
 		flags.IntVar(&g.mtu, "gateway-mtu", 1500, "TUN MTU")
 		flags.StringVar(&g.stack, "gateway-stack", "system", "TUN stack")

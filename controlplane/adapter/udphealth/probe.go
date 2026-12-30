@@ -36,7 +36,7 @@ func validDNS(reply, query []byte) bool {
 	return len(b) >= 14 && bytes.Equal(b[:4], []byte{0, 1, 0, 1}) && binary.BigEndian.Uint16(b[8:]) == 4
 }
 
-func probe(ctx context.Context, e shared.SOCKSEndpoint, resolver string) (int, error) {
+func probe(ctx context.Context, e shared.SOCKSEndpoint, resolver string, stream bool) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	ip := net.ParseIP(resolver).To4()
@@ -74,6 +74,39 @@ func probe(ctx context.Context, e shared.SOCKSEndpoint, resolver string) (int, e
 	if err = exchange(auth, []byte{1, 0}); err != nil {
 		return 0, err
 	}
+	query := append([]byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}, question...)
+	if _, err = rand.Read(query[:2]); err != nil {
+		return 0, err
+	}
+	if stream {
+		start := time.Now()
+		req := append([]byte{5, 1, 0, 1}, ip...)
+		if err = exchange(append(req, 0, 53), []byte{5, 0, 0, 1}); err != nil {
+			return 0, err
+		}
+		var bound [6]byte
+		if _, err = io.ReadFull(tcp, bound[:]); err != nil {
+			return 0, err
+		}
+		if _, err = tcp.Write(append([]byte{0, byte(len(query))}, query...)); err != nil {
+			return 0, err
+		}
+		if _, err = io.ReadFull(tcp, bound[:2]); err != nil {
+			return 0, err
+		}
+		n := binary.BigEndian.Uint16(bound[:])
+		var buf [4096]byte
+		if int(n) > len(buf) {
+			return 0, invalid
+		}
+		if _, err = io.ReadFull(tcp, buf[:n]); err != nil {
+			return 0, err
+		}
+		if !validDNS(buf[:n], query) {
+			return 0, invalid
+		}
+		return max(1, int(time.Since(start).Milliseconds())), nil
+	}
 	udp, err := (&net.Dialer{}).DialContext(ctx, "udp4", addr)
 	if err != nil {
 		return 0, err
@@ -96,10 +129,6 @@ func probe(ctx context.Context, e shared.SOCKSEndpoint, resolver string) (int, e
 	}
 	header := append([]byte{0, 0, 0, 1}, ip...)
 	header = append(header, 0, 53)
-	query := append([]byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}, question...)
-	if _, err = rand.Read(query[:2]); err != nil {
-		return 0, err
-	}
 	start := time.Now()
 	if _, err = udp.Write(append(header, query...)); err != nil {
 		return 0, err

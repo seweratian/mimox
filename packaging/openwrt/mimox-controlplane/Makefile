@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-controlplane
 PKG_VERSION:=3.1.1
-PKG_RELEASE:=2
+PKG_RELEASE:=5
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=MimoX maintainers
@@ -18,7 +18,9 @@ PKG_MAINTAINER:=MimoX maintainers
 # out-of-tree feed).
 MIMOX_SOURCE_DIR ?= $(CURDIR)/../../..
 
+ifndef MIMOX_VENDOR
 PKG_BUILD_DEPENDS:=golang/host
+endif
 PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -28,7 +30,11 @@ GO_PKG_TAGS:=mimox_openwrt
 GO_PKG_LDFLAGS:=-s -w
 
 include $(INCLUDE_DIR)/package.mk
+ifdef MIMOX_VENDOR
+include $(CURDIR)/../go-offline.mk
+else
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
+endif
 
 # Pure Go: SQLite is modernc.org/sqlite, so no libc ABI coupling.
 GO_PKG_TARGET_VARS:=$(filter-out CGO_ENABLED=%,$(GO_PKG_TARGET_VARS)) CGO_ENABLED=0
@@ -75,7 +81,16 @@ endef
 # The service starts only once the admin sets enabled=1 in UCI.
 define Package/mimox-controlplane/postinst
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/mimox enable
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+/etc/init.d/mimox enable
+# apk post-upgrade can leave procd supervising the previous executable.
+# Reopen the service only when an installed executable was replaced.
+for pid in $$(pidof mimoxd); do
+    if [ "$$(readlink /proc/$$pid/exe)" = "/usr/bin/mimoxd (deleted)" ]; then
+        /etc/init.d/mimox restart || exit 1
+        break
+    fi
+done
 exit 0
 endef
 
@@ -89,5 +104,7 @@ define Package/mimox-controlplane/prerm
 exit 0
 endef
 
+ifndef MIMOX_VENDOR
 $(eval $(call GoBinPackage,mimox-controlplane))
+endif
 $(eval $(call BuildPackage,mimox-controlplane))

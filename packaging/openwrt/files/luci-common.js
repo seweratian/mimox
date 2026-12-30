@@ -141,6 +141,9 @@ function can(method) {
 // the panel shows are in its own table, added by strings(). check.sh keeps
 // the tables in step with the Chinese texts in use.
 var en = {
+	'启用 eBPF 逐连接调度（br-lan）': "Enable eBPF flow steering (br-lan)",
+	'逐连接调度仅适用于局域网，需保留端口 19880 至 19887': "Flow steering requires LAN only and ports 19880 through 19887",
+
 	'读取设备与接口': "Load hosts and interfaces",
 	'加入直连名单': "Bypass this MAC",
 	'加入接管名单': "Include this MAC",
@@ -2068,7 +2071,7 @@ function deviceSettings() {
 					[ 'lan','局域网网段','list' ], [ 'exclude','排除网段','list' ], [ 'management_port','管理端口','list' ],
 					[ 'dns_port','DNS 端口（0 关闭）','number' ], [ 'redirect_port','重定向端口','number' ], [ 'mark','路由标记','text' ] ]);
 				var advanced = section('gateway', [
-					[ 'tproxy_port','TPROXY 监听端口','number',null,'0' ], [ 'tproxy_tcp','TCP 也使用 TPROXY' ],
+					[ 'tproxy_port','TPROXY 监听端口','number',null,'0' ], [ 'tproxy_tcp','TCP 也使用 TPROXY' ], [ 'flow','启用 eBPF 逐连接调度（br-lan）' ],
 					[ 'tun','局域网 TUN 接管' ], [ 'stack','TUN 协议栈','choice',[ ['system','system'],['mixed','mixed'],['gvisor','gVisor'] ],'system' ],
 					[ 'mtu','MTU','number',null,'1500' ]
 				]);
@@ -2082,10 +2085,12 @@ function deviceSettings() {
 						if (+fields.tproxy_port.value) lastPort=fields.tproxy_port.value;
 						fields.tun.checked=index===3;
 						fields.tproxy_tcp.checked=index===2;
+						if(index!==2)fields.flow.checked=false;
 						fields.tproxy_port.value=index===1 || index===2 ? (+lastPort?lastPort:'7893') : '0';
 					}
 					modes.forEach(function(b,j){b.setAttribute('aria-pressed',String(j===index));});
 					note.textContent=tr(choices[index][1]);
+					show(fields.flow.parentNode,index===2);
 					show(fields.tun.parentNode,false);show(fields.tproxy_tcp.parentNode,false);
 					show(fields.tproxy_port.parentNode,index===1 || index===2);
 					show(fields.mtu.parentNode,index===3);show(fields.stack.parentNode,index===3);
@@ -2121,7 +2126,8 @@ function deviceSettings() {
 							var dns = +fields.dns_port.value, redir = +fields.redirect_port.value;
 							var tp = +fields.tproxy_port.value, tun = fields.tun.checked;
 							if (modes.slice(1,3).some(function(b){return b.getAttribute('aria-pressed')==='true';}) && !tp) throw new Error(tr('请检查端口'));
-							if (tp && tun) throw new Error(tr('TPROXY 与 TUN 不能同时启用'));
+							if(fields.flow.checked && (fields.router_self.checked || [tp,dns,redir].some(function(n){return n>=19880&&n<=19887;})))throw Error(tr('逐连接调度仅适用于局域网，需保留端口 19880 至 19887'));
+                            if (tp && tun) throw new Error(tr('TPROXY 与 TUN 不能同时启用'));
 							if (!tp && fields.tproxy_tcp.checked) throw new Error(tr('启用 TCP 透明代理前请先设置 UDP 透明端口'));
 							if (fields.router_self.checked !== (fields.run_user.value === 'root')) throw new Error(info.textContent);
 							if (!fields.router_self.checked && (tp && !caps.tpEngine || tun && !caps.tunEngine)) throw new Error(info.textContent);

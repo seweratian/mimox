@@ -28,6 +28,8 @@ gateway_args() {
 
 	config_get_bool value gateway tun 0
 	[ "$value" = 1 ] && procd_append_param command --gateway-tun
+	config_get_bool value gateway flow 0
+	[ "$value" = 1 ] && procd_append_param command --gateway-flow
 	config_get_bool value gateway tproxy_tcp 0
 	[ "$value" = 1 ] && procd_append_param command --gateway-tproxy-tcp
 	for option in redirect_port dns_port mark tproxy_port mtu stack; do

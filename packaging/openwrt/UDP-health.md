@@ -6,7 +6,7 @@ a subscription. An administrator must save an enabled, profile-scoped
 `yaml_merge` override named `UDP-DNS · <group>`. The LuCI form writes a JSON
 object (also YAML) with a single appended select group, its members, interval
 in seconds, tolerance in milliseconds, a resolver URL and a UDP rule. The
-fragment selects moving, latest or priority. The resolver is restricted to
+fragment selects moving, latest, priority or flow. The resolver is restricted to
 the four literals listed in the form. Disabling or changing an override takes
 effect on the next deployment. Only one probe group may be active per profile.
 
@@ -49,7 +49,50 @@ may retain the last success through misses. Counters are consecutive rounds.
 No password, control token or local listener address is returned. Use the
 ordinary session inspection snapshot for the actual confirmed selection.
 
-## Packaging
+## TCX flow scheduling
+
+The flow option requires two independent administrative choices. Set LAN-only
+TCP and UDP TPROXY with flow enabled, and add a profile-scoped flow group
+with a 10–60 second interval. LuCI prepends TCP and UDP rules for the normal
+group. In rule mode the renderer adds IN-NAME rules for the per-node loopback
+TPROXY listeners on ports 19880–19887. Global and direct modes retain their
+normal precedence. No other engine process is started.
+
+Each candidate gets independent TCP and UDP DNS measurements. Every healthy
+member gets one bucket. Smooth weighted round robin assigns the remaining
+buckets in proportion to 1/(20+RTT in ms). A failed transport has no buckets.
+No healthy member means ordinary group routing for that transport. Flow
+reports show TCP in ms, RTT for UDP, TCPShare and UDPShare out of 64. Flow
+is active after a successful publication, fallback without an active gateway,
+unavailable on a rejected update, and empty for ordinary groups. A successful
+publication does not guarantee that a packet matches the gateway policy.
+
+Protocol 3 sends only two bounded arrays and a lease for an applied deployment
+to the authenticated helper. The helper checks its ownership receipt and owns
+the TCX link on br-lan. The fixed classifier handles unmarked IPv4 and IPv6
+TCP/UDP with no preexisting priority. Fragmented IPv4, extension headers and
+unparsed encapsulations use ordinary rules. The classifier reserves priority
+4d58:1 through 4d58:8. Avoid using these handles for other QoS rules.
+The owned nft table enforces exclusions and removes the hints. A 16,384-entry
+LRU tracks five-tuples with 180 seconds of idle retention. A reused tuple
+can retain its slot. Eviction, lease expiry, link removal and gateway changes
+end the affinity guarantee. Lease expiry after twice the probe interval
+stops classification. Stopping capture releases the link and private maps.
+Existing connections are not migrated. No daemon-supplied bytecode, raw nft
+language or executable path is accepted by this protocol.
+
+## SDK builds
+
+Use a separate unpacked official SDK per target. Set MIMOX_SOURCE_DIR to
+the absolute checkout, MIMOX_GO to the pinned Go executable and MIMOX_VENDOR
+to the absolute output of go mod vendor -o DIR from controlplane. Run
+bash "$MIMOX_SOURCE_DIR/packaging/openwrt/build-sdk.sh" from the SDK root.
+The SDK compiles all three packages. APK builds use the private SDK key at
+mkpkg time and verify the result with the public key. Protect the private key.
+For regeneration of the checked-in classifier run sh bpf/build.sh from
+controlplane/adapter/openwrt/flow with clang-18 and gofmt in PATH on Linux x86_64.
+
+## Legacy manual packaging
 
 `python native.py INPUT OUTPUT 2` consumes the two verified manual tarballs
 in INPUT. Use an empty OUTPUT directory. It produces IPKs and staging inputs

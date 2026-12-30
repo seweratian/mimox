@@ -47,6 +47,7 @@ type GatewaySpec struct {
 	DNSPort      int  `json:"dnsPort"`
 	// Optional LAN capture. TUN and transparent sockets are exclusive.
 	Tun        bool  `json:"tun,omitempty"`
+	Flow       bool  `json:"flow,omitempty"`
 	TProxyTCP  bool  `json:"tproxyTCP,omitempty"`
 	OnlyUDP    []int `json:"onlyUDP,omitempty"`
 	BypassUDP  []int `json:"bypassUDP,omitempty"`
@@ -68,6 +69,16 @@ func (s GatewaySpec) Normalize() (GatewaySpec, error) {
 	}
 	if s.TProxyPort != 0 && (!validPort(s.TProxyPort) || s.TProxyPort == s.RedirectPort || s.TProxyPort == s.DNSPort || s.Tun) {
 		return s, errors.New("TPROXY needs a distinct port and cannot be combined with TUN")
+	}
+	if s.Flow && (!s.TProxyTCP || s.RouterSelf || s.Tun || len(s.LanSubnets) == 0) {
+		return s, errors.New("TCX requires LAN-only TCP+UDP TPROXY")
+	}
+	if s.Flow {
+		for _, p := range []int{s.RedirectPort, s.TProxyPort, s.DNSPort} {
+			if p >= 19880 && p <= 19887 {
+				return s, errors.New("ports 19880-19887 reserved for TCX")
+			}
+		}
 	}
 	if s.TProxyTCP && s.TProxyPort == 0 {
 		return s, errors.New("TCP TPROXY needs a TPROXY port")

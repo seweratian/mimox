@@ -2,7 +2,9 @@ package openwrt
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"github.com/seweratian/mimox/controlplane/adapter/openwrt/flow"
 	"net"
 	"sync"
 	"time"
@@ -16,9 +18,11 @@ var observeSockets func(net.Conn) map[int][]string
 // gateway. It answers peers whose user is allowed, one request per
 // connection, one request at a time, and keeps the receipt in StateDir.
 type HelperServer struct {
-	stateDir string
-	runner   CommandRunner
-	allowed  func(uid uint32) bool
+	link             flow.Link
+	flowID, flowSpec string
+	stateDir         string
+	runner           CommandRunner
+	allowed          func(uid uint32) bool
 	// peer reports the connecting process's user; SO_PEERCRED on Linux.
 	peer func(net.Conn) (uint32, error)
 	mu   sync.Mutex
@@ -66,6 +70,7 @@ func (s *HelperServer) Serve(ctx context.Context, listener net.Listener) error {
 func (s *HelperServer) Release(ctx context.Context) (session.ResourceFact, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clearFlow()
 	return ReleaseOwned(ctx, s.stateDir, s.runner)
 }
 
@@ -84,21 +89,38 @@ func (s *HelperServer) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if req.Sockets {
-		if _, err := req.Spec.Normalize(); err != nil || req.Op != opObserve || req.Version != advancedProtocol || req.Spec.protocol() != advancedProtocol || req.Deployed || req.Requested || req.Action != "" || observeSockets == nil {
+		if _, err := req.Spec.Normalize(); err != nil || req.Op != opObserve || req.Schedule != nil || req.Deployment != "" || req.Version != req.Spec.protocol() || req.Version < advancedProtocol || req.Deployed || req.Requested || req.Action != "" || observeSockets == nil {
 			return
 		}
-		_ = writeMessage(conn, helperResponse{Version: advancedProtocol, Sockets: observeSockets(conn)})
+		_ = writeMessage(conn, helperResponse{Version: req.Version, Sockets: observeSockets(conn)})
 		return
 	}
 	_ = writeMessage(conn, s.answer(ctx, req))
 }
 
+func (s *HelperServer) clearFlow() {
+	if s.link != nil {
+		s.link.Close()
+		s.link = nil
+	}
+	s.flowID = ""
+	s.flowSpec = ""
+}
+
 func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResponse {
 	invalid := func(message string) helperResponse {
-		return helperResponse{Version: HelperProtocol, Kind: "invalid", Error: message}
+		return helperResponse{Version: req.Spec.protocol(), Kind: "invalid", Error: message}
 	}
 	if req.Version != req.Spec.protocol() {
 		return invalid("unsupported gateway helper protocol version")
+	}
+	if req.Deployment != "" {
+		if _, err := hex.DecodeString(req.Deployment); !req.Spec.Flow || len(req.Deployment) != 32 || err != nil {
+			return invalid("invalid deployment")
+		}
+	}
+	if req.Schedule != nil && (!req.Spec.Flow || req.Op != opApply || req.Deployment == "" || !req.Schedule.Valid() || req.Action != "" || req.Deployed || req.Requested || req.Sockets) {
+		return invalid("invalid flow lease")
 	}
 	switch req.Op {
 	case opCapabilities, opObserve, opApply, opRelease, opRepair:
@@ -112,6 +134,33 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if req.Schedule != nil {
+		if req.Deployment != s.flowID || adapter.comment != s.flowSpec {
+			return invalid("stale flow lease")
+		}
+		fact, err := adapter.Observe(ctx, nil, false)
+		if err != nil || fact.Owner != session.OwnerMimoX || fact.Observed != session.ResourceOn {
+			s.clearFlow()
+			return invalid("gateway ownership lost")
+		}
+		if s.link == nil {
+			s.link, err = flow.Open()
+		}
+		if err == nil {
+			err = s.link.Update(*req.Schedule)
+		}
+		if err != nil {
+			if s.link != nil {
+				s.link.Close()
+				s.link = nil
+			}
+			return helperResponse{Version: req.Version, Kind: "unsupported", Error: err.Error()}
+		}
+		return helperResponse{Version: req.Version, Fact: fact}
+	}
+	if req.Op == opRelease || req.Op == opRepair || req.Op == opApply {
+		s.clearFlow()
+	}
 	var fact session.ResourceFact
 	switch req.Op {
 	case opCapabilities:
@@ -128,6 +177,17 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 		fact, err = adapter.Release(ctx)
 	case opRepair:
 		fact, err = adapter.Repair(ctx, req.Action)
+	}
+	if req.Spec.Flow && (req.Op == opApply || req.Op == opObserve) {
+		if err == nil && fact.Observed == session.ResourceOn && fact.Owner == session.OwnerMimoX && req.Deployment != "" && (req.Op == opApply || req.Requested) {
+			if s.flowID != req.Deployment || s.flowSpec != adapter.comment {
+				s.clearFlow()
+			}
+			s.flowID = req.Deployment
+			s.flowSpec = adapter.comment
+		} else {
+			s.clearFlow()
+		}
 	}
 	resp := helperResponse{Version: req.Version, Fact: fact}
 	if err != nil {

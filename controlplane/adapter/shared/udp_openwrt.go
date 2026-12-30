@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/seweratian/mimox/controlplane/catalog"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -15,7 +16,10 @@ import (
 
 // UDPPolicy comes only from an explicit, profile-scoped product override.
 // Inbound addresses, ports and credentials are never taken from the profile.
+const FlowBase = 19880
+
 type UDPPolicy struct {
+	Flow               bool
 	Group              string
 	Members            []string
 	Resolver, Strategy string
@@ -60,7 +64,32 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 			return errors.New("UDP probe group no longer matches local override")
 		}
 		listeners, _ := cfg["listeners"].([]any)
-		for _, member := range p.Members {
+		p.Flow = p.Strategy == "flow" && g != nil && g.FlowUpdate != nil
+		var routes []any
+		if p.Flow {
+			for i := range p.Members {
+				port := FlowBase + i
+				if slices.Contains(r.excluded, port) {
+					return errors.New("flow listener port conflict")
+				}
+				r.excluded = append(r.excluded, port)
+			}
+		}
+		for idx, member := range p.Members {
+			if p.Flow {
+				if strings.ContainsAny(member, ",\r\n") || strings.TrimSpace(member) != member {
+					return errors.New("invalid flow target name")
+				}
+				hosts := []string{Loopback}
+				if g.IPv6 {
+					hosts = append(hosts, "::1")
+				}
+				for j, host := range hosts {
+					name := "mimox-flow-" + strconv.Itoa(idx) + "-" + strconv.Itoa(j)
+					listeners = append(listeners, catalog.Config{"name": name, "type": "tproxy", "listen": host, "port": FlowBase + idx, "udp": true})
+					routes = append(routes, "IN-NAME,"+name+","+member)
+				}
+			}
 			ok := false
 			for _, proxy := range out.Proxies {
 				if proxy.Name == member {
@@ -85,6 +114,13 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 			}
 			p.Endpoints = append(p.Endpoints, SOCKSEndpoint{Port: port, User: user, Password: pass})
 			listeners = append(listeners, catalog.Config{"name": "mimox-udp-" + strconv.Itoa(port), "type": "socks", "listen": Loopback, "port": port, "udp": true, "proxy": member, "users": []any{catalog.Config{"username": user, "password": pass}}})
+		}
+		if p.Flow {
+			rules, ok := cfg["rules"].([]any)
+			if !ok {
+				return errors.New("flow requires rules")
+			}
+			cfg["rules"] = append(routes, rules...)
 		}
 		cfg["listeners"] = listeners
 		private, err := json.Marshal(p)
