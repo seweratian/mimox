@@ -40,12 +40,6 @@ type Scope struct {
 
 var attach = func([]int, []string, Scope) (Link, error) { return nil, errors.New("TCX unavailable for this target") }
 
-func Open() (Link, error) { return Bind(nil, nil) }
-
-func Bind(indices []int, processes []string) (Link, error) {
-	return attach(indices, processes, Scope{})
-}
-
 func BindScope(ids []int, names []string, scope Scope) (Link, error) {
 	return attach(ids, names, scope)
 }
