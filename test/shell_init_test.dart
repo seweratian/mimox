@@ -12,6 +12,8 @@ import 'package:mimox/api/client.dart';
 import 'package:mimox/session/controller.dart';
 import 'package:mimox/platform/daemon_process.dart';
 import 'package:mimox/platform/desktop_shell.dart';
+import 'package:mimox/ui/desktop_visibility.dart';
+import 'package:mimox/ui/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'client_test.dart' show FakeDaemon;
@@ -87,6 +89,31 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  testWidgets('decoration rests while another desktop window is in use', (
+    tester,
+  ) async {
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    addTearDown(() {
+      lifecycle(AppLifecycleState.resumed);
+      ambientMotionEnabled.value = true;
+      desktopWindowHidden.value = false;
+    });
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      MimoApp(
+        dataDir: '/tmp/test',
+        daemonLauncher: (_) => Completer<DaemonProcess>().future,
+        enableDesktopShell: true,
+        desktopShellFactory: (_, _) => _Shell(true),
+      ),
+    );
+    lifecycle(AppLifecycleState.inactive);
+    expect(ambientMotionEnabled.value, isFalse);
+    expect(desktopWindowHidden.value, isFalse, reason: 'it is still visible');
+    lifecycle(AppLifecycleState.resumed);
+    expect(ambientMotionEnabled.value, isTrue);
+  });
 
   testWidgets('a failed shell init shuts down its daemon; Retry keeps one', (
     tester,

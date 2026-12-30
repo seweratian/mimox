@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/l10n.dart';
+import 'ambient_ticker.dart';
 import 'common.dart';
 import 'theme.dart';
 
@@ -14,11 +15,12 @@ import 'theme.dart';
 typedef RateSample = ({int up, int down});
 
 /// Whether this build animates at all: not under `flutter test`, where an
-/// animation that never ends would keep every pumpAndSettle waiting.
-final motionAllowed = !Platform.environment.containsKey('FLUTTER_TEST');
+/// animation that never ends would keep every pumpAndSettle waiting. A test
+/// of the motion itself may turn it on.
+bool motionAllowed = !Platform.environment.containsKey('FLUTTER_TEST');
 
-/// The app's switch for endless ambient motion: off in light mode and while
-/// the app is in the background. Widgets with such motion listen to it.
+/// The app's switch for endless ambient motion: off in light mode, while the
+/// app is in the background and while a desktop window lacks the focus. Widgets with such motion listen to it.
 final ambientMotionEnabled = ValueNotifier<bool>(true);
 
 /// Endless ambient motion (the orb's glow and arc, the globe's drift) runs
@@ -230,15 +232,27 @@ class PowerOrb extends StatefulWidget {
 
 class _PowerOrbState extends State<PowerOrb>
     with SingleTickerProviderStateMixin {
-  late final _spin = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
+  /// How far round the arc is, 0 to 1; once round takes 2.4 s.
+  final _spin = ValueNotifier<double>(0);
+  late final _ticker = AmbientTicker(
+    this,
+    (dt) => _spin.value = (_spin.value + dt / 2.4) % 1,
   );
+  bool _enabled = false;
+
+  /// Turning on or off.
+  static const _change = Duration(milliseconds: 350);
 
   @override
   void initState() {
     super.initState();
     ambientMotionEnabled.addListener(_sync);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _enabled = TickerMode.valuesOf(context).enabled;
     _sync();
   }
 
@@ -250,18 +264,15 @@ class _PowerOrbState extends State<PowerOrb>
 
   /// Spins while working (progress, even in light mode) and glows while
   /// connected (ambient).
-  void _sync() {
-    final want = (motionAllowed && widget.busy) || (ambientMotion && widget.on);
-    if (want && !_spin.isAnimating) {
-      _spin.repeat();
-    } else if (!want && _spin.isAnimating) {
-      _spin.stop();
-    }
-  }
+  void _sync() => _ticker.run(
+    smooth: _enabled && motionAllowed && widget.busy,
+    ambient: _enabled && ambientMotion && widget.on,
+  );
 
   @override
   void dispose() {
     ambientMotionEnabled.removeListener(_sync);
+    _ticker.dispose();
     _spin.dispose();
     super.dispose();
   }
@@ -277,16 +288,30 @@ class _PowerOrbState extends State<PowerOrb>
       child: RepaintBoundary(
         child: AnimatedBuilder(
           animation: _spin,
-          child: Material(
-            type: MaterialType.transparency,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: widget.onTap,
-              child: Icon(
-                Icons.power_settings_new_rounded,
-                size: s * 0.3,
-                color: widget.on ? Colors.white : m.muted,
+          // Rebuilt with every tick, it would start its transition again and
+          // so animate at every frame.
+          child: AnimatedContainer(
+            curve: Curves.easeOutCubic,
+            duration: _change,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: widget.on ? m.accent : null,
+              color: widget.on ? null : m.panelHigh,
+              border: widget.on
+                  ? null
+                  : Border.all(color: m.border, width: 1.5),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: widget.onTap,
+                child: Icon(
+                  Icons.power_settings_new_rounded,
+                  size: s * 0.3,
+                  color: widget.on ? Colors.white : m.muted,
+                ),
               ),
             ),
           ),
@@ -298,33 +323,35 @@ class _PowerOrbState extends State<PowerOrb>
               m: m,
             ),
             child: Center(
-              child: AnimatedContainer(
-                curve: Curves.easeOutCubic,
-                duration: const Duration(milliseconds: 350),
-                width: s * 0.7,
-                height: s * 0.7,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: widget.on ? m.accent : null,
-                  color: widget.on ? null : m.panelHigh,
-                  border: widget.on
-                      ? null
-                      : Border.all(color: m.border, width: 1.5),
-                  boxShadow: widget.on
-                      ? [
-                          BoxShadow(
-                            color: Mimo.violet.withValues(
-                              alpha:
-                                  0.45 +
-                                  0.15 * math.sin(_spin.value * 2 * math.pi),
+              child: SizedBox.square(
+                dimension: s * 0.7,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    AnimatedOpacity(
+                      opacity: widget.on ? 1 : 0,
+                      curve: Curves.easeOutCubic,
+                      duration: _change,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Mimo.violet.withValues(
+                                alpha:
+                                    0.45 +
+                                    0.15 * math.sin(_spin.value * 2 * math.pi),
+                              ),
+                              blurRadius: s * 0.28,
+                              spreadRadius: s * 0.02,
                             ),
-                            blurRadius: s * 0.28,
-                            spreadRadius: s * 0.02,
-                          ),
-                        ]
-                      : null,
+                          ],
+                        ),
+                      ),
+                    ),
+                    button!,
+                  ],
                 ),
-                child: button,
               ),
             ),
           ),
