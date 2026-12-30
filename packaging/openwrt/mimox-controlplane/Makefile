@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-controlplane
-PKG_VERSION:=3.0.0
+PKG_VERSION:=3.1.1
 PKG_RELEASE:=2
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
@@ -24,6 +24,7 @@ PKG_BUILD_FLAGS:=no-mips16
 
 GO_PKG:=github.com/seweratian/mimox/controlplane
 GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/mimoxd $(GO_PKG)/cmd/mimoxctl
+GO_PKG_TAGS:=mimox_openwrt
 GO_PKG_LDFLAGS:=-s -w
 
 include $(INCLUDE_DIR)/package.mk
@@ -67,6 +68,7 @@ define Package/mimox-controlplane/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimoxd $(1)/usr/bin/
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimoxctl $(1)/usr/bin/
 	$(INSTALL_CONF) $(CURDIR)/../files/mimox.config $(1)/etc/config/mimox
+	$(INSTALL_DIR) $(1)/usr/libexec/mimox
 	$(INSTALL_BIN) $(CURDIR)/../files/mimox.init $(1)/etc/init.d/mimox
 endef
 

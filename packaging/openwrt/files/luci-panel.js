@@ -32,7 +32,6 @@ mx.strings({
 	'下载': 'Download',
 	'暂时读不到速率': 'The rate cannot be read right now',
 	'重新登录 LuCI 后显示速率': 'Log in to LuCI again to see the rate',
-	'搜索节点': 'Search nodes',
 	'排序': 'Sort',
 	'默认顺序': 'Default order',
 	'按延迟': 'By delay',
@@ -42,7 +41,6 @@ mx.strings({
 	'负载均衡': 'Load balance',
 	'链式': 'Relay',
 	'内置': 'Built-in',
-	'节点': 'Node',
 	'连接后由内核自动选择': 'Chosen by the core once connected',
 	'负载均衡 · 多个出口': 'Load balance · several exits',
 	'直连 · 不经过节点': 'Direct · no node in use',
@@ -70,11 +68,9 @@ mx.strings({
 	'只影响地图和地区分组，不改变节点的实际出口。': 'Only moves the node on the map and between regions; its exit stays the same.',
 	'请选择国家，并填写城市的名称和经纬度': 'Choose a country, and give the city a name and coordinates',
 	'位置已更新': 'Place updated',
-	'恢复自动': 'Back to auto',
 	'关闭窗口': 'Close',
 	'再显示 {0} 个': 'Show {0} more',
 	'没有匹配的节点': 'No matching nodes',
-	'{0} 个节点': '{0} node(s)',
 	'更新于 {0}': 'Updated {0}',
 	'已用 {0} / {1}': 'Used {0} / {1}',
 	'{0} 到期': 'Expires {0}',
@@ -96,6 +92,9 @@ var icons = {
 	home: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
 	proxies: 'M12 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6M5 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6M12 8v4M12 12l-5.5 4.5M12 12l5.5 4.5',
 	profiles: 'M12 3 3 8l9 5 9-5-9-5M3 12.5l9 5 9-5M3 17l9 5 9-5',
+	monitor: 'M2 12h5l3-8 4 16 3-8h5',
+	policy: 'M4 5h16M4 12h16M4 19h16M8 3v4M15 10v4M10 17v4',
+	dns: 'M3 6h18v5H3zM3 14h18v5H3zM6 8h2M6 16h2',
 	settings: 'M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h7M15 17h5M13 15v4',
 	back: 'M15 5l-7 7 7 7'
 };
@@ -493,7 +492,7 @@ function proxies(s, m) {
 		var label = [ E('span', { 'class': 'mxp-name' }, [ name ]),
 			text('small', '', m.group(name) ? '策略组' : isNode(name) ? '节点' : '内置') ];
 		var body = pickable ? E('button', { 'type': 'button', 'title': name, 'data-key': g.name + '/' + name, 'aria-pressed': chosen, 'click': function(ev) {
-			if (chosen) return;
+			if (chosen && (g.type === 'Selector' || g.fixed)) return;
 			var target = ev.currentTarget;
 			target.disabled = true;
 			s.select(m.view, g.name, name).catch(mx.report).finally(function() { target.disabled = false; });
@@ -561,7 +560,7 @@ function proxies(s, m) {
 		var body = '';
 		if (wide) {
 			var limit = shown[g.name] || PAGE, rest = names.length - limit, visibleNames = names.slice(0, limit);
-			var pickable = s.operate && g.type === 'Selector' && s.usable(m.view);
+			var pickable = s.operate && s.usable(m.view) && (g.type === 'Selector' || m.view.running && [ 'URLTest', 'Fallback' ].includes(g.type));
 			var tools = [];
 			function tool(zh, tip, run, any) {
 				if (!visibleNames.some(any)) return;
@@ -577,7 +576,7 @@ function proxies(s, m) {
 				tool('测速', '每次最多测 {0} 个，先测没测过的', test, testable);
 				tool('检测落地', '经由每个节点向 Cloudflare 发一次请求，查出它的出口在哪里。每次最多 {0} 个，只检测还不知道位置的', locate, locatable);
 			}
-			body = E('div', { 'class': 'mxp-body' }, [ E('div', { 'class': 'mxp-tools' }, tools), E('div', { 'class': 'mxp-grid' }, visibleNames.map(function(n) { return tile(g, n, current, pickable); })),
+			body = E('div', { 'class': 'mxp-body' }, [ mx.features().groupActions(s, m.view, g), E('div', { 'class': 'mxp-tools' }, tools), E('div', { 'class': 'mxp-grid' }, visibleNames.map(function(n) { return tile(g, n, current, pickable); })),
 				rest > 0 ? E('button', { 'type': 'button', 'class': 'btn', 'click': function() {
 					shown[g.name] = limit + PAGE;
 					update();
@@ -752,7 +751,7 @@ return view.extend({
 			var toast = E('div', { 'class': type }, [ body, mx.button('知道了', function() { toast.remove(); }) ]);
 			toasts.prepend(toast);
 			while (toasts.children.length > 3) toasts.lastChild.remove();
-			if (type === 'info') setTimeout(function() { toast.remove(); }, 8000);
+			if (type === 'info') setTimeout(function() { toast.remove(); }, 2500);
 		});
 
 		var nodes = proxies(s, m);
@@ -760,10 +759,22 @@ return view.extend({
 			nodes.filter(region);
 			window.location.hash = 'proxies';
 		}, function() { window.location.hash = 'profiles'; });
-		var settings = E('div', { 'class': 'mxp-settings' }, [ mx.language(),
-			s.settings && s.admin ? mx.listeners(s) : '', s.backup ? mx.backup() : '', s.remote ? mx.remote(s.remote, s.pair) : '' ]);
+		var areas = [];
+		if (s.admin && s.settings) areas.push([ 'network', '网络设置', E('div', { 'class': 'mx-settings-grid' }, [ mx.network(s), mx.listeners(s) ]) ],
+			[ 'advanced', '高级设置', mx.features().advanced(s) ]);
+		if (s.backup) areas.push([ 'backup', '备份', mx.backup() ]);
+		if (s.remote) areas.push([ 'remote', '远程控制', mx.remote(s.remote, s.pair) ]);
+		if (s.device) areas.push([ 'device', '路由器', mx.deviceSettings() ]);
+		areas.push([ 'appearance', '外观', mx.appearance() ]);
+		if (s.admin) areas.push([ 'about', '关于', mx.aboutPanel(s) ]);
+		areas.push([ 'language', '语言 / Language', mx.language() ]);
+		var settings = mx.features().tabs(areas);
 		var pages = [ [ 'home', '首页', main ], [ 'proxies', '代理', nodes ],
-			[ 'profiles', '订阅', { node: mx.profiles(s, describe) } ], [ 'settings', '设置', { node: settings } ] ];
+			[ 'profiles', '配置', { node: mx.profiles(s, describe) } ] ];
+		if (s.admin) pages.push([ 'policy', '规则', { node: mx.policy(s) } ]);
+		if (s.admin && s.settings) pages.push([ 'dns', 'DNS', { node: mx.dns(s) } ]);
+		if (s.admin) pages.push([ 'monitor', '工具箱', { node: mx.tools(s) } ]);
+		pages.push([ 'settings', '设置', { node: settings } ]);
 		var links = pages.map(function(p) {
 			return E('a', { 'href': '#' + p[0] }, [ icon(icons[p[0]]), text('span', '', p[1]) ]);
 		});
@@ -771,10 +782,15 @@ return view.extend({
 		var page = E('div', { 'class': 'mimox mxp' }, [
 			E('nav', {}, [ E('div', { 'class': 'mxp-brand' }, [ E('div', { 'class': 'mx-logo' }, [ 'M' ]), E('strong', {}, [ 'MimoX' ]) ]) ]
 				.concat(links, [ E('a', { 'class': 'mxp-back', 'href': L.url('admin/services/mimox') }, [ icon(icons.back), text('span', '', '返回 LuCI') ]) ])),
-			E('main', {}, pages.map(function(p) { return E('section', {}, [ text('h2', '', p[1]), p[2].node ]); })), toasts ]);
+			E('main', {}, pages.map(function(p) {
+				var back = text('a', 'mxp-return', '返回 LuCI');
+				back.href = L.url('admin/services/mimox');
+				return E('section', { 'data-page': p[0] }, [
+					E('div', { 'class': 'mxp-title' }, [ text('h2', '', p[1]), back ]), p[2].node ]);
+			})), toasts ]);
 
 		var current = '';
-		var status = ticker(function() { return current === 'home' ? 5000 : 15000; }, s.refresh);
+		var status = ticker(function() { return current === 'home' ? 5000 : 15000; }, s.sync);
 		var speed = ticker(function() { return 3000; }, main.sample), groups = ticker(function() { return 60000; }, m.freshen);
 		// sync starts and stops everything that depends on what is on screen.
 		function sync() {
@@ -793,6 +809,7 @@ return view.extend({
 				links[i].setAttribute('aria-current', p[0] === current ? 'page' : 'false');
 			});
 			if (current === 'proxies') m.freshen();
+			window.scrollTo(0, 0);
 			sync();
 		}
 		var deployment = s.active() && s.active().deploymentId;

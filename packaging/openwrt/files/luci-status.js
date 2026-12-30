@@ -12,8 +12,9 @@ function renderGroup(s, view, g) {
 		return E('option', { value: name }, [ name ]);
 	}));
 	options.value = current;
-	if (s.operate && manual && s.usable(view))
-		use = mx.button('选用', function() { return s.select(view, g.name, options.value); }, 'cbi-button-action');
+	var pin = view.running && [ 'URLTest', 'Fallback' ].includes(g.type);
+	if (s.operate && (manual || pin) && s.usable(view))
+		use = mx.button(pin ? '固定节点' : '选用', function() { return s.select(view, g.name, options.value); }, 'cbi-button-action');
 	if (s.admin && s.usable(view))
 		delay = mx.live(mx.button('测速', function() {
 			var member = options.value;
@@ -37,7 +38,7 @@ function renderGroup(s, view, g) {
 		});
 	}
 	options.onchange = function() {
-		if (use) mx.show(use, options.value !== current);
+		if (use) mx.show(use, options.value !== current || pin && !g.fixed);
 		if (!delay) return;
 		tested = null;
 		delay.mxLive(delay);
@@ -45,7 +46,7 @@ function renderGroup(s, view, g) {
 	};
 	options.onchange();
 	return E('div', { 'class': 'mx-item' }, [
-		E('strong', {}, [ g.name, manual ? '' : mx.text('span', 'mx-chip', '自动') ]), options, use, delay ]);
+		E('strong', {}, [ g.name, manual ? '' : mx.text('span', 'mx-chip', '自动') ]), options, use, delay, mx.features().groupActions(s, view, g) ]);
 }
 
 function renderGroups(s) {
@@ -76,9 +77,16 @@ return view.extend({
 		// One task per tab. Hidden panels stay in the page with what was typed.
 		var home = E('div', {}, [ mx.controls(s, function() { open('订阅'); }).card, renderGroups(s) ]);
 		var panels = [ [ '首页', home ], [ '订阅', mx.profiles(s) ] ];
-		if (s.settings && s.admin) panels.push([ '代理端口', mx.listeners(s) ]);
+		if (s.admin) {
+			panels.push([ '规则', mx.policy(s) ]);
+			if (s.settings) panels.push([ 'DNS', mx.dns(s) ], [ '网络设置', mx.network(s) ], [ '代理端口', mx.listeners(s) ], [ '高级设置', mx.features().advanced(s) ]);
+			panels.push([ '运行诊断', mx.tools(s) ]);
+		}
 		if (s.backup) panels.push([ '备份', mx.backup() ]);
 		if (s.remote) panels.push([ '远程控制', mx.remote(s.remote, s.pair) ]);
+		if (s.device) panels.push([ '路由器', mx.deviceSettings() ]);
+		panels.push([ '外观', mx.appearance() ]);
+		if (s.admin) panels.push([ '关于', mx.aboutPanel(s) ]);
 		panels.push([ '语言 / Language', mx.language() ]);
 		var tabs = panels.map(function(p) {
 			var tab = mx.text('button', '', p[0]);
@@ -99,7 +107,7 @@ return view.extend({
 		var page = E('div', { 'class': 'cbi-map mimox' }, [ E('nav', { 'class': 'mx-tabs' }, tabs.concat(full)) ]
 			.concat(panels.map(function(p) { return p[1]; })));
 		mx.dress(page, page);
-		poll.add(s.refresh, 5);
+		poll.add(s.sync, 5);
 		return page;
 	},
 
