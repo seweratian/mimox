@@ -11,11 +11,13 @@ import (
 func init() {
 	extraOwnedPorts = func(d session.Deployment) (ports []int) {
 		p := shared.DecodePolicy(d)
-		for i, e := range p.Endpoints {
-			if p.Flow {
-				ports = append(ports, shared.FlowBase+i)
+		for _, p := range append([]shared.UDPPolicy{p}, p.Additional...) {
+			for i, e := range p.Endpoints {
+				if p.Flow {
+					ports = append(ports, shared.FlowBase+i)
+				}
+				ports = append(ports, e.Port)
 			}
-			ports = append(ports, e.Port)
 		}
 		return
 	}

@@ -123,7 +123,7 @@ func init() {
 			}
 			ids = []int{dev.Index}
 		}
-		p, err := makeMap(unix.BPF_MAP_TYPE_ARRAY, 4, 4624, 1)
+		p, err := makeMap(unix.BPF_MAP_TYPE_ARRAY, 4, 5392, 1)
 		if err != nil {
 			return nil, err
 		}
@@ -151,10 +151,10 @@ func init() {
 		defer unix.Close(f)
 		listeners := -1
 		if l.native && len(scope.Listeners) > 0 {
-			if m, e := makeMap(unix.BPF_MAP_TYPE_SOCKMAP, 4, 4, 16); e == nil {
+			if m, e := makeMap(unix.BPF_MAP_TYPE_SOCKMAP, 4, 4, 32); e == nil {
 				defer unix.Close(m)
 				for idx, socket := range scope.Listeners {
-					if idx >= 16 {
+					if idx >= 32 {
 						continue
 					}
 					key, value := idx, uint32(socket)
@@ -276,7 +276,7 @@ func (l *link) Update(s Schedule) error {
 		Filters  uint32
 		Pad      uint32
 		Apps     [16][2][128]uint8
-		Expires  [32]uint64
+		Expires  [128]uint64
 	}{Until: ts.Nano() + int64(s.Lease)*1e9, UDP: s.UDP, TCP: s.TCP, Filters: l.filters}
 	wall := time.Now().UnixMilli()
 	for i, until := range s.Pins {
@@ -328,7 +328,7 @@ func rules(scope Scope) (int, uint32, error) {
 	var flags uint32
 	for i, raw := range scope.Pins {
 		addr, err := netip.ParseAddr(raw)
-		if err != nil || i >= 32 {
+		if err != nil || i >= 128 {
 			return -1, 0, errors.New("bad DNS pin")
 		}
 		tag := 13

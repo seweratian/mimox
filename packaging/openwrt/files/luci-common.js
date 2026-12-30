@@ -2063,10 +2063,10 @@ function deviceSettings() {
 							if (!ctrl.checkValidity() || kind === 'number' && !value) throw new Error(tr('请检查端口'));
 							if (kind === 'list') {
 								value = Array.from(new Set(value.split(/[\s,]+/).filter(Boolean)));
-								if (value.length > (/(tcp|udp)$/.test(key) ? 256 : 64)) throw new Error(tr('条目过多'));
+								if (value.length > (/(tcp|udp)$/.test(key) ? 256 : (key==='pins'||key==='matchers'?128:64))) throw new Error(tr('条目过多'));
 								value = value.map(function(v) {
 									if(key==='pins'||key==='matchers'){
-                                        if(value.length>32||!(key==='pins'?validPin(v):validMatcher(v)))throw Error(tr('请检查域名和专用地址'));
+                                        if(value.length>128||!(key==='pins'?validPin(v):validMatcher(v)))throw Error(tr('请检查域名和专用地址'));
                                         return v;
                                     }
                                     if(key==='interfaces'||key==='processes'){

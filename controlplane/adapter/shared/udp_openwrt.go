@@ -18,7 +18,10 @@ import (
 // Inbound addresses, ports and credentials are never taken from the profile.
 const FlowBase = 19880
 
+const MaxHealthGroups = 4
+
 type UDPPolicy struct {
+	Additional         []UDPPolicy `json:",omitempty"`
 	Flow, IPv6         bool
 	Group              string
 	Members            []string
@@ -33,6 +36,14 @@ func DecodePolicy(d session.Deployment) (p UDPPolicy) {
 	raw, _ := d.Bindings[binding].(string)
 	if raw == "" || json.Unmarshal([]byte(raw), &p) != nil || len(p.Endpoints) != len(p.Members) {
 		return UDPPolicy{}
+	}
+	if len(p.Additional) >= MaxHealthGroups {
+		return UDPPolicy{}
+	}
+	for _, q := range p.Additional {
+		if q.Flow || q.Strategy == "flow" || len(q.Additional) > 0 || len(q.Endpoints) != len(q.Members) {
+			return UDPPolicy{}
+		}
 	}
 	return p
 }
@@ -54,68 +65,80 @@ func RenderProbes(ctx context.Context, c session.Candidate, g *Gateway, priv boo
 		if err = json.Unmarshal(data, &out); err != nil {
 			return err
 		}
-		valid := false
-		for _, group := range out.Groups {
-			if group.Name == p.Group && group.Type == "select" && slices.Equal(group.Proxies, p.Members) {
-				valid = true
-			}
-		}
-		if !valid {
-			return errors.New("UDP probe group no longer matches local override")
-		}
 		listeners, _ := cfg["listeners"].([]any)
-		p.IPv6 = g != nil && g.IPv6
-		p.Flow = p.Strategy == "flow" && g != nil && g.FlowUpdate != nil
 		var routes []any
-		if p.Flow {
-			for i := range p.Members {
-				port := FlowBase + i
-				if slices.Contains(r.excluded, port) {
-					return errors.New("flow listener port conflict")
-				}
-				r.excluded = append(r.excluded, port)
-			}
+		groups := append([]UDPPolicy{p}, p.Additional...)
+		if len(groups) > MaxHealthGroups {
+			return errors.New("too many health groups")
 		}
-		for idx, member := range p.Members {
+		for i := range groups {
+			p := &groups[i]
+			if i > 0 && p.Strategy == "flow" {
+				return errors.New("duplicate gateway scheduler")
+			}
+			valid := false
+			for _, group := range out.Groups {
+				if group.Name == p.Group && group.Type == "select" && slices.Equal(group.Proxies, p.Members) {
+					valid = true
+				}
+			}
+			if !valid {
+				return errors.New("UDP probe group no longer matches local override")
+			}
+			p.IPv6 = g != nil && g.IPv6
+			p.Flow = p.Strategy == "flow" && g != nil && g.FlowUpdate != nil
 			if p.Flow {
-				if strings.ContainsAny(member, ",\r\n") || strings.TrimSpace(member) != member {
-					return errors.New("invalid flow target name")
-				}
-				hosts := []string{Loopback}
-				if g.IPv6 {
-					hosts = append(hosts, "::1")
-				}
-				for j, host := range hosts {
-					name := "mimox-flow-" + strconv.Itoa(idx) + "-" + strconv.Itoa(j)
-					listeners = append(listeners, catalog.Config{"name": name, "type": "tproxy", "listen": host, "port": FlowBase + idx, "udp": true})
-					routes = append(routes, "IN-NAME,"+name+","+member)
+				for i := range p.Members {
+					port := FlowBase + i
+					if slices.Contains(r.excluded, port) {
+						return errors.New("flow listener port conflict")
+					}
+					r.excluded = append(r.excluded, port)
 				}
 			}
-			ok := false
-			for _, proxy := range out.Proxies {
-				if proxy.Name == member {
-					ok = true
-					break
+			for idx, member := range p.Members {
+				if p.Flow {
+					if strings.ContainsAny(member, ",\r\n") || strings.TrimSpace(member) != member {
+						return errors.New("invalid flow target name")
+					}
+					hosts := []string{Loopback}
+					if g.IPv6 {
+						hosts = append(hosts, "::1")
+					}
+					for j, host := range hosts {
+						name := "mimox-flow-" + strconv.Itoa(idx) + "-" + strconv.Itoa(j)
+						listeners = append(listeners, catalog.Config{"name": name, "type": "tproxy", "listen": host, "port": FlowBase + idx, "udp": true})
+						routes = append(routes, "IN-NAME,"+name+","+member)
+					}
 				}
+				ok := false
+				for _, proxy := range out.Proxies {
+					if proxy.Name == member {
+						ok = true
+						break
+					}
+				}
+				if !ok {
+					return errors.New("UDP probe requires a concrete profile node")
+				}
+				port, err := r.reserve(ctx, true)
+				if err != nil {
+					return err
+				}
+				user, err := RandomToken(12)
+				if err != nil {
+					return err
+				}
+				pass, err := RandomToken(18)
+				if err != nil {
+					return err
+				}
+				p.Endpoints = append(p.Endpoints, SOCKSEndpoint{Port: port, User: user, Password: pass})
+				listeners = append(listeners, catalog.Config{"name": "mimox-udp-" + strconv.Itoa(port), "type": "socks", "listen": Loopback, "port": port, "udp": true, "proxy": member, "users": []any{catalog.Config{"username": user, "password": pass}}})
 			}
-			if !ok {
-				return errors.New("UDP probe requires a concrete profile node")
-			}
-			port, err := r.reserve(ctx, true)
-			if err != nil {
-				return err
-			}
-			user, err := RandomToken(12)
-			if err != nil {
-				return err
-			}
-			pass, err := RandomToken(18)
-			if err != nil {
-				return err
-			}
-			p.Endpoints = append(p.Endpoints, SOCKSEndpoint{Port: port, User: user, Password: pass})
-			listeners = append(listeners, catalog.Config{"name": "mimox-udp-" + strconv.Itoa(port), "type": "socks", "listen": Loopback, "port": port, "udp": true, "proxy": member, "users": []any{catalog.Config{"username": user, "password": pass}}})
 		}
+		p = groups[0]
+		p.Additional = groups[1:]
 		if p.Flow {
 			rules, ok := cfg["rules"].([]any)
 			if !ok {

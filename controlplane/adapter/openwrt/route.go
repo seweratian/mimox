@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // Use only the reserved mark and table. Never flush the table or
@@ -31,7 +32,26 @@ func (a *Adapter) unroute(ctx context.Context, p routePolicy) error {
 	return a.syncPolicy(ctx, p, true, true, true)
 }
 func (a *Adapter) routes(ctx context.Context, p routePolicy, owned, change bool) error {
-	return a.syncPolicy(ctx, p, owned, change, false)
+	w := a.policyWatch
+	if _, real := a.runner.(ExecRunner); !real || w == nil || !owned || !change || watchRoutes == nil || !(p.V4 || p.V6) {
+		return a.syncPolicy(ctx, p, owned, change, false)
+	}
+	if w.events != nil && w.policy == p && time.Since(w.checked) < 30*time.Second && w.events.quiet() {
+		return ctx.Err()
+	}
+	w.reset()
+	// Subscribe before readback. A concurrent change, including a repair
+	// we performed ourselves, prevents reuse until a fresh confirmation.
+	events := watchRoutes()
+	err := a.syncPolicy(ctx, p, true, true, false)
+	if events != nil {
+		if err == nil && events.quiet() {
+			*w = policyWatch{events, p, time.Now()}
+		} else {
+			events.close()
+		}
+	}
+	return err
 }
 func (a *Adapter) syncPolicy(ctx context.Context, p routePolicy, owned, change, remove bool) error {
 	if !p.V4 && !p.V6 {
@@ -140,4 +160,26 @@ func policyBatch(raw []byte) (rules, routes []map[string]any) {
 		return nil, nil
 	}
 	return rules, routes
+}
+
+type policyEvents interface {
+	quiet() bool
+	close()
+}
+
+var watchRoutes func() policyEvents
+
+// Owned exclusively by HelperServer under mu. No receipts, mutations or
+// negative observations are memoized. All non-observe operations bypass it.
+type policyWatch struct {
+	events  policyEvents
+	policy  routePolicy
+	checked time.Time
+}
+
+func (w *policyWatch) reset() {
+	if w.events != nil {
+		w.events.close()
+	}
+	*w = policyWatch{}
 }

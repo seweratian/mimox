@@ -79,6 +79,7 @@ func (r *receipt) attribute(state tableState) ownership {
 // session's "system proxy" resource is the gateway takeover on OpenWrt.
 type Adapter struct {
 	snapshot    *tableSnapshot
+	policyWatch *policyWatch
 	spec        GatewaySpec
 	ruleset     string
 	comment     string
@@ -402,10 +403,34 @@ func (a *Adapter) fact(requested bool, r *receipt, state tableState) session.Res
 }
 
 var readGeneration func() (uint32, bool)
+var watchNFT func() policyEvents
 
 // A byte-identical live nft dump permits reusing its canonical digest.
 // Never cache the ownership decision, receipt, or any failed observation.
+func (s *tableSnapshot) invalidate() {
+	if s.events != nil {
+		s.events.close()
+		s.events = nil
+	}
+	s.checked = time.Time{}
+	s.generation = 0
+}
+
+// Compare the live kernel generation on every read. A continuously
+// subscribed socket guards against wraparound, including silent periods.
+// Without multicast support the short bounded fallback is preserved.
+func (s *tableSnapshot) current(gen uint32) bool {
+	if !s.state.present || s.checked.IsZero() || s.generation != gen {
+		return false
+	}
+	if s.events != nil {
+		return s.events.quiet()
+	}
+	return time.Since(s.checked) < 30*time.Second
+}
+
 type tableSnapshot struct {
+	events     policyEvents
 	generation uint32
 	checked    time.Time
 	raw        []byte
@@ -414,23 +439,35 @@ type tableSnapshot struct {
 
 func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
 	// Only a static table between identical kernel generations is reusable.
-	// Keep live receipt and policy checks and bound reuse even on a quiet router.
+	// Mutations never receive this snapshot. Receipt and route verification
+	// stay independent of the static nft table digest.
 	if _, real := a.runner.(ExecRunner); real && a.snapshot != nil && readGeneration != nil {
-		if gen, ok := readGeneration(); ok {
-			snap := a.snapshot
-			if snap.state.present && snap.generation == gen && time.Since(snap.checked) < 30*time.Second {
-				return snap.state, nil
-			}
-			snap.generation = 0
-			state, err := a.readTable(ctx)
-			if err == nil && state.present {
-				if end, ok := readGeneration(); ok && gen == end {
-					snap.generation = gen
-					snap.checked = time.Now()
-				}
-			}
-			return state, err
+		snap := a.snapshot
+		gen, ok := readGeneration()
+		if ok && snap.current(gen) {
+			return snap.state, nil
 		}
+		snap.invalidate()
+		if !ok {
+			return a.readTable(ctx)
+		}
+		var events policyEvents
+		if watchNFT != nil {
+			events = watchNFT()
+		}
+		state, err := a.readTable(ctx)
+		if err == nil && state.present {
+			if end, ok := readGeneration(); ok && gen == end && (events == nil || events.quiet()) {
+				snap.generation = gen
+				snap.checked = time.Now()
+				snap.events = events
+				events = nil
+			}
+		}
+		if events != nil {
+			events.close()
+		}
+		return state, err
 	}
 	return a.readTable(ctx)
 }

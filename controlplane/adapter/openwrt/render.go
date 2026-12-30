@@ -109,7 +109,13 @@ func render(spec GatewaySpec) string {
 		if spec.Flow {
 			line(1, "chain clear_hint {")
 			line(2, "type filter hook prerouting priority -97; policy accept;")
-			line(2, "meta priority 4d58:1-4d58:8 meta priority set 0")
+			if spec.Native {
+				// Common path: consume assigned datagrams and established TCP hints
+				// before the SYN classifier. Return only from this helper chain.
+				line(2, "meta priority 4d5e:1-4d5e:8 meta priority set 0 return")
+				line(2, "meta priority 4d5c:1-4d5c:8 meta priority set 0 return")
+			}
+			line(2, "meta priority 4d58:1-4d58:8 meta priority set 0 return")
 			if len(spec.DomainPins) > 0 {
 				line(2, "meta priority 4d5b:1 meta priority set 0")
 			}
@@ -117,9 +123,9 @@ func render(spec GatewaySpec) string {
 				// Only Native TCP SYNs that passed our LAN checks and received
 				// the reserved policy mark can use the proxy-specific fw4 budget.
 				line(2, `iifname != "lo" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 tcp flags & (fin | syn | rst | ack) == syn meta priority set 4d5d:1`)
-				line(2, "meta priority 4d5e:1-4d5e:8 meta priority set 0")
+
 				line(2, "meta priority 4d5a:1-4d5a:8 meta priority set 0")
-				line(2, "meta priority 4d5c:1-4d5c:8 meta priority set 0")
+
 			}
 			line(1, "}")
 		}

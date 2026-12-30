@@ -146,6 +146,9 @@ var errHelperDown = errors.New("the MimoX gateway helper is not reachable")
 // a policy-routing request to a helper that cannot confirm ownership.
 func (s GatewaySpec) protocol() int {
 	if s.Flow {
+		if len(s.DomainPins) > 32 || len(s.DomainRules) > 32 {
+			return 7
+		}
 		return 6
 	}
 	if s.Tun || s.TProxyPort != 0 {

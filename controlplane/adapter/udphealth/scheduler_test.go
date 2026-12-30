@@ -5,6 +5,7 @@ package udphealth
 import (
 	"encoding/binary"
 	"encoding/json"
+	"github.com/seweratian/mimox/controlplane/adapter/shared"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +127,18 @@ func TestExpiredLeaseIsNotPublishedAsActive(t *testing.T) {
 	m.expires = time.Now().Add(time.Minute)
 	if r := m.Read("live").(Report); r.Flow != "active" || r.Forward != "native" {
 		t.Fatal(r)
+	}
+}
+
+func TestIndependentGroups(t *testing.T) {
+	var p shared.UDPPolicy
+	add := func(name, strategy string) error {
+		return addGroup(&p, shared.UDPPolicy{Group: name, Strategy: strategy})
+	}
+	if add("voice", "moving") != nil || add("music", "latest") != nil || add("gateway", "flow") != nil || p.Group != "gateway" || len(p.Additional) != 2 || p.Additional[0].Group != "voice" || p.Additional[1].Group != "music" {
+		t.Fatal(p)
+	}
+	if add("second", "flow") == nil || add("voice", "priority") == nil || add("stream", "priority") != nil || add("extra", "priority") == nil {
+		t.Fatal(p)
 	}
 }

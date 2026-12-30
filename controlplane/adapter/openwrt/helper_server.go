@@ -23,6 +23,7 @@ var observeSockets func(net.Conn) map[int][]string
 // connection, one request at a time, and keeps the receipt in StateDir.
 type HelperServer struct {
 	table            tableSnapshot
+	policyWatch      policyWatch
 	link             flow.Link
 	flowID, flowSpec string
 	indices          []int
@@ -49,6 +50,7 @@ func NewHelperServer(stateDir string, runner CommandRunner, allowUID uint32) (*H
 func (s *HelperServer) Serve(ctx context.Context, listener net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
+	defer func() { s.mu.Lock(); defer s.mu.Unlock(); s.policyWatch.reset(); s.table.invalidate() }()
 	defer s.wg.Wait()
 	for {
 		conn, err := listener.Accept()
@@ -77,6 +79,8 @@ func (s *HelperServer) Release(ctx context.Context) (session.ResourceFact, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clearFlow()
+	s.policyWatch.reset()
+	s.table.invalidate()
 	s.table = tableSnapshot{}
 	return ReleaseOwned(ctx, s.stateDir, s.runner)
 }
@@ -147,7 +151,12 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest, peer ...ne
 	// intact for publication. Mutating commands still get a fresh read.
 	if req.Schedule != nil || req.Op == opObserve {
 		adapter.snapshot = &s.table
+		if req.Op == opObserve {
+			adapter.policyWatch = &s.policyWatch
+		}
 	} else if req.Op != opCapabilities {
+		s.policyWatch.reset()
+		s.table.invalidate()
 		s.table = tableSnapshot{}
 	}
 	if req.Schedule != nil {

@@ -22,7 +22,7 @@ var en = {
 
 	'UDP 实测与动态调度': "UDP probes and adaptive selection",
 	'UDP 探测服务器': "UDP probe resolver",
-	'UDP 策略每个配置限一组，选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。': "One UDP group per profile, with 2–8 UDP capable nodes. Queries example.com via each node. Two misses trigger failover. All failed keeps the current path. Only new traffic changes.",
+	'每个配置最多四组，其中一组可接管 eBPF 调度。每组选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。': "Up to four groups per profile, including one eBPF scheduler, with 2–8 UDP capable nodes. Queries example.com via each node. Two misses trigger failover. All failed keeps the current path. Only new traffic changes.",
 	'查看 UDP 探测结果': "Show UDP samples",
 	'当前连接没有可用的 UDP 样本': "No UDP samples for the current connection",
 	'本轮选择': "Choice before probe",
@@ -1581,14 +1581,15 @@ function build(mx) {
         strategy.onchange=function(){
             var udp=kind.value==='udp',flow=udp&&strategy.value==='flow';
             show(flowHelp,flow);show(help,udp&&!flow);show(range,kind.value!=='fallback'&&(!udp||strategy.value!=='priority'&&!flow));
-            if(udp)scope.value=flow?'MATCH':'UDP';
+            scope.disabled=flow;
+ if(udp)scope.value=flow?'MATCH':(detail.overrides||[]).some(function(o){return o.enabled&&o.name.indexOf('UDP-DNS · ')===0;})?'':'UDP';
         };
 		var dns=field('UDP 探测服务器',resolver),testURL=field('测速地址',url),output=box('stack');
-		var help=text('p','mx-hint','UDP 策略每个配置限一组，选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。');
+		var help=text('p','mx-hint','每个配置最多四组，其中一组可接管 eBPF 调度。每组选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。');
 		kind.onchange=function(){
 			var udp=kind.value==='udp';
 			show(range,kind.value!=='fallback'&&(!udp||strategy.value!=='priority'));show(testURL,!udp);show(dns,udp);show(metric,udp);show(help,udp);
-			scope.value=udp?'UDP':'';scope.disabled=udp;period.value=udp?30:300;strategy.onchange();
+			scope.value=udp?'UDP':'';scope.disabled=udp;period.value=udp?10:300;strategy.onchange();
 		};
 		kind.onchange();
 		return box('stack',[text('p','mx-hint','保存为当前配置的覆写，重新连接后由内核持续检测。关闭浏览器不影响检测。选择流量范围会添加前置规则。'),
@@ -1603,7 +1604,7 @@ function build(mx) {
 				var group={name:title,type:kind.value,proxies:Array.from(selected),url:url.value,interval:sec,lazy:false};
 				if(kind.value==='url-test')group.tolerance=diff;
 				if(udp){
-					if(selected.size>8||sec>3600||strategy.value==='flow'&&sec>60||diff>1000||(detail.overrides||[]).some(function(o){return o.enabled&&o.name.indexOf('UDP-DNS · ')===0;}))throw Error(tr('请检查 UDP 周期、容差、组数及候选数量'));
+					if(selected.size>8||sec>3600||strategy.value==='flow'&&sec>60||diff>1000||(detail.overrides||[]).filter(function(o){return o.enabled&&o.name.indexOf('UDP-DNS · ')===0;}).length>=4||(detail.overrides||[]).some(function(o){return o.name==='UDP-DNS · '+title;}))throw Error(tr('请检查 UDP 周期、容差、组数及候选数量'));
 					group.type='select';group.url='dns://'+resolver.value+'#'+strategy.value;group.tolerance=diff;delete group.lazy;
 				}
 				var obj={'append-proxy-groups':[group]};
@@ -1614,7 +1615,8 @@ function build(mx) {
 				return request('udp_health').then(function(data){
 					output.replaceChildren();
 					if(!data||!data.Group||!data.Samples)return output.appendChild(text('p','mx-hint','当前连接没有可用的 UDP 样本'));
-					output.appendChild(label(data.Group+' · '+data.Resolver+' · '+new Date(data.Time*1000).toLocaleTimeString()));
+					[data].concat(data.Additional||[]).forEach(function(data){
+ output.appendChild(label(data.Group+' · '+data.Resolver+' · '+new Date(data.Time*1000).toLocaleTimeString()));
 					if(data.Flow)output.appendChild(text('p','mx-hint',data.Flow==='active'?'已下发调度表，显示各协议的权重份额':data.Flow==='expired'?'调度租约已过期，正在等待重新验证':data.Flow==='fallback'?'未启用网关调度，使用普通策略组':'无法挂载或更新 TCX，使用普通策略组'));
                     else output.appendChild(label(tr('本轮选择')+' '+data.Current+'  →  '+tr('建议出口')+' '+data.Preferred));
 					if(data.InspectMS!=null)output.appendChild(label(tr('会话检查 / 健康探测 / 调度发布')+' · '+[data.InspectMS,data.ProbeMS,data.PublishMS].join(' / ')+' ms'));
@@ -1628,6 +1630,7 @@ function build(mx) {
                             return;
                         }
                         output.appendChild(row([label(x.Node),label(x.RTT?x.RTT+' ms · '+tr('平滑延迟')+' '+x.Average+' ms':tr('超时或响应无效')+' · '+tr('连续失败')+' '+x.Failures)]));
+                    });
 					});
 				});
 			}),output]);
