@@ -33,10 +33,11 @@ const (
 // receipt records what MimoX loaded and what the kernel reported back. It is
 // written before the load, so a crash leaves a pending receipt to reconcile.
 type receipt struct {
-	Version int    `json:"v"`
-	Stage   string `json:"stage"`
-	Spec    string `json:"spec"`
-	Ruleset string `json:"ruleset"`
+	Version int         `json:"v"`
+	Stage   string      `json:"stage"`
+	Spec    string      `json:"spec"`
+	Ruleset string      `json:"ruleset"`
+	Policy  routePolicy `json:"policy,omitempty"`
 	// Observed is the digest of the table read back after the load.
 	Observed string `json:"observed,omitempty"`
 	// Previous is MimoX's table this load replaces. Until the load is
@@ -145,7 +146,7 @@ func (a *Adapter) Capabilities() session.Capabilities {
 // CaptureTarget is what an applied gateway points at: the engine's fixed
 // redirect inbound, the same for every deployment.
 func (a *Adapter) CaptureTarget(session.Deployment) string {
-	return fmt.Sprintf("gateway:tcp/%d", a.spec.RedirectPort)
+	return a.spec.target()
 }
 
 // tableState is what nft reports about the MimoX table right now.
@@ -170,6 +171,11 @@ func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, r
 	state, err := a.inspect(ctx)
 	if err != nil {
 		return unknown(requested, "ReadbackFailed", "could not read the nftables ruleset"), err
+	}
+	if requested && deployment != nil && r != nil && r.Spec == a.comment && r.attribute(state) == owned && r.Stage == stageApplied {
+		if err := a.routes(ctx, r.Policy, true, true); err != nil {
+			return unknown(true, "PolicyFailed", "could not confirm policy routes"), err
+		}
 	}
 	// Reconcile: a firewall restart or `nft flush ruleset` can drop the
 	// table, and a crash can leave a pending load. The intent and the
@@ -218,12 +224,29 @@ func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tab
 			Message: "the firewall rejected the gateway ruleset; nothing was loaded"}
 		return fact, err
 	}
-	next := &receipt{Version: receiptVersion, Stage: stagePending, Spec: a.comment, Ruleset: a.ruleset}
+	policy := a.spec.policy()
+	if previous != nil && previous.Policy != policy {
+		return a.fact(true, previous, before), errors.New("release old gateway policy before changing mode")
+	}
+	if err := a.routes(ctx, policy, previous != nil, false); err != nil {
+		return unknown(true, "PolicyConflict", "gateway requires ip-full and a free policy table 19876"), err
+	}
+	next := &receipt{Policy: policy, Version: receiptVersion, Stage: stagePending, Spec: a.comment, Ruleset: a.ruleset}
 	if before.present {
 		next.Previous = &ownedTable{Spec: before.comment, Observed: before.digest}
 	}
 	if err := saveReceipt(a.receiptPath, next); err != nil {
 		return unknown(true, "ReceiptWriteFailed", "could not record the gateway takeover before loading it"), err
+	}
+	if err := a.routes(ctx, policy, true, true); err != nil {
+		if previous == nil {
+			if cleanup := a.unroute(context.Background(), policy); cleanup == nil {
+				_ = localhost.RemovePrivate(a.receiptPath)
+			} else {
+				err = errors.Join(err, cleanup)
+			}
+		}
+		return unknown(true, "PolicyFailed", "gateway policy route failed"), err
 	}
 	_, loadErr := a.runner.Run(ctx, a.nft, []string{"-f", "-"}, script)
 	after, readErr := a.inspect(ctx)
@@ -233,6 +256,9 @@ func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tab
 	if loadErr != nil || !after.ours(a.comment) {
 		if !after.present {
 			// nft transactions are atomic: nothing of ours is loaded.
+			if cleanup := a.unroute(ctx, policy); cleanup != nil {
+				return unknown(true, "PolicyFailed", "route rollback failed"), errors.Join(loadErr, cleanup)
+			}
 			if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 				loadErr = errors.Join(loadErr, err)
 			}
@@ -267,7 +293,9 @@ func (a *Adapter) Release(ctx context.Context) (session.ResourceFact, error) {
 	}
 	switch r.attribute(state) {
 	case foreign:
-		// Already gone, or replaced by someone else: nothing of ours to remove.
+		if err := a.unroute(ctx, r.Policy); err != nil {
+			return unknown(false, "PolicyFailed", "policy release failed"), err
+		}
 		if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 			return unknown(false, "ReceiptRemoveFailed", "could not clear the gateway receipt"), err
 		}
@@ -302,6 +330,11 @@ func (a *Adapter) Repair(ctx context.Context, action string) (session.ResourceFa
 	if action == "restoreOriginal" && r != nil && r.attribute(state) != foreign {
 		return a.removeLocked(ctx, r)
 	}
+	if r != nil && !state.present {
+		if err := a.unroute(ctx, r.Policy); err != nil {
+			return unknown(false, "PolicyFailed", "policy release failed"), err
+		}
+	}
 	if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 		return unknown(false, "ReceiptRemoveFailed", "could not clear the gateway receipt"), err
 	}
@@ -319,6 +352,9 @@ func (a *Adapter) removeLocked(ctx context.Context, r *receipt) (session.Resourc
 		fact.Reason = &session.ResourceReason{Code: "ReleaseFailed", Stage: "release",
 			Message: "the MimoX gateway table is still loaded"}
 		return fact, errors.Join(deleteErr, errors.New("gateway table remains after delete"))
+	}
+	if err := a.unroute(ctx, r.Policy); err != nil {
+		return unknown(false, "PolicyFailed", "policy release failed"), err
 	}
 	if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 		return unknown(false, "ReceiptRemoveFailed", "the gateway was removed but its receipt could not be cleared"), err

@@ -10,6 +10,8 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
+var observeSockets func(net.Conn) map[int][]string
+
 // HelperServer is mimox-gateway: the only privileged process of the router
 // gateway. It answers peers whose user is allowed, one request per
 // connection, one request at a time, and keeps the receipt in StateDir.
@@ -81,6 +83,13 @@ func (s *HelperServer) handle(ctx context.Context, conn net.Conn) {
 		_ = writeMessage(conn, helperResponse{Version: HelperProtocol, Kind: "invalid", Error: err.Error()})
 		return
 	}
+	if req.Sockets {
+		if _, err := req.Spec.Normalize(); err != nil || req.Op != opObserve || req.Version != advancedProtocol || req.Spec.protocol() != advancedProtocol || req.Deployed || req.Requested || req.Action != "" || observeSockets == nil {
+			return
+		}
+		_ = writeMessage(conn, helperResponse{Version: advancedProtocol, Sockets: observeSockets(conn)})
+		return
+	}
 	_ = writeMessage(conn, s.answer(ctx, req))
 }
 
@@ -88,7 +97,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 	invalid := func(message string) helperResponse {
 		return helperResponse{Version: HelperProtocol, Kind: "invalid", Error: message}
 	}
-	if req.Version != HelperProtocol {
+	if req.Version != req.Spec.protocol() {
 		return invalid("unsupported gateway helper protocol version")
 	}
 	switch req.Op {
@@ -106,7 +115,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 	var fact session.ResourceFact
 	switch req.Op {
 	case opCapabilities:
-		return helperResponse{Version: HelperProtocol, Supported: adapter.Capabilities().CaptureSupported}
+		return helperResponse{Version: req.Version, Supported: adapter.Capabilities().CaptureSupported}
 	case opObserve:
 		var deployment *session.Deployment
 		if req.Deployed {
@@ -120,7 +129,7 @@ func (s *HelperServer) answer(ctx context.Context, req helperRequest) helperResp
 	case opRepair:
 		fact, err = adapter.Repair(ctx, req.Action)
 	}
-	resp := helperResponse{Version: HelperProtocol, Fact: fact}
+	resp := helperResponse{Version: req.Version, Fact: fact}
 	if err != nil {
 		resp.Error, resp.Kind = err.Error(), "failed"
 		switch {

@@ -1,0 +1,81 @@
+//go:build mimox_openwrt
+
+package udphealth
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestSelectionHysteresis(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		east, west Sample
+		want       string
+	}{
+		{"one miss", Sample{Failures: 1}, Sample{RTT: 5, Average: 5, Successes: 3}, "East"},
+		{"two misses", Sample{Failures: 2}, Sample{RTT: 5, Average: 5, Successes: 1}, "West"},
+		{"all failed", Sample{Failures: 5}, Sample{Failures: 6}, "East"},
+		{"wait for confirmation", Sample{RTT: 90, Average: 90}, Sample{RTT: 5, Average: 5, Successes: 1}, "East"},
+		{"within margin", Sample{RTT: 50, Average: 50}, Sample{RTT: 35, Average: 35, Successes: 2}, "East"},
+		{"lower latency", Sample{RTT: 90, Average: 90}, Sample{RTT: 5, Average: 5, Successes: 2}, "West"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.east.Node = "East"
+			tc.west.Node = "West"
+			if got := choose([]Sample{tc.east, tc.west}, "East", 20, "moving"); got != tc.want {
+				t.Errorf("selected %s", got)
+			}
+		})
+	}
+}
+
+func TestDNSRejectsWrongOrEmptyAnswer(t *testing.T) {
+	q := append(make([]byte, 12), question...)
+	binary.BigEndian.PutUint16(q, 0x5566)
+	q[5] = 1
+	ans := append(append([]byte{}, q...), 192, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1)
+	ans[2] = 129
+	ans[7] = 1
+	if !validDNS(ans, q) {
+		t.Fatal("valid reply failed")
+	}
+	for i := 0; i < len(ans); i++ {
+		if validDNS(ans[:i], q) {
+			t.Fatalf("accepted %d bytes", i)
+		}
+	}
+	for _, i := range []int{0, 2, 3, 5, 7, 14, len(q) + 2, len(q) + 11} {
+		wrong := append([]byte{}, ans...)
+		wrong[i] ^= 2
+		if i == 7 {
+			wrong[i] = 0
+		}
+		if validDNS(wrong, q) {
+			t.Fatalf("accepted corrupt byte %d", i)
+		}
+	}
+}
+
+func TestReportNotSharedBetweenDeployments(t *testing.T) {
+	m := Monitor{id: "old", report: Report{Group: "private-group"}}
+	b, _ := json.Marshal(m.Read("new"))
+	if strings.Contains(string(b), "private-group") {
+		t.Fatal("stale report")
+	}
+}
+
+func TestDifferentStrategies(t *testing.T) {
+	a := []Sample{{Node: "one", RTT: 150, Average: 95, Successes: 2}, {Node: "two", RTT: 100, Average: 160, Successes: 3}}
+	for _, strategy := range []string{"latest", "moving", "priority"} {
+		want := "one"
+		if strategy == "latest" {
+			want = "two"
+		}
+		if got := choose(a, "two", 10, strategy); got != want {
+			t.Fatalf("%s: %s", strategy, got)
+		}
+	}
+}

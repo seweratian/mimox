@@ -26,6 +26,8 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
+var routerTasks func(*daemon.Home, *stockengine.Options) func(context.Context, *session.Coordinator, *stockengine.Adapter)
+
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -152,6 +154,10 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		}
 	}
 	engineOptions.PrivilegedUpstream = privilegedAdapter != nil && !o.disablePrivileged
+	var startRouter func(context.Context, *session.Coordinator, *stockengine.Adapter)
+	if routerTasks != nil {
+		startRouter = routerTasks(home, &engineOptions)
+	}
 	engine, err := stockengine.New(home.Dir(), o.mihomo, o.xray, engineOptions)
 	if err != nil {
 		return err
@@ -185,6 +191,9 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	var tasks sync.WaitGroup
 	defer tasks.Wait()
 	defer cancelRequests()
+	if startRouter != nil {
+		tasks.Go(func() { startRouter(requestCtx, coordinator, engine) })
+	}
 
 	servers := []*http.Server{daemon.NewServer(requestCtx, product)}
 	listeners := []net.Listener{listener}

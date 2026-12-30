@@ -192,3 +192,18 @@ func TestHelperRejectsMalformedRequests(t *testing.T) {
 		t.Fatalf("a malformed request reached nft: %v", nft.calls)
 	}
 }
+
+func TestHelperRejectsCrossVersionBeforeMutation(t *testing.T) {
+	server := &HelperServer{}
+	basic := testSpec()
+	advanced := basic
+	advanced.Tun = true
+	for _, req := range []helperRequest{
+		{Version: HelperProtocol, Spec: advanced, Op: opApply},
+		{Version: advancedProtocol, Spec: basic, Op: opRelease},
+	} {
+		if resp := server.answer(context.Background(), req); resp.Kind != "invalid" || !strings.Contains(resp.Error, "version") {
+			t.Fatalf("unexpected reply: %+v", resp)
+		}
+	}
+}

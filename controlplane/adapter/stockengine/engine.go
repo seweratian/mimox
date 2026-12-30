@@ -45,6 +45,8 @@ type Adapter struct {
 
 // Options are what a platform adds to the engines.
 type Options struct {
+	probeStatus func(string) any
+	render      func(context.Context, session.Candidate, *shared.Gateway, bool) (*shared.Rendered, error)
 	// Gateway opens the router's inbounds; nil keeps every listener loopback.
 	Gateway *shared.Gateway
 	// PrivilegedUpstream opens an authenticated loopback SOCKS5 inbound for
@@ -60,6 +62,7 @@ type run struct {
 	primary, side *child
 	endpoints     []shared.SOCKSEndpoint
 	gatewayPort   int
+	engineSockets func(int) []string
 }
 
 var _ session.EngineAdapter = (*Adapter)(nil)
@@ -115,7 +118,11 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 			return session.Deployment{}, err
 		}
 	}
-	res, err := shared.Render(ctx, candidate, a.options.Gateway, a.options.PrivilegedUpstream)
+	render := a.options.render
+	if render == nil {
+		render = shared.Render
+	}
+	res, err := render(ctx, candidate, a.options.Gateway, a.options.PrivilegedUpstream)
 	if err != nil {
 		return session.Deployment{}, err
 	}
@@ -325,6 +332,9 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 		return res, session.Because(session.ReasonEngineMissing, fmt.Errorf("stock mihomo unavailable: %w", err))
 	}
 	r := &run{deploy: d, endpoints: endpoints, gatewayPort: a.gatewayPort()}
+	if a.options.Gateway != nil {
+		r.engineSockets = a.options.Gateway.EngineSockets
+	}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, stopRun(context.WithoutCancel(ctx), r))
@@ -347,6 +357,11 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 		}); err != nil {
 			return res, err
 		}
+	}
+	// Only the active advanced gateway needs a capability. Keep version
+	// checks, config validation, and offline probes on the original binary.
+	if r.engineSockets != nil && gatewayLauncher != "" {
+		mihomo = gatewayLauncher
 	}
 	r.primary, err = launch(mihomo, d.WorkDir, "-d", d.WorkDir, "-f", d.ConfigPath)
 	if err != nil {
@@ -443,6 +458,11 @@ func probeOwnedXray(ctx context.Context, r *run) error {
 	return nil
 }
 
+var gatewayLauncher string
+var verifyGatewayChild func(*os.Process, []int, int, func(int) []string) error
+
+var extraOwnedPorts func(session.Deployment) []int
+
 // preflightGateway checks the installed engine before anything is prepared.
 // verifyGatewayInbound reads the inbound back before the takeover.
 var preflightGateway func(ctx context.Context, mihomo string, g *shared.Gateway) error
@@ -459,8 +479,14 @@ func verifyMihomoListeners(r *run) error {
 	}
 	ports := append(shared.ProxyPorts(r.deploy), controller)
 	ports = append(ports, privilegedPorts(r.deploy)...)
+	if extraOwnedPorts != nil {
+		ports = append(ports, extraOwnedPorts(r.deploy)...)
+	}
 	if r.deploy.ReadyProbePort != 0 {
 		ports = append(ports, r.deploy.ReadyProbePort)
+	}
+	if r.engineSockets != nil && verifyGatewayChild != nil {
+		return verifyGatewayChild(r.primary.cmd.Process, ports, r.gatewayPort, r.engineSockets)
 	}
 	if err := ownsTCP(r.primary.cmd.Process, ports); err != nil {
 		return fmt.Errorf("verify mihomo listener ownership: %w", err)
