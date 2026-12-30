@@ -141,11 +141,13 @@ function can(method) {
 // the panel shows are in its own table, added by strings(). check.sh keeps
 // the tables in step with the Chinese texts in use.
 var en = {
+	'逐段通配（* 多字符，? 单字符）': "Wildcard within a label (* any characters, ? one)",
+	'多级通配（** 匹配零至多层）': "Recursive wildcard (** matches zero or more labels)",
 	'加入调度接口': "Add to steering",
 	'域名与专用地址': "Domain and dedicated address",
 	'子域名通配符': 'Wildcard subdomains',
-    '会话检查 / 健康探测 / 调度发布': 'Session check / probes / publication',
-    '域名旁路条件': "DNS bypass filters",
+	'会话检查 / 健康探测 / 调度发布': 'Session check / probes / publication',
+	'域名旁路条件': "DNS bypass filters",
 	'精确域名': "Exact host",
 	'域名后缀匹配': "Domain suffix",
 	'名称包含': "Contains",
