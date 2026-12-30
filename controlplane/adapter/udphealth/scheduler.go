@@ -48,9 +48,7 @@ func Policy(ctx context.Context, s *catalog.Store, id int64) (shared.UDPPolicy, 
 		if g.Type != "select" || g.Name == "" || o.Name != "UDP-DNS · "+g.Name {
 			continue
 		}
-		if p.Group != "" {
-			return p, errors.New("only one UDP-DNS policy per profile may be enabled")
-		}
+
 		resolver, strategy, _ := strings.Cut(g.URL, "#")
 		if strategy != "" && strategy != "moving" && strategy != "latest" && strategy != "priority" && strategy != "flow" {
 			return p, errors.New("unknown UDP selection strategy")
@@ -68,9 +66,39 @@ func Policy(ctx context.Context, s *catalog.Store, id int64) (shared.UDPPolicy, 
 				return p, errors.New("invalid UDP probe member")
 			}
 		}
-		p = shared.UDPPolicy{Group: g.Name, Members: g.Proxies, Strategy: strategy, Resolver: strings.TrimPrefix(resolver, "dns://"), Interval: g.Interval, Margin: g.Tolerance}
+		q := shared.UDPPolicy{Group: g.Name, Members: g.Proxies, Strategy: strategy, Resolver: strings.TrimPrefix(resolver, "dns://"), Interval: g.Interval, Margin: g.Tolerance}
+		if err := addGroup(&p, q); err != nil {
+			return shared.UDPPolicy{}, err
+		}
 	}
 	return p, nil
+}
+
+// One TCX attachment owns the gateway. Independent selection groups have
+// their own credentials, histories, intervals and coordinator commands.
+func addGroup(p *shared.UDPPolicy, q shared.UDPPolicy) error {
+	if p.Group == "" {
+		*p = q
+		return nil
+	}
+	if len(p.Additional) >= shared.MaxHealthGroups-1 {
+		return errors.New("too many UDP health groups")
+	}
+	if p.Group == q.Group || slices.ContainsFunc(p.Additional, func(g shared.UDPPolicy) bool { return g.Group == q.Group }) {
+		return errors.New("duplicate UDP health group")
+	}
+	if q.Strategy == "flow" {
+		if p.Strategy == "flow" {
+			return errors.New("only one gateway flow owner is permitted")
+		}
+		rest := p.Additional
+		p.Additional = nil
+		q.Additional = append([]shared.UDPPolicy{*p}, rest...)
+		*p = q
+	} else {
+		p.Additional = append(p.Additional, q)
+	}
+	return nil
 }
 
 type Sample struct {
@@ -80,6 +108,7 @@ type Sample struct {
 	RTT, Average, Failures, Successes int
 }
 type Report struct {
+	Additional                                     []Report `json:",omitempty"`
 	InspectMS, ProbeMS, PublishMS                  int64
 	LeaseSeconds                                   int
 	ValidUntil                                     int64
@@ -265,100 +294,136 @@ func measure(ctx context.Context, p shared.UDPPolicy, last []Sample) []Sample {
 // Run follows the active deployment. All writes use the same generation-
 // and catalog-checked coordinator command as interactive selection.
 func (m *Monitor) Run(ctx context.Context, c *session.Coordinator, active func() (string, shared.UDPPolicy)) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	var id string
-	var due time.Time
-	var samples []Sample
+	type history struct {
+		due     time.Time
+		samples []Sample
+		report  Report
+	}
+	var histories [shared.MaxHealthGroups]history
 	client, err := shared.RandomToken(16)
 	if err != nil {
 		return
 	}
+rounds:
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-timer.C:
 		}
-		next, p := active()
+		next, root := active()
 		if next != id {
 			id = next
-			due = time.Time{}
-			samples = nil
+			clear(histories[:])
 		}
-		if p.Group == "" || time.Now().Before(due) {
+		if root.Group == "" || len(root.Additional) >= len(histories) {
+			timer.Reset(time.Second)
 			continue
 		}
+		groups := append([]shared.UDPPolicy{root}, root.Additional...)
 		roundStart := time.Now()
-		snap, err := c.Inspect(ctx)
-		if err != nil || snap.Status != session.Active || snap.Active == nil || snap.Active.ID != id {
-			continue
-		}
-		current := snap.Active.Selections[p.Group]
-		// Bound the refresh period from the start of measurement. Long
-		// resolver round trips should not accumulate across renewals.
-		due = roundStart.Add(time.Duration(p.Interval) * time.Second)
-		probeStart := time.Now()
-		samples = measure(ctx, p, samples)
-		if ctx.Err() != nil {
-			return
-		}
-		probeEnd := time.Now()
-		var publishMS int64
-		best := choose(samples, current, p.Margin, p.Strategy)
-		forward, state := "", ""
-		var expires time.Time
-		lease := 0
-		if p.Strategy == "flow" {
-			state = "fallback"
-			best = current
-			// Inspect verified the coordinator and child sockets immediately
-			// before probing. Reject a replaced run. The helper still checks
-			// deployment, receipt, live nft digest and devices under its lock
-			// on every publication. Never issue another reconcile from here.
-			currentID, _ := active()
-			if currentID != id {
+		var snap session.Snapshot
+		inspected := false
+		var inspectMS int64
+		for i, p := range groups {
+			h := &histories[i]
+			if roundStart.Before(h.due) {
 				continue
 			}
-			if p.Flow && m.Publish != nil && snap.Resources.Capture.Observed == session.ResourceOn && snap.Resources.Capture.Owner == session.OwnerMimoX {
-				udp, tcp := families(samples, false), families(samples, true)
-				// Two missed rounds plus a bounded inspection/probe budget.
-				// The conservative local deadline begins before RPC, never after it.
-				lease = min(120, 3*p.Interval+10)
-				start := time.Now()
-				if mode, e := m.Publish(ctx, id, udp, tcp, lease); e == nil {
-					expires = start.Add(time.Duration(lease) * time.Second)
-					forward = mode
-					state = "active"
-				} else {
-					state = "unavailable"
+			if !inspected {
+				snap, err = c.Inspect(ctx)
+				if err != nil || snap.Status != session.Active || snap.Active == nil || snap.Active.ID != id {
+					timer.Reset(time.Second)
+					continue rounds
 				}
-				publishMS = time.Since(start).Milliseconds()
+				inspectMS = time.Since(roundStart).Milliseconds()
+				inspected = true
+			}
+			current := snap.Active.Selections[p.Group]
+			h.due = roundStart.Add(time.Duration(p.Interval) * time.Second)
+			samples := h.samples
+			probeStart := time.Now()
+			samples = measure(ctx, p, samples)
+			if ctx.Err() != nil {
+				return
+			}
+			probeEnd := time.Now()
+			var publishMS int64
+			best := choose(samples, current, p.Margin, p.Strategy)
+			forward, state := "", ""
+			var expires time.Time
+			lease := 0
+			if p.Strategy == "flow" {
+				state = "fallback"
+				best = current
+				// Inspect verified the coordinator and child sockets immediately
+				// before probing. Reject a replaced run. The helper still checks
+				// deployment, receipt, live nft digest and devices under its lock
+				// on every publication. Never issue another reconcile from here.
+				currentID, _ := active()
+				if currentID != id {
+					continue
+				}
+				if p.Flow && m.Publish != nil && snap.Resources.Capture.Observed == session.ResourceOn && snap.Resources.Capture.Owner == session.OwnerMimoX {
+					udp, tcp := families(samples, false), families(samples, true)
+					// Two missed rounds plus a bounded inspection/probe budget.
+					// The conservative local deadline begins before RPC, never after it.
+					lease = min(120, 3*p.Interval+10)
+					start := time.Now()
+					if mode, e := m.Publish(ctx, id, udp, tcp, lease); e == nil {
+						expires = start.Add(time.Duration(lease) * time.Second)
+						forward = mode
+						state = "active"
+					} else {
+						state = "unavailable"
+					}
+					publishMS = time.Since(start).Milliseconds()
+				}
+			}
+			m.mu.Lock()
+			m.id = id
+			if i == 0 {
+				m.expires = expires
+			}
+			h.report = Report{InspectMS: inspectMS, ProbeMS: probeEnd.Sub(probeStart).Milliseconds(), PublishMS: publishMS, Forward: forward, Flow: state, Group: p.Group, Resolver: p.Resolver, Resolver6: resolver6(p), Current: current, Preferred: best, Time: time.Now().Unix(), Samples: samples}
+			if !expires.IsZero() {
+				h.report.LeaseSeconds = lease
+				h.report.ValidUntil = expires.Unix()
+			}
+			if state == "unavailable" {
+				h.due = time.Now().Add(3 * time.Second)
+			}
+			h.samples = samples
+			m.report = histories[0].report
+			for j := 1; j < len(groups); j++ {
+				if histories[j].report.Group != "" {
+					m.report.Additional = append(m.report.Additional, histories[j].report)
+				}
+			}
+			m.mu.Unlock()
+			if best == current {
+				continue
+			}
+			request, err := shared.RandomToken(16)
+			if err != nil {
+				continue
+			}
+			inspected = false
+			_, err = c.Submit(ctx, session.Request{Command: "select", ClientID: client, RequestID: request, CatalogEpoch: snap.CatalogEpoch, ExpectedGeneration: snap.Generation, Payload: session.Payload{Group: p.Group, Member: best}})
+			if err != nil {
+				// A concurrent change wins. Re-evaluate fresh samples next round.
+				h.samples = nil
 			}
 		}
-		m.mu.Lock()
-		m.id = id
-		m.expires = expires
-		m.report = Report{InspectMS: probeStart.Sub(roundStart).Milliseconds(), ProbeMS: probeEnd.Sub(probeStart).Milliseconds(), PublishMS: publishMS, Forward: forward, Flow: state, Group: p.Group, Resolver: p.Resolver, Resolver6: resolver6(p), Current: current, Preferred: best, Time: time.Now().Unix(), Samples: samples}
-		if !expires.IsZero() {
-			m.report.LeaseSeconds = lease
-			m.report.ValidUntil = expires.Unix()
+		// Wake exactly at the next deadline instead of rounding every round
+		// up to the next one-second tick. Keep checking for deployment changes.
+		delay := time.Second
+		for i := range groups {
+			delay = min(delay, time.Until(histories[i].due))
 		}
-		if state == "unavailable" {
-			due = time.Now().Add(3 * time.Second)
-		}
-		m.mu.Unlock()
-		if best == current {
-			continue
-		}
-		request, err := shared.RandomToken(16)
-		if err != nil {
-			continue
-		}
-		_, err = c.Submit(ctx, session.Request{Command: "select", ClientID: client, RequestID: request, CatalogEpoch: snap.CatalogEpoch, ExpectedGeneration: snap.Generation, Payload: session.Payload{Group: p.Group, Member: best}})
-		if err != nil {
-			// A concurrent change wins. Re-evaluate fresh samples next round.
-			samples = nil
-		}
+		timer.Reset(max(100*time.Millisecond, delay))
 	}
 }

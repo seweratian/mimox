@@ -22,7 +22,7 @@ struct policy {
     __u32 filters;
     __u32 pad;
     __u8 apps[16][2][128];
-    __u64 expires[32];
+    __u64 expires[128];
 };
 static void *(*lookup)(void *, void *) = (void *)BPF_FUNC_map_lookup_elem;
 static long (*update)(void *, void *, void *, __u64) = (void *)BPF_FUNC_map_update_elem;
@@ -94,7 +94,7 @@ static inline __attribute__((always_inline)) int routed(struct __sk_buff *skb, s
         route.ifindex != skb->ifindex;
 }
 
-static inline __attribute__((always_inline)) int forward(struct __sk_buff *skb, struct key *k, __u32 slot)
+static inline __attribute__((always_inline)) int forward(struct __sk_buff *skb, struct key *k, __u32 slot, int cached)
 {
     struct bpf_sock_tuple t = {};
     int v6 = k->protocol >= 256;
@@ -124,6 +124,17 @@ static inline __attribute__((always_inline)) int forward(struct __sk_buff *skb, 
             long ok = assign(skb,sk,0);
             release(sk);
             return ok == 0;
+        }
+    }
+    // Only after excluding an existing connection or local listener.
+    // The helper verifies transparent TCP LISTEN sockets independently.
+    if (cached && proto == 6) {
+        __u32 index = 16 + (slot-1) + (v6 ? 8 : 0);
+        struct bpf_sock *listener = lookup((void *)0x4d58000500000005ULL, &index);
+        if (listener) {
+            long rc = assign(skb,listener,0);
+            release(listener);
+            if (!rc) return 1;
         }
     }
     __u16 port = __builtin_bswap16((__u16)(19879 + slot));
@@ -209,9 +220,9 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
             if (k.protocol >= 256) __builtin_memcpy(q.data,&k.addr[4],16);
             else q.data[0]=k.addr[1];
             __u32 *pin = lookup(SCOPE, &q);
-            if (pin) pin_id = 1 + (*pin & 31);
+            if (pin) pin_id = 1 + (*pin & 127);
         }
-        if (pin_id && ts < p->expires[(pin_id - 1) & 31]) {
+        if (pin_id && ts < p->expires[(pin_id - 1) & 127]) {
             if (!e) {
                 struct entry pending = { .pin = pin_id };
                 update(FLOWS, &k, &pending, BPF_NOEXIST);
@@ -268,7 +279,7 @@ static inline __attribute__((always_inline)) int classify(struct __sk_buff *skb,
                 }
             }
         }
-        int native = ready && forward(skb,&k,slot);
+        int native = ready && forward(skb,&k,slot,enable_native == 2);
         if (native && syn) {
             struct entry *saved = lookup(FLOWS,&k);
             if (saved && saved->slot==slot) saved->assigned=1;

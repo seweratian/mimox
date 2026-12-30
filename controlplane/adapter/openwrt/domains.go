@@ -37,7 +37,7 @@ func validHost(s string) bool {
 }
 func validateDomains(s GatewaySpec) error {
 	bad := errors.New("invalid dedicated DNS binding or filter")
-	if len(s.DomainPins) > 32 || len(s.DomainRules) > 32 || !s.Flow && len(s.DomainPins)+len(s.DomainRules) > 0 {
+	if len(s.DomainPins) > 128 || len(s.DomainRules) > 128 || !s.Flow && len(s.DomainPins)+len(s.DomainRules) > 0 {
 		return bad
 	}
 	for _, pair := range s.DomainPins {
@@ -83,7 +83,7 @@ func pinAddresses(s GatewaySpec) []string {
 
 // Vetoes dominate positive matches. A shared address is ambiguous even
 // if both names currently agree. No DNS response can widen this set.
-func permittedPins(s GatewaySpec) (allow [32]bool) {
+func permittedPins(s GatewaySpec) (allow [128]bool) {
 	ips := pinAddresses(s)
 	counts := map[string]int{}
 	for _, ip := range ips {
@@ -106,7 +106,7 @@ func permittedPins(s GatewaySpec) (allow [32]bool) {
 	}
 	return
 }
-func resolvePins(ctx context.Context, s GatewaySpec, query func(context.Context, string, netip.Addr) int64) (expires [32]int64) {
+func resolvePins(ctx context.Context, s GatewaySpec, query func(context.Context, string, netip.Addr) int64) (expires [128]int64) {
 	if len(s.DomainPins) == 0 {
 		return
 	}
@@ -114,12 +114,19 @@ func resolvePins(ctx context.Context, s GatewaySpec, query func(context.Context,
 	defer cancel()
 	allowed := permittedPins(s)
 	var work sync.WaitGroup
+	limit := make(chan struct{}, 16)
 	for i, pair := range s.DomainPins {
 		if !allowed[i] {
 			continue
 		}
 		host, ip, _ := strings.Cut(pair, "=")
-		work.Go(func() { expires[i] = query(ctx, host, netip.MustParseAddr(ip)) })
+		select {
+		case limit <- struct{}{}:
+			work.Go(func() { defer func() { <-limit }(); expires[i] = query(ctx, host, netip.MustParseAddr(ip)) })
+		case <-ctx.Done():
+			work.Wait()
+			return expires
+		}
 	}
 	work.Wait()
 	return

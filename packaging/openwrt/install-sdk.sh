@@ -21,18 +21,32 @@ if [ -f /etc/apk/arch ]; then
  arch="$(cat /etc/apk/arch)"
  case "$arch" in x86_64|aarch64_generic) ;; *) echo "没有匹配的软件包 $arch"; exit 1;; esac
  install_set() {
-  apk --keys-dir "$PWD/keys" --repositories-file /dev/null --no-network --force-non-repository add "$@"    "./mimox-controlplane-3.1.1-r19.apk" "./mimox-gateway-3.1.1-r19.apk" "./luci-app-mimox-3.1.1-r19.apk"
+  apk --keys-dir "$PWD/keys" --repositories-file /dev/null --no-network --force-non-repository add "$@"    "./mimox-controlplane-3.1.1-r20.apk" "./mimox-gateway-3.1.1-r20.apk" "./luci-app-mimox-3.1.1-r20.apk"
  }
  for name in mimox-controlplane mimox-gateway luci-app-mimox; do
-  apk --keys-dir "$PWD/keys" verify "./$name-3.1.1-r19.apk"
+  apk --keys-dir "$PWD/keys" verify "./$name-3.1.1-r20.apk"
  done
  install_set --simulate
 else
  case "$(uname -m)" in x86_64) arch=x86_64;; aarch64) arch=aarch64_generic;; *) exit 1;; esac
  opkg print-architecture | grep -q "^arch $arch " || exit 1
  install_set() {
-  opkg "$@" install "./mimox-controlplane_3.1.1-r19_$arch.ipk" "./mimox-gateway_3.1.1-r19_$arch.ipk" "./luci-app-mimox_3.1.1-r19_all.ipk"
+  opkg "$@" install "./mimox-controlplane_3.1.1-r20_$arch.ipk" "./mimox-gateway_3.1.1-r20_$arch.ipk" "./luci-app-mimox_3.1.1-r20_all.ipk"
  }
+ # opkg checks individual package sizes even during an upgrade. Check
+ # the whole set before starting a transaction to avoid a partial update.
+ required=0
+ for package in ./*.ipk; do
+  bytes="$(tar -xzOf "$package" ./control.tar.gz | tar -xzOf - ./control | awk '/^Installed-Size:/ {print $2}')"
+  case "$bytes" in ''|*[!0-9]*) echo '无法确认 IPK 安装空间'; exit 1;; esac
+  required=$((required+(bytes+1023)/1024))
+ done
+ free="$(df -Pk /usr/bin | awk 'END {print $4}')"
+ case "$free" in ''|*[!0-9]*) exit 1;; esac
+ if [ "$free" -lt "$required" ]; then
+  echo "安装包共需 ${required} KiB，当前可用 ${free} KiB。请先扩容或释放空间。"
+  exit 1
+ fi
  install_set --noaction
 fi
 df -k /usr/bin

@@ -5,7 +5,7 @@ package flow
 import "errors"
 
 type Schedule struct {
-	Pins  [32]int64
+	Pins  [128]int64
 	UDP   [128]uint8
 	TCP   [128]uint8
 	Lease int

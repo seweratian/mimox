@@ -8,7 +8,13 @@ object (also YAML) with a single appended select group, its members, interval
 in seconds, tolerance in milliseconds, a resolver URL and a UDP rule. The
 fragment selects moving, latest, priority or flow. The resolver is restricted to
 the four literals listed in the form. Disabling or changing an override takes
-effect on the next deployment. Only one probe group may be active per profile.
+effect on the next deployment. Up to four groups can be active per profile. Each group uses its own
+members, probe endpoints, resolver, history, interval and selection strategy.
+At most one group owns the TCX flow schedule. Other groups use ordinary
+coordinator selection and require matching rules to receive traffic. The
+panel shows the primary report and the additional reports in Additional.
+A deployment change discards all previous samples. Due groups share one
+inspection until a selection command invalidates that snapshot.
 
 Preparation checks the effective group and concrete members, reserves paired
 loopback ports, generates per-deployment SOCKS credentials and persists the
@@ -163,7 +169,7 @@ Native UDP builds a listener tuple from the client endpoint. Every
 datagram still needs routing validation for LAN traffic and socket
 delivery. An assigned packet skips the TCP retry and DNS pin rules. Reserve 4d5b:1 for direct traffic.
 
-Configure up to 32 dedicated host=address pins and 32 exact:, suffix:
+Configure up to 128 dedicated host=address pins and 128 exact:, suffix:
 keyword:, wildcard:*.example.org or glob:edge-??.cdn*.example.org matchers, optionally prefixed with ! for exclusion. Exclusions
 win. Use only addresses dedicated to the allowed service. All names on
 a permitted address share its forwarding decision. The daemon checks
@@ -231,3 +237,20 @@ to a protected signing key. Keep the private key out of packages. Verify all
 APKs against the matching public key before distributing. The native archive
 builder is separate from the SDK Makefiles. The SDK remains a separate build
 and verification path.
+
+### r20 observation and socket delivery
+
+IPv4 and IPv6 rule, route and link changes invalidate the helper's verified
+policy snapshot. The subscription precedes readback. Any unread message,
+overflow, unavailable subscription, changed policy or 30-second age forces
+full readback. Every mutation still performs full ownership checks. This
+does not change the 10-second health interval or lease calculation.
+
+Transparent TCP listeners occupy indices 16 through 31 of the optional
+socket map, after UDP indices 0 through 15. TCP first checks for an existing
+socket and keeps the ordinary tuple lookup on map miss or assignment failure.
+Only the helper obtains socket references from an authenticated child.
+Extended DNS lists (over 32 entries) require helper protocol 7. The
+privileged helper validates the explicit address set and all exclusions.
+Only the per-packet decision runs in the kernel. DNS and pattern matching
+remain in userspace. Domain validation allows at most 16 simultaneous queries.

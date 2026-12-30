@@ -3,6 +3,7 @@ package openwrt
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net/netip"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestDNSFilterScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := resolvePins(t.Context(), s, func(context.Context, string, netip.Addr) int64 { return 10 })
-	if got != [32]int64{3: 10, 5: 10} {
+	if got != [128]int64{3: 10, 5: 10} {
 		t.Fatal(got)
 	}
 	for _, bad := range []string{"a.test=127.0.0.1", "a.test=198.18.0.1", "a.test=::1", "127.0.0.1=1.1.1.1", "a.test=10.1.2.3", "a.test=fe80::1%lan", "a.test=1.1.1.1;"} {
@@ -60,7 +61,7 @@ func TestPinRequiresExactAnswer(t *testing.T) {
 func TestWildcardAliasAndAddressSet(t *testing.T) {
 	ip := netip.MustParseAddr("198.51.100.3")
 	spec := GatewaySpec{Flow: true, IPv4: true, DomainPins: []string{"a.lab.test=198.51.100.3", "lab.test=198.51.100.4", "deny.lab.test=198.51.100.5"}, DomainRules: []string{"wildcard:*.lab.test", "!keyword:deny"}}
-	if validateDomains(spec) != nil || permittedPins(spec) != [32]bool{true} {
+	if validateDomains(spec) != nil || permittedPins(spec) != [128]bool{true} {
 		t.Fatal("wildcard or exclusions")
 	}
 	q := pinQuestion("a.lab.test", ip)
@@ -93,7 +94,7 @@ func TestWildcardAliasAndAddressSet(t *testing.T) {
 		t.Fatal("multiple owners")
 	}
 	spec.DomainRules = []string{"glob:*.la?.test", "!glob:d*y.lab.test"}
-	if validateDomains(spec) != nil || permittedPins(spec) != [32]bool{true} || matchesDomain("a.b.lab.test", spec.DomainRules[0]) {
+	if validateDomains(spec) != nil || permittedPins(spec) != [128]bool{true} || matchesDomain("a.b.lab.test", spec.DomainRules[0]) {
 		t.Fatal("label scope")
 	}
 	data[alias+6] = byte(alias)
@@ -109,10 +110,28 @@ func TestRecursiveLabelScope(t *testing.T) {
 		}
 	}
 	spec := GatewaySpec{Flow: true, IPv4: true, DomainPins: []string{"a.b.lab.test=198.51.100.3", "deny.a.lab.test=198.51.100.4"}, DomainRules: []string{"tree:**.lab.test", "!tree:deny.**.lab.test"}}
-	if validateDomains(spec) != nil || permittedPins(spec) != [32]bool{true} {
+	if validateDomains(spec) != nil || permittedPins(spec) != [128]bool{true} {
 		t.Fatal("recursive exclusion")
 	}
 	if matchesDomain("a.b.lab.test", "glob:**.lab.test") {
 		t.Fatal("legacy glob expanded")
+	}
+}
+
+func TestExtendedPins(t *testing.T) {
+	s := GatewaySpec{Flow: true, IPv4: true, DomainRules: []string{"tree:**.lab.test", "!exact:h0.lab.test"}}
+	for i := 0; i < 128; i++ {
+		s.DomainPins = append(s.DomainPins, fmt.Sprintf("h%d.lab.test=198.51.100.%d", i, i+1))
+	}
+	if validateDomains(s) != nil || s.protocol() != 7 {
+		t.Fatal("expanded scope")
+	}
+	a := permittedPins(s)
+	if a[0] || !a[32] || !a[127] {
+		t.Fatal("pin index alias")
+	}
+	s.DomainPins = append(s.DomainPins, s.DomainPins[0])
+	if validateDomains(s) == nil {
+		t.Fatal("overflow")
 	}
 }
