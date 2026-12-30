@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/seweratian/mimox/controlplane/adapter/localhost"
 	"github.com/seweratian/mimox/controlplane/session"
@@ -33,10 +34,11 @@ const (
 // receipt records what MimoX loaded and what the kernel reported back. It is
 // written before the load, so a crash leaves a pending receipt to reconcile.
 type receipt struct {
-	Version int    `json:"v"`
-	Stage   string `json:"stage"`
-	Spec    string `json:"spec"`
-	Ruleset string `json:"ruleset"`
+	Version int         `json:"v"`
+	Stage   string      `json:"stage"`
+	Spec    string      `json:"spec"`
+	Ruleset string      `json:"ruleset"`
+	Policy  routePolicy `json:"policy,omitempty"`
 	// Observed is the digest of the table read back after the load.
 	Observed string `json:"observed,omitempty"`
 	// Previous is MimoX's table this load replaces. Until the load is
@@ -76,6 +78,8 @@ func (r *receipt) attribute(state tableState) ownership {
 // Adapter implements session.CaptureAdapter for the router gateway. The
 // session's "system proxy" resource is the gateway takeover on OpenWrt.
 type Adapter struct {
+	snapshot    *tableSnapshot
+	policyWatch *policyWatch
 	spec        GatewaySpec
 	ruleset     string
 	comment     string
@@ -93,6 +97,9 @@ var (
 // New validates spec and binds the adapter to the service's data directory.
 // A missing nft binary is not an error: the adapter reports unavailable.
 func New(dataDir string, spec GatewaySpec, runner CommandRunner) (*Adapter, error) {
+	return prepare(dataDir, spec, runner, true)
+}
+func prepare(dataDir string, spec GatewaySpec, runner CommandRunner, withRules bool) (*Adapter, error) {
 	normal, err := spec.Normalize()
 	if err != nil {
 		return nil, fmt.Errorf("gateway spec: %w", err)
@@ -101,7 +108,10 @@ func New(dataDir string, spec GatewaySpec, runner CommandRunner) (*Adapter, erro
 	if err != nil {
 		return nil, err
 	}
-	a.spec, a.ruleset, a.comment = normal, render(normal), tableComment(normal)
+	a.spec, a.comment = normal, tableComment(normal)
+	if withRules {
+		a.ruleset = render(normal)
+	}
 	return a, nil
 }
 
@@ -145,7 +155,7 @@ func (a *Adapter) Capabilities() session.Capabilities {
 // CaptureTarget is what an applied gateway points at: the engine's fixed
 // redirect inbound, the same for every deployment.
 func (a *Adapter) CaptureTarget(session.Deployment) string {
-	return fmt.Sprintf("gateway:tcp/%d", a.spec.RedirectPort)
+	return a.spec.target()
 }
 
 // tableState is what nft reports about the MimoX table right now.
@@ -170,6 +180,11 @@ func (a *Adapter) Observe(ctx context.Context, deployment *session.Deployment, r
 	state, err := a.inspect(ctx)
 	if err != nil {
 		return unknown(requested, "ReadbackFailed", "could not read the nftables ruleset"), err
+	}
+	if requested && deployment != nil && r != nil && r.Spec == a.comment && r.attribute(state) == owned && r.Stage == stageApplied {
+		if err := a.routes(ctx, r.Policy, true, true); err != nil {
+			return unknown(true, "PolicyFailed", "could not confirm policy routes"), err
+		}
 	}
 	// Reconcile: a firewall restart or `nft flush ruleset` can drop the
 	// table, and a crash can leave a pending load. The intent and the
@@ -211,6 +226,11 @@ func (a *Adapter) Apply(ctx context.Context, deployment session.Deployment) (ses
 // applyLocked checks, records, loads and reads back the ruleset. before is
 // the live table, absent or owned according to its receipt previous.
 func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tableState) (session.ResourceFact, error) {
+	// An observation can become a reconciliation after a firewall reload.
+	// Its normalized spec is available even when rendering was deferred.
+	if a.ruleset == "" {
+		a.ruleset = render(a.spec)
+	}
 	script := []byte(a.ruleset)
 	if _, err := a.runner.Run(ctx, a.nft, []string{"-c", "-f", "-"}, script); err != nil {
 		fact := a.fact(true, previous, before)
@@ -218,12 +238,29 @@ func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tab
 			Message: "the firewall rejected the gateway ruleset; nothing was loaded"}
 		return fact, err
 	}
-	next := &receipt{Version: receiptVersion, Stage: stagePending, Spec: a.comment, Ruleset: a.ruleset}
+	policy := a.spec.policy()
+	if previous != nil && previous.Policy != policy {
+		return a.fact(true, previous, before), errors.New("release old gateway policy before changing mode")
+	}
+	if err := a.routes(ctx, policy, previous != nil, false); err != nil {
+		return unknown(true, "PolicyConflict", "gateway requires ip-full and a free policy table 19876"), err
+	}
+	next := &receipt{Policy: policy, Version: receiptVersion, Stage: stagePending, Spec: a.comment, Ruleset: a.ruleset}
 	if before.present {
 		next.Previous = &ownedTable{Spec: before.comment, Observed: before.digest}
 	}
 	if err := saveReceipt(a.receiptPath, next); err != nil {
 		return unknown(true, "ReceiptWriteFailed", "could not record the gateway takeover before loading it"), err
+	}
+	if err := a.routes(ctx, policy, true, true); err != nil {
+		if previous == nil {
+			if cleanup := a.unroute(context.Background(), policy); cleanup == nil {
+				_ = localhost.RemovePrivate(a.receiptPath)
+			} else {
+				err = errors.Join(err, cleanup)
+			}
+		}
+		return unknown(true, "PolicyFailed", "gateway policy route failed"), err
 	}
 	_, loadErr := a.runner.Run(ctx, a.nft, []string{"-f", "-"}, script)
 	after, readErr := a.inspect(ctx)
@@ -233,6 +270,9 @@ func (a *Adapter) applyLocked(ctx context.Context, previous *receipt, before tab
 	if loadErr != nil || !after.ours(a.comment) {
 		if !after.present {
 			// nft transactions are atomic: nothing of ours is loaded.
+			if cleanup := a.unroute(ctx, policy); cleanup != nil {
+				return unknown(true, "PolicyFailed", "route rollback failed"), errors.Join(loadErr, cleanup)
+			}
 			if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 				loadErr = errors.Join(loadErr, err)
 			}
@@ -267,7 +307,9 @@ func (a *Adapter) Release(ctx context.Context) (session.ResourceFact, error) {
 	}
 	switch r.attribute(state) {
 	case foreign:
-		// Already gone, or replaced by someone else: nothing of ours to remove.
+		if err := a.unroute(ctx, r.Policy); err != nil {
+			return unknown(false, "PolicyFailed", "policy release failed"), err
+		}
 		if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 			return unknown(false, "ReceiptRemoveFailed", "could not clear the gateway receipt"), err
 		}
@@ -302,6 +344,11 @@ func (a *Adapter) Repair(ctx context.Context, action string) (session.ResourceFa
 	if action == "restoreOriginal" && r != nil && r.attribute(state) != foreign {
 		return a.removeLocked(ctx, r)
 	}
+	if r != nil && !state.present {
+		if err := a.unroute(ctx, r.Policy); err != nil {
+			return unknown(false, "PolicyFailed", "policy release failed"), err
+		}
+	}
 	if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 		return unknown(false, "ReceiptRemoveFailed", "could not clear the gateway receipt"), err
 	}
@@ -319,6 +366,9 @@ func (a *Adapter) removeLocked(ctx context.Context, r *receipt) (session.Resourc
 		fact.Reason = &session.ResourceReason{Code: "ReleaseFailed", Stage: "release",
 			Message: "the MimoX gateway table is still loaded"}
 		return fact, errors.Join(deleteErr, errors.New("gateway table remains after delete"))
+	}
+	if err := a.unroute(ctx, r.Policy); err != nil {
+		return unknown(false, "PolicyFailed", "policy release failed"), err
 	}
 	if err := localhost.RemovePrivate(a.receiptPath); err != nil {
 		return unknown(false, "ReceiptRemoveFailed", "the gateway was removed but its receipt could not be cleared"), err
@@ -352,8 +402,87 @@ func (a *Adapter) fact(requested bool, r *receipt, state tableState) session.Res
 	return fact
 }
 
-// inspect lists tables first so that an absent table is a fact, not an error.
+var readGeneration func() (uint32, bool)
+var watchNFT func() policyEvents
+
+// A byte-identical live nft dump permits reusing its canonical digest.
+// Never cache the ownership decision, receipt, or any failed observation.
+func (s *tableSnapshot) invalidate() {
+	if s.events != nil {
+		s.events.close()
+		s.events = nil
+	}
+	s.checked = time.Time{}
+	s.generation = 0
+}
+
+// Compare the live kernel generation on every read. A continuously
+// subscribed socket guards against wraparound, including silent periods.
+// Without multicast support the short bounded fallback is preserved.
+func (s *tableSnapshot) current(gen uint32) bool {
+	if !s.state.present || s.checked.IsZero() || s.generation != gen {
+		return false
+	}
+	if s.events != nil {
+		return s.events.quiet()
+	}
+	return time.Since(s.checked) < 30*time.Second
+}
+
+type tableSnapshot struct {
+	events     policyEvents
+	generation uint32
+	checked    time.Time
+	raw        []byte
+	state      tableState
+}
+
 func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
+	// Only a static table between identical kernel generations is reusable.
+	// Mutations never receive this snapshot. Receipt and route verification
+	// stay independent of the static nft table digest.
+	if _, real := a.runner.(ExecRunner); real && a.snapshot != nil && readGeneration != nil {
+		snap := a.snapshot
+		gen, ok := readGeneration()
+		if ok && snap.current(gen) {
+			return snap.state, nil
+		}
+		snap.invalidate()
+		if !ok {
+			return a.readTable(ctx)
+		}
+		var events policyEvents
+		if watchNFT != nil {
+			events = watchNFT()
+		}
+		state, err := a.readTable(ctx)
+		if err == nil && state.present {
+			if end, ok := readGeneration(); ok && gen == end && (events == nil || events.quiet()) {
+				snap.generation = gen
+				snap.checked = time.Now()
+				snap.events = events
+				events = nil
+			}
+		}
+		if events != nil {
+			events.close()
+		}
+		return state, err
+	}
+	return a.readTable(ctx)
+}
+func (a *Adapter) readTable(ctx context.Context) (tableState, error) {
+	if snap := a.snapshot; snap != nil && snap.state.present {
+		raw, err := a.runner.Run(ctx, a.nft, []string{"-j", "list", "table", TableFamily, TableName}, nil)
+		if err == nil {
+			if bytes.Equal(raw, snap.raw) {
+				return snap.state, nil
+			}
+			return a.parseTable(raw)
+		}
+		// Distinguish a removed table from a failed read.
+	}
+
 	out, err := a.runner.Run(ctx, a.nft, []string{"-j", "list", "tables"}, nil)
 	if err != nil {
 		return tableState{}, err
@@ -369,7 +498,11 @@ func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
 	if err != nil {
 		return tableState{}, err
 	}
-	if objects, err = decodeObjects(out); err != nil {
+	return a.parseTable(out)
+}
+func (a *Adapter) parseTable(out []byte) (tableState, error) {
+	objects, err := decodeObjects(out)
+	if err != nil {
 		return tableState{}, err
 	}
 	table, found := findTable(objects)
@@ -381,7 +514,11 @@ func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
 	if err != nil {
 		return tableState{}, err
 	}
-	return tableState{present: true, comment: comment, digest: digest}, nil
+	state := tableState{present: true, comment: comment, digest: digest}
+	if a.snapshot != nil {
+		*a.snapshot = tableSnapshot{raw: bytes.Clone(out), state: state}
+	}
+	return state, nil
 }
 
 func decodeObjects(data []byte) ([]map[string]any, error) {

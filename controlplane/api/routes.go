@@ -25,11 +25,14 @@ const (
 	shutdownOperation = "daemon.shutdown"
 )
 
+// Optional local LuCI operations are linked only in the OpenWrt build.
+var registerPanel func(*Server, map[string]route)
+
 // routeTable is every route a server starts with, by "METHOD /path". A path
 // that ends in "/" takes one more segment (see lastSegment). It is the only
 // place that says who may use what remotely.
 func (s *Server) routeTable() map[string]route {
-	return map[string]route{
+	routes := map[string]route{
 		"GET /v1/hello":           {helloOperation, remote.Readonly, s.hello},
 		"GET /v1/system/versions": {"system.versions", remote.Readonly, s.versions},
 
@@ -125,6 +128,10 @@ func (s *Server) routeTable() map[string]route {
 		"POST /v1/webdav/upload":      {"webdav.upload", remote.Admin, s.webdavUpload},
 		"POST /v1/webdav/restore":     {"webdav.restore", remote.Admin, s.webdavRestore},
 	}
+	if registerPanel != nil {
+		registerPanel(s, routes)
+	}
+	return routes
 }
 
 // transferOperations move a file whose time depends on the network. They

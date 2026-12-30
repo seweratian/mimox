@@ -352,5 +352,39 @@ async function savedPorts() {
 	assert.deepStrictEqual([ sent[0]['advanced.port'], sent[0]['advanced.socks-port'], 'advanced' in sent[0] ], [ 8080, null, false ]);
 }
 
+async function dnsSettings() {
+	const calls = [], made = [];
+	const E = (tag, attrs) => {
+		const e = Object.assign(node(), attrs, { tag, style: {}, children: [] });
+		made.push(e);
+		return e;
+	};
+	const config = { enable: true, nameserver: [ 'system' ] };
+	const doh = { enable: true, nameserver: [ 'https://example.org/dns-query' ] };
+	const rpc = { declare: d => async (...args) => {
+		calls.push([ d.method, args ]);
+		return { result: d.method === 'dns_settings' ? { config, presets: [ { id: 'cnDoh', config: doh } ] } : {} };
+	} };
+	const workspace = new Function('baseclass', 'E', file('luci-workspace.js'))(baseclass, E);
+	const common = new Function('baseclass', 'rpc', 'ui', 'window', 'E', 'document', 'workspace', file('luci-common.js'))(
+		baseclass, rpc, {}, { localStorage: { getItem() {} } }, E, {}, workspace);
+	common.dns({ settings: { dnsForce: true }, listen() {}, working: () => false, active: () => null, readSettings: async () => {} });
+	await new Promise(resolve => setImmediate(resolve));
+	const area = made.find(e => e.tag === 'textarea');
+	assert.deepStrictEqual(JSON.parse(area.value), config);
+	function click(label) {
+		const b = made.find(e => e.tag === 'button' && e.textContent === label);
+		return b.click({ currentTarget: b });
+	}
+	await click('国内防劫持 DoH');
+	await click('保存 DNS');
+	const yaml = 'enable: true\nnameserver: [system]';
+	area.value = yaml;
+	area.oninput();
+	await click('保存 DNS');
+	assert.deepStrictEqual(calls.filter(c => c[0] === 'settings_set').map(c => JSON.parse(c[1][0])),
+		[ { dns: doh, dnsForce: true }, { dns: yaml, dnsForce: true } ]);
+}
+
 failures();
-lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(groupChoice).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(savedPorts).then(() => console.log('panel ok'));
+lateDelay().then(replacedCatalog).then(knownCountry).then(knownCity).then(updatedProfile).then(balanced).then(nestedBalance).then(boundGroup).then(groupChoice).then(runModes).then(planRetry).then(bestDelay).then(onXray).then(checkedExit).then(savedPorts).then(dnsSettings).then(() => console.log('panel ok'));

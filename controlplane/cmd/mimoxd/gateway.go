@@ -18,10 +18,16 @@ const gatewayMode = "openwrt-gateway"
 // gatewayFlags carry the structured router takeover intent. Each value is
 // parsed and validated; none is passed on as text.
 type gatewayFlags struct {
-	lan, exclude, management string
-	routerSelf, ipv4, ipv6   bool
-	redirectPort, dnsPort    int
-	mark                     uint
+	lan, exclude, management                              string
+	bypassClients, bypassMAC, onlyMAC, onlyTCP, bypassTCP string
+	routerSelf, ipv4, ipv6                                bool
+	interfaces, processes, pins, matchers                 string
+	native, flow, tun, tproxyTCP                          bool
+	onlyUDP, bypassUDP                                    string
+	tproxyPort, mtu                                       int
+	stack                                                 string
+	redirectPort, dnsPort                                 int
+	mark                                                  uint
 	// remotePort is the remote control listener's port, kept direct like
 	// the other management ports so a takeover never cuts the router off
 	// from its remote clients; 0 when remote control is off.
@@ -30,8 +36,13 @@ type gatewayFlags struct {
 	helper string
 }
 
+var advancedGatewayFlags func(*flag.FlagSet, *gatewayFlags)
+
 func addGatewayFlags(flags *flag.FlagSet) *gatewayFlags {
 	g := &gatewayFlags{}
+	if advancedGatewayFlags != nil {
+		advancedGatewayFlags(flags, g)
+	}
 	flags.StringVar(&g.lan, "gateway-lan", "", "comma-separated LAN source CIDRs to redirect")
 	flags.StringVar(&g.exclude, "gateway-exclude", "", "comma-separated destination CIDRs that bypass the proxy")
 	flags.StringVar(&g.management, "gateway-management-ports", "", "extra router management ports kept direct (22, 80 and 443 always are)")
@@ -46,6 +57,22 @@ func addGatewayFlags(flags *flag.FlagSet) *gatewayFlags {
 }
 
 func (g *gatewayFlags) spec() (openwrt.GatewaySpec, error) {
+	onlyUDP, err := ports(g.onlyUDP)
+	if err != nil {
+		return openwrt.GatewaySpec{}, err
+	}
+	bypassUDP, err := ports(g.bypassUDP)
+	if err != nil {
+		return openwrt.GatewaySpec{}, err
+	}
+	only, err := ports(g.onlyTCP)
+	if err != nil {
+		return openwrt.GatewaySpec{}, fmt.Errorf("only TCP: %w", err)
+	}
+	bypass, err := ports(g.bypassTCP)
+	if err != nil {
+		return openwrt.GatewaySpec{}, fmt.Errorf("bypass TCP: %w", err)
+	}
 	management, err := ports(g.management)
 	if err != nil {
 		return openwrt.GatewaySpec{}, err
@@ -58,6 +85,8 @@ func (g *gatewayFlags) spec() (openwrt.GatewaySpec, error) {
 	}
 	return openwrt.GatewaySpec{
 		RouterSelf: g.routerSelf, LanSubnets: list(g.lan), ExcludeSubnets: list(g.exclude),
+		BypassClients: list(g.bypassClients), BypassMAC: list(g.bypassMAC), OnlyMAC: list(g.onlyMAC),
+		DomainPins: list(g.pins), DomainRules: list(g.matchers), Native: g.native, Interfaces: list(g.interfaces), Processes: list(g.processes), Flow: g.flow, Tun: g.tun, TProxyPort: g.tproxyPort, TProxyTCP: g.tproxyTCP, OnlyUDP: onlyUDP, BypassUDP: bypassUDP, OnlyTCP: only, BypassTCP: bypass,
 		ManagementPorts: management, IPv4: g.ipv4, IPv6: g.ipv6,
 		DNSRedirect: g.dnsPort != 0, DNSPort: g.dnsPort, RedirectPort: g.redirectPort, RoutingMark: uint32(g.mark),
 	}.Normalize()
@@ -78,7 +107,7 @@ func ports(text string) ([]int, error) {
 	for _, item := range list(text) {
 		port, err := strconv.Atoi(item)
 		if err != nil {
-			return nil, fmt.Errorf("management port %q is not a number", item)
+			return nil, fmt.Errorf("port %q is not a number", item)
 		}
 		out = append(out, port)
 	}
@@ -112,8 +141,20 @@ func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags) (session
 			return nil, nil, fmt.Errorf("gateway: %w", err)
 		}
 		inbounds := engineGateway(spec)
+		inbounds.MTU, inbounds.Stack = g.mtu, g.stack
+		if spec.Tun {
+			if err := inbounds.Validate(); err != nil {
+				return nil, nil, err
+			}
+		}
 		if g.helper != "" {
 			adapter, err := openwrt.NewHelperClient(g.helper, spec)
+			if err == nil && !spec.RouterSelf && (spec.Tun || spec.TProxyPort != 0) {
+				inbounds.EngineSockets = adapter.EngineSockets
+				if spec.Flow {
+					inbounds.FlowUpdate = adapter.FlowUpdate
+				}
+			}
 			return adapter, &inbounds, err
 		}
 		adapter, err := openwrt.New(dir, spec, openwrt.ExecRunner{})
@@ -126,7 +167,7 @@ func newCapture(mode, dir string, flags *flag.FlagSet, g *gatewayFlags) (session
 // engine's own sockets from the router-self (output) chain, so a LAN-only
 // gateway sets none and its engines need no CAP_NET_ADMIN.
 func engineGateway(spec openwrt.GatewaySpec) shared.Gateway {
-	g := shared.Gateway{RedirPort: spec.RedirectPort, DNSPort: spec.DNSPort}
+	g := shared.Gateway{RedirPort: spec.RedirectPort, DNSPort: spec.DNSPort, TProxyPort: spec.TProxyPort, Tun: spec.Tun, IPv6: spec.IPv6}
 	if spec.RouterSelf {
 		g.RoutingMark = spec.RoutingMark
 	}

@@ -1,9 +1,14 @@
 {
+	"luci-app-mimox-device": {
+		"description": "Trusted router administrators only: change MimoX UCI, service privileges and gateway capture",
+		"read": { "uci": [ "mimox" ], "ubus": { "mimox": [ "gateway_features" ], "luci-rpc": [ "getHostHints" ], "network.interface": [ "dump" ] } },
+		"write": { "uci": [ "mimox" ] }
+	},
 	"luci-app-mimox": {
 		"description": "View MimoX status, profiles and proxy groups",
 		"read": {
 			"ubus": {
-				"mimox": [ "inspect", "profiles", "proxies", "traffic" ]
+				"mimox": [ "inspect", "watch", "profiles", "proxies", "traffic" ]
 			},
 			"uci": [ "mimox" ]
 		}
@@ -12,17 +17,17 @@
 		"description": "Import and refresh MimoX profiles, connect, switch, select proxies and change the gateway takeover",
 		"write": {
 			"ubus": {
-				"mimox": [ "import", "refresh", "start", "switch", "stop", "select", "primary", "gateway", "gateway_repair" ]
+				"mimox": [ "import", "refresh", "start", "switch", "stop", "select", "unpin", "select_path", "primary", "gateway", "gateway_repair" ]
 			}
 		}
 	},
 	"luci-app-mimox-admin": {
-		"description": "Manage MimoX settings and nodes",
-		"read": { "ubus": { "mimox": [ "settings", "detail", "groups" ] } },
-		"write": { "ubus": { "mimox": [ "settings_set", "archive", "delay", "solo", "place", "locate", "try_xray" ] } }
+		"description": "Manage MimoX settings, profiles, nodes, rules, overrides and diagnostics",
+		"read": { "ubus": { "mimox": [ "settings", "udp_health", "additions", "memory", "dns_guard", "hello", "raw_preview", "diagnostics", "locations", "dns_settings", "connections", "logs", "runtime_rules", "providers", "traffic_days", "versions", "geo_status", "rules", "preview", "detail", "groups" ] } },
+		"write": { "ubus": { "mimox": [ "settings_set", "provider_copy", "exit_pick", "unpick", "relay_preview", "relay_save", "library_ensure", "dns_probe", "close_one", "rule_order", "library_order", "dns_query", "import_content", "library_preview", "library_import", "library_node", "profile_update", "node_update", "rule_save", "rule_delete", "override_save", "override_test", "override_delete", "update_check", "geo_update", "provider_update", "library_pick", "borrow_set", "addition_add", "addition_delete", "profile_delete", "node_delete", "node_cleanup", "mode", "close_connection", "archive", "delay", "solo", "place", "locate", "try_xray" ] } }
 	},
 	"luci-app-mimox-backup": {
-		"description": "Export and restore MimoX backups, which contain subscription credentials",
+		"description": "Manage local and WebDAV backups, edit YAML and access node credentials",
 		"read": {
 			"cgi-io": [ "download" ],
 			"file": {
@@ -31,7 +36,7 @@
 		},
 		"write": {
 			"ubus": {
-				"mimox": [ "backup_prepare", "backup_export", "backup_import" ]
+				"mimox": [ "backup_prepare", "profile_source", "raw_full", "override_content", "profile_yaml", "yaml_save", "node_detail", "node_export", "dav_test", "dav_list", "dav_upload", "dav_restore", "backup_export", "backup_import" ]
 			},
 			"cgi-io": [ "upload" ],
 			"file": {

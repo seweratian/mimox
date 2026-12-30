@@ -8,8 +8,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mimox-controlplane
-PKG_VERSION:=3.0.0
-PKG_RELEASE:=2
+PKG_VERSION:=3.1.1
+PKG_RELEASE:=21
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=MimoX maintainers
@@ -18,16 +18,23 @@ PKG_MAINTAINER:=MimoX maintainers
 # out-of-tree feed).
 MIMOX_SOURCE_DIR ?= $(CURDIR)/../../..
 
+ifndef MIMOX_VENDOR
 PKG_BUILD_DEPENDS:=golang/host
+endif
 PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
 GO_PKG:=github.com/seweratian/mimox/controlplane
 GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/mimoxd $(GO_PKG)/cmd/mimoxctl
+GO_PKG_TAGS:=mimox_openwrt
 GO_PKG_LDFLAGS:=-s -w
 
 include $(INCLUDE_DIR)/package.mk
+ifdef MIMOX_VENDOR
+include $(CURDIR)/../go-offline.mk
+else
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
+endif
 
 # Pure Go: SQLite is modernc.org/sqlite, so no libc ABI coupling.
 GO_PKG_TARGET_VARS:=$(filter-out CGO_ENABLED=%,$(GO_PKG_TARGET_VARS)) CGO_ENABLED=0
@@ -67,25 +74,23 @@ define Package/mimox-controlplane/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimoxd $(1)/usr/bin/
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimoxctl $(1)/usr/bin/
 	$(INSTALL_CONF) $(CURDIR)/../files/mimox.config $(1)/etc/config/mimox
+	$(INSTALL_DIR) $(1)/usr/libexec/mimox
 	$(INSTALL_BIN) $(CURDIR)/../files/mimox.init $(1)/etc/init.d/mimox
+	$(INSTALL_BIN) $(CURDIR)/../files/mimox-refresh $(1)/usr/libexec/mimox/refresh
 endef
 
 # The service starts only once the admin sets enabled=1 in UCI.
 define Package/mimox-controlplane/postinst
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/mimox enable
-exit 0
-endef
-
-# Stopping lets mimoxd release the gateway and engines it owns. The data
-# directory stays: it holds the user's profiles.
-define Package/mimox-controlplane/prerm
-#!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
-/etc/init.d/mimox stop
-/etc/init.d/mimox disable
+/etc/init.d/mimox enable
+/usr/libexec/mimox/refresh || exit 1
 exit 0
 endef
 
+# The SDK's default_prerm stops init scripts and preserves conffiles.
+
+ifndef MIMOX_VENDOR
 $(eval $(call GoBinPackage,mimox-controlplane))
+endif
 $(eval $(call BuildPackage,mimox-controlplane))

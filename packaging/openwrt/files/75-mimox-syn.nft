@@ -1,0 +1,6 @@
+# Outside the fw4 table block. A disabled syn_flood chain has no callers.
+# Only a LAN SYN assigned to a live Native listener gets this separate bucket.
+# Return to input for zone checks. No accept verdict or changes to local services.
+add chain inet fw4 syn_flood
+insert rule inet fw4 syn_flood meta mark 0x4d5801 meta priority 4d5d:1 tcp flags & (fin | syn | rst | ack) == syn counter drop comment "MimoX proxy SYN excess"
+insert rule inet fw4 syn_flood meta mark 0x4d5801 meta priority 4d5d:1 tcp flags & (fin | syn | rst | ack) == syn limit rate 512/second burst 128 packets counter return comment "MimoX proxy SYN budget"

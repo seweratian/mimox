@@ -21,6 +21,12 @@ func TestTheOpenWrtBridgeCallsKnownCommands(t *testing.T) {
 		t.Fatalf("only %d calls found", len(calls))
 	}
 	for _, call := range calls {
+		if strings.HasPrefix(call[1], "panel ") && !wantPanel {
+			if _, _, err := findCommand(strings.Fields(call[1])); err == nil {
+				t.Errorf("unexpected LuCI command %q", call[1])
+			}
+			continue
+		}
 		if _, _, err := findCommand(strings.Fields(call[1])); err != nil {
 			t.Error(err)
 		}

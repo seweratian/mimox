@@ -44,7 +44,8 @@ var builds = map[string][]build{
 	"controlplane": {
 		{goos: "windows", programs: []string{"cmd/mimoxd", "cmd/mimoxctl"}},
 		{goos: "darwin", programs: []string{"cmd/mimoxd", "cmd/mimoxctl"}},
-		{goos: "linux", programs: []string{"cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-gateway"}},
+		{goos: "linux", programs: []string{"cmd/mimoxd", "cmd/mimoxctl"}},
+		{goos: "linux", tags: "mimox_openwrt", programs: []string{"cmd/mimoxd", "cmd/mimoxctl", "cmd/mimox-gateway", "cmd/mimox-netexec"}},
 		{goos: "android", tags: "sqlite_omit_load_extension", programs: []string{"cmd/mimox-android"}},
 	},
 	"core": {

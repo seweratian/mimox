@@ -169,7 +169,7 @@ var picked = S === 'unbound' ? undefined : groups.policyGroups[0].name;
 groups.primary = picked;
 var exits = { '🇯🇵 Tokyo 02': { country: 'JP', city: 'Tokyo', lat: 35.68, lon: 139.69, exitIp: '203.0.113.7' },
 	'🇸🇬 Singapore 01': { country: 'SG', exitIp: '203.0.113.8' }, '🇺🇸 Los Angeles': { country: 'US', city: 'Los Angeles', lat: 34.05, lon: -118.24, exitIp: '203.0.113.9' } };
-var nodePlaces = {}, alone = null, own = [ { id: '31', name: 'My VPS' }, { id: '32', name: 'Home server', remark: '家里的服务器' } ];
+var nodePlaces = {}, alone = null, own = [ { id: '31', name: '自建服务器' }, { id: '32', name: '家庭服务器', remark: '家里的服务器' } ];
 function nodeOf(id) { return groups.nodes.filter(function(n) { return n.id === id; })[0]; }
 var tokens = S === 'remote' ? [
 	{ id: 't1', name: 'Pixel 9', role: 'admin', createdAt: '2026-12-02T09:14:00Z' },
@@ -177,11 +177,11 @@ var tokens = S === 'remote' ? [
 	{ id: 't3', name: 'Dad\'s phone', role: 'readonly', createdAt: '2026-12-17T08:03:00Z' }
 ] : [];
 var delays = { '🇭🇰 Hong Kong 01': 62, '🇯🇵 Tokyo 02': 238, '🇸🇬 Singapore 01': 512, '🇺🇸 Los Angeles': -1, 'Auto': 240 };
-var write = acl.readonly ? [] : [ 'import', 'refresh', 'start', 'switch', 'stop', 'select', 'primary', 'gateway', 'gateway_repair',
-	'settings', 'settings_set', 'detail', 'groups', 'archive', 'delay', 'solo', 'place', 'locate', 'try_xray', 'backup_prepare', 'backup_export', 'backup_import' ];
+var write = acl.readonly ? [] : [ 'gateway_features', 'import', 'refresh', 'start', 'switch', 'stop', 'select', 'primary', 'gateway', 'gateway_repair',
+	'udp_health', 'dns_settings', 'connections', 'logs', 'runtime_rules', 'providers', 'traffic_days', 'versions', 'geo_status', 'rules', 'preview', 'dns_query', 'import_content', 'library_preview', 'library_import', 'library_node', 'profile_update', 'node_update', 'rule_save', 'rule_delete', 'override_save', 'override_test', 'override_delete', 'update_check', 'geo_update', 'provider_update', 'library_pick', 'borrow_set', 'addition_add', 'addition_delete', 'profile_delete', 'node_delete', 'node_cleanup', 'mode', 'close_connection', 'override_content', 'profile_yaml', 'yaml_save', 'node_detail', 'node_export', 'dav_test', 'dav_list', 'dav_upload', 'dav_restore', 'rule_order', 'library_order', 'memory', 'dns_guard', 'hello', 'raw_preview', 'diagnostics', 'locations', 'provider_copy', 'exit_pick', 'unpick', 'relay_preview', 'relay_save', 'library_ensure', 'dns_probe', 'close_one', 'profile_source', 'raw_full', 'unpin', 'select_path', 'settings', 'settings_set', 'detail', 'groups', 'archive', 'delay', 'solo', 'place', 'locate', 'try_xray', 'backup_prepare', 'backup_export', 'backup_import' ];
 if (acl.remote) write = write.concat([ 'remote_status', 'remote_tokens', 'remote_pair', 'remote_revoke' ]);
-var imported = [];
-var allowed = new Set([ 'inspect', 'profiles', 'proxies', 'traffic' ].concat(write));
+var imported = [], savedDns = { enable: true, nameserver: [ 'system' ], 'default-nameserver': [ '223.5.5.5', '119.29.29.29' ], 'proxy-server-nameserver': [ 'system' ], 'direct-nameserver': [ 'system' ] };
+var allowed = new Set([ 'inspect', 'profiles', 'proxies', 'traffic', 'watch','additions' ].concat(write));
 
 var calls = window.previewCalls = [];
 function handle(method, args) {
@@ -191,13 +191,16 @@ function handle(method, args) {
 	var ok = function(v) { return Promise.resolve({ result: v }); };
 	var fail = function(e) { return Promise.resolve({ error: e }); };
 	switch (method) {
+	case 'gateway_features': return ok({helper:true,fw4:true,nft:true,policy:true,tpEngine:true,tunEngine:true,tproxy:true,tun:true,forward:true,input:true});
 	case 'inspect': return ok(inspect());
+	case 'watch': return ok([{}]);
+	case 'additions': return ok({additions:[]});
 	case 'profiles': return ok(S === 'empty' ? imported : [
-		{ id: '1', name: 'Home subscription', primaryGroup: picked, nodeCount: 48, lastUpdatedAt: '1765972800000', lastError: '',
+		{ id: '1', kind: 'subscription', name: '家庭订阅', primaryGroup: picked, nodeCount: 48, lastUpdatedAt: '1765972800000', lastError: '',
 			infoUpload: '8589934592', infoDownload: '64424509440', infoTotal: '214748364800', infoExpire: '1798675200' },
-		{ id: '2', name: S === 'hostile' ? '<u>Travel</u>' : 'Travel (Clash YAML)', nodeCount: groups.nodes.length, lastUpdatedAt: '0',
+		{ id: '2', kind: 'local_yaml', name: S === 'hostile' ? '<u>Travel</u>' : '出行专用', nodeCount: groups.nodes.length, lastUpdatedAt: '0',
 			lastError: S === 'hostile' ? '<b>HTTP 500</b>' : '', infoTotal: '0', infoExpire: '0' },
-		{ id: '3', name: 'Node library', kind: 'library', nodeCount: '2', soloNode: alone } ]);
+		{ id: '3', name: '节点库', kind: 'library', nodeCount: '2', soloNode: alone } ]);
 	case 'proxies':
 		if (S === 'error') return fail('mimoxctl: RuntimeQueryFailed: the controller gave no answer <b>untrusted</b>');
 		// Live answers end with GLOBAL.
@@ -215,7 +218,7 @@ function handle(method, args) {
 	case 'groups': return ok(groups);
 	case 'import':
 		if (!/^https?:/.test(args[0])) return fail('url must be an http or https link');
-		imported = [ { id: '1', name: 'Home subscription' } ];
+		imported = [ { id: '1', name: '家庭订阅' } ];
 		return ok({});
 	case 'delay':
 		if (delays[args[1]] < 0) return fail('mimoxctl: ProbeTimeout: runtime probe timed out');
@@ -242,9 +245,38 @@ function handle(method, args) {
 	case 'start': case 'switch': router.status = 'Active'; router.profile = args[0]; return ok({});
 	case 'stop': router.status = 'Idle'; router.gateway = false; return ok({});
 	case 'gateway': router.gateway = args[0]; return ok({});
-	case 'settings': return ok({ mixedPort: 7893, advanced: { port: 8080, 'socks-port': 1080 }, allowLan: true,
+	case 'settings_set':
+		var patch = JSON.parse(args[0]);
+		if (patch.dns) savedDns = patch.dns;
+		return ok({});
+	case 'mode': router.mode = args[0]; return ok({ mode: args[0] });
+	case 'hello': return ok({ version: '1' });
+	case 'memory': return ok({ inUse: '16383912' });
+	case 'traffic_days': return ok({ days: Array.from({ length: 12 }, function(_, i) {
+		return { day: '2026-12-' + (14 + i), upload: String((i * 37 % 12 + 3) * 127834052), download: String((i * 29 % 12 + 4) * 321032000) };
+	}) });
+	case 'connections': return ok({ uploadTotal: '37132442', downloadTotal: '301723267', connections: [
+		{ id: '1', host: 'example.org', sourceIP: '192.168.1.12', destinationPort: '443', network: 'TCP', rule: 'DOMAIN', chains: [ 'Tokyo 02', 'Auto' ], download: '274922012', upload: '21814808' }
+	] });
+	case 'node_export': return ok({ link: 'ss://YWVzLTI1Ni1nY206dGVzdA@192.0.2.1:8000#Example' });
+	case 'dns_settings': return ok({ config: savedDns, current: 'system',
+		presets: [ { id: 'system', config: { enable: true, nameserver: [ 'system' ] } },
+			{ id: 'cnDoh', config: { enable: true, nameserver: [ 'https://dns.alidns.com/dns-query' ], 'proxy-server-nameserver': [ '223.5.5.5' ] } },
+			{ id: 'overseasDoh', config: { enable: true, nameserver: [ 'https://dns.google/dns-query' ] } } ] });
+	case 'dns_guard': return ok({status:'not_probed'});
+	case 'dns_probe': return ok({status:'consistent'});
+	case 'raw_preview': return ok({profileId:args[0], redacted:true, yaml:'mode: rule\ndns:\n  enable: true'});
+	case 'dns_query': return ok({ answer: [ { data: '192.0.2.1' } ] });
+	case 'update_check': return ok({ available: false, tag: 'v3.1.1' });
+	case 'rules': return ok({ rules: [] });
+	case 'settings': return ok({ mode: router.mode || 'rule', ipv6: true, sniffer: true, mixedPort: 7893, advanced: { port: 8080, 'socks-port': 1080 }, allowLan: true,
 		lanAddresses: [ '192.168.1.1' ], lanUser: 'lan', hasLanPassword: true, nodePlaces: nodePlaces });
-	case 'detail': return ok({ profile: { soloNode: alone }, ownNodes: own, nodes: [ { id: 'n9', name: 'Old HK 03', remark: '🇭🇰 Old HK 03', stale: true } ] });
+	case 'override_content': return ok({content: JSON.stringify({hosts:{'demo.example':'192.0.2.1'}})});
+	case 'profile_yaml': return ok({ revision: '1', content: btoa('# Example\nproxies:\n  - name: Demo\n    type: socks5\n    server: 192.0.2.1\n    port: 1080\nproxy-groups:\n  - name: Proxy\n    type: select\n    proxies: [Demo]\nrules: [\"MATCH,Proxy\"]') });
+	case 'udp_health': return ok({Group:'Auto-LAN',Resolver:'1.1.1.1',Current:'East',Preferred:'West',Time:Date.now()/1000,Samples:[{Node:'East',RTT:0,Failures:2},{Node:'West',RTT:36,Average:39}]});
+	case 'node_detail': return ok({ engine: 'auto', mihomoSpec: { name: '示例节点', port: 443, server: '192.0.2.1', type: 'vless', 'ws-opts': { path: '/demo', headers: { Host: 'demo.example' } } } });
+	case 'library_ensure': return ok({ libraryId: '3' });
+	case 'detail': return ok({ groups: [{name:'Proxy'}, {name:'Auto'}], profile: { id: args[0], name: '家庭订阅', soloNode: alone }, ownNodes: own, nodes: [ { id:'n7',name:'East' }, { id:'n8',name:'West' }, { id: 'n9', name: 'Old HK 03', remark: '🇭🇰 Old HK 03', stale: true } ] });
 	case 'remote_status': return ok({ enabled: S !== 'idle', listen: '192.168.1.1:8443',
 		certSha256: '3f9a1c0b7e44d2a8915c6e0f2b7d3a4c5e6f708192a3b4c5d6e7f8091a2b3c4d' });
 	case 'remote_tokens': return ok({ tokens: tokens });
@@ -261,6 +293,9 @@ var rpc = {
 	declare: function(d) {
 		return function() {
 			var args = Array.prototype.slice.call(arguments);
+			if(d.object==='luci-rpc')return Promise.resolve({'02:12:34:56:78:90':{name:'Notebook',ipaddrs:['192.168.1.40']}});
+			if(d.object==='network.interface')return Promise.resolve({interface:[{interface:'office',l3_device:'br-lan.20',up:true,'ipv4-address':[{address:'192.168.20.1',mask:24}]}]});
+			if (d.object === 'session' && args[0] === 'uci') return Promise.resolve(allowed.has('settings_set'));
 			if (d.object === 'session')
 				return Promise.resolve(allowed.has(args[2]));
 			return handle(d.method, args);
@@ -272,7 +307,15 @@ var view = { extend: function(proto) { return proto; } };
 
 // load runs a module as LuCI does: its 'require' lines become arguments.
 var baseclass = { extend: function(proto) { return proto; } };
-var modules = { view: view, rpc: rpc, ui: ui, poll: poll, baseclass: baseclass };
+var simulated = { main: { enabled: '1' }, gateway: { lan: [ '192.168.1.0/24' ], ipv4: '1', dns_port: '0', redirect_port: '7892' } };
+ui.changes = { init: function() {}, apply: function() { previewCalls.push([ 'apply' ]); } };
+var modules = { fs: { stat: function() { return Promise.resolve({}); } }, uci: {
+	load: function() { return Promise.resolve(); },
+	get: function(c,s,k) { return (simulated[s])[k]; },
+	set: function(c,s,k,v) { (simulated[s])[k] = v; },
+	unset: function(c,s,k) { delete (simulated[s])[k]; },
+	save: function() { return Promise.resolve(); }
+}, view: view, rpc: rpc, ui: ui, poll: poll, baseclass: baseclass };
 function load(name) {
 	if (modules[name]) return Promise.resolve(modules[name]);
 	return modules[name] = fetch(name.replace('view.mimox.', '../files/luci-') + '.js').then(function(r) { return r.text(); }).then(function(src) {
@@ -286,6 +329,7 @@ function load(name) {
 		});
 	});
 }
+L.require = load;
 themeReady.then(function() { return load('view.mimox.' + PREVIEW.page); }).then(function(v) {
 	return v.load().then(function(data) {
 		document.getElementById('view').appendChild(v.render(data));
