@@ -214,7 +214,7 @@ func BuildTunConfig(r TunRequest) ([]byte, error) {
 		"mode":              "rule",
 		"log-level":         "warning",
 		"ipv6":              r.IPv6,
-		"find-process-mode": "always",
+		"find-process-mode": "off", // core/engine names the programs
 		"tun":               tun,
 		// Fake-ip: programs get placeholder addresses, and the domain name
 		// travels on to the user core, which matches its domain rules.
