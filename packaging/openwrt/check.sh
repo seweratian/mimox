@@ -116,10 +116,13 @@ fi
 
 out=$(mktemp -d)
 trap 'rm -f "$out"/mimox*-*; rmdir "$out"' EXIT
+# SDK builders provide an offline Go vendor tree.
+mod=readonly
+if [ -f "$root/controlplane/vendor/modules.txt" ]; then mod=vendor; fi
 for arch in amd64 arm64; do
 	for cmd in mimoxd mimoxctl mimox-gateway mimox-netexec; do
 		(cd "$root/controlplane" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
-			go build -tags mimox_openwrt -mod=readonly -trimpath -ldflags '-s -w' -o "$out/$cmd-$arch" "./cmd/$cmd") || { status=1; continue; }
+			go build -tags mimox_openwrt -mod="$mod" -trimpath -ldflags '-s -w' -o "$out/$cmd-$arch" "./cmd/$cmd") || { status=1; continue; }
 		size=$(wc -c <"$out/$cmd-$arch" | tr -d ' ')
 		echo "linux/$arch $cmd: $size bytes"
 	done
