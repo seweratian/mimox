@@ -35,7 +35,8 @@ type Options struct {
 	HomeDir string
 	// TunFd is a TUN file descriptor handed over by the platform (Android
 	// VpnService). 0 means "do not inject a TUN"; whatever tun section the
-	// config carries is then disabled unless AllowConfigTun is set.
+	// config carries is then disabled unless AllowConfigTun is set. The engine
+	// owns it once Start succeeds; after an error it is still the caller's.
 	TunFd int
 	// AllowConfigTun keeps the config's own tun section (desktop service mode).
 	AllowConfigTun bool
@@ -97,12 +98,24 @@ func Start(opts Options, configYAML []byte) error {
 	if err != nil {
 		return err
 	}
+	// Mihomo closes the descriptor in some failed starts and not in others, so
+	// it gets a duplicate, and the caller's stays open until the start is settled.
+	given := opts.TunFd
+	if given > 0 {
+		if opts.TunFd, err = dupTun(given); err != nil {
+			return fmt.Errorf("duplicate the TUN descriptor: %w", err)
+		}
+	}
 	activeWGs = installWireGuardDualStack(cfg, configYAML)
 	applyManaged(cfg, opts)
 	// Totals are of one run, as in a mihomo process of its own.
 	statistic.DefaultManager.ResetStatistic()
 	current, running = opts, true
-	return applyWithTun(cfg, func() { hub.ApplyConfig(cfg) })
+	err = applyWithTun(cfg, func() { hub.ApplyConfig(cfg) })
+	if given > 0 {
+		settleTun(given, opts.TunFd, err == nil)
+	}
+	return err
 }
 
 // Reload re-applies a new config with the options of the last Start. A
