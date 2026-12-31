@@ -404,6 +404,7 @@ func (a *Adapter) fact(requested bool, r *receipt, state tableState) session.Res
 
 var readGeneration func() (uint32, bool)
 var watchNFT func() policyEvents
+var readNFTProof func(context.Context) string
 
 // A byte-identical live nft dump permits reusing its canonical digest.
 // Never cache the ownership decision, receipt, or any failed observation.
@@ -414,6 +415,7 @@ func (s *tableSnapshot) invalidate() {
 	}
 	s.checked = time.Time{}
 	s.generation = 0
+	s.proof = ""
 }
 
 // Compare the live kernel generation on every read. A continuously
@@ -432,6 +434,7 @@ func (s *tableSnapshot) current(gen uint32) bool {
 type tableSnapshot struct {
 	events     policyEvents
 	generation uint32
+	proof      string
 	checked    time.Time
 	raw        []byte
 	state      tableState
@@ -447,6 +450,7 @@ func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
 		if ok && snap.current(gen) {
 			return snap.state, nil
 		}
+		previous := snap.proof
 		snap.invalidate()
 		if !ok {
 			return a.readTable(ctx)
@@ -455,9 +459,27 @@ func (a *Adapter) inspect(ctx context.Context) (tableState, error) {
 		if watchNFT != nil {
 			events = watchNFT()
 		}
+		// Only an identical complete kernel readback can bridge generations.
+		// A new subscription brackets the entire dump. A raced read never
+		// gets to authorize the old state, even for this one observation.
+		proof := ""
+		if events != nil && readNFTProof != nil {
+			proof = readNFTProof(ctx)
+			if proof != "" && proof == previous && snap.state.present {
+				if end, ok := readGeneration(); ok && gen == end && events.quiet() && ctx.Err() == nil {
+					snap.generation = gen
+					snap.checked = time.Now()
+					snap.events = events
+					snap.proof = proof
+					return snap.state, nil
+				}
+				proof = ""
+			}
+		}
 		state, err := a.readTable(ctx)
 		if err == nil && state.present {
 			if end, ok := readGeneration(); ok && gen == end && (events == nil || events.quiet()) {
+				snap.proof = proof
 				snap.generation = gen
 				snap.checked = time.Now()
 				snap.events = events

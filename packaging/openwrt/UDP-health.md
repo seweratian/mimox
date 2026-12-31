@@ -156,10 +156,15 @@ ValidUntil in Unix seconds. Packet checks use a monotonic clock.
 ## Observation cost under load
 
 For the current deployment the helper reads the receipt and checks the
-static firewall table. A Linux helper can reuse a parsed table for up to
-30 seconds when the kernel reports the same nftables generation as before
-and after the dump. A failed generation read falls back to nft. Identical
-live JSON can reuse the digest. The helper accepts no netlink input.
+static firewall table. Linux checks the live nftables generation and the
+continuous kernel notification subscription. Without a subscription,
+reuse at the same generation is limited to 30 seconds. Across generations
+the helper can reuse only a previously verified table whose complete
+kernel snapshot still matches, including handles, chains, ordered rules,
+sets, elements, objects and flow tables. A fresh subscription and two
+generation reads bracket this check. A change, malformed dump, unsupported
+operation or timeout falls back to nft. Mutation paths still use full
+ownership validation. No caller can supply Netlink requests or snapshots.
 Policy observations batch the two fixed ip-full queries per family, with
 separate commands on unsupported systems. Interface indices remain live.
 
