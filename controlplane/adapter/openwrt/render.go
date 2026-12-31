@@ -78,10 +78,212 @@ func render(spec GatewaySpec) string {
 		}
 	}
 
-	if len(lan4)+len(lan6) != 0 {
+	clientFilters := func() {
+		// nft interval sets reject overlapping prefixes. Separate return
+		// rules allow an individual host and its subnet to coexist.
+		for _, cidr := range spec.BypassClients {
+			family := "ip"
+			if netip.MustParsePrefix(cidr).Addr().Is6() {
+				family = "ip6"
+			}
+			line(2, "%s saddr %s return", family, cidr)
+		}
+		if len(spec.BypassMAC) > 0 {
+			line(2, "ether saddr { %s } return", strings.Join(spec.BypassMAC, ", "))
+		}
+		if len(spec.OnlyMAC) > 0 {
+			line(2, "ether saddr != { %s } return", strings.Join(spec.OnlyMAC, ", "))
+		}
+	}
+	filter := func(proto string, ports []int, op string) {
+		if len(ports) == 0 {
+			return
+		}
+		items := make([]string, len(ports))
+		for i, p := range ports {
+			items[i] = strconv.Itoa(p)
+		}
+		line(2, "%s dport %s{ %s } return", proto, op, strings.Join(items, ", "))
+	}
+	if spec.TProxyPort != 0 || spec.Tun {
+		if spec.Flow {
+			line(1, "chain clear_hint {")
+			line(2, "type filter hook prerouting priority -97; policy accept;")
+			if spec.Native {
+				// Common path: consume assigned datagrams and established TCP hints
+				// before the SYN classifier. Return only from this helper chain.
+				line(2, "meta priority 4d5e:1-4d5e:8 meta priority set 0 return")
+				line(2, "meta priority 4d5c:1-4d5c:8 meta priority set 0 return")
+			}
+			line(2, "meta priority 4d58:1-4d58:8 meta priority set 0 return")
+			if len(spec.DomainPins) > 0 {
+				line(2, "meta priority 4d5b:1 meta priority set 0")
+			}
+			if spec.Native {
+				line(2, "meta priority 4d5a:1-4d5a:8 meta priority set 0")
+			}
+			line(1, "}")
+		}
+		if len(spec.Processes) > 0 {
+			line(1, "chain local_apps {")
+			line(2, "type route hook output priority -150; policy accept;")
+			line(2, "meta priority != 4d59:1-4d59:10 return")
+			line(2, "meta skuid 4269 return")
+			line(2, "meta mark != 0 return")
+			line(2, "fib daddr type local return")
+			line(2, "meta l4proto != { tcp, udp } return")
+			line(2, "th dport 53 return")
+			line(2, "tcp sport { %s } return", strings.Join(management, ", "))
+			bypass(2)
+			filter("udp", spec.BypassUDP, "")
+			filter("udp", spec.OnlyUDP, "!= ")
+			filter("tcp", spec.BypassTCP, "")
+			filter("tcp", spec.OnlyTCP, "!= ")
+			if spec.IPv4 {
+				line(2, "meta nfproto ipv4 meta mark set 0x4d5801")
+			}
+			if spec.IPv6 {
+				line(2, "meta nfproto ipv6 meta mark set 0x4d5801")
+			}
+			line(1, "}")
+		}
+		if len(spec.Processes) > 0 {
+			line(1, "chain deliver_apps {")
+			if spec.Native {
+				line(2, `iifname "lo" meta mark 0x4d5801 meta priority 4d5e:1-4d5e:8 meta l4proto udp accept`)
+				line(2, "iifname \"lo\" meta mark 0x4d5801 meta priority 4d5a:1-4d5a:8 accept")
+				line(2, "meta priority 4d5c:1-4d5c:8 meta l4proto tcp ct state established accept")
+				for i := 1; i <= 8; i++ {
+					line(2, "meta priority 4d5c:%d meta priority set 4d58:%d", i, i)
+				}
+			}
+			for _, family := range []string{"ip", "ip6"} {
+				if family == "ip" && !spec.IPv4 || family == "ip6" && !spec.IPv6 {
+					continue
+				}
+				addr := "127.0.0.1"
+				if family == "ip6" {
+					addr = "[::1]"
+				}
+				for slot := 1; slot <= 8; slot++ {
+					line(2, "iifname \"lo\" meta mark 0x4d5801 meta l4proto { tcp, udp } meta priority 4d58:%d tproxy %s to %s:%d accept", slot, family, addr, 19879+slot)
+				}
+				line(2, "iifname \"lo\" meta mark 0x4d5801 meta l4proto { tcp, udp } tproxy %s to :%d accept", family, spec.TProxyPort)
+			}
+			line(1, "}")
+		}
+		if spec.Native {
+			line(1, "chain retry_slot {")
+			for i := 1; i <= 8; i++ {
+				line(2, "meta priority 4d5c:%d meta priority set 4d58:%d return", i, i)
+			}
+			line(1, "}")
+		}
+		line(1, "chain transparent {")
+		line(2, "type filter hook prerouting priority -98; policy accept;")
+		if len(spec.Processes) > 0 {
+			line(2, "iifname \"lo\" meta mark 0x4d5801 goto deliver_apps")
+		}
+		line(2, "meta mark != 0 return")
+		line(2, "fib daddr type local return")
+		line(2, "ct status dnat return")
+		if spec.DNSRedirect {
+			line(2, "meta l4proto { tcp, udp } th dport 53 return")
+		}
+		clientFilters()
+		bypass(2)
+		filter("udp", spec.BypassUDP, "")
+		filter("udp", spec.OnlyUDP, "!= ")
+		if spec.Flow && spec.Native {
+			if len(lan4) > 0 {
+				line(2, "meta priority 4d5e:1-4d5e:8 ip saddr @lan_v4 meta l4proto udp meta mark set 0x4d5801 accept")
+			}
+			if len(lan6) > 0 {
+				line(2, "meta priority 4d5e:1-4d5e:8 ip6 saddr @lan_v6 meta l4proto udp meta mark set 0x4d5801 accept")
+			}
+		}
+		filter("tcp", spec.BypassTCP, "")
+		filter("tcp", spec.OnlyTCP, "!= ")
+		// Do not scan the UDP slot list for a TCP socket already assigned by TCX.
+		if spec.Flow && spec.Native {
+			if len(lan4) > 0 {
+				line(2, "meta priority 4d5a:1-4d5a:8 ip saddr @lan_v4 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
+			}
+			if len(lan6) > 0 {
+				line(2, "meta priority 4d5a:1-4d5a:8 ip6 saddr @lan_v6 meta l4proto { tcp, udp } meta mark set 0x4d5801 accept")
+			}
+			if len(lan4) > 0 {
+				line(2, "meta priority 4d5c:1-4d5c:8 ip saddr @lan_v4 meta l4proto tcp ct state established meta mark set 0x4d5801 accept")
+			}
+			if len(lan6) > 0 {
+				line(2, "meta priority 4d5c:1-4d5c:8 ip6 saddr @lan_v6 meta l4proto tcp ct state established meta mark set 0x4d5801 accept")
+			}
+			line(2, "meta priority 4d5c:1-4d5c:8 jump retry_slot")
+		}
+
+		if len(spec.DomainPins) > 0 {
+			allowed := permittedPins(spec)
+			addresses := pinAddresses(spec)
+			for _, family := range []string{"ip", "ip6"} {
+				v6 := family == "ip6"
+				if v6 && len(lan6) == 0 || !v6 && len(lan4) == 0 {
+					continue
+				}
+				set := "lan_v4"
+				if v6 {
+					set = "lan_v6"
+				}
+				var ips []string
+				for i, addr := range addresses {
+					if allowed[i] && netip.MustParseAddr(addr).Is6() == v6 {
+						ips = append(ips, addr)
+					}
+				}
+				if len(ips) == 0 {
+					continue
+				}
+				match := ips[0]
+				if len(ips) > 1 {
+					match = "{ " + strings.Join(ips, ", ") + " }"
+				}
+				line(2, "meta priority 4d5b:1 %s saddr @%s %s daddr %s meta l4proto { tcp, udp } th dport != 53 return", family, set, family, match)
+			}
+		}
+		for _, proto := range []string{"udp", "tcp"} {
+			if proto == "tcp" && !spec.TProxyTCP && !spec.Tun {
+				continue
+			}
+			action := func(family string) string {
+				mark := "meta mark set 0x4d5801 accept"
+				if !spec.Tun {
+					return fmt.Sprintf("tproxy %s to :%d ", family, spec.TProxyPort) + mark
+				}
+				return mark
+			}
+			if spec.Flow {
+				for slot := 1; slot <= 8; slot++ {
+					if len(lan4) > 0 {
+						line(2, "ip saddr @lan_v4 meta l4proto %s meta priority 4d58:%d tproxy ip to 127.0.0.1:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
+					}
+					if len(lan6) > 0 {
+						line(2, "ip6 saddr @lan_v6 meta l4proto %s meta priority 4d58:%d tproxy ip6 to [::1]:%d meta mark set 0x4d5801 accept", proto, slot, 19879+slot)
+					}
+				}
+			}
+			if len(lan4) > 0 {
+				line(2, "ip saddr @lan_v4 meta l4proto %s %s", proto, action("ip"))
+			}
+			if len(lan6) > 0 {
+				line(2, "ip6 saddr @lan_v6 meta l4proto %s %s", proto, action("ip6"))
+			}
+		}
+		line(1, "}")
+	}
+	if len(lan4)+len(lan6) != 0 && (!spec.Flow || spec.DNSRedirect) {
 		line(1, "chain prerouting {")
 		line(2, "type nat hook prerouting priority %d; policy accept;", natPriority)
 		line(2, "fib daddr type local tcp dport { %s } return", strings.Join(management, ", "))
+		clientFilters()
 		if spec.DNSRedirect {
 			if len(lan4) != 0 {
 				line(2, "ip saddr @lan_v4 meta l4proto { tcp, udp } th dport 53 redirect to :%d", spec.DNSPort)
@@ -92,11 +294,15 @@ func render(spec GatewaySpec) string {
 		}
 		line(2, "fib daddr type local return")
 		bypass(2)
-		if len(lan4) != 0 {
-			line(2, "ip saddr @lan_v4 meta l4proto tcp redirect to :%d", spec.RedirectPort)
-		}
-		if len(lan6) != 0 {
-			line(2, "ip6 saddr @lan_v6 meta l4proto tcp redirect to :%d", spec.RedirectPort)
+		if !spec.Tun && !spec.TProxyTCP {
+			filter("tcp", spec.BypassTCP, "")
+			filter("tcp", spec.OnlyTCP, "!= ")
+			if len(lan4) != 0 {
+				line(2, "ip saddr @lan_v4 meta l4proto tcp redirect to :%d", spec.RedirectPort)
+			}
+			if len(lan6) != 0 {
+				line(2, "ip6 saddr @lan_v6 meta l4proto tcp redirect to :%d", spec.RedirectPort)
+			}
 		}
 		line(1, "}")
 	}

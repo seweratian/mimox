@@ -5,7 +5,7 @@ import concurrent.futures, json, os, pathlib, re, subprocess, sys, tempfile, tim
 files = pathlib.Path(__file__).parent / "files"
 failed = []
 
-METHODS = ["solo", "place", "locate", "try_xray"]
+METHODS = ["rule_order", "library_order", "dns_query", "library_import", "override_save", "profile_update", "mode", "solo", "place", "locate", "try_xray"]
 acl = json.loads((files / "luci-app-mimox.json").read_text(encoding="utf-8"))
 for method in METHODS:
     granted = [(name, mode) for name, group in acl.items() for mode in ("read", "write")
@@ -16,6 +16,10 @@ for method in METHODS:
 # rpcd grants a list under the name of its section, and cgi-io asks for "read"
 # on a download and "write" on an upload, of the endpoint and of the file.
 backup = acl["luci-app-mimox-backup"]
+for method in ("raw_full", "profile_source", "node_detail", "node_export", "override_content", "profile_yaml", "yaml_save", "dav_restore", "dav_upload"):
+    if [name for name, group in acl.items() for mode in ("read", "write")
+            if method in group.get(mode, {}).get("ubus", {}).get("mimox", [])] != ["luci-app-mimox-backup"]:
+        failed.append("missing credential permission for " + method)
 for mode, endpoint in (("read", "download"), ("write", "upload")):
     group = backup.get(mode, {})
     if group.get("cgi-io") != [endpoint] or list(group.get("file", {}).values()) != [[mode]]:
@@ -48,6 +52,9 @@ if [ "$CTL_FAILS" = late ]; then
     exit 1
 fi
 [ "$CTL_FAILS" = 1 ] && { echo 'node "Edge" is gone' >&2; exit 1; }
+if [ "$5" = panel ] && [ "$6" = dns-query ]; then
+    cat > "$0.stdin"
+fi
 if [ "$5" = backup ]; then
     case "$6" in
         export)
@@ -62,6 +69,22 @@ NODE = {"profile": "3", "node": "12"}
 PLACE = {"node": "12", "country": "JP", "city": "\u5927\u962a", "lat": "34.69", "lon": "135.5"}
 # method, arguments, the mimoxctl command; None where it must refuse.
 CASES = [
+    ("dns_settings", {}, "panel dns-settings"),
+    ("diagnostics", {}, "panel diagnostics"),
+    ("raw_preview", {"id":"9223372036854775807"}, "panel raw-preview 9223372036854775807"),
+    ("raw_full", {"id":"0"}, None),
+    ("unpick", {"id":"../1"}, None),
+    ("dns_probe", {"id":"4"}, "panel dns-probe 4"),
+    ("select_path", {"id":"2","group":"GLOBAL","member":"HK A"}, ["panel","select-path","2","GLOBAL","HK A"]),
+    ("unpin", {"id":"2","group":"Auto"}, "panel unpin 2 Auto"),
+    ("close_one", {"connection":"--all"}, None),
+    ("close_one", {"connection":"xyz"}, "panel close-one xyz"),
+    ("dns_query", {"body": '{"name":"example.org","type":"A"}'}, "panel dns-query"),
+    ("library_import", {"body": '{"content":"ss://test","pick":true}', "epoch":"2"}, "--epoch 2 panel library-import"),
+    ("mode", {"mode":"direct"}, "session mode direct"),
+    ("mode", {"mode":"--help"}, None),
+    ("node_delete", {"id":"-1"}, None),
+    ("profile_delete", {"id":"2","epoch":"3"}, "--epoch 3 profile delete 2"),
     ("solo", NODE, "profile solo 3 12"),
     ("solo", {**NODE, "node": "off"}, "profile solo 3 off"),
     ("solo", {**NODE, "node": "--help"}, None),
@@ -129,6 +152,8 @@ with tempfile.TemporaryDirectory() as tmp:
             want = ["--rpc-user", "mimox", "--data-dir", "/etc/mimox"] + want
         if ran != want or (answer != {"result": {"done": True}} if want else list(answer) != ["error"]):
             failed.append("%s %s ran %s and answered %s, want %s" % (method, args, ran, answer, want))
+    if (tmp / "mimoxctl.stdin").read_text() != '{"name":"example.org","type":"A"}':
+        failed.append("DNS request changed on its way to stdin")
     answer, _ = call("try_xray", NODE, ctl_fails="1")
     if answer != {"error": 'node "Edge" is gone'}:
         failed.append("a failed command answered %s" % answer)

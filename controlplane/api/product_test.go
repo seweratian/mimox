@@ -77,6 +77,15 @@ func TestV1ProductEditsAreRedactedAndKeepDecimalIDs(t *testing.T) {
 			t.Fatalf("profile detail disclosed %s: %s", secret, raw)
 		}
 	}
+	if registerPanel != nil {
+		var overrideText struct {
+			Content string `json:"content"`
+		}
+		call(t, s, http.MethodPost, "/v1/overrides/content", storedID, http.StatusOK, &overrideText)
+		if overrideText.Content != "script-secret" {
+			t.Fatal("failed to read local override")
+		}
+	}
 	// Only the route for it answers with the whole address.
 	var source struct{ URL string }
 	call(t, s, http.MethodPost, "/v1/profiles/source", map[string]any{"profileId": strconv.FormatInt(profileID, 10)}, http.StatusOK, &source)

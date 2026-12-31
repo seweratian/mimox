@@ -193,7 +193,7 @@ func TestNormalizeKeepsManagementAndRejectsUnsafeSpecs(t *testing.T) {
 		"DNS port shared":     func(s *GatewaySpec) { s.DNSPort = s.RedirectPort },
 		"DNS mgmt 53":         func(s *GatewaySpec) { s.ManagementPorts = []int{53} },
 		"DNS port without on": func(s *GatewaySpec) { s.DNSRedirect = false },
-		"TProxy":              func(s *GatewaySpec) { s.TProxyPort = 7893 },
+		"TProxy":              func(s *GatewaySpec) { s.TProxyPort = s.RedirectPort },
 		"no mark":             func(s *GatewaySpec) { s.RoutingMark = 0 },
 		"bad mgmt port":       func(s *GatewaySpec) { s.ManagementPorts = []int{70000} },
 		"too many":            func(s *GatewaySpec) { s.ExcludeSubnets = slices.Repeat([]string{"10.0.0.0/8"}, maxSubnets+1) },
@@ -732,5 +732,34 @@ func TestCorruptReceiptIsNotTrusted(t *testing.T) {
 	requireFact(t, fact, session.ResourceUnknown, session.OwnerUnknown, "InvalidReceipt")
 	if nft.count("-f", "-") != 0 {
 		t.Fatal("loaded with an untrusted receipt")
+	}
+}
+
+func TestSnapshotReadsLiveTable(t *testing.T) {
+	f := &fakeNft{present: true, comment: "old", rules: []string{"first"}}
+	a := &Adapter{runner: f, nft: "/usr/sbin/nft", snapshot: &tableSnapshot{}}
+	read := func() tableState {
+		state, err := a.inspect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	original := read()
+	f.handle--
+	if read() != original || len(f.calls) != 3 {
+		t.Fatal("identical dump needs one live read")
+	}
+	f.rules = []string{"changed"}
+	if read().digest == original.digest {
+		t.Fatal("missed rule drift")
+	}
+	f.comment = "foreign"
+	if read().comment != "foreign" {
+		t.Fatal("missed ownership change")
+	}
+	f.dropTable()
+	if read().present {
+		t.Fatal("missed deletion")
 	}
 }

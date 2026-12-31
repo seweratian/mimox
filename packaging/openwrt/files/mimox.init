@@ -9,6 +9,7 @@ USE_PROCD=1
 
 PROG=/usr/bin/mimoxd
 HELPER=/usr/libexec/mimox/mimox-gateway
+NETEXEC=/usr/libexec/mimox/mimox-netexec
 HELPER_SOCKET=/var/run/mimox/gateway.sock
 
 append_csv() {
@@ -25,7 +26,22 @@ gateway_args() {
 	config_get_bool value gateway ipv6 0
 	procd_append_param command --gateway-ipv6="$( [ "$value" = 1 ] && echo true || echo false )"
 
-	for option in redirect_port dns_port mark; do
+	config_get_bool value gateway tun 0
+	[ "$value" = 1 ] && procd_append_param command --gateway-tun
+	config_get_bool value gateway flow 0
+	if [ "$value" = 1 ]; then
+        procd_append_param command --gateway-flow
+        config_get_bool value gateway native 0
+        [ "$value" = 1 ] && procd_append_param command --gateway-native
+        for option in interfaces processes pins matchers; do
+            csv=''
+            config_list_foreach gateway "$option" append_csv
+            [ -z "$csv" ] || procd_append_param command "--gateway-$option" "$csv"
+        done
+    fi
+	config_get_bool value gateway tproxy_tcp 0
+	[ "$value" = 1 ] && procd_append_param command --gateway-tproxy-tcp
+	for option in redirect_port dns_port mark tproxy_port mtu stack; do
 		config_get value gateway "$option"
 		[ -n "$value" ] && procd_append_param command "--gateway-$(echo "$option" | tr _ -)" "$value"
 	done
@@ -37,8 +53,41 @@ gateway_args() {
 	config_list_foreach gateway exclude append_csv
 	[ -n "$csv" ] && procd_append_param command --gateway-exclude "$csv"
 	csv=''
+	for option in bypass_clients bypass_mac only_mac bypass_tcp only_tcp bypass_udp only_udp; do
+		csv=''
+		config_list_foreach gateway "$option" append_csv
+		[ -n "$csv" ] && procd_append_param command "--gateway-$(echo "$option" | tr _ -)" "$csv"
+	done
+	csv=''
 	config_list_foreach gateway management_port append_csv
 	[ -n "$csv" ] && procd_append_param command --gateway-management-ports "$csv"
+}
+
+# File capabilities never touch the stock engine. Never overwrite the
+# permissions of a preconfigured TUN device used by another service.
+reset_launcher() {
+	[ -f "$NETEXEC" ] && [ ! -L "$NETEXEC" ] || return 0
+	if command -v getcap >/dev/null && [ -n "$(getcap "$NETEXEC")" ]; then
+		setcap -r "$NETEXEC" || return 1
+	fi
+}
+
+stop_service() {
+	reset_launcher
+}
+
+prepare_launcher() {
+	local right="$1"
+	[ "$mihomo_bin" = /usr/bin/mihomo ] && [ ! -L "$mihomo_bin" ] &&
+	[ -f "$NETEXEC" ] && [ ! -L "$NETEXEC" ] &&
+	[ "$(ls -ln "$NETEXEC" | awk '{print $2,$3}')" = "1 0" ] || return 1
+	case "$(ls -l "$NETEXEC" | awk '{print $1}')" in
+		-rwxr-xr-x|-rwxr-x---) ;;
+		*) return 1 ;;
+	esac
+	chgrp mimox "$NETEXEC" && chmod 0750 "$NETEXEC" &&
+	setcap "$right=ep" "$NETEXEC" &&
+	getcap "$NETEXEC" | grep -q " $right=ep$"
 }
 
 start_service() {
@@ -59,19 +108,59 @@ start_service() {
 	config_get_bool auto_reconnect main auto_reconnect 0
 	config_get_bool router_self gateway router_self 0
 
+	# Only dedicated state directories under a trusted parent can be chowned.
 	case "$data_dir" in
-	/*) ;;
-	*) logger -t mimox "data_dir must be an absolute path"; return 1 ;;
+		/etc/mimox|/mnt/*/mimox) ;;
+		*) logger -t mimox "unsafe data_dir"; return 1 ;;
 	esac
-	if [ -L "$data_dir" ]; then
-		logger -t mimox "data_dir must not be a symbolic link"
-		return 1
+	local parent="${data_dir%/*}"
+	case "$parent" in /mnt/*/*) return 1 ;; esac
+	[ ! -L "$data_dir" ] && [ "$(readlink -f "$parent")" = "$parent" ] &&
+		[ "$(ls -ldn "$parent" | awk '$3 == 0 && $1 !~ /^.....w|^........w/ {print "ok"}')" = ok ] || return 1
+	# Do not create a second catalog on flash when the external volume is absent.
+	if [ "$parent" != /etc ]; then
+		awk -v dir="$parent" '$5 == dir { found=1 } END { exit !found }' /proc/self/mountinfo || {
+			logger -t mimox "data volume missing; refusing to create a fallback catalog"
+			return 1
+		}
 	fi
-	# nftables always runs in the root helper. Only router_self needs the
-	# engines' routing mark, and so run_user root.
+	# nftables always runs in the root helper. Router self, TUN and TPROXY need explicit privilege.
 	if [ "$gateway_enabled" = 1 ] && [ ! -x "$HELPER" ]; then
-		logger -t mimox "gateway_enabled needs the mimox-gateway package"
-		return 1
+		logger -t mimox "gateway helper missing; starting basic proxy only"
+		gateway_enabled=0
+	fi
+	if [ "$gateway_enabled" != 1 ] || [ "$router_self" != 1 ]; then
+		[ "$run_user" != root ] || { logger -t mimox "root requires router_self"; return 1; }
+	fi
+	local tp tun rights
+	config_get tp gateway tproxy_port 0
+	config_get_bool tun gateway tun 0
+	if [ "$gateway_enabled" = 1 ] && { [ "$tp" != 0 ] || [ "$tun" = 1 ]; }; then
+		rights=cap_net_raw
+		[ "$tun" = 1 ] && rights=cap_net_admin
+		if ! ip -j rule show >/dev/null 2>&1; then
+			logger -t mimox "advanced gateway requires ip-full; starting basic proxy only"
+			gateway_enabled=0
+		elif [ "$tun" = 1 ] && { [ ! -c /dev/net/tun ] ||
+			! nft list chain inet fw4 forward 2>/dev/null | grep -q 'MimoX LAN to TUN' ||
+			! nft list chain inet fw4 input 2>/dev/null | grep -q 'MimoX TUN local TCP'; }; then
+			logger -t mimox "TUN device or administrator fw4 rules missing; starting basic proxy only"
+			gateway_enabled=0
+		elif [ "$tp" != 0 ] && [ ! -d /sys/module/nft_tproxy ]; then
+			logger -t mimox "nft_tproxy missing; starting basic proxy only"
+			gateway_enabled=0
+		fi
+	fi
+	if [ "$gateway_enabled" = 1 ] && [ "$tun" = 1 ] && [ "$router_self" = 0 ]; then
+		# Never change the device mode or ownership of other TUN clients.
+		[ "$(ls -l /dev/net/tun | awk '{print $4 ":" $1}')" = mimox:crw-rw---- ] || {
+			logger -t mimox "grant mimox access to /dev/net/tun first"
+			gateway_enabled=0
+		}
+	fi
+	if [ "$gateway_enabled" != 1 ]; then
+		[ "$run_user" != root ] || return 1
+		config_get mihomo_bin main mihomo_bin /usr/bin/mihomo
 	fi
 	if [ "$gateway_enabled" = 1 ] && [ "$router_self" = 1 ] && [ "$run_user" != root ]; then
 		logger -t mimox "gateway router_self needs run_user root (the engine routing mark)"
@@ -86,8 +175,17 @@ start_service() {
 		return 1
 	fi
 	mkdir -p "$data_dir" || return 1
-	chown -R "$run_user" "$data_dir" && chmod 0700 "$data_dir" || return 1
+	chown -hR "$run_user" "$data_dir" && chmod 0700 "$data_dir" || return 1
 
+	if [ "$gateway_enabled" = 1 ] && [ "$router_self" = 0 ] && { [ "$tun" = 1 ] || [ "$tp" != 0 ]; }; then
+		if [ "$run_user" != mimox ] || ! prepare_launcher "$rights"; then
+			reset_launcher
+			logger -t mimox "cannot prepare restricted launcher; starting basic proxy only"
+			gateway_enabled=0
+		fi
+	else
+		reset_launcher || return 1
+	fi
 	if [ "$gateway_enabled" = 1 ]; then
 		# Repair the 0700 parent left by earlier helpers. The receipt and
 		# backup subdirectories stay private. Never follow a planted link.
@@ -118,6 +216,17 @@ start_service() {
 	if [ "$gateway_enabled" = 1 ]; then
 		procd_append_param command --capture-mode openwrt-gateway --gateway-helper "$HELPER_SOCKET"
 		gateway_args
+		# Busy UDP gateways can exhaust procd's 4096 inherited fds.
+		# Raise only this service's limit, preserving larger site limits.
+		local hard ceiling
+		hard="$(ulimit -Hn 2>/dev/null)"
+		ceiling="$(cat /proc/sys/fs/nr_open 2>/dev/null)"
+		case "$hard" in
+			''|*[!0-9]*) ;;
+			*) if [ "$hard" -lt 16384 ] && [ "$ceiling" -ge 16384 ] 2>/dev/null; then
+				procd_set_param limits nofile="16384 16384"
+			fi ;;
+		esac
 	else
 		procd_append_param command --capture-mode none
 	fi

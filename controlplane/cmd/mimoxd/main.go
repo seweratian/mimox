@@ -26,6 +26,8 @@ import (
 	"github.com/seweratian/mimox/controlplane/session"
 )
 
+var routerTasks func(*daemon.Home, *stockengine.Options) func(context.Context, *session.Coordinator, *stockengine.Adapter)
+
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -152,12 +154,24 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		}
 	}
 	engineOptions.PrivilegedUpstream = privilegedAdapter != nil && !o.disablePrivileged
+	var startRouter func(context.Context, *session.Coordinator, *stockengine.Adapter)
+	if routerTasks != nil {
+		startRouter = routerTasks(home, &engineOptions)
+	}
 	engine, err := stockengine.New(home.Dir(), o.mihomo, o.xray, engineOptions)
 	if err != nil {
 		return err
 	}
 	if err := engine.RestoreGeo(); err != nil {
 		return fmt.Errorf("install bundled geodata: %w", err)
+	}
+	// procd launches both instances together. Startup cleanup already uses
+	// the helper, before automatic reconnect or any management request.
+	if o.captureMode == gatewayMode && o.gateway.helper != "" && injected == nil {
+		waitForHelper(ctx, captureAdapter, 15*time.Second)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	coordinator, err := home.OpenSession(ctx, engine, captureAdapter, privilegedAdapter)
 	if err != nil {
@@ -185,6 +199,9 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	var tasks sync.WaitGroup
 	defer tasks.Wait()
 	defer cancelRequests()
+	if startRouter != nil {
+		tasks.Go(func() { startRouter(requestCtx, coordinator, engine) })
+	}
 
 	servers := []*http.Server{daemon.NewServer(requestCtx, product)}
 	listeners := []net.Listener{listener}
@@ -219,10 +236,6 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		// After the endpoints serve, so a slow or failing start never
 		// blocks the CLI, LuCI or remote control.
 		tasks.Go(func() {
-			if o.gateway.helper != "" && captureAdapter != nil {
-				// At boot procd starts the root helper alongside mimoxd.
-				waitForHelper(requestCtx, captureAdapter, 15*time.Second)
-			}
 			autoReconnect(requestCtx, coordinator, home.Store, stderr)
 		})
 	}

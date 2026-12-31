@@ -36,6 +36,7 @@ func main() {
 func run(ctx context.Context, args []string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("mimox-gateway", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	cleanup := flags.Bool("cleanup", false, "release owned resources after service shutdown")
 	socket := flags.String("socket", "", "Unix socket mimoxd connects to (absolute path)")
 	stateDir := flags.String("state-dir", "", "private directory for the gateway receipt")
 	allowUID := flags.Int("allow-uid", -1, "the one non-root user allowed to connect")
@@ -61,6 +62,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	server, err := newServer(*socket, *stateDir, uid)
 	if err != nil {
+		return err
+	}
+	if *cleanup {
+		release, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		_, err := server.Release(release)
 		return err
 	}
 	listener, err := listen(*socket, uid)

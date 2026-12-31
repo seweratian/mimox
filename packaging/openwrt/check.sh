@@ -1,6 +1,6 @@
 #!/bin/sh
 # Offline checks for the OpenWrt packaging: shell syntax, JSON validity, and
-# pure-Go builds of mimoxd, mimoxctl and mimox-gateway for the first supported targets with
+# pure-Go builds of mimoxd, mimoxctl mimox-gateway and mimox-netexec for the first supported targets with
 # their sizes. Needs only sh, python3 and go; builds into a temporary
 # directory that is removed afterwards.
 set -eu
@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 status=0
 
-for script in "$here/files/mimox.init" "$here/files/mimox.rpcd" "$here/files/mimox-gateway-cleanup" "$here/files/mimox.hotplug" "$here/check.sh"; do
+for script in "$here/files/mimox.init" "$here/install-fresh.sh" "$here/upgrade.sh" "$here/install-native.sh" "$here/preflight.sh" "$here/files/mimox.rpcd" "$here/files/mimox-gateway-cleanup" "$here/files/mimox.hotplug" "$here/check.sh"; do
 	if sh -n "$script"; then
 		echo "sh -n ok: ${script#"$root"/}"
 	else
@@ -59,6 +59,9 @@ def read(name, start=None):
 shared, common = read("common", "var en = {")
 own, panel = read("panel", "mx.strings({")
 _, simple = read("status")
+more, widgets = read("workspace", "var en = {")
+shared += more
+common |= widgets
 keys = shared + own
 wrong = (common | simple) - set(shared) | panel - set(keys) | set(keys) - common - simple - panel
 if wrong or len(keys) != len(set(keys)):
@@ -76,7 +79,7 @@ else
 fi
 
 # Every LuCI file is installed under the name its users ask for.
-for file in common.js status.js panel.js globe.js earth.js mimox.css panel.css; do
+for file in common.js workspace.js formats.js qr.js status.js panel.js globe.js earth.js mimox.css panel.css; do
 	grep -q "files/luci-$file \$(1)/www/luci-static/resources/view/mimox/$file\$" "$here/luci-app-mimox/Makefile" || {
 		echo "luci-app-mimox does not install luci-$file" >&2
 		status=1
@@ -105,7 +108,7 @@ print("backup path ok: %s" % want)
 PY
 
 if command -v node >/dev/null 2>&1; then
-	for file in common status panel globe earth; do
+	for file in common status panel globe earth workspace formats qr; do
 		node --check "$here/files/luci-$file.js" && echo "node --check ok: luci-$file.js" || status=1
 	done
 	node "$here/panel_test.js" || status=1
@@ -113,10 +116,13 @@ fi
 
 out=$(mktemp -d)
 trap 'rm -f "$out"/mimox*-*; rmdir "$out"' EXIT
+# SDK builders provide an offline Go vendor tree.
+mod=readonly
+if [ -f "$root/controlplane/vendor/modules.txt" ]; then mod=vendor; fi
 for arch in amd64 arm64; do
-	for cmd in mimoxd mimoxctl mimox-gateway; do
+	for cmd in mimoxd mimoxctl mimox-gateway mimox-netexec; do
 		(cd "$root/controlplane" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
-			go build -mod=readonly -trimpath -ldflags '-s -w' -o "$out/$cmd-$arch" "./cmd/$cmd") || { status=1; continue; }
+			go build -tags mimox_openwrt -mod="$mod" -trimpath -ldflags '-s -w' -o "$out/$cmd-$arch" "./cmd/$cmd") || { status=1; continue; }
 		size=$(wc -c <"$out/$cmd-$arch" | tr -d ' ')
 		echo "linux/$arch $cmd: $size bytes"
 	done
