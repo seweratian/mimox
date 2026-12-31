@@ -1,2 +1,0 @@
-iifname "mx-tun" ip daddr 198.18.0.1 tcp dport 32768-65535 accept comment "MimoX TUN local TCP"
-iifname "mx-tun" ip6 daddr fdfe:dcba:9876::1 tcp dport 32768-65535 accept comment "MimoX TUN local TCP6"

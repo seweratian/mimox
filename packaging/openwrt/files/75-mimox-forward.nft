@@ -1,1 +1,0 @@
-oifname "mx-tun" meta mark 0x4d5801 meta l4proto { tcp, udp } accept comment "MimoX LAN to TUN"

@@ -65,11 +65,6 @@ define Package/mimox-gateway/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimox-gateway $(1)/usr/libexec/mimox/mimox-gateway
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/mimox-netexec $(1)/usr/libexec/mimox/mimox-netexec
 	$(INSTALL_BIN) $(CURDIR)/../files/mimox-gateway-cleanup $(1)/usr/libexec/mimox/gateway-cleanup
-	$(INSTALL_DIR) $(1)/usr/share/nftables.d/ruleset-post
-	$(INSTALL_DATA) $(CURDIR)/../files/75-mimox-syn.nft $(1)/usr/share/nftables.d/ruleset-post/75-mimox-syn.nft
-	$(INSTALL_DIR) $(1)/usr/share/nftables.d/chain-pre/input $(1)/usr/share/nftables.d/chain-pre/forward
-	$(INSTALL_DATA) $(CURDIR)/../files/75-mimox-input.nft $(1)/usr/share/nftables.d/chain-pre/input/75-mimox.nft
-	$(INSTALL_DATA) $(CURDIR)/../files/75-mimox-forward.nft $(1)/usr/share/nftables.d/chain-pre/forward/75-mimox.nft
 	$(INSTALL_DATA) $(CURDIR)/../files/mimox.hotplug $(1)/etc/hotplug.d/iface/95-mimox
 endef
 
@@ -78,6 +73,14 @@ endef
 define Package/mimox-gateway/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
+# Only transition from the retired r22 includes. Ask fw4 to rebuild its
+# own rules after package replacement. Never flush or edit a foreign table.
+if nft list table inet fw4 2>/dev/null | grep -Fq 'comment "MimoX proxy SYN budget"'; then
+    fw4 check && /etc/init.d/firewall reload || exit 1
+    if nft list table inet fw4 | grep -Fq 'comment "MimoX proxy SYN budget"'; then
+        exit 1
+    fi
+fi
 if [ "$$(uci -q get mimox.main.enabled)" = 1 ] && [ "$$(uci -q get mimox.main.gateway_enabled)" = 1 ]; then
     if [ -x /usr/libexec/mimox/refresh ]; then
         /usr/libexec/mimox/refresh gateway || exit 1

@@ -55,9 +55,10 @@ command -v getcap >/dev/null || echo "高级 LAN 接管需要 libcap-bin 和支�
 engine="$(uci -q get mimox.main.mihomo_bin || :)"
 engine="${engine:-/usr/bin/mihomo}"
 [ "$engine" = /usr/bin/mihomo ] && [ ! -L "$engine" ] || echo "高级 LAN 接管要求 /usr/bin/mihomo 为原版独立文件"
+[ ! -x "$engine" ] || "$engine" -v 2>/dev/null | grep -q '^Use tags:.*with_gvisor' || echo "mihomo 不含 gVisor，TUN 协议栈只能用 system"
 [ -x /usr/libexec/mimox/mimox-netexec ] || echo "部署后请检查小型网络权限启动器"
 [ -d /sys/module/nft_tproxy ] || echo "未检测到 nft_tproxy 模块，TPROXY 模式需要 kmod-nft-tproxy"
-nft list chain inet fw4 forward 2>/dev/null | grep -q 'MimoX LAN to TUN' || echo 'TUN 转发规则未加载，部署后检查 fw4 自动包含及重载'
+nft list chain inet fw4 forward 2>/dev/null | grep -q 'MimoX LAN to TUN' || echo 'TUN 转发规则未加载，需由管理员添加，写法见 UDP-health.md'
 [ -c /dev/net/tun ] || echo "未检测到 TUN 设备，TUN 模式需要 kmod-tun"
 for option in flow_offloading flow_offloading_hw; do
  [ "$(uci -q get "firewall.@defaults[0].$option")" != 1 ] || echo "$option 已开启，请核实已建立连接是否绕过接管"

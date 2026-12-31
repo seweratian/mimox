@@ -210,15 +210,29 @@ keep the existing lookup and TPROXY paths. Priority 4d5e:1 through 4d5e:8
 identifies successful UDP map delivery. Every packet still needs a live
 policy, routing checks for LAN traffic, socket delivery and firewall checks.
 
-Reserve 4d5d:1 for Native LAN SYNs with the gateway policy mark after
-scope checks. The packaged fw4 ruleset-post include uses a separate
-512 SYN/s bucket with a 128-packet burst for this class. Excess packets
-drop. Allowed SYNs return to the remaining input rules, including zones.
-All other traffic keeps fw4's configured limiter. If the firmware omits
-the hook, the normal input path continues. Reload firewall4 after a
-package change and verify the MimoX comments in the syn_flood chain.
-No UCI firewall defaults are changed. Disabled SYN protection leaves
-the chain unreferenced.
+Native LAN SYNs use the administrator's normal firewall4 policy and SYN
+limit. The gateway installs no firewall4 includes. TUN needs administrator
+policy for mx-tun forwarding and return traffic. The startup checks expect
+the forward comment "MimoX LAN to TUN" and input comment "MimoX TUN local TCP".
+Upgrade from the retired SYN include requests a firewall4 reload once.
+
+Rules added with the nft command are lost on the next firewall4 reload. LAN
+traffic to TUN then stops while the session still reads Active. Keep the
+rules in files that firewall4 includes on every load. Replace br-lan with
+the LAN device, then run "fw4 check" and "/etc/init.d/firewall reload".
+
+/usr/share/nftables.d/chain-pre/forward/90-mimox-tun.nft:
+
+    iifname "br-lan" oifname "mx-tun" accept comment "MimoX LAN to TUN"
+    iifname "mx-tun" oifname "br-lan" accept comment "MimoX TUN to LAN"
+
+/usr/share/nftables.d/chain-pre/input/90-mimox-tun.nft:
+
+    iifname "mx-tun" meta l4proto tcp accept comment "MimoX TUN local TCP"
+
+The startup check reads only the fw4 "forward" and "input" chains. A UCI
+zone rule with the same name lands in another chain and is not recognized.
+List both files in /etc/sysupgrade.conf to keep them across an upgrade.
 
 Use tree:edge-??.**.example.org for a recursive label pattern. Only a
 standalone ** label matches zero or more full labels. The earlier glob
