@@ -165,6 +165,14 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 	if err := engine.RestoreGeo(); err != nil {
 		return fmt.Errorf("install bundled geodata: %w", err)
 	}
+	// procd launches both instances together. Startup cleanup already uses
+	// the helper, before automatic reconnect or any management request.
+	if o.captureMode == gatewayMode && o.gateway.helper != "" && injected == nil {
+		waitForHelper(ctx, captureAdapter, 15*time.Second)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	coordinator, err := home.OpenSession(ctx, engine, captureAdapter, privilegedAdapter)
 	if err != nil {
 		return err
@@ -228,10 +236,6 @@ func runWithAdapters(ctx context.Context, args []string, stderr io.Writer, injec
 		// After the endpoints serve, so a slow or failing start never
 		// blocks the CLI, LuCI or remote control.
 		tasks.Go(func() {
-			if o.gateway.helper != "" && captureAdapter != nil {
-				// At boot procd starts the root helper alongside mimoxd.
-				waitForHelper(requestCtx, captureAdapter, 15*time.Second)
-			}
 			autoReconnect(requestCtx, coordinator, home.Store, stderr)
 		})
 	}

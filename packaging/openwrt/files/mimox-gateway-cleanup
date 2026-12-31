@@ -1,6 +1,41 @@
 #!/bin/sh
-# Removes the MimoX gateway table after an uninstall, and only when the table
-# carries the MimoX comment. firewall4's tables are never touched.
-command -v nft >/dev/null 2>&1 || exit 0
-nft list table inet mimox_gateway 2>/dev/null | grep -q 'comment "mimox-gateway ' || exit 0
-exec nft delete table inet mimox_gateway
+# Called only on removal. Serialize with procd shutdown before using receipts.
+set -e
+restart=0
+if [ "$(uci -q get mimox.main.gateway_enabled)" = 1 ] || pidof mimox-gateway >/dev/null; then
+    # A plain SIGTERM deliberately preserves capture intent. Clear it via
+    # the coordinator before removing the only adapter that can honor it.
+    disconnected=0
+    if pidof mimoxd >/dev/null; then
+        user="$(uci -q get mimox.main.run_user || echo mimox)"
+        dir="$(uci -q get mimox.main.data_dir || echo /etc/mimox)"
+        if mimoxctl --rpc-user "$user" --data-dir "$dir" session stop >/dev/null; then
+            disconnected=1
+        fi
+    fi
+    /etc/init.d/mimox stop
+    left=35
+    while pidof mimoxd mimox-gateway >/dev/null; do
+        [ "$left" -gt 0 ] || exit 1
+        left=$((left-1))
+        sleep 1
+    done
+    restart=1
+fi
+if [ -d /var/run/mimox/gateway ]; then
+    /usr/libexec/mimox/mimox-gateway --cleanup --allow-uid 0 \
+        --socket /var/run/mimox/gateway.sock --state-dir /var/run/mimox/gateway
+fi
+if [ "$restart" = 1 ]; then
+    uci set mimox.main.gateway_enabled=0
+    if [ "$(uci -q get mimox.main.run_user)" = root ]; then
+        uci set mimox.main.run_user=mimox
+        uci set mimox.gateway.router_self=0
+    fi
+    if [ "$disconnected" = 0 ] && [ "$(uci -q get mimox.main.auto_reconnect)" = 1 ]; then
+        logger -t mimox "cannot clear old capture intent; disabling automatic reconnect"
+        uci set mimox.main.auto_reconnect=0
+    fi
+    uci commit mimox
+    /etc/init.d/mimox start
+fi

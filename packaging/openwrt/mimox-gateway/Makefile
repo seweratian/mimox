@@ -88,20 +88,13 @@ fi
 exit 0
 endef
 
-# Turning the gateway off restarts the service without the helper, which
-# releases the table; the cleanup then removes only a MimoX-marked leftover.
+# Stop both writers before releasing through the same receipt checks.
 define Package/mimox-gateway/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 [ "$$PKG_UPGRADE" = 1 ] && exit 0
 [ "$$1" = upgrade ] && exit 0
-if [ "$$(uci -q get mimox.main.gateway_enabled)" = 1 ]; then
-	uci set mimox.main.gateway_enabled=0
-	uci commit mimox
-	/etc/init.d/mimox restart
-fi
-/usr/libexec/mimox/gateway-cleanup
-exit 0
+exec /usr/libexec/mimox/gateway-cleanup
 endef
 
 ifndef MIMOX_VENDOR
