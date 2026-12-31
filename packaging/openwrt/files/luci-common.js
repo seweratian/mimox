@@ -141,8 +141,8 @@ function can(method) {
 // the panel shows are in its own table, added by strings(). check.sh keeps
 // the tables in step with the Chinese texts in use.
 var en = {
-	'逐段通配（* 多字符，? 单字符）': "Wildcard within a label (* any characters, ? one)",
 	'多级通配（** 匹配零至多层）': "Recursive wildcard (** matches zero or more labels)",
+	'逐段通配（* 多字符，? 单字符）': "Per-label wildcard (* for any sequence, ? for one character)",
 	'加入调度接口': "Add to steering",
 	'域名与专用地址': "Domain and dedicated address",
 	'子域名通配符': 'Wildcard subdomains',
@@ -2016,9 +2016,9 @@ function inventory(fields, destinations, saveRule) {
 				entries.push(E('div',{'class':'mx-tree'},[E('strong',{},[title]),row(actions)]));
 			});
 			((res[1]||{}).interface||[]).forEach(function(net){
-				if(!net.up || net.interface==='loopback')return;
+				if(!net.up || net.interface==='loopback' || /^wan[0-9]*$/i.test(net.interface))return;
+				if((net.route||[]).some(function(r){return Number(r.mask)===0 && (r.target==='0.0.0.0'||r.target==='::');}))return;
                 if(fields && fields.flow.checked)entries.push(row([E('strong',{},[net.interface+' · '+(net.l3_device||net.device||'')]),button('加入调度接口',function(){append('interfaces',net.interface);}),button('加入设备',function(){var d=net.l3_device||net.device;if(d)append('interfaces','@'+d);})]));
-                if(/^wan[0-9]*$/i.test(net.interface))return;
 				[].concat(net['ipv4-address']||[],net['ipv6-address']||[],net['ipv6-prefix-assignment']||[]).forEach(function(item){
 					if(!valid(item.address)||!Number.isInteger(item.mask)||item.mask<=0)return;
 					var cidr=item.address+'/'+item.mask, desc=net.interface+' · '+(net.l3_device||net.device||'')+' · '+cidr;

@@ -3,11 +3,11 @@
 
 // Shared by the compact LuCI view and the full-screen panel.
 var en = {
-	'独立调度 · UDP IPv6': "Separate steering · UDP IPv6",
-	'独立调度 · UDP IPv4': "Separate steering · UDP IPv4",
-	'独立调度 · TCP IPv6': "Separate steering · TCP IPv6",
-	'独立调度 · TCP IPv4': "Separate steering · TCP IPv4",
-	'先建默认 eBPF 组，再按协议和地址族添加独立组。共用默认组的周期，最多 4 组、8 个不同节点。每个协议和地址族只可指定一次。独立组不改写普通分流规则。': "Create the default eBPF group first, then add a separate group per protocol and address family. They share its interval. Up to 4 groups and 8 different nodes, one group per protocol and family. Separate groups leave ordinary rules unchanged.",
+	'独立调度 · TCP IPv4': "Independent steering · TCP IPv4",
+	'独立调度 · TCP IPv6': "Independent steering · TCP IPv6",
+	'独立调度 · UDP IPv4': "Independent steering · UDP IPv4",
+	'独立调度 · UDP IPv6': "Independent steering · UDP IPv6",
+	'先建默认 eBPF 组，再按协议和地址族添加独立组。共用默认组的周期，最多 4 组、8 个不同节点。每个协议和地址族只可指定一次。独立组不改写普通分流规则。': "Create the default eBPF group first. Add groups by protocol and IP family using the same interval. Up to four groups and eight distinct nodes. Each protocol and family pair can be assigned once. Ordinary rules are unchanged.",
 	'内核套接字交付已启用': "Native socket assignment enabled",
 	'调度租约已过期，正在等待重新验证': "Lease expired. Waiting for revalidation.",
 	'调度租约有效至': "Lease valid until",
@@ -27,7 +27,7 @@ var en = {
 
 	'UDP 实测与动态调度': "UDP probes and adaptive selection",
 	'UDP 探测服务器': "UDP probe resolver",
-	'每个配置最多四组，其中一组可接管 eBPF 调度。每组选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。': "Up to four groups per profile, including one eBPF scheduler, with 2–8 UDP capable nodes. Queries example.com via each node. Two misses trigger failover. All failed keeps the current path. Only new traffic changes.",
+	'每个配置最多四组，可用默认 eBPF 组搭配协议独立组。每组选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。': "Up to four groups per profile, including a default eBPF group and protocol-specific groups, with 2–8 UDP capable nodes. Queries example.com via each node. Two misses trigger failover. All failed keeps the current path. Only new traffic changes.",
 	'查看 UDP 探测结果': "Show UDP samples",
 	'当前连接没有可用的 UDP 样本': "No UDP samples for the current connection",
 	'本轮选择': "Choice before probe",
@@ -1168,9 +1168,14 @@ function build(mx) {
 				var buf = new Uint8Array(await f.arrayBuffer());
 				if (/\.zip$/i.test(f.name)) {
 					var lib = await L.require('view.mimox.formats');
+					var names = new Set();
 					var entries = lib.codec.unzipSync(buf, { filter: function(item) {
 						if (!/\.(ovpn|conf|key|crt|cert|pem|ca|txt|auth|tls|json|ya?ml)$/i.test(item.name)) return false;
-						limit(item.originalSize); clean(item.name); return true;
+						limit(item.originalSize);
+						var path = clean(item.name);
+						if (names.has(path)) throw new Error(tr('文件重名') + ' ' + path);
+						names.add(path);
+						return true;
 					} });
 					Object.keys(entries).forEach(function(k) { add(f.name + '/' + k, entries[k]); });
 				} else add(f.name, buf);
@@ -1591,7 +1596,7 @@ function build(mx) {
  if(udp)scope.value=flow?(strategy.value==='flow'?'MATCH':''):(detail.overrides||[]).some(function(o){return o.enabled&&o.name.indexOf('UDP-DNS · ')===0;})?'':'UDP';
         };
 		var dns=field('UDP 探测服务器',resolver),testURL=field('测速地址',url),output=box('stack');
-		var help=text('p','mx-hint','每个配置最多四组，其中一组可接管 eBPF 调度。每组选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。');
+		var help=text('p','mx-hint','每个配置最多四组，可用默认 eBPF 组搭配协议独立组。每组选择 2 至 8 个支持 UDP 的节点。经节点向指定 DNS 查询 example.com，连续失败两轮会切换，全部失败保留原选择。只影响新流量。');
 		kind.onchange=function(){
 			var udp=kind.value==='udp';
 			show(range,kind.value!=='fallback'&&(!udp||strategy.value!=='priority'));show(testURL,!udp);show(dns,udp);show(metric,udp);show(help,udp);
