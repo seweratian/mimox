@@ -304,6 +304,8 @@ function failures() {
 		[ 'DeployFailed (port-in-use): listen', '监听端口已占用，请修改端口或退出其他代理。' ],
 		[ 'DeployFailed (proxy[2]): bad', '内核校验失败，请检查节点、策略组和规则。' ],
 		[ 'DeployFailed (new-one): x', known('DeployFailed: x') ],
+		[ 'DeployFailed: 当前 mihomo 编译时未包含 gVisor（with_gvisor）', '当前 mihomo 编译时未包含 gVisor（with_gvisor）' ],
+		[ 'DeployFailed: 远程规则集 "a" 未加载', '远程规则集 "a" 未加载' ],
 		[ 'dial unix /x', '暂时无法连接后台服务，请确认 mimox 已启动。' ],
 		[ 'Nonsense: x', undefined ]
 	]) assert.strictEqual(known(raw), zh, raw);

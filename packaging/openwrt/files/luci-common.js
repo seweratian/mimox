@@ -605,7 +605,13 @@ function named(texts, word) {
 function known(raw) {
 	if (en[raw]) return raw;
 	var head = /^([A-Z]\w+)(?: \(([\w-]+)(?:\[\d+\])?\))?: /.exec(raw);
-	if (head) return head[2] && named(reasons, head[2]) || named(errorCodes, head[1]);
+	if (head) {
+		// The daemon words some deployment failures for the user, with the
+		// cause and the way out. A general text must not cover that.
+		var own = raw.slice(head[0].length);
+		if (head[1] === 'DeployFailed' && !head[2] && /[\u4e00-\u9fff]/.test(own)) return own;
+		return head[2] && named(reasons, head[2]) || named(errorCodes, head[1]);
+	}
 	for (var i = 0; i < plainErrors.length; i++)
 		if (plainErrors[i][0].test(raw)) return plainErrors[i][1];
 }
