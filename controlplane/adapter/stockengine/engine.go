@@ -384,6 +384,11 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 			return res, err
 		}
 	}
+	if checkRuleResources != nil {
+		if err := checkRuleResources(ctx, d); err != nil {
+			return res, err
+		}
+	}
 	if res, err = shared.Replay(ctx, shared.TCPController(d), d); err != nil {
 		return res, err
 	}
@@ -462,6 +467,7 @@ var gatewayLauncher string
 var verifyGatewayChild func(*os.Process, []int, int, func(int) []string) error
 
 var extraOwnedPorts func(session.Deployment) []int
+var checkRuleResources func(context.Context, session.Deployment) error
 
 // preflightGateway checks the installed engine before anything is prepared.
 // verifyGatewayInbound reads the inbound back before the takeover.
