@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "comment": "Official upstream release binaries OpenWrt accepts besides the builds in upstream-manifest.json, for the TUN stacks that need with_gvisor. Tag and commit must match that manifest (checked by openwrt_engines_test.go). sha256 is of the unpacked binary, archiveSha256 of the download. The upstream release job refreshes component/ca/ca-certificates.crt before it builds, so these binaries report vcs.modified=true, and it uses the Go toolchain from MetaCubeX/go.",
+  "engines": {
+    "mihomo": {
+      "tag": "v1.19.35",
+      "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0",
+      "tags": ["with_gvisor"],
+      "artifacts": {
+        "linux/amd64": {
+          "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-v1.19.35.gz",
+          "archiveSha256": "9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb",
+          "sha256": "183f7f842cd7cd5d545e663c83dfa40af50dd82ed1984670157297ad1f3aa6d4"
+        },
+        "linux/arm64": {
+          "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-arm64-v1.19.35.gz",
+          "archiveSha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
+          "sha256": "482a2c247334e892356598d956d492067d100cc7cc874145b0e0c96e4529db13"
+        }
+      }
+    }
+  }
+}

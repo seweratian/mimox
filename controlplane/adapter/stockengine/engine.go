@@ -109,6 +109,12 @@ func (a *Adapter) Prepare(ctx context.Context, candidate session.Candidate) (_ s
 	if err != nil {
 		return session.Deployment{}, session.Because(session.ReasonEngineMissing, fmt.Errorf("stock mihomo unavailable: %w", err))
 	}
+	// Reject a missing capability while the previous deployment still serves.
+	if preflightGateway != nil && a.options.Gateway != nil {
+		if err := preflightGateway(ctx, mihomo, a.options.Gateway); err != nil {
+			return session.Deployment{}, err
+		}
+	}
 	res, err := shared.Render(ctx, candidate, a.options.Gateway, a.options.PrivilegedUpstream)
 	if err != nil {
 		return session.Deployment{}, err
@@ -358,6 +364,11 @@ func (a *Adapter) Activate(ctx context.Context, d session.Deployment) (res sessi
 	}); err != nil {
 		return res, err
 	}
+	if verifyGatewayInbound != nil && a.options.Gateway != nil {
+		if err := verifyGatewayInbound(ctx, d, a.options.Gateway); err != nil {
+			return res, err
+		}
+	}
 	if res, err = shared.Replay(ctx, shared.TCPController(d), d); err != nil {
 		return res, err
 	}
@@ -431,6 +442,11 @@ func probeOwnedXray(ctx context.Context, r *run) error {
 	}
 	return nil
 }
+
+// preflightGateway checks the installed engine before anything is prepared.
+// verifyGatewayInbound reads the inbound back before the takeover.
+var preflightGateway func(ctx context.Context, mihomo string, g *shared.Gateway) error
+var verifyGatewayInbound func(context.Context, session.Deployment, *shared.Gateway) error
 
 func verifyMihomoListeners(r *run) error {
 	_, raw, err := net.SplitHostPort(r.deploy.ControllerAddr)
