@@ -4,9 +4,10 @@ package engine
 
 import "golang.org/x/sys/unix"
 
-// dupTun returns a second descriptor for the TUN behind fd.
+// dupTun returns a second descriptor for the TUN behind fd, never 0:
+// mihomo takes that for no TUN.
 func dupTun(fd int) (int, error) {
-	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 1)
 }
 
 // settleTun ends the hand-over of a TUN after mihomo tried to start with

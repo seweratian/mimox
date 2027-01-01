@@ -97,3 +97,25 @@ func TestSettleTunAfterAFailedStart(t *testing.T) {
 		t.Error("a file that is not the TUN was closed")
 	}
 }
+
+// With descriptor 0 free the duplicate would take it, and mihomo reads 0 as
+// "no TUN".
+func TestTheDuplicateIsNeverZero(t *testing.T) {
+	given, _ := openTemp(t, unix.O_RDWR)
+	defer unix.Close(given)
+	saved, err := dupTun(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(saved)
+	unix.Close(0)
+	kept, err := dupTun(given)
+	_ = unix.Dup3(saved, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept == 0 {
+		t.Fatal("the duplicate is descriptor 0")
+	}
+	unix.Close(kept)
+}
