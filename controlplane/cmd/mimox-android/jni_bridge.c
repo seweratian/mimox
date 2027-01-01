@@ -197,6 +197,30 @@ char *mimox_host_call(const char *op, const char *request) {
     return call.reply;
 }
 
+// The other way round: a thread stays with the Go runtime it entered first,
+// and on Android both keep their state in the same TLS slot. Kotlin's threads
+// also enter mihomo, so they never enter the control plane themselves.
+struct go_call {
+    char *(*with)(char *, int64_t);
+    char *(*plain)(void);
+    char *text;
+    int64_t epoch;
+    char *error;
+};
+
+static void *enter_go(void *arg) {
+    struct go_call *call = arg;
+    call->error = call->with != NULL ? call->with(call->text, call->epoch) : call->plain();
+    return NULL;
+}
+
+static char *run_go(struct go_call call) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, enter_go, &call) != 0) return strdup("no thread for the control plane");
+    pthread_join(thread, NULL);
+    return call.error;
+}
+
 #define NATIVE(name) Java_io_github_seweratian_mimox_host_ControlPlaneBridge_##name
 
 JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring dataDir, jobject host, jlong epoch) {
@@ -229,7 +253,7 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring
         clear_host(env);
         return utf8_to_jstring(env, "invalid data directory");
     }
-    char *err = mimoxStart(dir, (int64_t)epoch);
+    char *err = run_go((struct go_call){.with = mimoxStart, .text = dir, .epoch = epoch});
     free(dir);
     if (err != NULL) clear_host(env);
     return take_utf8(env, err);
@@ -237,7 +261,7 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStart)(JNIEnv *env, jobject thiz, jstring
 
 JNIEXPORT jstring JNICALL NATIVE(nativeStop)(JNIEnv *env, jobject thiz) {
     // Go releases the VPN through the host before the reference goes away.
-    char *err = mimoxStop();
+    char *err = run_go((struct go_call){.plain = mimoxStop});
     clear_host(env);
     return take_utf8(env, err);
 }
@@ -245,11 +269,11 @@ JNIEXPORT jstring JNICALL NATIVE(nativeStop)(JNIEnv *env, jobject thiz) {
 JNIEXPORT jstring JNICALL NATIVE(nativeNotifyVpnState)(JNIEnv *env, jobject thiz, jstring state, jlong epoch) {
     char *s = jstring_to_utf8(env, state);
     if (s == NULL) return utf8_to_jstring(env, "invalid VPN state");
-    char *err = mimoxNotifyVpnState(s, (int64_t)epoch);
+    char *err = run_go((struct go_call){.with = mimoxNotifyVpnState, .text = s, .epoch = epoch});
     free(s);
     return take_utf8(env, err);
 }
 
 JNIEXPORT jstring JNICALL NATIVE(nativeRequestStop)(JNIEnv *env, jobject thiz) {
-    return take_utf8(env, mimoxRequestStop());
+    return take_utf8(env, run_go((struct go_call){.plain = mimoxRequestStop}));
 }
