@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/metacubex/mihomo/component/process"
@@ -25,9 +26,12 @@ func TestTheProgramOfIPv4OnAnIPv6SocketIsFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The system names the file itself; on macOS the temporary directory is a link.
-	if self, err = filepath.EvalSymlinks(self); err != nil {
-		t.Fatal(err)
+	// macOS names the file itself, and its temporary directory is a link.
+	// Windows names it as it was started, which may be by a short name.
+	if runtime.GOOS == "darwin" {
+		if self, err = filepath.EvalSymlinks(self); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, network := range []string{"udp", "udp4"} {
 		socket, err := net.ListenPacket(network, "")
