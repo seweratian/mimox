@@ -172,7 +172,7 @@ func TestReloadBeforeStart(t *testing.T) {
 }
 
 func TestApplyManagedOnAndroid(t *testing.T) {
-	cfg, err := parse([]byte("mixed-port: 0\nipv6: true\nmode: rule\ntun:\n  stack: mixed\ntunnels:\n  - tcp,127.0.0.1:12345,127.0.0.1:80,DIRECT\nrules:\n  - MATCH,DIRECT\n"))
+	cfg, err := parse([]byte("mixed-port: 0\nipv6: true\nmode: rule\ntun:\n  stack: mixed\n  mtu: 9000\ntunnels:\n  - tcp,127.0.0.1:12345,127.0.0.1:80,DIRECT\nrules:\n  - MATCH,DIRECT\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestApplyManagedOnAndroid(t *testing.T) {
 		t.Fatalf("tunnels not stripped: %v", cfg.Tunnels)
 	}
 	tun := cfg.General.Tun
-	if !tun.Enable || tun.FileDescriptor != 42 || tun.Stack != C.TunGvisor || len(tun.Inet6Address) != 1 {
+	if !tun.Enable || tun.FileDescriptor != 42 || tun.Stack != C.TunGvisor || tun.MTU != 1500 || len(tun.Inet6Address) != 1 {
 		t.Fatalf("android TUN %+v", tun)
 	}
 	cfg.General.IPv6 = false

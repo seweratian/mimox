@@ -7,6 +7,7 @@ import android.os.Build
 import io.github.seweratian.mimox.core.CoreProtocol.AppMode
 import java.net.InetAddress
 
+// Must match androidTunMTU in core/engine/engine.go.
 private const val MTU = 1500
 
 // Must match engine.androidTunPrefix in core/engine/engine.go.
