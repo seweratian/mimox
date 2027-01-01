@@ -12,7 +12,10 @@ object NativeCore {
         System.loadLibrary("mimox_core")
     }
 
-    /** Takes ownership of [tunFd]; it is closed when the core stops. */
+    /**
+     * On success the core owns [tunFd] and closes it when it stops; after an
+     * error it is still the caller's to close.
+     */
     external fun nativeStart(
         homeDir: String,
         configPath: String,

@@ -87,7 +87,7 @@ class AndroidVpnPrefsTest {
     fun ourOwnPackageIsNeverProxied() {
         for (mode in PerAppMode.entries) {
             for (packages in listOf(emptyList(), listOf(self), listOf(self, "com.tencent.mm"), listOf("com.tencent.mm"))) {
-                val r = AppRouting.of(mode.appMode, packages, self)
+                val r = AppRouting.of(mode.appMode, packages, self) { true }
                 assertFalse("$mode $packages allows us", self in r.allowed)
                 assertTrue("$mode $packages mixes lists", r.allowed.isEmpty() || r.disallowed.isEmpty())
                 if (r.allowed.isEmpty()) {
@@ -97,8 +97,18 @@ class AndroidVpnPrefsTest {
             }
         }
         // An allow list of only ourselves leaves nothing: CoreVpnService refuses to build it.
-        assertEquals(AppRouting(emptyList(), emptyList()), AppRouting.of(PerAppMode.ONLY.appMode, listOf(self), self))
-        assertEquals(listOf(self, "com.tencent.mm"), AppRouting.of(PerAppMode.BYPASS.appMode, listOf("com.tencent.mm", self), self).disallowed)
+        assertEquals(AppRouting(emptyList(), emptyList()), AppRouting.of(PerAppMode.ONLY.appMode, listOf(self), self) { true })
+        assertEquals(listOf(self, "com.tencent.mm"), AppRouting.of(PerAppMode.BYPASS.appMode, listOf("com.tencent.mm", self), self) { true }.disallowed)
+    }
+
+    @Test
+    fun uninstalledAppsAreLeftOutOfBothLists() {
+        val packages = listOf("com.gone", "com.tencent.mm")
+        val installed = { pkg: String -> pkg == "com.tencent.mm" }
+        assertEquals(listOf("com.tencent.mm"), AppRouting.of(PerAppMode.ONLY.appMode, packages, self, installed).allowed)
+        assertEquals(listOf(self, "com.tencent.mm"), AppRouting.of(PerAppMode.BYPASS.appMode, packages, self, installed).disallowed)
+        // Nothing left to allow: configureTun refuses the start.
+        assertEquals(AppRouting(emptyList(), emptyList()), AppRouting.of(PerAppMode.ONLY.appMode, listOf("com.gone"), self, installed))
     }
 
     @Test

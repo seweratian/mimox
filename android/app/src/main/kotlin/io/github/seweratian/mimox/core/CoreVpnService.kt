@@ -2,6 +2,7 @@ package io.github.seweratian.mimox.core
 
 import android.app.ActivityManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.VpnService
 import android.service.quicksettings.TileService
@@ -115,7 +116,7 @@ class CoreVpnService : VpnService() {
             )
             val builder = Builder()
             // The host reports the reason (VpnEstablishFailed) and cleans up.
-            configureTun(builder, opts, underlying.nat64Prefix, packageName)?.let { throw IllegalStateException(it) }
+            configureTun(builder, opts, underlying.nat64Prefix, packageName, ::isInstalled)?.let { throw IllegalStateException(it) }
             val pfd = builder.establish() ?: return null
             return EstablishedTun(fd = pfd.detachFd(), initialDns = underlying.dns)
         }
@@ -171,6 +172,13 @@ class CoreVpnService : VpnService() {
             current = if (running) State.RUNNING else State.IDLE
             refreshControls(this@CoreVpnService)
         }
+    }
+
+    private fun isInstalled(pkg: String): Boolean = try {
+        packageManager.getApplicationInfo(pkg, 0)
+        true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
     }
 
     private fun handleMessage(msg: Message) {

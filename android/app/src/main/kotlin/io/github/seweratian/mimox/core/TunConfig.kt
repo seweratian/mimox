@@ -7,6 +7,7 @@ import android.os.Build
 import io.github.seweratian.mimox.core.CoreProtocol.AppMode
 import java.net.InetAddress
 
+// Must match androidTunMTU in core/engine/engine.go.
 private const val MTU = 1500
 
 // Must match engine.androidTunPrefix in core/engine/engine.go.
@@ -47,6 +48,7 @@ internal fun configureTun(
     o: TunOptions,
     nat64Prefix: Pair<InetAddress, Int>?,
     self: String,
+    isInstalled: (String) -> Boolean,
 ): String? {
     builder
         .setSession("MimoX")
@@ -89,10 +91,9 @@ internal fun configureTun(
         builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", o.httpPort))
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
-    // An allow list whose apps are all gone would leave the builder with
-    // none, and a VPN without allowed apps takes every app:
-    // refuse instead.
-    if (applyAppMode(builder, o, self) == 0 && o.mode == AppMode.ALLOW) {
+    // An allow list whose apps are all gone protects nothing: refuse it
+    // instead of showing a connected VPN.
+    if (applyAppMode(builder, o, self, isInstalled) == 0 && o.mode == AppMode.ALLOW) {
         return "none of the apps in the allow list is installed any more: choose the apps again"
     }
     return null
@@ -104,18 +105,20 @@ internal fun configureTun(
  * outside the VPN, so outbound sockets never loop back into the TUN. Returns
  * how many allowed apps were actually added (installed ones).
  */
-private fun applyAppMode(builder: VpnService.Builder, o: TunOptions, self: String): Int {
-    val routing = AppRouting.of(o.mode, o.apps, self)
+private fun applyAppMode(
+    builder: VpnService.Builder, o: TunOptions, self: String, isInstalled: (String) -> Boolean,
+): Int {
+    val routing = AppRouting.of(o.mode, o.apps, self, isInstalled)
     routing.disallowed.forEach { pkg ->
         if (pkg == self) builder.addDisallowedApplication(pkg) else addSafely { builder.addDisallowedApplication(pkg) }
     }
     return routing.allowed.count { addSafely { builder.addAllowedApplication(it) } }
 }
 
-/** True when the app was added; false when it is no longer installed. */
+/** True when the app was added; false when it was uninstalled just now. */
 private inline fun addSafely(block: () -> Unit): Boolean = try {
     block()
     true
 } catch (e: PackageManager.NameNotFoundException) {
-    false // uninstalled since the list was saved; skipped
+    false
 }
