@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/metacubex/mihomo/component/process"
@@ -22,6 +23,10 @@ func lookup(m *C.Metadata) C.RuleMatchHelper {
 func TestTheProgramOfIPv4OnAnIPv6SocketIsFound(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The system names the file itself; on macOS the temporary directory is a link.
+	if self, err = filepath.EvalSymlinks(self); err != nil {
 		t.Fatal(err)
 	}
 	for _, network := range []string{"udp", "udp4"} {
